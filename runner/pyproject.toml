@@ -1,0 +1,15 @@
+[project]
+name = "semaphore-runner"
+version = "0.1.0"
+description = "sema-runner: engine client + adapter host (checkpoint hooks, self-fencing, fenced metering ticks)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

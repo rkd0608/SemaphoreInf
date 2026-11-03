@@ -1,0 +1,52 @@
+# SemaphoreInf — Persistent-State Session Cloud
+
+**Product:** Bring us a stateful realtime model. We turn it into a production session endpoint
+and maximize the number of **reliable session-minutes you can serve per GPU**.
+
+**One-line thesis:** Sell session orchestration *above* the engine layer. Engines (vLLM-Omni first)
+execute tensors; we own session identity, placement, state lifecycle, continuity, backpressure,
+and metering. The unit of value is the **successful session-minute**, not requests-per-second.
+
+*Plan artifact · consolidated 2026-11-03 · status: design locked, execution not started (plan mode)*
+
+---
+
+## Document index
+
+| # | Document | Contents |
+|---|---|---|
+| 01 | [overview](./01-overview.md) | Thesis, workload definition, ICP, moat, unit economics, pricing, GTM, team, OSS strategy |
+| 02 | [architecture](./02-architecture.md) | Components & contracts, epochs/clocks, session state machine, golden flows, data model, adapter spec, provider broker, vLLM-Omni binding |
+| 03 | [decisions](./03-decisions.md) | Locked decisions D1–D14, ADR index, naming |
+| 04 | [roadmap](./04-roadmap.md) | Week-0 validation sprint, 24-week phased build, Gates A–E, fleet/budget ramp, launch plan |
+| 05 | [testing](./05-testing.md) | Core invariants, test pyramid, chaos catalog (30 scenarios), adapter conformance suite, perf budgets, benchmark thresholds |
+| 06 | [reliability](./06-reliability.md) | Fault-tolerance principles, full failure-mode table, honest "not solved in MVP" list, SLOs/alerts/runbooks |
+| 07 | [open-questions](./07-open-questions-week0.md) | Assumption registry, risk register, remaining open decisions, week-0 actionable checklist, interview script |
+| 08 | [agent-workforce](./08-agent-workforce.md) | Agent roster (waves), coordination rules, tech-hygiene rulebook, PR gates, spawn-brief template |
+
+## Current status
+
+- **Design + decisions: locked.** D1–D14 decided (03). Remaining "open" items are *week-0
+  validation tasks*, not design gaps (07).
+- **Execution: not started.** Repo bootstrap, protocol v0, adapter skeletons require switching
+  out of plan mode into a build agent.
+- **First actionable unit: Week-0 Validation Sprint** — model candidacy, provider quotes,
+  infra skeleton, GTM pipeline (07 §4, 04 §Phase-0).
+
+## Top risks (kill-criteria attached — see 04 §Gates)
+
+| # | Risk | Detection | Kill / mitigation |
+|---|---|---|---|
+| R1 | No open world/AR-video model passes candidacy for the world-model path (week 0) | Track A of week-0 sprint | Planned fallback: swap primary/secondary (omni becomes primary; world model becomes Gate-D-class stretch). Documented, not silent. |
+| R2 | Concurrency economics < 25% over dedicated-runner baseline | Gate B (week 12) | Do not build scheduler-heavy multi-cloud. Reassess thesis per corpus kill criterion. |
+| R3 | Per-model adapter cost turns platform into consulting | Gate D (week 20): second model < 5 eng-days forced through conformance suite | Suite-first integration; no bespoke paths. |
+| R4 | Category absorbed (Modal/fal/Reactor/hyperscalers) | Weekly competitive scan + Gate E pull | Benchmark-as-distribution; own the session-economics data. |
+| R5 | vLLM-Omni API velocity breaks adapter each release | Conformance suite on every engine bump (GPU CI) | Binding contract ADR-006: documented surfaces only, pinned images, capability-negotiated behavior, no fork. |
+
+## How we keep ourselves honest while executing
+
+1. **Weekly gate review** against the roadmap's exit criteria — evidence from the bench harness, not vibes (04 §Self-check).
+2. **Every architectural change gets an ADR** before code lands (03 §ADR index).
+3. **Every perf change is measured** against a written budget with CI enforcement (05 §6).
+4. **Every new failure mode discovered in prod** becomes a fault-table row + chaos test before the fix ships (05 §4).
+5. **Kill criteria are pre-agreed.** Gate fails ⇒ documented action, not hopeful patching (04 §Gates).

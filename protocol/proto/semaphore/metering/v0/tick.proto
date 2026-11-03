@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package semaphore.metering.v0;
+
+option go_package = "github.com/semaphoreinf/platform/pkg/protocol/meteringpb;meteringpb";
+
+// SessionProgress — the metering tick (ADR-010: append-only, idempotent fold).
+// Emitted by runner, stamped by gateway, validated by metering ingest:
+//   - ticks with lease_epoch != current session epoch are DROPPED and counted (CH-18).
+//   - idempotent fold key = (session_id, gateway_id, seq_start, seq_end); replay never changes totals.
+// `value` units are defined per kind ("active_seconds" first; later: bytes_out, gpu_min etc.).
+message SessionProgress {
+  string session_id = 1;
+  uint64 lease_epoch = 2;
+  string kind = 3;
+  uint64 seq_start = 4;
+  uint64 seq_end = 5;
+  double value = 6;
+  fixed64 ts_ms = 7;
+  string gateway_id = 8;
+}

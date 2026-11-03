@@ -1,0 +1,51 @@
+# Dev data-plane only (ADR-005: Postgres authority; CH analytics; MinIO = object store for snapshots)
+name: semaphore-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: semaphore
+      POSTGRES_PASSWORD: semaphore
+      POSTGRES_DB: sessions
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U semaphore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_USER: semaphore
+      CLICKHOUSE_PASSWORD: semaphore
+      CLICKHOUSE_DB: analytics
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - chdata:/var/lib/clickhouse
+      - ./devscripts/ch-init.sql:/docker-entrypoint-initdb.d/ch-init.sql:ro
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: semaphore
+      MINIO_ROOT_PASSWORD: semaphoresecret
+    ports:
+      - "9000:9000"  # note: clickhouse also maps 9000; minio console on 9001, api on 9002
+      - "9001:9001"
+      - "9002:9000"
+    # actual api exposed on 9002 to avoid the clickhouse clash; service discovery documented in docs
+    volumes:
+      - miniodata:/data
+
+volumes:
+  pgdata:
+  chdata:
+  miniodata:

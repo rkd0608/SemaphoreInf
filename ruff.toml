@@ -1,0 +1,26 @@
+# ruff — repo-wide python toolchain (runner/, adapters/, bench/, sdk-py/)
+# Modern standard per plan 08 §4: replaces black+isort+flake8+pyupgrade.
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade — enforces modern syntax, flags deprecated idioms
+    "B",   # bugbear — mutable default args, bare except, etc.
+    "C4",  # comprehensions
+    "RUF", # ruff-specific rules
+    "ASYNC",# django-style async correctness (TaskGroups etc.)
+    "D",   # pydocstyle (we require docstrings)
+]
+ignore = ["D203", "D213"]  # docstring style overlap; google convention chosen
+
+[lint.pydocstyle]
+convention = "google"
+
+[format]
+quote-style = "double"
+indent-style = "space"

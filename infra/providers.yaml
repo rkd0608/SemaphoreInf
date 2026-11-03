@@ -1,0 +1,29 @@
+# providers.yaml — ADR-007: the ONLY place provider names appear in the repo.
+# Procurement is a config decision; scheduler sees provider-neutral capability inventory.
+providers:
+  runpod:
+    tier: A # dev/CI/burst — short-lived hosts acceptable
+    module: ./terraform/runpod
+    max_nodes: 6
+    purpose: dev+ci
+  lambda:
+    tier: B # production pilot pool — long-lived sessions
+    module: ./terraform/lambda
+    max_nodes: 12
+    min_nodes: 4
+  coreweave:
+    tier: C # contract-grade: enable at Stage 3 (post-pilot, 04 §Phase-6)
+    module: ./terraform/coreweave
+    enabled: false
+
+broker:
+  join_timeout_s: 180
+  health: # gray-failure watchdog thresholds (06 §1.7)
+    cpu_iowait_pct: 15
+    gpu_util_floor: 0.05
+    heartbeat_lost_s: 60
+
+# GPU class exception: MVP = H100-class only (D2). New skus = new frontier tuples, never silent.
+allowed_gpu_skus:
+  - h100-sxm
+  - h100-pcie

@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package semaphore.session.v0;
+
+option go_package = "github.com/semaphoreinf/platform/pkg/protocol/sessionpb;sessionpb";
+
+// Envelope wraps every client-facing event AND every internal hop (gateway↔runner↔metering).
+// Rules (plan 02 §5):
+//   - lease_epoch: platform ownership fencing token; enforced at gateway + metering + runner self-fence.
+//   - seq: monotonic per (session, lease_epoch); enables at-least-once + client-side dedupe.
+//   - session_clock_ns: gateway-assigned, monotonic per session activation; NEVER wall-clock derived.
+//   - kind: OpenAI-Realtime-aligned event vocabulary ("session.update", "response.output_audio.delta", ...)
+//           plus platform extensions ("session.resumed", "session.migrated", "session.state_lost").
+message Envelope {
+  string session_id = 1;
+  uint64 lease_epoch = 2;
+  string kind = 3;
+  uint64 seq = 4;
+  uint64 session_clock_ns = 5;
+  // Opaque until typed events land (Wave 1 finalizes vocabulary; Wave 3 generates typed payloads).
+  bytes payload_json = 6;
+}
+
+// POST /v1/sessions contract. `created=false` on idempotent replay of an existing session.
+message CreateSessionRequest {
+  string tenant_id = 1;
+  string model_revision = 2;
+  string slo_profile = 3;
+  string memory_policy = 4;
+  string idempotency_key = 5;
+}
+
+message CreateSessionResponse {
+  string session_id = 1;
+  uint64 lease_epoch = 2;
+  string gateway_id = 3;
+  bool created = 4;
+  // Error/rejection taxonomy follows plan 06 F-table reason codes (retryable vs terminal).
+  string rejection_reason = 5;
+}

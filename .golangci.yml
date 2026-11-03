@@ -1,0 +1,29 @@
+# golangci-lint v2 — plan 08 §4: modern Go, banned/deprecated constructs fail CI.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck       # unclosed/unchecked errors
+    - govet
+    - staticcheck    # deprecated API + correctness detection
+    - ineffassign
+    - unused
+    - sloglint       # structured logging discipline (log/slog)
+    - nakedret       # naked returns in complex funcs
+    - misspell
+    - gci            # import ordering
+    - copyloopvar
+  settings:
+    sloglint:
+      context: attr-only
+      static-msg: true
+  exclusions:
+    generated: lax
+
+formatters:
+  enable:
+    - gofumpt        # stricter gofmt
+  settings:
+    gofumpt:
+      module-path: github.com/semaphoreinf/platform

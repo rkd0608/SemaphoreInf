@@ -1,0 +1,7 @@
+# buf generate — Go bindings only for Wave 0; python/ts generators added in Wave 3 (DevEx).
+# Output: repo-root-relative via module= so file path == go_package import path.
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: ..
+    opt: module=github.com/semaphoreinf/platform

@@ -1,0 +1,11 @@
+# buf v2 — contract wall: lint STANDARD (naming/style) + FILE breaking detection.
+# All wire contracts live here; hand-rolled JSON may never be the source of truth (plan 08 §4).
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE
