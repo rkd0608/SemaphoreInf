@@ -1,8 +1,10 @@
 SHELL := /bin/sh
 
 BUFD ?= protocol
+# golangci-lint v2 binary (installed via `make lint-install` or brew); override at invocation if needed
+GOLANGCI ?= $(HOME)/go/bin/golangci-lint
 
-.PHONY: all generate buf-install lint fmt test test-pg vet dev down
+.PHONY: all generate buf-install lint lint-install fmt test coverage test-pg vet dev down
 
 all: lint test
 
@@ -10,6 +12,10 @@ all: lint test
 buf-install:
 	@echo "Installing buf via Homebrew..."
 	brew install buf
+
+## One-time: golangci-lint v2 — the plan 08 §4 rulebook binary (pinned for CI/local parity)
+lint-install:
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 ## Generate Go pb bindings from protocol/proto -> pkg/protocol/
 generate:
@@ -19,6 +25,8 @@ vet:
 	go vet ./...
 
 lint: vet
+	$(GOLANGCI) run
+	$(GOLANGCI) fmt --diff
 	ruff check .
 
 fmt:
@@ -28,6 +36,14 @@ fmt:
 ## Unit + race tests (Go) — python suites arrive with runner/adapters waves
 test:
 	go test -race ./...
+
+## Coverage evidence trail (plan 08 §5 floors enforced once Wave-3 packages exist:
+## ≥85% directory/placement/metering, ≥75% elsewhere; measured-only until then)
+coverage:
+	@go test -race -covermode=atomic -coverprofile=coverage.out \
+		$(shell go list ./pkg/... | grep -v /pkg/protocol/)
+	go tool cover -func=coverage.out | tail -8
+	rm -f coverage.out
 	ruff check .
 
 ## Directory Postgres integration (parity exerciser vs MemLedger): run `make dev` first

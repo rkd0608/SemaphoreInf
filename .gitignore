@@ -1,34 +1,30 @@
-# OS
-.DS_Store
 
 # Editors
-.idea/
-.vscode/
-*.swp
-
 # Go
-*.test
-*.out
-coverage*
-bin/
-
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-*.egg-info/
-.pytest_cache/
-.ruff_cache/
-
+# Local env
 # Node / TS
-node_modules/
-dist/
-
+# OS
+# Python
 # Terraform
-.terraform/
+*.egg-info/
+*.out
+*.py[cod]
+*.swp
+*.test
 *.tfstate
 *.tfstate.*
-
-# Local env
+.DS_Store
 .env
 .env.*
+.idea/
+.pytest_cache/
+.ruff_cache/
+.terraform/
+.venv/
+.vscode/
+__pycache__/
+bin/
+coverage*
+coverage.out
+dist/
+node_modules/
