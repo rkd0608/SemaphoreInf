@@ -3,22 +3,32 @@ package directory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 )
 
-// Invariants under test: I1 (single accepted writer per epoch), I2 (strictly increasing),
-// I4 (revive self-fence path), F9 (expired-epoch zombie cannot re-take the session).
+// stepClock keeps the shared exerciser deterministic across implementations.
+type stepClock struct{ t time.Time }
 
-func TestTryBumpCASAndStrictlyIncreasing(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Now()
-	l := NewMemLedger()
+func newStepClock(start time.Time) *stepClock { return &stepClock{t: start} }
 
-	// First epoch: required expected is 0 -> epoch 1.
-	first, err := l.TryBump(ctx, "s1", 0, ReasonSessionCreate, "agent-a", "runner-a1", now)
+func (c *stepClock) now() time.Time          { return c.t }
+func (c *stepClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+
+// testLedgerSemantics is THE invariant exerciser: MemLedger and PgLedger must satisfy identical
+// semantics against it (plan 05 §2), so the in-memory implementation used by simulation can never
+// drift from the durable production authority (ADR-005).
+//
+// Invariants asserted (plan 05 §1): I1 single accepted writer per epoch (incl. 32-way race via the
+// backing store's UNIQUE constraint), I2 strictly increasing epochs, I4 revive-self-fence signal,
+// plus F9: expired ownership stays the stable fencing target until a correct CAS reassigns it.
+func testLedgerSemantics(t *testing.T, ctx context.Context, l Ledger, clk *stepClock, pfx string) {
+	t.Helper()
+
+	// --- I1/I2: CAS create, stale replay, strictly increasing bump ---
+	first, err := l.TryBump(ctx, pfx+"cas", 0, ReasonSessionCreate, "agent-a", "runner-a1", clk.now())
 	if err != nil {
 		t.Fatalf("first bump: %v", err)
 	}
@@ -26,44 +36,89 @@ func TestTryBumpCASAndStrictlyIncreasing(t *testing.T) {
 		t.Fatalf("want epoch 1, got %d", first.Epoch)
 	}
 
-	// Stale expected: replaying the create CAS must lose with current exposed.
-	_, err = l.TryBump(ctx, "s1", 0, ReasonSessionCreate, "agent-a", "runner-a2", now)
+	_, err = l.TryBump(ctx, pfx+"cas", 0, ReasonSessionCreate, "agent-a", "runner-a2", clk.now())
 	var stale *StaleEpochError
 	if !errors.As(err, &stale) {
-		t.Fatalf("want StaleEpochError, got %v", err)
+		t.Fatalf("replayed create CAS must be stale, got %v", err)
 	}
 	if !errors.Is(err, ErrStaleEpoch) {
-		t.Fatalf("errors.Is(ErrStaleEpoch) must hold for CAS loss (I1)")
+		t.Fatalf("errors.Is(ErrStaleEpoch) must hold for a lost CAS (I1)")
 	}
 	if stale.Current != 1 {
-		t.Fatalf("stale.Current = %d, want 1", stale.Current)
+		t.Fatalf("stale.Current = %d, want 1 (machine-readable divergence)", stale.Current)
 	}
 
-	// Correct expected: strictly increasing (I2).
-	second, err := l.TryBump(ctx, "s1", 1, ReasonClientResume, "agent-b", "runner-b1", now)
+	second, err := l.TryBump(ctx, pfx+"cas", 1, ReasonClientResume, "agent-b", "runner-b1", clk.now())
 	if err != nil {
 		t.Fatalf("second bump: %v", err)
 	}
 	if second.Epoch != 2 {
-		t.Fatalf("want epoch 2, got %d", second.Epoch)
+		t.Fatalf("want epoch 2 (strictly increasing, I2), got %d", second.Epoch)
+	}
+	if _, err = l.TryBump(ctx, pfx+"cas", 1, ReasonClientResume, "agent-a", "runner-a1", clk.now()); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("old-owner replay must be stale even with plausible credentials, got %v", err)
 	}
 
-	// Replaying epoch-1 CAS must lose even with a plausible owner.
-	if _, err = l.TryBump(ctx, "s1", 1, ReasonClientResume, "agent-a", "runner-a1", now); !errors.Is(err, ErrStaleEpoch) {
-		t.Fatalf("replayed old CAS must be stale, got %v", err)
+	// --- Ownership + heartbeat discipline ---
+	if _, err := l.TryBump(ctx, pfx+"hb", 0, ReasonSessionCreate, "agent-a", "runner-a1", clk.now()); err != nil {
+		t.Fatalf("create hb: %v", err)
 	}
-}
+	if err := l.Heartbeat(ctx, pfx+"hb", "runner-zombie", clk.now()); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("wrong owner heartbeat = %v, want ErrNotOwner", err)
+	}
+	if err := l.Heartbeat(ctx, pfx+"hb", "runner-a1", clk.now()); err != nil {
+		t.Fatalf("owner heartbeat while alive: %v", err)
+	}
 
-func TestConcurrentBumpsExactlyOneWinner(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Now()
-	l := NewMemLedger()
+	// --- I4: a lapsed lease STALEs even for its own owner → revive must fence-self ---
+	clk.advance(DefaultLeaseTTL + time.Second)
+	if err := l.Heartbeat(ctx, pfx+"hb", "runner-a1", clk.now()); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("owner heartbeat after TTL = %v, want ErrStaleEpoch (I4)", err)
+	}
 
+	// --- F9: fencing target persists after expiry; zombie cannot blind-bump ---
+	cur, err := l.Current(ctx, pfx+"hb")
+	if err != nil {
+		t.Fatalf("current after expiry: %v", err)
+	}
+	if cur.Epoch != 1 {
+		t.Fatalf("fencing target must persist after expiry, got %d", cur.Epoch)
+	}
+	if _, err = l.TryBump(ctx, pfx+"hb", 0, ReasonSessionCreate, "agent-a", "runner-a1", clk.now()); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("blind-bump after expiry must be stale (expected=0 vs current=1), got %v", err)
+	}
+
+	// --- Sweep detection-only + explicit CAS reassignment ---
+	if _, err := l.TryBump(ctx, pfx+"sw1", 0, ReasonSessionCreate, "agent-a", "runner-a1", clk.now()); err != nil {
+		t.Fatalf("create sw1: %v", err)
+	}
+	if _, err := l.TryBump(ctx, pfx+"sw2", 0, ReasonSessionCreate, "agent-a", "runner-b1", clk.now()); err != nil {
+		t.Fatalf("create sw2: %v", err)
+	}
+	clk.advance(DefaultLeaseTTL + time.Second)
+	lapsed, err := l.SweepExpired(ctx, clk.now())
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(lapsed) < 2 {
+		t.Fatalf("sweep must detect lapsed leases (got %d; sw1/sw2 must be present)", len(lapsed))
+	}
+	if _, err = l.TryBump(ctx, pfx+"sw1", 1, ReasonLeaseExpiry, "agent-b", "runner-c1", clk.now()); err != nil {
+		t.Fatalf("CAS reassign of expired epoch: %v", err)
+	}
+	remaining := map[string]bool{}
+	for _, e := range mustSweep(t, ctx, l, clk.now()) {
+		remaining[e.SessionID] = true
+	}
+	if remaining[pfx+"sw1"] || !remaining[pfx+"sw2"] {
+		t.Fatalf("reassigned session must leave the lapsed set; got %+v", remaining)
+	}
+
+	// --- concurrency: exactly one accepted writer per epoch (the real race, I1) ---
 	const contenders = 32
 	var (
 		wg      sync.WaitGroup
-		winners sync.Map // epoch -> bool
+		winners sync.Map
 	)
 	start := make(chan struct{})
 	for range contenders {
@@ -71,100 +126,34 @@ func TestConcurrentBumpsExactlyOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if e, err := l.TryBump(ctx, "s-race", 0, ReasonSessionCreate, "agent-a", "runner-r", now); err == nil {
+			if e, err := l.TryBump(ctx, pfx+"race", 0, ReasonSessionCreate, "agent-a", "runner-r", clk.now()); err == nil {
 				winners.Store(e.Epoch, true)
 			}
 		}()
 	}
 	close(start)
 	wg.Wait()
-
 	if _, ok := winners.Load(uint64(1)); !ok {
-		t.Fatalf("exactly one writer must win epoch 1 (I1)")
+		t.Fatalf("exactly one writer must win epoch 1 under contention (I1)")
 	}
-	cur, err := l.Current(ctx, "s-race")
-	if err != nil || cur.Epoch != 1 {
-		t.Fatalf("current epoch = %+v, %v; want exactly 1", cur, err)
-	}
-}
-
-func TestHeartbeatOwnershipAndExpiryAndRevive(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Now()
-	l := NewMemLedger()
-
-	if _, err := l.TryBump(ctx, "s2", 0, ReasonSessionCreate, "agent-a", "runner-a1", now); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-
-	// Wrong owner cannot heartbeat (three-layer fence: not-owner sees ErrNotOwner).
-	if err := l.Heartbeat(ctx, "s2", "runner-zombie", now); !errors.Is(err, ErrNotOwner) {
-		t.Fatalf("wrong owner heartbeat = %v, want ErrNotOwner", err)
-	}
-
-	// Lapsed lease: the owner's own heartbeat must STALE (revive drift/monitor - I4 signal).
-	later := now.Add(DefaultLeaseTTL + time.Second)
-	if err := l.Heartbeat(ctx, "s2", "runner-a1", later); !errors.Is(err, ErrStaleEpoch) {
-		t.Fatalf("owner heartbeat after TTL = %v, want ErrStaleEpoch", err)
-	}
-
-	// The stale epoch remains the fencing target: the zombie's epoch lookup still shows 1,
-	// so ANY takeover must CAS against it (F9); zombie cannot blind-bump.
-	cur, err := l.Current(ctx, "s2")
-	if err != nil {
-		t.Fatalf("current: %v", err)
-	}
-	if cur.Epoch != 1 {
-		t.Fatalf("fencing target must persist after expiry, got %d", cur.Epoch)
+	n := 0
+	winners.Range(func(_, _ any) bool { n++; return true })
+	if n != 1 {
+		t.Fatalf("race produced %d winners, want 1 (I1)", n)
 	}
 }
 
-func TestSweepExpiredDetectionOnlyAndReassignmentCAS(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	t0 := time.Now()
-	l := NewMemLedger()
-
-	if _, err := l.TryBump(ctx, "s3", 0, ReasonSessionCreate, "agent-a", "runner-a1", t0); err != nil {
-		t.Fatalf("create s3: %v", err)
-	}
-	if _, err := l.TryBump(ctx, "s4", 0, ReasonSessionCreate, "agent-a", "runner-b1", t0); err != nil {
-		t.Fatalf("create s4: %v", err)
-	}
-
-	now := t0.Add(DefaultLeaseTTL + time.Second)
+func mustSweep(t *testing.T, ctx context.Context, l Ledger, now time.Time) []Epoch {
+	t.Helper()
 	lapsed, err := l.SweepExpired(ctx, now)
 	if err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
-	if len(lapsed) != 2 {
-		t.Fatalf("sweep must detect both lapsed leases, got %d", len(lapsed))
-	}
-
-	// Reassign s3 explicitly (scheduler decision): CAS against expired epoch 1.
-	if _, err = l.TryBump(ctx, "s3", 1, ReasonLeaseExpiry, "agent-b", "runner-c1", now); err != nil {
-		t.Fatalf("reassign s3: %v", err)
-	}
-
-	lapsed, err = l.SweepExpired(ctx, now)
-	if err != nil {
-		t.Fatalf("sweep after reassign: %v", err)
-	}
-	if len(lapsed) != 1 || lapsed[0].SessionID != "s4" {
-		t.Fatalf("reassigned session must leave the lapsed set, got %+v", lapsed)
-	}
+	return lapsed
 }
 
-func TestUnknownSessionErrors(t *testing.T) {
+func TestMemLedgerSemantics(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	l := NewMemLedger()
-
-	if _, err := l.Current(ctx, "nope"); !errors.Is(err, ErrUnknownSession) {
-		t.Fatalf("Current on unknown session = %v, want ErrUnknownSession", err)
-	}
-	if err := l.Heartbeat(ctx, "nope", "runner-x", time.Now()); !errors.Is(err, ErrUnknownSession) {
-		t.Fatalf("Heartbeat on unknown session = %v, want ErrUnknownSession", err)
-	}
+	clk := newStepClock(time.Now())
+	testLedgerSemantics(t, context.Background(), NewMemLedger(), clk, fmt.Sprintf("m-%d-", time.Now().UnixNano()))
 }

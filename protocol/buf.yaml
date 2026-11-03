@@ -1,11 +1,15 @@
 # buf v2 — contract wall: lint STANDARD (naming/style) + FILE breaking detection.
 # All wire contracts live here; hand-rolled JSON may never be the source of truth (plan 08 §4).
+# PACKAGE_VERSION_SUFFIX is off deliberately: semaphore-session-protocol is pre-1.0 and its
+# package naming is `*.v0` by design (plan README naming table). Bump to v1 = protocol GA.
 version: v2
 modules:
   - path: proto
 lint:
   use:
     - STANDARD
+  except:
+    - PACKAGE_VERSION_SUFFIX
 breaking:
   use:
     - FILE

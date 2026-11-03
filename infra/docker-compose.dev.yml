@@ -31,21 +31,9 @@ services:
       - chdata:/var/lib/clickhouse
       - ./devscripts/ch-init.sql:/docker-entrypoint-initdb.d/ch-init.sql:ro
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: semaphore
-      MINIO_ROOT_PASSWORD: semaphoresecret
-    ports:
-      - "9000:9000"  # note: clickhouse also maps 9000; minio console on 9001, api on 9002
-      - "9001:9001"
-      - "9002:9000"
-    # actual api exposed on 9002 to avoid the clickhouse clash; service discovery documented in docs
-    volumes:
-      - miniodata:/data
+  # minio (object store for snapshot manifests) re-enters at Wave 2 with the snapshot work —
+  # pulled out of dev compose at Wave 1 to keep the dev plane minimal (pg is the authority).
 
 volumes:
   pgdata:
   chdata:
-  miniodata:

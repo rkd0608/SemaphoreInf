@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package semaphore.session.v0;
+
+option go_package = "github.com/semaphoreinf/platform/pkg/protocol/sessionpb;sessionpb";
+
+// Typed platform-layer payloads (ADR-011 + plan 02 §5). OpenAI-Realtime-aligned media/text
+// events keep flowing through Envelope.payload_json (browser-native JSON); what crosses
+// internal boundaries and the SDK are THESE typed events — they are the continuity contract.
+
+// Why a logical session lost its model state. Honest-by-design (F8/F14/F16 in plan 06):
+// the client Observable must never guess.
+enum StateLossReason {
+  STATE_LOSS_REASON_UNSPECIFIED = 0;
+  // Engine/runner died and no valid checkpoint manifest survived (CH-12 fallback exhausted).
+  STATE_LOSS_REASON_STATE_UNRECOVERABLE = 1;
+  // Region/pool lost; cross-region restore is out of MVP scope (plan 06 §3).
+  STATE_LOSS_REASON_REGION_LOST = 2;
+  // Checkpoint verified corrupt and previous manifest also unusable.
+  STATE_LOSS_REASON_CHECKPOINT_CORRUPT = 3;
+  // state_schema_version cannot be migrated by the adapter (G4).
+  STATE_LOSS_REASON_SCHEMA_MIGRATION_FAILED = 4;
+  // Engine-native lease eviction finalized without a platform checkpoint (CH-26).
+  STATE_LOSS_REASON_ENGINE_EVICTED = 5;
+}
+
+enum RejectionReason {
+  REJECTION_REASON_UNSPECIFIED = 0;
+  // Admission frontier says no safe slot exists right now; retryable.
+  REJECTION_REASON_CAPACITY = 1;
+  // Tenant quota exhausted before touching shared fleet (F22).
+  REJECTION_REASON_QUOTA = 2;
+  // Per-tenant reconnect/token bucket tripped (F5).
+  REJECTION_REASON_RATE_LIMITED = 3;
+  // model_revision not present in any healthy pool.
+  REJECTION_REASON_MODEL_UNAVAILABLE = 4;
+}
+
+// Client -> platform: resume a logical session after a transport loss.
+// Takeover semantics: last resume wins; the previous client receives SessionTakenOver.
+message ResumeRequest {
+  string session_id = 1;
+  string resume_token = 2;
+  // Highest seq the client has seen per kind stream; enables at-least-once + dedupe (I3).
+  uint64 last_acked_seq = 3;
+}
+
+// Platform -> client: resume honored. Everything the user actually heard BEFORE the drop is
+// committed (ADR-011); output the client never acked is re-negotiated through the ledger.
+message ResumeAccepted {
+  uint64 lease_epoch = 1;
+  // First output seq the server will send under the new epoch (no duplicates, no gaps).
+  uint64 resume_from_seq = 2;
+  // Gateway-assigned monotonic clock value the resumed stream starts from.
+  uint64 session_clock_base_ns = 3;
+}
+
+// Platform -> client (terminal for the logical session): state is gone, with a reason.
+message StateLost {
+  StateLossReason reason = 1;
+  string detail = 2;
+}
+
+// Client -> gateway -> runner: binds emitted chunks to what the user actually heard.
+// Drives the playback ledger; resume context = committed(heard) range ONLY (ADR-011).
+message PlaybackAck {
+  uint64 chunk_start_seq = 1;
+  uint64 chunk_end_seq = 2;
+  // Client-side played-through position expressed in session_clock domain via gateway mapping.
+  uint64 played_through_clock_ns = 3;
+}
+
+// Platform -> previous client after another resume took over the session (CH-29).
+message SessionTakenOver {
+  string detail = 1;
+}

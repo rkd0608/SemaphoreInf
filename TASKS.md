@@ -17,15 +17,29 @@ Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 - [x] Install buf on dev machine (`make buf-install`) and run first `make generate` — DONE: buf 1.75.0 + protoc-gen-go v1.36.12 via go install; `make green` verified `CODEGEN_BUILD_GREEN`
 
 ## Wave 1 — Core (concurrency 2)  [blocked by: buf generate green in CI]
-- [~] **Core agent:** directory pkg — epoch ledger (CAS insert on (session_id, lease_epoch)),
+- [x] **Core agent:** directory pkg — epoch ledger (CAS insert on (session_id, lease_epoch)),
       lease heartbeats, expiry sweeper, invariants I1–I6 unit tests
-      → STEP 1 DONE (MemLedger + CAS + sweeper detection-only; I1/I2/I4/F9 green under `-race`).
-        Remaining in Wave 1 Core: Postgres CAS adapter + typed event vocabulary finalization.
-- [ ] **Core agent:** protocol v0 finalization — typed event vocabulary (OpenAI-Realtime-aligned
+      → DONE in 2 commits: MemLedger + CAS + sweeper detection-only (I1/I2/I4/F9 under `-race`),
+        then PgLedger+ADR-005 integration: one shared invariant exerciser passes BOTH
+        implementations (32-way CAS race through the Postgres PK guard included).
+        `make test-pg` runs it; CI runs it against a postgres:16 service (ADR-005).
+        NOTE: pgx v5.12 requires go ≥1.25 → module bumped go 1.25.0 (CI updated to match).
+- [x] **Core agent:** protocol v0 finalization — typed event vocabulary (OpenAI-Realtime-aligned
       + platform events), envelope rules (02 §5)
-- [~] **Sim agent:** bench deterministic fleet simulator skeleton + scenario format harness
+      → DONE: `events.proto` — StateLossReason/RejectionReason enums + ResumeRequest/
+        ResumeAccepted/StateLost/PlaybackAck/SessionTakenOver; Envelope grew a typed
+        `oneof platform_event` (additive, FILE-breaking safe). OpenAI-aligned media/text
+        stays JSON-over-payload_json per decision in events.proto header comment.
+        buf lint STANDARD green (PACKAGE_VERSION_SUFFIX off, documented: v0 is pre-1.0 by design).
+        PlaybackAck wired now = the playback-ledger contract Wave 2 builds against (ADR-011).
+- [x] **Sim agent:** bench deterministic fleet simulator skeleton + scenario format harness
+      → DONE (merge gate passed: 12 pytest + ruff green, verified independently by coordinator).
+        FleetSnapshot/SimClock/5 fault injectors/CH-01..30 declarative catalog (CH→I1–I6+B1–B4
+        mapping auditable per plan 05). Scaffold stub `bench/scenarios/` removed at merge.
+        Seams (`apply_fault`, `script_for`, `catalog.run`) raise NotImplementedError → Wave 4.
 
-## Wave 2 — Transport (concurrency 3)  [blocked by: Wave 1 mocks green]
+## Wave 2 — Transport (concurrency 3)  [UNBLOCKED 2026-11-03: Wave 1 green — MemLedger is the
+      dev-time authority mock + typed event contract landed; GPU nodes still pending founder]
 - [ ] Gateway (WS per-event ≤1ms budget; epoch filter O(1); playback.ack ingestion)
 - [ ] Agent+Runner (supervision, revive-self-fence CH-07, snapshot manifest-last)
 - [ ] Adapter vLLM-Omni sidecar omni (MiniCPM-o 4.5 first) + G1 protocol conformance runnable

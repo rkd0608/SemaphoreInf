@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package semaphore.session.v0;
 
+import "semaphore/session/v0/events.proto";
+
 option go_package = "github.com/semaphoreinf/platform/pkg/protocol/sessionpb;sessionpb";
 
 // Envelope wraps every client-facing event AND every internal hop (gateway↔runner↔metering).
@@ -19,6 +21,15 @@ message Envelope {
   uint64 session_clock_ns = 5;
   // Opaque until typed events land (Wave 1 finalizes vocabulary; Wave 3 generates typed payloads).
   bytes payload_json = 6;
+  // Typed platform payloads: the continuity contract (ADR-011). Media/text vocabulary keeps
+  // flowing through payload_json as browser-friendly JSON; internal hops use the oneof.
+  oneof platform_event {
+    ResumeRequest resume_request = 7;
+    ResumeAccepted resume_accepted = 8;
+    StateLost state_lost = 9;
+    PlaybackAck playback_ack = 10;
+    SessionTakenOver session_taken_over = 11;
+  }
 }
 
 // POST /v1/sessions contract. `created=false` on idempotent replay of an existing session.
@@ -37,4 +48,6 @@ message CreateSessionResponse {
   bool created = 4;
   // Error/rejection taxonomy follows plan 06 F-table reason codes (retryable vs terminal).
   string rejection_reason = 5;
+  // Machine-readable code; rejection_reason is the human detail (create.go maps doc 06 rows).
+  RejectionReason rejection_code = 6;
 }
