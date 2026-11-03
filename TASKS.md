@@ -40,6 +40,11 @@ Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 
 ## Wave 2 — Transport (concurrency 3)  [UNBLOCKED 2026-11-03: Wave 1 green — MemLedger is the
       dev-time authority mock + typed event contract landed; GPU nodes still pending founder]
+      Lanes running (background agents): Gateway (pkg/gateway), RunnerAgent (pkg/agent + runner/),
+      Adapter (adapters/). Wall = ADR-013. All three never commit (coordinator gates + commits).
+- [~] **Coordinator:** merge gate — full sweep + depguard arch-boundary rules enabled in
+      .golangci.yml once lane package sets stabilize (plan 08 §5: transport→service→domain,
+      directory-only DB access, placement pure). CI go-lint job (golangci v2.15) landed.
 - [ ] Gateway (WS per-event ≤1ms budget; epoch filter O(1); playback.ack ingestion)
 - [ ] Agent+Runner (supervision, revive-self-fence CH-07, snapshot manifest-last)
 - [ ] Adapter vLLM-Omni sidecar omni (MiniCPM-o 4.5 first) + G1 protocol conformance runnable

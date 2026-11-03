@@ -12,18 +12,22 @@ linters:
     - sloglint       # structured logging discipline (log/slog)
     - nakedret       # naked returns in complex funcs
     - misspell
-    - gci            # import ordering
     - copyloopvar
   settings:
     sloglint:
-      context: attr-only
       static-msg: true
   exclusions:
     generated: lax
 
 formatters:
   enable:
+    - gci            # import ordering (v2: gci is a formatter, not a linter)
     - gofumpt        # stricter gofmt
   settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/semaphoreinf/platform)
     gofumpt:
       module-path: github.com/semaphoreinf/platform

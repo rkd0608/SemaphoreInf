@@ -36,6 +36,20 @@ jobs:
         env:
           SEMA_TEST_PG: postgres://semaphore:semaphore@localhost:5432/sessions?sslmode=disable
 
+  go-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: golangci-lint (v2 rulebook — plan 08 §4; banned/deprecated constructs fail)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15
+      - name: Formatter compliance (gci import ordering + gofumpt)
+        run: golangci-lint fmt --diff
+
   protobuf-lint:
     runs-on: ubuntu-latest
     steps:
