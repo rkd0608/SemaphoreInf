@@ -14,11 +14,13 @@ Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 - [x] runner/ + adapters/ + bench/ python package skeletons (ruff-managed)
 - [x] infra/ providers.yaml + dev compose + terraform placeholder
 - [x] docs/adr/0001..0012 from plan 03
-- [ ] Install buf on dev machine (`make buf-install`) and run first `make generate`
+- [x] Install buf on dev machine (`make buf-install`) and run first `make generate` — DONE: buf 1.75.0 + protoc-gen-go v1.36.12 via go install; `make green` verified `CODEGEN_BUILD_GREEN`
 
 ## Wave 1 — Core (concurrency 2)  [blocked by: buf generate green in CI]
 - [~] **Core agent:** directory pkg — epoch ledger (CAS insert on (session_id, lease_epoch)),
       lease heartbeats, expiry sweeper, invariants I1–I6 unit tests
+      → STEP 1 DONE (MemLedger + CAS + sweeper detection-only; I1/I2/I4/F9 green under `-race`).
+        Remaining in Wave 1 Core: Postgres CAS adapter + typed event vocabulary finalization.
 - [ ] **Core agent:** protocol v0 finalization — typed event vocabulary (OpenAI-Realtime-aligned
       + platform events), envelope rules (02 §5)
 - [~] **Sim agent:** bench deterministic fleet simulator skeleton + scenario format harness
