@@ -1,0 +1,108 @@
+{
+  "pins": {
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "engine_contract_version": "v0.32.0",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+    "stimulus": {
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+      "sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+      "purpose": "upstream response-required question fixture; not the reference voice"
+    }
+  },
+  "qualification_complete": false,
+  "budget_usd": 29.2,
+  "budget_reservation_id": "8b6ea23bb9554b11919f54b0cd9d5372",
+  "conservative_compute_envelope_usd": 9.833,
+  "compute_rate_basis": {
+    "cpu_prepare_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7.0,
+    "source": "https://modal.com/pricing",
+    "checked_on": "2026-11-04"
+  },
+  "phases": [
+    {
+      "source_canary": {
+        "scope": "CPU fixtures only",
+        "probe_imported": true,
+        "cumulative_audio_ms": 2800,
+        "history_fixture_passed": true
+      },
+      "stimulus": {
+        "source": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+        "wave_sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+        "pcm_sha256": "770a6f677f0b0ec83675d127cab90723cc9b204af063dbebe03e2222383a9bc2",
+        "sample_rate_hz": 16000,
+        "bytes": 192000,
+        "unpadded_bytes": 175014
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "legacy_decoder_package_path": "/tmp/semaphore-vocoder-namespaces",
+      "status": "prepared",
+      "pins": {
+        "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+        "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+        "engine_contract_version": "v0.32.0",
+        "model": "openbmb/MiniCPM-o-4_5",
+        "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+        "stimulus": {
+          "url": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+          "sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+          "purpose": "upstream response-required question fixture; not the reference voice"
+        }
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "model_path": "/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728",
+      "download_bytes": 19991465261,
+      "job_run_id": "5ee1a8ac42814e8cbeffb00fb2ed9783",
+      "sandbox_id": "sb-01M6KA0ZWNYARAZRMNWVEN52J6"
+    },
+    {
+      "status": "fail",
+      "phase": "gpu",
+      "error_type": "ConflictError",
+      "error": "Modal Sandbox is shutting down."
+    }
+  ],
+  "elapsed_s": 1948.411,
+  "cleanup_verified": true,
+  "active_gpu_sandboxes_after_cleanup": 0,
+  "actual_billing_verified": false,
+  "postmortem": {
+    "sandbox_id": "sb-DlXeo1Nv9pPt4E0QH220AC",
+    "observed_history_gate_passed_before_soak": true,
+    "history_gate_evidence_scope": "inferred from guarded live soak-start signal; detailed gate report lost",
+    "last_observed_checkpoint": {
+      "elapsed_s": 1383,
+      "audio_chunks": 439,
+      "source": "live probe stdout consumed by host"
+    },
+    "one_hour_soak_passed": false,
+    "final_probe_report_recovered": false,
+    "original_shutdown_cause": "unresolved",
+    "retained_provider_status": "GENERIC_STATUS_TERMINATED; Container terminated due to user termination request",
+    "termination_status_limit": "retained status is after cleanup; it does not establish the initial cause",
+    "current_run_cached_reports_adopted": false,
+    "local_post_run_fixes": [
+      "retain invocation ID, sandbox ID and last in-memory checkpoint on stream/report-fetch errors",
+      "capture poll status before cleanup",
+      "record cgroup host RAM in the final report and stop at 95% of visible limit"
+    ],
+    "fixes_gpu_retested": false,
+    "no_retry_started": true
+  }
+}

@@ -1,0 +1,548 @@
+{
+  "schema_version": 1,
+  "scope": "experimental source: typed Stage0/AR KV/request capture, RNG staging, isolated native KV target copy and quarantined parked AR registration/detach; not all-stage apply/activation, process RNG activation, complete resource absence or GPU qualification",
+  "upstream_repository": "https://github.com/vllm-project/vllm-omni.git",
+  "base_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+  "extension_version": "semaphore-session-state-v0.26-experimental",
+  "candidate_image": null,
+  "patches": [
+    {
+      "path": "patches/0001-explicit-resource-release.patch",
+      "sha256": "00c2f5cce360e5d4e96d79ed6729dbff629b2efc3d51e890358e08ebe25171c3"
+    },
+    {
+      "path": "patches/0002-state-inventory-and-resident-barrier.patch",
+      "sha256": "26e28559c67f097d19b55a0728f2157a66a879d3ec5a8f23fa7ac1912ae8610b"
+    },
+    {
+      "path": "patches/0003-confirmed-shm-cleanup.patch",
+      "sha256": "9c3a01cafaf91b1395ff866481c8063d52e29aaf0e0c8d4a9115c6d579c11565"
+    },
+    {
+      "path": "patches/0004-scheduler-ownership-and-finished-state.patch",
+      "sha256": "f70d59f63ade7573a177ff18522594b379efca22348ef78c506975334301ba7d"
+    },
+    {
+      "path": "patches/0005-confirmed-receiver-drain.patch",
+      "sha256": "4987bf311c8e593a40cee8229166f141ed063a95def9864ab321372f3a17fc0b"
+    },
+    {
+      "path": "patches/0006-worker-receive-generation-fence.patch",
+      "sha256": "e6f2602c9ed3a873c67881331ce66b2dcf8e0ca056d64ea7043e2f6069f4d184"
+    },
+    {
+      "path": "patches/0007-worker-payload-idle-observation.patch",
+      "sha256": "ea14e749ad7c5df00f5d684d5b057dbeb1b64b28c1fe950f39a8371ad0bf266d"
+    },
+    {
+      "path": "patches/0008-worker-async-output-ownership.patch",
+      "sha256": "fbc719e46cd1a25b430d706ff491a3ba3d0f00ceda08191d568b162a80c4a41f"
+    },
+    {
+      "path": "patches/0009-idle-worker-feedback-retirement.patch",
+      "sha256": "656bbd0274d12ccbe9c18d838fefe6b3245d8ae70bdf51639ab8d01153677470"
+    },
+    {
+      "path": "patches/0010-disabled-native-kv-observation.patch",
+      "sha256": "bb7c5922ebf525b869dd0dffbd5fae886c7aed2744b53f2901f2ebbb13ad8a48"
+    },
+    {
+      "path": "patches/0011-local-shm-mapping-ownership.patch",
+      "sha256": "8fb0c5817ada50049eed1f3abdb3e5b0065ef0e76c96ebc98a44ce509f6e36c8"
+    },
+    {
+      "path": "patches/0012-chunk-transport-idle-observation.patch",
+      "sha256": "a34ca4b38c20e1016f6fac7976d0ba1d2d9a38a4fb8b826006fd0a20fd15bc33"
+    },
+    {
+      "path": "patches/0013-idle-vocoder-reference-retirement.patch",
+      "sha256": "f6c96a96e09963fb9758c62b38f0c6f3437ace29e6ca887c62911e7a1b4a7013"
+    },
+    {
+      "path": "patches/0014-private-whole-euler-graph-retirement.patch",
+      "sha256": "0c934bdcf745253723a17df5e8130773496f55db651a6c843a0e654bcfba7c36"
+    },
+    {
+      "path": "patches/0015-private-hift-and-cfm-graph-retirement.patch",
+      "sha256": "cec09547f2a6e56bb7d38fd8d1aea0afa983684664b447652b4edc09332e28dd"
+    },
+    {
+      "path": "patches/0016-terminal-encoder-graph-retirement.patch",
+      "sha256": "61ea7f334d360716161e60d6ef52cd76f43f6fb51bfe70fc572d420ac321ed2b"
+    },
+    {
+      "path": "patches/0017-idle-builtin-sampling-retirement.patch",
+      "sha256": "2cb6020c542744f308805ab08a19a2f21cf283fde6a23c3bf09219544280a53e"
+    },
+    {
+      "path": "patches/0018-local-output-prefix-drain.patch",
+      "sha256": "5f0437c1d90f1792997f5849c48184425f35faa0b23db7c26ff6069fa8b63544"
+    },
+    {
+      "path": "patches/0019-local-execution-future-ownership.patch",
+      "sha256": "04b72362dbaf58c539b8d189909cc57f2b14bd35b793eecb094c7f03387e2fc4"
+    },
+    {
+      "path": "patches/0020-stage0-component-state-codec.patch",
+      "sha256": "438c615b68ed40d75832d01725adf9f8557323bd139447cfdb22808cde43c17f"
+    },
+    {
+      "path": "patches/0021-private-stage0-worker-capture.patch",
+      "sha256": "a5021c6fd6ef65a79683437eda04ca29d983736bad136689889fd89034746566"
+    },
+    {
+      "path": "patches/0022-full-attention-kv-component.patch",
+      "sha256": "d716cea7451d9dfed0000bb4cd160953db3118e3e9ad6542ed4cbe3197e33145"
+    },
+    {
+      "path": "patches/0023-native-kv-target-reservation.patch",
+      "sha256": "31028af656dc91775ad937a14cb88e7ad17fe7e9e6601a81e33376e3a1164ab9"
+    },
+    {
+      "path": "patches/0024-native-request-state-component.patch",
+      "sha256": "60745f6cabf92398e3eb1fd02cd7d8269b8b83a517a172a0569e3d01a2960c68"
+    },
+    {
+      "path": "patches/0025-quarantined-ar-installation.patch",
+      "sha256": "b76c51bc69fb8685df721c8c1aed4c03ea6f9fb89373dbbfb10b75b1df56401c"
+    },
+    {
+      "path": "patches/0026-initialized-context-idle-barrier.patch",
+      "sha256": "d72461240258a34db4207a9531b19924d151c1c193e5a96d9a2c0325065f8d97"
+    },
+    {
+      "path": "patches/0027-bounded-scalar-inventory.patch",
+      "sha256": "f86942240a2bfc6c84c90ff3511c5126b931c1a79ca10b53c143a265a1c72428"
+    }
+  ],
+  "files": [
+    {
+      "path": "docs/design/feature/async_chunk.md",
+      "base_sha256": "fd12d7198614822f9e6c2cc2e3ae07596627b9ae5428cf4c4dc54b13083f8134",
+      "patched_sha256": "e7583fe38167dd74cad26b6226f19d2015269a5406544e0e0959fffbba3dca5a"
+    },
+    {
+      "path": "docs/design/feature/omni_connectors/shared_memory_connector.md",
+      "base_sha256": "5243fd6a918309129f7161e77f6d2183346648687fbe20572baa06ab17390b15",
+      "patched_sha256": "c748d4090f879117626606775fa1b24d7d45e2ad2d04f5ce2526761a24914715"
+    },
+    {
+      "path": "docs/design/minicpm_o45_mrv2_performance.md",
+      "base_sha256": "c9f152e4217d486a684cc2c55245dbfbfa4ff42f46c87f21e710dc45ec8580d5",
+      "patched_sha256": "65fb75b272fb961bd4714b8cadddb5345f5720472eb8604de85a1c903ec10569"
+    },
+    {
+      "path": "docs/serving/realtime_duplex_api.md",
+      "base_sha256": "63a19795ccd2e46866a3563a1f76f738c944e870ab87315d0c63c49ff87eba83",
+      "patched_sha256": "a42a92b3ba755b3f95a647970476db7beb2e486613ee38fbb0458fc07d9c87c9"
+    },
+    {
+      "path": "tests/distributed/omni_connectors/test_basic_connectors.py",
+      "base_sha256": "929fc0e27b942bcebec2d207c0f9510b2dedae6d0005e0d94dda693b3a35ade5",
+      "patched_sha256": "1b77758f3b48f281b3ae43be1da3e12f2e40686a2d6e2fa6106276462d573d43"
+    },
+    {
+      "path": "tests/engine/duplex/test_session_manager.py",
+      "base_sha256": "0ea884724f7700bf7457564c7db6d27850ae8cc73090b44e6d246b4e51e3f67a",
+      "patched_sha256": "3edca79ebf3c3e3d4d6dc62cd6b2c4b361841fc7a4925608741016592a4b68eb"
+    },
+    {
+      "path": "tests/worker/test_async_output_ownership.py",
+      "base_sha256": null,
+      "patched_sha256": "c82723db6966969ff456e15028dfe59cc6b3f1334b3219f64c6df38f5e2bd755"
+    },
+    {
+      "path": "tests/worker/test_disabled_kv_transfer.py",
+      "base_sha256": null,
+      "patched_sha256": "36a02c68df8bc625a6ad6dda2120d5895aecfe100d29a493f6d0b9ee5447bf37"
+    },
+    {
+      "path": "tests/worker/test_idle_feedback.py",
+      "base_sha256": null,
+      "patched_sha256": "1c9f3c4c773f1eae91d8af2c103251dba90ac833a1064c83d0d45802b7d03565"
+    },
+    {
+      "path": "tests/worker/test_omni_connector_mixin.py",
+      "base_sha256": "b68104903e0b67a9f87b249d15b0f66cfc0c095edb7d346290b1d501ac6a0bff",
+      "patched_sha256": "576085c111056aec0a6b08c7e6b91459a56c3d81756a060c10fc4a673b06b483"
+    },
+    {
+      "path": "tests/worker/test_payload_io_fence.py",
+      "base_sha256": null,
+      "patched_sha256": "00a26a11ff4f1a5c3a1182ba84afcad71efd0361084c0272e73d30f2355bb2ad"
+    },
+    {
+      "path": "vllm_omni/core/sched/session_inventory.py",
+      "base_sha256": null,
+      "patched_sha256": "f86a40ae0bcb87ec65b0f96002c6f701003f694638aae3c955f52f1d9e7f03c1"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/connectors/shm_connector.py",
+      "base_sha256": "3023c3e53b250ab7e8457d8854aa7b51cacc020deec07332f05fde98f19cd6ac",
+      "patched_sha256": "dbc1696844095d3b3998f8fb8d61f32045aea867783b3068a12d8282216de7e4"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/model_runner/omni_connector_payload_transport.py",
+      "base_sha256": "01037cec2bbfb619f97bbd074dc5628cd9967003486e06effed4e3ed2dd5712d",
+      "patched_sha256": "40efc6ee3dff563417c08d496171c2af7ef3e43933358abd1e369c8efeee1d45"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py",
+      "base_sha256": "b472101cd3023f190e707f551c5ebc01e0c45de58d7709c057667644773445f8",
+      "patched_sha256": "0da7afd3b21010bd24c17f8f122787b198df578a3cbb4a81169781dd3ee90a53"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py",
+      "base_sha256": null,
+      "patched_sha256": "f7fccb0d46b25edd5dbc437f9b3e1c8bd1e956ec42dd3f1baf97cba3dddaccab"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/transfer_adapter/base.py",
+      "base_sha256": "0cd25f5395b16034b5203feb2c11866092bcf2759c2ecdfe3c9c6d7aa7f45ea5",
+      "patched_sha256": "603b9fea244523ec36016b6c8a59803dbab028d3c1a7be0f6a01e71c347c2f80"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py",
+      "base_sha256": "bf08ffcc679b6dcca348d3ea78785ec43cfa9cd765a68d76b1edb6c5d17767e9",
+      "patched_sha256": "ec8c32d719f0b011bdffe4ee6a6e3a7357be841706b908c6e4258db6ba8e17ca"
+    },
+    {
+      "path": "vllm_omni/distributed/omni_connectors/utils/shm_ownership.py",
+      "base_sha256": null,
+      "patched_sha256": "8e7389d831bf330d92dcf50abc51ac5f85348923867ded6e0a213d7e47fd9931"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/contracts.py",
+      "base_sha256": "5d38f98aaf65511f21e388459a6995945d18fe448416c8255033eb612b4ddb6f",
+      "patched_sha256": "8ad87971a3138cc259e233eb6826bbbae6b866edb417200787331f5eec775795"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/delivery.py",
+      "base_sha256": "08239323d90b367b6d9c79dffc166a9a11b4d57661510f359d615450e9d847c3",
+      "patched_sha256": "b3ac39312efdc2ac450c7311e5f0f9e315290570d1e5bbb1b6aa28ed7f7fcebd"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/messages.py",
+      "base_sha256": "62f013025482492ff9de5ad56bbabaf9f4d561d8d36e86e53713136805f80266",
+      "patched_sha256": "bd652cd7160b53b67761719031795d796fbb09f4743ca60a51ed5ca082af5328"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/session/manager.py",
+      "base_sha256": "cf21c4a6666e8e8caf0b8419df8e7fbfaf98d94f3044a49d25bb396521bea7ce",
+      "patched_sha256": "0ed3ebc74afb7890fedb31caa4ee8e9f7362382545573248d827bd3dbbb4506a"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/session/quiesce.py",
+      "base_sha256": null,
+      "patched_sha256": "47400cfa0c9390f8a8845d8f058a5703714c2d38da20d689791784a4acee7259"
+    },
+    {
+      "path": "vllm_omni/engine/duplex/session/runner.py",
+      "base_sha256": "b23fb6ff6537697e1425b348df9f7b2d3cc4b47735c649938266949eb8cd3542",
+      "patched_sha256": "1579672254a22002c6133e66dc1bef5468e17bfed35d31a52ee656c15778822b"
+    },
+    {
+      "path": "vllm_omni/engine/duplex_omni_engine.py",
+      "base_sha256": "061b90d283a153c98f69f1ec5cf6cd218bc5af06e0b7acb48f6ff45843db27a7",
+      "patched_sha256": "16ed865643f1468516ac5cc6cd8d5a374e5f4365bfe0ba9bf5c5fddb11d101a9"
+    },
+    {
+      "path": "vllm_omni/engine/duplex_orchestrator.py",
+      "base_sha256": "066c1a89fdc38020c962e3b35d8691c0058c953081590d4611b5c63b9ebd952d",
+      "patched_sha256": "f1edb8249931ff09cc3b2be13365db690372e1a397300b526cded702f31472cb"
+    },
+    {
+      "path": "vllm_omni/engine/executor_ownership.py",
+      "base_sha256": null,
+      "patched_sha256": "75da956487c2bea40f9bc0f94416ce1e5f96ec7615aac932d68b9dc445075b7d"
+    },
+    {
+      "path": "vllm_omni/engine/output_prefix.py",
+      "base_sha256": null,
+      "patched_sha256": "54b1d9db124a300b87a4e2ecee81d66b2d97ae9b1ff3cc92c7c71e35862bed17"
+    },
+    {
+      "path": "vllm_omni/engine/stage_engine_core_proc.py",
+      "base_sha256": "cd6656864558141a04a298f00e3c65ef4766836b6ffe50d55f127a80d00f629c",
+      "patched_sha256": "2f79788f0953ccf12795c967a779a8b9ba725ee48bac4d165a9c62318f5f8fc4"
+    },
+    {
+      "path": "vllm_omni/engine/stage_phase_lock.py",
+      "base_sha256": "397fa55f9069ec8f19e2bf1c8016a7e69b884848d42a55f606b6fc2d44ac6423",
+      "patched_sha256": "397fa55f9069ec8f19e2bf1c8016a7e69b884848d42a55f606b6fc2d44ac6423"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py",
+      "base_sha256": "f3df43693b992d095b8320edbb988954eeb2c927e17d22ec864c2a86053f0a4b",
+      "patched_sha256": "412fdf81f6d8a14aa065d717c3d8c66fb791b51d439b744797b864f99b48dbd1"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py",
+      "base_sha256": "459959d6383071c1608e6ab34563cb29700803e4d684cb4e593f5ec7a8a2202a",
+      "patched_sha256": "8e96cf697f7a394af9fcf4b0325919f61b464ecd6b21bc47db56859a2aeb6322"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py",
+      "base_sha256": null,
+      "patched_sha256": "70e1f9b25559b042a079a048946ac35504842019d7aa11023935324800d5f736"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph.py",
+      "base_sha256": "b8c4b544975c2eaa179a6f164ac0e1cbf40fdb4f7e081b527b5fbb90ecc571f5",
+      "patched_sha256": "b8c4b544975c2eaa179a6f164ac0e1cbf40fdb4f7e081b527b5fbb90ecc571f5"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph_lifetime.py",
+      "base_sha256": null,
+      "patched_sha256": "2fe56edb890e44aef0fa51ac055ea749bb5eae4fc5f286d97d61da158a3e1c2a"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/flow_encoder_graph.py",
+      "base_sha256": "5928fa5f444c0e406bbd94b8fcaff0adc56ee6bf7d992af35bcf0ab0ac6a2e7e",
+      "patched_sha256": "ab74d24d8fa5135e171910dbe02d999a6a5642fc9c3ff43db67af0367e3843c6"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py",
+      "base_sha256": "4cb48827508a435bc9d93a5d3f462745de6424822b86736e1c8374276a66a9c4",
+      "patched_sha256": "de145ae5968e3ee52306a6f501fa46636b3ac23142f83cc204600b3f4d2f616f"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py",
+      "base_sha256": "b9cb65acd90808a5b1e6f9894cf1f49f11a6cdeaa5787a1f378aa9db36d8d5f8",
+      "patched_sha256": "a271bedce7526249fe9fbd7fae7da2525ee765fdfbaba97a53cc277446d88964"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py",
+      "base_sha256": "a79d24c63a3eea506c83945a545ccb73913faf48f9e44ca09c70c45ae12ea83a",
+      "patched_sha256": "bceb71995dc8fd64543ce3d7969b6eb4cad439f60f3221da8388792e62e69b7d"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/private_graph_lifetime.py",
+      "base_sha256": null,
+      "patched_sha256": "f0f13113510733665eb091ac412b3361baadd9ba35082829796993c6b1b0ed3d"
+    },
+    {
+      "path": "vllm_omni/model_executor/state_inventory.py",
+      "base_sha256": null,
+      "patched_sha256": "987e5ddf9fa692bae6e62431f6f26d18921562e283a66b6a68cac9cf10607fc6"
+    },
+    {
+      "path": "vllm_omni/protocol/duplex/events.py",
+      "base_sha256": "1f3c11167637a4ea99e5e771ccd762584b215db8cf4c8ab4f61eea5f6146a8f4",
+      "patched_sha256": "0ae7ac5137549db32e14f2e280c60f8c7aedc626ace6704fd113531b951c1672"
+    },
+    {
+      "path": "vllm_omni/worker/ar_kv_codec.py",
+      "base_sha256": null,
+      "patched_sha256": "d3eb30b20400e5e84a20fdd03d19608f40ef1a927cc4eea28a19bfc8870943a6"
+    },
+    {
+      "path": "vllm_omni/worker/ar_restore_install.py",
+      "base_sha256": null,
+      "patched_sha256": "8687c189a5790079099188195dea06d1baf20e521d899ed3c5442188a719ae21"
+    },
+    {
+      "path": "vllm_omni/worker/async_output_ownership.py",
+      "base_sha256": null,
+      "patched_sha256": "5dd56faef48295d0501b4650ffa017da0adc6ba391bb77bac77bacefbb8c47ac"
+    },
+    {
+      "path": "vllm_omni/worker/base.py",
+      "base_sha256": "2fbcd67903f322ad22605b8a2d6c8de1700d2a187f0180abae0d5d6b1142ad60",
+      "patched_sha256": "b0d3b5af2898f2cbdaeeb82d55699adcc7e9095cd8d7fff7efea76afcbc31d56"
+    },
+    {
+      "path": "vllm_omni/worker/idle_feedback.py",
+      "base_sha256": null,
+      "patched_sha256": "e21790ba0590cc60fbe3a5262aa32170ea8951fba07ba7b8b690d934985a6bcd"
+    },
+    {
+      "path": "vllm_omni/worker/idle_sampling.py",
+      "base_sha256": null,
+      "patched_sha256": "a66fdbf3481a2bb91fe7991fd344d830ae53ba06da87d499f3ec4eb7d21ce565"
+    },
+    {
+      "path": "vllm_omni/worker/kv_restore_target.py",
+      "base_sha256": null,
+      "patched_sha256": "86913c6198002dd24dd9386ce9c7d2601ea810ab001b14b55698f0e47990a373"
+    },
+    {
+      "path": "vllm_omni/worker/request_state.py",
+      "base_sha256": null,
+      "patched_sha256": "4b365d68932ae8254805e93acf646a3ccee4ecb7baed53db4d197427a618e7ef"
+    },
+    {
+      "path": "vllm_omni/worker/stage0_capture.py",
+      "base_sha256": null,
+      "patched_sha256": "9e55bb0ae151cf374946a7438fcb7c96fb338eeb6e4fdc45e9eb3b12366e89eb"
+    },
+    {
+      "path": "vllm_omni/worker/state_inventory.py",
+      "base_sha256": null,
+      "patched_sha256": "734522d7466ca8b1b07d297e44795d60d79e37cc27f6b8edb08dcc894f59a3a1"
+    },
+    {
+      "path": "vllm_omni/worker/transfer_inventory.py",
+      "base_sha256": null,
+      "patched_sha256": "edd68fb362c4c317a60e18edabc891aa30a034a1d48de06d03ebb463927a6302"
+    }
+  ],
+  "full_upstream_runtime_tests_run": false,
+  "gpu_tested": false,
+  "checkpoint_export_import_implemented": false,
+  "reversible_pause_implemented": false,
+  "model_state_inventory_implemented": true,
+  "dedicated_idle_turn_barrier_implemented": true,
+  "streaming_or_shared_session_pause_implemented": false,
+  "native_worker_transfer_absence_verifier_implemented": false,
+  "supported_cpu_test_runtime": {
+    "python": "3.12.6",
+    "torch": "2.13.0",
+    "numpy": "2.3.5",
+    "pytest": "9.2.0",
+    "msgspec": "0.20.0",
+    "pyzmq": "27.2.0",
+    "libzmq": "4.3.5"
+  },
+  "reviewed_vllm_dependency": {
+    "repository": "https://github.com/vllm-project/vllm.git",
+    "commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+    "image_dependency_attested": false,
+    "files": {
+      "vllm/v1/worker/gpu_input_batch.py": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+      "vllm/v1/engine/core.py": "458fd729771681b124d3a4d5b1c575f689bf789a5e0c8cc9f5c524eb6ec84f87",
+      "vllm/v1/request.py": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+      "vllm/v1/core/kv_cache_manager.py": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
+      "vllm/v1/core/kv_cache_coordinator.py": "efd7193391197c555ebc0c8f2b593a6c4cb5b7da2978cd57414c0b71170f5971",
+      "vllm/v1/core/single_type_kv_cache_manager.py": "fe38816a388bb5b615231f621adc208e3893d20349865d041cc4f646d4d89b0a",
+      "vllm/v1/core/block_pool.py": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
+      "vllm/v1/core/kv_cache_utils.py": "af4164bca819f1cdc416077522a7019936fd38a523a482283eb91b08dae0e57a",
+      "vllm/v1/kv_cache_interface.py": "39ea5be3054f97238f81ba070ea661f1b5975a6268ced5f413d4a057ea449d4a",
+      "vllm/v1/core/sched/scheduler.py": "d9a39870286c424cef2fc0730e24092ee3df67e848608e2278944846bab804ae",
+      "vllm/v1/worker/worker_base.py": "71e3047f7b53b3b43e25c76aa29ec84d49e774d032919061c945935c62a9dd37",
+      "vllm/v1/executor/uniproc_executor.py": "3cb039b80fe9b03dc1122f93c1f8a4098ef1355104b317ff6df25358f4349494",
+      "vllm/v1/worker/gpu_worker.py": "e970aa29a738aa15cd963d9f9202ca6d3d504e98fd344959fd998e940472a5a0",
+      "vllm/v1/worker/gpu_model_runner.py": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+      "vllm/v1/outputs.py": "40b3aec867bca3a419f7b5ed8a33bfebe431f1085a09ff9d45ca4c4640377b19",
+      "vllm/v1/sample/metadata.py": "6582cfe1a240c7ddb975f0ef6dd7dcd28dcf0fc7670394390250013977aa7ffd",
+      "vllm/v1/sample/logits_processor/state.py": "72593878f558aa9f79196c7f7cafd5874aceb635c8c8c504e1aae90aa6a32dad",
+      "vllm/v1/sample/logits_processor/builtin.py": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+      "vllm/v1/sample/logits_processor/interface.py": "e150de82592133038999da5c8f0a9b3d2abfceecffa2ff19ea61bba89c41fdd9",
+      "vllm/v1/sample/logits_processor/__init__.py": "bc421904ee33d8ed787092b0456f6761fdec284d405e425a3acff97d7a70b81a",
+      "vllm/v1/serial_utils.py": "8a99e91c9ba9b34288b03e19f7f2afc6f884b5864d432a7aaf6e2664d2105927",
+      "vllm/v1/utils.py": "f9f5b3f1d0c5483dc742cba066cf232dfde053970221a52627716d18420ab638",
+      "vllm/v1/executor/abstract.py": "dd5d531e592e675d17d10c7fa43ec3fbc7078fc494a762471bbb66825c55656f",
+      "vllm/tracing/__init__.py": "6bbc91c37e28346e61359ddb53a5169bcadd8dee149aa93ebf08267778388386",
+      "vllm/tracing/otel.py": "481f62779faa29b87a5b7a1f003a90b94eec81d84fbe6fd8e4e2e843297149bf",
+      "vllm/v1/kv_cache_layout.py": "7a32e95b61238e4e2fd8b0c420830565002af3275ca2eded6d78bc60dcaf7df0",
+      "vllm/model_executor/models/utils.py": "4ab514070265ad06d8681f23c7976b726711f027fdf74dfcc3239c4b65bc1051",
+      "vllm/v1/worker/utils.py": "85b23497017e5db07ea8f3fa56807c44dd7dd269f1977031bd86acdadfb0b5ec",
+      "vllm/v1/metrics/stats.py": "f594c5ea0f9caebe54737528e0da0ffbbdc909d74cfd625e0e384afb324d9663",
+      "vllm/sampling_params.py": "88fb3ac6ac3a456be62f5ac2afa7262cec5e00e82c6b425bdefa121cb525cd8a",
+      "vllm/v1/core/sched/request_queue.py": "db8d25daf9580d581f18c6b631a6576dfaa7d1474398cd8dc4db1d29745c214d",
+      "vllm/v1/core/sched/interface.py": "ae946f9beb96941498bb1003893615d8b2203e60fa83fb29ce128fb747d84a25",
+      "vllm/v1/worker/block_table.py": "4068aea7336627f809def92f45401659d7c7c592d4da5dace6a11c90e7850c4a"
+    }
+  },
+  "worker_request_inventory_implemented": true,
+  "source_only_qualification": {
+    "full_owner_coverage": false,
+    "native_barrier_query_implemented": true,
+    "native_generation_is_platform_lease_epoch": false,
+    "native_frontier_is_wire_journal_sequence": false
+  },
+  "confirmed_shm_name_cleanup_implemented": true,
+  "complete_transfer_and_worker_absence_verified": false,
+  "scheduler_ownership_census_implemented": true,
+  "finished_talker_state_settlement_implemented": true,
+  "confirmed_chunk_receiver_drain_implemented": true,
+  "worker_receive_generation_fence_implemented": true,
+  "worker_payload_idle_observation_implemented": true,
+  "worker_async_output_ownership_tracking_implemented": true,
+  "idle_worker_feedback_retirement_implemented": true,
+  "constructor_disabled_payload_transport_observation_implemented": true,
+  "disabled_native_kv_transfer_observation_implemented": true,
+  "connector_local_shm_mapping_ownership_implemented": true,
+  "paused_native_connector_mapping_control_implemented": true,
+  "chunk_transport_idle_observation_implemented": true,
+  "idle_vocoder_runtime_reference_retirement_implemented": true,
+  "private_whole_euler_graph_retirement_implemented": true,
+  "default_private_graph_lifetime_enabled": false,
+  "private_hift_and_cfm_step_graph_retirement_implemented": true,
+  "default_auxiliary_private_graph_lifetimes_enabled": false,
+  "terminal_private_encoder_graph_retirement_implemented": true,
+  "default_encoder_private_graph_lifetime_enabled": false,
+  "idle_builtin_sampling_processor_retirement_implemented": true,
+  "local_output_prefix_drain_implemented": true,
+  "default_output_prefix_drain_enabled": false,
+  "local_execution_future_ownership_implemented": true,
+  "default_execution_future_ownership_enabled": false,
+  "stage0_component_codec_implemented": true,
+  "stage0_component_codec_scope": {
+    "schema_version": 1,
+    "restores_detached_owner_only": true,
+    "caller_held_exclusive_settled_barrier_required": true,
+    "all_stage_capture_apply_activation_integrated": false,
+    "model_processor_sha256": "3a1f017339b92c2fa768d7737db76cc4689d2280b68a71866b06f7dedc8ac1c2",
+    "transformers_feature_extractor_runtime_attested": false,
+    "cuda_state_copy_qualified": false,
+    "native_worker_capture_entry_implemented": true,
+    "frontend_authority_capture_publication_integrated": false,
+    "worker_restore_activation_implemented": false,
+    "restore_cpu_only": true,
+    "explicit_blocking_host_copy_provider_implemented": true,
+    "host_to_device_restore_implemented": false
+  },
+  "private_native_stage0_component_capture_implemented": true,
+  "ar_full_attention_kv_component_implemented": true,
+  "ar_kv_component_scope": {
+    "one_request_one_full_attention_group": true,
+    "portable_committed_rows_only": true,
+    "native_page_ids_in_portable_bytes": false,
+    "detached_cpu_restore_only": false,
+    "native_allocator_remap_implemented": true,
+    "request_and_rng_restore_implemented": false,
+    "cuda_host_copy_authored": true,
+    "cuda_host_copy_qualified": false,
+    "all_stage_recovery_implemented": false
+  },
+  "native_kv_target_scope": {
+    "caller_supplied_fresh_native_request_required": true,
+    "caller_held_isolated_target_barrier_required": true,
+    "native_allocator_reservation_implemented": true,
+    "copy_and_readback_before_zero_queue_ack_implemented": true,
+    "verified_zero_and_native_free_discard_implemented": true,
+    "cuda_target_copy_authored": true,
+    "cuda_target_copy_qualified": false,
+    "request_metadata_rng_reconstruction_implemented": false,
+    "worker_request_registration_implemented": true,
+    "all_stage_activation_implemented": false
+  },
+  "ar_request_metadata_component_scope": {
+    "private_native_worker_capture_implemented": true,
+    "native_request_and_cached_state_construction_implemented": true,
+    "per_request_generator_state_restore_implemented": true,
+    "process_rng_staged_without_installation": true,
+    "metadata_kv_frontier_crosscheck_before_native_reservation": true,
+    "native_worker_wrapper_binding_implemented": true,
+    "worker_registration_implemented": true,
+    "global_rng_activation_implemented": false,
+    "mrope_or_multimodal_feature_owner_restore_implemented": false,
+    "cuda_request_state_copy_qualified": false,
+    "all_stage_recovery_implemented": false,
+    "worker_registration_scope": "quarantined parked AR helper only; no native/public restore endpoint, runnable batch or all-stage activation"
+  },
+  "ar_parked_installation_scope": {
+    "guarded_parked_worker_and_scheduler_helper_implemented": true,
+    "staged_metadata_commitment_revalidated": true,
+    "kv_holding_and_deferred_queues_and_wait_counter_restored": true,
+    "normal_next_input_batch_rebuild_cpu_verified": true,
+    "verified_detach_before_kv_discard_implemented": true,
+    "mixed_prompt_mask_installation_supported": false,
+    "native_restore_utility_wired": false,
+    "runnable_batch_installed_while_parked": false,
+    "process_rng_activation_implemented": false,
+    "all_stage_apply_activation_implemented": false,
+    "cuda_registration_and_continuation_qualified": false
+  }
+}

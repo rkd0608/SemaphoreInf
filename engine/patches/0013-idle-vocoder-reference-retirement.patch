@@ -1,0 +1,327 @@
+diff --git a/docs/design/minicpm_o45_mrv2_performance.md b/docs/design/minicpm_o45_mrv2_performance.md
+index 0d66078..d2387a6 100644
+--- a/docs/design/minicpm_o45_mrv2_performance.md
++++ b/docs/design/minicpm_o45_mrv2_performance.md
+@@ -75,6 +75,31 @@ Unsupported ragged graph shapes retain the existing exact-shape fallback.
+ This changes compute batching, not the content-based reference cache identity
+ or reference normalization policy.
+ 
++## Experimental idle reference retirement
++
++Ordinary request finish releases request ownership and prefetch pins, while
++unowned runtime reference files/features can remain in the bounded warm cache.
++The private V1 `omni_retire_idle_vocoder_prompts` control explicitly retires
++those references only after an exclusive local scheduler pause, empty request/
++page ownership, settled worker output/payload work and device synchronization.
++It does not change normal finish, LRU policy or MRv2 support.
++
++The Code2Wav operation requires empty model request/prefetch owners and typed
++cache metadata. It validates all runtime identities before mutation, refuses
++unexpected reference/temp files and bounds directory/cache observation. For
++each tracked reference, it removes the backend prompt/setup entries and its
++owned WAV path, confirms the outcomes, then removes the registry entry.
++Uncertain outcomes retain that entry for explicit retry; unknown files are
++never deleted by a wildcard. Setup cache identity includes the actual CFM
++bucket key, including zero when bucketing is disabled.
++
++Default/model-supplied prompt entries remain separate. Reports contain scoped
++metadata and counts, with shared codec aliases, model/worker absence and
++admission unverified. Graph/resident buffers, other aliases/processes and
++allocator release require independent proof. The caller must retain the
++external barrier while composing a larger operation. Full state export/
++restore and hardware qualification are not provided by this control.
++
+ ## Full-duplex MRv2
+ 
+ `minicpmo_4_5_duplex_mrv2.yaml` opts all three CUDA stages into MRv2 and
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index bf62193..e586d32 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -378,6 +378,71 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("chunk_transport_scheduler_changed_at_fence")
+         return report
+ 
++    def omni_retire_idle_vocoder_prompts(self, request_ids: list[str]) -> dict[str, object]:
++        """Retire reference cache artifacts only after idle local scheduler/page fences."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        scheduler = self.scheduler
++        requests = scheduler.requests
++        config = self.vllm_config
++        if type(requests) is not dict or requests:
++            raise RuntimeError("runtime_prompt_scheduler_not_empty")
++        if config.model_config.model_stage != "code2wav" or config.model_config.worker_type != "generation":
++            raise NotImplementedError("runtime_prompt_core_layout_unavailable")
++        results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4)
++        if type(results) is not list or len(results) != 1:
++            raise RuntimeError("runtime_prompt_worker_report_unavailable")
++        report = results[0]
++        if (
++            type(report) is not dict
++            or set(report)
++            != {
++                "schema_version",
++                "scope",
++                "retired_runtime_prompts",
++                "runtime_reference_registry_empty",
++                "tracked_runtime_reference_files_and_cache_entries_absent",
++                "shared_codec_aliases_verified",
++                "model_session_state_released",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++                "worker_rank",
++                "stage_id",
++            }
++            or type(report.get("schema_version")) is not int
++            or report.get("schema_version") != 1
++            or report.get("scope") != "idle_vocoder_runtime_reference_files_and_declared_caches_only"
++            or type(report.get("retired_runtime_prompts")) is not int
++            or not 0 <= report["retired_runtime_prompts"] <= 256
++            or type(report.get("stage_id")) is not int
++            or type(config.model_config.stage_id) is not int
++            or report.get("stage_id") != config.model_config.stage_id
++            or type(report.get("worker_rank")) is not int
++            or report.get("worker_rank") != 0
++            or report.get("runtime_reference_registry_empty") is not True
++            or report.get("tracked_runtime_reference_files_and_cache_entries_absent") is not True
++            or any(
++                report.get(key) is not False
++                for key in (
++                    "shared_codec_aliases_verified",
++                    "model_session_state_released",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                )
++            )
++        ):
++            raise RuntimeError("runtime_prompt_worker_report_invalid")
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if (
++            self.scheduler is not scheduler
++            or scheduler.requests is not requests
++            or requests
++            or self.vllm_config is not config
++        ):
++            raise RuntimeError("runtime_prompt_scheduler_changed_at_fence")
++        return report
++
+     def omni_inspect_disabled_native_kv_transfer(self, request_ids: list[str]) -> dict[str, object]:
+         """Paused local observation of disabled native KV only; payload transfer is separate."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+index 65f0a58..9481420 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import json
+ import os
++import stat
+ import tempfile
+ import time
+ from collections import OrderedDict
+@@ -1356,6 +1357,155 @@ class MiniCPMO45Code2Wav(nn.Module):
+             self._release_request_prompt(state_id)
+             self._drop_prefetch(state_id)
+ 
++    def retire_idle_runtime_prompts(self) -> dict[str, object]:
++        """Remove declared runtime-reference artifacts at an externally fenced idle boundary.
++
++        Normal finish deliberately keeps warm references. This explicit control
++        covers their files and two backend caches, never all codec/device aliases.
++        """
++        idle_owners = []
++        for name, expected in (
++            ("_states", dict),
++            ("_request_prompt_keys", dict),
++            ("_prefetch_queue", OrderedDict),
++            ("_prefetch_pins", dict),
++        ):
++            owner = getattr(self, name, None)
++            if type(owner) is not expected or owner:
++                raise RuntimeError("runtime_prompt_active_or_unknown_owner")
++            idle_owners.append((name, owner))
++        if self._prefetch_setup_holder is not None or self._prefetch_setup_features is not None:
++            raise RuntimeError("runtime_prompt_setup_owner_remaining")
++        prompts, backend = self._runtime_prompts, self.backend
++        if type(prompts) is not OrderedDict or len(prompts) > 256 or type(backend) is not BatchedToken2Wav:
++            raise NotImplementedError("runtime_prompt_layout_unavailable")
++        features, setups = backend._prompt_features, backend._setup_cache
++        if type(features) is not dict or type(setups) is not OrderedDict or max(len(features), len(setups)) > 256:
++            raise NotImplementedError("runtime_prompt_backend_cache_layout_unavailable")
++        directory = self._runtime_prompt_dir
++        if type(directory) is not tempfile.TemporaryDirectory or not directory._finalizer.alive:
++            raise NotImplementedError("runtime_prompt_directory_unavailable")
++        root = Path(directory.name)
++        if not root.is_absolute() or not stat.S_ISDIR(root.lstat().st_mode):
++            raise RuntimeError("runtime_prompt_directory_changed")
++
++        def check_reference_files(expected_names: set[str]) -> None:
++            # Observe only bounded directory metadata, never audio contents.
++            # Refuse unknown reference/temp files instead of deleting by glob.
++            with os.scandir(root) as entries:
++                for index, item in enumerate(entries):
++                    if index >= 512:
++                        raise RuntimeError("runtime_prompt_directory_entry_limit")
++                    if item.name.lstrip(".").startswith("minicpmo45_ref_") and item.name not in expected_names:
++                        raise RuntimeError("runtime_prompt_untracked_reference_file")
++
++        pending = []
++        identities = set()
++        for key, entry in prompts.items():
++            if (
++                type(key) is not str
++                or len(key) != 64
++                or any(c not in "0123456789abcdef" for c in key)
++                or type(entry) is not _RuntimePrompt
++                or set(vars(entry)) != {"cache_id", "path", "owners", "pins"}
++                or type(entry.owners) is not set
++                or entry.owners
++                or type(entry.pins) is not set
++                or entry.pins
++            ):
++                raise RuntimeError("runtime_prompt_entry_owned_or_unknown")
++            cache_id = f"runtime-ref-{key[:24]}-{_REF_TARGET_SAMPLE_RATE}"
++            path = root / f"minicpmo45_ref_{key[:24]}_{_REF_TARGET_SAMPLE_RATE}.wav"
++            if (
++                type(entry.cache_id) is not str
++                or entry.cache_id != cache_id
++                or type(entry.path) is not str
++                or entry.path != str(path)
++            ):
++                raise RuntimeError("runtime_prompt_entry_identity_changed")
++            identity = (cache_id, str(path))
++            if identity in identities:
++                raise RuntimeError("runtime_prompt_entry_identity_collision")
++            identities.add(identity)
++            try:
++                mode = path.lstat().st_mode
++            except FileNotFoundError:
++                pass  # A prior partial retirement may already have deleted it.
++            else:
++                if not stat.S_ISREG(mode):
++                    raise RuntimeError("runtime_prompt_file_layout_changed")
++            pending.append((key, entry, path, identity))
++        check_reference_files({path.name for _, _, path, _ in pending})
++        # Validate all keys before mutating anything. An orphan runtime key is
++        # not an empty model registry; it requires explicit reconciliation.
++        for identity in features:
++            if (
++                type(identity) is not tuple
++                or len(identity) != 2
++                or any(type(v) is not str or len(v) > 4096 for v in identity)
++            ):
++                raise RuntimeError("runtime_prompt_feature_key_unavailable")
++            if identity[0].startswith("runtime-ref-") and identity not in identities:
++                raise RuntimeError("runtime_prompt_orphan_backend_entry")
++        for setup_key in setups:
++            if (
++                type(setup_key) is not tuple
++                or len(setup_key) != 2
++                or type(setup_key[0]) is not tuple
++                or len(setup_key[0]) != 2
++                or any(type(v) is not str or len(v) > 4096 for v in setup_key[0])
++                or type(setup_key[1]) is not int
++                or not 0 <= setup_key[1] <= 4096
++            ):
++                raise RuntimeError("runtime_prompt_setup_key_unavailable")
++            if setup_key[0][0].startswith("runtime-ref-") and setup_key[0] not in identities:
++                raise RuntimeError("runtime_prompt_orphan_backend_entry")
++        for key, entry, path, identity in pending:
++            backend.evict_prompt(*identity)
++            path.unlink(missing_ok=True)
++            try:
++                path.lstat()
++            except FileNotFoundError:
++                pass
++            else:
++                raise RuntimeError("runtime_prompt_file_unlink_unconfirmed")
++            if (
++                self.backend is not backend
++                or self._runtime_prompts is not prompts
++                or backend._prompt_features is not features
++                or backend._setup_cache is not setups
++                or prompts.get(key) is not entry
++                or entry.owners
++                or entry.pins
++                or identity in features
++                or any(k[0] == identity for k in setups)
++            ):
++                raise RuntimeError("runtime_prompt_retirement_unconfirmed")
++            # Retain the ledger entry through every uncertain cache/file outcome.
++            prompts.pop(key)
++        check_reference_files(set())
++        if (
++            prompts
++            or self._runtime_prompts is not prompts
++            or self.backend is not backend
++            or self._runtime_prompt_dir is not directory
++            or any(getattr(self, name) is not owner or owner for name, owner in idle_owners)
++            or self._prefetch_setup_holder is not None
++            or self._prefetch_setup_features is not None
++        ):
++            raise RuntimeError("runtime_prompt_owner_changed_at_fence")
++        return {
++            "schema_version": 1,
++            "scope": "idle_vocoder_runtime_reference_files_and_declared_caches_only",
++            "retired_runtime_prompts": len(pending),
++            "runtime_reference_registry_empty": True,
++            "tracked_runtime_reference_files_and_cache_entries_absent": True,
++            "shared_codec_aliases_verified": False,
++            "model_session_state_released": False,
++            "worker_transfer_absence_verified": False,
++            "admission_eligible": False,
++        }
++
+     def on_requests_added(self, prewarms: list[OmniRequestPrewarm]) -> None:
+         """Queue reference prefetches for new async-chunk placeholders.
+ 
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index fd99888..28973c4 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -146,6 +146,42 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
++    def retire_idle_vocoder_prompts(self) -> dict[str, object]:
++        """Retire only declared runtime-reference artifacts on the paused owner thread."""
++        from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
++
++        runner, config = self.model_runner, self.vllm_config
++        model = runner.model
++        registry = getattr(self, "_async_output_registry", None)
++        if (
++            config.model_config.model_stage != "code2wav"
++            or config.model_config.worker_type != "generation"
++            or type(model) is not MiniCPMO45Code2Wav
++        ):
++            raise NotImplementedError("runtime_prompt_worker_layout_unavailable")
++        self.inspect_payload_transport_idle()
++        self.synchronize_device()
++        self.inspect_payload_transport_idle()
++        if (
++            self.model_runner is not runner
++            or self.vllm_config is not config
++            or runner.model is not model
++            or getattr(self, "_async_output_registry", None) is not registry
++        ):
++            raise RuntimeError("runtime_prompt_worker_changed_at_fence")
++        report = model.retire_idle_runtime_prompts()
++        self.inspect_payload_transport_idle()
++        if (
++            self.model_runner is not runner
++            or self.vllm_config is not config
++            or runner.model is not model
++            or getattr(self, "_async_output_registry", None) is not registry
++        ):
++            raise RuntimeError("runtime_prompt_worker_changed_at_fence")
++        report["worker_rank"] = self.rank
++        report["stage_id"] = config.model_config.stage_id
++        return report
++
+     def inspect_disabled_native_kv_transfer(self) -> dict[str, object]:
+         """Observe the disabled native-KV case without creating lazy transfer resources."""
+         from vllm_omni.worker.transfer_inventory import inspect_disabled_kv_transfer

@@ -1,0 +1,37 @@
+runner/.venv/bin/python -m pytest -c adapters/pyproject.toml adapters/tests bench/tests
+============================= test session starts ==============================
+platform darwin -- Python 3.14.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/rakshitdwivedi/SemaphoreInf/adapters
+configfile: pyproject.toml
+collected 32 items
+
+adapters/tests/test_wave2.py ....................                        [ 62%]
+adapters/test_catalog.py ............                                    [100%]
+
+============================== 32 passed in 0.18s ==============================
+SEMA_TEST_PYTHON=/Users/rakshitdwivedi/SemaphoreInf/runner/.venv/bin/python go test -race ./...
+?   	github.com/semaphoreinf/platform/cmd/sema-agent	[no test files]
+?   	github.com/semaphoreinf/platform/cmd/sema-cp	[no test files]
+?   	github.com/semaphoreinf/platform/cmd/sema-gateway	[no test files]
+?   	github.com/semaphoreinf/platform/pkg/admission	[no test files]
+ok  	github.com/semaphoreinf/platform/pkg/agent	(cached)
+ok  	github.com/semaphoreinf/platform/pkg/directory	(cached)
+ok  	github.com/semaphoreinf/platform/pkg/gateway	1.581s
+?   	github.com/semaphoreinf/platform/pkg/placement	[no test files]
+?   	github.com/semaphoreinf/platform/pkg/protocol/meteringpb	[no test files]
+?   	github.com/semaphoreinf/platform/pkg/protocol/sessionpb	[no test files]
+runner/.venv/bin/python -m semaphore_adapters.conformance
+{"group": "G1", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G1.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": ["I3"], "chaos": [], "gpu_required": false, "duration_ms": 1.672}
+{"group": "G1", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G1.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": ["I3"], "chaos": [], "gpu_required": true, "duration_ms": 0}
+{"group": "G2", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G2.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": ["I5"], "chaos": ["CH-30"], "gpu_required": false, "duration_ms": 3.232}
+{"group": "G2", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G2.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": ["I5"], "chaos": ["CH-30"], "gpu_required": true, "duration_ms": 0}
+{"group": "G3", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G3.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": ["I1", "I4"], "chaos": ["CH-07"], "gpu_required": false, "duration_ms": 1.011}
+{"group": "G3", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G3.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": ["I1", "I4"], "chaos": ["CH-07"], "gpu_required": true, "duration_ms": 0}
+{"group": "G4", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G4.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": ["I5"], "chaos": ["CH-12"], "gpu_required": false, "duration_ms": 3.918}
+{"group": "G4", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G4.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": ["I5"], "chaos": ["CH-12"], "gpu_required": true, "duration_ms": 0}
+{"group": "G5", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G5.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": ["I6"], "chaos": ["CH-15"], "gpu_required": false, "duration_ms": 0.88}
+{"group": "G5", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G5.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": ["I6"], "chaos": ["CH-15"], "gpu_required": true, "duration_ms": 0}
+{"group": "G6", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G6.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": [], "chaos": ["CH-14"], "gpu_required": false, "duration_ms": 0.836}
+{"group": "G6", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G6.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": [], "chaos": ["CH-14"], "gpu_required": true, "duration_ms": 0}
+{"group": "G7", "variant": "no_gpu", "profile": "fake_duplex", "status": "pass", "checks": [{"id": "G7.local", "status": "pass", "detail": "deterministic fake engine; no model qualification"}], "invariants": [], "chaos": ["CH-13"], "gpu_required": false, "duration_ms": 0.814}
+{"group": "G7", "variant": "gpu", "profile": "fake_duplex", "status": "skipped", "checks": [{"id": "G7.gpu", "status": "skipped", "detail": "missing pinned engine deployment, GPU host and measured state/latency fixtures; see adapters/GPU.md"}], "invariants": [], "chaos": ["CH-13"], "gpu_required": true, "duration_ms": 0}

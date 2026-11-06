@@ -1,0 +1,700 @@
+{
+  "bundle_sha256": "fba9921678b12fb181fa4dd1d9d4532ef7f154b116c8463be00bc3031d881f6b",
+  "file_count": 86,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "paired_unpaused_control_and_resident_pause_resume_not_checkpoint_recovery",
+  "gpu": "H100",
+  "cpu_timeout_s": 300,
+  "gpu_timeout_s": 1000,
+  "additional_compute_envelope_usd": 0.125,
+  "prior_reserved_usd": 54.651661,
+  "cumulative_reserved_usd": 54.776661,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": false,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency hashes, imports, actual HTTP/native RPC on CPU",
+    "pinned model audio, reconnect and public heard-history",
+    "positive stale-generation refusal and live inventories",
+    "keep-pause/resume, completed fresh audio and confirmed test playback",
+    "live native input/output frontier advancement",
+    "explicit unverified native release and confirmed container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "resident_comparison",
+  "component_capture_exercised": false,
+  "component_gate": {
+    "report_sha256": "7c33e1878dcaa3c950c764727b356999708ae971a0ae94b18b3fc7840949ffe1",
+    "gpu": "A10",
+    "status": "pass"
+  },
+  "arms": [
+    "resident_control",
+    "resident_baseline"
+  ],
+  "fresh_engine_process_per_arm": true,
+  "stop_after_failed_control_or_uncertain_process_cleanup": true,
+  "startup_timeout_s_per_arm": 300,
+  "probe_timeout_s_per_arm": 220,
+  "reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+  "phases": [
+    {
+      "run_id": "dfac1544febe4150837fa36ff3014efb",
+      "phase": "prepare",
+      "status": "pass",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "98c247d282201cb3d248f6c2920240b9440e02afc810403ed43366639e212343",
+        "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "instrumentation_canary": {
+        "installed_orchestrator_manager_instrumentation_imported": true,
+        "native_session_append_counter_canary": true,
+        "elapsed_s": 32.111,
+        "slow_import_trace_emitted": true
+      },
+      "bridge_canary": {
+        "scope": "CPU HTTP bridge with native error class and collaborator engine",
+        "query_success": true,
+        "positive_generation_refusal": true,
+        "unauthorized_refused": true
+      },
+      "binding_transport_canary": {
+        "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+        "named_rpc_roundtrip": true,
+        "insecure_serialization_enabled": false
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6RJM3MSN049A8W5PMWCRHZ9",
+      "sandbox_terminated": true
+    },
+    {
+      "run_id": "dfac1544febe4150837fa36ff3014efb",
+      "phase": "gpu",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "98c247d282201cb3d248f6c2920240b9440e02afc810403ed43366639e212343",
+        "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "scope": "paired_resident_continuation_not_checkpoint_recovery",
+      "arms": [
+        {
+          "hardware_before": [
+            {
+              "name": "NVIDIA H100 80GB HBM3",
+              "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+              "memory_total_mib": 81559,
+              "memory_used_mib": 4,
+              "gpu_utilization_pct": 0,
+              "cuda_name": "NVIDIA H100 80GB HBM3",
+              "cuda_total_memory_mib": 81071,
+              "cuda_uuid_verified": true
+            }
+          ],
+          "status": "fail",
+          "engine_stopped": true,
+          "startup_s": 220.239,
+          "probe": {
+            "status": "fail",
+            "probe": {
+              "event_counts": {
+                "session.updated": 1,
+                "response.listen": 11,
+                "response.created": 1,
+                "conversation.item.added": 1,
+                "conversation.item.created": 1,
+                "response.output_item.added": 1,
+                "response.content_part.added": 1,
+                "response.speak": 1,
+                "response.output_audio.delta": 3,
+                "response.output_audio_transcript.delta": 3,
+                "playback.acknowledged": 3,
+                "response.output_audio.done": 1,
+                "response.output_audio_transcript.done": 1,
+                "response.content_part.done": 1,
+                "response.output_item.done": 1,
+                "conversation.item.done": 1,
+                "response.done": 1,
+                "rate_limits.updated": 1,
+                "conversation.item.retrieved": 2
+              },
+              "audio_chunks": 3,
+              "audio_bytes": 134400,
+              "resumed": true,
+              "truncate_confirmed": true,
+              "playback_confirmations": [
+                {
+                  "type": "playback.acknowledged",
+                  "session_id": "duplex-4c1d550bce8e4ee8bb41f1cb98df7d33",
+                  "epoch": 0,
+                  "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                  "played_ms": 800,
+                  "committed_ms": 800,
+                  "truncate": false,
+                  "playback": {
+                    "generated_ms": 800,
+                    "sent_ms": 800,
+                    "played_ms": 800,
+                    "committed_ms": 800
+                  },
+                  "history_committed": false
+                },
+                {
+                  "type": "playback.acknowledged",
+                  "session_id": "duplex-4c1d550bce8e4ee8bb41f1cb98df7d33",
+                  "epoch": 0,
+                  "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                  "played_ms": 800,
+                  "committed_ms": 800,
+                  "truncate": true,
+                  "playback": {
+                    "generated_ms": 2800,
+                    "sent_ms": 2800,
+                    "played_ms": 800,
+                    "committed_ms": 800
+                  },
+                  "history_committed": false
+                },
+                {
+                  "type": "playback.acknowledged",
+                  "session_id": "duplex-4c1d550bce8e4ee8bb41f1cb98df7d33",
+                  "epoch": 1,
+                  "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                  "played_ms": 2800,
+                  "committed_ms": 2800,
+                  "truncate": false,
+                  "playback": {
+                    "generated_ms": 0,
+                    "sent_ms": 0,
+                    "played_ms": 2800,
+                    "committed_ms": 2800
+                  },
+                  "history_committed": false
+                }
+              ],
+              "history_reply_metadata": [
+                {
+                  "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                  "status": "cancelled",
+                  "role": "assistant",
+                  "after_response_terminal": true
+                },
+                {
+                  "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                  "status": "cancelled",
+                  "role": "assistant",
+                  "after_response_terminal": true
+                }
+              ],
+              "errors": [
+                {
+                  "type": "RuntimeError",
+                  "detail": "checkpoint_turn_timeout:waiting_for_output"
+                },
+                "native_close_unconfirmed:RuntimeError"
+              ],
+              "memory_samples": [
+                {
+                  "elapsed_s": 0.341,
+                  "gpus": [
+                    {
+                      "name": "NVIDIA H100 80GB HBM3",
+                      "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+                      "memory_total_mib": 81559,
+                      "memory_used_mib": 54073,
+                      "gpu_utilization_pct": 0,
+                      "cuda_name": "NVIDIA H100 80GB HBM3",
+                      "cuda_total_memory_mib": 81071,
+                      "cuda_uuid_verified": true
+                    }
+                  ]
+                },
+                {
+                  "elapsed_s": 5.434,
+                  "gpus": [
+                    {
+                      "name": "NVIDIA H100 80GB HBM3",
+                      "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+                      "memory_total_mib": 81559,
+                      "memory_used_mib": 54073,
+                      "gpu_utilization_pct": 0,
+                      "cuda_name": "NVIDIA H100 80GB HBM3",
+                      "cuda_total_memory_mib": 81071,
+                      "cuda_uuid_verified": true
+                    }
+                  ]
+                },
+                {
+                  "elapsed_s": 10.582,
+                  "gpus": [
+                    {
+                      "name": "NVIDIA H100 80GB HBM3",
+                      "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+                      "memory_total_mib": 81559,
+                      "memory_used_mib": 54073,
+                      "gpu_utilization_pct": 0,
+                      "cuda_name": "NVIDIA H100 80GB HBM3",
+                      "cuda_total_memory_mib": 81071,
+                      "cuda_uuid_verified": true
+                    }
+                  ]
+                },
+                {
+                  "elapsed_s": 15.607,
+                  "gpus": [
+                    {
+                      "name": "NVIDIA H100 80GB HBM3",
+                      "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+                      "memory_total_mib": 81559,
+                      "memory_used_mib": 54073,
+                      "gpu_utilization_pct": 0,
+                      "cuda_name": "NVIDIA H100 80GB HBM3",
+                      "cuda_total_memory_mib": 81071,
+                      "cuda_uuid_verified": true
+                    }
+                  ]
+                }
+              ],
+              "capabilities": {
+                "supports_session_adapter": true,
+                "supports_model_native_turn_policy": true,
+                "supports_external_turn_signal": true,
+                "supports_client_commit": true,
+                "supports_barge_in": true,
+                "supports_playback_ack": true,
+                "supports_input_append": true,
+                "supports_replace_latest_chunk": false,
+                "supports_reencode_context": false,
+                "supports_rollback_to_checkpoint": false,
+                "supports_turn_commit_only": false,
+                "supports_kv_lease": false,
+                "supports_core_kv_lease": false,
+                "supports_model_internal_state": true,
+                "supports_stage_resumption": true,
+                "supports_scheduler_native_append": false,
+                "supports_core_resumable_request": true,
+                "supports_concurrent_turn_requests": false,
+                "required_input_modalities": [],
+                "optional_input_modalities": [
+                  "audio",
+                  "video"
+                ],
+                "supports_stage_connector_handoff": true,
+                "supports_independent_io_streams": true,
+                "supports_realtime_endpoint": true,
+                "supports_multi_session": false,
+                "supports_multi_session_same_replica": false,
+                "supports_session_lease": true,
+                "supports_session_resume": true,
+                "session_admission_mode": "engine_managed",
+                "supports_audio_truncate": true,
+                "supports_image_input": false,
+                "supports_text_only_turn": false,
+                "requires_model_runner_kv": true,
+                "requires_native_stage_role": true,
+                "implementation_level": "model_native_duplex",
+                "adapter_patterns": [
+                  "scheduler_data_plane"
+                ],
+                "input_modes": [
+                  "append_audio_chunk"
+                ],
+                "signal_sources": [
+                  "model_native",
+                  "client_event",
+                  "server_policy"
+                ],
+                "stage_handoff_transport": "scheduler_data_plane",
+                "chunk_period_ms": 1000,
+                "target_barge_in_latency_ms": null
+              },
+              "engine_session_id": "duplex-4c1d550bce8e4ee8bb41f1cb98df7d33",
+              "first_audio_s": 16.794,
+              "resume_ms": 18.249,
+              "history_inspection": {
+                "item_id": "item_resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573",
+                "status": "cancelled",
+                "transcript_characters": 20,
+                "exact_heard_prefix_verified": false
+              },
+              "stored_history_proof": {
+                "pass": true,
+                "scope": "stored_item_engine_declared_boundary",
+                "heard_ms": 800,
+                "reason": "verified",
+                "expected_characters": 20,
+                "actual_characters": 20,
+                "unheard_suffix_characters": 33,
+                "expected_sha256": "cb058b8c8f911db18f4826e3e8560d33f186239098bfeafe41aec2a73bdf2c88",
+                "actual_sha256": "cb058b8c8f911db18f4826e3e8560d33f186239098bfeafe41aec2a73bdf2c88",
+                "model_kv_context_verified": false,
+                "acoustic_word_alignment_verified": false
+              },
+              "late_ack_cannot_expand_history": true,
+              "serving_history_verified_before_controls": true,
+              "native_controls": {},
+              "turn_attempts": [
+                {
+                  "require_completion": true,
+                  "status": "timeout",
+                  "phase": "waiting_for_output",
+                  "input_chunks_sent": 6,
+                  "input_commit_sent": true,
+                  "audio_bytes": 445440,
+                  "fresh_response_count": 3,
+                  "completed_response_count": 3,
+                  "last_input_seq": 126,
+                  "last_event_kind": "playback.acknowledged",
+                  "playback_sent_ms": {
+                    "resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-b851cdb9": 2400,
+                    "resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-5463be33": 2840,
+                    "resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-3ce97706": 4040
+                  },
+                  "playback_confirmed_ms": {},
+                  "elapsed_s": 60.001
+                }
+              ],
+              "checkpoint_input_seq": 127,
+              "native_release_confirmed": false,
+              "duration_s": 79.73,
+              "pass": false
+            },
+            "serving_history_status": "pass",
+            "native_control_status": "fail",
+            "resident_pause_resume_status": "not_exercised",
+            "native_release_status": "unverified",
+            "qualification_complete": false,
+            "scenario": "resident_control",
+            "component_capture_status": "not_reached",
+            "all_stage_restore": "unsupported",
+            "scope": "single real session, local test authority, simulated playback clock",
+            "hardware": [
+              {
+                "name": "NVIDIA H100 80GB HBM3",
+                "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+                "memory_total_mib": 81559,
+                "memory_used_mib": 60083,
+                "gpu_utilization_pct": 0,
+                "cuda_name": "NVIDIA H100 80GB HBM3",
+                "cuda_total_memory_mib": 81071,
+                "cuda_uuid_verified": true
+              }
+            ]
+          },
+          "engine_log_tail": "del /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:05:29\u001b[0m \u001b[90m[factories.py:89]\u001b[0m Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[33mWARNING\u001b[0m \u001b[90m11-06 14:05:29\u001b[0m \u001b[90m[model.py:1893]\u001b[0m Default vLLM sampling parameters have been overridden by the model's `generation_config.json`: `{'temperature': 0.6, 'top_k': 20, 'top_p': 0.95}`. If this is not intended, please relaunch vLLM instance with `--generation-config vllm`.\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:05:30\u001b[0m \u001b[90m[hf.py:648]\u001b[0m Detected the chat template content format to be 'string'. You can set `--chat-template-content-format` to override this.\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[base.py:280]\u001b[0m Multi-modal warmup completed in 35.576s\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[api_server.py:759]\u001b[0m Duplex mode: serving /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728 over /v1/realtime?duplex=1 and /v1/chat/completions\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[api_server.py:476]\u001b[0m Starting vLLM API server 0 on http://127.0.0.1:8099\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:186]\u001b[0m Available routes are:\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /openapi.json, Methods: GET, HEAD\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /docs, Methods: GET, HEAD\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /docs/oauth2-redirect, Methods: GET, HEAD\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /redoc, Methods: GET, HEAD\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /load, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /version, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /kv_event_sources, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /metrics, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/systemone, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /ping, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /ping, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /invocations, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/responses, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/responses/{response_id}, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/responses/{response_id}/cancel, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/completions, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/messages, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/messages/count_tokens, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /generative_scoring, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /scale_elastic_ep, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /is_scaling_elastic_ep, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/chat/completions/render, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/messages/render, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/completions/render, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/responses/render, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/chat/completions/derender, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/completions/derender, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /inference/v1/generate, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /inference/v1/abort_requests, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /_checkpoint/control, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/chat/completions, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/chat/completions/batch, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/speech, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/speech/batch, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/generate, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices/{name}, Methods: DELETE\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/step, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/reset, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/close, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/status, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /health, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/models, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/images/generations, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/images/edits, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/sync, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}, Methods: DELETE\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}/content, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/omni/sleep, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/omni/wakeup, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/audio/speech/stream, Endpoint: streaming_speech\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/video/chat/stream, Endpoint: streaming_video_chat\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime/video, Endpoint: streaming_video_output\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime, Endpoint: realtime_websocket\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/duplex, Endpoint: duplex_websocket\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:05\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime/robot/openpi, Endpoint: realtime_robot_openpi\nINFO:     Started server process [13]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     127.0.0.1:64030 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     127.0.0.1:19890 - \"WebSocket /v1/realtime?duplex=1\" [accepted]\nINFO:     connection open\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[33mWARNING\u001b[0m \u001b[90m11-06 14:06:22\u001b[0m \u001b[90m[minicpmo_4_5_code2wav.py:233]\u001b[0m Reference audio is 6.02s, truncating to the 6.00s window (set ``ref_audio_max_seconds`` to keep more).\nINFO:     127.0.0.1:55282 - \"WebSocket /v1/realtime?duplex=1&autostart=0\" [accepted]\nINFO:     connection open\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:25\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-0-f1a22573 total=2.66s engine=2.66s stages=[0:2.77s,1:40.92s] transfers=[0->1=0.00ms]\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[33mWARNING\u001b[0m \u001b[90m11-06 14:06:27\u001b[0m \u001b[90m[minicpmo_4_5_code2wav.py:233]\u001b[0m Reference audio is 6.02s, truncating to the 6.00s window (set ``ref_audio_max_seconds`` to keep more).\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:29\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-b851cdb9 total=3.42s engine=3.42s stages=[0:1.06s,1:1.54s,2:3.42s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:30\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-5463be33 total=0.30s engine=0.30s stages=[2:3.88s] transfers=[1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:06:35\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33-1-3ce97706 total=3.58s engine=3.58s stages=[0:0.62s,1:1.18s,2:8.72s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[31mERROR\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[manager.py:273]\u001b[0m duplex control task duplex-close-duplex-4c1d550bce8e4ee8bb41f1cb98df7d33 failed: RuntimeError('native_worker_and_transfer_absence_unconfirmed')\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[launcher.py:254]\u001b[0m [shutdown] API server: shutdown triggered\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[launcher.py:270]\u001b[0m [shutdown] API server: stopping engine client mode=abort timeout=0s\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[omni_base.py:800]\u001b[0m [DuplexOmni] Shutting down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[omni_engine_base.py:928]\u001b[0m [OmniEngine] Shutting down Orchestrator\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[orchestrator.py:588]\u001b[0m [Orchestrator] Received shutdown signal\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[orchestrator.py:3413]\u001b[0m [Orchestrator] Shutting down all 3 client(s)\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[core_client.py:772]\u001b[0m [shutdown] MPClient: stopping engine manager\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:26\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage0_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[core_client.py:774]\u001b[0m [shutdown] MPClient: engine manager stopped\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[core_client.py:775]\u001b[0m [shutdown] MPClient: cleaning up background resources\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[core_client.py:777]\u001b[0m [shutdown] MPClient: complete\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 0 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage1_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 1 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage2_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 2 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[launcher.py:279]\u001b[0m [shutdown] API server: engine client stopped\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[launcher.py:282]\u001b[0m [shutdown] API server: signalling HTTP server shutdown\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[launcher.py:304]\u001b[0m [shutdown] API server: shutting down FastAPI HTTP server\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-06 14:07:27\u001b[0m \u001b[90m[omni_base.py:800]\u001b[0m [DuplexOmni] Shutting down\n/usr/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 3 leaked semaphore objects to clean up at shutdown\n  warnings.warn('resource_tracker: There appear to be %d '\n",
+          "hardware_after": [
+            {
+              "name": "NVIDIA H100 80GB HBM3",
+              "uuid": "GPU-5df36269-1dcf-e806-f2fc-f5a33b170710",
+              "memory_total_mib": 81559,
+              "memory_used_mib": 4,
+              "gpu_utilization_pct": 0,
+              "cuda_name": "NVIDIA H100 80GB HBM3",
+              "cuda_total_memory_mib": 81071,
+              "cuda_uuid_verified": true
+            }
+          ],
+          "scenario": "resident_control",
+          "run_id": "0ee18b84730f8d17f78e4d0642303fd0",
+          "fresh_process_boundary_confirmed": true
+        }
+      ],
+      "sandbox_id": "sb-lFHWwkuStDF3YD5lROGmOb",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cpu_continuation_reservation_id": "0f1bb5307ac045d5aaa5f3d79d0a92ae",
+  "prior_failed_preflight": {
+    "bundle_sha256": "adc3b0474c38a60b08e0eb386a3e85689a23d302b374c5901dda18e0a991b52a",
+    "file_count": 86,
+    "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+    "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+    "extension": "semaphore-session-state-v0.26-experimental",
+    "scope": "paired_unpaused_control_and_resident_pause_resume_not_checkpoint_recovery",
+    "gpu": "H100",
+    "cpu_timeout_s": 300,
+    "gpu_timeout_s": 1200,
+    "additional_compute_envelope_usd": 0.125,
+    "prior_reserved_usd": 54.526661,
+    "cumulative_reserved_usd": 54.651661,
+    "within_recorded_approval": true,
+    "within_requested_ceiling": true,
+    "no_retries": false,
+    "cloud_contacted": true,
+    "qualification_complete": false,
+    "checks": [
+      "base/dependency hashes, imports, actual HTTP/native RPC on CPU",
+      "pinned model audio, reconnect and public heard-history",
+      "positive stale-generation refusal and live inventories",
+      "keep-pause/resume, completed fresh audio and confirmed test playback",
+      "live native input/output frontier advancement",
+      "explicit unverified native release and confirmed container cleanup"
+    ],
+    "unqualified": [
+      "all-stage restore/activation",
+      "private next-input heard context",
+      "whole-session release verifier",
+      "measured admission profiles",
+      "continuous hour and production capacity/scale"
+    ],
+    "rates": {
+      "cpu_container_usd_per_hour": 1.5,
+      "gpu_container_usd_per_hour": 7,
+      "checked_on": "2026-11-06",
+      "source": "https://modal.com/pricing"
+    },
+    "scenario": "resident_comparison",
+    "component_capture_exercised": false,
+    "component_gate": {
+      "report_sha256": "7c33e1878dcaa3c950c764727b356999708ae971a0ae94b18b3fc7840949ffe1",
+      "gpu": "A10",
+      "status": "pass"
+    },
+    "arms": [
+      "resident_control",
+      "resident_baseline"
+    ],
+    "fresh_engine_process_per_arm": true,
+    "stop_after_failed_control_or_uncertain_process_cleanup": true,
+    "startup_timeout_s_per_arm": 300,
+    "probe_timeout_s_per_arm": 220,
+    "reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+    "phases": [
+      {
+        "run_id": "d9b07e6d0a2e4cd3aa8e333c6c3caf4d",
+        "phase": "prepare",
+        "status": "pass",
+        "qualification_complete": false,
+        "attestation": {
+          "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+          "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+          "runtime_files": 43,
+          "dependency_files": 36,
+          "bundle_inventory_sha256": "d70a4565c7a7a524f2d6d596de88fb926dccfc9450176e70409b7a4c6fcef0d8",
+          "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+          "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+          "production_image_qualified": false
+        },
+        "harness_canary": {
+          "fresh_process_job_probe_protocol_imports": true
+        },
+        "instrumentation_canary": {
+          "installed_orchestrator_manager_instrumentation_imported": true,
+          "native_session_append_counter_canary": true,
+          "elapsed_s": 26.141,
+          "slow_import_trace_emitted": false
+        },
+        "bridge_canary": {
+          "scope": "CPU HTTP bridge with native error class and collaborator engine",
+          "query_success": true,
+          "positive_generation_refusal": true,
+          "unauthorized_refused": true
+        },
+        "binding_transport_canary": {
+          "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+          "named_rpc_roundtrip": true,
+          "insecure_serialization_enabled": false
+        },
+        "versions": {
+          "vllm": "0.32.0",
+          "vllm-omni": "0.32.0",
+          "torch": "2.13.0+cu130",
+          "transformers": "5.19.0",
+          "HyperPyYAML": "1.2.2",
+          "ruamel.yaml": "0.18.16",
+          "stepaudio2-minicpmo": "0.1.1"
+        },
+        "decoder_symbols": [
+          "cosyvoice2.flow.decoder_dit.DiT",
+          "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+          "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+          "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+        ],
+        "download_bytes": 19991465261,
+        "sandbox_id": "sb-01M6RHVM9FCKZWQY4BRA4T9MHF",
+        "sandbox_terminated": true
+      },
+      {
+        "run_id": "d9b07e6d0a2e4cd3aa8e333c6c3caf4d",
+        "phase": "gpu",
+        "status": "fail",
+        "qualification_complete": false,
+        "attestation": {
+          "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+          "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+          "runtime_files": 43,
+          "dependency_files": 36,
+          "bundle_inventory_sha256": "d70a4565c7a7a524f2d6d596de88fb926dccfc9450176e70409b7a4c6fcef0d8",
+          "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+          "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+          "production_image_qualified": false
+        },
+        "scope": "paired_resident_continuation_not_checkpoint_recovery",
+        "arms": [
+          {
+            "status": "fail",
+            "error_type": "ValueError",
+            "error": "checkpoint_hardware_mismatch",
+            "engine_stopped": false,
+            "scenario": "resident_control",
+            "run_id": "1e5138fdfc2c1cf8455bc41466d6e695",
+            "fresh_process_boundary_confirmed": false
+          }
+        ],
+        "sandbox_id": "sb-BFSmmROhafOA9uNWR9uoPr",
+        "sandbox_terminated": true
+      }
+    ],
+    "status": "fail",
+    "cpu_continuation_reservation_id": "8374a491d95c4d21bb77bae559e65169",
+    "prior_failed_preflight": {
+      "bundle_sha256": "5a3257ffff48ddca95d7cb27aa0b48e4b9f859eb8fcfc693d0ac8c3bde725d41",
+      "file_count": 86,
+      "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+      "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+      "extension": "semaphore-session-state-v0.26-experimental",
+      "scope": "paired_unpaused_control_and_resident_pause_resume_not_checkpoint_recovery",
+      "gpu": "H100",
+      "cpu_timeout_s": 1200,
+      "gpu_timeout_s": 1200,
+      "additional_compute_envelope_usd": 2.833333,
+      "prior_reserved_usd": 51.693328,
+      "cumulative_reserved_usd": 54.526661,
+      "within_recorded_approval": true,
+      "within_requested_ceiling": true,
+      "no_retries": true,
+      "cloud_contacted": true,
+      "qualification_complete": false,
+      "checks": [
+        "base/dependency hashes, imports, actual HTTP/native RPC on CPU",
+        "pinned model audio, reconnect and public heard-history",
+        "positive stale-generation refusal and live inventories",
+        "keep-pause/resume, completed fresh audio and confirmed test playback",
+        "live native input/output frontier advancement",
+        "explicit unverified native release and confirmed container cleanup"
+      ],
+      "unqualified": [
+        "all-stage restore/activation",
+        "private next-input heard context",
+        "whole-session release verifier",
+        "measured admission profiles",
+        "continuous hour and production capacity/scale"
+      ],
+      "rates": {
+        "cpu_container_usd_per_hour": 1.5,
+        "gpu_container_usd_per_hour": 7,
+        "checked_on": "2026-11-06",
+        "source": "https://modal.com/pricing"
+      },
+      "scenario": "resident_comparison",
+      "component_capture_exercised": false,
+      "component_gate": {
+        "report_sha256": "7c33e1878dcaa3c950c764727b356999708ae971a0ae94b18b3fc7840949ffe1",
+        "gpu": "A10",
+        "status": "pass"
+      },
+      "arms": [
+        "resident_control",
+        "resident_baseline"
+      ],
+      "fresh_engine_process_per_arm": true,
+      "stop_after_failed_control_or_uncertain_process_cleanup": true,
+      "startup_timeout_s_per_arm": 300,
+      "probe_timeout_s_per_arm": 220,
+      "reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+      "phases": [
+        {
+          "run_id": "b8ec17381d20403088005f809d1d48fb",
+          "phase": "prepare",
+          "status": "fail",
+          "qualification_complete": false,
+          "attestation": {
+            "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+            "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+            "runtime_files": 43,
+            "dependency_files": 36,
+            "bundle_inventory_sha256": "21988100b48dcff7ef824c305cff3d966d35a031af3b22ba2420e93f60114190",
+            "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+            "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+            "production_image_qualified": false
+          },
+          "harness_canary": {
+            "fresh_process_job_probe_protocol_imports": true
+          },
+          "error_type": "RuntimeError",
+          "error": "checkpoint_native_instrumentation_timeout:_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1415 in _handle_fromlist\n  File \"/usr/local/lib/python3.12/dist-packages/openai/__init__.py\", line 9 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/mcp/tool.py\", line 8 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/mcp/tool_server.py\", line 9 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/reasoning/abs_reasoning_parsers.py\", line 10 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/reasoning/__init__.py\", line 4 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/config/reasoning.py\", line 8 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/config/__init__.py\", line 43 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/patch.py\", line 13 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1415 in _handle_fromlist\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/__init__.py\", line 25 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<string>\", line 1 in <module>\nW1106 13:42:32.307000 7 torch/utils/cpp_extension.py:178] No CUDA runtime is found, using CUDA_HOME='/usr/local/cuda'\nFailed to import from vllm._C: ModuleNotFoundError(\"No module named 'vllm._C'\")\n",
+          "sandbox_id": "sb-01M6RHGN81ADVG5A0MMK7G4CVY",
+          "sandbox_terminated": true
+        }
+      ],
+      "status": "fail",
+      "cloud_contact_attempted": true
+    },
+    "gpu_envelope_reused_without_prior_allocation": true,
+    "no_gpu_retries": true,
+    "cpu_preflight_continuations": 1,
+    "cloud_contact_attempted": true
+  },
+  "gpu_envelope_reused_without_prior_allocation": false,
+  "hardware_replacement": true,
+  "no_gpu_retries": false,
+  "cpu_preflight_continuations": 1,
+  "prior_gpu_lifetime_proof": {
+    "report_sha256": "4d61d1233982763745766803136ee89415d96c126e4293392a2a9a2d5a977796",
+    "birthtime": 1793972930.3388357,
+    "mtime": 1793972944.3352675,
+    "observed_gpu_lifecycle_window_s": 13.996431827545166,
+    "conservative_gpu_seconds": 200,
+    "basis": "The first report file is created after CPU termination before GPU creation; its final write follows GPU terminate(wait=True). Actual billed spend is unverified.",
+    "model_started": false
+  },
+  "cloud_contact_attempted": true
+}

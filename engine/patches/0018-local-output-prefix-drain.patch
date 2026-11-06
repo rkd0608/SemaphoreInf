@@ -1,0 +1,338 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 667005e..5268c91 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -2024,3 +2024,39 @@ aliases, release fixed buffers or allocator reservations, certify zeroization,
+ or make the session admission-eligible. Whole-session absence and complete
+ checkpoint/restore remain unimplemented. CUDA behavior and the exact integrated
+ image still require separate runtime/hardware qualification.
++
++### Private local output-prefix drain (experimental)
++
++Set the exact boolean `stage_connector_config.extra.semaphore_output_prefix_drain`
++to true to opt a stage into the private output-thread implementation. It defaults
++to false; the inherited output loop remains the default. The transport owner is
++created before the inherited constructor starts the thread. Output processing
++returns from its payload-bearing frame before the next queue wait. Every frame
++of client and coordinator multipart messages has its own zero-copy tracker;
++tracking only the first serialized frame is insufficient for tensor frames.
++
++`omni_confirm_output_prefix(request_ids)` requires the existing idle paused local
++scheduler/page boundary and no scheduler requests. It returns a Future without
++waiting on the core thread. A bounded FIFO marker confirms only messages before
++that marker: all their local trackers completed, their sender frames returned,
++the encoder auxiliary stash is empty and retained serialization buffers cleared.
++Later queued outputs and the utility reply itself are outside this prefix.
++Completion means local ZeroMQ buffer release, not peer delivery or heard output.
++
++At most 64 outstanding markers, 1,024 pending messages, 4,096 frames per message
++and 256 MiB of declared pending frame bytes are supported in this experimental
++mode. Socket send timeout is two seconds per send; a marker waits at most two
++seconds for already submitted trackers. These are separate limits, not an
++end-to-end RPC deadline. A known pending prefix refuses; after trackers settle,
++an explicit later confirmation may succeed. Cancellation never becomes a drain
++receipt or bypasses the outstanding-marker bound. Send/encoding/unknown-state
++failure retains uncertain owners, fails confirmations and signals core failure.
++There is no automatic retry or fallback to the inherited transport after failure.
++
++The scoped receipt denies queue-tail absence, executor Future-owner absence,
++worker-wide transfer absence and admission eligibility. It is not zeroization,
++complete session release or a state checkpoint. The private mode changes buffer
++retention and tracking overhead; qualify actual serving/protocol configurations,
++backpressure, CPU headroom and cadence on the integrated image before enabling
++it. CPU tests include real local ZeroMQ and the pinned serializer, without a
++CUDA context, model weights or the complete upstream runtime.
+diff --git a/vllm_omni/engine/output_prefix.py b/vllm_omni/engine/output_prefix.py
+new file mode 100644
+index 0000000..dae6533
+--- /dev/null
++++ b/vllm_omni/engine/output_prefix.py
+@@ -0,0 +1,236 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Optional local output-prefix drain; transport completion never acknowledges playback."""
++
++from __future__ import annotations
++
++import queue
++import threading
++import time
++from concurrent.futures import Future
++from dataclasses import dataclass
++
++import zmq
++
++
++def output_prefix_enabled(config: object) -> bool:
++    connector = getattr(getattr(config, "model_config", None), "stage_connector_config", None)
++    extra = connector.get("extra") if type(connector) is dict else None
++    value = extra.get("semaphore_output_prefix_drain", False) if type(extra) is dict else False
++    if type(value) is not bool:
++        raise ValueError("output_prefix_configuration_must_be_boolean")
++    return value
++
++
++@dataclass(frozen=True)
++class OutputPrefix:
++    owner: object
++    result: Future
++    stage_id: int
++
++
++@dataclass
++class PendingOutput:
++    frames: tuple
++    buffer: bytearray | None
++    size: int
++    trackers: list
++    complete: bool = False
++
++
++class OutputPrefixTransport:
++    """One output thread owns payloads; controls enqueue bounded metadata-only markers."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._queue = None
++        self._running = False
++        self._closed = False
++        self._failed = False
++        self._confirmations: set[Future] = set()
++        self._pending: list[PendingOutput] = []
++        self._pending_bytes = 0
++        self._reuse: list[bytearray] = []
++        self._active_item = None
++        self._sent_messages = 0
++
++    def confirm(self, output_queue: queue.Queue, stage_id: int) -> Future:
++        if type(stage_id) is not int or not 0 <= stage_id < 8:
++            raise ValueError("output_prefix_stage_identity_invalid")
++        result = Future()
++        with self._lock:
++            if self._failed or self._closed or not self._running or self._queue is not output_queue:
++                raise RuntimeError("output_prefix_transport_unavailable")
++            if len(self._confirmations) >= 64:
++                raise RuntimeError("output_prefix_confirmation_limit")
++            self._confirmations.add(result)
++        try:
++            output_queue.put_nowait(OutputPrefix(self, result, stage_id))
++        except BaseException:
++            self._fail()
++            raise
++        return result
++
++    def _finish(self, marker: OutputPrefix, report: dict | None) -> None:
++        with self._lock:
++            if marker.result not in self._confirmations:
++                return
++            self._confirmations.remove(marker.result)
++        if marker.result.set_running_or_notify_cancel():
++            if report is None:
++                marker.result.set_exception(RuntimeError("output_prefix_not_drained"))
++            else:
++                marker.result.set_result(report)
++
++    def _fail(self) -> None:
++        with self._lock:
++            self._failed = True
++            confirmations = tuple(self._confirmations)
++            self._confirmations.clear()
++        for result in confirmations:
++            if result.set_running_or_notify_cancel():
++                # The control message carries no payload; failed owners remain retained.
++                result.set_exception(RuntimeError("output_prefix_transport_uncertain"))
++
++    def _reap(self, max_reuse: int) -> None:
++        remaining = []
++        for pending in self._pending:
++            if not pending.complete or not all(tracker.done for tracker in pending.trackers):
++                remaining.append(pending)
++                continue
++            self._pending_bytes -= pending.size
++            buffer = pending.buffer
++            # Drop all frame views before a serializer may resize the reused bytearray.
++            pending.frames = ()
++            pending.trackers.clear()
++            pending.buffer = None
++            if buffer is not None and len(self._reuse) < max_reuse:
++                self._reuse.append(buffer)
++        self._pending = remaining
++
++    def _send(self, item, sockets, coordinator, encoder, engine_index: int) -> None:
++        self._active_item = (item,)
++        if type(item) is not tuple or len(item) != 2 or type(item[0]) is not int:
++            raise RuntimeError("output_prefix_message_schema_invalid")
++        client, output = item
++        if not -1 <= client < len(sockets) or (client == -1 and coordinator is None):
++            raise RuntimeError("output_prefix_client_invalid")
++        output.engine_index = engine_index
++        buffer = None if client == -1 else self._reuse.pop() if self._reuse else bytearray()
++        self._active_item = (item, buffer)
++        frames = tuple(encoder.encode(output) if client == -1 else encoder.encode_into(output, buffer))
++        self._active_item = (item, buffer, frames)
++        if not 0 < len(frames) <= 4096:
++            raise RuntimeError("output_prefix_frame_limit")
++        size = sum(memoryview(frame).nbytes for frame in frames)
++        if len(self._pending) >= 1024 or self._pending_bytes + size > 256 * 1024 * 1024:
++            raise RuntimeError("output_prefix_pending_limit")
++        pending = PendingOutput(frames, buffer, size, [])
++        self._pending.append(pending)
++        self._pending_bytes += size
++        socket = coordinator if client == -1 else sockets[client]
++        for index, frame in enumerate(frames):
++            flags = zmq.SNDMORE if index + 1 < len(frames) else 0
++            tracker = socket.send(frame, flags, copy=False, track=True)
++            if type(tracker) is not zmq.MessageTracker:
++                raise RuntimeError("output_prefix_frame_tracker_unavailable")
++            pending.trackers.append(tracker)
++        pending.complete = True
++        self._sent_messages += 1
++
++    def _drain(self, max_reuse: int, timeout: float) -> bool:
++        deadline = time.monotonic() + timeout
++        for pending in self._pending:
++            if not pending.complete:
++                raise RuntimeError("output_prefix_partial_send")
++            for tracker in pending.trackers:
++                try:
++                    tracker.wait(max(0, deadline - time.monotonic()))
++                except zmq.NotDone:
++                    return False
++        self._reap(max_reuse)
++        return not self._pending and self._pending_bytes == 0
++
++    def _dispatch(self, output_queue, sockets, coordinator, encoder, engine_index, dead_token, timeout) -> bool:
++        item = output_queue.get()
++        if type(item) is OutputPrefix:
++            with self._lock:
++                registered = item.result in self._confirmations
++            if item.owner is not self or not registered:
++                raise RuntimeError("output_prefix_marker_owner_invalid")
++            if self._active_item is not None:
++                raise RuntimeError("output_prefix_sender_frame_remaining")
++            if self._drain(len(sockets) + 1, timeout):
++                if encoder.aux_buffers is not None:
++                    raise RuntimeError("output_prefix_encoder_buffers_remaining")
++                self._reuse.clear()
++                self._finish(item, prefix_report(self._sent_messages, item.stage_id))
++            else:
++                self._finish(item, None)
++        elif type(item) is bytes and item == dead_token:
++            for socket in sockets:
++                socket.send(item)
++            return False
++        else:
++            self._send(item, sockets, coordinator, encoder, engine_index)
++        return True
++
++    def serve(self, output_queue, sockets, coordinator, encoder, engine_index, dead_token, *, timeout=2.0) -> None:
++        """Run on the native output thread; callers keep socket/context lifetime outside."""
++        with self._lock:
++            if self._queue is not None or self._failed or self._closed or type(output_queue) is not queue.Queue:
++                raise RuntimeError("output_prefix_thread_binding_invalid")
++            self._queue = output_queue
++            self._running = True
++        try:
++            while self._dispatch(output_queue, sockets, coordinator, encoder, engine_index, dead_token, timeout):
++                # The payload-bearing dispatch/send frames have returned before clearing
++                # their last retained item and starting another queue wait or confirmation.
++                self._active_item = None
++                self._reap(len(sockets) + 1)
++        except BaseException:
++            self._fail()
++            raise
++        finally:
++            with self._lock:
++                self._running = False
++                self._closed = True
++            self._fail()
++
++
++def prefix_report(sent_messages: int, stage_id: int) -> dict[str, object]:
++    return {
++        "schema_version": 1,
++        "scope": "local_output_queue_prefix_and_all_sent_frames_only",
++        "stage_id": stage_id,
++        "sent_messages": sent_messages,
++        "local_prefix_drained": True,
++        "sender_frame_owners_released": True,
++        "reused_serialization_buffers_cleared": True,
++        "queue_tail_absence_verified": False,
++        "peer_delivery_verified": False,
++        "heard_output_verified": False,
++        "executor_future_owners_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
++
++
++def run_output_sockets(owner, output_paths, coord_output_path, engine_index) -> None:
++    from contextlib import ExitStack
++
++    from vllm.utils.network_utils import make_zmq_socket
++    from vllm.v1.serial_utils import MsgpackEncoder
++
++    with ExitStack() as stack, zmq.Context() as ctx:
++        sockets = [stack.enter_context(make_zmq_socket(ctx, path, zmq.PUSH, linger=4000)) for path in output_paths]
++        coordinator = (
++            stack.enter_context(make_zmq_socket(ctx, coord_output_path, zmq.PUSH, linger=4000))
++            if coord_output_path
++            else None
++        )
++        for socket in [*sockets, *([coordinator] if coordinator is not None else [])]:
++            socket.setsockopt(zmq.SNDTIMEO, 2000)
++        owner._output_prefix_transport.serve(
++            owner.output_queue, sockets, coordinator, MsgpackEncoder(), engine_index, owner.ENGINE_CORE_DEAD
++        )
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index b3b3555..b980c62 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -37,6 +37,7 @@ from vllm.v1.executor.uniproc_executor import UniProcExecutor
+ 
+ from vllm_omni.distributed.omni_coordinator import create_stage_coord_client
+ from vllm_omni.engine import OmniEngineCoreRequest
++from vllm_omni.engine.output_prefix import OutputPrefixTransport, output_prefix_enabled, run_output_sockets
+ from vllm_omni.engine.stage_init_utils import (
+     maybe_apply_cfg_scheduler_patches,
+     set_death_signal,
+@@ -142,12 +143,37 @@ class StageEngineCoreProc(EngineCoreProc):
+     ``EngineCoreProc.run_engine_core()``.
+     """
+ 
+-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+-        super().__init__(*args, **kwargs)
++    def __init__(self, vllm_config: VllmConfig, *args: Any, **kwargs: Any) -> None:
++        # The inherited constructor starts the output thread before returning.
++        self._output_prefix_transport = OutputPrefixTransport() if output_prefix_enabled(vllm_config) else None
++        super().__init__(vllm_config, *args, **kwargs)
+         _bind_first_audio_sink(self.model_executor, self.output_queue, self.scheduler)
+         if _bind_native_data_plane_ready_sink(self.model_executor, self.scheduler):
+             logger.info("Bound native MRv2 connector readiness directly to the scheduler inbox.")
+ 
++    def process_output_sockets(self, output_paths: list[str], coord_output_path: str | None, engine_index: int):
++        if self._output_prefix_transport is None:
++            return super().process_output_sockets(output_paths, coord_output_path, engine_index)
++        try:
++            run_output_sockets(self, output_paths, coord_output_path, engine_index)
++        except BaseException:
++            self._output_prefix_transport._fail()
++            self.input_queue.put_nowait((EngineCoreRequestType.EXECUTOR_FAILED, b""))
++            raise
++
++    def omni_confirm_output_prefix(self, request_ids: list[str]) -> Future[dict[str, object]]:
++        """Confirm a local transport prefix only; utility dispatch remains nonblocking."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        requests = self.scheduler.requests
++        if type(requests) is not dict or requests:
++            raise RuntimeError("output_prefix_scheduler_not_empty")
++        transport = self._output_prefix_transport
++        if type(transport) is not OutputPrefixTransport or not self.output_thread.is_alive():
++            raise NotImplementedError("output_prefix_control_not_enabled")
++        return transport.confirm(self.output_queue, self.vllm_config.model_config.stage_id)
++
+     def _handle_client_request(self, request_type: EngineCoreRequestType, request: Any) -> None:
+         super()._handle_client_request(request_type, request)
+         if request_type == EngineCoreRequestType.ABORT:

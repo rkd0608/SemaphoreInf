@@ -1,0 +1,332 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 5268c91..f3ec450 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -2060,3 +2060,37 @@ retention and tracking overhead; qualify actual serving/protocol configurations,
+ backpressure, CPU headroom and cadence on the integrated image before enabling
+ it. CPU tests include real local ZeroMQ and the pinned serializer, without a
+ CUDA context, model weights or the complete upstream runtime.
++
++### Private execution-Future ownership (experimental)
++
++`stage_connector_config.extra.semaphore_executor_future_ownership: true` opts
++the local UniProc executor into metadata-only execution ownership. It defaults
++to false. The constructor binds its existing executor argument before parent
++initialization, preserving the reviewed parallel-init phase-lock wrapper.
++Custom/distributed executors and altered execute/sample implementations refuse.
++
++Reserve before execute/sample RPCs. Nonblocking calls keep their original
++standard Future or lazy AsyncOutputFuture type and result/cancellation/timeout
++behavior. The registry never clears cached results, errors or callback lists,
++and keeps only weak Future references and completion metadata. A successful
++completion alone is insufficient: the actual Future object must also retire.
++Ordinary inline blocking calls must return their reviewed output shape.
++There are at most 64 registered calls/live Futures. No tensor copies, forced GC,
++device waits or destructor-driven successful completion are added.
++
++Cancelled/failed Futures and pending Futures collected without confirmed normal
++completion make the registry uncertain. New tracked model launches and idle
++verification then refuse until reconciliation; no reset or retry is supplied.
++A retained Future, result cache or callback cycle continues to block while its
++Future object remains alive. Cyclic GC may eventually retire a completed object;
++the observation neither forces collection nor erases the object's fields.
++
++`omni_inspect_execution_futures(request_ids)` requires the idle paused local
++scheduler/page boundary, empty scheduler requests and a known empty native batch
++queue. Its registry observation fences new tracked launches and rechecks owner
++identities. The result covers registered execute/sample Future objects only.
++External result aliases, callback-private state, other executor operations,
++worker-wide absence and admission eligibility remain unverified. This does not
++implement a complete cleanup verifier, checkpoint/restore or GPU qualification.
++Actual initialization, overhead and integrated model behavior need exact-image
++runtime and hardware tests before enabling the option.
+diff --git a/vllm_omni/engine/executor_ownership.py b/vllm_omni/engine/executor_ownership.py
+new file mode 100644
+index 0000000..a8db38e
+--- /dev/null
++++ b/vllm_omni/engine/executor_ownership.py
+@@ -0,0 +1,207 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Opt-in ownership of local execution Futures; no result clearing or semantic proxy."""
++
++from __future__ import annotations
++
++import inspect
++import threading
++import weakref
++from collections.abc import Callable, Iterator
++from concurrent.futures import Future
++from contextlib import contextmanager
++from dataclasses import dataclass
++from functools import partial
++
++from vllm.v1.executor.uniproc_executor import AsyncOutputFuture, UniProcExecutor
++from vllm.v1.outputs import ModelRunnerOutput
++
++
++@dataclass
++class ExecutionFutureRecord:
++    reference: weakref.ReferenceType | None = None
++    completed: bool = False
++    successful: bool = False
++    collected: bool = False
++
++
++class ExecutionFutureRegistry:
++    """Metadata only: successful completion and object retirement are separate facts."""
++
++    def __init__(self) -> None:
++        # Allocation under this lock can trigger cyclic GC and our weakref callback.
++        self._lock = threading.RLock()
++        self._entries: dict[object, ExecutionFutureRecord] = {}
++        self._failed = False
++        self._observing = False
++
++    def reserve(self) -> object:
++        with self._lock:
++            if self._failed or self._observing:
++                raise RuntimeError("executor_future_registry_unavailable")
++            if len(self._entries) >= 64:
++                raise RuntimeError("executor_future_registry_limit")
++            token = object()
++            self._entries[token] = ExecutionFutureRecord()
++            return token
++
++    def fail(self) -> None:
++        with self._lock:
++            self._failed = True
++
++    def finish_inline(self, token: object) -> None:
++        with self._lock:
++            record = self._entries.get(token)
++            if record is None or record.reference is not None:
++                self._failed = True
++                raise RuntimeError("executor_inline_call_identity_invalid")
++            del self._entries[token]
++
++    def attach(self, token: object, future: Future) -> None:
++        if type(future) not in {Future, AsyncOutputFuture}:
++            self.fail()
++            raise NotImplementedError("executor_future_type_unreviewed")
++        reference = weakref.ref(future, partial(self._collected, token))
++        with self._lock:
++            record = self._entries.get(token)
++            if record is None or record.reference is not None:
++                self._failed = True
++                raise RuntimeError("executor_future_binding_invalid")
++            record.reference = reference
++        # The callback captures only registry/token metadata, never a payload or Future.
++        future.add_done_callback(partial(self._completed, token))
++
++    def _completed(self, token: object, future: Future) -> None:
++        try:
++            successful = not future.cancelled() and future.exception() is None
++        except BaseException:
++            self.fail()
++            return
++        with self._lock:
++            record = self._entries.get(token)
++            if record is None or record.reference is None or record.reference() is not future:
++                self._failed = True
++                return
++            record.completed = True
++            record.successful = successful
++            if not successful:
++                self._failed = True
++
++    def _collected(self, token: object, reference: weakref.ReferenceType) -> None:
++        with self._lock:
++            record = self._entries.get(token)
++            if record is None or record.reference is not reference:
++                self._failed = True
++                return
++            record.collected = True
++            if record.completed and record.successful:
++                del self._entries[token]
++            else:
++                # GC/cancellation cannot turn an abandoned execution into completion.
++                self._failed = True
++
++    @contextmanager
++    def observe_idle(self) -> Iterator[None]:
++        with self._lock:
++            if self._failed or self._observing or self._entries:
++                raise RuntimeError("executor_future_owners_remaining_or_uncertain")
++            self._observing = True
++        try:
++            yield
++            with self._lock:
++                if self._failed or self._entries:
++                    raise RuntimeError("executor_future_owners_changed_during_observation")
++        finally:
++            with self._lock:
++                self._observing = False
++
++
++class ExecutorOwnershipMixin:
++    """Register only execute/sample RPCs; preserve native Future and blocking interfaces."""
++
++    def __init__(self, vllm_config):
++        self._execution_future_registry = ExecutionFutureRegistry()
++        super().__init__(vllm_config)
++
++    def collective_rpc(
++        self,
++        method: str | Callable,
++        timeout: float | None = None,
++        args: tuple = (),
++        kwargs: dict | None = None,
++        non_block: bool = False,
++        single_value: bool = False,
++    ):
++        if type(method) is not str or method not in {"execute_model", "sample_tokens"}:
++            return super().collective_rpc(method, timeout, args, kwargs, non_block, single_value)
++        registry = self._execution_future_registry
++        token = registry.reserve()
++        try:
++            result = super().collective_rpc(method, timeout, args, kwargs, non_block, single_value)
++            if non_block:
++                registry.attach(token, result)
++            else:
++                if not single_value and (type(result) is not list or len(result) != 1):
++                    raise RuntimeError("executor_blocking_model_rpc_schema_unavailable")
++                values = (result,) if single_value else result
++                if any(value is not None and not isinstance(value, ModelRunnerOutput) for value in values):
++                    raise RuntimeError("executor_blocking_model_rpc_schema_unavailable")
++                registry.finish_inline(token)
++            return result
++        except BaseException:
++            registry.fail()
++            raise
++
++
++def executor_ownership_enabled(config: object) -> bool:
++    connector = getattr(getattr(config, "model_config", None), "stage_connector_config", None)
++    extra = connector.get("extra") if type(connector) is dict else None
++    value = extra.get("semaphore_executor_future_ownership", False) if type(extra) is dict else False
++    if type(value) is not bool:
++        raise ValueError("executor_future_configuration_must_be_boolean")
++    return value
++
++
++def tracked_executor_class(executor_class: type) -> type:
++    phase_locked = (
++        isinstance(executor_class, type)
++        and executor_class.__module__ == "vllm_omni.engine.stage_phase_lock"
++        and executor_class.__bases__ == (UniProcExecutor,)
++    )
++    if executor_class is not UniProcExecutor and not phase_locked:
++        raise NotImplementedError("executor_future_tracking_requires_reviewed_local_uniproc")
++    if any(
++        getattr(executor_class, name) is not getattr(UniProcExecutor, name)
++        for name in ("collective_rpc", "execute_model", "sample_tokens")
++    ):
++        raise NotImplementedError("executor_future_execution_methods_changed")
++
++    class TrackedExecutor(ExecutorOwnershipMixin, executor_class):
++        pass
++
++    return TrackedExecutor
++
++
++def configure_executor_arguments(
++    config: object, constructor: Callable, args: tuple, kwargs: dict
++) -> tuple[tuple, dict]:
++    if not executor_ownership_enabled(config):
++        return args, kwargs
++    bound = inspect.signature(constructor).bind(None, config, *args, **kwargs)
++    bound.arguments["executor_class"] = tracked_executor_class(bound.arguments["executor_class"])
++    return bound.args[2:], bound.kwargs
++
++
++def executor_future_report(stage_id: int) -> dict[str, object]:
++    return {
++        "schema_version": 1,
++        "scope": "tracked_local_execute_sample_future_objects_only",
++        "stage_id": stage_id,
++        "tracked_execution_futures_retired": True,
++        "declared_batch_queue_empty": True,
++        "external_result_aliases_verified": False,
++        "callback_private_owners_verified": False,
++        "other_executor_operations_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index b980c62..87776c5 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -14,6 +14,7 @@ import contextlib
+ import math
+ import os
+ import signal
++from collections import deque
+ from concurrent.futures import Future
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -37,6 +38,12 @@ from vllm.v1.executor.uniproc_executor import UniProcExecutor
+ 
+ from vllm_omni.distributed.omni_coordinator import create_stage_coord_client
+ from vllm_omni.engine import OmniEngineCoreRequest
++from vllm_omni.engine.executor_ownership import (
++    ExecutionFutureRegistry,
++    ExecutorOwnershipMixin,
++    configure_executor_arguments,
++    executor_future_report,
++)
+ from vllm_omni.engine.output_prefix import OutputPrefixTransport, output_prefix_enabled, run_output_sockets
+ from vllm_omni.engine.stage_init_utils import (
+     maybe_apply_cfg_scheduler_patches,
+@@ -146,6 +153,7 @@ class StageEngineCoreProc(EngineCoreProc):
+     def __init__(self, vllm_config: VllmConfig, *args: Any, **kwargs: Any) -> None:
+         # The inherited constructor starts the output thread before returning.
+         self._output_prefix_transport = OutputPrefixTransport() if output_prefix_enabled(vllm_config) else None
++        args, kwargs = configure_executor_arguments(vllm_config, EngineCoreProc.__init__, args, kwargs)
+         super().__init__(vllm_config, *args, **kwargs)
+         _bind_first_audio_sink(self.model_executor, self.output_queue, self.scheduler)
+         if _bind_native_data_plane_ready_sink(self.model_executor, self.scheduler):
+@@ -174,6 +182,43 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise NotImplementedError("output_prefix_control_not_enabled")
+         return transport.confirm(self.output_queue, self.vllm_config.model_config.stage_id)
+ 
++    def omni_inspect_execution_futures(self, request_ids: list[str]) -> dict[str, object]:
++        """Observe registered execution Futures under an exclusive paused local boundary."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        executor, config, scheduler = self.model_executor, self.vllm_config, self.scheduler
++        registry = getattr(executor, "_execution_future_registry", None)
++        batches, size = self.batch_queue, self.batch_queue_size
++        if not isinstance(executor, ExecutorOwnershipMixin) or type(registry) is not ExecutionFutureRegistry:
++            raise NotImplementedError("executor_future_tracking_not_enabled")
++
++        def check():
++            if (
++                self.model_executor is not executor
++                or self.vllm_config is not config
++                or self.scheduler is not scheduler
++                or executor._execution_future_registry is not registry
++                or type(scheduler.requests) is not dict
++                or scheduler.requests
++                or self.batch_queue is not batches
++                or type(self.batch_queue_size) is not int
++                or self.batch_queue_size != size
++                or type(size) is not int
++                or size < 1
++                or (size == 1 and batches is not None)
++                or (size > 1 and (type(batches) is not deque or batches.maxlen != size or batches))
++            ):
++                raise RuntimeError("executor_future_native_owners_remaining_or_changed")
++            if type(config.model_config.stage_id) is not int or not 0 <= config.model_config.stage_id < 8:
++                raise RuntimeError("executor_future_stage_identity_invalid")
++
++        check()
++        with registry.observe_idle():
++            require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++            check()
++            return executor_future_report(config.model_config.stage_id)
++
+     def _handle_client_request(self, request_type: EngineCoreRequestType, request: Any) -> None:
+         super()._handle_client_request(request_type, request)
+         if request_type == EngineCoreRequestType.ABORT:

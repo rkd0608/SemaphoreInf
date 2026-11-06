@@ -76,7 +76,7 @@ func newTestPg(t *testing.T, ctx context.Context, dsn string) (*pgxpool.Pool, Le
 
 	cleanup := func() {
 		_, _ = l.pool.Exec(ctx,
-			"TRUNCATE sessions, session_epochs, session_events, metering_ticks CASCADE")
+			"TRUNCATE sessions, session_epochs, session_events, metering_ticks, activation_fleet CASCADE")
 		l.Close()
 	}
 	return l.pool, l, cleanup
@@ -89,15 +89,18 @@ func newTestPg(t *testing.T, ctx context.Context, dsn string) (*pgxpool.Pool, Le
 // never executable). Replace with a real migration tool (goose/golang-migrate) at Wave 2
 // when migrations gain atoms beyond DDL.
 func applyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
-	sqlBytes, err := os.ReadFile("../../infra/migrations/0001_sessions_init.sql")
-	if err != nil {
-		return fmt.Errorf("read migration: %w", err)
-	}
-	for _, stmt := range splitSQLStatements(string(sqlBytes)) {
-		if _, err := pool.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("apply stmt %q: %w", firstLine(stmt), err)
+	for _, name := range []string{"0001_sessions_init.sql", "0002_activation.sql", "0003_checkpoints.sql"} {
+		sqlBytes, err := os.ReadFile("../../infra/migrations/" + name)
+		if err != nil {
+			return fmt.Errorf("read migration: %w", err)
+		}
+		for _, stmt := range splitSQLStatements(string(sqlBytes)) {
+			if _, err := pool.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("apply stmt %q: %w", firstLine(stmt), err)
+			}
 		}
 	}
+
 	return nil
 }
 

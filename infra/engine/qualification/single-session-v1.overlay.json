@@ -1,0 +1,69 @@
+{
+  "base_config": "minicpmo_4_5.yaml",
+  "pipeline": "minicpmo_4_5",
+  "session_mode": "duplex",
+  "model_runner": "v1",
+  "async_chunk": true,
+  "active_stream_window": 1,
+  "cuda_mps": false,
+  "duplex_session": {"max_sessions": 1},
+  "dtype": "bfloat16",
+  "data_parallel_size": 1,
+  "pipeline_parallel_size": 1,
+  "enable_prefix_caching": false,
+  "connectors": {
+    "connector_of_shared_memory": {
+      "extra": {
+        "enable_hift_graph": false,
+        "enable_cfm_graph": false,
+        "enable_code2wav_encoder_graph": false,
+        "cfm_encoder_cuda_graph": false,
+        "cfm_slot_pool": false,
+        "cfm_row_offset_merge": false,
+        "cfm_fused_body": false,
+        "token2wav_allow_tf32": "off",
+        "token2wav_float16": false,
+        "token2wav_ref_prefetch": false,
+        "token2wav_ref_prefetch_setup": false
+      }
+    }
+  },
+  "stages": [
+    {
+      "stage_id": 0,
+      "devices": "0",
+      "num_replicas": 1,
+      "max_num_seqs": 1,
+      "tensor_parallel_size": 1,
+      "enforce_eager": true,
+      "async_scheduling": false,
+      "max_model_len": 40960,
+      "mm_processor_cache_gb": 0,
+      "engine_args": {
+        "hf_overrides": {
+          "encoder_cuda_graph": false,
+          "vision_cuda_graph": false,
+          "duplex_audio_encoder_cuda_graph": false,
+          "duplex_incremental_fbank": false
+        }
+      }
+    },
+    {
+      "stage_id": 1,
+      "devices": "0",
+      "num_replicas": 1,
+      "max_num_seqs": 1,
+      "tensor_parallel_size": 1,
+      "enforce_eager": true,
+      "async_scheduling": false
+    },
+    {
+      "stage_id": 2,
+      "devices": "0",
+      "num_replicas": 1,
+      "max_num_seqs": 1,
+      "tensor_parallel_size": 1,
+      "enforce_eager": true
+    }
+  ]
+}

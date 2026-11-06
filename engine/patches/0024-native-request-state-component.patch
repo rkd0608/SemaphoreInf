@@ -1,0 +1,998 @@
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -307,6 +307,12 @@
+         from vllm_omni.worker.stage0_capture import capture_core_component
+ 
+         return capture_core_component(self, request_ids, binding, include_ar_kv=True)
++
++    def omni_capture_ar_request_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Capture native/worker AR metadata under the private keep-paused local route."""
++        from vllm_omni.worker.stage0_capture import capture_core_component
++
++        return capture_core_component(self, request_ids, binding, include_ar_request=True)
+ 
+     def omni_inspect_scheduler_ownership(self, request_ids: list[str]) -> SchedulerOwnership:
+         """Read an idle paused local core's request/page maps, never allocator mutation."""
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -67,6 +67,12 @@
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+ 
+         return capture_worker_component(self, [plan["request_id"]], binding, ar_kv_plan=plan)
++
++    def capture_ar_request_component(self, request, plan: dict, binding: dict) -> dict:
++        """Local UniProc-only request reference; emit portable metadata, never the native object."""
++        from vllm_omni.worker.stage0_capture import capture_worker_component
++
++        return capture_worker_component(self, [plan["request_id"]], binding, ar_kv_plan=plan, native_request=request)
+ 
+     def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Internal worker RPC for bounded model-owned state metadata, never a snapshot."""
+diff --git a/vllm_omni/worker/kv_restore_target.py b/vllm_omni/worker/kv_restore_target.py
+--- a/vllm_omni/worker/kv_restore_target.py
++++ b/vllm_omni/worker/kv_restore_target.py
+@@ -32,6 +32,7 @@
+ 
+     def __init__(self, core, worker, request, binding: dict, *, require_isolated: Callable[[], None]):
+         self.core, self.worker, self.request = core, worker, request
++        self.driver = core.model_executor.driver_worker
+         self.identity, self.binding = _capture_binding(binding)
+         self.require_isolated = require_isolated
+         self.phase = "new"
+@@ -49,12 +50,18 @@
+         self.plan = None
+ 
+     def _isolated(self) -> None:
++        from vllm.v1.worker.worker_base import WorkerWrapperBase
++
+         self.require_isolated()
+         self.core._require_idle_local_state_control()
+         _selected_config(self.core.vllm_config, self.binding)
+         _require(
+             self.core.vllm_config is self.worker.vllm_config
+-            and self.core.model_executor.driver_worker is self.worker
++            and self.core.model_executor.driver_worker is self.driver
++            and type(self.driver) is WorkerWrapperBase
++            and self.driver.worker is self.worker
++            and self.driver.vllm_config is self.core.vllm_config
++            and self.driver.rpc_rank == self.driver.global_rank == 0
+             and type(self.worker.rank) is int
+             and self.worker.rank == 0,
+             "kv_target_worker_binding",
+diff --git a/vllm_omni/worker/request_state.py b/vllm_omni/worker/request_state.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/request_state.py
+@@ -0,0 +1,826 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Bounded native AR request/worker metadata and RNG, staged without registration or activation.
++
++Caller holds the same settled native/device barrier as the KV capture. No pickle, native page IDs,
++process routing references or runtime-selected constructors are portable. CUDA code is unqualified.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import math
++from collections.abc import Callable
++from dataclasses import dataclass
++
++import msgspec
++import torch
++
++from vllm_omni.worker.stage0_capture import _capture_binding
++
++MAGIC = b"SEMAREQ\x01"
++MAX_BYTES = 64 * 1024 * 1024
++MAX_TOKENS = 65536
++DTYPES = {
++    str(d).removeprefix("torch."): d
++    for d in (torch.float16, torch.bfloat16, torch.float32, torch.int32, torch.int64, torch.bool, torch.uint8)
++}
++REQUEST_FIELDS = frozenset(
++    """
++request_id client_index priority sampling_params pooling_params lora_request structured_output_request
++arrival_time status events stop_reason kv_transfer_params ec_transfer_params max_tokens kv_cache_report_mode
++prompt_token_ids prompt_embeds prompt_is_token_ids _prompt_embeds_per_block_hashes num_prompt_tokens
++_output_token_ids _all_token_ids num_output_placeholders num_stale_output_tokens drop_stale_output
++num_in_flight_tokens next_decode_eligible_step last_sched_seq spec_token_ids num_computed_tokens cache_salt
++mm_features output_token_ids all_token_ids trace_headers session_id kv_hints is_prefill_chunk
++shared_prefix_boundary replay_start num_nans_in_logits num_preemptions prefill_stats spec_decode_metrics
++block_hashes _block_hasher skip_reading_prefix_cache resumable streaming_queue abort_immediately
++""".split()
++)
++OMNI_FIELDS = frozenset(
++    """
++external_req_id payload_sender_info additional_information model_intermediate_buffer
++_omni_segment_generation async_tokens_to_discard
++""".split()
++)
++WORKER_FIELDS = frozenset(
++    """
++req_id prompt_token_ids mm_features sampling_params generator block_ids num_computed_tokens output_token_ids
++mrope_positions mrope_position_delta lora_request prompt_embeds in_progress_prompt_logprobs_cpu
++prompt_is_token_ids prev_num_draft_len pooling_params pooling_states num_prompt_tokens
++""".split()
++)
++WORKER_EXTRA = frozenset({"additional_information_cpu", "prompt_embeds_cpu"})
++SAMPLING_FIELDS = frozenset(
++    """
++n presence_penalty frequency_penalty repetition_penalty temperature watermarking top_p top_k min_p seed
++stop stop_token_ids ignore_eos max_tokens min_tokens logprobs prompt_logprobs prompt_logprob_token_ids
++prompt_logprob_start logprob_token_ids flat_logprobs detokenize skip_special_tokens spaces_between_special_tokens
++include_stop_str_in_output output_kind stream_interval skip_clone output_text_buffer_length _eos_token_id
++_all_stop_token_ids _watermarking_skipped structured_outputs logit_bias allowed_token_ids extra_args
++bad_words _bad_words_token_ids skip_reading_prefix_cache thinking_token_budget repetition_detection
++routed_experts_prompt_start trace_decode_token_ids
++""".split()
++)
++
++
++class RequestStateError(ValueError):
++    """Unsupported or corrupt request component; contains no user state values."""
++
++
++def _require(ok, reason):
++    if not ok:
++        raise RequestStateError(reason)
++
++
++class Node(msgspec.Struct, forbid_unknown_fields=True):
++    kind: str
++    scalar: None | bool | int | float | str = None
++    items: list[Node] | None = None
++    keys: list[str] | None = None
++    index: int | None = None
++
++
++class TensorImage(msgspec.Struct, forbid_unknown_fields=True):
++    dtype: str
++    shape: list[int]
++    data: bytes
++
++
++class RequestImage(msgspec.Struct, forbid_unknown_fields=True):
++    schema: int
++    binding: dict[str, str | int | list[int]]
++    state: Node
++    tensors: list[TensorImage]
++
++
++class _Writer:
++    def __init__(self, copy_to_host):
++        self.copy_to_host = copy_to_host
++        self.tensors = []
++        self.memo = {}
++        self.storages = set()
++        self.nbytes = 0
++        self.nodes = 0
++
++    def node(self, value, depth=0):
++        self.nodes += 1
++        # Bound metadata while building it, not only after allocating the encoded body.
++        self.nbytes += 128
++        _require(self.nbytes <= MAX_BYTES, "request_metadata_byte_budget")
++        _require(depth < 24 and self.nodes <= 200000, "request_metadata_budget")
++        if value is None or type(value) in (bool, int, float, str):
++            _require(type(value) is not float or math.isfinite(value), "request_scalar_finite")
++            _require(type(value) is not int or -(2**63) <= value < 2**63, "request_scalar_range")
++            _require(type(value) not in (str, bytes) or len(value) <= 65536, "request_scalar_size")
++            if type(value) is str:
++                self.nbytes += len(value.encode("utf-8"))
++                _require(self.nbytes <= MAX_BYTES, "request_metadata_byte_budget")
++            return Node("scalar", scalar=value)
++        if type(value) in (list, tuple, dict):
++            _require(len(value) <= MAX_TOKENS, "request_sequence_budget")
++            if type(value) is dict:
++                _require(all(type(k) is str and len(k) <= 256 for k in value), "request_mapping_keys")
++                self.nbytes += sum(len(k.encode("utf-8")) + 8 for k in value)
++                _require(self.nbytes <= MAX_BYTES, "request_metadata_byte_budget")
++                return Node("dict", items=[self.node(v, depth + 1) for v in value.values()], keys=list(value))
++            return Node("list" if type(value) is list else "tuple", items=[self.node(v, depth + 1) for v in value])
++        _require(type(value) is torch.Tensor, "request_unsupported_value")
++        _require(value.device.type in ("cpu", "cuda") and value.layout == torch.strided, "request_tensor_layout")
++        dtype = str(value.dtype).removeprefix("torch.")
++        _require(dtype in DTYPES and value.ndim <= 4, "request_tensor_dtype")
++        _require(all(0 <= d <= MAX_TOKENS for d in value.shape), "request_tensor_shape")
++        if id(value) in self.memo:
++            return Node("tensor", index=self.memo[id(value)][1])
++        storage = value.untyped_storage()._cdata
++        _require(storage not in self.storages, "request_distinct_tensor_alias")
++        nbytes = value.numel() * value.element_size()
++        _require(self.nbytes + nbytes <= MAX_BYTES and len(self.tensors) < 1024, "request_tensor_budget")
++        _require(value.device.type == "cpu" or self.copy_to_host is not None, "request_host_copy_required")
++        host = self.copy_to_host(value) if self.copy_to_host is not None else value
++        _require(
++            type(host) is torch.Tensor
++            and host.device.type == "cpu"
++            and host.dtype == value.dtype
++            and host.shape == value.shape
++            and host.layout == torch.strided,
++            "request_host_copy_invalid",
++        )
++        _require(not host.is_floating_point() or bool(torch.isfinite(host).all()), "request_tensor_finite")
++        data = host.detach().contiguous().reshape(-1).view(torch.uint8).numpy().tobytes()
++        index = len(self.tensors)
++        self.tensors.append(TensorImage(dtype, list(host.shape), data))
++        self.memo[id(value)] = (value, index)
++        self.storages.add(storage)
++        self.nbytes += nbytes
++        return Node("tensor", index=index)
++
++
++def _sampling_values(params):
++    from vllm.sampling_params import SamplingParams
++
++    _require(
++        type(params) is SamplingParams and set(params.__struct_fields__) == SAMPLING_FIELDS, "request_sampling_schema"
++    )
++    _require(set(vars(params)) <= {"sampling_type"}, "request_sampling_dynamic_fields")
++    _require(
++        params.n == 1
++        and params.structured_outputs is None
++        and params.thinking_token_budget is None
++        and params.repetition_detection is None
++        and not params.extra_args
++        and not params.watermarking
++        and params.logprobs is None
++        and params.prompt_logprobs is None
++        and params.prompt_logprob_token_ids is None
++        and params.logprob_token_ids is None
++        and params.trace_decode_token_ids is None
++        and not params.logit_bias
++        and not params.allowed_token_ids
++        and not params.bad_words
++        and not params._bad_words_token_ids,
++        "request_sampling_mode",
++    )
++    values = {k: getattr(params, k) for k in sorted(SAMPLING_FIELDS)}
++    values["output_kind"] = params.output_kind.value
++    values["_all_stop_token_ids"] = sorted(params._all_stop_token_ids)
++    _validate_sampling(values)
++    return values
++
++
++def _validate_sampling(values):
++    bools = (
++        "ignore_eos flat_logprobs detokenize skip_special_tokens spaces_between_special_tokens "
++        "include_stop_str_in_output skip_clone _watermarking_skipped skip_reading_prefix_cache"
++    ).split()
++    for k in bools:
++        _require(type(values[k]) is bool, "request_sampling_boolean")
++    for k in (
++        "n",
++        "top_k",
++        "max_tokens",
++        "min_tokens",
++        "output_text_buffer_length",
++        "output_kind",
++        "routed_experts_prompt_start",
++    ):
++        _require(type(values[k]) is int and -(2**31) <= values[k] < 2**31, "request_sampling_integer")
++    for k in ("seed", "_eos_token_id", "stream_interval", "prompt_logprob_start"):
++        v = values[k]
++        _require(v is None or (type(v) is int and -(2**63) <= v < 2**63), "request_sampling_optional_integer")
++    for k in ("presence_penalty", "frequency_penalty", "repetition_penalty", "temperature", "top_p", "min_p"):
++        _require(type(values[k]) in (int, float) and math.isfinite(values[k]), "request_sampling_number")
++    for k in ("stop_token_ids", "_all_stop_token_ids"):
++        _require(
++            type(values[k]) is list
++            and len(values[k]) <= MAX_TOKENS
++            and all(type(v) is int and 0 <= v < 1000000 for v in values[k]),
++            "request_sampling_tokens",
++        )
++    _require(
++        type(values["stop"]) is list
++        and len(values["stop"]) <= 1024
++        and all(type(v) is str and 0 < len(v) <= 4096 for v in values["stop"]),
++        "request_sampling_stops",
++    )
++
++
++def _sampling_restore(values):
++    from vllm.sampling_params import RequestOutputKind, SamplingParams
++
++    _require(type(values) is dict and set(values) == SAMPLING_FIELDS, "request_sampling_fields")
++    _validate_sampling(values)
++    kwargs = values.copy()
++    kwargs["output_kind"] = RequestOutputKind(kwargs["output_kind"])
++    kwargs["_all_stop_token_ids"] = set(kwargs["_all_stop_token_ids"])
++    try:
++        params = SamplingParams(**kwargs)
++        # Native construction may normalize values; require the exact ready-state representation.
++        _require(_sampling_values(params) == values, "request_sampling_normalized")
++    except (TypeError, ValueError, AssertionError):
++        raise RequestStateError("request_sampling_invalid") from None
++    return params
++
++
++def _tokens(ids, vocab):
++    _require(
++        type(ids) is list and len(ids) <= MAX_TOKENS and all(type(t) is int and 0 <= t < vocab for t in ids),
++        "request_token_ids",
++    )
++
++
++def _payload(value):
++    if value is not None and type(value) is not dict:
++        from vllm_omni.engine import AdditionalInformationEntry, AdditionalInformationPayload
++        from vllm_omni.engine.serialization import deserialize_additional_information
++
++        _require(type(value) is AdditionalInformationPayload, "request_payload_type")
++        _require(type(value.entries) is dict and len(value.entries) <= 4096, "request_payload_entries")
++        budget = _Writer(None)
++        for key, entry in value.entries.items():
++            _require(
++                type(key) is str and len(key) <= 256 and type(entry) is AdditionalInformationEntry,
++                "request_payload_entry_type",
++            )
++            budget.node(key)
++            _require(
++                sum(v is not None for v in (entry.tensor_data, entry.list_data, entry.scalar_data)) <= 1,
++                "request_payload_entry_forms",
++            )
++            if entry.tensor_data is not None:
++                _require(
++                    type(entry.tensor_data) is bytes
++                    and entry.tensor_dtype in DTYPES
++                    and type(entry.tensor_shape) is list
++                    and len(entry.tensor_shape) <= 4
++                    and all(type(d) is int and 0 <= d <= MAX_TOKENS for d in entry.tensor_shape),
++                    "request_payload_tensor",
++                )
++                _require(
++                    math.prod(entry.tensor_shape) * DTYPES[entry.tensor_dtype].itemsize == len(entry.tensor_data),
++                    "request_payload_tensor_extent",
++                )
++                budget.nbytes += len(entry.tensor_data)
++                _require(budget.nbytes <= MAX_BYTES, "request_payload_byte_budget")
++            else:
++                _require(entry.tensor_shape is entry.tensor_dtype is None, "request_payload_tensor_fields")
++                budget.node(entry.list_data if entry.list_data is not None else entry.scalar_data)
++        return deserialize_additional_information(value)
++    return value
++
++
++def _effective_prompt(ids, mask):
++    return ids if mask is None else [t if is_id else 0 for t, is_id in zip(ids, mask)]
++
++
++def _validate_tokens_and_embeds(ids, embeds, mask, binding):
++    _tokens(ids, binding.vocab_size)
++    _require(
++        mask is None or (type(mask) is list and len(mask) == len(ids) and all(type(x) is bool for x in mask)),
++        "request_prompt_mask",
++    )
++    _require(
++        embeds is None
++        or (
++            type(embeds) is torch.Tensor
++            and embeds.ndim == 2
++            and tuple(embeds.shape) == (len(ids), binding.hidden_size)
++            and embeds.dtype in (torch.float16, torch.bfloat16, torch.float32)
++        ),
++        "request_prompt_embeds",
++    )
++    _require(mask is None or embeds is not None, "request_prompt_mask_without_embeds")
++
++
++def _validate_portable(values, binding):
++    _require(type(values) is dict and set(values) == {"native", "worker", "rng"}, "request_root_fields")
++    n, w, rng = values["native"], values["worker"], values["rng"]
++    native_keys = set(
++        """request_id client_index priority arrival_time prompt_token_ids prompt_embeds
++    prompt_is_token_ids num_computed_tokens num_prompt_tokens max_tokens cache_salt trace_headers
++    drop_stale_output num_preemptions num_nans_in_logits stop_reason kv_cache_report_mode
++    skip_reading_prefix_cache next_decode_eligible_step last_sched_seq all_ids output_ids extras sampling""".split()
++    )
++    worker_keys = set(
++        """prompt_token_ids prompt_embeds prompt_is_token_ids num_computed_tokens output_token_ids
++    sampling intermediate prompt_embeds_cpu has_prompt_embeds_cpu has_additional_information_cpu""".split()
++    )
++    _require(
++        type(n) is dict
++        and set(n) == native_keys
++        and type(w) is dict
++        and set(w) == worker_keys
++        and type(rng) is dict
++        and set(rng) == {"device_type", "torch_version", "request", "cpu", "device"},
++        "request_portable_fields",
++    )
++    _validate_tokens_and_embeds(n["prompt_token_ids"], n["prompt_embeds"], n["prompt_is_token_ids"], binding)
++    _validate_tokens_and_embeds(w["prompt_token_ids"], w["prompt_embeds"], w["prompt_is_token_ids"], binding)
++    _tokens(n["all_ids"], binding.vocab_size)
++    _tokens(n["output_ids"], binding.vocab_size)
++    _tokens(w["output_token_ids"], binding.vocab_size)
++    for key in (
++        "client_index",
++        "num_computed_tokens",
++        "num_prompt_tokens",
++        "max_tokens",
++        "num_preemptions",
++        "num_nans_in_logits",
++        "next_decode_eligible_step",
++        "last_sched_seq",
++    ):
++        _require(type(n[key]) is int and 0 <= n[key] < 2**63, "request_native_counter")
++    _require(
++        type(n["priority"]) is int
++        and -(2**31) <= n["priority"] < 2**31
++        and type(n["arrival_time"]) in (int, float)
++        and math.isfinite(n["arrival_time"]),
++        "request_priority_time",
++    )
++    _require(
++        type(n["request_id"]) is str
++        and 0 < len(n["request_id"]) <= 256
++        and 0 < n["num_prompt_tokens"] <= n["num_computed_tokens"] <= len(n["all_ids"])
++        and n["num_prompt_tokens"] == len(n["prompt_token_ids"])
++        and n["all_ids"][: n["num_prompt_tokens"]] == _effective_prompt(n["prompt_token_ids"], n["prompt_is_token_ids"])
++        and (not n["output_ids"] or n["all_ids"][-len(n["output_ids"]) :] == n["output_ids"])
++        and type(w["num_computed_tokens"]) is int
++        and 0
++        <= w["num_computed_tokens"]
++        <= min(n["num_computed_tokens"], len(w["prompt_token_ids"]) + len(w["output_token_ids"])),
++        "request_restored_frontier",
++    )
++    _require(
++        type(n["drop_stale_output"]) is bool
++        and type(n["skip_reading_prefix_cache"]) is bool
++        and type(w["has_prompt_embeds_cpu"]) is bool
++        and type(w["has_additional_information_cpu"]) is bool,
++        "request_boolean",
++    )
++    _require(
++        n["kv_cache_report_mode"] == "incremental"
++        and n["num_nans_in_logits"] == 0
++        and n["max_tokens"] > 0
++        and n["next_decode_eligible_step"] == n["last_sched_seq"] == 0
++        and (n["cache_salt"] is None or (type(n["cache_salt"]) is str and len(n["cache_salt"]) <= 4096)),
++        "request_mode_or_cache_salt",
++    )
++    _require(n["stop_reason"] is None or type(n["stop_reason"]) in (str, int), "request_stop_reason")
++    headers = n["trace_headers"]
++    _require(
++        headers is None
++        or (
++            type(headers) is dict
++            and len(headers) <= 64
++            and all(type(k) is str and type(v) is str for k, v in headers.items())
++        ),
++        "request_trace_headers",
++    )
++    _require(
++        type(n["extras"]) is dict
++        and set(n["extras"]) <= OMNI_FIELDS
++        and n["extras"].get("payload_sender_info") is None
++        and n["extras"].get("async_tokens_to_discard", 0) == 0,
++        "request_routing_reference",
++    )
++    if "external_req_id" in n["extras"]:
++        _require(
++            type(n["extras"]["external_req_id"]) is str and 0 < len(n["extras"]["external_req_id"]) <= 256,
++            "request_external_id",
++        )
++    if "_omni_segment_generation" in n["extras"]:
++        generation = n["extras"]["_omni_segment_generation"]
++        _require(type(generation) is int and 0 <= generation < 2**63, "request_segment_generation")
++    _require(w["intermediate"] is None or type(w["intermediate"]) is dict, "request_intermediate_type")
++    _require(
++        w["prompt_embeds_cpu"] is None
++        or (
++            type(w["prompt_embeds_cpu"]) is torch.Tensor
++            and w["prompt_embeds_cpu"].ndim == 2
++            and tuple(w["prompt_embeds_cpu"].shape) == (len(w["prompt_token_ids"]), binding.hidden_size)
++        ),
++        "request_worker_embeds_cpu",
++    )
++
++
++def _source_values(request, cached, runner, binding):
++    from vllm.v1.request import Request, RequestStatus
++    from vllm.v1.worker.gpu_input_batch import CachedRequestState
++
++    _require(
++        type(request) is Request and REQUEST_FIELDS <= set(vars(request)) <= REQUEST_FIELDS | OMNI_FIELDS,
++        "request_native_owner_fields",
++    )
++    _require(
++        type(cached) is CachedRequestState and WORKER_FIELDS <= set(vars(cached)) <= WORKER_FIELDS | WORKER_EXTRA,
++        "request_worker_owner_fields",
++    )
++    _require(
++        type(runner.requests) is dict
++        and set(runner.requests) == {request.request_id}
++        and runner.requests[request.request_id] is cached
++        and type(runner.model_intermediate_buffer) is dict
++        and set(runner.model_intermediate_buffer) <= {request.request_id},
++        "request_worker_map_binding",
++    )
++    _require(
++        request.session_id == binding.session_id and request.request_id == cached.req_id, "request_native_identity"
++    )
++    _require(
++        request.resumable is True and request.status == RequestStatus.WAITING_FOR_STREAMING_REQ,
++        "request_not_waiting_for_input",
++    )
++    _require(
++        not request.streaming_queue
++        and not request.spec_token_ids
++        and request.num_in_flight_tokens == 0
++        and request.num_output_placeholders == 0
++        and request.num_stale_output_tokens == 0
++        and getattr(request, "async_tokens_to_discard", 0) == 0
++        and not request.abort_immediately,
++        "request_pending_work",
++    )
++    _require(
++        request.pooling_params is request.lora_request is request.structured_output_request is None
++        and not request.mm_features
++        and not request.kv_transfer_params
++        and not request.ec_transfer_params
++        and request.kv_hints is None
++        and request._block_hasher is None
++        and not request.block_hashes
++        and not request._prompt_embeds_per_block_hashes
++        and request.replay_start == 0
++        and request.shared_prefix_boundary == 0
++        and not request.is_prefill_chunk
++        and getattr(request, "payload_sender_info", None) is None,
++        "request_unsupported_native_state",
++    )
++    _require(
++        cached.pooling_params is cached.pooling_states is cached.lora_request is None
++        and not cached.mm_features
++        and cached.mrope_positions is cached.mrope_position_delta is None
++        and cached.in_progress_prompt_logprobs_cpu is None
++        and cached.prev_num_draft_len == 0,
++        "request_unsupported_worker_state",
++    )
++    _require(
++        0 <= cached.num_computed_tokens <= request.num_computed_tokens <= request.num_tokens
++        and request.num_computed_tokens > 0,
++        "request_computed_frontier",
++    )
++    _tokens(request.prompt_token_ids, binding.vocab_size)
++    _tokens(request._all_token_ids, binding.vocab_size)
++    _tokens(request._output_token_ids, binding.vocab_size)
++    _require(
++        list(request.all_token_ids) == request._all_token_ids
++        and list(request.output_token_ids) == request._output_token_ids
++        and request.num_prompt_tokens == len(request.prompt_token_ids)
++        and request._all_token_ids[: request.num_prompt_tokens]
++        == _effective_prompt(request.prompt_token_ids, request.prompt_is_token_ids),
++        "request_native_token_views",
++    )
++    _tokens(cached.prompt_token_ids, binding.vocab_size)
++    _tokens(cached.output_token_ids, binding.vocab_size)
++    _require(cached.num_prompt_tokens == len(cached.prompt_token_ids), "request_worker_prompt_length")
++    params = _sampling_values(request.sampling_params)
++    worker_params = _sampling_values(cached.sampling_params)
++    generator = cached.generator
++    device = torch.device(runner.device)
++    _require(device.type in ("cpu", "cuda"), "request_rng_device")
++    if device.type == "cuda":
++        _require(torch.cuda.is_initialized(), "request_cuda_not_initialized")
++    if generator is not None:
++        _require(type(generator) is torch.Generator and generator.device == device, "request_generator_binding")
++    _require(
++        cached.sampling_params.seed is None or generator is not None or cached.sampling_params.temperature == 0,
++        "request_generator_missing",
++    )
++    # Capture process RNG too: model-owned duplex policy draws can use it when no request generator exists.
++    rng = {
++        "device_type": device.type,
++        "torch_version": str(torch.__version__),
++        "request": generator.get_state() if generator is not None else None,
++        "cpu": torch.get_rng_state(),
++        "device": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
++    }
++    extras = {k: getattr(request, k) for k in sorted(OMNI_FIELDS) if hasattr(request, k)}
++    for key in ("additional_information", "model_intermediate_buffer"):
++        if key in extras:
++            extras[key] = _payload(extras[key])
++    native = {
++        k: getattr(request, k)
++        for k in (
++            "request_id",
++            "client_index",
++            "priority",
++            "arrival_time",
++            "prompt_token_ids",
++            "prompt_embeds",
++            "prompt_is_token_ids",
++            "num_computed_tokens",
++            "num_prompt_tokens",
++            "max_tokens",
++            "cache_salt",
++            "trace_headers",
++            "drop_stale_output",
++            "num_preemptions",
++            "num_nans_in_logits",
++            "stop_reason",
++            "kv_cache_report_mode",
++            "skip_reading_prefix_cache",
++            "next_decode_eligible_step",
++            "last_sched_seq",
++        )
++    }
++    native.update(all_ids=request._all_token_ids, output_ids=request._output_token_ids, extras=extras, sampling=params)
++    worker = {
++        k: getattr(cached, k)
++        for k in ("prompt_token_ids", "prompt_embeds", "prompt_is_token_ids", "num_computed_tokens", "output_token_ids")
++    }
++    info = runner.model_intermediate_buffer.get(request.request_id)
++    _require(
++        not hasattr(cached, "additional_information_cpu") or cached.additional_information_cpu is info,
++        "request_intermediate_alias",
++    )
++    worker.update(
++        sampling=worker_params,
++        intermediate=info,
++        prompt_embeds_cpu=getattr(cached, "prompt_embeds_cpu", None),
++        has_prompt_embeds_cpu=hasattr(cached, "prompt_embeds_cpu"),
++        has_additional_information_cpu=hasattr(cached, "additional_information_cpu"),
++    )
++    values = {"native": native, "worker": worker, "rng": rng}
++    _validate_portable(values, binding)
++    return values
++
++
++def export_request_state(
++    request, cached, runner, *, binding: dict, require_idle: Callable[[], None], copy_to_host: Callable | None = None
++) -> bytes:
++    """Capture request and worker owners under the caller's settled/device-fenced barrier."""
++    identity, portable = _capture_binding(binding)
++    require_idle()
++    requests, intermediate = runner.requests, runner.model_intermediate_buffer
++    values = _source_values(request, cached, runner, identity)
++    writer = _Writer(copy_to_host)
++    image = RequestImage(1, portable, writer.node(values), writer.tensors)
++    body = MAGIC + msgspec.msgpack.encode(image)
++    _require(len(body) + 32 <= MAX_BYTES, "request_component_budget")
++    require_idle()
++    _require(
++        runner.requests is requests
++        and runner.model_intermediate_buffer is intermediate
++        and _capture_binding(binding)[1] == portable,
++        "request_capture_owner_changed",
++    )
++    # A second bounded encoding catches changes across host copies, including RNG/frontier mutation.
++    check = _Writer(copy_to_host)
++    again = RequestImage(1, portable, check.node(_source_values(request, cached, runner, identity)), check.tensors)
++    _require(msgspec.msgpack.encode(again) == body[len(MAGIC) :], "request_changed_during_capture")
++    return body + hashlib.sha256(body).digest()
++
++
++def _decode(data, binding):
++    _require(type(data) is bytes and len(MAGIC) + 32 < len(data) <= MAX_BYTES, "request_component_size")
++    _require(data.startswith(MAGIC) and hashlib.sha256(data[:-32]).digest() == data[-32:], "request_component_digest")
++    try:
++        image = msgspec.msgpack.decode(data[len(MAGIC) : -32], type=RequestImage)
++    except (msgspec.DecodeError, RecursionError):
++        raise RequestStateError("request_component_schema") from None
++    _require(image.schema == 1 and image.binding == binding, "request_component_binding")
++    _require(msgspec.msgpack.encode(image) == data[len(MAGIC) : -32], "request_noncanonical_image")
++    _require(len(image.tensors) <= 1024, "request_tensor_count")
++    for t in image.tensors:
++        _require(
++            t.dtype in DTYPES and len(t.shape) <= 4 and all(type(n) is int and 0 <= n <= MAX_TOKENS for n in t.shape),
++            "request_tensor_descriptor",
++        )
++        size = math.prod(t.shape) * DTYPES[t.dtype].itemsize
++        _require(size == len(t.data), "request_tensor_extent")
++    # Validate the entire node graph before allocating any tensor.
++    count, used = 0, set()
++
++    def walk(n, tensors=None, depth=0):
++        nonlocal count
++        count += 1
++        _require(count <= 200000 and depth < 24, "request_node_budget")
++        if n.kind == "scalar":
++            _require(n.items is n.keys is n.index is None, "request_scalar_node")
++            v = n.scalar
++            _require(type(v) is not float or math.isfinite(v), "request_scalar_finite")
++            _require(type(v) is not int or -(2**63) <= v < 2**63, "request_scalar_range")
++            _require(type(v) not in (str, bytes) or len(v) <= 65536, "request_scalar_size")
++            return v
++        _require(n.scalar is None, "request_node_fields")
++        if n.kind == "tensor":
++            _require(
++                n.items is n.keys is None and n.index is not None and 0 <= n.index < len(image.tensors),
++                "request_tensor_node",
++            )
++            used.add(n.index)
++            return tensors[n.index] if tensors is not None else None
++        _require(
++            n.kind in ("dict", "list", "tuple")
++            and n.items is not None
++            and len(n.items) <= MAX_TOKENS
++            and n.index is None,
++            "request_container_node",
++        )
++        items = [walk(c, tensors, depth + 1) for c in n.items]
++        if n.kind == "dict":
++            _require(
++                n.keys is not None
++                and len(n.keys) == len(items)
++                and len(set(n.keys)) == len(n.keys)
++                and all(len(k) <= 256 for k in n.keys),
++                "request_dict_node",
++            )
++            return dict(zip(n.keys, items))
++        _require(n.keys is None, "request_sequence_node")
++        return tuple(items) if n.kind == "tuple" else items
++
++    walk(image.state)
++    _require(used == set(range(len(image.tensors))), "request_unused_tensor")
++    tensors = [
++        torch.frombuffer(bytearray(t.data), dtype=DTYPES[t.dtype]).reshape(t.shape)
++        if t.data
++        else torch.empty(t.shape, dtype=DTYPES[t.dtype])
++        for t in image.tensors
++    ]
++    _require(all(not t.is_floating_point() or bool(torch.isfinite(t).all()) for t in tensors), "request_tensor_finite")
++    count = 0
++    return walk(image.state, tensors)
++
++
++@dataclass(frozen=True)
++class StagedRequestState:
++    """Detached metadata. Global RNG is retained for guarded activation, never installed here."""
++
++    request: object
++    cached: object
++    computed_tokens: int
++    intermediate: dict | None
++    cpu_rng: torch.Tensor
++    device_rng: torch.Tensor | None
++    device_type: str
++
++
++def stage_request_restore(
++    data: bytes, *, binding: dict, block_ids: tuple[list[int], ...], device: torch.device = torch.device("cpu")
++) -> StagedRequestState:
++    """Validate then construct detached native Request/CachedRequestState and a private generator.
++
++    Request KV frontier stays zero until NativeKVRestoreTarget verifies native page installation.
++    Waiting status, scheduler queues and process RNG are applied only by a future guarded coordinator.
++    """
++    from vllm.v1.request import Request
++    from vllm.v1.worker.gpu_input_batch import CachedRequestState
++
++    identity, portable = _capture_binding(binding)
++    values = _decode(data, portable)
++    _require(type(values) is dict and set(values) == {"native", "worker", "rng"}, "request_root_fields")
++    _validate_portable(values, identity)
++    n, w, rng = values["native"], values["worker"], values["rng"]
++    params, worker_params = _sampling_restore(n["sampling"]), _sampling_restore(w["sampling"])
++    _require(
++        type(block_ids) is tuple
++        and len(block_ids) == 1
++        and type(block_ids[0]) is list
++        and all(type(i) is int and i > 0 for i in block_ids[0])
++        and len(set(block_ids[0])) == len(block_ids[0]),
++        "request_target_block_ids",
++    )
++    _require(
++        rng["device_type"] == device.type and rng["torch_version"] == torch.__version__, "request_rng_compatibility"
++    )
++
++    def check_rng(state):
++        _require(
++            type(state) is torch.Tensor
++            and state.dtype == torch.uint8
++            and state.ndim == 1
++            and 0 < state.numel() <= 65536,
++            "request_rng_state",
++        )
++
++    check_rng(rng["cpu"])
++    try:
++        torch.Generator(device="cpu").set_state(rng["cpu"])
++    except RuntimeError:
++        raise RequestStateError("request_cpu_rng_invalid") from None
++    if device.type == "cuda":
++        check_rng(rng["device"])
++        try:
++            torch.Generator(device=device).set_state(rng["device"])
++        except RuntimeError:
++            raise RequestStateError("request_device_rng_invalid") from None
++    else:
++        _require(rng["device"] is None, "request_rng_device_state")
++    generator = None
++    if rng["request"] is not None:
++        check_rng(rng["request"])
++        generator = torch.Generator(device=device)
++        try:
++            generator.set_state(rng["request"])
++        except RuntimeError:
++            raise RequestStateError("request_rng_invalid") from None
++    request = Request(
++        n["request_id"],
++        n["prompt_token_ids"],
++        params,
++        None,
++        client_index=n["client_index"],
++        arrival_time=n["arrival_time"],
++        prompt_embeds=n["prompt_embeds"],
++        prompt_is_token_ids=n["prompt_is_token_ids"],
++        cache_salt=n["cache_salt"],
++        priority=n["priority"],
++        trace_headers=n["trace_headers"],
++        resumable=True,
++        session_id=identity.session_id,
++    )
++    request._all_token_ids[:] = n["all_ids"]
++    request._output_token_ids[:] = n["output_ids"]
++    for key in (
++        "max_tokens",
++        "drop_stale_output",
++        "num_preemptions",
++        "num_nans_in_logits",
++        "stop_reason",
++        "kv_cache_report_mode",
++        "skip_reading_prefix_cache",
++        "next_decode_eligible_step",
++        "last_sched_seq",
++    ):
++        setattr(request, key, n[key])
++    _require(
++        set(n["extras"]) <= OMNI_FIELDS and not n["extras"].get("payload_sender_info"), "request_routing_reference"
++    )
++    for key, value in n["extras"].items():
++        setattr(request, key, value)
++    cached = CachedRequestState(
++        request.request_id,
++        w["prompt_token_ids"],
++        [],
++        worker_params,
++        generator,
++        block_ids,
++        w["num_computed_tokens"],
++        w["output_token_ids"],
++        prompt_embeds=w["prompt_embeds"],
++        prompt_is_token_ids=w["prompt_is_token_ids"],
++    )
++    if w["has_additional_information_cpu"]:
++        cached.additional_information_cpu = w["intermediate"]
++    if w["has_prompt_embeds_cpu"]:
++        cached.prompt_embeds_cpu = w["prompt_embeds_cpu"]
++    return StagedRequestState(
++        request, cached, n["num_computed_tokens"], w["intermediate"], rng["cpu"], rng["device"], device.type
++    )
++
++
++def stage_native_ar_target(
++    core, worker, request_component: bytes, kv_component: bytes, *, binding: dict, require_isolated: Callable[[], None]
++):
++    """Compose matching metadata and KV into one inactive target; no worker registration/activation.
++
++    All portable validation and cross-component frontier checks precede native page reservation.
++    On a post-reservation failure the caller must retain the returned transaction for reconciliation.
++    Return the transaction before prepare so callers own uncertain cleanup as well as success.
++    """
++    from vllm_omni.worker.ar_kv_codec import stage_ar_kv_restore
++    from vllm_omni.worker.kv_restore_target import NativeKVRestoreTarget
++
++    require_isolated()
++    kv = stage_ar_kv_restore(kv_component, binding=binding)
++    metadata = stage_request_restore(
++        request_component, binding=binding, block_ids=([],), device=torch.device(worker.model_runner.device)
++    )
++    _require(
++        metadata.request.request_id == kv.header.request_id and metadata.computed_tokens == kv.header.computed_tokens,
++        "request_kv_frontier_mismatch",
++    )
++    target = NativeKVRestoreTarget(core, worker, metadata.request, binding, require_isolated=require_isolated)
++    # The caller receives ownership before the first side effect. It invokes prepare, then binds the
++    # freshly reserved IDs to metadata.cached. No exception can hide a live transaction from its owner.
++    return metadata, target
+diff --git a/vllm_omni/worker/stage0_capture.py b/vllm_omni/worker/stage0_capture.py
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -100,7 +100,7 @@
+     _require(
+         type(result["schema_version"]) is int
+         and result["schema_version"] == 1
+-        and scope in {"stage0_host_component_only", "ar_full_attention_kv_component"}
++        and scope in {"stage0_host_component_only", "ar_full_attention_kv_component", "ar_request_metadata_component"}
+         and result["scope"] == scope
+         and type(result["stage_id"]) is int
+         and result["stage_id"] == 0
+@@ -119,7 +119,9 @@
+     return result
+ 
+ 
+-def capture_worker_component(worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None) -> dict:
++def capture_worker_component(
++    worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None, native_request=None
++) -> dict:
+     """Capture a selected resident owner on the worker thread; leave every live map untouched."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import (
+         MiniCPMO45Stage0DuplexRuntime,
+@@ -215,7 +217,23 @@
+     check()
+     worker.synchronize_device()
+     check()
+-    if ar_kv_plan is None:
++    if native_request is not None:
++        from vllm_omni.worker.ar_kv_codec import _runner_views
++        from vllm_omni.worker.request_state import export_request_state
++
++        _require(ar_kv_plan is not None and request_ids == [native_request.request_id], "request_capture_plan_binding")
++        _runner_views(runner, ar_kv_plan)
++        data = export_request_state(
++            native_request,
++            runner.requests[native_request.request_id],
++            runner,
++            binding=binding_snapshot,
++            require_idle=check,
++            copy_to_host=lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False),
++        )
++        _runner_views(runner, ar_kv_plan)
++        scope = "ar_request_metadata_component"
++    elif ar_kv_plan is None:
+         data = export_stage0_state(
+             state,
+             binding=identity,
+@@ -247,7 +265,9 @@
+     )
+ 
+ 
+-def capture_core_component(core, request_ids: list[str], binding: dict, *, include_ar_kv: bool = False) -> dict:
++def capture_core_component(
++    core, request_ids: list[str], binding: dict, *, include_ar_kv: bool = False, include_ar_request: bool = False
++) -> dict:
+     """Route synchronously only from a paused local native core; preserve resident scheduler state."""
+     from vllm.v1.core.sched.interface import PauseState
+     from vllm.v1.executor.uniproc_executor import UniProcExecutor
+@@ -256,7 +276,10 @@
+     from vllm_omni.model_executor.state_inventory import validate_request_ids
+ 
+     validate_request_ids(request_ids)
+-    _require(type(include_ar_kv) is bool, "stage0_capture_component_selector")
++    _require(
++        type(include_ar_kv) is bool and type(include_ar_request) is bool and not (include_ar_kv and include_ar_request),
++        "stage0_capture_component_selector",
++    )
+     selected_ids = request_ids.copy()
+     _identity, binding_snapshot = _capture_binding(binding)
+     config, scheduler, executor = core.vllm_config, core.scheduler, core.model_executor
+@@ -306,12 +329,18 @@
+         _require(type(registry) is ExecutionFutureRegistry, "stage0_capture_executor_registry")
+     with registry.observe_idle() if type(registry) is ExecutionFutureRegistry else nullcontext():
+         check()
+-        if include_ar_kv:
++        if include_ar_kv or include_ar_request:
+             from vllm_omni.worker.ar_kv_codec import make_capture_plan
+ 
+             _require(len(request_ids) == 1, "kv_codec_single_request")
+             plan, recheck = make_capture_plan(scheduler, request_ids[0])
+-            result = executor.collective_rpc("capture_ar_kv_component", timeout=4, args=(plan, binding))
++            if include_ar_request:
++                # A native Request reference may cross only this verified in-process UniProc call.
++                result = executor.collective_rpc(
++                    "capture_ar_request_component", timeout=4, args=(requests[request_ids[0]], plan, binding)
++                )
++            else:
++                result = executor.collective_rpc("capture_ar_kv_component", timeout=4, args=(plan, binding))
+             recheck()
+         else:
+             result = executor.collective_rpc("capture_stage0_component", timeout=4, args=(request_ids, binding))
+@@ -320,5 +349,9 @@
+     return validate_capture_result(
+         result[0],
+         binding_snapshot,
+-        scope="ar_full_attention_kv_component" if include_ar_kv else "stage0_host_component_only",
+-    )
++        scope=(
++            "ar_request_metadata_component"
++            if include_ar_request
++            else ("ar_full_attention_kv_component" if include_ar_kv else "stage0_host_component_only")
++        ),
++    )

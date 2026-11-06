@@ -1,0 +1,25 @@
+engine_capabilities:
+  supports_multi_session: true
+  supports_session_resume: true
+  supports_playback_ack: true
+  supports_barge_in: true
+  chunk_period_ms: 20
+binding: sidecar
+persistence:
+  checkpointable: true
+  checkpoint_ms_p50: 0
+  checkpoint_ms_p95: 10
+  restore_ms_p50: 0
+  restore_ms_p95: 10
+  max_state_bytes: 4096
+  safe_checkpoint_bounds: [pause_only, turn_boundary]
+  state_schema_version: 1
+  recompute_cost_ms: 100
+policy:
+  pause_capable: true
+  memory_policies: [offload, recompute]
+economics:
+  m_fixed_bytes: 1024
+  m_session_bytes_profile:
+    p50: {bytes: 1024, drivers: {context_len: 10}}
+    p95: {bytes: 4096, drivers: {context_len: 100}}

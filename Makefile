@@ -37,11 +37,12 @@ fmt:
 test:
 	go test -race ./...
 
-## Coverage evidence trail (plan 08 §5 floors enforced once Wave-3 packages exist:
-## ≥85% directory/placement/metering, ≥75% elsewhere; measured-only until then)
+## Per-package coverage gate: run with SEMA_TEST_PG set and make setup-wave2 first.
+## ≥85% directory/placement/metering, ≥75% other first-party packages.
 coverage:
-	@go test -race -covermode=atomic -coverprofile=coverage.out \
+	@SEMA_TEST_PYTHON=$(CURDIR)/runner/.venv/bin/python go test -race -covermode=atomic -coverprofile=coverage.out \
 		$(shell go list ./pkg/... | grep -v /pkg/protocol/)
+	python3 tools/check_go_coverage.py coverage.out
 	go tool cover -func=coverage.out | tail -8
 	rm -f coverage.out
 	ruff check .
@@ -57,3 +58,75 @@ dev:
 
 down:
 	docker compose -f infra/docker-compose.dev.yml down -v
+
+## Install the local Wave-2 Python runtime and generated protocol package.
+setup-wave2:
+	uv sync --project runner --locked
+
+## Unit, real localhost WebSocket, Python-process integration, and local conformance gates.
+test-wave2:
+	runner/.venv/bin/python -m pytest -c adapters/pyproject.toml adapters/tests bench/tests
+	SEMA_TEST_PYTHON=$(CURDIR)/runner/.venv/bin/python go test -race ./...
+	runner/.venv/bin/python -m semaphore_adapters.conformance
+
+## Regenerate both language bindings from the same protobuf contract.
+generate-python:
+	protoc -I protocol/proto --python_out=protocol/python \
+		protocol/proto/semaphore/session/v0/events.proto \
+		protocol/proto/semaphore/session/v0/session.proto \
+		protocol/proto/semaphore/metering/v0/tick.proto
+
+## Explicitly fake local endpoint (set SEMA_DEV_RESUME_TOKEN first).
+dev-session:
+	go run ./cmd/sema-gateway --dev
+
+.PHONY: test-placement
+## Pure conservative admission/placement tests; no database, GPU or credentials needed.
+test-placement:
+	go test -race ./pkg/admission ./pkg/placement
+
+
+.PHONY: test-gpu-probes
+## Local qualification-probe checks. Requires uv sync --project infra/validation --locked.
+## This target never starts a cloud job or uses GPU credentials.
+test-gpu-probes:
+	infra/validation/.venv/bin/python -m pytest infra/validation/tests -q
+
+.PHONY: test-engine-patch
+## CPU isolation of the actual patched source methods; not full engine/CUDA qualification.
+test-engine-patch:
+	@test -n "$(SEMA_ENGINE_SOURCE)" || (echo "Set SEMA_ENGINE_SOURCE to the pinned patched engine checkout"; exit 1)
+	SEMA_ENGINE_SOURCE="$(SEMA_ENGINE_SOURCE)" runner/.venv/bin/python -m pytest infra/engine/tests -q
+
+.PHONY: test-engine-state check-engine-inventory
+## Full local engine-extension CPU checks need a supported Python with real torch/numpy.
+test-engine-state:
+	@test -n "$(SEMA_ENGINE_SOURCE)" || (echo "Set SEMA_ENGINE_SOURCE to the pinned patched checkout"; exit 1)
+	@test -n "$(SEMA_VLLM_SOURCE)" || (echo "Set SEMA_VLLM_SOURCE to the pinned reviewed dependency checkout"; exit 1)
+	@test -n "$(SEMA_ENGINE_PYTHON)" || (echo "Set SEMA_ENGINE_PYTHON to the pinned CPU test environment"; exit 1)
+	@test -n "$(SEMA_PROCESSOR_SOURCE)" || (echo "Set SEMA_PROCESSOR_SOURCE to the pinned processing_minicpmo.py"; exit 1)
+	"$(SEMA_ENGINE_PYTHON)" -c 'import sys, torch, numpy, msgspec, pytest, zmq; assert (3, 11) <= sys.version_info[:2] < (3, 14); assert torch.__version__.split("+")[0] == "2.13.0"; assert numpy.__version__ == "2.3.5"; assert msgspec.__version__ == "0.20.0"; assert pytest.__version__ == "9.2.0"; assert zmq.__version__ == "27.2.0"; assert zmq.zmq_version() == "4.3.5"'
+	python3 tools/prepare_engine_checkout.py --source "$(SEMA_ENGINE_SOURCE)" --vllm-source "$(SEMA_VLLM_SOURCE)"
+	python3 tools/check_engine_inventory.py --source "$(SEMA_ENGINE_SOURCE)"
+	python3 tools/check_engine_inventory.py --source "$(SEMA_VLLM_SOURCE)" --ledger engine/vllm-state-owners.json
+	SEMA_ENGINE_SOURCE="$(SEMA_ENGINE_SOURCE)" SEMA_VLLM_SOURCE="$(SEMA_VLLM_SOURCE)" SEMA_PROCESSOR_SOURCE="$(SEMA_PROCESSOR_SOURCE)" "$(SEMA_ENGINE_PYTHON)" -m pytest infra/engine/tests -q
+
+check-engine-inventory:
+	@test -n "$(SEMA_ENGINE_SOURCE)" || (echo "Set SEMA_ENGINE_SOURCE to the pinned patched checkout"; exit 1)
+	python3 tools/check_engine_inventory.py --source "$(SEMA_ENGINE_SOURCE)"
+
+.PHONY: test-activation
+## Real Postgres transaction tests; explicit DSN required so these cannot silently skip.
+test-activation:
+	@test -n "$(SEMA_TEST_PG)" || (echo "Set SEMA_TEST_PG to a disposable local Postgres database"; exit 1)
+	go test -race ./pkg/directory -run PgActivation -count=1 -v
+
+.PHONY: rpc-tools generate-agent-rpc
+## Pinned official generators; install once before make generate.
+rpc-tools:
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+
+## Run from protocol so buf's repo-root-relative output paths remain correct.
+generate-agent-rpc:
+	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate

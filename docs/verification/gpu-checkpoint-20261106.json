@@ -1,0 +1,145 @@
+{
+  "bundle_sha256": "3767f5f257bb9f3717484b234b5ce27f7cd9a1982f5acfc209a90e5b1bb508e5",
+  "file_count": 83,
+  "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.24-experimental",
+  "scope": "current_candidate_integration_checkpoint_not_wave2_seal",
+  "gpu": "H100",
+  "cpu_timeout_s": 1200,
+  "gpu_timeout_s": 1200,
+  "additional_compute_envelope_usd": 2.833333,
+  "prior_reserved_usd": 28.666664,
+  "cumulative_reserved_usd": 31.499997,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": false,
+  "no_retries": true,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency source hashes before GPU",
+    "pinned weights and decoder",
+    "real audio through runner and WebSocket",
+    "playback ACK and reconnect/history",
+    "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+    "resident resume and subsequent audio",
+    "honest close and container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "reservation_id": "93e7c07778a9414b88596e282295a38e",
+  "phases": [
+    {
+      "run_id": "724349fd3d85428fbeb08cfc78cfc742",
+      "phase": "prepare",
+      "status": "pass",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "bfaba1094c012a9fc9bf01ffe79b107e38cdbbacb4bfdfc698923cb28ef6ef99",
+        "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+        "production_image_qualified": false
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6QN14VR2QDHTK0YGK4M56SN",
+      "sandbox_terminated": true
+    },
+    {
+      "run_id": "724349fd3d85428fbeb08cfc78cfc742",
+      "phase": "gpu",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "bfaba1094c012a9fc9bf01ffe79b107e38cdbbacb4bfdfc698923cb28ef6ef99",
+        "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+        "production_image_qualified": false
+      },
+      "error_type": "ModuleNotFoundError",
+      "error": "No module named 'semaphore'",
+      "sandbox_id": "sb-NEEbZCAbUbvO07IAg1I3rV",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "prior_connection_failure": {
+    "bundle_sha256": "6d977a63bfd07669c487b4f47986acfd11ea3af2bc746ace69cababe8b530fdb",
+    "file_count": 83,
+    "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+    "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+    "extension": "semaphore-session-state-v0.24-experimental",
+    "scope": "current_candidate_integration_checkpoint_not_wave2_seal",
+    "gpu": "H100",
+    "cpu_timeout_s": 1200,
+    "gpu_timeout_s": 1200,
+    "additional_compute_envelope_usd": 2.833333,
+    "prior_reserved_usd": 28.666664,
+    "cumulative_reserved_usd": 31.499997,
+    "within_recorded_approval": true,
+    "within_requested_ceiling": true,
+    "no_retries": true,
+    "cloud_contacted": false,
+    "qualification_complete": false,
+    "checks": [
+      "base/dependency source hashes before GPU",
+      "pinned weights and decoder",
+      "real audio through runner and WebSocket",
+      "playback ACK and reconnect/history",
+      "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+      "resident resume and subsequent audio",
+      "honest close and container cleanup"
+    ],
+    "unqualified": [
+      "all-stage restore/activation",
+      "private next-input heard context",
+      "whole-session release verifier",
+      "measured admission profiles",
+      "continuous hour and production capacity/scale"
+    ],
+    "rates": {
+      "cpu_container_usd_per_hour": 1.5,
+      "gpu_container_usd_per_hour": 7,
+      "checked_on": "2026-11-06",
+      "source": "https://modal.com/pricing"
+    },
+    "reservation_id": "93e7c07778a9414b88596e282295a38e",
+    "phases": [],
+    "status": "fail",
+    "error_type": "ConnectionError",
+    "error": "Could not connect to the Modal server."
+  },
+  "cloud_contact_attempted": true,
+  "reservation_reused_after_connection_failure": true
+}

@@ -1,0 +1,40 @@
+{
+  "scope": "pinned public plugin interface and current sidecar binding; no GPU state proof",
+  "pins": {
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "engine_contract_version": "v0.32.0",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+  },
+  "source": {
+    "url": "https://github.com/vllm-project/vllm-omni/blob/5917730a4b02aedb44d374173cdc1b10484ccd52/vllm_omni/engine/duplex/plugin.py",
+    "sha256": "72e5199d58ed0488fcdba5b8d733d32806eebdfd3420b0771b880ddd7de27af7"
+  },
+  "interface_found": true,
+  "required_state_operations": [
+    "quiesce_at_output_watermark",
+    "export_all_stage_state",
+    "import_all_stage_state",
+    "resume_generation",
+    "measure_session_allocator",
+    "inspect_next_model_input_context"
+  ],
+  "checkpoint_export_import": {
+    "status": "unsupported_by_current_binding",
+    "reason": "no generic state export/import wire contract; Sidecar.checkpoint raises engine_checkpoint_export_unavailable"
+  },
+  "reversible_pause": {
+    "status": "unsupported_by_current_binding",
+    "reason": "no reversible pause wire contract; Sidecar.pause raises engine_lossless_pause_unverified"
+  },
+  "native_resource_release": {
+    "status": "unavailable_in_current_image",
+    "reason": "manager emits session.closed even on cleanup failure; explicit successful-release extension is only a local experimental patch",
+    "extension": "engine/patches/0001-explicit-resource-release.patch"
+  },
+  "internal_state_flag_is_export_contract": false,
+  "packable": false,
+  "full_qualification_complete": false,
+  "extension_design": "docs/adr/0016-engine-session-state-qualification.md"
+}

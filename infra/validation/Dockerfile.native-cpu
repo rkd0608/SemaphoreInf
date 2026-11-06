@@ -1,0 +1,9 @@
+# Build with only the allowlisted bundle.zip as context, on linux/amd64.
+# CPU import/RPC gate only: Docker Desktop on an Apple GPU supplies no NVIDIA CUDA device.
+FROM vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+RUN uv pip install --python /usr/bin/python3 librosa==0.11.0 HyperPyYAML==1.2.2 ruamel.yaml==0.18.16
+RUN uv pip install --python /usr/bin/python3 --no-deps stepaudio2-minicpmo==0.1.1
+COPY bundle.zip /tmp/component-bundle.zip
+RUN python -c 'import zipfile; zipfile.ZipFile("/tmp/component-bundle.zip").extractall("/work/semaphore")' && rm /tmp/component-bundle.zip
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 VLLM_ALLOW_INSECURE_SERIALIZATION=0
+ENTRYPOINT ["python", "/work/semaphore/infra/validation/cuda_components.py", "cpu", "--run-id", "localcpucanary"]

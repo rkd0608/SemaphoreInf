@@ -12,8 +12,37 @@ linters:
     - sloglint       # structured logging discipline (log/slog)
     - nakedret       # naked returns in complex funcs
     - misspell
+    - depguard
     - copyloopvar
   settings:
+    depguard:
+      rules:
+        database-authority:
+          list-mode: lax
+          files: ["$all", "!**/pkg/directory/**"]
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: Only directory accesses authoritative session tables.
+            - pkg: database/sql
+              desc: Only directory accesses authoritative session tables.
+        pure-placement:
+          list-mode: lax
+          files: ["**/pkg/placement/*.go"]
+          deny:
+            - pkg: net
+              desc: Placement is a pure snapshot-to-decision function.
+            - pkg: os
+              desc: Placement must not perform IO.
+            - pkg: io
+              desc: Placement must not perform IO.
+            - pkg: github.com/semaphoreinf/platform/pkg/directory
+              desc: Inject value snapshots into placement instead of authority clients.
+        gateway-wall:
+          list-mode: lax
+          files: ["**/pkg/gateway/*.go"]
+          deny:
+            - pkg: github.com/semaphoreinf/platform/pkg/agent
+              desc: Gateway and agent communicate through generated protocol contracts.
     sloglint:
       static-msg: true
   exclusions:

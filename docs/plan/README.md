@@ -7,7 +7,9 @@ and maximize the number of **reliable session-minutes you can serve per GPU**.
 execute tensors; we own session identity, placement, state lifecycle, continuity, backpressure,
 and metering. The unit of value is the **successful session-minute**, not requests-per-second.
 
-*Plan artifact · consolidated 2026-11-03 · status: design locked, execution not started (plan mode)*
+*Original plan artifact · consolidated 2026-11-03. Execution has since advanced; the original
+status below is historical. See [shared project memory](../context/README.md) and the
+[dated evidence snapshot](../context/STATUS.md) for current implementation and qualification limits.*
 
 ---
 
@@ -23,8 +25,9 @@ and metering. The unit of value is the **successful session-minute**, not reques
 | 06 | [reliability](./06-reliability.md) | Fault-tolerance principles, full failure-mode table, honest "not solved in MVP" list, SLOs/alerts/runbooks |
 | 07 | [open-questions](./07-open-questions-week0.md) | Assumption registry, risk register, remaining open decisions, week-0 actionable checklist, interview script |
 | 08 | [agent-workforce](./08-agent-workforce.md) | Agent roster (waves), coordination rules, tech-hygiene rulebook, PR gates, spawn-brief template |
+| 09 | [engine and platform scale](./09-engine-and-platform-scale.md) | Engine-extension ownership, barrier/state design, durability/privacy limits, measured density and staged fleet qualification |
 
-## Current status
+## Original planning status (historical, 2026-11-03)
 
 - **Design + decisions: locked.** D1–D14 decided (03). Remaining "open" items are *week-0
   validation tasks*, not design gaps (07).

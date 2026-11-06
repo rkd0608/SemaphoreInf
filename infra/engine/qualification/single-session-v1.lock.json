@@ -1,0 +1,23 @@
+{
+  "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+  "engine_manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "gpu_qualified": false,
+  "model": "openbmb/MiniCPM-o-4_5",
+  "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+  "native_typed_config_validated": false,
+  "overlay_sha256": "c3e1723ecbce9cc83eaff52c7a710a8e1579fe7ff918968ce2b8f3519eb3cb69",
+  "platform": "cuda",
+  "profile": "single-session-v1-development",
+  "resolved_deploy_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "runtime_attested": false,
+  "schema_version": 1,
+  "source_dependencies": {
+    "vllm_omni/config/stage_config.py": "8c2dc9a8e0668b2d12e7a1650f0c8f151bf55a2a8f019a9bb6b7d7b2795b1bef",
+    "vllm_omni/config/yaml_util.py": "19cc7e3ed2cc426b54ce24251c443078ca27a71a60250871ca463e3d9e6653e3",
+    "vllm_omni/deploy/minicpmo_4_5.yaml": "98c5ad5f2bd7aa8637b1555ab8d84139685eb721b27698fcf90c85363eed87a4"
+  },
+  "state_roundtrip_implemented": false,
+  "target_hardware": "one NVIDIA H100 80GB",
+  "validation_scope": "upstream YAML inheritance and selected dictionary policy only",
+  "vllm_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be"
+}

@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-03)
 
+2026-11-04 update: [ADR-027](0027-experimental-engine-extension.md) supersedes the blanket no-fork
+restriction for user-authorized experimental engine-extension development. Sidecar boundaries,
+immutable pins and conformance requirements remain. No upstream publication or paid GPU run is implied.
+
 ## Context
 Engine API surface moves fast; intemal APIs would pin us to their release cadence.
 

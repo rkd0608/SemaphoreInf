@@ -1,0 +1,82 @@
+{
+  "date": "2026-11-06",
+  "scope": "local checks and explicit CPU/real-model checkpoint evidence, not full Wave-2 qualification",
+  "engine_cpu": {
+    "passed": 1057,
+    "duration_s": 88.28,
+    "command": "make test-engine-state with reviewed source/dependency/processor paths",
+    "caveat": "actual selected source methods and CPU collaborators; full engine/CUDA not exercised by these tests"
+  },
+  "adapter_runner_benchmark_cpu": {
+    "passed": 64
+  },
+  "validation_cpu": {
+    "passed": 59
+  },
+  "platform_go": {
+    "race": true,
+    "uncached": true,
+    "disposable_postgres_major": 17,
+    "s3_kms": "loopback emulator",
+    "separate_process_control_plane_agent": "pass; explicit binaries supplied in follow-up run"
+  },
+  "static_checks": {
+    "ruff": "pass",
+    "go_vet": "pass",
+    "diff_whitespace": "pass"
+  },
+  "engine_manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+  "case_inventory": "wave2-checkpoint-test-map-20261106.json",
+  "gpu_report": "gpu-checkpoint-20261106g.json",
+  "bridge_cpu_report": "gpu-checkpoint-bridge-cpu-20261106.json",
+  "budget_reserved_usd": 48.549995,
+  "budget_approved_allowance_usd": 49.05,
+  "actual_billing_verified": false,
+  "qualification_complete": false,
+  "console_log_sha256": {
+    "semaphore-wave2-process-20261106.log": "d3085b57e48e4dfacc0ba1caa1e493131ae033f4688aff0dc29fad82bdae828c",
+    "semaphore-wave2-integrations-20261106.log": "cdd2b00d2db1c34f95f31dca6c2af03ca7d69544b19785e856fc77dc5ae7cdcc",
+    "semaphore-wave2-lint-20261106.log": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+    "semaphore-wave2-engine-20261106.log": "fc65e294ae6d775e83799bf26159c3c18608ff1921e7dd9f5d04e199fc38401c",
+    "semaphore-wave2-vet-20261106.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "semaphore-wave2-platform-20261106.log": "90955f7d4c541d67a95a77da8ff7dbf6aabc4bd6c0d9f3b65c706258d5c95913"
+  },
+  "followup_v025": {
+    "date": "2026-11-06",
+    "extension": "semaphore-session-state-v0.25-experimental",
+    "manifest_sha256": "2a919c53e190e35061b5e261827e17293c7cc2154b0974c25803a07b735c5035",
+    "engine_cpu_passes": 1059,
+    "engine_cpu_duration_s": 92.16,
+    "cpu_log_sha256": "700f8c790c64e107f78a43785d33d71a496523f425ae72456e415da6163d8879",
+    "gpu_result": "No v0.25 GPU run; latest v0.24 run reproduced a sticky initialized-context barrier refusal",
+    "historical_v024_gpu_report": "gpu-checkpoint-20261106c.json",
+    "historical_case_inventory": "wave2-checkpoint-test-map-20261106.json",
+    "qualification_complete": false
+  },
+  "owned_turn_harness_followup": {
+    "validation_checks_passed": 66,
+    "scope": "fresh naturally completed turn before capture; live owner inspection and positive input frontier required; old queued audio excluded from post-resume proof",
+    "gpu_retested": false,
+    "engine_source_changed": false
+  },
+  "latest_autonomous_continuation": {
+    "extension": "semaphore-session-state-v0.26-experimental",
+    "full_engine_cpu_passes": 1072,
+    "full_engine_cpu_duration_s": 92.87,
+    "validation_checks_passed": 70,
+    "additional_focused_deferred_sample_diagnostics_passed": 5,
+    "GPU_attempts": 3,
+    "GPU_reports": [
+      "gpu-checkpoint-20261106e.json",
+      "gpu-checkpoint-20261106f.json",
+      "gpu-checkpoint-20261106g.json"
+    ],
+    "GPU_status": "owned-state inventory/pause passed; actual capture refused deferred model work; no export/continuation proof",
+    "all_containers_terminated": true,
+    "reserved_compute_usd": 8.499999,
+    "agent_announced_continuation_cap_usd": 9,
+    "actual_billing_verified": false,
+    "next_provider_implemented": false,
+    "next_workplan": "deferred-host-sample-settlement.md"
+  }
+}

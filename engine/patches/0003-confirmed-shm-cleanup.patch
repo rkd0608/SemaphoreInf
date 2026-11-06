@@ -1,0 +1,310 @@
+diff --git a/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py b/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
+index 34de87a..f87ac6c 100644
+--- a/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
++++ b/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
+@@ -207,15 +207,17 @@ class SharedMemoryConnector(OmniConnectorBase):
+             size = len(payload)
+ 
+             lock_file = f"/dev/shm/shm_{put_key}_lockfile.lock"
+-            with open(lock_file, "wb+") as lockf:
+-                fcntl.flock(lockf, fcntl.LOCK_EX)
+-                meta = shm_write_bytes(payload, name=put_key)
+-                fcntl.flock(lockf, fcntl.LOCK_UN)
++            # Record the intent before creating either resource. Retain it on
++            # partial write failure so confirmed cleanup can still find it.
++            with self._pending_keys_lock:
++                self._pending_keys[put_key] = None
++                with open(lock_file, "wb+") as lockf:
++                    fcntl.flock(lockf, fcntl.LOCK_EX)
++                    meta = shm_write_bytes(payload, name=put_key)
++                    fcntl.flock(lockf, fcntl.LOCK_UN)
+ 
+             # meta contains {'name': ..., 'size': ...}
+             metadata = {"shm": meta, "size": size}
+-            with self._pending_keys_lock:
+-                self._pending_keys[put_key] = None
+             self._wake_receiver(to_stage)
+ 
+             self._metrics["puts"] += 1
+@@ -314,28 +316,85 @@ class SharedMemoryConnector(OmniConnectorBase):
+ 
+         Returns True when an unconsumed segment was actually unlinked.
+         """
+-        key = request_id
+-        unlinked = False
+         with self._pending_keys_lock:
+-            self._pending_keys.pop(key, None)
++            return self._cleanup_key_locked(request_id, strict=False)
++
++    def _cleanup_key_locked(self, key: str, *, strict: bool) -> bool:
++        """Keep ownership recorded on failure; caller holds the connector ledger lock."""
++        unlinked = False
++        failed = False
++        try:
++            seg = shm_pkg.SharedMemory(name=key)
+             try:
+-                seg = shm_pkg.SharedMemory(name=key)
+-                seg.close()
+                 seg.unlink()
+-                logger.debug("cleanup: unlinked unconsumed SHM segment %s", key)
+                 unlinked = True
++            finally:
++                seg.close()
++        except FileNotFoundError:
++            pass
++        except Exception:
++            failed = True
++        try:
++            os.remove(f"/dev/shm/shm_{key}_lockfile.lock")
++        except FileNotFoundError:
++            pass
++        except OSError:
++            failed = True
++        if strict and not failed:
++            try:
++                remaining = shm_pkg.SharedMemory(name=key)
+             except FileNotFoundError:
+                 pass
+-            except Exception as e:
+-                logger.debug("cleanup: failed to unlink SHM segment %s: %s", key, e)
+-            lock_file = f"/dev/shm/shm_{key}_lockfile.lock"
+-            if os.path.exists(lock_file):
+-                try:
+-                    os.remove(lock_file)
+-                except OSError:
+-                    pass
++            except Exception:
++                failed = True
++            else:
++                remaining.close()
++                failed = True
++        if failed:
++            self._pending_keys[key] = None
++            if strict:
++                raise RuntimeError("shm_name_cleanup_unconfirmed")
++            logger.debug("cleanup: retaining an unconfirmed SHM resource")
++        else:
++            self._pending_keys.pop(key, None)
+         return unlinked
+ 
++    def cleanup_prefix_confirmed(self, key_prefix: str, *, max_keys: int = 4096) -> dict[str, object]:
++        """Confirm tracked names/lockfiles only, after the caller has retired writers.
++
++        POSIX unlink does not prove mapped-reader or worker memory absence.
++        Never use this result alone to release session/GPU admission.
++        """
++        if (
++            type(key_prefix) is not str
++            or not 0 < len(key_prefix) <= 512
++            or not key_prefix.endswith("_")
++            or type(max_keys) is not int
++            or not 0 < max_keys <= 4096
++        ):
++            raise ValueError("invalid_shm_cleanup_scope")
++        with self._pending_keys_lock:
++            if len(self._pending_keys) > 65536:
++                raise RuntimeError("shm_cleanup_ledger_limit")
++            keys = [
++                k
++                for k in self._pending_keys
++                if k.startswith(key_prefix) and k[len(key_prefix) :].isascii() and k[len(key_prefix) :].isdigit()
++            ]
++            if len(keys) > max_keys:
++                raise RuntimeError("shm_cleanup_key_limit")
++            reclaimed = sum(self._cleanup_key_locked(key, strict=True) for key in keys)
++        return {
++            "schema_version": 1,
++            "scope": "tracked_shm_names_and_lockfiles_only",
++            "tracked_names_absent": True,
++            "examined_keys": len(keys),
++            "unlinked_segments": reclaimed,
++            "mapped_reader_absence_verified": False,
++            "worker_absence_verified": False,
++            "admission_eligible": False,
++        }
++
+     def cleanup_prefix(self, key_prefix: str) -> int:
+         """Unlink every tracked key of the form ``{key_prefix}{chunk_id}``.
+ 
+@@ -360,8 +419,20 @@ class SharedMemoryConnector(OmniConnectorBase):
+         with self._pending_keys_lock:
+             for _ in range(min(max_keys, len(self._pending_keys))):
+                 key, _ = self._pending_keys.popitem(last=False)
+-                if os.path.exists(f"/dev/shm/{key}"):
+-                    self._pending_keys[key] = None
++                try:
++                    os.stat(f"/dev/shm/{key}")
++                except FileNotFoundError:
++                    try:
++                        os.stat(f"/dev/shm/shm_{key}_lockfile.lock")
++                    except FileNotFoundError:
++                        continue
++                    except OSError:
++                        pass
++                except OSError:
++                    pass
++                # Retain live segments, leftover lockfiles and unobservable
++                # resources. Only confirmed missing names leave the ledger.
++                self._pending_keys[key] = None
+ 
+     def health(self) -> dict[str, Any]:
+         return {"status": "healthy", **self._metrics}
+diff --git a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+index 6654c79..c7edaee 100644
+--- a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
++++ b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+@@ -8,6 +8,8 @@ import threading
+ import time
+ from collections import defaultdict, deque
+ from collections.abc import Callable, Iterable, Mapping
++from concurrent.futures import Future
++from dataclasses import dataclass
+ from typing import Any
+ 
+ import torch
+@@ -31,6 +33,15 @@ logger = get_connector_logger(__name__)
+ _RECLAIM_WARN_INTERVAL = 1000
+ 
+ 
++@dataclass(frozen=True)
++class _ConfirmedSHMRelease:
++    """A bounded save-thread marker; it is not a worker/resource absence proof."""
++
++    external_request_id: str
++    deadline: float
++    result: Future[dict[str, object]]
++
++
+ class _SenderGeneration:
+     """Fence one external request generation without blocking cleanup."""
+ 
+@@ -144,6 +155,7 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         # lock only protects this map and short state transitions. Slow payload
+         # construction and connector writes never hold it.
+         self._sender_state_lock = threading.Lock()
++        self._release_confirmations: set[Future[dict[str, object]]] = set()
+         # Serialize receiver registration/cleanup with the commit of a chunk
+         # returned by connector.get(). The get itself stays outside the lock so
+         # scheduler cleanup never waits for connector I/O.
+@@ -743,6 +755,9 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         return False
+ 
+     def _send_single_request(self, task: dict):
++        if "confirm_shm_release" in task:
++            self._run_confirmed_shm_release(task["confirm_shm_release"])
++            return
+         if "cleanup_shm" in task:
+             assert isinstance(self.connector, SharedMemoryConnector)
+             key_prefix, num_puts = task["cleanup_shm"]
+@@ -1203,6 +1218,72 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         with self._save_cond:
+             self._save_cond.notify()
+ 
++    def release_shm_resources_confirmed(
++        self, *, request_id: str, external_request_id: str
++    ) -> Future[dict[str, object]]:
++        """Queue a completion marker behind earlier sends, using an explicit ID binding.
++
++        The scheduler removes request_ids_mapping during cleanup. Inferring the
++        external ID afterwards could verify the wrong, empty prefix. The trusted
++        caller must preserve this binding before retiring the request's producers.
++        This ACK covers tracked SHM names only, never worker or reader memory.
++        """
++        if any(type(value) is not str or not 0 < len(value) <= 256 for value in (request_id, external_request_id)):
++            raise ValueError("invalid_confirmed_shm_release_identity")
++        if not isinstance(self.connector, SharedMemoryConnector):
++            raise NotImplementedError("confirmed_release_requires_shm_connector")
++        mapped = self.request_ids_mapping.get(request_id)
++        if mapped is not None and mapped != external_request_id:
++            raise ValueError("confirmed_shm_release_binding_mismatch")
++        result: Future[dict[str, object]] = Future()
++        with self._save_cond:
++            if self.stop_event.is_set() or not self.save_thread.is_alive():
++                raise RuntimeError("confirmed_shm_release_sender_stopped")
++            # Cancelled markers keep their slot until consumed, so repeated
++            # cancellation cannot create an unbounded queue behind a stuck put.
++            if len(self._release_confirmations) >= 64:
++                raise RuntimeError("confirmed_shm_release_limit")
++            self._release_confirmations.add(result)
++            marker = _ConfirmedSHMRelease(external_request_id, time.monotonic() + 5, result)
++            self._pending_save_reqs.append({"confirm_shm_release": marker})
++            self._save_cond.notify()
++        return result
++
++    def _run_confirmed_shm_release(self, marker: _ConfirmedSHMRelease) -> None:
++        """Run on the single sender thread; failure completes the Future explicitly."""
++        result = marker.result
++        try:
++            if result.done() or not result.set_running_or_notify_cancel():
++                return
++            if time.monotonic() >= marker.deadline:
++                raise TimeoutError("confirmed_shm_release_deadline")
++            with self._sender_state_lock:
++                if marker.external_request_id in self._sender_tokens:
++                    raise RuntimeError("confirmed_shm_release_sender_not_retired")
++            report = self.connector.cleanup_prefix_confirmed(f"{marker.external_request_id}_{self.connector.stage_id}_")
++            if time.monotonic() >= marker.deadline:
++                raise TimeoutError("confirmed_shm_release_deadline")
++            with self._sender_state_lock:
++                if marker.external_request_id in self._sender_tokens:
++                    raise RuntimeError("confirmed_shm_release_sender_reactivated")
++            report["sender_queue_prefix_drained"] = True
++            result.set_result(report)
++        except Exception as exc:
++            if not result.done():
++                result.set_exception(exc)
++        finally:
++            with self._save_cond:
++                self._release_confirmations.discard(result)
++
++    def shutdown(self) -> None:
++        """Cancel pending confirmations; running cleanup still cannot grant admission."""
++        self.stop_event.set()
++        with self._save_cond:
++            pending = tuple(self._release_confirmations)
++        for result in pending:
++            result.cancel()
++        super().shutdown()
++
+     def _release_shm_prefix(self, key_prefix: str) -> None:
+         reclaimed = self.connector.cleanup_prefix(key_prefix)
+         if not reclaimed:
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 6c14202..c491f6f 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -14,6 +14,7 @@ import contextlib
+ import math
+ import os
+ import signal
++from concurrent.futures import Future
+ from typing import Any
+ 
+ import vllm.v1.engine.core as _vllm_engine_core_module
+@@ -176,6 +177,26 @@ class StageEngineCoreProc(EngineCoreProc):
+         scheduler_request.payload_sender_info = getattr(request, "payload_sender_info", None)
+         return scheduler_request, current_wave
+ 
++    def omni_confirm_shm_release(self, request_id: str, external_request_id: str) -> Future[dict[str, object]]:
++        """UTILITY ACK after sender-thread cleanup, not after merely queueing it.
++
++        The caller must preserve the internal/external binding before retiring
++        requests. This primitive does not attest worker, mapped-reader or KV
++        absence and cannot replace a complete session release verifier.
++        """
++        if any(type(value) is not str or not 0 < len(value) <= 256 for value in (request_id, external_request_id)):
++            raise ValueError("invalid_confirmed_shm_release_identity")
++        requests = getattr(self.scheduler, "requests", None)
++        if type(requests) is not dict or request_id in requests:
++            raise RuntimeError("confirmed_shm_release_scheduler_not_retired")
++        adapter = getattr(self.scheduler, "chunk_transfer_adapter", None)
++        release = getattr(adapter, "release_shm_resources_confirmed", None)
++        if not callable(release):
++            raise NotImplementedError("confirmed_shm_release_unavailable")
++        # EngineCoreProc's existing Future-aware UTILITY dispatch publishes
++        # the result only when this Future completes. Do not block its loop.
++        return release(request_id=request_id, external_request_id=external_request_id)
++
+     @staticmethod
+     def run_stage_core(
+         *args: Any,

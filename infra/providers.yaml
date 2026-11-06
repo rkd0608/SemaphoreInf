@@ -1,6 +1,14 @@
 # providers.yaml — ADR-007: the ONLY place provider names appear in the repo.
 # Procurement is a config decision; scheduler sees provider-neutral capability inventory.
 providers:
+  modal:
+    tier: A
+    module: ./validation/run.py
+    max_nodes: 1
+    purpose: validation-only
+    initial_budget_usd: 5
+    gpu_smoke_timeout_s: 900
+    cpu_prepare_timeout_s: 1200
   runpod:
     tier: A # dev/CI/burst — short-lived hosts acceptable
     module: ./terraform/runpod

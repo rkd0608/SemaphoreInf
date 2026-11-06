@@ -1,0 +1,380 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 2b4b9b8..2968f88 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1975,3 +1975,24 @@ The feedback receipt does not release fixed batch buffers, custom logits-process
+ state, other model/device owners or persistent session state. It performs no
+ zeroization and does not measure allocator bytes. Whole-worker absence and
+ admission_eligible remain false; complete checkpoint/restore is still unsupported.
++
++`omni_inspect_disabled_native_kv_transfer(request_ids)` observes the disabled
++native KV-transfer case on an idle paused local V1 stage. Worker payload/output
++idle checks and native scheduler/page checks surround observation. AR requires its
++real typed manager with consistent runner aliases; generation must have no
++manager, matching its constructor contract. Required or partial owners cannot be
++silently treated as absent.
++
++Both declared and effective native KV send/receive/prefetch flags must be off.
++Startup-injected payload routing metadata is permitted, but it must be bounded
++primitive metadata. The typed manager must have the reviewed owner schema, local
++TP1 mapping, no connector/executor/futures/copy stream/cached topology or retained
++sender endpoint, and only recognized runtime callback bindings. The observation
++never opens a lazy connector, builds a topology, reads device tensors, cancels a
++future or normalizes a failed/closed owner into an empty one.
++
++The scoped `native_kv_transfer_disabled_verified` ACK covers this disabled case
++only. Enabled KV-transfer modes require their own work/drain proof and refuse
++here. Payload connector internals, model caches and whole-worker absence remain
++unverified; admission stays false. This neither changes inference behavior nor
++advertises checkpoint/recovery or another supported deployment.
+diff --git a/tests/worker/test_disabled_kv_transfer.py b/tests/worker/test_disabled_kv_transfer.py
+new file mode 100644
+index 0000000..fc05456
+--- /dev/null
++++ b/tests/worker/test_disabled_kv_transfer.py
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""CPU-only disabled-native-KV preconditions; no model/device initialization."""
++
++from dataclasses import dataclass, field
++
++import pytest
++
++from vllm_omni.worker.transfer_inventory import inspect_disabled_kv_transfer
++
++pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
++
++
++@dataclass
++class ModelConfig:
++    worker_type: str = "generation"
++    omni_kv_config: dict[str, object] | None = None
++
++
++@dataclass
++class RuntimeConfig:
++    model_config: ModelConfig = field(default_factory=ModelConfig)
++    kv_transfer_config: object | None = None
++
++
++def test_generation_without_manager_is_explicitly_observable():
++    report = inspect_disabled_kv_transfer(object(), RuntimeConfig())
++    assert report["manager_mode"] == "no_manager_generation"
++    assert report["manager_instances"] == 0
++    assert report["native_kv_transfer_disabled_verified"] is True
++    assert report["worker_transfer_absence_verified"] is False
++    assert report["admission_eligible"] is False
++
++
++def test_ar_missing_manager_and_declared_prefetch_cannot_count_as_disabled():
++    config = RuntimeConfig()
++    config.model_config.worker_type = "ar"
++    with pytest.raises(NotImplementedError, match="manager_unavailable"):
++        inspect_disabled_kv_transfer(object(), config)
++    config.model_config.worker_type = "generation"
++    config.model_config.omni_kv_config = {"enable_kv_async_prefetch": True}
++    with pytest.raises(NotImplementedError, match="declared_transfer_enabled"):
++        inspect_disabled_kv_transfer(object(), config)
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 3412cd5..a1e6292 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -295,6 +295,49 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("payload_io_scheduler_changed_at_fence")
+         return worker
+ 
++    def omni_inspect_disabled_native_kv_transfer(self, request_ids: list[str]) -> dict[str, object]:
++        """Paused local observation of disabled native KV only; payload transfer is separate."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if self.scheduler.requests:
++            raise RuntimeError("disabled_kv_scheduler_not_empty")
++        results = self.model_executor.collective_rpc("inspect_disabled_native_kv_transfer", timeout=2)
++        if type(results) is not list or len(results) != 1:
++            raise RuntimeError("disabled_kv_worker_report_unavailable")
++        report = results[0]
++        expected = {"ar": ("disabled_manager", 1), "generation": ("no_manager_generation", 0)}.get(
++            self.vllm_config.model_config.worker_type
++        )
++        if (
++            type(report) is not dict
++            or expected is None
++            or type(report.get("schema_version")) is not int
++            or report.get("schema_version") != 1
++            or report.get("scope") != "worker_native_kv_transfer_disabled_only"
++            or type(report.get("worker_rank")) is not int
++            or report.get("worker_rank") != 0
++            or type(report.get("stage_id")) is not int
++            or report.get("stage_id") != self.vllm_config.model_config.stage_id
++            or report.get("native_kv_transfer_disabled_verified") is not True
++            or report.get("manager_mode") != expected[0]
++            or type(report.get("manager_instances")) is not int
++            or report.get("manager_instances") != expected[1]
++            or any(
++                report.get(key) is not False
++                for key in (
++                    "payload_connector_internals_verified",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                )
++            )
++        ):
++            raise RuntimeError("disabled_kv_worker_report_invalid")
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if self.scheduler.requests:
++            raise RuntimeError("disabled_kv_scheduler_changed_at_fence")
++        return report
++
+     def omni_settle_idle_worker_feedback(self, request_ids: list[str]) -> dict[str, object]:
+         """Owner-fenced retirement of selected step references, never whole-session release."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 622695b..51cdcce 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -141,6 +141,30 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
++    def inspect_disabled_native_kv_transfer(self) -> dict[str, object]:
++        """Observe the disabled native-KV case without creating lazy transfer resources."""
++        from vllm_omni.worker.transfer_inventory import inspect_disabled_kv_transfer
++
++        runner, config = self.model_runner, self.vllm_config
++        registry = getattr(self, "_async_output_registry", None)
++        primary = getattr(runner, "kv_transfer_manager", None)
++        alias = getattr(runner, "_kv_transfer_manager", None)
++        self.inspect_payload_transport_idle()
++        report = inspect_disabled_kv_transfer(runner, config)
++        self.inspect_payload_transport_idle()
++        if (
++            self.model_runner is not runner
++            or self.vllm_config is not config
++            or getattr(self, "_async_output_registry", None) is not registry
++            or getattr(runner, "kv_transfer_manager", None) is not primary
++            or getattr(runner, "_kv_transfer_manager", None) is not alias
++            or inspect_disabled_kv_transfer(runner, config) != report
++        ):
++            raise RuntimeError("disabled_kv_worker_ownership_changed_at_fence")
++        report["worker_rank"] = self.rank
++        report["stage_id"] = config.model_config.stage_id
++        return report
++
+     def settle_idle_worker_feedback(self) -> dict[str, object]:
+         """Retire selected last-step references after the native exclusive idle pause."""
+         from vllm_omni.worker.idle_feedback import settle_idle_feedback
+diff --git a/vllm_omni/worker/transfer_inventory.py b/vllm_omni/worker/transfer_inventory.py
+new file mode 100644
+index 0000000..ef9d6ec
+--- /dev/null
++++ b/vllm_omni/worker/transfer_inventory.py
+@@ -0,0 +1,207 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Read-only proof of the disabled native-KV-transfer case on the local V1 path."""
++
++from __future__ import annotations
++
++import math
++from dataclasses import fields
++from types import MethodType
++
++from vllm_omni.distributed.omni_connectors.kv_transfer_manager import OmniKVCacheConfig, OmniKVTransferManager
++from vllm_omni.distributed.omni_connectors.model_runner.omni_connector_runtime import _OmniConnectorRuntimeMixin
++from vllm_omni.distributed.omni_connectors.utils.kv_utils import KVTPTopology
++
++_MANAGER_FIELDS = frozenset(
++    {
++        "config",
++        "_connector",
++        "send_stages",
++        "recv_stages",
++        "_tp_topo",
++        "kv_send_key_builder",
++        "kv_recv_key_builder",
++        "kv_payload_merger",
++        "kv_payload_slicer",
++        "_sender_base_host",
++        "_sender_base_zmq_port",
++        "_async_prefetch",
++        "_prefetch_min_free_mem_ratio",
++        "_prefetch_executor",
++        "_prefetch_futures",
++        "_bg_copy_stream",
++        "_topo_config",
++    }
++)
++
++
++def _metadata_only(value: object) -> None:
++    """Bound deployment metadata without invoking objects, factories or device reads."""
++    pending = [(value, 0)]
++    nodes = 0
++    string_bytes = 0
++    while pending:
++        item, depth = pending.pop()
++        nodes += 1
++        if nodes > 1024 or depth > 8:
++            raise NotImplementedError("disabled_kv_configuration_limit")
++        kind = type(item)
++        if item is None or kind is bool:
++            continue
++        if kind is int:
++            if not -(1 << 63) <= item < (1 << 63):
++                raise NotImplementedError("disabled_kv_configuration_integer_limit")
++        elif kind is float:
++            if not math.isfinite(item):
++                raise NotImplementedError("disabled_kv_configuration_nonfinite")
++        elif kind is str:
++            if len(item) > 8192:
++                raise NotImplementedError("disabled_kv_configuration_string_limit")
++            string_bytes += len(item.encode("utf-8"))
++            if string_bytes > 32768:
++                raise NotImplementedError("disabled_kv_configuration_byte_limit")
++        elif kind is list or kind is tuple:
++            if nodes + len(pending) + len(item) > 1024:
++                raise NotImplementedError("disabled_kv_configuration_limit")
++            pending.extend((child, depth + 1) for child in item)
++        elif kind is dict:
++            if nodes + len(pending) + 2 * len(item) > 1024:
++                raise NotImplementedError("disabled_kv_configuration_limit")
++            for key, child in item.items():
++                if type(key) is not str:
++                    raise NotImplementedError("disabled_kv_configuration_key_unavailable")
++                pending.extend(((key, depth + 1), (child, depth + 1)))
++        else:
++            raise NotImplementedError("disabled_kv_configuration_opaque_owner")
++
++
++def inspect_disabled_kv_transfer(runner: object, vllm_config: object) -> dict[str, object]:
++    """Observe effective disabled state, including injected payload routing metadata.
++
++    The caller owns the idle paused model thread. This never accesses lazy
++    connector/topology properties and never cancels, closes or clears evidence.
++    """
++    model_config = getattr(vllm_config, "model_config", None)
++    mode = getattr(model_config, "worker_type", None)
++    if type(mode) is not str or mode not in ("ar", "generation"):
++        raise NotImplementedError("disabled_kv_worker_layout_unavailable")
++    if getattr(vllm_config, "kv_transfer_config", None) is not None:
++        raise NotImplementedError("disabled_kv_upstream_transfer_configured")
++    raw = getattr(model_config, "omni_kv_config", None)
++    if raw is not None:
++        if type(raw) is not dict:
++            raise NotImplementedError("disabled_kv_declared_configuration_unavailable")
++        _metadata_only(raw)
++        if any(
++            raw.get(name, False) is not False
++            for name in (
++                "need_recv_cache",
++                "need_send_cache",
++                "enable_kv_async_prefetch",
++            )
++        ):
++            raise NotImplementedError("disabled_kv_declared_transfer_enabled")
++    primary = getattr(runner, "kv_transfer_manager", None)
++    alias = getattr(runner, "_kv_transfer_manager", None)
++    if hasattr(runner, "_omni_connector_initialized") and (
++        getattr(runner, "_omni_connector_initialized") is not True or not hasattr(runner, "_kv_transfer_manager")
++    ):
++        raise NotImplementedError("disabled_kv_payload_runtime_owner_unavailable")
++    if mode == "generation":
++        if primary is not None or alias is not None:
++            raise RuntimeError("disabled_kv_generation_has_unexpected_manager")
++        manager_count = 0
++    else:
++        if type(primary) is not OmniKVTransferManager:
++            raise NotImplementedError("disabled_kv_ar_manager_unavailable")
++        if (
++            hasattr(runner, "_kv_transfer_manager") or hasattr(runner, "_omni_connector_initialized")
++        ) and alias is not primary:
++            raise RuntimeError("disabled_kv_manager_alias_mismatch")
++        manager_count = 1
++        if set(vars(primary)) != _MANAGER_FIELDS:
++            raise NotImplementedError("disabled_kv_manager_owner_schema_changed")
++        config = primary.config
++        if type(config) is not OmniKVCacheConfig or set(vars(config)) != {
++            field.name for field in fields(OmniKVCacheConfig)
++        }:
++            raise NotImplementedError("disabled_kv_effective_configuration_unavailable")
++        _metadata_only(vars(config))
++        if any(
++            getattr(config, name) is not False
++            for name in (
++                "need_recv_cache",
++                "need_send_cache",
++                "enable_kv_async_prefetch",
++            )
++        ):
++            raise NotImplementedError("disabled_kv_effective_transfer_enabled")
++        if primary._async_prefetch is not False:
++            raise RuntimeError("disabled_kv_prefetch_was_enabled")
++        if any(
++            getattr(primary, name) is not None
++            for name in (
++                "_connector",
++                "_prefetch_executor",
++                "_bg_copy_stream",
++                "_sender_base_host",
++                "_sender_base_zmq_port",
++                "_topo_config",
++            )
++        ):
++            raise RuntimeError("disabled_kv_runtime_owner_remaining")
++        if type(primary._prefetch_futures) is not dict or primary._prefetch_futures:
++            raise RuntimeError("disabled_kv_pending_futures_or_unknown_owner")
++        topology = primary._tp_topo
++        if type(topology) is not KVTPTopology or set(vars(topology)) != {
++            "source_tp_size",
++            "target_tp_size",
++            "local_rank",
++        }:
++            raise NotImplementedError("disabled_kv_topology_unavailable")
++        for owner, name, required_rank in (
++            (config, "from_tp", 1),
++            (config, "to_tp", 1),
++            (topology, "source_tp_size", 1),
++            (topology, "target_tp_size", 1),
++            (topology, "local_rank", 0),
++        ):
++            if type(getattr(owner, name)) is not int or getattr(owner, name) != required_rank:
++                raise NotImplementedError("disabled_kv_distributed_layout_unsupported")
++        for stage_pair in (primary.send_stages, primary.recv_stages):
++            if (
++                type(stage_pair) is not tuple
++                or len(stage_pair) != 2
++                or any(value is not None and type(value) is not str for value in stage_pair)
++            ):
++                raise NotImplementedError("disabled_kv_stage_binding_schema_unavailable")
++        ratio = primary._prefetch_min_free_mem_ratio
++        if type(ratio) not in (int, float) or not math.isfinite(ratio) or ratio < 0:
++            raise NotImplementedError("disabled_kv_prefetch_ratio_unavailable")
++        _metadata_only((primary.send_stages, primary.recv_stages, primary._prefetch_min_free_mem_ratio))
++        for name, method in (
++            ("kv_send_key_builder", "get_rank_aware_kv_send_keys"),
++            ("kv_recv_key_builder", "get_rank_aware_kv_keys"),
++            ("kv_payload_merger", "_merge_rank_sharded_kv_payloads"),
++            ("kv_payload_slicer", "_slice_rank_sharded_kv_payload"),
++        ):
++            callback = getattr(primary, name)
++            expected = getattr(_OmniConnectorRuntimeMixin, method)
++            if callback is None:
++                continue
++            if method == "_merge_rank_sharded_kv_payloads":
++                if callback is not expected:
++                    raise NotImplementedError("disabled_kv_callback_owner_unavailable")
++                continue
++            if type(callback) is not MethodType or callback.__self__ is not runner or callback.__func__ is not expected:
++                raise NotImplementedError("disabled_kv_callback_owner_unavailable")
++    return {
++        "schema_version": 1,
++        "scope": "worker_native_kv_transfer_disabled_only",
++        "native_kv_transfer_disabled_verified": True,
++        "manager_mode": "disabled_manager" if manager_count else "no_manager_generation",
++        "manager_instances": manager_count,
++        "payload_connector_internals_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }

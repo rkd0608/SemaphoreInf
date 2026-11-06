@@ -31,7 +31,7 @@ type Epoch struct {
 }
 
 // ExpiredAt reports whether the lease has lapsed at now (I4 trigger for runner self-fencing).
-func (e Epoch) ExpiredAt(now time.Time) bool { return now.After(e.ExpiresAt) }
+func (e Epoch) ExpiredAt(now time.Time) bool { return !now.Before(e.ExpiresAt) }
 
 // Sentinel errors. Callers MUST treat ErrStaleEpoch as "lost the CAS race" — the only
 // recoverable writer outcome is to re-read Current and restart admission (per plan 02 §2.4).
@@ -51,7 +51,7 @@ type StaleEpochError struct {
 
 func (e *StaleEpochError) Error() string {
 	return "directory: stale lease_epoch for session " + e.SessionID +
-		"expected " + strconv.FormatUint(e.Expected, 10) + ", current " + strconv.FormatUint(e.Current, 10)
+		", expected " + strconv.FormatUint(e.Expected, 10) + ", current " + strconv.FormatUint(e.Current, 10)
 }
 
 func (e *StaleEpochError) Is(target error) bool { return target == ErrStaleEpoch }

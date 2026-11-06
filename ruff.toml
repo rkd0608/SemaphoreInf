@@ -2,6 +2,7 @@
 # Modern standard per plan 08 §4: replaces black+isort+flake8+pyupgrade.
 target-version = "py312"
 line-length = 100
+extend-exclude = ["protocol/python"]
 
 [lint]
 select = [
@@ -24,3 +25,7 @@ convention = "google"
 [format]
 quote-style = "double"
 indent-style = "space"
+
+[lint.per-file-ignores]
+"**/tests/**" = ["D"]
+"protocol/python/**" = ["ALL"]

@@ -1,0 +1,650 @@
+===== PAGE 1 =====
+Will We Need a Custom Adapter for Every Real-
+Time AI Model?
+Executive conclusion
+No—you should not design the platform around writing a bespoke adapter for every model. If
+onboarding each new architecture requires custom session logic, custom scheduling, custom state
+persistence, custom recovery, and custom transport semantics, the company will collapse into an
+infrastructure-services business where every customer creates a new engineering branch.
+But the opposite extreme is also wrong: there is no credible single universal adapter that can make
+every real-time multimodal architecture plug-and-play. Current serving systems already show why.
+vLLM has a general model registry and common execution primitives, yet genuinely new architectures still
+require model-specific registration, multimodal processors, pipeline definitions, and sometimes new
+runtime machinery. vLLM itself says integration complexity rises when a model introduces new operators or
+architecture rather than resembling an already-supported family. 
+The right abstraction is therefore:
+Build a small number of execution-class adapters, then make individual models inside
+each class mostly declarative.
+Your proposed concept of qualifying state-shapes rather than individual models is directionally correct.
+I would modify it slightly: the platform should qualify an execution contract defined by state shape, stage
+topology, clock/deadline behavior , and model lifecycle semantics.
+The long-term platform should look more like:
+                         Persistent Runtime
+                               │
+             ┌─────────────────┼─────────────────┐
+             │                 │                 │
+       Session kernel     State system      Scheduler
+             │                 │                 │
+             └──────────── Execution Contract ───┘
+                               │
+             ┌─────────────────┼──────────────────┐
+             │                 │                  │
+       Duplex-Omni        Pipeline DAG       World Runtime
+        Adapter             Adapter              Adapter
+             │                 │                  │
+1
+1
+
+===== PAGE 2 =====
+      ┌──────┴─────┐      ┌────┴─────┐      ┌────┴──────┐
+   MiniCPM-o   Qwen3     Whisper...     Oasis    AlayaWorld
+A new model that satisfies an existing execution contract should require something closer to a manifest +
+model loader + codec description + conformance tests, not a new platform implementation.
+That is the design goal.
+The crucial warning is that your stated “70–80% reuse” is currently a hypothesis, not an established fact.
+Nothing I found supports assigning that percentage before the first three genuinely different classes have
+been implemented. The correct goal is to measure reuse rather than put the number into the architecture
+plan as though it were already known.
+What an adapter actually means
+The term adapter is overloaded. There are at least four layers, and separating them changes the economics
+of onboarding dramatically.
+The platform adapter
+This is the expensive thing. It teaches your runtime how to operate a new kind of execution.
+For example, a duplex speech model may require:
+audio input stream
+        ↓
+continuous encoder
+        ↓
+shared / evolving model state
+        ↓
+language reasoning
+       ↙ ↘
+ text       speech tokens
+              ↓
+         codec / vocoder
+              ↓
+        audio output stream
+Your platform must understand things such as interruption, simultaneous input/output, backpressure,
+session residency, speech deadlines, mutable KV state, and codec state.
+That should be implemented once for a class, not once per model.
+2
+
+===== PAGE 3 =====
+The engine adapter
+This connects your session runtime to an underlying execution system such as vLLM, vLLM-Omni, TensorRT-
+LLM, SGLang, or a model's native PyTorch runtime.
+You will probably need several of these over time because no single engine currently covers every relevant
+multimodal architecture. NVIDIA Dynamo's current support matrix, for example, shows materially different
+multimodal capabilities across vLLM, TensorRT-LLM and SGLang; audio support and disaggregated encode/
+prefill/decode support are not uniform. 
+This layer might expose something like:
+classEngineDriver:
+load_model(...)
+reserve_session(...)
+push_input(...)
+step(...)
+export_state(...)
+import_state(...)
+release_session(...)
+That API is yours.
+Underneath it, different engines can implement the methods differently.
+The model integration
+This should be comparatively thin.
+A model package should ideally specify:
+model: openbmb/MiniCPM-o-4_5
+execution_class: duplex_omni_v1
+engine: vllm_omni
+inputs:
+- audio
+- video
+- text
+outputs:
+- text
+- audio
+2
+3
+
+===== PAGE 4 =====
+state:
+kv_cache: true
+audio_encoder_state: true
+codec_state: true
+clock:
+target_first_audio_ms: 350
+hard_deadline: false
+components:
+thinker: true
+talker: true
+codec_decoder: true
+Then perhaps a small amount of Python defines model-specific hooks.
+That is similar in spirit to what sophisticated serving frameworks already do. vLLM uses a model registry
+and a multimodal registry; new multimodal models register processing information, dummy inputs, and
+processor implementations rather than rewriting the whole server . 
+vLLM-Omni goes further: a new omni model can define its stage topology through PipelineConfig/
+StagePipelineConfig, while sharing the broader execution framework. 
+The customer adapter
+Ideally, this barely exists.
+Customers should implement:
+session= runtime.create(
+model="my-org/my-realtime-model"
+)
+or bring a model package conforming to one of your supported classes.
+They should not have to rewrite their model around your scheduler .
+That becomes one of the product's strongest advantages.
+Your state-shape thesis is good, but incomplete
+Your three dimensions were:
+state family,
+stage topology,
+3
+4
+1. 
+2. 
+4
+
+===== PAGE 5 =====
+clock profile.
+I would add a fourth:
+4. lifecycle semantics.
+Two models can have similar state and topology but behave radically differently when paused,
+checkpointed, migrated, or resumed.
+Consider:
+Model A
+KV cache can be exported
+Audio state can be serialized
+Generation can pause between chunks
+Model B
+CUDA graph owns hidden buffers
+Custom kernel state is opaque
+External decoder has a live process
+Pause destroys useful state
+From the scheduler's perspective, those are not equivalent.
+So I would define an execution class as:
+Execution Class =
+    State Shape
+  + Stage Topology
+  + Clock Contract
+  + Lifecycle Contract
+The lifecycle contract should answer:
+Can the session pause?
+Can state be serialized?
+At what boundaries?
+Can state move GPU → CPU?
+Can it move GPU A → GPU B?
+Can it be reconstructed instead?
+How expensive is rehydration?
+Can model execution be batched across sessions?
+Can stages be scheduled independently?
+3. 
+5
+
+===== PAGE 6 =====
+This matters because your likely competitive differentiation is not merely running a realtime model. Modal
+already lets customers run arbitrary custom inference code and custom serving stacks, while Baseten
+supports optimized engines, arbitrary Docker servers, and custom Python model implementations. 
+Your platform needs to understand the semantics of a live session more deeply than those generic
+compute platforms do.
+The architecture ladder I would actually build
+Your proposed ordering is mostly sensible. I would change the rationale and slightly change Class 3.
+Duplex omni should be first
+This is the best first execution class because there are already multiple serious architectures against which
+you can test whether your abstraction works.
+MiniCPM-o 4.5 is a particularly useful representative. Its open implementation supports full-duplex
+multimodal live streaming, and its architecture combines a Qwen3-based language model with visual,
+speech, and speech-generation components. 
+More importantly for your platform experiment, vLLM-Omni currently describes MiniCPM-o as involving a
+streaming thinker/talker path plus a separate Code2Wav stage. That means even a nominally “single omni
+model” already contains meaningful internal stage structure. 
+Qwen3-Omni provides an excellent second representative because its architecture is substantially larger
+and uses a Thinker–Talker structure with real-time audio/video interaction. 
+vLLM-Omni models Qwen3-Omni as:
+Thinker
+   ↓
+Talker
+   ↓
+Code2Wav
+with asynchronous chunk handoffs between the stages. 
+That gives you exactly the experiment you want:
+Can MiniCPM-o and Qwen3-Omni run under one session contract without introducing model-specific
+logic into the session manager?
+If yes, you have the beginnings of a class abstraction.
+If no, find out why before selling a “universal” platform.
+5
+6
+7
+8
+9
+6
+
+===== PAGE 7 =====
+Pipeline composition should be second
+I strongly agree with this class.
+A cascaded voice system is fundamentally different from an end-to-end omni model:
+Audio
+  ↓
+STT
+  ↓
+LLM
+  ↓
+TTS
+  ↓
+Audio
+The stages have independent compute profiles, independent state, different scaling characteristics, and
+potentially different GPU placement.
+This architecture is already commercially widespread. LiveKit explicitly supports cascaded STT–LLM–TTS,
+turn-based realtime models, and full-duplex realtime models as different pipeline types. 
+That distinction validates your intuition that pipeline topology is a real architectural dimension rather
+than merely a model-name difference.
+But this is also where you need to be careful about differentiation. LiveKit already abstracts many realtime
+model providers through plugins and LiveKit Inference. Its framework handles realtime media,
+interruptions, turn detection, pipeline orchestration, deployment, scaling and model-provider integrations. 
+Therefore your platform cannot win merely by saying:
+“We give every realtime model the same API.”
+LiveKit is already doing a large part of that at the application/session orchestration layer .
+Your advantage would need to be lower down:
+LiveKit:
+realtime agent orchestration
+You:
+state-aware GPU execution + residency + recovery + packing
+10
+11
+7
+
+===== PAGE 8 =====
+That boundary needs to remain extremely clear .
+Interactive world models should be third
+I agree with putting interactive world models after voice and pipeline composition, but not because they
+are necessarily the immediate commercial wedge. I would use them because they brutally test the
+runtime abstraction.
+The landscape is now richer than just Oasis.
+Oasis exposes an action-conditioned autoregressive interactive world model with open weights for a
+smaller 500M version. 
+AlayaWorld, released during 2026, now has open inference code and weights and supports interactive long-
+horizon generation with realtime camera control and prompt switching. 
+ForgeWM is another particularly useful stress test because it exposes a real-time action-conditioned
+generation path and publishes inference checkpoints and code. Its authors report up to 72 FPS for a one-
+step student on an H20; that figure should be treated as a project-reported result until independently
+reproduced. 
+These models introduce very different behavior:
+player action
+     ↓
+persistent world representation
+     ↓
+frame generation
+     ↓
+next action
+     ↓
+next frame
+     ↓
+...
+Unlike speech, the deadline may be tied directly to frame cadence.
+That forces your scheduler to reason about deadline scheduling rather than generic throughput.
+A voice model may tolerate some jitter .
+An interactive world model running at 30 FPS has roughly:
+12
+13
+14
+8
+
+===== PAGE 9 =====
+33.3 ms/frame
+before a frame deadline is missed.
+That exposes whether the runtime is actually built for realtime execution or merely hosting long-lived GPU
+processes.
+Ambient perception should remain a profile
+I agree with you here.
+If “ambient” merely means:
+very long session
+mostly idle
+bursty input
+occasional inference
+then it is not necessarily a new architecture class.
+It is an admission-control and residency profile.
+This is important because the economics may actually be most interesting here.
+For example:
+Session A: active speech 20% of time
+Session B: active speech 15%
+Session C: active speech 10%
+Session D: active speech 25%
+If the scheduler understands the duty cycle and can safely overcommit GPU capacity without blowing
+latency SLOs, that can create real infrastructure advantage.
+But that is a scheduling problem, not another model adapter .
+Physical AI should remain deferred
+I agree strongly with postponing robotics/control.
+Current physical-AI world models introduce a qualitatively different risk profile. Meta's V-JEPA 2-AC, for
+example, uses an action-conditioned latent world model for robot manipulation and planning, while
+NVIDIA's Cosmos family now spans video, sound and action for physical-AI workloads. 15
+9
+
+===== PAGE 10 =====
+NVIDIA is already packaging Cosmos model families into specialized NIM containers with resource
+management, HTTP/gRPC APIs and GPU serving infrastructure. 
+Once models participate in robot-control loops, your continuity semantics become much more
+consequential.
+A failed speech session is annoying.
+A failed control-loop session may be unsafe.
+Do not take on that liability before the runtime fundamentals are proven.
+What the actual platform API should look like
+You should not expose architecture-specific concepts to the control plane.
+Instead create an internal Session Runtime Interface.
+Conceptually:
+classRealtimeModelRuntime:
+defload(self, artifact, config):
+...
+defcreate_session(self, session_config):
+...
+defingest(self, session_id, event):
+...
+defrun_until(self, session_id, deadline):
+...
+defsnapshot(self, session_id):
+...
+defrestore(self, snapshot):
+...
+defpause(self, session_id):
+...
+defresume(self, session_id):
+...
+16
+10
+
+===== PAGE 11 =====
+defdestroy(self, session_id):
+...
+defresources(self, session_id):
+...
+Then define richer state semantics underneath.
+For example:
+Snapshot{
+model_state
+cache_state
+codec_state
+stage_state
+logical_clock
+media_offsets
+external_refs
+reconstructable_fields
+}
+The important innovation is not serialization itself.
+It's the concept of distinguishing:
+EXPORTABLE STATE
+must move with session
+RECONSTRUCTABLE STATE
+can be rebuilt cheaply
+EPHEMERAL STATE
+may be discarded
+PINNED STATE
+cannot currently migrate
+That classification should exist per execution class.
+Then the scheduler can make intelligent decisions.
+For example:
+11
+
+===== PAGE 12 =====
+Session 847
+KV cache                 exportable
+Audio encoder buffer     exportable
+Vocoder scratch          reconstructable
+CUDA graph               ephemeral
+Model weights            resident/shared
+Conversation summary     durable/external
+Now migration becomes a scheduling problem rather than a blind VM checkpoint.
+That is much more interesting.
+How much bespoke work will each new model require?
+I would explicitly define onboarding tiers.
+Tier Model situation Expected work
+Tier 0 Exact supported architecture, different weights/fine-tuneconfig only
+Tier 1 Same execution class, compatible engine manifest + loader + tests
+Tier 2 Same state/topology class, engine differencessmall runtime plugin
+Tier 3 New execution class real platform engineering
+Tier 4 Cannot expose state/lifecycle semantics container-only support or reject
+The goal is for most customers to land in Tier 0–2.
+Do not promise that every arbitrary Hugging Face repository is Tier 1.
+Even vLLM, arguably one of the most mature inference runtimes, still has explicit architecture registration
+and specialized multimodal processor interfaces. 
+vLLM's own documentation effectively supports your proposed model: architectures resembling supported
+ones are easier; genuinely new mechanisms require real work. 
+That should become part of your product language:
+Models don't need individual infrastructure integrations when they conform to a
+qualified runtime class.
+That's credible.
+Any realtime model works instantly.
+3
+17
+12
+
+===== PAGE 13 =====
+That would not be credible.
+The most important thing to build: the conformance suite
+This may actually be more strategically important than the adapter code.
+Every execution class should have a machine-readable specification.
+For example:
+class: duplex_omni_v1
+requirements:
+stream:
+audio_in: true
+audio_out: true
+concurrent_io: true
+lifecycle:
+pause: required
+resume: required
+snapshot: optional
+reconstruct: required
+deadlines:
+first_output_p95_ms: 500
+steady_chunk_p95_ms: 150
+state:
+enumerate: required
+size_reporting: required
+scheduler:
+multi_session: required
+admission_estimator: required
+Then onboarding a model means running:
+Loading tests
+Streaming tests
+Interruption tests
+Multi-session tests
+Memory-growth tests
+Pause/resume tests
+13
+
+===== PAGE 14 =====
+Failure tests
+State-integrity tests
+Deadline tests
+Long-session soak tests
+The output should look like:
+Qwen3-Omni-30B
+Duplex Omni v1
+Streaming                    PASS
+Barge-in                     PASS
+Pause                         PASS
+Resume                        PASS
+Snapshot                      PARTIAL
+Cross-GPU restore             FAIL
+4-session packing             PASS
+8-session packing             FAIL latency SLO
+Memory growth 60 min          PASS
+This accomplishes two things.
+First, it prevents customer-specific hacks from contaminating the platform.
+Second, it creates something potentially defensible:
+a growing compatibility and performance knowledge base for persistent AI architectures.
+Over time, you know:
+which states matter
+which kernels migrate
+where memory grows
+which stages can batch
+how models degrade under contention
+which checkpoints are reconstructable
+which GPU SKU works best
+A generic GPU provider does not automatically have that semantic layer .
+The key correction to your “closed map of state-shapes” idea
+I would not assume the map ever becomes completely closed.
+14
+
+===== PAGE 15 =====
+The industry is moving too quickly.
+vLLM-Omni itself exists because newer omni architectures no longer fit cleanly into the classical text-
+autoregressive serving model; its design explicitly supports combinations of autoregressive, non-
+autoregressive and diffusion stages. 
+And the world-model ecosystem is already producing new interactive architectures. Oasis, AlayaWorld,
+ForgeWM, Cosmos and JEPA-style models do not all share one obvious execution topology. 
+So the platform goal should not be:
+“We eventually discover every possible state shape.”
+It should be:
+“New state shapes plug into a stable runtime without forcing changes to the control
+plane, scheduler invariants, metering system, tenancy system or external API.”
+That is a far more durable platform boundary.
+The class library can keep expanding.
+The kernel stays stable.
+The decisive platform test
+Your three-class ladder is actually an excellent experiment, provided you use it to falsify the thesis rather
+than confirm it.
+Build:
+Class A
+MiniCPM-o + Qwen3-Omni
+Class B
+STT → LLM → TTS composed pipeline
+Class C
+one real-time interactive world model
+Then measure where the code changed.
+I would instrument the repository itself.
+After each class onboarding, calculate:
+18
+19
+15
+
+===== PAGE 16 =====
+Core session kernel LOC changed
+Scheduler LOC changed
+State-service LOC changed
+Control-plane LOC changed
+Adapter LOC added
+Model-specific LOC added
+Tests added
+Engineer-days
+The desired pattern is something like:
+                        Class A   Class B   Class C
+core runtime change       high      low       low
+adapter code              high    medium     medium
+model-specific code       low      low       low
+control-plane changes     low      ~0        ~0
+If Class B requires rewriting admission control and Class C requires rewriting state ownership and session
+lifecycle, then you haven't found the right abstraction yet.
+Your key metric should be:
+Platform Surgery Ratio
+core platform lines changed
+───────────────────────────
+total lines changed
+For later architecture onboardings, you want that ratio approaching zero.
+Another useful metric:
+Time-to-Qualified-Architecture
+Not:
+“How fast can we make the model run?”
+But:
+“How many engineer-days from weights/container to passing the full conformance suite?”
+16
+
+===== PAGE 17 =====
+That directly measures whether this becomes software or consulting.
+Investment verdict
+Your core thesis survives this research, but with an important modification.
+You do not need an adapter for every model. You probably do need an execution adapter for every
+genuinely new runtime class.
+That is acceptable.
+Modal supports arbitrary code by providing a very general compute abstraction. Baseten supports common
+engines, custom Docker servers, and custom Python models. vLLM supports a large registry of
+architectures but still has model-specific and multimodal registration layers. 
+Your platform can take a different position:
+We don't abstract arbitrary computation. We abstract persistent realtime AI execution.
+That narrower scope gives you permission to impose stronger runtime contracts.
+The hierarchy should therefore be:
+Persistent Session Kernel
+       │
+       ├── transport
+       ├── identity
+       ├── epochs/fencing
+       ├── admission
+       ├── metering
+       ├── failure handling
+       ├── state catalog
+       └── observability
+              │
+        Execution Classes
+              │
+     ┌────────┼────────┐
+     │        │        │
+   Omni      DAG     World
+     │        │        │
+   Model    Model    Model
+ Manifests Manifests Manifests
+I would not build Classes 4 and 5 right now.
+20
+17
+
+===== PAGE 18 =====
+I would qualify exactly these three:
+Duplex omni → composed pipeline → interactive world model.
+And I would establish a hard internal rule:
+After Class 1, every new class must be onboarded primarily by adding an execution-class
+module rather than changing the session kernel.
+If Class 2 and Class 3 both force major rewrites of the kernel, stop expanding and redesign the abstraction.
+If they don't, you have learned something much more valuable than “we support three models.”
+You have evidence that the company might actually possess a general runtime architecture for
+persistent realtime AI.
+That—not the number of models in the catalog—is the platform thesis.
+Registering a Model - vLLM
+https://docs.vllm.ai/en/latest/contributing/model/registration/?utm_source=chatgpt.com
+Multimodal Inference in Dynamo | NVIDIA Dynamo Documentation
+https://docs.nvidia.com/dynamo/v-0-8-0/user-guides/multimodality-support?utm_source=chatgpt.com
+Adding an Omni-Modality Model - vLLM-Omni
+https://docs.vllm.ai/projects/vllm-omni/en/stable/contributing/model/adding_omni_model/?utm_source=chatgpt.com
+Inference: Serve, scale, and optimize any model | Modal
+https://modal.com/products/inference?utm_source=chatgpt.com
+GitHub - lihuaok/MiniCPM-o: A Gemini 2.5 Flash Level MLLM for Vision, Speech, and Full-Duplex
+Multimodal Live Streaming on Your Phone · GitHub
+https://github.com/lihuaok/MiniCPM-o?utm_source=chatgpt.com
+vllm-omni/recipes/OpenBMB/MiniCPM-o-4_5.md at main · vllm-project/vllm-omni · GitHub
+https://git.mitgai.net/vllm-project/vllm-omni/blob/main/recipes/OpenBMB/MiniCPM-o-4_5.md?utm_source=chatgpt.com
+GitHub - QwenLM/Qwen3-Omni: Qwen3-omni is a natively end-to-end, omni-modal LLM developed by
+the Qwen team at Alibaba Cloud, capable of understanding text, audio, images, and video, as well as
+generating speech in real time. · GitHub
+https://github.com/QwenLM/Qwen3-Omni?_bhlid=022c9f2523d831267f90e5a584386e906791c658&utm_source=chatgpt.com
+Architecture Overview - vLLM-Omni
+https://docs.vllm.ai/projects/vllm-omni/en/latest/design/architecture_overview/?utm_source=chatgpt.com
+Pipeline types | LiveKit Documentation
+https://docs.livekit.io/agents/models/pipelines/?utm_source=chatgpt.com
+Realtime models overview | LiveKit Documentation
+https://docs.livekit.io/agents/models/realtime/?utm_source=chatgpt.com
+1 3
+2
+4
+5 20
+6
+7
+8
+9 18
+10
+11
+18
+
+===== PAGE 19 =====
+GitHub - etched-ai/open-oasis: Inference script for Oasis 500M · GitHub
+https://github.com/etched-ai/open-oasis?utm_source=chatgpt.com
+GitHub - AlayaLab/AlayaWorld: Full-stack open-source interactive long-horizon world model. · GitHub
+https://github.com/AlayaLab/AlayaWorld?utm_source=chatgpt.com
+GitHub - asdfo123/ForgeWM: Train a real-time, playable Video World Models on 8 GPUs — keyboard &
+mouse control & gamepad, fully open and reproducible. · GitHub
+https://github.com/asdfo123/ForgeWM?utm_source=chatgpt.com
+GitHub - facebookresearch/vjepa2 at riclab.com · GitHub
+https://github.com/facebookresearch/vjepa2?ref=riclab.com&utm_source=chatgpt.com
+Introduction — NVIDIA NIM for Cosmos WFM (World Foundation Models)
+https://docs.nvidia.com/nim/cosmos/latest/introduction.html?utm_source=chatgpt.com
+Summary - vLLM
+https://docs.vllm.ai/en/stable/contributing/model/index.html?utm_source=chatgpt.com
+12 19
+13
+14
+15
+16
+17
+19

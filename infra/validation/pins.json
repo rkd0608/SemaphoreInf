@@ -1,0 +1,12 @@
+{
+  "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+  "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+  "engine_contract_version": "v0.32.0",
+  "model": "openbmb/MiniCPM-o-4_5",
+  "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+  "stimulus": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+    "sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+    "purpose": "upstream response-required question fixture; not the reference voice"
+  }
+}

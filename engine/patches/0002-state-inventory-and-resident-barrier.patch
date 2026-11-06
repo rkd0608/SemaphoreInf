@@ -1,0 +1,1845 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 8e71a9e..458abc5 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -7,6 +7,24 @@ teardown, stage cleanup and admission/replica slot release. A terminal event wit
+ may still be pending and replacement admission can fail. This does not attest to
+ whole-device free memory, tensor zeroization or recovery of an unknown execution.
+ 
++The experimental private Python engine surface adds `inspect_session_state_async`,
++`quiesce_session_async` and `resume_generation_async`. Inspection is bounded metadata,
++does not return media/tensor values and cannot certify allocator reservations or a
++complete snapshot. Quiesce currently requires one local TP1/PP1/DP1 deployment with
++`max_sessions: 1`, one frontend, no unrelated requests and an idle turn boundary.
++It refuses VAD/tool timers and active response/append/background work. It pauses all
++stages with `mode="keep", clear_cache=False`; streaming and shared-engine pause are
++unsupported. Retries use the same operation and state generation. Unknown outcomes
++retain the admission gate until an authorized matching resume or verified cleanup.
++Control errors and close remain possible while content generation is paused.
++
++The barrier returns engine input and accepted-model-output counters, not the
++frontend's `server_event_seq`. It is resident-only and does not enable checkpoint
++export/import or advertise a new public Realtime capability. No candidate image or
++GPU continuation result is supplied by this source patch. Logical stage cleanup
++currently queues best-effort transfer reclamation; `verify_session_released` therefore
++defaults to false until an independent worker/transfer verifier is implemented.
++
+ vLLM-Omni serves full-duplex speech models over a WebSocket endpoint,
+ `/v1/realtime?duplex=1`, that speaks the OpenAI Realtime vocabulary plus a
+ set of duplex extensions: the model decides when to listen and when to speak,
+@@ -1834,6 +1852,34 @@ them out into typed events before they reach a client.
+ 
+ ## Known Limitations
+ 
++### Experimental private session-state controls
++
++The Semaphore extension adds trusted Python controls on `DuplexOmniEngine`:
++`inspect_session_state_async`, `query_session_state_async`, `quiesce_session_async`
++and `resume_generation_async`. These are not new public websocket events.
++They require the current native attachment generation; it is not a platform
++ownership epoch. Query does not contact model workers or renew the lease.
++
++Inspection reports bounded content-free model and selected worker metadata.
++Missing scheduler, shared codec and connector owners stay explicit; storage
++references do not measure allocator reservations. No checkpoint is supported.
++
++Quiesce currently requires an idle turn on an exclusive local max_sessions=1,
++single-frontend, TP1/PP1/DP1 deployment. It rejects active session work and
++unrelated requests. It preserves resident caches with stage keep-mode pause
++ACKs. Failed or timed-out operations keep the input gate held. Resume requires
++the same operation, native lease and state generation. Attachment reconnect
++cannot advance the lease generation while this barrier owns the deployment.
++The reported accepted-model-output counter is not the frontend journal cursor.
++
++The complete patch series strengthens resource release beyond logical cleanup:
++runner teardown, independent worker/transfer absence and any stage reopen must
++succeed before admission reuse. Explicit close, started-open rollback and
++request-triggered cleanup retain uncertain reservations for reconciliation.
++The independent production verifier is unimplemented and defaults to false;
++this source candidate cannot yet prove successful resource release. Apply the
++whole patch series; the initial cleanup-only patch is not a qualified candidate.
++
+ - Several surfaces are capability-gated per model (see *Capability
+   negotiation by model* above): PersonaPlex does not support session resume,
+   barge-in, or audio truncation; Nemotron VoiceChat does not support barge-in
+diff --git a/tests/engine/duplex/test_session_manager.py b/tests/engine/duplex/test_session_manager.py
+index 6cf80fc..1ab25d3 100644
+--- a/tests/engine/duplex/test_session_manager.py
++++ b/tests/engine/duplex/test_session_manager.py
+@@ -273,6 +273,10 @@ class FakeStagePort(DuplexStagePort):
+     async def abort_requests(self, request_ids: list[str]) -> None:
+         self.abort_calls.append(list(request_ids))
+ 
++    async def verify_session_released(self, session_id: str, request_ids: list[str]) -> bool:
++        """Explicit test collaborator proof; this is not worker/GPU cleanup evidence."""
++        return True
++
+ 
+ class PlacementStagePort(FakeStagePort):
+     def __init__(self, *, replicas: int = 1, capacity: int = 1) -> None:
+@@ -1302,7 +1306,7 @@ async def test_in_progress_request_cleanup_is_finalized_by_the_orchestrator_not_
+         assert harness.stage_port.cleanup_calls == []
+         assert (await harness.open("sid-replacement")).error_code == "resource_exhausted"
+ 
+-        harness.manager.finalize_closed_sessions(["sid-in-progress"])
++        await harness.manager.finalize_closed_sessions(["sid-in-progress"])
+ 
+         assert session.resource_request_ids() == []
+         assert session.state == DuplexSessionState.CLOSED
+diff --git a/vllm_omni/engine/duplex/contracts.py b/vllm_omni/engine/duplex/contracts.py
+index f50a36c..abbee51 100644
+--- a/vllm_omni/engine/duplex/contracts.py
++++ b/vllm_omni/engine/duplex/contracts.py
+@@ -124,6 +124,22 @@ class DuplexStagePort(ABC):
+     def reject_session(self, reason: str) -> None:
+         """Observe admission rejection when the stage port enables placement."""
+ 
++    async def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Read bounded state metadata; unsupported ports must refuse explicitly."""
++        raise NotImplementedError("stage_state_inventory_unavailable")
++
++    async def pause_dedicated_session(self, session_id: str) -> None:
++        """Keep-mode pause for an exclusive idle deployment; shared ports must refuse."""
++        raise NotImplementedError("dedicated_turn_barrier_unavailable")
++
++    async def resume_dedicated_session(self, session_id: str) -> None:
++        """Reopen only the same exclusive deployment after acknowledged pause/cleanup."""
++        raise NotImplementedError("dedicated_turn_barrier_unavailable")
++
++    async def verify_session_released(self, session_id: str, request_ids: list[str]) -> bool:
++        """Require independent worker/transfer absence proof, beyond logical cleanup."""
++        return False
++
+     @property
+     @abstractmethod
+     def stage_count(self) -> int: ...
+diff --git a/vllm_omni/engine/duplex/delivery.py b/vllm_omni/engine/duplex/delivery.py
+index 54522d5..cec7373 100644
+--- a/vllm_omni/engine/duplex/delivery.py
++++ b/vllm_omni/engine/duplex/delivery.py
+@@ -25,6 +25,7 @@ from contextlib import contextmanager
+ from dataclasses import dataclass, replace
+ 
+ from vllm_omni.engine.duplex.events import (
++    MODEL_OUTPUT_EVENTS,
+     AudioDelta,
+     DuplexEvent,
+     ErrorEvent,
+@@ -92,6 +93,7 @@ class DuplexOutputBuffer:
+         # Accepted or rejected session updates, recorded at enqueue so a reader
+         # still sees them after the consumer dequeues them for the wire.
+         self._observation_seq = 0
++        self._accepted_model_output_seq = 0
+         self._observe_waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+         # One outstanding session.update keeps its own copy until the reader
+         # that submitted it consumes the acceptance or the matching rejection.
+@@ -149,6 +151,8 @@ class DuplexOutputBuffer:
+             ):
+                 raise DuplexOutputOverflowError("duplex session pending output limit exceeded")
+             self._pending.append(_PendingEvent(event=event, size=size, reserved=reserved))
++            if event.type in MODEL_OUTPUT_EVENTS:
++                self._accepted_model_output_seq += 1
+             if reserved:
+                 self._reserved_bytes += size
+                 self._reserved_events += 1
+@@ -221,6 +225,11 @@ class DuplexOutputBuffer:
+                 return 0, None
+             return self._accepted_session_seq, dict(self._accepted_session)
+ 
++    def accepted_model_output_seq(self) -> int:
++        """Count accepted model-content events, independently of frontend wire sequencing."""
++        with self._lock:
++            return self._accepted_model_output_seq
++
+     def observation_seq(self) -> int:
+         """How many ``session.updated`` / ``error`` events have been enqueued."""
+         with self._lock:
+diff --git a/vllm_omni/engine/duplex/messages.py b/vllm_omni/engine/duplex/messages.py
+index a7a084c..9304d31 100644
+--- a/vllm_omni/engine/duplex/messages.py
++++ b/vllm_omni/engine/duplex/messages.py
+@@ -84,6 +84,46 @@ class DuplexSessionCommandMessage(EngineQueueMessage, kw_only=True):
+     command: DuplexCommand
+ 
+ 
++class InspectDuplexSessionMessage(EngineQueueMessage, kw_only=True):
++    """Trusted internal read-only diagnostic; not a public Realtime command."""
++
++    type: Literal["inspect_duplex_session"] = "inspect_duplex_session"
++    control_id: str
++    session_id: str
++    expected_lease_generation: int
++
++
++class QueryDuplexSessionStateMessage(EngineQueueMessage, kw_only=True):
++    """Query native barrier status without dispatching work to a failed stage."""
++
++    type: Literal["query_duplex_session_state"] = "query_duplex_session_state"
++    control_id: str
++    session_id: str
++    expected_lease_generation: int
++
++
++class QuiesceDuplexSessionMessage(EngineQueueMessage, kw_only=True):
++    """Internal barrier request; caller retries with the same operation identity."""
++
++    type: Literal["quiesce_duplex_session"] = "quiesce_duplex_session"
++    control_id: str
++    session_id: str
++    expected_lease_generation: int
++    expected_state_generation: int
++    operation_id: str
++
++
++class ResumeDuplexGenerationMessage(EngineQueueMessage, kw_only=True):
++    """Resume one exact resident barrier; separate from attachment/lease resume."""
++
++    type: Literal["resume_duplex_generation"] = "resume_duplex_generation"
++    control_id: str
++    session_id: str
++    expected_lease_generation: int
++    state_generation: int
++    operation_id: str
++
++
+ class DuplexControlResultMessage(EngineQueueMessage, kw_only=True):
+     type: Literal["duplex_control_result"] = "duplex_control_result"
+     control_id: str
+@@ -97,6 +137,8 @@ class DuplexControlResultMessage(EngineQueueMessage, kw_only=True):
+     error_code: str | None = None
+     error_message: str | None = None
+     error_retryable: bool = False
++    state_inventory: dict[str, object] | None = None
++    state_barrier: dict[str, object] | None = None
+ 
+     @property
+     def rpc_correlation_key(self) -> tuple[str, str]:
+@@ -118,6 +160,10 @@ __all__ = [
+     "DuplexSessionError",
+     "DuplexSessionEventMessage",
+     "OpenDuplexSessionMessage",
++    "InspectDuplexSessionMessage",
++    "QueryDuplexSessionStateMessage",
++    "QuiesceDuplexSessionMessage",
++    "ResumeDuplexGenerationMessage",
+     "ResumeDuplexSessionMessage",
+     "TouchDuplexSessionMessage",
+ ]
+diff --git a/vllm_omni/engine/duplex/session/manager.py b/vllm_omni/engine/duplex/session/manager.py
+index 5afa6a1..4109228 100644
+--- a/vllm_omni/engine/duplex/session/manager.py
++++ b/vllm_omni/engine/duplex/session/manager.py
+@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
+ 
+ from vllm.logger import init_logger
+ 
+-from vllm_omni.engine.duplex.commands import AppendAudio, Commit, DuplexCommand
++from vllm_omni.engine.duplex.commands import AppendAudio, CloseSession, Commit, DuplexCommand
+ from vllm_omni.engine.duplex.contracts import (
+     DuplexFence,
+     DuplexStagePort,
+@@ -51,7 +51,11 @@ from vllm_omni.engine.duplex.messages import (
+     DuplexSessionCommandMessage,
+     DuplexSessionError,
+     DuplexSessionEventMessage,
++    InspectDuplexSessionMessage,
+     OpenDuplexSessionMessage,
++    QueryDuplexSessionStateMessage,
++    QuiesceDuplexSessionMessage,
++    ResumeDuplexGenerationMessage,
+     ResumeDuplexSessionMessage,
+     TouchDuplexSessionMessage,
+ )
+@@ -65,6 +69,7 @@ if TYPE_CHECKING:
+     from vllm.config import ModelConfig
+ 
+     from vllm_omni.config.stage_config import DuplexSessionRuntimeConfig
++    from vllm_omni.engine.duplex.session.quiesce import DedicatedTurnBarrier
+     from vllm_omni.engine.duplex.session.runner import DuplexSessionRunner
+     from vllm_omni.engine.messages import EngineQueueMessage, OutputQueueWriter
+ 
+@@ -82,7 +87,7 @@ class _PendingRequestCleanup:
+ 
+ @dataclass(frozen=True)
+ class _PendingSessionCleanup:
+-    """A close/expiry whose stage cleanup has not succeeded yet (retried by the reaper)."""
++    """Retained teardown, cleanup and absence/reopen proof required before capacity reuse."""
+ 
+     kind: str
+     session_id: str
+@@ -90,6 +95,8 @@ class _PendingSessionCleanup:
+     reason: str
+     submitted_request_ids: tuple[str, ...]
+     reserved_request_ids: tuple[str, ...]
++    runner_teardown: asyncio.Task[None] | None = None
++    state_barrier: DedicatedTurnBarrier | None = None
+ 
+ 
+ class DuplexSessionManager:
+@@ -98,6 +105,10 @@ class DuplexSessionManager:
+         CloseDuplexSessionMessage,
+         ResumeDuplexSessionMessage,
+         TouchDuplexSessionMessage,
++        InspectDuplexSessionMessage,
++        QueryDuplexSessionStateMessage,
++        QuiesceDuplexSessionMessage,
++        ResumeDuplexGenerationMessage,
+     )
+     _MESSAGE_TYPES = (*_CONTROL_TYPES, DuplexSessionCommandMessage)
+ 
+@@ -167,6 +178,7 @@ class DuplexSessionManager:
+         self._request_cleanups_in_progress: set[tuple[str, int]] = set()
+         #: Sessions retained for cleanup retry after their runner is gone.
+         self._session_snapshots: dict[str, DuplexEngineSession] = {}
++        self._state_barrier_session: str | None = None
+ 
+     # ------------------------------------------------------------------ #
+     # Views                                                              #
+@@ -271,6 +283,12 @@ class DuplexSessionManager:
+             await self.resume(message)
+         elif isinstance(message, TouchDuplexSessionMessage):
+             await self.touch(message)
++        elif isinstance(message, InspectDuplexSessionMessage):
++            await self.inspect_state(message)
++        elif isinstance(message, QueryDuplexSessionStateMessage):
++            await self.query_state(message)
++        elif isinstance(message, QuiesceDuplexSessionMessage | ResumeDuplexGenerationMessage):
++            await self.control_state_barrier(message)
+         elif isinstance(message, DuplexSessionCommandMessage):
+             self._dispatch_command(message)
+         else:
+@@ -300,6 +318,24 @@ class DuplexSessionManager:
+             )
+             return
+         session = runner.session
++        if self._state_barrier_session is not None:
++            if isinstance(command, CloseSession):
++                self.close_from_runner(runner, command.reason)
++                return
++            # Refuse before charging/queueing input. This control error is not
++            # model content and does not advance a model-state watermark.
++            self._emit_raw(
++                session.session_id,
++                [
++                    self._error_event(
++                        "session_state_barrier_active",
++                        "Session work is paused at a native barrier",
++                        command=command,
++                    )
++                ],
++                epoch=session.epoch,
++            )
++            return
+         if runner.closing:
+             self.emit(
+                 session,
+@@ -432,12 +468,18 @@ class DuplexSessionManager:
+             | CloseDuplexSessionMessage
+             | ResumeDuplexSessionMessage
+             | TouchDuplexSessionMessage
++            | InspectDuplexSessionMessage
++            | QueryDuplexSessionStateMessage
++            | QuiesceDuplexSessionMessage
++            | ResumeDuplexGenerationMessage
+         ),
+         *,
+         operation: str,
+         ok: bool,
+         session: DuplexEngineSession | None = None,
+         error: BaseException | None = None,
++        state_inventory: dict[str, object] | None = None,
++        state_barrier: dict[str, object] | None = None,
+     ) -> None:
+         error_code, error_message, error_retryable = (
+             self._control_error(error) if error is not None else (None, None, False)
+@@ -453,6 +495,8 @@ class DuplexSessionManager:
+             error_code=error_code,
+             error_message=error_message,
+             error_retryable=error_retryable,
++            state_inventory=state_inventory if ok else None,
++            state_barrier=state_barrier if ok else None,
+         )
+         await self._result_sink.put(result)
+ 
+@@ -555,6 +599,10 @@ class DuplexSessionManager:
+         holds_admission_slot = False
+         holds_replica_reservation = False
+         try:
++            if self._state_barrier_session is not None:
++                raise DuplexSessionError(
++                    "Deployment has a resident state barrier", code="state_barrier_active", retryable=True
++                )
+             if session_id in self.runners or session_id in self._closing or session_id in self._admitting:
+                 raise DuplexSessionError(f"Duplex session already exists: {session_id}", code="session_exists")
+             max_sessions = self.admission_limit
+@@ -646,46 +694,23 @@ class DuplexSessionManager:
+         runner: DuplexSessionRunner | None,
+         release_reservation: bool = False,
+     ) -> None:
+-        """Undo whatever an open that will not complete already did.
+-
+-        The bookkeeping that decides admission (``runners`` and the session's
+-        request reservations) is undone synchronously first, so a second
+-        cancellation landing in the awaits below cannot leave the slot burned.
+-        The Stage0 request ids are recorded as a pending request cleanup
+-        before anything is awaited: if the runner shutdown or the cleanup
+-        itself is cancelled or fails, the reaper retries the cleanup instead
+-        of the orchestrator keeping the request state forever.
+-        """
++        """Hold started execution until teardown and independent absence are confirmed."""
+         owned_runner = runner is not None and self.runners.get(session_id) is runner
+         if owned_runner:
+-            self.runners.pop(session_id, None)
+             self._outputs.pop(session_id, None)
+-        pending: _PendingRequestCleanup | None = None
+-        key: tuple[str, int] | None = None
+-        if session is not None:
+-            reserved = tuple(session.release_all_requests())
+-            self._unregister_session_requests(session_id)
+-            if reserved:
+-                key = (session_id, session.lease_generation)
+-                pending = _PendingRequestCleanup(
+-                    session_id=session_id,
+-                    lease_generation=session.lease_generation,
+-                    request_ids=reserved,
+-                    abort=False,
+-                )
+-                self._pending_request_cleanups[key] = pending
+-        if release_reservation:
+-            self.stage_port.release_session(session_id)
+-        if owned_runner and runner is not None:
+             try:
+-                await runner.shutdown()
+-            except Exception:
+-                logger.exception("duplex open rollback: runner shutdown failed for %s", session_id)
+-        if pending is not None and key is not None:
+-            try:
+-                await self._complete_request_cleanup(key, pending)
++                await self._close_runner(runner, kind="rollback", reason="open_rollback")
+             except Exception:
+-                logger.warning("duplex open rollback: request cleanup pending for %s; the reaper retries", session_id)
++                logger.exception("duplex open rollback remains uncertain for %s", session_id)
++            return
++        if session_id in self._closing:
++            return
++        # Before runner installation, this open has submitted no stage work.
++        # Never let a duplicate open release another open's reservation.
++        if release_reservation:
++            if session is not None and session.resource_request_ids():
++                raise RuntimeError("open_rollback_has_unowned_stage_requests")
++            self.stage_port.release_session(session_id)
+ 
+     def _require_runner(self, session_id: str) -> DuplexSessionRunner:
+         runner = self.runners.get(session_id)
+@@ -695,6 +720,101 @@ class DuplexSessionManager:
+             raise DuplexSessionError(f"Duplex session is closing: {session_id}", code="session_closed")
+         return runner
+ 
++    async def control_state_barrier(self, message: QuiesceDuplexSessionMessage | ResumeDuplexGenerationMessage) -> None:
++        """Gate new work before dispatch; ambiguous stage outcomes retain the gate."""
++        session = None
++        runner = None
++        operation = "quiesce" if isinstance(message, QuiesceDuplexSessionMessage) else "resume_generation"
++        try:
++            runner = self._require_runner(message.session_id)
++            session = runner.session
++            if self.runtime_config.max_sessions != 1 or len(self.runners) != 1 or self._admitting:
++                raise DuplexSessionError(
++                    "Barrier requires an exclusive deployment", code="barrier_requires_exclusive_engine"
++                )
++            self._check_native_state_lease(session, message.expected_lease_generation)
++            if self._state_barrier_session not in (None, session.session_id):
++                raise DuplexSessionError("Another native barrier owns the deployment", code="state_barrier_active")
++            self._state_barrier_session = session.session_id
++            if isinstance(message, QuiesceDuplexSessionMessage):
++                result = await runner.state_barrier.quiesce(
++                    operation_id=message.operation_id,
++                    native_lease_generation=message.expected_lease_generation,
++                    expected_state_generation=message.expected_state_generation,
++                )
++            else:
++                result = await runner.state_barrier.resume(
++                    operation_id=message.operation_id,
++                    native_lease_generation=message.expected_lease_generation,
++                    state_generation=message.state_generation,
++                )
++            if self._require_runner(message.session_id) is not runner:
++                raise DuplexSessionError("Session changed during native control", code="stale_generation")
++            self._check_native_state_lease(session, message.expected_lease_generation)
++            if not runner.state_barrier.blocks_input:
++                self._state_barrier_session = None
++            await self._put_result(message, operation=operation, ok=True, session=session, state_barrier=result)
++        except Exception as exc:
++            if runner is not None and not runner.state_barrier.blocks_input:
++                self._state_barrier_session = None
++            await self._put_result(message, operation=operation, ok=False, session=session, error=exc)
++
++    async def query_state(self, message: QueryDuplexSessionStateMessage) -> None:
++        """Read the last native operation even when worker inspection is unavailable."""
++        session = None
++        try:
++            runner = self._require_runner(message.session_id)
++            session = runner.session
++            self._check_native_state_lease(session, message.expected_lease_generation)
++            await self._put_result(
++                message,
++                operation="query_state",
++                ok=True,
++                session=session,
++                state_barrier=runner.state_barrier.result(),
++            )
++        except Exception as exc:
++            await self._put_result(message, operation="query_state", ok=False, session=session, error=exc)
++
++    async def inspect_state(self, message: InspectDuplexSessionMessage) -> None:
++        """Recheck exact native authority around worker RPCs; never renew a lease."""
++        session = None
++        try:
++            runner = self._require_runner(message.session_id)
++            session = runner.session
++            generation = message.expected_lease_generation
++            self._check_native_state_lease(session, generation)
++            request_ids = session.resource_request_ids()
++            if not request_ids:
++                raise DuplexSessionError("No stage owners are registered", code="state_inventory_unavailable")
++            inventory = await self.stage_port.inspect_session_state(request_ids)
++            if self._require_runner(message.session_id) is not runner:
++                raise DuplexSessionError("Session changed during inspection", code="stale_generation")
++            self._check_native_state_lease(session, generation)
++            await self._put_result(
++                message,
++                operation="inspect_state",
++                ok=True,
++                session=session,
++                state_inventory=inventory,
++                state_barrier=runner.state_barrier.result(),
++            )
++        except Exception as exc:
++            await self._put_result(message, operation="inspect_state", ok=False, session=session, error=exc)
++
++    def _check_native_state_lease(self, session: DuplexEngineSession, generation: int) -> None:
++        if type(generation) is not int or generation <= 0:
++            raise DuplexSessionError("Invalid native lease generation", code="invalid_generation")
++        if session.lease_generation != generation:
++            raise DuplexSessionError("Session generation changed", code="stale_generation")
++        now = self._clock()
++        if (
++            session.lease.terminal_reason is not None
++            or session.lease.idle_expired(now)
++            or session.lease.disconnect_grace_expired(now)
++        ):
++            raise DuplexSessionError("Session lease expired", code="session_expired")
++
+     async def close(self, message: CloseDuplexSessionMessage) -> None:
+         session_id = message.session_id
+         runner = self.runners.get(session_id)
+@@ -764,8 +884,9 @@ class DuplexSessionManager:
+     async def _close_runner(self, runner: DuplexSessionRunner, *, kind: str, reason: str) -> None:
+         """Begin an irreversible close, tear down the runner, then release stage resources.
+ 
+-        The session keeps its admission slot (``_closing``) until stage cleanup
+-        succeeded; a failed cleanup is retried by the reaper. For an explicit
++        The session keeps its admission slot (``_closing``) until runner teardown,
++        stage cleanup, independent absence verification and any barrier reopen
++        succeed; an uncertain cleanup is retried by the reaper. For an explicit
+         close the ``session.closed`` event is emitted only after the cleanup
+         attempt, in a ``finally``, including when the cleanup failed (the
+         runner used to emit it before the stage requests were aborted). A
+@@ -778,6 +899,14 @@ class DuplexSessionManager:
+         submitted = tuple(session.resource_request_ids(submitted=True))
+         reserved = tuple(session.resource_request_ids(submitted=False))
+         session.begin_close(reason=reason)
++        emit_after_cleanup = kind in {"close", "expired"} and not runner.closed_emitted
++        if kind == "rollback":
++            teardown_coro = runner.shutdown()
++        elif kind == "expired":
++            teardown_coro = runner.expire(reason, emit_expired=not emit_after_cleanup)
++        else:
++            teardown_coro = runner.close(reason, emit_closed=not emit_after_cleanup)
++        teardown = asyncio.create_task(teardown_coro, name=f"duplex-close-teardown-{session.session_id}")
+         pending = _PendingSessionCleanup(
+             kind=kind,
+             session_id=session.session_id,
+@@ -785,24 +914,22 @@ class DuplexSessionManager:
+             reason=reason,
+             submitted_request_ids=submitted,
+             reserved_request_ids=reserved,
++            runner_teardown=teardown,
++            state_barrier=getattr(runner, "state_barrier", None),
+         )
+         self._closing[session.session_id] = pending
++        self._session_snapshots[session.session_id] = session
+         if self.runners.get(session.session_id) is runner:
+             self.runners.pop(session.session_id, None)
+-        emit_after_cleanup = kind in {"close", "expired"} and not runner.closed_emitted
+-        runner_stopped = False
+-        try:
+-            if kind == "expired":
+-                await runner.expire(reason, emit_expired=not emit_after_cleanup)
+-            else:
+-                await runner.close(reason, emit_closed=not emit_after_cleanup)
+-            runner_stopped = True
+-        except Exception:
+-            logger.exception("duplex runner %s failed for session %s", kind, session.session_id)
+-        session.close()
+         resources_released = False
+         try:
+-            resources_released = await self._finalize_pending_cleanup(pending, session) and runner_stopped
++            try:
++                await asyncio.shield(teardown)
++            except Exception:
++                logger.exception("duplex runner %s failed for session %s", kind, session.session_id)
++            finally:
++                session.close()
++            resources_released = await self._finalize_pending_cleanup(pending, session)
+         finally:
+             # ``emit_after_cleanup`` was decided before the teardown awaits; a
+             # runtime close racing them may have emitted the terminal already.
+@@ -819,20 +946,39 @@ class DuplexSessionManager:
+         self,
+         pending: _PendingSessionCleanup,
+         session: DuplexEngineSession | None,
++        *,
++        stage_cleanup_complete: bool = False,
+     ) -> bool:
+-        if pending.submitted_request_ids:
++        if self._closing.get(pending.session_id) is not pending:
++            return False
++        teardown = pending.runner_teardown
++        if teardown is None or not teardown.done() or teardown.cancelled():
++            raise RuntimeError("native_runner_teardown_unconfirmed")
++        # Failed teardown remains an uncertain owner even when stage cleanup succeeds.
++        teardown.result()
++        if pending.submitted_request_ids and not stage_cleanup_complete:
+             await self.stage_port.cleanup(list(pending.submitted_request_ids), abort=True)
+-        if pending.reserved_request_ids:
++        if pending.reserved_request_ids and not stage_cleanup_complete:
+             await self.stage_port.cleanup(list(pending.reserved_request_ids))
+         if session is not None:
+             session.release_all_requests()
+-        if self.runtime_config.replica_policy != "legacy" and self._closing.get(pending.session_id) is not pending:
++        verified = await self.stage_port.verify_session_released(
++            pending.session_id,
++            list(pending.submitted_request_ids + pending.reserved_request_ids),
++        )
++        if verified is not True:
++            raise RuntimeError("native_worker_and_transfer_absence_unconfirmed")
++        if pending.state_barrier is not None:
++            await pending.state_barrier.release_after_close()
++        if self._closing.get(pending.session_id) is not pending:
+             return False
+         self._unregister_session_requests(pending.session_id)
+         released = False
+         if self._closing.get(pending.session_id) is pending:
+             self.stage_port.release_session(pending.session_id)
+             self._closing.pop(pending.session_id, None)
++            if self._state_barrier_session == pending.session_id:
++                self._state_barrier_session = None
+             released = True
+         self._session_snapshots.pop(pending.session_id, None)
+         return released
+@@ -842,6 +988,10 @@ class DuplexSessionManager:
+         try:
+             runner = self._require_runner(message.session_id)
+             session = runner.session
++            if self._state_barrier_session is not None:
++                raise DuplexSessionError(
++                    "Attachment cannot change a native barrier generation", code="state_barrier_active"
++                )
+             try:
+                 # Keyed by the control id, so a caller that lost the answer
+                 # (waiter cancelled or timed out) can replay the same resume
+@@ -982,13 +1132,16 @@ class DuplexSessionManager:
+             key = (session_id, session.lease_generation)
+             existing = self._pending_request_cleanups.get(key)
+             merged = tuple(dict.fromkeys([*(existing.request_ids if existing is not None else ()), *stale]))
++            task = asyncio.create_task(runner.expire("request_cleanup"), name=f"duplex-request-cleanup-{session_id}")
+             closing = _PendingSessionCleanup(
+                 kind="request_cleanup",
+                 session_id=session_id,
+                 lease_generation=session.lease_generation,
+                 reason="request_cleanup",
+-                submitted_request_ids=(),
++                submitted_request_ids=merged,
+                 reserved_request_ids=(),
++                runner_teardown=task,
++                state_barrier=getattr(runner, "state_barrier", None),
+             )
+             self._pending_request_cleanups[key] = _PendingRequestCleanup(
+                 session_id=session_id,
+@@ -1003,7 +1156,6 @@ class DuplexSessionManager:
+             self._session_snapshots[session_id] = session
+             self._closing[session_id] = closing
+             self.runners.pop(session_id, None)
+-            task = asyncio.create_task(runner.expire("request_cleanup"), name=f"duplex-request-cleanup-{session_id}")
+             self._track_task(task)
+         return closed
+ 
+@@ -1012,22 +1164,20 @@ class DuplexSessionManager:
+         active_keys = {key for key in self._request_cleanups_in_progress if key[0] in session_id_set}
+         self._request_cleanups_in_progress.difference_update(active_keys)
+ 
+-    def finalize_closed_sessions(self, session_ids: Iterable[str]) -> None:
+-        session_id_set = set(session_ids)
+-        for key in list(self._pending_request_cleanups):
+-            if key[0] not in session_id_set:
++    async def finalize_closed_sessions(self, session_ids: Iterable[str]) -> None:
++        """Logical request cleanup cannot bypass runner, transfer or reopen verification."""
++        for session_id in set(session_ids):
++            pending = self._closing.get(session_id)
++            if pending is None:
+                 continue
+-            self._pending_request_cleanups.pop(key, None)
+-            self._request_cleanups_in_progress.discard(key)
+-        for session_id in session_id_set:
+-            session = self._session_snapshots.pop(session_id, None)
+-            if session is not None and session.lease.terminal_reason is not None:
+-                session.release_all_requests()
+-                session.close()
+-            if session_id in self._closing:
+-                self.stage_port.release_session(session_id)
+-                self._closing.pop(session_id, None)
+-            self._unregister_session_requests(session_id)
++            if await self._finalize_pending_cleanup(
++                pending, self._session_snapshots.get(session_id), stage_cleanup_complete=True
++            ):
++                key = (session_id, pending.lease_generation)
++                current = self._pending_request_cleanups.get(key)
++                if current is not None and current.closing is pending:
++                    self._pending_request_cleanups.pop(key, None)
++                    self._request_cleanups_in_progress.discard(key)
+ 
+     async def _complete_request_cleanup(
+         self,
+@@ -1055,16 +1205,8 @@ class DuplexSessionManager:
+     async def _run_request_cleanup(self, key: tuple[str, int], pending: _PendingRequestCleanup) -> None:
+         await self.stage_port.cleanup(list(pending.request_ids), abort=pending.abort)
+         is_current = self._pending_request_cleanups.get(key) is pending
+-        if is_current:
+-            self._pending_request_cleanups.pop(key, None)
+-            self._request_cleanups_in_progress.discard(key)
+-        # An open rollback has no closing owner. Its cleanup can finish after
+-        # the same id is admitted again, even with the same lease generation.
+-        # Preserve legacy finalization; only placement owners require this fence.
+-        if self.runtime_config.replica_policy == "legacy" or (
+-            is_current and pending.closing is not None and self._closing.get(pending.session_id) is pending.closing
+-        ):
+-            self.finalize_closed_sessions([pending.session_id])
++        if is_current and pending.closing is not None and self._closing.get(pending.session_id) is pending.closing:
++            await self.finalize_closed_sessions([pending.session_id])
+ 
+     # ------------------------------------------------------------------ #
+     # Shutdown                                                           #
+diff --git a/vllm_omni/engine/duplex/session/quiesce.py b/vllm_omni/engine/duplex/session/quiesce.py
+new file mode 100644
+index 0000000..5f51f7e
+--- /dev/null
++++ b/vllm_omni/engine/duplex/session/quiesce.py
+@@ -0,0 +1,157 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++
++"""Resident turn-boundary barriers for one exclusively owned engine deployment.
++
++This first implementation refuses active turns, VAD/tool timers and shared
++deployments. It preserves resident state using keep-mode scheduler ACKs; it is
++not a streaming pause, exported checkpoint or proof of GPU continuation quality.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from collections.abc import Awaitable, Callable
++
++
++class BarrierError(RuntimeError):
++    """A barrier was refused or remains uncertain; admission must stay blocked."""
++
++
++class DedicatedTurnBarrier:
++    """Serialize native operations, retaining a gate after every uncertain outcome."""
++
++    def __init__(
++        self,
++        *,
++        assert_idle: Callable[[], None],
++        confirm_native_lease: Callable[[int], None],
++        pause_stages: Callable[[], Awaitable[None]],
++        resume_stages: Callable[[], Awaitable[None]],
++        watermark: Callable[[], dict[str, int]],
++        timeout_s: float = 6,
++    ) -> None:
++        if not 0 < timeout_s <= 30:
++            raise ValueError("invalid_barrier_timeout")
++        self.assert_idle = assert_idle
++        self.confirm_native_lease = confirm_native_lease
++        self.pause_stages = pause_stages
++        self.resume_stages = resume_stages
++        self.watermark = watermark
++        self.timeout_s = timeout_s
++        self.generation = 0
++        self.phase = "running"
++        self.operation_id = ""
++        self.native_lease_generation = 0
++        self.frontier: dict[str, int] = {}
++        self.used_ids: set[str] = set()
++        self._lock = asyncio.Lock()
++
++    @property
++    def blocks_input(self) -> bool:
++        return self.phase != "running"
++
++    def _confirm(self, generation: int) -> None:
++        if type(generation) is not int or generation < 1:
++            raise BarrierError("invalid_native_lease_generation")
++        self.confirm_native_lease(generation)
++
++    async def quiesce(self, *, operation_id: str, native_lease_generation: int, expected_state_generation: int) -> dict:
++        """Complete a barrier once; retries cannot create a second native pause."""
++        if (
++            type(operation_id) is not str
++            or len(operation_id) != 32
++            or any(c not in "0123456789abcdef" for c in operation_id)
++        ):
++            raise BarrierError("invalid_barrier_operation_id")
++        if type(expected_state_generation) is not int or expected_state_generation < 0:
++            raise BarrierError("invalid_state_generation")
++        async with self._lock:
++            self._confirm(native_lease_generation)
++            if operation_id == self.operation_id:
++                if (
++                    native_lease_generation != self.native_lease_generation
++                    or expected_state_generation != self.generation - 1
++                ):
++                    raise BarrierError("barrier_retry_identity_mismatch")
++                if self.phase != "paused":
++                    raise BarrierError("barrier_retry_requires_reconciliation")
++                return self.result()
++            if operation_id in self.used_ids:
++                raise BarrierError("barrier_operation_already_consumed")
++            if self.phase != "running" or expected_state_generation != self.generation:
++                raise BarrierError("barrier_state_conflict")
++            if len(self.used_ids) >= 64:
++                raise BarrierError("barrier_operation_history_full")
++            # No await before installing the gate. A rejected idle check causes
++            # no stage effect; after dispatch begins, uncertainty retains it.
++            self.assert_idle()
++            self.used_ids.add(operation_id)
++            self.operation_id = operation_id
++            self.native_lease_generation = native_lease_generation
++            self.generation += 1
++            self.phase = "pausing"
++            try:
++                async with asyncio.timeout(self.timeout_s):
++                    await self.pause_stages()
++                self._confirm(native_lease_generation)
++                self.assert_idle()
++                self.frontier = dict(self.watermark())
++                self.phase = "paused"
++            except BaseException:
++                self.phase = "uncertain"
++                raise
++            return self.result()
++
++    async def resume(self, *, operation_id: str, native_lease_generation: int, state_generation: int) -> dict:
++        """Resume the exact resident barrier; never acknowledge an ambiguous reopen."""
++        async with self._lock:
++            self._confirm(native_lease_generation)
++            if (
++                operation_id != self.operation_id
++                or native_lease_generation != self.native_lease_generation
++                or type(state_generation) is not int
++                or state_generation != self.generation
++            ):
++                raise BarrierError("barrier_resume_identity_mismatch")
++            if self.phase == "running":
++                return self.result()
++            if self.phase not in {"paused", "uncertain"}:
++                raise BarrierError("barrier_not_resumable")
++            self.phase = "resuming"
++            try:
++                async with asyncio.timeout(self.timeout_s):
++                    await self.resume_stages()
++                self._confirm(native_lease_generation)
++                self.phase = "running"
++            except BaseException:
++                self.phase = "uncertain"
++                raise
++            return self.result()
++
++    async def release_after_close(self) -> None:
++        """Reopen stage scheduling only after the manager has cleaned native requests."""
++        async with self._lock:
++            if self.phase == "running":
++                return
++            try:
++                async with asyncio.timeout(self.timeout_s):
++                    await self.resume_stages()
++                self.phase = "running"
++            except BaseException:
++                self.phase = "uncertain"
++                raise
++
++    def result(self) -> dict:
++        """Return native cursor domains explicitly; these are not wire journal cursors."""
++        return {
++            "boundary": "dedicated_idle_turn",
++            "operation_id": self.operation_id,
++            "state_generation": self.generation,
++            "native_lease_generation": self.native_lease_generation,
++            "phase": self.phase,
++            "frontier": dict(self.frontier),
++            "cursor_domain": "engine_input_and_accepted_model_output_not_wire_event_seq",
++            "streaming_pause_supported": False,
++            "checkpoint_supported": False,
++        }
+diff --git a/vllm_omni/engine/duplex/session/runner.py b/vllm_omni/engine/duplex/session/runner.py
+index 7013336..4655758 100644
+--- a/vllm_omni/engine/duplex/session/runner.py
++++ b/vllm_omni/engine/duplex/session/runner.py
+@@ -108,6 +108,7 @@ from vllm_omni.engine.duplex.session.engine_session import DuplexEngineSession
+ from vllm_omni.engine.duplex.session.history_calibration import HistoryCalibration
+ from vllm_omni.engine.duplex.session.lease import DuplexLeaseActivity
+ from vllm_omni.engine.duplex.session.model_channel import ModelChannel
++from vllm_omni.engine.duplex.session.quiesce import BarrierError, DedicatedTurnBarrier
+ from vllm_omni.engine.duplex.session.tool_calls import (
+     LoopTimerScheduler,
+     ToolCallLedger,
+@@ -232,6 +233,7 @@ class DuplexSessionRunner:
+         self._silence_defer_generation = 0
+         self._worker: asyncio.Task[None] | None = None
+         self._worker_stopped = False
++        self._handling_item = False
+         self._loop: asyncio.AbstractEventLoop | None = None
+         self._background_tasks: set[asyncio.Task[None]] = set()
+         #: Flags more than one component reads and writes (see session_context).
+@@ -285,6 +287,18 @@ class DuplexSessionRunner:
+             self.model,
+             wait_for_append_tail=self._wait_for_append_tail,
+         )
++        self.state_barrier = DedicatedTurnBarrier(
++            assert_idle=self.assert_turn_boundary,
++            confirm_native_lease=lambda generation: self.manager._check_native_state_lease(self.session, generation),
++            pause_stages=lambda: self.stage_port.pause_dedicated_session(self.session.session_id),
++            resume_stages=lambda: self.stage_port.resume_dedicated_session(self.session.session_id),
++            watermark=lambda: {
++                "input_seq": self.session.input_seq,
++                "input_turn_seq": self.session.input_turn_seq,
++                "turn_epoch": self.session.epoch,
++                "accepted_model_output_seq": self.manager._outputs[self.session.session_id].accepted_model_output_seq(),
++            },
++        )
+ 
+     # ------------------------------------------------------------------ #
+     # Public interface                                                   #
+@@ -309,6 +323,37 @@ class DuplexSessionRunner:
+         self._worker = self._loop.create_task(self._run(), name=f"duplex-session-{session.session_id}")
+         self.emit({"type": "session.created", "session": session.as_public_dict()})
+ 
++    def assert_turn_boundary(self) -> None:
++        """Refuse busy owners instead of cancelling work to manufacture an idle boundary."""
++        if self.closing or self._handling_item or not self._mailbox.empty() or self._pending_input_appends:
++            raise BarrierError("session_mailbox_not_idle")
++        if self.session.active_response_id is not None or self.session._response.draining_response_by_request:
++            raise BarrierError("session_response_not_idle")
++        if any(not task.done() for task in self.tasks.append_tasks):
++            raise BarrierError("session_append_not_idle")
++        if self.tasks.active_response_task is not None and not self.tasks.active_response_task.done():
++            raise BarrierError("session_response_task_not_idle")
++        if any(not task.done() for task in self._background_tasks) or self._deferred_silence is not None:
++            raise BarrierError("session_background_work_not_idle")
++        if self.model_state.pending_silence_task is not None and not self.model_state.pending_silence_task.done():
++            raise BarrierError("session_continuation_timer_active")
++        if self.model_state.audio_buffer.has_pending() or self.model_state.audio_buffer.has_reserved():
++            raise BarrierError("session_input_buffer_not_idle")
++        if self.model_state.committed_audio_payload is not None or self.model_state.deferred_response_create:
++            raise BarrierError("session_committed_input_pending")
++        if self.model_state.context_locked or self.control._detector is not None or len(self.tool_calls):
++            raise BarrierError("session_policy_owners_not_idle")
++        if self.model._input_transcriptions:
++            raise BarrierError("session_transcription_not_idle")
++        calibration = self.ctx.history_calibration
++        if calibration is not None and any(not task.done() for task in calibration.tasks.values()):
++            raise BarrierError("session_history_calibration_active")
++
++    def _invalidate_state_barrier(self) -> None:
++        self.state_barrier.phase = "uncertain"
++        self._begin_close("state_barrier_output_violation")
++        self.manager.close_from_runner(self, "state_barrier_output_violation")
++
+     def submit(self, command: DuplexCommand) -> None:
+         if isinstance(command, AppendAudio):
+             self._pending_input_appends += 1
+@@ -326,6 +371,9 @@ class DuplexSessionRunner:
+         input_item_id: str | None = None,
+     ) -> bool:
+         """Accept one stage output (orchestrator loop); return True when it must not be forwarded."""
++        if self.state_barrier.phase in {"paused", "resuming", "uncertain"}:
++            self._invalidate_state_barrier()
++            return True
+         if self.model.is_input_transcription(request_id):
+             self._mailbox.put_nowait(
+                 StageOutput(
+@@ -561,6 +609,7 @@ class DuplexSessionRunner:
+     async def _run(self) -> None:
+         while not self._worker_stopped:
+             item = await self._mailbox.get()
++            self._handling_item = True
+             try:
+                 await self._handle_item(item)
+             except asyncio.CancelledError:
+@@ -576,6 +625,7 @@ class DuplexSessionRunner:
+                     event_id=event_id if isinstance(event_id, str) and event_id else None,
+                 )
+             finally:
++                self._handling_item = False
+                 if isinstance(item, AppendAudio):
+                     self._pending_input_appends -= 1
+                     if self._pending_input_appends == 0 and self._deferred_silence is not None:
+@@ -612,6 +662,9 @@ class DuplexSessionRunner:
+         return await loop.run_in_executor(self.manager.executor, fn, *args)
+ 
+     async def _handle_item(self, item: DuplexCommand | StageOutput | _Internal) -> None:
++        if self.state_barrier.phase in {"paused", "resuming", "uncertain"}:
++            self._invalidate_state_barrier()
++            return
+         session = self.session
+         if isinstance(item, StageOutput):
+             if self.model.is_input_transcription(item.request_id) and not await self._wait_for_append_tail():
+diff --git a/vllm_omni/engine/duplex_omni_engine.py b/vllm_omni/engine/duplex_omni_engine.py
+index 14f7bcf..7770480 100644
+--- a/vllm_omni/engine/duplex_omni_engine.py
++++ b/vllm_omni/engine/duplex_omni_engine.py
+@@ -27,7 +27,11 @@ from vllm_omni.engine.duplex.messages import (
+     DuplexControlResultMessage,
+     DuplexSessionCommandMessage,
+     DuplexSessionError,
++    InspectDuplexSessionMessage,
+     OpenDuplexSessionMessage,
++    QueryDuplexSessionStateMessage,
++    QuiesceDuplexSessionMessage,
++    ResumeDuplexGenerationMessage,
+     ResumeDuplexSessionMessage,
+     TouchDuplexSessionMessage,
+ )
+@@ -242,6 +246,118 @@ class DuplexOmniEngine(AsyncOmniEngine):
+             lambda: self._close_session(session_id, reason=reason, timeout=timeout),
+         )
+ 
++    async def inspect_session_state_async(
++        self,
++        session_id: str,
++        *,
++        expected_lease_generation: int,
++        timeout: float = 8,
++    ) -> DuplexControlResultMessage:
++        """Trusted Python control only; does not expose a new client wire command."""
++        control_id = uuid.uuid4().hex
++        message = InspectDuplexSessionMessage(
++            control_id=control_id,
++            session_id=session_id,
++            expected_lease_generation=expected_lease_generation,
++        )
++        loop = asyncio.get_running_loop()
++        return await loop.run_in_executor(
++            None,
++            lambda: self._execute_control(
++                message,
++                control_id=control_id,
++                operation="inspect_state",
++                session_id=session_id,
++                timeout=timeout,
++            ),
++        )
++
++    async def query_session_state_async(
++        self,
++        session_id: str,
++        *,
++        expected_lease_generation: int,
++        timeout: float = 8,
++    ) -> DuplexControlResultMessage:
++        """Read native barrier status independently of model-worker availability."""
++        control_id = uuid.uuid4().hex
++        message = QueryDuplexSessionStateMessage(
++            control_id=control_id,
++            session_id=session_id,
++            expected_lease_generation=expected_lease_generation,
++        )
++        loop = asyncio.get_running_loop()
++        return await loop.run_in_executor(
++            None,
++            lambda: self._execute_control(
++                message,
++                control_id=control_id,
++                operation="query_state",
++                session_id=session_id,
++                timeout=timeout,
++            ),
++        )
++
++    async def quiesce_session_async(
++        self,
++        session_id: str,
++        *,
++        operation_id: str,
++        expected_lease_generation: int,
++        expected_state_generation: int,
++        timeout: float = 8,
++    ) -> DuplexControlResultMessage:
++        """Pause an idle dedicated deployment; no public wire capability is advertised."""
++        control_id = uuid.uuid4().hex
++        message = QuiesceDuplexSessionMessage(
++            control_id=control_id,
++            session_id=session_id,
++            operation_id=operation_id,
++            expected_lease_generation=expected_lease_generation,
++            expected_state_generation=expected_state_generation,
++        )
++        loop = asyncio.get_running_loop()
++        return await loop.run_in_executor(
++            None,
++            lambda: self._execute_control(
++                message,
++                control_id=control_id,
++                operation="quiesce",
++                session_id=session_id,
++                timeout=timeout,
++            ),
++        )
++
++    async def resume_generation_async(
++        self,
++        session_id: str,
++        *,
++        operation_id: str,
++        expected_lease_generation: int,
++        state_generation: int,
++        timeout: float = 8,
++    ) -> DuplexControlResultMessage:
++        """Resume the same native barrier, distinct from socket/attachment resume."""
++        control_id = uuid.uuid4().hex
++        message = ResumeDuplexGenerationMessage(
++            control_id=control_id,
++            session_id=session_id,
++            operation_id=operation_id,
++            expected_lease_generation=expected_lease_generation,
++            state_generation=state_generation,
++        )
++        loop = asyncio.get_running_loop()
++        return await loop.run_in_executor(
++            None,
++            lambda: self._execute_control(
++                message,
++                control_id=control_id,
++                operation="resume_generation",
++                session_id=session_id,
++                timeout=timeout,
++            ),
++        )
++
+     def _resume_session(
+         self,
+         session_id: str,
+diff --git a/vllm_omni/engine/duplex_orchestrator.py b/vllm_omni/engine/duplex_orchestrator.py
+index 4f6e401..cf7d0c2 100644
+--- a/vllm_omni/engine/duplex_orchestrator.py
++++ b/vllm_omni/engine/duplex_orchestrator.py
+@@ -12,6 +12,8 @@ and applies the session-owned policy.
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import json
+ import time as _time
+ from collections.abc import Coroutine
+ from contextlib import nullcontext
+@@ -38,7 +40,13 @@ from vllm_omni.engine.duplex.plugin import DuplexModelPlugin, validate_duplex_re
+ from vllm_omni.engine.duplex.replica_placement import DuplexReplicaPlacement
+ from vllm_omni.engine.duplex.session.engine_session import DuplexFenceMismatchError
+ from vllm_omni.engine.duplex.session.manager import DuplexSessionManager
+-from vllm_omni.engine.messages import EngineQueueMessage, OutputMessage
++from vllm_omni.engine.messages import (
++    AbortResultMessage,
++    CollectiveRPCResultMessage,
++    EngineQueueMessage,
++    ErrorMessage,
++    OutputMessage,
++)
+ from vllm_omni.engine.orchestrator import (
+     Orchestrator,
+     OrchestratorRequestState,
+@@ -88,6 +96,7 @@ class DuplexOrchestrator(Orchestrator, DuplexStagePort):
+         super().__init__(*args, **kwargs)
+         self.plugin = plugin
+         self.duplex_session_config = duplex_session_config
++        self._state_control_frontend_count = frontend_count
+         self.replica_placement: DuplexReplicaPlacement | None = None
+         admission_limit = None
+         if duplex_session_config.replica_policy == "least_sessions":
+@@ -125,6 +134,45 @@ class DuplexOrchestrator(Orchestrator, DuplexStagePort):
+         if self.session_manager.accepts(msg):
+             self.session_manager.dispatch(msg)
+             return True
++        if self.session_manager._state_barrier_session is not None:
++            if msg.type == "abort":
++                if msg.rpc_id is not None:
++                    await self.rpc_async_queue.put(
++                        AbortResultMessage(
++                            rpc_id=msg.rpc_id,
++                            success=False,
++                            error="engine_state_barrier_active",
++                        )
++                    )
++                else:
++                    await self.output_async_queue.put(
++                        ErrorMessage(
++                            error="Use native session close while a state barrier is active",
++                            fatal=False,
++                            stage_id=0,
++                        )
++                    )
++                return True
++            if msg.type in {"add_request", "streaming_update", "add_companion_request", "interaction"}:
++                await self.output_async_queue.put(
++                    ErrorMessage(
++                        error="Dedicated deployment has an active state barrier",
++                        fatal=False,
++                        request_id=getattr(msg, "request_id", getattr(msg, "companion_id", None)),
++                        stage_id=0,
++                    )
++                )
++                return True
++            if msg.type == "collective_rpc" and msg.method != "inspect_session_state":
++                await self.rpc_async_queue.put(
++                    CollectiveRPCResultMessage(
++                        rpc_id=msg.rpc_id,
++                        method=msg.method,
++                        stage_ids=[],
++                        results=[{"supported": False, "error": "engine_state_barrier_active"}],
++                    )
++                )
++                return True
+         # Not a session message: it is an ordinary turn-based request.
+         return await super()._dispatch_message(msg)
+ 
+@@ -321,7 +369,11 @@ class DuplexOrchestrator(Orchestrator, DuplexStagePort):
+                 self.session_manager.defer_request_cleanups(closing_session_ids)
+             raise
+         if closing_session_ids:
+-            self.session_manager.finalize_closed_sessions(closing_session_ids)
++            try:
++                await self.session_manager.finalize_closed_sessions(closing_session_ids)
++            except BaseException:
++                self.session_manager.defer_request_cleanups(closing_session_ids)
++                raise
+         for request_id in cleanup_ids:
+             self.session_manager.unregister_request(request_id)
+         return outputs
+@@ -385,6 +437,108 @@ class DuplexOrchestrator(Orchestrator, DuplexStagePort):
+             defaults.append(client.default_sampling_params)
+         return tuple(defaults)
+ 
++    def _require_exclusive_state_control(self, session_id: str, *, closing: bool = False) -> None:
++        manager = self.session_manager
++        if (
++            self._state_control_frontend_count != 1
++            or self._membership is not None
++            or self.duplex_session_config.max_sessions != 1
++            or manager._state_barrier_session != session_id
++        ):
++            raise RuntimeError("barrier_requires_exclusive_local_deployment")
++        if any(getattr(state, "session_id", None) != session_id for state in self.request_states.values()):
++            raise RuntimeError("barrier_deployment_contains_unrelated_requests")
++        if not closing and (set(manager.runners) != {session_id} or manager._admitting or manager._closing):
++            raise RuntimeError("barrier_deployment_not_exclusively_owned")
++        if not 0 < len(self.stage_pools) <= 8:
++            raise RuntimeError("barrier_stage_limit")
++        for pool in self.stage_pools:
++            parallel = pool.stage_vllm_config.parallel_config
++            if (
++                pool.is_distributed
++                or tuple(pool.live_replica_ids()) != (0,)
++                or pool.stage_type != "llm"
++                or parallel.tensor_parallel_size != 1
++                or parallel.pipeline_parallel_size != 1
++                or parallel.data_parallel_size != 1
++            ):
++                raise RuntimeError("barrier_requires_local_tp1_pp1_dp1_stages")
++
++    async def pause_dedicated_session(self, session_id: str) -> None:
++        """Freeze every exclusive stage with keep-mode ACKs and cache clearing disabled."""
++        self._require_exclusive_state_control(session_id)
++        # The runner is idle before dispatch. Keep requests/weights/KV resident;
++        # EngineCore's pause ACK drains in-flight batches and synchronizes work.
++        for pool in self.stage_pools:
++            result = await pool.collective_rpc(
++                replica_id=0,
++                method="pause_scheduler",
++                timeout=4,
++                kwargs={"mode": "keep", "clear_cache": False},
++            )
++            if result is not None:
++                raise RuntimeError("barrier_stage_pause_not_acknowledged")
++        self._require_exclusive_state_control(session_id)
++
++    async def resume_dedicated_session(self, session_id: str) -> None:
++        """Reopen all stages only while the dedicated deployment gate is held."""
++        self._require_exclusive_state_control(session_id, closing=True)
++        for pool in reversed(self.stage_pools):
++            result = await pool.collective_rpc(replica_id=0, method="resume_scheduler", timeout=4)
++            if result is not None:
++                raise RuntimeError("barrier_stage_resume_not_acknowledged")
++
++    async def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Collect bounded diagnostics from local single-replica stages, not a barrier."""
++        from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++        validate_request_ids(request_ids)
++        if not 0 < len(self.stage_pools) <= 8:
++            raise RuntimeError("state_inventory_stage_limit")
++        reports = []
++        async with asyncio.timeout(5):
++            for pool in self.stage_pools:
++                replicas = tuple(pool.live_replica_ids())
++                if pool.is_distributed or len(replicas) != 1:
++                    raise NotImplementedError("state_inventory_requires_local_single_replica")
++                result = await pool.collective_rpc(
++                    replica_id=replicas[0],
++                    method="inspect_session_state",
++                    timeout=4,
++                    args=(request_ids,),
++                )
++                if type(result) is not list or len(result) != 1 or type(result[0]) is not dict:
++                    raise RuntimeError("state_inventory_stage_did_not_acknowledge")
++                report = result[0]
++                if (
++                    type(report.get("stage_id")) is not int
++                    or report["stage_id"] != pool.stage_id
++                    or type(report.get("schema_version")) is not int
++                    or report["schema_version"] != 1
++                    or type(report.get("worker_rank")) is not int
++                    or report["worker_rank"] != 0
++                ):
++                    raise RuntimeError("state_inventory_stage_identity_mismatch")
++                if (
++                    report.get("complete_session_inventory") is not False
++                    or report.get("barrier_confirmed") is not False
++                ):
++                    raise RuntimeError("state_inventory_unexpected_capability_claim")
++                if len(json.dumps(report).encode()) > 65536:
++                    raise RuntimeError("state_inventory_stage_report_limit")
++                if report.get("checkpoint_supported") is not False or report.get("admission_eligible") is not False:
++                    raise RuntimeError("state_inventory_unexpected_capability_claim")
++                reports.append(report)
++        return {
++            "schema_version": 1,
++            "stages": reports,
++            "complete_session_inventory": False,
++            "barrier_confirmed": False,
++            "checkpoint_supported": False,
++            "admission_eligible": False,
++            "missing_owners": ["scheduler_kv", "worker_request_state", "connectors", "frontend_attachment_journal"],
++        }
++
+     def _stage_receives_async_chunks(self, stage_id: int) -> bool:
+         """Whether a stage's connector supplies its runtime inputs.
+ 
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+index fd9c3c3..65f0a58 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+@@ -344,6 +344,35 @@ def _slot_resident(item: _WorkItem) -> bool:
+ class MiniCPMO45Code2Wav(nn.Module):
+     """LLM_GENERATION model with request-owned state and compatible batching."""
+ 
++    def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Inspect live vocoder requests and prompt ownership without decoding audio."""
++        from vllm_omni.model_executor.state_inventory import StateInventory, validate_request_ids
++
++        validate_request_ids(request_ids)
++        inventory = StateInventory(
++            registered_types=(
++                _RequestState,
++                BatchedToken2WavState,
++                _RuntimePrompt,
++                _RefPrefetch,
++            )
++        )
++        states = getattr(self, "_states", {})
++        inventory.add_root("vocoder.requests", [states.get(key) for key in request_ids])
++        inventory.add_root(
++            "vocoder.prompt_keys", [getattr(self, "_request_prompt_keys", {}).get(key) for key in request_ids]
++        )
++        inventory.add_root("vocoder.prefetch", [getattr(self, "_prefetch_queue", {}).get(key) for key in request_ids])
++        report = inventory.report()
++        report["coverage"] = "vocoder_model_owners_only"
++        report["missing_owners"] = [
++            "scheduler_state",
++            "connectors",
++            "shared_backend_resident_slots",
++            "shared_prompt_cache",
++        ]
++        return report
++
+     input_modalities = "audio"
+     have_multimodal_outputs = True
+     enable_update_additional_information = True
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
+index 9bac2dc..9dae8fc 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
+@@ -700,6 +700,42 @@ class MiniCPMO45OmniForConditionalGeneration(nn.Module, SupportsMultiModal, Supp
+             self._minicpmo45_duplex_request_sessions = request_sessions
+         return request_sessions
+ 
++    def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Inspect existing Stage-0 owners without creating state or flushing sampling."""
++        if self.model_stage == "tts":
++            return self.talker.inspect_session_state(request_ids)
++        if self.model_stage != "llm":
++            raise NotImplementedError("state_inventory_model_stage_unavailable")
++        from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import (
++            _MiniCPMO45Stage0SessionState,
++            _MiniCPMO45WindowUnit,
++        )
++        from vllm_omni.model_executor.models.minicpmo_4_5.streaming_audio_encoder import StreamingAudioKVCache
++        from vllm_omni.model_executor.state_inventory import StateInventory, validate_request_ids
++
++        validate_request_ids(request_ids)
++        inventory = StateInventory(
++            registered_types=(
++                _MiniCPMO45Stage0SessionState,
++                _MiniCPMO45WindowUnit,
++                StreamingAudioKVCache,
++                _MiniCPMO45PendingSamples,
++            )
++        )
++        helper = getattr(self, "_minicpmo45_duplex_data_plane_helper", None)
++        sessions = getattr(helper, "sessions", {})
++        request_sessions = getattr(self, "_minicpmo45_duplex_request_sessions", {})
++        for index, request_id in enumerate(request_ids):
++            session_id = request_sessions.get(request_id)
++            inventory.add_root(f"stage0.{index}", sessions.get(session_id))
++        # A pending sample owns deferred host copies and RNG rewinds. Inspecting
++        # it must not call commit(), wait on a CUDA event or alter continuation.
++        inventory.add_root("stage0.pending_samples", getattr(self, "_minicpmo45_duplex_pending_samples", None))
++        report = inventory.report()
++        report["coverage"] = "stage0_model_owners_only"
++        report["missing_owners"] = ["scheduler_kv", "worker_request_state", "connectors", "streaming_processor_codec"]
++        return report
++
+     def _minicpmo45_duplex_session_state(self, helper, session_id: str, duplex: dict[str, Any]):
+         """The Stage-0 state of ``session_id``, created with its session context on first use."""
+         state = helper.sessions.get(session_id)
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+index 6f0bf23..ca32556 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+@@ -673,6 +673,41 @@ class _MiniCPMTTSProjector(nn.Module):
+ class MiniCPMO45OmniTTSForConditionalGeneration(nn.Module, SupportsPP):
+     """Runner-owned MiniCPM-o 4.5 Talker that emits codec tokens only."""
+ 
++    def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Inspect request-owned speech/codec state without executing the sampler."""
++        from vllm_omni.model_executor.state_inventory import StateInventory, validate_request_ids
++
++        validate_request_ids(request_ids)
++        inventory = StateInventory(registered_types=(TalkerCodecDeviceState,))
++        names = (
++            "_request_audio_states",
++            "_request_condition_states",
++            "_decode_codec_ids",
++            "_request_generators",
++            "_request_codec_device_states",
++            "_request_codec_device_inputs",
++            "_request_codec_history",
++        )
++        for name in names:
++            values = getattr(self, name, {})
++            inventory.add_root("talker." + name.removeprefix("_"), [values.get(key) for key in request_ids])
++        # V1 single-frame slots and same-step outputs also retain state. They
++        # require a reviewed slot codec; never pretend request dictionaries cover them.
++        inventory.add_root("talker.device_codec_state", getattr(self, "_device_codec_state", None))
++        inventory.add_root("talker.pending_force_eos", getattr(self, "_pending_force_eos_rows", None))
++        for name in (
++            "_force_eos_rows",
++            "_mask_eos_rows",
++            "_penalty_histories",
++            "batch_stop_logits",
++            "_k_last_stop_rows",
++        ):
++            inventory.add_root("talker." + name.removeprefix("_"), getattr(self, name, None))
++        report = inventory.report()
++        report["coverage"] = "talker_model_owners_only"
++        report["missing_owners"] = ["scheduler_kv", "worker_request_state", "connectors", "shared_graph_slot_codec"]
++        return report
++
+     requires_request_sample_eligibility = True
+     # Codec ids of the turn-end stop rule (class attributes so tests can use a small vocabulary).
+     silent_codec_ids: tuple[int, ...] = _SILENT_CODEC_IDS
+diff --git a/vllm_omni/model_executor/state_inventory.py b/vllm_omni/model_executor/state_inventory.py
+new file mode 100644
+index 0000000..216dd94
+--- /dev/null
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -0,0 +1,212 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++
++"""Bounded, content-free inspection of explicitly registered state owners.
++
++This is a diagnostic inventory, never a checkpoint or allocator reservation.
++It must run on the owning worker loop. No tensor is copied or synchronized and
++no user scalar, dictionary key, tensor value or device address is returned.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from dataclasses import fields, is_dataclass
++
++import numpy as np
++import torch
++
++
++class InventoryLimitError(RuntimeError):
++    """The owner graph exceeds the diagnostic work budget."""
++
++
++def validate_request_ids(request_ids: list[str]) -> None:
++    """Bound trusted internal requests before inspecting worker-owned state."""
++    if (
++        type(request_ids) is not list
++        or not 0 < len(request_ids) <= 128
++        or any(type(item) is not str or not 0 < len(item) <= 256 for item in request_ids)
++        or len(set(request_ids)) != len(request_ids)
++    ):
++        raise ValueError("invalid_state_inventory_request_ids")
++
++
++class StateInventory:
++    """Walk known owners under strict node/depth/storage budgets without reading values."""
++
++    def __init__(
++        self,
++        *,
++        registered_types: tuple[type, ...] = (),
++        max_nodes: int = 4096,
++        max_depth: int = 24,
++        max_bytes: int = 65536,
++    ) -> None:
++        if (
++            any(type(value) is not int for value in (max_nodes, max_depth, max_bytes))
++            or not 0 < max_nodes <= 65536
++            or not 0 < max_depth <= 64
++            or not 0 < max_bytes <= 1048576
++        ):
++            raise ValueError("invalid_state_inventory_limits")
++        if any(not is_dataclass(cls) or not isinstance(cls, type) for cls in registered_types):
++            raise ValueError("state_inventory_requires_explicit_dataclass_types")
++        self.registered_types = registered_types
++        self.max_nodes, self.max_depth, self.max_bytes = max_nodes, max_depth, max_bytes
++        self.nodes: list[dict[str, object]] = []
++        self.storages: list[dict[str, object]] = []
++        self.roots: list[dict[str, object]] = []
++        self.unknown: list[int] = []
++        self._seen: dict[int, int] = {}
++        self._storage_ids: dict[tuple[str, int], int] = {}
++        self._storage_refs: list[object] = []
++        self._references: list[object] = []
++        self._metadata_bytes = 0
++        self._referenced_storage_bytes = 0
++        self._failed = False
++
++    def _charge(self, count: int) -> None:
++        self._metadata_bytes += count
++        if self._metadata_bytes > self.max_bytes:
++            raise InventoryLimitError("state_inventory_metadata_limit")
++
++    def add_root(self, name: str, value: object) -> None:
++        """Add an operator-defined owner name; partial inventories cannot report success."""
++        if self._failed:
++            raise InventoryLimitError("state_inventory_already_failed")
++        if not name or len(name) > 96 or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789_.-" for c in name):
++            raise ValueError("invalid_state_inventory_owner_name")
++        if any(root["owner"] == name for root in self.roots):
++            raise ValueError("duplicate_state_inventory_owner")
++        try:
++            self._charge(len(name) + 32)
++            self.roots.append({"owner": name, "node": self._walk(value, 0)})
++        except BaseException:
++            self._failed = True
++            raise
++
++    def _storage(self, key: tuple[str, int], value: object, size: int, device: str) -> int:
++        if key not in self._storage_ids:
++            if size < 0:
++                raise ValueError("invalid_state_storage_size")
++            self._charge(len(device) + 48)
++            self._storage_ids[key] = len(self.storages)
++            self.storages.append({"bytes": size, "device": device})
++            self._referenced_storage_bytes += size
++            self._storage_refs.append(value)
++        return self._storage_ids[key]
++
++    def _walk(self, value: object, depth: int) -> int:
++        if depth > self.max_depth or len(self.nodes) >= self.max_nodes:
++            raise InventoryLimitError("state_inventory_graph_limit")
++        primitive = value is None or type(value) in (bool, int, float, str, bytes, bytearray)
++        if not primitive and id(value) in self._seen:
++            return self._seen[id(value)]
++        node_id = len(self.nodes)
++        self._charge(48)
++        node: dict[str, object] = {"kind": type(value).__name__}
++        self.nodes.append(node)
++        if not primitive:
++            self._seen[id(value)] = node_id
++            self._references.append(value)
++        if primitive:
++            if type(value) in (str, bytes, bytearray):
++                node["length"] = len(value)
++            return node_id
++        if type(value) is torch.Tensor:
++            if value.layout != torch.strided or value.is_quantized or value.device.type == "meta":
++                node["kind"] = "unsupported_tensor_layout"
++                self.unknown.append(node_id)
++                return node_id
++            storage = value.untyped_storage()
++            node.update(
++                {
++                    "kind": "tensor",
++                    "dtype": str(value.dtype),
++                    "shape": list(value.shape),
++                    "stride": list(value.stride()),
++                    "offset": value.storage_offset(),
++                    "storage": self._storage(("torch", storage._cdata), storage, storage.nbytes(), str(value.device)),
++                }
++            )
++            self._charge(64 + 24 * value.ndim)
++            return node_id
++        if type(value) is np.ndarray:
++            if value.dtype.hasobject or value.base is not None:
++                # An arbitrary buffer base needs its own reviewed ownership codec.
++                node["kind"] = "unsupported_array_storage"
++                self.unknown.append(node_id)
++                return node_id
++            node.update(
++                {
++                    "kind": "array",
++                    "dtype": str(value.dtype),
++                    "shape": list(value.shape),
++                    "storage": self._storage(("numpy", id(value)), value, value.nbytes, "cpu"),
++                }
++            )
++            self._charge(32 + 16 * value.ndim)
++            return node_id
++        if type(value) is torch.Generator:
++            node.update({"kind": "rng", "device": str(value.device)})
++            return node_id
++        if type(value) in (dict, list, tuple, set, frozenset):
++            node["length"] = len(value)
++            if len(value) > self.max_nodes - len(self.nodes):
++                raise InventoryLimitError("state_inventory_container_limit")
++            # Never expose keys, which can contain user content. Their structure
++            # still participates in coverage and work limits.
++            items = value.items() if type(value) is dict else enumerate(value)
++            children = []
++            node["children"] = children
++            for key, item in items:
++                if type(value) is dict:
++                    children.append(self._walk(key, depth + 1))
++                children.append(self._walk(item, depth + 1))
++                self._charge(16)
++            return node_id
++        if type(value) in self.registered_types:
++            declared = {item.name for item in fields(value)}
++            dynamic = set(vars(value)) if hasattr(value, "__dict__") else set()
++            undeclared = dynamic - declared
++            # Do not expose names from dynamically populated user dictionaries.
++            if undeclared:
++                node["undeclared_attribute_count"] = len(undeclared)
++                self.unknown.append(node_id)
++            children = {}
++            node.update({"kind": "owner", "schema": type(value).__qualname__, "fields": children})
++            self._charge(sum(len(name) + 16 for name in declared))
++            for name in sorted(declared):
++                children[name] = self._walk(getattr(value, name), depth + 1)
++            return node_id
++        node["kind"] = "live_task" if isinstance(value, asyncio.Future) else "unregistered_owner"
++        schema = type(value).__module__ + "." + type(value).__qualname__
++        node["schema"] = schema
++        self._charge(len(schema))
++        self.unknown.append(node_id)
++        return node_id
++
++    def report(self) -> dict[str, object]:
++        """Return metadata only, with missing ownership and qualification limits explicit."""
++        if self._failed:
++            raise InventoryLimitError("state_inventory_partial_result")
++        report: dict[str, object] = {
++            "schema_version": 1,
++            "roots": self.roots,
++            "nodes": self.nodes,
++            "storages": self.storages,
++            "unknown_nodes": self.unknown,
++            "observed_roots_covered": bool(self.roots) and not self.unknown,
++            "referenced_storage_bytes": self._referenced_storage_bytes,
++            "measurement_scope": "referenced_storage_capacity_not_allocator_reservation",
++            "barrier_confirmed": False,
++            "complete_session_inventory": False,
++            "checkpoint_supported": False,
++            "admission_eligible": False,
++        }
++        if len(json.dumps(report, separators=(",", ":")).encode()) > self.max_bytes:
++            self._failed = True
++            raise InventoryLimitError("state_inventory_serialized_limit")
++        return report
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 78188d1..ad03e58 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -6,6 +6,7 @@
+ from __future__ import annotations
+ 
+ import gc
++import json
+ import math
+ import os
+ import time
+@@ -49,6 +50,23 @@ class OmniGPUWorkerBase(GPUWorker):
+         if callable(capture):
+             capture()
+ 
++    def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Internal worker RPC for bounded model-owned state metadata, never a snapshot."""
++        from vllm_omni.model_executor.state_inventory import validate_request_ids
++        from vllm_omni.worker.state_inventory import inspect_worker_request_state
++
++        validate_request_ids(request_ids)
++        inspect_state = getattr(self.model_runner.model, "inspect_session_state", None)
++        if not callable(inspect_state):
++            raise NotImplementedError("model_state_inventory_unavailable")
++        report = inspect_state(request_ids)
++        report["worker_request_state"] = inspect_worker_request_state(self.model_runner, request_ids)
++        report["worker_rank"] = self.rank
++        report["stage_id"] = self.vllm_config.model_config.stage_id
++        if len(json.dumps(report).encode()) > 65536:
++            raise RuntimeError("state_inventory_worker_report_limit")
++        return report
++
+     def _profile_auxiliary_graph_memory(self) -> int:
+         """Measure the model's ``capture_auxiliary_graphs`` pools for the KV budget.
+ 
+diff --git a/vllm_omni/worker/state_inventory.py b/vllm_omni/worker/state_inventory.py
+new file mode 100644
+index 0000000..4308464
+--- /dev/null
++++ b/vllm_omni/worker/state_inventory.py
+@@ -0,0 +1,105 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++
++"""Read-only request-owner diagnostics on the worker thread, without tensor copies.
++
++The explicit CachedRequestState schema was reviewed against vLLM v0.32.0.
++This is deliberately not a scheduler/allocator inventory or an absence proof.
++"""
++
++from __future__ import annotations
++
++import json
++from dataclasses import fields
++
++from vllm.v1.worker.gpu_input_batch import CachedRequestState
++
++from vllm_omni.model_executor.state_inventory import InventoryLimitError, StateInventory, validate_request_ids
++
++CACHED_REQUEST_FIELDS = frozenset(
++    {
++        "req_id",
++        "prompt_token_ids",
++        "mm_features",
++        "sampling_params",
++        "generator",
++        "block_ids",
++        "num_computed_tokens",
++        "output_token_ids",
++        "mrope_positions",
++        "mrope_position_delta",
++        "lora_request",
++        "prompt_embeds",
++        "in_progress_prompt_logprobs_cpu",
++        "prompt_is_token_ids",
++        "prev_num_draft_len",
++        "pooling_params",
++        "pooling_states",
++    }
++)
++# CachedRequestState.__post_init__ installs this derived field outside the dataclass.
++CACHED_REQUEST_DERIVED_FIELDS = frozenset({"num_prompt_tokens"})
++CACHED_REQUEST_OPTIONAL_FIELDS = frozenset({"prompt_embeds_cpu", "additional_information_cpu"})
++
++
++def inspect_worker_request_state(runner: object, request_ids: list[str]) -> dict[str, object]:
++    """Select exact request owners; do not walk other sessions' shared batch buffers."""
++    validate_request_ids(request_ids)
++    if {item.name for item in fields(CachedRequestState)} != CACHED_REQUEST_FIELDS:
++        raise NotImplementedError("worker_request_schema_changed")
++    requests = getattr(runner, "requests", None)
++    batch = getattr(runner, "input_batch", None)
++    if type(requests) is not dict or batch is None:
++        raise NotImplementedError("worker_request_owners_unavailable")
++    slots = getattr(batch, "req_id_to_index", None)
++    slot_ids = getattr(batch, "_req_ids", None)
++    generators = getattr(batch, "generators", None)
++    intermediate = getattr(runner, "model_intermediate_buffer", None)
++    if type(slots) is not dict or type(slot_ids) is not list or type(generators) is not dict:
++        raise NotImplementedError("worker_batch_schema_unavailable")
++    if type(intermediate) is not dict:
++        raise NotImplementedError("worker_intermediate_owner_unavailable")
++    inventory = StateInventory(max_bytes=32768)
++    presence = []
++    for index, request_id in enumerate(request_ids):
++        state = requests.get(request_id)
++        slot = slots.get(request_id)
++        if slot is not None and (
++            type(slot) is not int or not 0 <= slot < len(slot_ids) or slot_ids[slot] != request_id
++        ):
++            raise RuntimeError("worker_request_slot_mismatch")
++        if state is not None:
++            if type(state) is not CachedRequestState or state.req_id != request_id:
++                raise RuntimeError("worker_request_owner_mismatch")
++            required = CACHED_REQUEST_FIELDS | CACHED_REQUEST_DERIVED_FIELDS
++            actual = set(vars(state))
++            if not required <= actual or actual - required - CACHED_REQUEST_OPTIONAL_FIELDS:
++                raise NotImplementedError("worker_request_attributes_changed")
++            # An ordered tuple preserves reviewed field coverage without disclosing
++            # content-bearing IDs, tokens or arbitrary nested dictionary keys.
++            inventory.add_root(
++                f"request.{index}",
++                tuple(getattr(state, name, None) for name in sorted(required | CACHED_REQUEST_OPTIONAL_FIELDS)),
++            )
++        inventory.add_root(f"intermediate.{index}", intermediate.get(request_id))
++        if slot is not None:
++            inventory.add_root(f"batch_rng.{index}", generators.get(slot))
++        presence.append({"request_owner_present": state is not None, "batch_slot_present": slot is not None})
++    report = inventory.report()
++    report.update(
++        {
++            "coverage": "selected_cached_requests_intermediate_and_batch_rng_only",
++            "request_presence": presence,
++            "storage_accounting": "not_additive_with_model_report_shared_storage_may_overlap",
++            "absence_verified": False,
++            "missing_owners": [
++                "scheduler_kv_page_ownership",
++                "input_batch_shared_buffers_and_logits_processors",
++                "pending_async_outputs_and_deferred_sampling",
++                "worker_connectors_and_transfer_threads",
++            ],
++        }
++    )
++    if len(json.dumps(report).encode()) > 32768:
++        raise InventoryLimitError("worker_request_inventory_report_limit")
++    return report

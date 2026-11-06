@@ -280,6 +280,10 @@ Scheduler sees provider-neutral capability inventory only. Adding a provider = T
 MVP pools are disjoint (no mixed-runtime placement); Slot B = burst/DR target.
 
 ## 13. vLLM-Omni binding (ADR-006)
+
+2026-11-04 amendment: [ADR-027](../adr/0027-experimental-engine-extension.md) permits user-authorized
+experimental engine modifications, superseding the no-fork restriction below. Sidecar isolation and
+immutable pins remain; [plan 09](09-engine-and-platform-scale.md) defines the staged engine/scale work.
 - Consumed as dependency via documented surfaces ONLY: WS `/v1/realtime?duplex=1` wire (normative contract),
   Python `DuplexClient`/`DuplexOmni` API, per-model deploy YAMLs (`session_mode: duplex`).
 - **Sidecar (default):** separate engine container/process; isolation + upgrade-by-image-bump + future

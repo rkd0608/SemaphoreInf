@@ -1,0 +1,73 @@
+syntax = "proto3";
+package semaphore.agent.v0;
+import "semaphore/session/v0/session.proto";
+option go_package = "github.com/semaphoreinf/platform/pkg/protocol/agentpb;agentpb";
+
+enum Operation {
+  OPERATION_UNSPECIFIED = 0;
+  OPERATION_READY = 1;
+  OPERATION_ADOPT = 2;
+  OPERATION_PUBLISH_LEASE = 3;
+  OPERATION_REBIND = 4;
+  OPERATION_STOP = 5;
+  OPERATION_STREAM = 6;
+}
+message ExecutionRef {
+  string session_id = 1;
+  string runner_id = 2;
+  string model_revision = 3;
+  uint64 lease_epoch = 4;
+}
+message ExecuteRequest {
+  Operation operation = 1;
+  ExecutionRef execution = 2;
+}
+message ExecuteResponse {}
+message ConfirmRequest {
+  Operation operation = 1;
+  ExecutionRef execution = 2;
+}
+message ConfirmResponse {
+  ExecutionRef execution = 1;
+  string agent_id = 2;
+  int64 leased_at_unix_nano = 3;
+  int64 expires_at_unix_nano = 4;
+  string session_status = 5;
+}
+service AgentControlService {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+}
+service LeaseAuthorityService {
+  rpc Confirm(ConfirmRequest) returns (ConfirmResponse);
+}
+
+enum RelayDisposition {
+  RELAY_DISPOSITION_UNSPECIFIED = 0;
+  RELAY_DISPOSITION_ACCEPTED = 1;
+  RELAY_DISPOSITION_FENCED = 2;
+}
+message RelayRequest {
+  ExecutionRef execution = 1;
+  semaphore.session.v0.Envelope envelope = 2;
+  string attachment_id = 3;
+}
+message RelayResponse { RelayDisposition disposition = 1; }
+message ConfirmEmissionRequest {
+  ExecutionRef execution = 1;
+  semaphore.session.v0.Envelope envelope = 2;
+  string attachment_id = 3;
+}
+message ConfirmEmissionResponse { RelayDisposition disposition = 1; }
+message WatchRequest { ExecutionRef execution = 1; }
+message WatchResponse {
+  uint64 stream_seq = 1;
+  semaphore.session.v0.Envelope envelope = 2;
+}
+service AgentMediaService {
+  rpc Relay(RelayRequest) returns (RelayResponse);
+  // Gateway-only output consumption, distinct from client input and playback.
+  // A separate method makes older agents fail closed instead of treating a
+  // receipt for a control event as new engine input.
+  rpc ConfirmEmission(ConfirmEmissionRequest) returns (ConfirmEmissionResponse);
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}

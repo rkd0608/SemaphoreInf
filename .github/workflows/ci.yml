@@ -27,21 +27,38 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runner for required process integration and coverage
+        run: |
+          python -m pip install uv==0.9.26
+          uv sync --project runner --locked
+          uv sync --project infra/storage-tests --locked
       - name: Build
         run: go build ./...
+      - name: Build separate CP/agent executables for the transport smoke test
+        run: |
+          go build -o "$RUNNER_TEMP/sema-cp" ./cmd/sema-cp
+          go build -o "$RUNNER_TEMP/sema-agent" ./cmd/sema-agent
       - name: Vet
         run: go vet ./...
       - name: Test (race; directory integration runs against the postgres service)
-        run: go test -race ./...
+        run: uv run --project infra/storage-tests --locked python infra/storage-tests/run_checks.py -- go test -race ./...
         env:
           SEMA_TEST_PG: postgres://semaphore:semaphore@localhost:5432/sessions?sslmode=disable
-      - name: Coverage evidence (first-party pkgs exclude generated; floors from Wave 3)
+          SEMA_TEST_PYTHON: ${{ github.workspace }}/runner/.venv/bin/python
+          SEMA_TEST_BIN_CP: ${{ runner.temp }}/sema-cp
+          SEMA_TEST_BIN_AGENT: ${{ runner.temp }}/sema-agent
+      - name: Coverage gate (first-party packages; generated bindings excluded)
         run: |
           PKGS=$(go list ./pkg/... | grep -v /pkg/protocol/)
-          go test -race -covermode=atomic -coverprofile=coverage.out $PKGS || true
+          uv run --project infra/storage-tests --locked python infra/storage-tests/run_checks.py -- go test -race -covermode=atomic -coverprofile=coverage.out $PKGS
+          python tools/check_go_coverage.py coverage.out
           go tool cover -func=coverage.out | tail -8
         env:
           SEMA_TEST_PG: postgres://semaphore:semaphore@localhost:5432/sessions?sslmode=disable
+          SEMA_TEST_PYTHON: ${{ github.workspace }}/runner/.venv/bin/python
 
   go-lint:
     runs-on: ubuntu-latest
@@ -80,3 +97,30 @@ jobs:
         run: ruff check .
       - name: Ruff format check
         run: ruff format --check .
+
+  wave2-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install reproducible runner environment
+        run: |
+          python -m pip install uv==0.9.26
+          uv sync --project runner --locked
+      - name: Python and real WebSocket transport tests
+        run: runner/.venv/bin/python -m pytest -c adapters/pyproject.toml adapters/tests bench/tests
+      - name: Cross-language protobuf process slice (required, no skip)
+        run: go test -race ./pkg/gateway -run TestPythonRunnerIntegration -v
+        env:
+          SEMA_TEST_PYTHON: ${{ github.workspace }}/runner/.venv/bin/python
+      - name: Local adapter conformance (GPU skips are explicit)
+        run: runner/.venv/bin/python -m semaphore_adapters.conformance
+      - name: Validation probe regressions (cloud-free; no credentials or GPU)
+        run: |
+          uv sync --project infra/validation --locked
+          infra/validation/.venv/bin/python -m pytest infra/validation/tests -q

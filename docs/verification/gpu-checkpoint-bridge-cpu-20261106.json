@@ -1,0 +1,36 @@
+{
+  "bundle_sha256": "922fc9e5e72a512ad007c92ccb32e7fea41fddbc0d94a18995264d57701f0cf9",
+  "file_count": 83,
+  "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.24-experimental",
+  "scope": "CPU-only native exception / HTTP bridge regression; no actual model worker",
+  "reservation_id": "b526b2d74d0c4b8897abce037a9e05c8",
+  "reserved_compute_usd": 0.05,
+  "gpu_allocated": false,
+  "qualification_complete": false,
+  "status": "pass",
+  "result": {
+    "run_id": "5737d662f76e41c6a03e2dc3be7f09d5",
+    "phase": "bridge",
+    "status": "pass",
+    "qualification_complete": false,
+    "attestation": {
+      "manifest_sha256": "73e1a459fd3aa4d49ee5bec3b88fa5f8718d3fb101f5eb11f4daa740e2f1d6c4",
+      "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+      "runtime_files": 43,
+      "dependency_files": 36,
+      "bundle_inventory_sha256": "68db495aa903e6873d04bf7a9eba4460c7e653fafc26a5c0c3017997ce15093b",
+      "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+      "production_image_qualified": false
+    },
+    "bridge_canary": {
+      "scope": "CPU HTTP bridge with native error class and collaborator engine",
+      "query_success": true,
+      "positive_generation_refusal": true,
+      "unauthorized_refused": true
+    }
+  },
+  "sandbox_id": "sb-01M6QNTJHN3A9BCCQMNBHNBZ96",
+  "sandbox_terminated": true
+}

@@ -1,0 +1,387 @@
+diff --git a/vllm_omni/worker/ar_restore_install.py b/vllm_omni/worker/ar_restore_install.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/ar_restore_install.py
+@@ -0,0 +1,257 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Install selected AR metadata in a quarantined native target; no all-stage activation API."""
++
++from __future__ import annotations
++
++from collections import deque
++from collections.abc import Callable
++
++from vllm_omni.worker.kv_restore_target import NativeKVRestoreTarget
++from vllm_omni.worker.request_state import StagedRequestState, verify_staged_request
++from vllm_omni.worker.stage0_capture import _selected_config
++
++
++class ARInstallError(RuntimeError):
++    """Uncertain installation retains quarantine, metadata and native capacity for reconciliation."""
++
++
++def _require(ok, reason):
++    if not ok:
++        raise ARInstallError(reason)
++
++
++class NativeARInstallation:
++    """One guarded parked-request installation, with explicit detach before verified KV discard.
++
++    Caller retains the exclusive target input/output/lease gate for this object's entire lifetime.
++    Installed means registered while PAUSED_ALL, never permission to resume or emit. Process RNG,
++    model/session helper state, other stages and their activation are outside this component.
++    """
++
++    def __init__(
++        self, kv: NativeKVRestoreTarget, metadata: StagedRequestState, *, require_quarantined: Callable[[], None]
++    ):
++        _require(type(kv) is NativeKVRestoreTarget and type(metadata) is StagedRequestState, "ar_install_components")
++        _require(
++            kv.phase == "kv_ready" and kv.request is metadata.request and kv.saved_tokens == metadata.computed_tokens,
++            "ar_install_not_prepared",
++        )
++        self.kv, self.metadata = kv, metadata
++        self.require_quarantined = require_quarantined
++        self.core, self.worker = kv.core, kv.worker
++        self.scheduler, self.runner = kv.scheduler, kv.runner
++        self.request, self.cached = metadata.request, metadata.cached
++        self.phase = "new"
++        self.owners: tuple = ()
++        self.blocks: tuple[list[int], ...] = (kv.block_ids.copy(),)
++
++    def _boundary(self):
++        from vllm.v1.core.sched.interface import PauseState
++        from vllm.v1.core.sched.scheduler import Scheduler
++
++        from vllm_omni.core.sched.omni_ar_scheduler import OmniARScheduler
++        from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++
++        self.require_quarantined()
++        self.core._require_idle_local_state_control()
++        _selected_config(self.core.vllm_config, self.kv.binding)
++        _require(
++            type(self.scheduler) is OmniARScheduler
++            and self.core.scheduler is self.scheduler
++            and self.worker.model_runner is self.runner
++            and self.scheduler.vllm_config is self.core.vllm_config
++            and self.worker.vllm_config is self.core.vllm_config
++            and self.core.model_executor.driver_worker is self.kv.driver
++            and self.kv.driver.worker is self.worker
++            and self.kv.driver.vllm_config is self.core.vllm_config
++            and type(self.worker.rank) is int
++            and self.worker.rank == 0
++            and self.kv.driver.rpc_rank == self.kv.driver.global_rank == 0
++            and self.scheduler.pause_state == PauseState.PAUSED_ALL
++            and self.core.batch_queue is None
++            and self.core.batch_queue_size == 1,
++            "ar_install_native_boundary",
++        )
++        _require(
++            getattr(self.scheduler._enqueue_waiting_request, "__func__", None) is Scheduler._enqueue_waiting_request,
++            "ar_install_queue_dispatch",
++        )
++        _require(type(self.worker._async_output_registry) is OutputWorkRegistry, "ar_install_output_registry")
++        self.worker._async_output_registry.require_idle()
++        _require(
++            self.runner.execute_model_state is None
++            and self.scheduler.connector is None
++            and self.scheduler.ec_connector is None
++            and not self.scheduler.running
++            and not self.scheduler.finished_req_ids
++            and not self.scheduler.deferred_frees,
++            "ar_install_pending_work",
++        )
++        batch = self.runner.input_batch
++        _require(
++            not batch.req_id_to_index
++            and batch.num_reqs == 0
++            and not batch.generators
++            and not batch.req_prompt_embeds
++            and not batch.batch_update_builder.added
++            and not batch.batch_update_builder.moved
++            and not batch.batch_update_builder.removed
++            and batch.batch_update_builder.batch_changed is False,
++            "ar_install_batch_not_idle",
++        )
++        self.kv._owned_pages()
++
++    def _maps(self):
++        return (
++            self.scheduler.requests,
++            self.scheduler.waiting,
++            self.scheduler.kv_holding_waiting,
++            self.scheduler.deferred_waiting,
++            self.runner.requests,
++            self.runner.model_intermediate_buffer,
++            self.runner.input_batch,
++        )
++
++    def _fresh(self):
++        from vllm.v1.core.sched.request_queue import FCFSRequestQueue, PriorityRequestQueue
++        from vllm.v1.request import RequestStatus
++
++        self._boundary()
++        s, r = self.scheduler, self.runner
++        _require(
++            type(s.requests) is dict
++            and not s.requests
++            and type(r.requests) is dict
++            and not r.requests
++            and type(r.model_intermediate_buffer) is dict
++            and not r.model_intermediate_buffer
++            and type(s.deferred_waiting) is set
++            and not s.deferred_waiting
++            and type(s.waiting) in (FCFSRequestQueue, PriorityRequestQueue)
++            and type(s.kv_holding_waiting) is type(s.waiting)
++            and not s.waiting
++            and not s.kv_holding_waiting
++            and type(s.num_waiting_for_streaming_input) is int
++            and s.num_waiting_for_streaming_input == 0
++            and self.request.status == RequestStatus.WAITING
++            and self.request.streaming_queue is None,
++            "ar_install_not_fresh",
++        )
++        _require(
++            self.cached.req_id == self.request.request_id
++            and (self.cached.block_ids == ([],) or self.cached.block_ids == self.blocks),
++            "ar_install_cached_binding",
++        )
++        # The pinned streaming updater does not replace mixed-prompt masks on the next append.
++        # Preserve their portable staging support, but refuse this installation path until qualified.
++        _require(
++            self.request.prompt_is_token_ids is self.cached.prompt_is_token_ids is None,
++            "ar_install_mixed_prompt_mask_unsupported",
++        )
++        verify_staged_request(self.metadata, binding=self.kv.binding, device=self.runner.device)
++        if self.owners:
++            _require(all(a is b for a, b in zip(self.owners, self._maps())), "ar_install_owner_rebound")
++
++    def _installed(self):
++        from vllm.v1.request import RequestStatus
++
++        self._boundary()
++        _require(all(a is b for a, b in zip(self.owners, self._maps())), "ar_install_owner_rebound")
++        rid = self.request.request_id
++        s, r = self.scheduler, self.runner
++        _require(
++            set(s.requests) == set(r.requests) == {rid}
++            and s.requests[rid] is self.request
++            and r.requests[rid] is self.cached
++            and not s.waiting
++            and list(s.kv_holding_waiting) == [self.request]
++            and s.deferred_waiting == {self.request}
++            and s.num_waiting_for_streaming_input == 1
++            and self.request.status == RequestStatus.WAITING_FOR_STREAMING_REQ
++            and type(self.request.streaming_queue) is deque
++            and not self.request.streaming_queue
++            and self.cached.block_ids == self.blocks,
++            "ar_install_registered_owner_changed",
++        )
++        expected = {} if self.metadata.intermediate is None else {rid: self.metadata.intermediate}
++        _require(
++            set(r.model_intermediate_buffer) == set(expected)
++            and all(r.model_intermediate_buffer[k] is v for k, v in expected.items()),
++            "ar_install_intermediate_owner_changed",
++        )
++        verify_staged_request(self.metadata, binding=self.kv.binding, device=self.runner.device)
++
++    def install(self) -> dict:
++        """Register a blocked native request; retain both gates and pages on any uncertain outcome."""
++        from vllm.v1.request import RequestStatus
++
++        if self.phase == "installed":
++            return self.receipt()
++        _require(self.phase == "new", "ar_install_requires_reconciliation")
++        self._fresh()
++        self.owners = self._maps()
++        self.worker.synchronize_device()
++        self._fresh()
++        self.phase = "installing"
++        try:
++            self.cached.block_ids = (self.blocks[0].copy(),)
++            self.request.status = RequestStatus.WAITING_FOR_STREAMING_REQ
++            self.request.streaming_queue = deque()
++            self.runner.requests[self.cached.req_id] = self.cached
++            if self.metadata.intermediate is not None:
++                self.runner.model_intermediate_buffer[self.cached.req_id] = self.metadata.intermediate
++            self.scheduler.requests[self.request.request_id] = self.request
++            self.scheduler.num_waiting_for_streaming_input = 1
++            self.scheduler._enqueue_waiting_request(self.request)
++            self.worker.synchronize_device()
++            self._installed()
++            self.kv._claim_installed(self._installed)
++            self.phase = "installed"
++            return self.receipt()
++        except BaseException:
++            self.phase = "uncertain"
++            raise
++
++    def discard(self) -> dict:
++        """Remove confirmed parked owners, then delegate verified zero/free to the KV transaction."""
++        from vllm.v1.request import RequestStatus
++
++        if self.phase == "discarded":
++            return self.receipt()
++        _require(self.phase == "installed", "ar_install_requires_reconciliation")
++        self._installed()
++        self.phase = "detaching"
++        try:
++            self.scheduler.kv_holding_waiting.remove_request(self.request)
++            self.scheduler.deferred_waiting.remove(self.request)
++            del self.scheduler.requests[self.request.request_id]
++            del self.runner.requests[self.cached.req_id]
++            if self.metadata.intermediate is not None:
++                del self.runner.model_intermediate_buffer[self.cached.req_id]
++            self.scheduler.num_waiting_for_streaming_input = 0
++            self.request.status = RequestStatus.WAITING
++            self.request.streaming_queue = None
++            self.kv._return_isolated()
++            self.kv.discard()
++            self.cached.block_ids = ([],)
++            self.phase = "discarded"
++            return self.receipt()
++        except BaseException:
++            self.phase = "uncertain"
++            raise
++
++    def receipt(self) -> dict:
++        installed = self.phase == "installed"
++        if installed:
++            self._installed()
++        return {
++            "phase": self.phase,
++            "ar_waiting_request_registered": installed,
++            "native_pages_reserved": True if installed else (False if self.phase == "discarded" else None),
++            "runnable_batch_registered": False,
++            "process_rng_applied": False,
++            "target_active": False,
++            "checkpoint_restored": False,
++            "admission_eligible": False,
++        }
+diff --git a/vllm_omni/worker/kv_restore_target.py b/vllm_omni/worker/kv_restore_target.py
+--- a/vllm_omni/worker/kv_restore_target.py
++++ b/vllm_omni/worker/kv_restore_target.py
+@@ -100,6 +100,17 @@
+ 
+     def _owned(self) -> None:
+         self._isolated()
++        self._owned_pages()
++
++    def _owned_pages(self) -> None:
++        """Reservation checks; caller additionally holds isolated or verified installed-owner guard."""
++        _require(
++            self.core.scheduler is self.scheduler
++            and self.worker.model_runner is self.runner
++            and self.scheduler.kv_cache_manager is self.manager
++            and self.manager.coordinator.single_type_managers == (self.single,),
++            "kv_target_owner_changed",
++        )
+         mapping = self.single.req_to_blocks
+         _require(
+             set(mapping) == {self.request.request_id}
+@@ -113,7 +124,8 @@
+             "kv_target_zero_queue_changed",
+         )
+         _require(
+-            self.request.num_computed_tokens == (self.saved_tokens if self.phase == "kv_ready" else 0),
++            self.request.num_computed_tokens
++            == (self.saved_tokens if self.phase in {"kv_ready", "kv_installed"} else 0),
+             "kv_target_request_frontier_changed",
+         )
+         current = _runner_views(self.runner, self.plan, require_worker_request=False)
+@@ -301,16 +313,32 @@
+             self.phase = "discard_uncertain"
+             raise
+ 
++    def _claim_installed(self, require_installed: Callable[[], None]) -> None:
++        """Internal handoff after a coordinator verifies registered owners; direct discard stays disabled."""
++        _require(self.phase == "kv_ready", "kv_target_handoff_phase")
++        require_installed()
++        self._owned_pages()
++        self.phase = "kv_installed"
++
++    def _return_isolated(self) -> None:
++        """Internal return only after all registered owners have been removed while quarantined."""
++        _require(self.phase == "kv_installed", "kv_target_handoff_phase")
++        self._isolated()
++        self._owned_pages()
++        self.phase = "kv_ready"
++
+     def receipt(self) -> dict:
+         """A KV component result only; metadata/RNG/other-stage/authority verification is external."""
+         reserved = (
+-            False if self.phase in {"new", "refused", "discarded"} else (True if self.phase == "kv_ready" else None)
++            False
++            if self.phase in {"new", "refused", "discarded"}
++            else (True if self.phase in {"kv_ready", "kv_installed"} else None)
+         )
+         return {
+             "phase": self.phase,
+             "native_pages_reserved": reserved,
+-            "kv_bytes_verified": self.phase == "kv_ready",
+-            "request_registered": False,
++            "kv_bytes_verified": self.phase in {"kv_ready", "kv_installed"},
++            "request_registered": self.phase == "kv_installed",
+             "worker_request_restored": False,
+             "request_metadata_verified": False,
+             "target_active": False,
+diff --git a/vllm_omni/worker/request_state.py b/vllm_omni/worker/request_state.py
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -683,6 +683,7 @@
+     cpu_rng: torch.Tensor
+     device_rng: torch.Tensor | None
+     device_type: str
++    state_sha256: str
+ 
+ 
+ def stage_request_restore(
+@@ -795,7 +796,14 @@
+     if w["has_prompt_embeds_cpu"]:
+         cached.prompt_embeds_cpu = w["prompt_embeds_cpu"]
+     return StagedRequestState(
+-        request, cached, n["num_computed_tokens"], w["intermediate"], rng["cpu"], rng["device"], device.type
++        request,
++        cached,
++        n["num_computed_tokens"],
++        w["intermediate"],
++        rng["cpu"],
++        rng["device"],
++        device.type,
++        data[-32:].hex(),
+     )
+ 
+ 
+@@ -824,3 +832,30 @@
+     # The caller receives ownership before the first side effect. It invokes prepare, then binds the
+     # freshly reserved IDs to metadata.cached. No exception can hide a live transaction from its owner.
+     return metadata, target
++
++
++def verify_staged_request(metadata: StagedRequestState, *, binding: dict, device) -> None:
++    """Revalidate mutable detached/parked owners against the original verified component bytes."""
++    from types import SimpleNamespace
++
++    from vllm.v1.request import Request, RequestStatus
++
++    identity, portable = _capture_binding(binding)
++    _require(type(metadata) is StagedRequestState and type(metadata.request) is Request, "request_staged_owner_type")
++    shadow = Request.__new__(Request)
++    vars(shadow).update(vars(metadata.request))
++    shadow.status = RequestStatus.WAITING_FOR_STREAMING_REQ
++    shadow.num_computed_tokens = metadata.computed_tokens
++    info = {} if metadata.intermediate is None else {shadow.request_id: metadata.intermediate}
++    values = _source_values(
++        shadow,
++        metadata.cached,
++        SimpleNamespace(requests={shadow.request_id: metadata.cached}, model_intermediate_buffer=info, device=device),
++        identity,
++    )
++    values["rng"]["cpu"], values["rng"]["device"] = metadata.cpu_rng, metadata.device_rng
++    _require(values["rng"]["device_type"] == metadata.device_type, "request_staged_device_changed")
++    writer = _Writer(lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False))
++    image = RequestImage(1, portable, writer.node(values), writer.tensors)
++    digest = hashlib.sha256(MAGIC + msgspec.msgpack.encode(image)).hexdigest()
++    _require(digest == metadata.state_sha256, "request_staged_component_changed")

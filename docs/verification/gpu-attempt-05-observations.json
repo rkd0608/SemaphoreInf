@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "pins": {
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "engine_contract_version": "v0.32.0",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+  },
+  "hardware": [
+    {
+      "name": "NVIDIA H100 80GB HBM3",
+      "uuid": "GPU-d0aae72f-e32c-add1-aa07-48a92ed1eb93",
+      "memory_total_mib": 81559,
+      "memory_used_mib": 53377,
+      "gpu_utilization_pct": 0
+    }
+  ],
+  "measurement_scope": "whole_device_single_session_including_engine_preallocation",
+  "memory": {
+    "observed_device_used_bytes_p50": 57876152320,
+    "observed_device_used_bytes_p95": 57880346624,
+    "observed_device_used_bytes_max": 57880346624
+  },
+  "continuous_session_soak_passed": false,
+  "stored_item_history_passed": true,
+  "admission_eligible": false,
+  "packable": false,
+  "per_session_p95_reservation_bytes": null,
+  "checkpoint_restore_cost_ms": null,
+  "lossless_pause_verified": false,
+  "missing_contracts": [
+    "per_session_allocator_measurement",
+    "full_session_export_import",
+    "reversible_generation_pause",
+    "model_kv_heard_context_verification"
+  ]
+}

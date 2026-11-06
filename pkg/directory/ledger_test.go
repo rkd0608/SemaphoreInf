@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -57,6 +58,14 @@ func testLedgerSemantics(t *testing.T, ctx context.Context, l Ledger, clk *stepC
 	}
 	if _, err = l.TryBump(ctx, pfx+"cas", 1, ReasonClientResume, "agent-a", "runner-a1", clk.now()); !errors.Is(err, ErrStaleEpoch) {
 		t.Fatalf("old-owner replay must be stale even with plausible credentials, got %v", err)
+	}
+
+	// Future expected epochs must fail too: CAS requires equality, not merely absence of newer rows.
+	if _, err := l.TryBump(ctx, pfx+"cas", 99, ReasonReassign, "a", "r", clk.now()); !errors.Is(err, ErrStaleEpoch) {
+		t.Fatalf("future expected epoch accepted: %v", err)
+	}
+	if _, err := l.TryBump(ctx, pfx+"unknown-future", 99, ReasonReassign, "a", "r", clk.now()); err == nil {
+		t.Fatal("future create epoch accepted")
 	}
 
 	// --- Ownership + heartbeat discipline ---
@@ -119,6 +128,7 @@ func testLedgerSemantics(t *testing.T, ctx context.Context, l Ledger, clk *stepC
 	var (
 		wg      sync.WaitGroup
 		winners sync.Map
+		success atomic.Int32
 	)
 	start := make(chan struct{})
 	for range contenders {
@@ -127,6 +137,7 @@ func testLedgerSemantics(t *testing.T, ctx context.Context, l Ledger, clk *stepC
 			defer wg.Done()
 			<-start
 			if e, err := l.TryBump(ctx, pfx+"race", 0, ReasonSessionCreate, "agent-a", "runner-r", clk.now()); err == nil {
+				success.Add(1)
 				winners.Store(e.Epoch, true)
 			}
 		}()
@@ -138,7 +149,7 @@ func testLedgerSemantics(t *testing.T, ctx context.Context, l Ledger, clk *stepC
 	}
 	n := 0
 	winners.Range(func(_, _ any) bool { n++; return true })
-	if n != 1 {
+	if n != 1 || success.Load() != 1 {
 		t.Fatalf("race produced %d winners, want 1 (I1)", n)
 	}
 }

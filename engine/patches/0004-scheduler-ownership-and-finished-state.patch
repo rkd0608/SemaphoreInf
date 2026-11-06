@@ -1,0 +1,467 @@
+diff --git a/vllm_omni/core/sched/session_inventory.py b/vllm_omni/core/sched/session_inventory.py
+new file mode 100644
+index 0000000..47cd9e0
+--- /dev/null
++++ b/vllm_omni/core/sched/session_inventory.py
+@@ -0,0 +1,193 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++
++"""Bounded read-only scheduler/KV ownership census on the engine-core thread.
++
++No token values, block hashes, request IDs or device addresses leave this module.
++Logical page references and configured backing are not measured GPU admission.
++"""
++
++from __future__ import annotations
++
++import json
++from collections import defaultdict, deque
++from typing import TypedDict
++
++from vllm.v1.kv_cache_interface import FullAttentionSpec
++
++from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++
++class KVGroupOwnership(TypedDict):
++    mapping_present: bool
++    page_references: int
++    unique_non_null_pages: int
++    null_page_references: int
++    exclusive_pages: int
++    shared_pages: int
++    logical_layer_page_bytes: int | None
++
++
++class RequestOwnership(TypedDict, total=False):
++    request_present: bool
++    kv_groups: list[KVGroupOwnership]
++    num_computed_tokens: int
++    num_in_flight_tokens: int
++    num_output_placeholders: int
++    num_stale_output_tokens: int
++    pending_streaming_updates: int
++
++
++class SchedulerOwnership(TypedDict, total=False):
++    schema_version: int
++    scope: str
++    requests: list[RequestOwnership]
++    deferred_page_references_global: int
++    declared_gpu_kv_tensor_bytes: int
++    declared_host_kv_tensor_bytes: int
++    storage_accounting: str
++    complete_session_inventory: bool
++    absence_verified: bool
++    checkpoint_supported: bool
++    admission_eligible: bool
++    missing_owners: list[str]
++    stage_id: int
++    observation_boundary: str
++
++
++def _count(value: object, *, maximum: int = 1 << 50) -> int:
++    if type(value) is not int or not 0 <= value <= maximum:
++        raise RuntimeError("scheduler_inventory_invalid_count")
++    return value
++
++
++def require_no_selected_scheduler_ownership(report: SchedulerOwnership) -> None:
++    """Refuse model settlement while selected requests or any deferred pages remain."""
++    if report["deferred_page_references_global"] or any(
++        row["request_present"] or any(group["page_references"] for group in row["kv_groups"])
++        for row in report["requests"]
++    ):
++        raise RuntimeError("finished_state_scheduler_still_owns_pages")
++
++
++def inspect_scheduler_ownership(scheduler: object, request_ids: list[str]) -> SchedulerOwnership:
++    """Inspect existing maps using get(), never allocator APIs that install missing keys."""
++    validate_request_ids(request_ids)
++    requests = getattr(scheduler, "requests", None)
++    kv = getattr(scheduler, "kv_cache_manager", None)
++    coordinator = getattr(kv, "coordinator", None)
++    managers = getattr(coordinator, "single_type_managers", None)
++    config = getattr(kv, "kv_cache_config", None)
++    groups = getattr(config, "kv_cache_groups", None)
++    allocations = getattr(config, "kv_cache_tensors", None)
++    deferred = getattr(scheduler, "deferred_frees", None)
++    if (
++        type(requests) is not dict
++        or type(managers) is not tuple
++        or type(groups) is not list
++        or len(managers) != len(groups)
++        or len(groups) > 32
++        or type(allocations) is not list
++        or len(allocations) > 256
++        or type(deferred) is not deque
++        or len(deferred) > 32768
++    ):
++        raise NotImplementedError("scheduler_inventory_schema_unavailable")
++    num_blocks = _count(config.num_blocks)
++    gpu_backing = host_backing = 0
++    for tensor in allocations:
++        size = _count(tensor.size)
++        if type(tensor.host_resident) is not bool:
++            raise RuntimeError("scheduler_inventory_invalid_backing")
++        if tensor.host_resident:
++            host_backing += size
++        else:
++            gpu_backing += size
++    deferred_pages = 0
++    for entry in deferred:
++        if type(entry) is not tuple or len(entry) != 2 or type(entry[1]) is not list:
++            raise RuntimeError("scheduler_inventory_invalid_deferred_pages")
++        deferred_pages += len(entry[1])
++        if deferred_pages > 32768:
++            raise RuntimeError("scheduler_inventory_page_limit")
++    maps = []
++    for manager in managers:
++        mapping = getattr(manager, "req_to_blocks", None)
++        if type(mapping) not in (dict, defaultdict):
++            raise NotImplementedError("scheduler_inventory_kv_owner_unavailable")
++        maps.append(mapping)
++    work = 0
++    rows: list[RequestOwnership] = []
++    for request_id in request_ids:
++        request = requests.get(request_id)
++        group_rows: list[KVGroupOwnership] = []
++        row: RequestOwnership = {"request_present": request is not None, "kv_groups": group_rows}
++        if request is not None:
++            if request.request_id != request_id:
++                raise RuntimeError("scheduler_inventory_request_identity_mismatch")
++            row["num_computed_tokens"] = _count(request.num_computed_tokens)
++            row["num_in_flight_tokens"] = _count(request.num_in_flight_tokens)
++            row["num_output_placeholders"] = _count(request.num_output_placeholders)
++            row["num_stale_output_tokens"] = _count(request.num_stale_output_tokens)
++            updates = request.streaming_queue
++            if updates is not None and type(updates) is not deque:
++                raise RuntimeError("scheduler_inventory_streaming_queue_schema")
++            row["pending_streaming_updates"] = len(updates) if updates is not None else 0
++        for group, mapping in zip(groups, maps):
++            if type(group.host_resident) is not bool or type(group.layer_names) is not list:
++                raise RuntimeError("scheduler_inventory_invalid_group")
++            blocks = mapping.get(request_id, ())
++            if type(blocks) not in (list, tuple):
++                raise RuntimeError("scheduler_inventory_invalid_block_table")
++            work += len(blocks)
++            if work > 32768:
++                raise RuntimeError("scheduler_inventory_page_limit")
++            seen = {}
++            null_pages = 0
++            for block in blocks:
++                if type(block.is_null) is not bool:
++                    raise RuntimeError("scheduler_inventory_invalid_block")
++                if block.is_null:
++                    null_pages += 1
++                    continue
++                block_id = _count(block.block_id)
++                refs = _count(block.ref_cnt)
++                if not refs or (not group.host_resident and block_id >= num_blocks):
++                    raise RuntimeError("scheduler_inventory_invalid_block")
++                if block_id in seen and seen[block_id] is not block:
++                    raise RuntimeError("scheduler_inventory_block_identity_collision")
++                seen[block_id] = block
++            exclusive = sum(block.ref_cnt == 1 for block in seen.values())
++            logical_bytes = None
++            if type(group.kv_cache_spec) is FullAttentionSpec and not group.host_resident:
++                page_size = _count(group.kv_cache_spec.page_size_bytes)
++                logical_bytes = len(seen) * page_size * len(group.layer_names)
++            group_rows.append(
++                {
++                    "mapping_present": request_id in mapping,
++                    "page_references": len(blocks),
++                    "unique_non_null_pages": len(seen),
++                    "null_page_references": null_pages,
++                    "exclusive_pages": exclusive,
++                    "shared_pages": len(seen) - exclusive,
++                    "logical_layer_page_bytes": logical_bytes,
++                }
++            )
++        rows.append(row)
++    report: SchedulerOwnership = {
++        "schema_version": 1,
++        "scope": "selected_scheduler_request_and_kv_maps_only",
++        "requests": rows,
++        "deferred_page_references_global": deferred_pages,
++        "declared_gpu_kv_tensor_bytes": gpu_backing,
++        "declared_host_kv_tensor_bytes": host_backing,
++        "storage_accounting": "logical_page_refs_and_declared_tensor_sizes_may_alias_not_unique_or_measured_admission",
++        "complete_session_inventory": False,
++        "absence_verified": False,
++        "checkpoint_supported": False,
++        "admission_eligible": False,
++        "missing_owners": ["connectors_receivers", "worker_async_outputs", "shared_codec", "frontend_delivery"],
++    }
++    if len(json.dumps(report).encode()) > 65536:
++        raise RuntimeError("scheduler_inventory_report_limit")
++    return report
+diff --git a/vllm_omni/engine/duplex/contracts.py b/vllm_omni/engine/duplex/contracts.py
+index abbee51..b0c3462 100644
+--- a/vllm_omni/engine/duplex/contracts.py
++++ b/vllm_omni/engine/duplex/contracts.py
+@@ -124,6 +124,10 @@ class DuplexStagePort(ABC):
+     def reject_session(self, reason: str) -> None:
+         """Observe admission rejection when the stage port enables placement."""
+ 
++    async def inspect_scheduler_ownership(self, request_ids: list[str]) -> dict[str, object]:
++        """Read paused scheduler/KV maps; unimplemented ports cannot invent empty ownership."""
++        raise NotImplementedError("scheduler_ownership_inventory_unavailable")
++
+     async def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Read bounded state metadata; unsupported ports must refuse explicitly."""
+         raise NotImplementedError("stage_state_inventory_unavailable")
+diff --git a/vllm_omni/engine/duplex/session/manager.py b/vllm_omni/engine/duplex/session/manager.py
+index 4109228..3042433 100644
+--- a/vllm_omni/engine/duplex/session/manager.py
++++ b/vllm_omni/engine/duplex/session/manager.py
+@@ -788,6 +788,8 @@ class DuplexSessionManager:
+             if not request_ids:
+                 raise DuplexSessionError("No stage owners are registered", code="state_inventory_unavailable")
+             inventory = await self.stage_port.inspect_session_state(request_ids)
++            if runner.state_barrier.phase == "paused":
++                inventory["scheduler_ownership"] = await self.stage_port.inspect_scheduler_ownership(request_ids)
+             if self._require_runner(message.session_id) is not runner:
+                 raise DuplexSessionError("Session changed during inspection", code="stale_generation")
+             self._check_native_state_lease(session, generation)
+diff --git a/vllm_omni/engine/duplex_orchestrator.py b/vllm_omni/engine/duplex_orchestrator.py
+index cf7d0c2..54e5822 100644
+--- a/vllm_omni/engine/duplex_orchestrator.py
++++ b/vllm_omni/engine/duplex_orchestrator.py
+@@ -488,6 +488,41 @@ class DuplexOrchestrator(Orchestrator, DuplexStagePort):
+             if result is not None:
+                 raise RuntimeError("barrier_stage_resume_not_acknowledged")
+ 
++    async def inspect_scheduler_ownership(self, request_ids: list[str]) -> dict[str, object]:
++        """Read each paused stage core through its UTILITY route, not worker-only maps."""
++        from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++        validate_request_ids(request_ids)
++        session_id = self.session_manager._state_barrier_session
++        if session_id is None:
++            raise RuntimeError("scheduler_inventory_requires_native_barrier")
++        self._require_exclusive_state_control(session_id)
++        reports = []
++        async with asyncio.timeout(6):
++            for pool in self.stage_pools:
++                call = getattr(pool.clients[0], "call_utility_async", None)
++                if not callable(call):
++                    raise NotImplementedError("scheduler_inventory_utility_unavailable")
++                report = await asyncio.wait_for(call("omni_inspect_scheduler_ownership", request_ids), timeout=4)
++                if (
++                    type(report) is not dict
++                    or type(report.get("stage_id")) is not int
++                    or report["stage_id"] != pool.stage_id
++                    or type(report.get("schema_version")) is not int
++                    or report["schema_version"] != 1
++                    or report.get("absence_verified") is not False
++                    or report.get("checkpoint_supported") is not False
++                    or report.get("admission_eligible") is not False
++                    or report.get("complete_session_inventory") is not False
++                    or report.get("observation_boundary") != "idle_paused_local_core"
++                ):
++                    raise RuntimeError("scheduler_inventory_stage_identity_or_claim_mismatch")
++                if len(json.dumps(report).encode()) > 65536:
++                    raise RuntimeError("scheduler_inventory_stage_report_limit")
++                reports.append(report)
++        self._require_exclusive_state_control(session_id)
++        return {"stages": reports, "scope": "paused_scheduler_maps_not_full_session_state"}
++
+     async def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Collect bounded diagnostics from local single-replica stages, not a barrier."""
+         from vllm_omni.model_executor.state_inventory import validate_request_ids
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index c491f6f..be2a651 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -15,7 +15,7 @@ import math
+ import os
+ import signal
+ from concurrent.futures import Future
+-from typing import Any
++from typing import TYPE_CHECKING, Any
+ 
+ import vllm.v1.engine.core as _vllm_engine_core_module
+ from vllm.config import VllmConfig
+@@ -44,6 +44,9 @@ from vllm_omni.engine.stage_init_utils import (
+ 
+ logger = init_logger(__name__)
+ 
++if TYPE_CHECKING:
++    from vllm_omni.core.sched.session_inventory import SchedulerOwnership
++
+ 
+ _SIGNAL_EXIT_BASE = 128
+ 
+@@ -197,6 +200,47 @@ class StageEngineCoreProc(EngineCoreProc):
+         # the result only when this Future completes. Do not block its loop.
+         return release(request_id=request_id, external_request_id=external_request_id)
+ 
++    def _require_idle_local_state_control(self) -> None:
++        """Require a paused local core with no queued device work for state controls."""
++        parallel = self.vllm_config.parallel_config
++        if (
++            parallel.tensor_parallel_size != 1
++            or parallel.pipeline_parallel_size != 1
++            or parallel.data_parallel_size != 1
++            or not self.is_scheduler_paused()
++            or self.has_work()
++        ):
++            raise RuntimeError("scheduler_inventory_requires_idle_local_pause")
++
++    def omni_inspect_scheduler_ownership(self, request_ids: list[str]) -> SchedulerOwnership:
++        """Read an idle paused local core's request/page maps, never allocator mutation."""
++        from vllm_omni.core.sched.session_inventory import inspect_scheduler_ownership
++
++        self._require_idle_local_state_control()
++        report = inspect_scheduler_ownership(self.scheduler, request_ids)
++        report["stage_id"] = self.vllm_config.model_config.stage_id
++        report["observation_boundary"] = "idle_paused_local_core"
++        return report
++
++    def omni_settle_finished_model_state(self, request_ids: list[str]) -> dict[str, object]:
++        """Settle a model's already-finished caches, without claiming complete release."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        report = self.omni_inspect_scheduler_ownership(request_ids)
++        require_no_selected_scheduler_ownership(report)
++        result = self.model_executor.collective_rpc("settle_finished_model_state", timeout=4, args=(request_ids,))
++        if type(result) is not list or len(result) != 1 or result[0] is not None:
++            raise RuntimeError("finished_state_worker_did_not_acknowledge")
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        return {
++            "schema_version": 1,
++            "scope": "scheduler_finished_model_owner_settlement_only",
++            "stage_id": self.vllm_config.model_config.stage_id,
++            "finished_model_state_settled": True,
++            "worker_transfer_absence_verified": False,
++            "admission_eligible": False,
++        }
++
+     @staticmethod
+     def run_stage_core(
+         *args: Any,
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
+index 9dae8fc..fe40046 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni.py
+@@ -1035,6 +1035,12 @@ class MiniCPMO45OmniForConditionalGeneration(nn.Module, SupportsMultiModal, Supp
+         # Use model for logits computation
+         return self.model.compute_logits(hidden_states)
+ 
++    def settle_finished_request_state(self, request_ids: list[str]) -> None:
++        """Forward a post-device-fence Talker cleanup; other stages remain unsupported."""
++        if self.model_stage != "tts":
++            raise NotImplementedError("finished_state_settlement_unavailable_for_stage")
++        self.talker.settle_finished_request_state(request_ids)
++
+     def on_requests_finished(self, finished_req_ids: set[str] | list[str]) -> None:
+         request_sessions = getattr(self, "_minicpmo45_duplex_request_sessions", None)
+         helper = getattr(self, "_minicpmo45_duplex_data_plane_helper", None)
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+index ca32556..6b0c1b5 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+@@ -2356,7 +2356,40 @@ class MiniCPMO45OmniTTSForConditionalGeneration(nn.Module, SupportsPP):
+     def on_requests_finished(self, finished_req_ids: set[str] | list[str]) -> None:
+         self._deferred_cleanup_ids.update(str(req_id) for req_id in finished_req_ids)
+ 
+-    def _flush_deferred_cleanup(self) -> None:
++    def settle_finished_request_state(self, request_ids: list[str]) -> None:
++        """Settle only scheduler-finished owners after the worker's idle device fence.
++
++        This is not a cancel operation. A still-owned ID without an existing
++        finish notification is refused rather than marked finished by this hook.
++        """
++        from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++        validate_request_ids(request_ids)
++        pending = self._deferred_cleanup_ids
++        if type(pending) is not set:
++            raise RuntimeError("talker_cleanup_owner_unavailable")
++        maps = [
++            self._request_audio_states,
++            self._request_condition_states,
++            self._decode_codec_ids,
++            self._request_generators,
++            self._request_codec_device_states,
++            self._request_codec_device_inputs,
++            self._request_codec_history,
++        ]
++        if any(type(mapping) is not dict for mapping in maps):
++            raise RuntimeError("talker_cleanup_schema_unavailable")
++        codec = getattr(self, "_device_codec_state", None)
++        slots = {} if codec is None else getattr(codec, "slots", None)
++        if type(slots) is not dict:
++            raise RuntimeError("talker_cleanup_slot_owner_unavailable")
++        if any(key not in pending and (key in slots or any(key in mapping for mapping in maps)) for key in request_ids):
++            raise RuntimeError("talker_cleanup_requires_finished_notification")
++        self._flush_deferred_cleanup(set(request_ids))
++        if any(key in slots or key in pending or any(key in mapping for mapping in maps) for key in request_ids):
++            raise RuntimeError("talker_finished_state_cleanup_unconfirmed")
++
++    def _flush_deferred_cleanup(self, request_ids: set[str] | None = None) -> None:
+         """Drop every per-request cache a finished request left behind.
+ 
+         The sampler's own caches belong here as much as the codec history does:
+@@ -2378,7 +2411,10 @@ class MiniCPMO45OmniTTSForConditionalGeneration(nn.Module, SupportsPP):
+         codec_histories = getattr(self, "_request_codec_history", None)
+         request_generators = getattr(self, "_request_generators", None)
+         decode_codec_ids = getattr(self, "_decode_codec_ids", {})
+-        for request_id in self._deferred_cleanup_ids:
++        to_flush = (
++            self._deferred_cleanup_ids if request_ids is None else self._deferred_cleanup_ids.intersection(request_ids)
++        )
++        for request_id in to_flush:
+             request_audio_states.pop(request_id, None)
+             request_condition_states.pop(request_id, None)
+             if isinstance(codec_device_states, dict):
+@@ -2393,7 +2429,7 @@ class MiniCPMO45OmniTTSForConditionalGeneration(nn.Module, SupportsPP):
+             codec_state = getattr(self, "_device_codec_state", None)
+             if codec_state is not None:
+                 codec_state.release(request_id)
+-        self._deferred_cleanup_ids.clear()
++        self._deferred_cleanup_ids.difference_update(to_flush)
+ 
+     def _dummy_hidden_states(
+         self,
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index ad03e58..83f8516 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -67,6 +67,34 @@ class OmniGPUWorkerBase(GPUWorker):
+             raise RuntimeError("state_inventory_worker_report_limit")
+         return report
+ 
++    def settle_finished_model_state(self, request_ids: list[str]) -> None:
++        """Owner-thread control after a native idle pause; never cancel live requests."""
++        from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++        validate_request_ids(request_ids)
++        runner = self.model_runner
++        requests = getattr(runner, "requests", None)
++        batch = getattr(runner, "input_batch", None)
++        slots = getattr(batch, "req_id_to_index", None)
++        if type(requests) is not dict or type(slots) is not dict:
++            raise RuntimeError("finished_state_worker_ownership_unavailable")
++        if any(key in requests or key in slots for key in request_ids):
++            raise RuntimeError("finished_state_worker_still_owns_request")
++        if getattr(runner, "execute_model_state", None) is not None:
++            raise RuntimeError("finished_state_sampling_not_settled")
++        settle = getattr(runner.model, "settle_finished_request_state", None)
++        if not callable(settle):
++            raise NotImplementedError("model_finished_state_settlement_unavailable")
++        self.synchronize_device()
++        if (
++            getattr(runner, "requests", None) is not requests
++            or getattr(batch, "req_id_to_index", None) is not slots
++            or any(key in requests or key in slots for key in request_ids)
++            or getattr(runner, "execute_model_state", None) is not None
++        ):
++            raise RuntimeError("finished_state_worker_ownership_changed_at_fence")
++        settle(request_ids)
++
+     def _profile_auxiliary_graph_memory(self) -> int:
+         """Measure the model's ``capture_auxiliary_graphs`` pools for the KV budget.
+ 

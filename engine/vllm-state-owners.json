@@ -1,0 +1,1602 @@
+{
+  "schema_version": 1,
+  "base_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+  "scope": "reviewed dependency declarations/direct assignments; complete codecs and inherited/dynamic ownership remain unresolved; not a runtime image attestation",
+  "owners": [
+    {
+      "path": "vllm/v1/request.py",
+      "class": "StreamingUpdate",
+      "source_sha256": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+      "base_classes": [],
+      "fields": {
+        "arrival_time": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "max_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "mm_features": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "sampling_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/request.py",
+      "class": "Request",
+      "source_sha256": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+      "base_classes": [],
+      "fields": {
+        "_all_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "_block_hasher": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "_output_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "_prompt_embeds_per_block_hashes": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "abort_immediately": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "all_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "arrival_time": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "block_hashes": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "cache_salt": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "client_index": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "drop_stale_output": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "ec_transfer_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "events": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "is_prefill_chunk": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "kv_cache_report_mode": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "kv_hints": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "kv_transfer_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "last_sched_seq": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "lora_request": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "max_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "mm_features": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "next_decode_eligible_step": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_computed_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_in_flight_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_nans_in_logits": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_output_placeholders": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_preemptions": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_prompt_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_stale_output_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "output_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "pooling_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prefill_stats": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "priority": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_embeds": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_is_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "replay_start": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "request_id": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "resumable": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "sampling_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "session_id": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "shared_prefix_boundary": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "skip_reading_prefix_cache": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "spec_decode_metrics": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "spec_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "status": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "stop_reason": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "streaming_queue": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "structured_output_request": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "trace_headers": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/worker/gpu_input_batch.py",
+      "class": "CachedRequestState",
+      "source_sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+      "base_classes": [],
+      "fields": {
+        "block_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "generator": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "in_progress_prompt_logprobs_cpu": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "lora_request": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "mm_features": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "mrope_position_delta": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "mrope_positions": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_computed_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "num_prompt_tokens": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "output_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "pooling_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "pooling_states": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "prev_num_draft_len": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_embeds": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_is_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "prompt_token_ids": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "req_id": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        },
+        "sampling_params": {
+          "disposition": "persist",
+          "reason": "Logical tokens, counters, multimodal payload or sampling state affects continuation; requires a bounded explicit codec, not arbitrary object serialization."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/worker/gpu_input_batch.py",
+      "class": "InputBatch",
+      "source_sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+      "base_classes": [],
+      "fields": {
+        "_req_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "allowed_token_ids_mask": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "allowed_token_ids_mask_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "async_copy_ready_event": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "bad_words_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "batch_update_builder": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "block_table": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "device": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "frequency_penalties": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "frequency_penalties_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "frequency_penalties_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "frequency_penalties_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "generators": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "greedy_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "has_allowed_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "is_pooling_model": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "is_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "is_token_ids_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "logits_processing_needs_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "logitsprocs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "logitsprocs_need_output_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "logprob_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "lora_id_to_lora_request": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "lora_id_to_request_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "max_model_len": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "max_num_batched_tokens": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "max_num_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_accepted_tokens_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_accepted_tokens_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_computed_tokens_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_computed_tokens_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_logprobs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_prompt_tokens": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_prompt_tokens_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_tokens_no_spec": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_tokens_no_spec_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "pooling_params": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "pooling_states": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "presence_penalties": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "presence_penalties_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "presence_penalties_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "presence_penalties_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "prev_req_id_to_index": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "prev_sampled_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "random_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "repetition_penalties": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "repetition_penalties_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "repetition_penalties_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "repetition_penalties_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "replayssm_decode_base": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "replayssm_decode_base_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "req_id_to_index": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "req_output_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "req_prompt_embeds": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "request_lora_mapping": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "sampled_token_ids_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "sampling_metadata": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "spec_token_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "temperature": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "temperature_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "temperature_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "thinking_budget_state_holder": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "thinking_token_budget_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "token_ids_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "token_ids_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_k": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_k_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_k_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_k_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_p": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_p_cpu": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_p_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "top_p_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "use_replayssm": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "vocab_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/core/kv_cache_manager.py",
+      "class": "KVCacheManager",
+      "source_sha256": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
+      "base_classes": [],
+      "fields": {
+        "block_pool": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "coordinator": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "empty_kv_cache_blocks": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "enable_caching": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "enable_kv_cache_events": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_cache_config": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_cache_event_metadata": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "log_stats": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "mamba_shared_prefix_checkpoint": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "max_model_len": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "metrics_collector": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_kv_cache_groups": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "prefix_cache_stats": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "retained_hit_group_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "use_eagle": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "watermark_blocks": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/core/kv_cache_coordinator.py",
+      "class": "KVCacheCoordinator",
+      "source_sha256": "efd7193391197c555ebc0c8f2b593a6c4cb5b7da2978cd57414c0b71170f5971",
+      "base_classes": [
+        "ABC"
+      ],
+      "fields": {
+        "block_pool": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "eagle_group_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "group_block_sizes": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_cache_config": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_reprefillable_tokens": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "retention_interval": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "scheduler_block_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "single_type_managers": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/core/single_type_kv_cache_manager.py",
+      "class": "SingleTypeKVCacheManager",
+      "source_sha256": "fe38816a388bb5b615231f621adc208e3893d20349865d041cc4f646d4d89b0a",
+      "base_classes": [
+        "ABC"
+      ],
+      "fields": {
+        "_null_block": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "_partial_hit_reqs": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "_pending_boundary_state_offloads": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "_pending_cow_copies": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "_record_new_block_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "block_pool": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "block_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "cache_hit_alignment_tokens": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "dcp_world_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "enable_caching": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_cache_group_id": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_cache_spec": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "max_admission_blocks_per_request": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "new_block_ids": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_cached_block": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "pcp_world_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "req_to_blocks": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "retains_longer_hit": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "scheduler_block_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "shared_prefix_checkpoint": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "supports_fine_grained_hash_lookup": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "use_eagle": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/core/block_pool.py",
+      "class": "BlockPool",
+      "source_sha256": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
+      "base_classes": [],
+      "fields": {
+        "_reuse_watchers": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "blocks": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "cached_block_hash_to_block": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "cached_block_hashes_by_block": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "enable_caching": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "enable_kv_cache_events": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "free_block_queue": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "hash_block_size": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "kv_event_queue": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "medium": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "metrics_collector": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "null_block": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        },
+        "num_gpu_blocks": {
+          "disposition": "unresolved",
+          "reason": "Dependency-owned scheduler/allocator/batch coordination needs an explicit capture or reconstruction rule; declaration review does not establish portable state support."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/core/kv_cache_utils.py",
+      "class": "KVCacheBlock",
+      "source_sha256": "af4164bca819f1cdc416077522a7019936fd38a523a482283eb91b08dae0e57a",
+      "base_classes": [],
+      "fields": {
+        "_block_hash": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "_block_hash_num_tokens": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "block_id": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "is_null": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "next_free_block": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "pool": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "prev_free_block": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        },
+        "ref_cnt": {
+          "disposition": "recreate",
+          "reason": "Rebuild allocator block indices, pool references, refcounts and free-list links from verified owner/alias metadata; never install stale source pointers or addresses."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/kv_cache_interface.py",
+      "class": "KVCacheTensor",
+      "source_sha256": "39ea5be3054f97238f81ba070ea661f1b5975a6268ced5f413d4a057ea449d4a",
+      "base_classes": [],
+      "fields": {
+        "block_stride": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "host_resident": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "layer_stride": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "layers": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "offset": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "size": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/kv_cache_interface.py",
+      "class": "KVCacheGroupSpec",
+      "source_sha256": "39ea5be3054f97238f81ba070ea661f1b5975a6268ced5f413d4a057ea449d4a",
+      "base_classes": [],
+      "fields": {
+        "enable_kv_transfer": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "host_resident": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "is_eagle_group": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "kv_cache_spec": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "layer_names": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "role": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/kv_cache_interface.py",
+      "class": "KVCacheConfig",
+      "source_sha256": "39ea5be3054f97238f81ba070ea661f1b5975a6268ced5f413d4a057ea449d4a",
+      "base_classes": [],
+      "fields": {
+        "cache_hit_alignment_tokens": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "hash_block_size": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "hisparse_host_block_stride": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "hisparse_host_num_blocks": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "hisparse_shared_host_pool": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "kv_cache_groups": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "kv_cache_layout": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "kv_cache_tensors": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "kv_tp_replicas": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "num_blocks": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        },
+        "prefix_cache_retention_interval": {
+          "disposition": "immutable_pin",
+          "reason": "Validate the target engine/backend layout and compatible cache specification; this metadata is not a measured allocator reservation."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/worker/gpu_model_runner.py",
+      "class": "AsyncGPUModelRunnerOutput",
+      "source_sha256": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+      "base_classes": [
+        "AsyncModelRunnerOutput"
+      ],
+      "fields": {
+        "_has_fault": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_invalid_req_indices": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_logprobs_tensors": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_logprobs_tensors_cpu": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_model_runner_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_num_nans": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_num_nans_cpu": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_sampled_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "async_copy_ready_event": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "sampled_token_ids_cpu": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "vocab_size": {
+          "disposition": "immutable_pin",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/executor/uniproc_executor.py",
+      "class": "AsyncOutputFuture",
+      "source_sha256": "3cb039b80fe9b03dc1122f93c1f8a4098ef1355104b317ff6df25358f4349494",
+      "base_classes": [
+        "Future"
+      ],
+      "fields": {
+        "async_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "single_value": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/outputs.py",
+      "class": "ModelRunnerOutput",
+      "source_sha256": "40b3aec867bca3a419f7b5ed8a33bfebe431f1085a09ff9d45ca4c4640377b19",
+      "base_classes": [],
+      "fields": {
+        "aux_output_connector_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "cudagraph_stats": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "ec_connector_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "kv_connector_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "logprobs": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "num_nans_in_logits": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "pooler_output": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "prompt_logprobs_dict": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "prompt_token_id_logprobs_dict": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "req_id_to_index": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "req_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "sampled_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "sampling_masks": {
+          "disposition": "settle_before_barrier",
+          "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/metadata.py",
+      "class": "SamplingMetadata",
+      "source_sha256": "6582cfe1a240c7ddb975f0ef6dd7dcd28dcf0fc7670394390250013977aa7ffd",
+      "base_classes": [],
+      "fields": {
+        "all_greedy": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "all_random": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "allowed_token_ids_mask": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "bad_words_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "frequency_penalties": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "generators": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "logitsprocs": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "logprob_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "max_num_logprobs": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "no_penalties": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "output_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "presence_penalties": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "prompt_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "repetition_penalties": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "spec_token_ids": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "temperature": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "thinking_budget_state_holder": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "top_k": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "top_p": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/logits_processor/state.py",
+      "class": "BatchUpdateBuilder",
+      "source_sha256": "72593878f558aa9f79196c7f7cafd5874aceb635c8c8c504e1aae90aa6a32dad",
+      "base_classes": [],
+      "fields": {
+        "_is_removed_sorted": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "_removed": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "added": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "batch_changed": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        },
+        "moved": {
+          "disposition": "settle_before_barrier",
+          "reason": "Apply normal persistent-batch updates and reconcile sampler references before retirement/capture. Custom logits-processor internals and shared device buffers are not proved absent by an empty metadata owner."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/logits_processor/state.py",
+      "class": "LogitsProcessors",
+      "source_sha256": "72593878f558aa9f79196c7f7cafd5874aceb635c8c8c504e1aae90aa6a32dad",
+      "base_classes": [],
+      "fields": {
+        "argmax_invariant": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "non_argmax_invariant": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/logits_processor/builtin.py",
+      "class": "MinPLogitsProcessor",
+      "source_sha256": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+      "base_classes": [
+        "LogitsProcessor"
+      ],
+      "fields": {
+        "min_p": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "min_p_count": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "min_p_cpu": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "min_p_cpu_tensor": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "min_p_device": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "use_double_tensor": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/logits_processor/builtin.py",
+      "class": "LogitBiasLogitsProcessor",
+      "source_sha256": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+      "base_classes": [
+        "LogitsProcessor"
+      ],
+      "fields": {
+        "bias_tensor": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "biases": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "device": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "logits_slice": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        }
+      }
+    },
+    {
+      "path": "vllm/v1/sample/logits_processor/builtin.py",
+      "class": "MinTokensLogitsProcessor",
+      "source_sha256": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+      "base_classes": [
+        "LogitsProcessor"
+      ],
+      "fields": {
+        "device": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "logits_slice": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "min_toks": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "neg_inf_tensor": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        },
+        "restore_logits_slice": {
+          "disposition": "unresolved",
+          "reason": "Reviewed built-in processor declaration. Idle request/cache-reference retirement is component-only; active typed capture/reconstruction, fixed buffer contents and transitive aliases remain unqualified."
+        }
+      }
+    },
+    {
+      "path": "vllm/sampling_params.py",
+      "class": "SamplingParams",
+      "source_sha256": "88fb3ac6ac3a456be62f5ac2afa7262cec5e00e82c6b425bdefa121cb525cd8a",
+      "base_classes": [
+        "PydanticMsgspecMixin",
+        "msgspec.Struct"
+      ],
+      "fields": {
+        "_all_stop_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "_bad_words_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "_eos_token_id": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "_watermarking_skipped": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "allowed_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "bad_words": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "detokenize": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "extra_args": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "flat_logprobs": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "frequency_penalty": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "ignore_eos": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "include_stop_str_in_output": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "logit_bias": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "logprob_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "logprobs": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "max_tokens": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "min_p": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "min_tokens": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "n": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "output_kind": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "output_text_buffer_length": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "presence_penalty": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "prompt_logprob_start": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "prompt_logprob_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "prompt_logprobs": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "repetition_detection": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "repetition_penalty": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "routed_experts_prompt_start": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "seed": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "skip_clone": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "skip_reading_prefix_cache": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "skip_special_tokens": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "spaces_between_special_tokens": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "stop": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "stop_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "stream_interval": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "structured_outputs": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "temperature": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "thinking_token_budget": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "top_k": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "top_p": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "trace_decode_token_ids": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        },
+        "watermarking": {
+          "disposition": "persist",
+          "reason": "Causal native sampling configuration must pass the explicit supported-mode/schema checks and restore through the pinned constructor; cached derived sampling_type is recreated. Unsupported processors/state refuse."
+        }
+      }
+    }
+  ],
+  "unresolved_dependencies": [
+    "all-stage complete typed export/import and allocator remapping",
+    "transitive scheduler subtypes, logits processors, connectors and async outputs",
+    "physical allocation layout and device/dependency image attestation",
+    "inherited Future result/exception/callback ownership and consumed CPU output delivery frontiers",
+    "private logits-processor/thinking-budget owners, fixed batch/device buffers and inherited runner aliases",
+    "custom logits processors, thinking-budget holders and fixed batch/device buffers remain unsupported by idle built-in sampling retirement"
+  ],
+  "complete_session_inventory": false,
+  "checkpoint_supported": false
+}

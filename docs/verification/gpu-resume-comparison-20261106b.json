@@ -1,0 +1,231 @@
+{
+  "bundle_sha256": "adc3b0474c38a60b08e0eb386a3e85689a23d302b374c5901dda18e0a991b52a",
+  "file_count": 86,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "paired_unpaused_control_and_resident_pause_resume_not_checkpoint_recovery",
+  "gpu": "H100",
+  "cpu_timeout_s": 300,
+  "gpu_timeout_s": 1200,
+  "additional_compute_envelope_usd": 0.125,
+  "prior_reserved_usd": 54.526661,
+  "cumulative_reserved_usd": 54.651661,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": false,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency hashes, imports, actual HTTP/native RPC on CPU",
+    "pinned model audio, reconnect and public heard-history",
+    "positive stale-generation refusal and live inventories",
+    "keep-pause/resume, completed fresh audio and confirmed test playback",
+    "live native input/output frontier advancement",
+    "explicit unverified native release and confirmed container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "resident_comparison",
+  "component_capture_exercised": false,
+  "component_gate": {
+    "report_sha256": "7c33e1878dcaa3c950c764727b356999708ae971a0ae94b18b3fc7840949ffe1",
+    "gpu": "A10",
+    "status": "pass"
+  },
+  "arms": [
+    "resident_control",
+    "resident_baseline"
+  ],
+  "fresh_engine_process_per_arm": true,
+  "stop_after_failed_control_or_uncertain_process_cleanup": true,
+  "startup_timeout_s_per_arm": 300,
+  "probe_timeout_s_per_arm": 220,
+  "reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+  "phases": [
+    {
+      "run_id": "d9b07e6d0a2e4cd3aa8e333c6c3caf4d",
+      "phase": "prepare",
+      "status": "pass",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "d70a4565c7a7a524f2d6d596de88fb926dccfc9450176e70409b7a4c6fcef0d8",
+        "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "instrumentation_canary": {
+        "installed_orchestrator_manager_instrumentation_imported": true,
+        "native_session_append_counter_canary": true,
+        "elapsed_s": 26.141,
+        "slow_import_trace_emitted": false
+      },
+      "bridge_canary": {
+        "scope": "CPU HTTP bridge with native error class and collaborator engine",
+        "query_success": true,
+        "positive_generation_refusal": true,
+        "unauthorized_refused": true
+      },
+      "binding_transport_canary": {
+        "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+        "named_rpc_roundtrip": true,
+        "insecure_serialization_enabled": false
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6RHVM9FCKZWQY4BRA4T9MHF",
+      "sandbox_terminated": true
+    },
+    {
+      "run_id": "d9b07e6d0a2e4cd3aa8e333c6c3caf4d",
+      "phase": "gpu",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "d70a4565c7a7a524f2d6d596de88fb926dccfc9450176e70409b7a4c6fcef0d8",
+        "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "scope": "paired_resident_continuation_not_checkpoint_recovery",
+      "arms": [
+        {
+          "status": "fail",
+          "error_type": "ValueError",
+          "error": "checkpoint_hardware_mismatch",
+          "engine_stopped": false,
+          "scenario": "resident_control",
+          "run_id": "1e5138fdfc2c1cf8455bc41466d6e695",
+          "fresh_process_boundary_confirmed": false
+        }
+      ],
+      "sandbox_id": "sb-BFSmmROhafOA9uNWR9uoPr",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cpu_continuation_reservation_id": "8374a491d95c4d21bb77bae559e65169",
+  "prior_failed_preflight": {
+    "bundle_sha256": "5a3257ffff48ddca95d7cb27aa0b48e4b9f859eb8fcfc693d0ac8c3bde725d41",
+    "file_count": 86,
+    "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+    "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+    "extension": "semaphore-session-state-v0.26-experimental",
+    "scope": "paired_unpaused_control_and_resident_pause_resume_not_checkpoint_recovery",
+    "gpu": "H100",
+    "cpu_timeout_s": 1200,
+    "gpu_timeout_s": 1200,
+    "additional_compute_envelope_usd": 2.833333,
+    "prior_reserved_usd": 51.693328,
+    "cumulative_reserved_usd": 54.526661,
+    "within_recorded_approval": true,
+    "within_requested_ceiling": true,
+    "no_retries": true,
+    "cloud_contacted": true,
+    "qualification_complete": false,
+    "checks": [
+      "base/dependency hashes, imports, actual HTTP/native RPC on CPU",
+      "pinned model audio, reconnect and public heard-history",
+      "positive stale-generation refusal and live inventories",
+      "keep-pause/resume, completed fresh audio and confirmed test playback",
+      "live native input/output frontier advancement",
+      "explicit unverified native release and confirmed container cleanup"
+    ],
+    "unqualified": [
+      "all-stage restore/activation",
+      "private next-input heard context",
+      "whole-session release verifier",
+      "measured admission profiles",
+      "continuous hour and production capacity/scale"
+    ],
+    "rates": {
+      "cpu_container_usd_per_hour": 1.5,
+      "gpu_container_usd_per_hour": 7,
+      "checked_on": "2026-11-06",
+      "source": "https://modal.com/pricing"
+    },
+    "scenario": "resident_comparison",
+    "component_capture_exercised": false,
+    "component_gate": {
+      "report_sha256": "7c33e1878dcaa3c950c764727b356999708ae971a0ae94b18b3fc7840949ffe1",
+      "gpu": "A10",
+      "status": "pass"
+    },
+    "arms": [
+      "resident_control",
+      "resident_baseline"
+    ],
+    "fresh_engine_process_per_arm": true,
+    "stop_after_failed_control_or_uncertain_process_cleanup": true,
+    "startup_timeout_s_per_arm": 300,
+    "probe_timeout_s_per_arm": 220,
+    "reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+    "phases": [
+      {
+        "run_id": "b8ec17381d20403088005f809d1d48fb",
+        "phase": "prepare",
+        "status": "fail",
+        "qualification_complete": false,
+        "attestation": {
+          "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+          "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+          "runtime_files": 43,
+          "dependency_files": 36,
+          "bundle_inventory_sha256": "21988100b48dcff7ef824c305cff3d966d35a031af3b22ba2420e93f60114190",
+          "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+          "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+          "production_image_qualified": false
+        },
+        "harness_canary": {
+          "fresh_process_job_probe_protocol_imports": true
+        },
+        "error_type": "RuntimeError",
+        "error": "checkpoint_native_instrumentation_timeout:_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1415 in _handle_fromlist\n  File \"/usr/local/lib/python3.12/dist-packages/openai/__init__.py\", line 9 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/mcp/tool.py\", line 8 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/mcp/tool_server.py\", line 9 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/reasoning/abs_reasoning_parsers.py\", line 10 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/reasoning/__init__.py\", line 4 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/config/reasoning.py\", line 8 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/config/__init__.py\", line 43 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/patch.py\", line 13 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1415 in _handle_fromlist\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/__init__.py\", line 25 in <module>\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap_external>\", line 995 in exec_module\n  File \"<frozen importlib._bootstrap>\", line 935 in _load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1331 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 488 in _call_with_frames_removed\n  File \"<frozen importlib._bootstrap>\", line 1310 in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 1360 in _find_and_load\n  File \"<string>\", line 1 in <module>\nW1106 13:42:32.307000 7 torch/utils/cpp_extension.py:178] No CUDA runtime is found, using CUDA_HOME='/usr/local/cuda'\nFailed to import from vllm._C: ModuleNotFoundError(\"No module named 'vllm._C'\")\n",
+        "sandbox_id": "sb-01M6RHGN81ADVG5A0MMK7G4CVY",
+        "sandbox_terminated": true
+      }
+    ],
+    "status": "fail",
+    "cloud_contact_attempted": true
+  },
+  "gpu_envelope_reused_without_prior_allocation": true,
+  "no_gpu_retries": true,
+  "cpu_preflight_continuations": 1,
+  "cloud_contact_attempted": true
+}

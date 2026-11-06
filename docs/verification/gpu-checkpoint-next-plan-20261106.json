@@ -1,0 +1,41 @@
+{
+  "bundle_sha256": "71070ef9fd179c9da61edefab2475de12208638754c56618d7fe117100986cd6",
+  "file_count": 83,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "current_candidate_integration_checkpoint_not_wave2_seal",
+  "gpu": "H100",
+  "cpu_timeout_s": 1200,
+  "gpu_timeout_s": 1200,
+  "additional_compute_envelope_usd": 2.833333,
+  "prior_reserved_usd": 48.549995,
+  "cumulative_reserved_usd": 51.383328,
+  "within_recorded_approval": false,
+  "within_requested_ceiling": false,
+  "no_retries": true,
+  "cloud_contacted": false,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency source hashes before GPU",
+    "pinned weights and decoder",
+    "real audio through runner and WebSocket",
+    "playback ACK and reconnect/history",
+    "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+    "resident resume and subsequent audio",
+    "honest close and container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  }
+}

@@ -1,0 +1,352 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 2968f88..667005e 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1996,3 +1996,31 @@ only. Enabled KV-transfer modes require their own work/drain proof and refuse
+ here. Payload connector internals, model caches and whole-worker absence remain
+ unverified; admission stays false. This neither changes inference behavior nor
+ advertises checkpoint/recovery or another supported deployment.
++
++### Private idle sampling-cache retirement (experimental)
++
++`omni_settle_idle_sampling_processors(request_ids)` is an internal idle paused
++local V1 control. It requires empty scheduler/page ownership, settled worker
++outputs, payload transport and batch updates, and no thinking-budget holder.
++The worker checks the exact pinned built-in MinP, logit-bias and minimum-token
++processor layouts and their SamplingMetadata alias. Active request state,
++unknown/custom processors, duplicate types, unexpected fields or incompatible
++CPU/device/cache layouts refuse before mutation.
++
++After preparing replacement empty caches, synchronize and recheck ownership.
++Retire the declared cached tensor references and validate the resulting empty
++views and stable bindings. In particular, the upstream MinP removal path can
++leave its previous nonempty tensor view after the active count reaches zero;
++this operation drops that view without changing the resident backing buffer.
++Normal inference/removal is unchanged; subsequent ordinary updates can reuse
++the built-in processors. No live dictionary or queued update is force-cleared.
++
++Uncertain allocation, synchronization, owner changes or partial retirement
++poison the existing output-work registry and require worker reconciliation.
++There is no automatic reset/retry. A busy initial precondition simply refuses.
++Native controls validate the exact partial report and stage/rank, and recheck
++scheduler ownership before returning it. The receipt does not prove external
++aliases, release fixed buffers or allocator reservations, certify zeroization,
++or make the session admission-eligible. Whole-session absence and complete
++checkpoint/restore remain unimplemented. CUDA behavior and the exact integrated
++image still require separate runtime/hardware qualification.
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 622abd6..b3b3555 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -570,6 +570,41 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("idle_feedback_scheduler_changed_at_fence")
+         return report
+ 
++    def omni_settle_idle_sampling_processors(self, request_ids: list[str]) -> dict[str, object]:
++        """Observe and retire declared built-in sampling caches, without session absence claims."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++        from vllm_omni.worker.idle_sampling import require_sampling_retirement_report
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        scheduler, config = self.scheduler, self.vllm_config
++        requests = scheduler.requests
++        if type(requests) is not dict or requests:
++            raise RuntimeError("idle_sampling_scheduler_not_empty")
++        results = self.model_executor.collective_rpc("settle_idle_sampling_processors", timeout=4)
++        if type(results) is not list or len(results) != 1 or type(results[0]) is not dict:
++            raise RuntimeError("idle_sampling_worker_report_unavailable")
++        report = results[0]
++        if (
++            type(report.get("stage_id")) is not int
++            or report["stage_id"] != config.model_config.stage_id
++            or type(config.model_config.stage_id) is not int
++            or type(report.get("worker_rank")) is not int
++            or report["worker_rank"] != 0
++        ):
++            raise RuntimeError("idle_sampling_worker_report_identity_invalid")
++        require_sampling_retirement_report(
++            {key: value for key, value in report.items() if key not in {"stage_id", "worker_rank"}}
++        )
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if (
++            self.scheduler is not scheduler
++            or self.vllm_config is not config
++            or scheduler.requests is not requests
++            or requests
++        ):
++            raise RuntimeError("idle_sampling_scheduler_changed_at_fence")
++        return report
++
+     @staticmethod
+     def run_stage_core(
+         *args: Any,
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index d13c0ab..4bb40fc 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -247,6 +247,33 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
++    def settle_idle_sampling_processors(self) -> dict[str, object]:
++        """Retire only reviewed built-in sampler cache references at an idle model boundary."""
++        from vllm_omni.worker.idle_sampling import settle_idle_sampling_processors
++
++        runner, config, registry = self.model_runner, self.vllm_config, self._async_output_registry
++        if type(registry) is not OutputWorkRegistry:
++            raise NotImplementedError("idle_sampling_output_registry_unavailable")
++
++        def require_settled() -> None:
++            if (
++                self.model_runner is not runner
++                or self.vllm_config is not config
++                or self._async_output_registry is not registry
++            ):
++                raise RuntimeError("idle_sampling_worker_changed_at_fence")
++            self.inspect_payload_transport_idle()
++
++        report = settle_idle_sampling_processors(
++            runner,
++            synchronize=self.synchronize_device,
++            require_idle=require_settled,
++            mark_uncertain=registry.fail,
++        )
++        report["worker_rank"] = self.rank
++        report["stage_id"] = config.model_config.stage_id
++        return report
++
+     def _profile_auxiliary_graph_memory(self) -> int:
+         """Measure the model's ``capture_auxiliary_graphs`` pools for the KV budget.
+ 
+diff --git a/vllm_omni/worker/idle_sampling.py b/vllm_omni/worker/idle_sampling.py
+new file mode 100644
+index 0000000..85a4e5d
+--- /dev/null
++++ b/vllm_omni/worker/idle_sampling.py
+@@ -0,0 +1,226 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Retire declared built-in sampling cache references at an exclusive idle boundary."""
++
++from __future__ import annotations
++
++from collections.abc import Callable
++
++import numpy as np
++import torch
++from vllm.v1.sample.logits_processor.builtin import (
++    LogitBiasLogitsProcessor,
++    MinPLogitsProcessor,
++    MinTokensLogitsProcessor,
++)
++from vllm.v1.sample.logits_processor.state import LogitsProcessors
++
++from vllm_omni.worker.idle_feedback import require_idle_feedback_owners
++
++
++def _tensor(value: object, dtype: torch.dtype, *, ndim: int = 1) -> torch.Tensor:
++    if (
++        type(value) is not torch.Tensor
++        or value.dtype != dtype
++        or value.ndim != ndim
++        or value.layout != torch.strided
++        or value.device.type not in {"cpu", "cuda"}
++        or value.requires_grad
++        or not value.is_contiguous()
++    ):
++        raise RuntimeError("idle_sampling_tensor_schema_unavailable")
++    return value
++
++
++def _snapshot(runner: object):
++    batch = require_idle_feedback_owners(runner)
++    processors = batch.logitsprocs
++    if (
++        type(processors) is not LogitsProcessors
++        or set(vars(processors)) != {"argmax_invariant", "non_argmax_invariant"}
++        or batch.sampling_metadata.logitsprocs is not processors
++        or type(processors.argmax_invariant) is not list
++        or type(processors.non_argmax_invariant) is not list
++        or len(processors.argmax_invariant) + len(processors.non_argmax_invariant) > 3
++    ):
++        raise NotImplementedError("idle_sampling_processors_unavailable")
++    ordered = (*processors.argmax_invariant, *processors.non_argmax_invariant)
++    if len({type(proc) for proc in ordered}) != len(ordered):
++        raise NotImplementedError("idle_sampling_duplicate_processor_type")
++    references = []
++    identities = [
++        id(batch),
++        id(batch.sampling_metadata),
++        id(processors),
++        id(processors.argmax_invariant),
++        id(processors.non_argmax_invariant),
++    ]
++    for index, proc in enumerate(ordered):
++        if type(proc) is MinPLogitsProcessor:
++            if index >= len(processors.argmax_invariant) or set(vars(proc)) != {
++                "min_p_count",
++                "min_p_cpu_tensor",
++                "min_p_cpu",
++                "use_double_tensor",
++                "min_p_device",
++                "min_p",
++            }:
++                raise NotImplementedError("idle_sampling_min_p_layout_unavailable")
++            if type(proc.min_p_count) is not int or proc.min_p_count != 0:
++                raise RuntimeError("idle_sampling_min_p_request_remaining")
++            cpu = _tensor(proc.min_p_cpu_tensor, torch.float32)
++            device = _tensor(proc.min_p_device, torch.float32)
++            array = proc.min_p_cpu
++            current = proc.min_p
++            if (
++                cpu.device.type != "cpu"
++                or not 0 < cpu.numel() <= 4096
++                or cpu.storage_offset() != 0
++                or type(array) is not np.ndarray
++                or array.dtype != np.float32
++                or array.shape != tuple(cpu.shape)
++                or not array.flags.c_contiguous
++                or array.ctypes.data != cpu.data_ptr()
++                or array.any()
++                or type(proc.use_double_tensor) is not bool
++                or proc.use_double_tensor != (device.device.type != "cpu")
++                or (not proc.use_double_tensor and device is not cpu)
++                or device.shape != cpu.shape
++                or type(current) is not torch.Tensor
++                or current.requires_grad
++                or current.dtype != torch.float32
++                or current.device != device.device
++                or current.storage_offset() != 0
++                or current.ndim not in {1, 2}
++                or current.shape[0] > device.shape[0]
++                or (current.ndim == 2 and current.shape[1] != 1)
++                or current.untyped_storage().data_ptr() != device.untyped_storage().data_ptr()
++            ):
++                raise RuntimeError("idle_sampling_min_p_ownership_unavailable")
++            references.append((proc, "min_p", current))
++        elif type(proc) in {LogitBiasLogitsProcessor, MinTokensLogitsProcessor}:
++            bias = type(proc) is LogitBiasLogitsProcessor
++            expected = (
++                {"device", "biases", "bias_tensor", "logits_slice"}
++                if bias
++                else {"device", "min_toks", "logits_slice", "restore_logits_slice", "neg_inf_tensor"}
++            )
++            if index < len(processors.argmax_invariant) or set(vars(proc)) != expected:
++                raise NotImplementedError("idle_sampling_sparse_layout_unavailable")
++            entries = proc.biases if bias else proc.min_toks
++            if type(entries) is not dict or entries:
++                raise RuntimeError("idle_sampling_sparse_requests_remaining")
++            if type(proc.device) is not torch.device:
++                raise NotImplementedError("idle_sampling_device_schema_unavailable")
++            if bias:
++                value = _tensor(proc.bias_tensor, torch.float32)
++                if value.numel() and value.device != proc.device:
++                    raise RuntimeError("idle_sampling_sparse_device_mismatch")
++                references.append((proc, "bias_tensor", value))
++            else:
++                value = _tensor(proc.neg_inf_tensor, torch.float32, ndim=0)
++                if value.device != proc.device:
++                    raise RuntimeError("idle_sampling_sparse_device_mismatch")
++            for name in ("logits_slice",) if bias else ("logits_slice", "restore_logits_slice"):
++                pair = getattr(proc, name)
++                if type(pair) is not tuple or len(pair) != 2:
++                    raise RuntimeError("idle_sampling_slice_schema_unavailable")
++                rows, tokens = (_tensor(value, torch.int32) for value in pair)
++                if rows.shape != tokens.shape or rows.device != proc.device or tokens.device != proc.device:
++                    raise RuntimeError("idle_sampling_sparse_device_mismatch")
++                if bias and rows.numel() != proc.bias_tensor.numel():
++                    raise RuntimeError("idle_sampling_bias_size_mismatch")
++                references.append((proc, name, pair))
++        else:
++            raise NotImplementedError("idle_sampling_custom_processor_unreviewed")
++        identities.append((id(proc), tuple((name, id(value)) for name, value in sorted(vars(proc).items()))))
++    return tuple(identities), tuple(references), len(ordered)
++
++
++def settle_idle_sampling_processors(
++    runner: object,
++    *,
++    synchronize: Callable[[], None],
++    require_idle: Callable[[], None],
++    mark_uncertain: Callable[[], None],
++) -> dict[str, object]:
++    """Replace only idle cache/view owners; fixed buffers and constants remain resident."""
++    require_idle()
++    before, references, count = _snapshot(runner)
++    # Prepare every replacement before swapping any owner. Never clear a live request dictionary.
++    replacements = []
++    try:
++        for proc, name, value in references:
++            if type(proc) is MinPLogitsProcessor:
++                replacement = proc.min_p_device[:0]
++            elif type(value) is tuple:
++                replacement = tuple(tensor.new_empty((0,)) for tensor in value)
++            else:
++                replacement = value.new_empty((0,))
++            replacements.append(replacement)
++        synchronize()
++        require_idle()
++        if _snapshot(runner)[0] != before:
++            raise RuntimeError("idle_sampling_owners_changed_at_fence")
++        for (proc, name, _value), replacement in zip(references, replacements, strict=True):
++            setattr(proc, name, replacement)
++        require_idle()
++        changed = {
++            (id(proc), name): id(replacement)
++            for (proc, name, _), replacement in zip(references, replacements, strict=True)
++        }
++        expected = (
++            *before[:5],
++            *(
++                (identity, tuple((name, changed.get((identity, name), value)) for name, value in fields))
++                for identity, fields in before[5:]
++            ),
++        )
++        if _snapshot(runner)[0] != expected or any(
++            tensor.numel()
++            for replacement in replacements
++            for tensor in (replacement if type(replacement) is tuple else (replacement,))
++        ):
++            raise RuntimeError("idle_sampling_owners_changed_after_retirement")
++    except BaseException:
++        mark_uncertain()
++        raise
++    retired = len(references)
++    if references:
++        del value, replacement, _value
++    del references, replacements
++    return sampling_retirement_report(count, retired)
++
++
++def sampling_retirement_report(count: int, fields: int) -> dict[str, object]:
++    return {
++        "schema_version": 1,
++        "scope": "idle_builtin_sampling_processor_cache_references_only",
++        "processor_count": count,
++        "retired_reference_fields": fields,
++        "declared_processor_requests_absent": True,
++        "declared_cache_references_retired": True,
++        "fixed_batch_buffers_released": False,
++        "allocator_release_verified": False,
++        "external_aliases_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
++
++
++def require_sampling_retirement_report(report: object) -> None:
++    expected = sampling_retirement_report(0, 0)
++    if type(report) is not dict or set(report) != set(expected):
++        raise RuntimeError("idle_sampling_report_invalid")
++    for key in ("schema_version", "processor_count", "retired_reference_fields"):
++        if type(report[key]) is not int:
++            raise RuntimeError("idle_sampling_report_invalid")
++    if not 0 <= report["processor_count"] <= 3 or not 0 <= report["retired_reference_fields"] <= 5:
++        raise RuntimeError("idle_sampling_report_invalid")
++    if report["retired_reference_fields"] not in ({0}, {1, 2}, {3, 4}, {5})[report["processor_count"]]:
++        raise RuntimeError("idle_sampling_report_invalid")
++    expected = sampling_retirement_report(report["processor_count"], report["retired_reference_fields"])
++    if any(
++        report[key] is not value if type(value) is bool else report[key] != value for key, value in expected.items()
++    ):
++        raise RuntimeError("idle_sampling_report_invalid")

@@ -1,0 +1,279 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index f2526d4..2860828 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1930,3 +1930,23 @@ It does not attest KV transfer-manager internals, asynchronous model outputs,
+ connector buffers, mapped readers, device reclamation or complete session state.
+ `worker_transfer_absence_verified` and `admission_eligible` remain false. It cannot
+ independently authorize capacity reuse, pause/checkpoint support or GPU readiness.
++
++The worker now reserves bounded output-work ownership before delegating each
++`execute_model`/`sample_tokens` call. Asynchronous results retain that ownership
++until their original `get_output()` returns successfully, covering builder joins
++and copy-event waits behind that interface. The wrapper preserves the executor's
++asynchronous result contract and drops its underlying output reference after
++successful consumption. It adds no new device synchronization or tensor copy.
++
++`tracked_async_output_work_settled: true` is also required by the native idle
++observation. A pending, abandoned, failed or unobservable registry refuses. At
++most 64 unresolved calls/outputs can be tracked; overflow refuses before launching
++new model work. Garbage collection and future cancellation never manufacture a
++successful settlement. Failed/abandoned work has no automatic reset or reap path;
++worker reconciliation/replacement remains necessary for uncertain outcomes.
++
++This settles only work crossing the V1 worker output interface. Returned CPU
++outputs can still be owned by the executor, scheduler and delivery journal, and
++runner batch feedback or other device/model/connector owners remain outside this
++proof. `async_model_outputs_verified`, whole-worker absence and admission flags
++stay false. No checkpoint capability or additional supported deployment is implied.
+diff --git a/tests/worker/test_async_output_ownership.py b/tests/worker/test_async_output_ownership.py
+new file mode 100644
+index 0000000..470e276
+--- /dev/null
++++ b/tests/worker/test_async_output_ownership.py
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""CPU-only worker-boundary ownership; no model or device initialization."""
++
++import gc
++
++import pytest
++from vllm.v1.outputs import AsyncModelRunnerOutput, ModelRunnerOutput
++
++from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++
++pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
++
++
++class DeferredOutput(AsyncModelRunnerOutput):
++    def __init__(self) -> None:
++        self.calls = 0
++
++    def get_output(self) -> ModelRunnerOutput:
++        self.calls += 1
++        return ModelRunnerOutput(req_ids=[], req_id_to_index={})
++
++
++def test_async_work_remains_owned_until_successful_consumption():
++    registry = OutputWorkRegistry()
++    raw = DeferredOutput()
++    output = registry.track_call(lambda: raw)
++    with pytest.raises(RuntimeError, match="not_settled"):
++        registry.require_idle()
++    result = output.get_output()
++    assert output.get_output() is result and raw.calls == 1
++    registry.require_idle()
++
++
++def test_abandoned_output_does_not_silently_release_ownership():
++    registry = OutputWorkRegistry()
++    output = registry.track_call(DeferredOutput)
++    del output
++    gc.collect()
++    with pytest.raises(RuntimeError, match="not_settled"):
++        registry.require_idle()
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 0e9af52..766c2ab 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -278,6 +278,7 @@ class StageEngineCoreProc(EngineCoreProc):
+             or worker.get("worker_rank") != 0
+             or worker.get("payload_loops_observed_idle") is not True
+             or worker.get("declared_payload_maps_empty") is not True
++            or worker.get("tracked_async_output_work_settled") is not True
+             or any(
+                 worker.get(key) is not False
+                 for key in (
+diff --git a/vllm_omni/worker/async_output_ownership.py b/vllm_omni/worker/async_output_ownership.py
+new file mode 100644
+index 0000000..b4de51c
+--- /dev/null
++++ b/vllm_omni/worker/async_output_ownership.py
+@@ -0,0 +1,101 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Bounded ownership of work crossing the V1 worker's asynchronous output boundary."""
++
++from __future__ import annotations
++
++import threading
++from collections.abc import Callable
++
++from vllm.v1.outputs import AsyncModelRunnerOutput, ModelRunnerOutput
++
++
++class OutputWorkRegistry:
++    """Retain metadata, never payloads; abandoned or failed work cannot become idle.
++
++    Reserve before launching execute/sample so construction failures and copies
++    launched before an async object exists remain uncertain. There is no reset
++    or destructor-based release; unresolved work requires worker reconciliation.
++    """
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._pending: set[object] = set()
++        self._failed = False
++
++    def track_call(
++        self, operation: Callable[[], ModelRunnerOutput | AsyncModelRunnerOutput | None]
++    ) -> ModelRunnerOutput | AsyncModelRunnerOutput | None:
++        with self._lock:
++            if self._failed:
++                raise RuntimeError("output_work_registry_uncertain")
++            if len(self._pending) >= 64:
++                raise RuntimeError("output_work_registry_limit")
++            token = object()
++            self._pending.add(token)
++        try:
++            output = operation()
++            if isinstance(output, AsyncModelRunnerOutput):
++                return TrackedAsyncOutput(output, self, token)
++            if output is not None and not isinstance(output, ModelRunnerOutput):
++                raise RuntimeError("worker_output_type_unavailable")
++            self.settle(token)
++            return output
++        except BaseException:
++            self.fail()
++            raise
++
++    def settle(self, token: object) -> None:
++        with self._lock:
++            if token not in self._pending:
++                self._failed = True
++                raise RuntimeError("output_work_token_unknown")
++            self._pending.remove(token)
++
++    def fail(self) -> None:
++        with self._lock:
++            self._failed = True
++
++    def require_idle(self) -> None:
++        """Instantaneous metadata check; caller retains exclusive native pause."""
++        with self._lock:
++            if self._failed or self._pending:
++                raise RuntimeError("output_work_not_settled")
++
++
++class TrackedAsyncOutput(AsyncModelRunnerOutput):
++    """Preserve the executor get_output interface and consume an output once.
++
++    Completion means the underlying get_output returned successfully. It does
++    not acknowledge wire delivery, release batch buffers or certify device memory.
++    """
++
++    def __init__(self, output: AsyncModelRunnerOutput, registry: OutputWorkRegistry, token: object) -> None:
++        self._lock = threading.Lock()
++        self._output: AsyncModelRunnerOutput | None = output
++        self._registry = registry
++        self._token = token
++        self._result: ModelRunnerOutput | None = None
++        self._failed = False
++
++    def get_output(self) -> ModelRunnerOutput:
++        with self._lock:
++            if self._result is not None:
++                return self._result
++            if self._failed:
++                raise RuntimeError("async_output_consumption_uncertain")
++            try:
++                assert self._output is not None
++                result = self._output.get_output()
++                if not isinstance(result, ModelRunnerOutput):
++                    raise RuntimeError("async_output_result_type_unavailable")
++                # Do not let the executor's cached wrapper retain the builder,
++                # its device snapshot or source tensors after consumption.
++                self._output = None
++                self._registry.settle(self._token)
++                self._result = result
++                return result
++            except BaseException:
++                self._failed = True
++                self._registry.fail()
++                raise
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 055b044..4df8a5e 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -11,12 +11,14 @@ import math
+ import os
+ import time
+ from contextlib import AbstractContextManager, nullcontext
++from typing import TYPE_CHECKING
+ 
+ import torch
+ from vllm import envs
+ from vllm.config import CUDAGraphMode
+ from vllm.logger import init_logger
+ from vllm.utils.mem_utils import format_gib, memory_profiling
++from vllm.v1.outputs import AsyncModelRunnerOutput, ModelRunnerOutput
+ from vllm.v1.worker.gpu_worker import CompilationTimes
+ from vllm.v1.worker.gpu_worker import Worker as GPUWorker
+ 
+@@ -26,6 +28,10 @@ from vllm_omni.diffusion.data import (
+     OmniWakeTask,
+ )
+ from vllm_omni.platforms import current_omni_platform
++from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++
++if TYPE_CHECKING:
++    from vllm.v1.core.sched.output import GrammarOutput, SchedulerOutput
+ 
+ logger = init_logger(__name__)
+ 
+@@ -105,12 +111,17 @@ class OmniGPUWorkerBase(GPUWorker):
+             raise NotImplementedError("payload_io_worker_owners_unavailable")
+         if requests or slots or intermediate or getattr(runner, "execute_model_state", None) is not None:
+             raise RuntimeError("payload_io_worker_not_idle")
++        registry = getattr(self, "_async_output_registry", None)
++        if type(registry) is not OutputWorkRegistry:
++            raise NotImplementedError("output_work_registry_unavailable")
++        registry.require_idle()
+         inspect_idle = getattr(runner, "inspect_payload_transport_idle", None)
+         if not callable(inspect_idle):
+             raise NotImplementedError("payload_io_worker_control_unavailable")
+         report = inspect_idle()
+         if (
+-            runner.requests is not requests
++            getattr(self, "_async_output_registry", None) is not registry
++            or runner.requests is not requests
+             or runner.input_batch.req_id_to_index is not slots
+             or runner.model_intermediate_buffer is not intermediate
+             or requests
+@@ -119,6 +130,8 @@ class OmniGPUWorkerBase(GPUWorker):
+             or getattr(runner, "execute_model_state", None) is not None
+         ):
+             raise RuntimeError("payload_io_worker_changed_at_fence")
++        registry.require_idle()
++        report["tracked_async_output_work_settled"] = True
+         report["worker_rank"] = self.rank
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+@@ -169,6 +182,7 @@ class OmniGPUWorkerBase(GPUWorker):
+             return res
+ 
+     def __init__(self, *args, **kwargs):
++        self._async_output_registry = OutputWorkRegistry()
+         super().__init__(*args, **kwargs)
+ 
+         # Replace vLLM's profiler with platform-specific profiler
+@@ -191,6 +205,18 @@ class OmniGPUWorkerBase(GPUWorker):
+ 
+             self.profiler = CudaProfilerWrapper(profiler_config)
+ 
++    def execute_model(self, scheduler_output: SchedulerOutput) -> ModelRunnerOutput | AsyncModelRunnerOutput | None:
++        execute = super().execute_model
++        return self._async_output_registry.track_call(lambda: execute(scheduler_output))
++
++    def sample_tokens(self, grammar_output: GrammarOutput | None) -> ModelRunnerOutput | AsyncModelRunnerOutput:
++        sample = super().sample_tokens
++        result = self._async_output_registry.track_call(lambda: sample(grammar_output))
++        if result is None:
++            self._async_output_registry.fail()
++            raise RuntimeError("sample_output_missing")
++        return result
++
+     def profile(
+         self,
+         is_start: bool = True,

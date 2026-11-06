@@ -1,0 +1,10 @@
+# Local engine-extension CPU tests. No vLLM/CUDA runtime is installed by this file.
+torch==2.13.0
+numpy==2.3.5
+pytest==9.2.0
+msgspec==0.20.0
+pyzmq==27.2.0
+# Offline profile resolution uses the pinned engine's actual YAML wrapper.
+omegaconf==2.3.0
+antlr4-python3-runtime==4.9.3
+PyYAML==6.0.3

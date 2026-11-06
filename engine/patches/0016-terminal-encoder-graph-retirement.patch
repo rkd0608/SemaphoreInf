@@ -1,0 +1,733 @@
+diff --git a/docs/design/minicpm_o45_mrv2_performance.md b/docs/design/minicpm_o45_mrv2_performance.md
+index 1748976..23fe7c5 100644
+--- a/docs/design/minicpm_o45_mrv2_performance.md
++++ b/docs/design/minicpm_o45_mrv2_performance.md
+@@ -155,6 +155,33 @@ pool generations. Normal shared capture and private flags defaulting off are
+ unchanged. Memory/capture costs and actual CUDA behavior still need matching
+ GPU/image qualification; CPU lifecycle checks isolate CUDA APIs.
+ 
++## Experimental terminal encoder graph retirement
++
++`encoder_private_graph_lifetime: true` opts both Code2Wav encoder construction
++paths into tracked CUDA ownership; it defaults to false. Capture tracks each
++shared, exact-shape and slot sentinel graph before entering CUDA capture, and
++retains declared static capture resources. Warmup/capture interruption retains
++uncertainty and blocks reuse. The private mode requires NVIDIA CUDA; NPU and
++ROCm are outside this control. Default capture behavior is unchanged except
++that shared startup capture now also refuses an already latched failure.
++
++The private V1 vocoder utility accepts `retire_encoder_graphs=true`. Under the
++existing model/worker/output/payload/device/scheduler fences, it deduplicates
++the two backend aliases and retires each unique configured private wrapper.
++The complete registered graph set must match shared, exact and sentinel cache
++owners. Reset all graphs before clearing declared static owners. Active work,
++unknown layouts, missing sentinel ownership or unexpected NPU state refuse.
++Uncertain synchronization/reset/owner changes block reuse without reset retry.
++No combined receipt is returned if only part of the encoder pair completes.
++
++This is terminal close: the retired wrapper rejects capture, replay and eager
++execution; rebuild the stage before further serving. It is not reversible
++pause, cache-preserving resume or automatic rewarm. Private streams remain
++owned; allocator release, stream destruction, external aliases, other codec
++owners, whole-session absence and admission eligibility remain unverified.
++Actual CUDA capture/reset, quality, memory and cadence require the exact-image
++GPU checks. CPU lifecycle tests isolate CUDA APIs and cannot qualify hardware.
++
+ ## Full-duplex MRv2
+ 
+ `minicpmo_4_5_duplex_mrv2.yaml` opts all three CUDA stages into MRv2 and
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index b7e10f1..622abd6 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -379,12 +379,20 @@ class StageEngineCoreProc(EngineCoreProc):
+         return report
+ 
+     def omni_retire_idle_vocoder_prompts(
+-        self, request_ids: list[str], *, retire_whole_euler_graphs: bool = False, retire_auxiliary_graphs: bool = False
++        self,
++        request_ids: list[str],
++        *,
++        retire_whole_euler_graphs: bool = False,
++        retire_auxiliary_graphs: bool = False,
++        retire_encoder_graphs: bool = False,
+     ) -> dict[str, object]:
+         """Retire reference cache artifacts only after idle local scheduler/page fences."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+ 
+-        if type(retire_whole_euler_graphs) is not bool or type(retire_auxiliary_graphs) is not bool:
++        if any(
++            type(value) is not bool
++            for value in (retire_whole_euler_graphs, retire_auxiliary_graphs, retire_encoder_graphs)
++        ):
+             raise ValueError("invalid_graph_retirement_control")
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         scheduler = self.scheduler
+@@ -394,12 +402,14 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("runtime_prompt_scheduler_not_empty")
+         if config.model_config.model_stage != "code2wav" or config.model_config.worker_type != "generation":
+             raise NotImplementedError("runtime_prompt_core_layout_unavailable")
+-        if retire_whole_euler_graphs or retire_auxiliary_graphs:
++        if retire_whole_euler_graphs or retire_auxiliary_graphs or retire_encoder_graphs:
+             options = {}
+             if retire_whole_euler_graphs:
+                 options["retire_whole_euler_graphs"] = True
+             if retire_auxiliary_graphs:
+                 options["retire_auxiliary_graphs"] = True
++            if retire_encoder_graphs:
++                options["retire_encoder_graphs"] = True
+             results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4, kwargs=options)
+         else:
+             results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4)
+@@ -411,6 +421,7 @@ class StageEngineCoreProc(EngineCoreProc):
+             or set(report)
+             - ({"whole_euler_graphs"} if retire_whole_euler_graphs else set())
+             - ({"auxiliary_codec_graphs"} if retire_auxiliary_graphs else set())
++            - ({"encoder_graphs"} if retire_encoder_graphs else set())
+             != {
+                 "schema_version",
+                 "scope",
+@@ -457,6 +468,16 @@ class StageEngineCoreProc(EngineCoreProc):
+             )
+ 
+             require_auxiliary_codec_report(report.get("auxiliary_codec_graphs"))
++        if retire_encoder_graphs:
++            from vllm_omni.model_executor.models.minicpmo_4_5.encoder_graph_lifetime import (
++                require_encoder_retirement_report,
++            )
++
++            encoders = report.get("encoder_graphs")
++            if type(encoders) is not list or not 1 <= len(encoders) <= 2:
++                raise RuntimeError("private_encoder_reports_invalid")
++            for encoder in encoders:
++                require_encoder_retirement_report(encoder)
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         if (
+             self.scheduler is not scheduler
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+index a1945f4..1b1dfae 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+@@ -396,6 +396,7 @@ class BatchedToken2Wav(nn.Module):
+                 rows=encoder_cfg.get("rows", [1]),
+                 max_graphs=int(encoder_cfg.get("max_graphs", 8)),
+                 capture_after=int(encoder_cfg.get("capture_after", 2)),
++                private_graph_lifetime=encoder_cfg.get("private_graph_lifetime", False),
+                 capture_after_precapture=bool(encoder_cfg.get("capture_after_precapture", False)),
+                 eager_min_batch=int(encoder_cfg.get("eager_min_batch", 8)),
+             )
+@@ -825,6 +826,7 @@ class BatchedToken2Wav(nn.Module):
+         graphs = self._chunk_encoder_graph or FlowEncoderGraphs(
+             functools.partial(self._encode_chunk_eager, last_chunk=False),
+             chunk_forward=self._encode_chunk_eager,
++            private_graph_lifetime=config.get("private_graph_lifetime", False),
+         )
+         graphs.rows = tuple(sorted(set(config.get("rows") or [1])))
+         graphs.token_widths = tuple(
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph_lifetime.py b/vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph_lifetime.py
+new file mode 100644
+index 0000000..52696ec
+--- /dev/null
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph_lifetime.py
+@@ -0,0 +1,284 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Terminal retirement of one private FlowEncoderGraphs owner, under the model barrier."""
++
++from __future__ import annotations
++
++import threading
++from collections import OrderedDict
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++from functools import wraps
++from typing import TYPE_CHECKING
++
++import torch
++
++if TYPE_CHECKING:
++    from .flow_encoder_graph import FlowEncoderGraphs
++
++
++def encoder_operation(method: Callable) -> Callable:
++    @wraps(method)
++    def guarded(self, *args, **kwargs):
++        lifetime = self._encoder_lifetime
++        if lifetime is None:
++            return method(self, *args, **kwargs)
++        with lifetime.operation():
++            return method(self, *args, **kwargs)
++
++    return guarded
++
++
++class EncoderGraphLifetime:
++    """Retain partial captures; successful retirement is terminal, never an eager fallback."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._thread: int | None = None
++        self._depth = 0
++        self._retiring = False
++        self._retired = False
++        self._failed = False
++        self._graphs: dict[int, torch.cuda.CUDAGraph] = {}
++        self._resources: list[object] = []
++        self._streams: dict[int, torch.cuda.Stream] = {}
++
++    @contextmanager
++    def operation(self) -> Iterator[None]:
++        thread = threading.get_ident()
++        with self._lock:
++            if self._failed or self._retired or self._retiring:
++                raise RuntimeError("encoder_graph_lifetime_unavailable_rebuild_stage")
++            if self._depth and self._thread != thread:
++                raise RuntimeError("encoder_graph_operation_busy")
++            self._thread = thread
++            self._depth += 1
++        try:
++            yield
++        except BaseException:
++            with self._lock:
++                self._failed = True
++            raise
++        finally:
++            with self._lock:
++                self._depth -= 1
++                if not self._depth:
++                    self._thread = None
++
++    def require_cuda(self, device: torch.device) -> None:
++        if device.type != "cuda" or torch.version.hip is not None:
++            raise NotImplementedError("encoder_private_retirement_requires_nvidia_cuda")
++
++    def hold(self, *resources: object) -> None:
++        if len(self._resources) + len(resources) > 32768:
++            raise RuntimeError("encoder_graph_resource_limit")
++        self._resources.extend(resources)
++
++    def stream(self, stream: torch.cuda.Stream) -> None:
++        if len(self._streams) >= 4096 and id(stream) not in self._streams:
++            raise RuntimeError("encoder_graph_stream_limit")
++        self._streams[id(stream)] = stream
++
++    def track(self, graph: torch.cuda.CUDAGraph) -> None:
++        if type(graph) is not torch.cuda.CUDAGraph or id(graph) in self._graphs or len(self._graphs) >= 4096:
++            raise RuntimeError("encoder_graph_capture_identity_or_limit")
++        self._graphs[id(graph)] = graph
++
++    def retire(
++        self, owner: FlowEncoderGraphs, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        """Reset shared, exact and sentinel graphs before releasing any declared static owner."""
++        if torch.cuda.is_current_stream_capturing():
++            raise RuntimeError("encoder_graph_retirement_during_capture")
++        with self._lock:
++            if self._failed or self._retired or self._retiring or self._depth:
++                raise RuntimeError("encoder_graph_lifetime_unavailable_rebuild_stage")
++            self._retiring = True
++        try:
++            before, graphs, counts = encoder_snapshot(owner, self)
++            require_idle()
++            # A busy precondition permits an explicit later attempt; no physical teardown began.
++            try:
++                synchronize()
++
++                def check():
++                    require_idle()
++                    if encoder_snapshot(owner, self)[0] != before:
++                        raise RuntimeError("encoder_graph_owner_changed_at_fence")
++
++                check()
++                for graph in graphs:
++                    graph.reset()
++                check()
++                owner.graphs.clear()
++                owner.exact_graphs.clear()
++                owner._slots.clear()
++                owner._storage.clear()
++                owner.seen.clear()
++                owner._held = ()
++                owner._pool = owner._capture_stream = owner._caller_stream = None
++                owner._amp = owner._precision = None
++                owner.enabled = owner.capture_on_request = False
++                self._graphs.clear()
++                self._resources.clear()
++                self._retired = True
++            except BaseException:
++                self._failed = True
++                raise
++            return encoder_retirement_report(counts)
++        finally:
++            with self._lock:
++                self._retiring = False
++
++
++def encoder_snapshot(
++    owner: FlowEncoderGraphs, lifetime: EncoderGraphLifetime
++) -> tuple[tuple[object, ...], tuple[torch.cuda.CUDAGraph, ...], tuple[int, int, int]]:
++    """Bounded declared owner metadata only; never read device contents or prove external aliases."""
++    from .encoder_graph import NPUEncoderGraphRunners
++
++    if (
++        owner._encoder_lifetime is not lifetime
++        or type(owner.graphs) is not dict
++        or type(owner.exact_graphs) is not dict
++        or type(owner._slots) is not list
++        or type(owner._storage) is not dict
++        or set(owner._storage) != ({"tokens", "cnn", "att", "hidden", "new_cnn", "new_att"} if owner.graphs else set())
++        or not all(isinstance(tensor, torch.Tensor) for tensor in owner._storage.values())
++        or type(owner._held) is not tuple
++        or not all(isinstance(tensor, torch.Tensor) for tensor in owner._held)
++        or type(owner.seen) is not OrderedDict
++        or len(owner.seen) > 32768
++        or len(owner.graphs) + 2 * len(owner.exact_graphs) > 4096
++        or len(owner._slots) != len(owner.exact_graphs)
++        or type(owner._npu_runners) is not NPUEncoderGraphRunners
++        or type(owner._npu_runners.runners) is not dict
++        or owner._npu_runners.runners
++        or type(owner._npu_pe) is not dict
++        or owner._npu_pe
++        or owner._failed is not False
++    ):
++        raise RuntimeError("encoder_graph_owner_schema_unavailable")
++    graphs, streams = [], []
++    if owner.graphs:
++        if owner._pool is None or owner._capture_stream is None:
++            raise RuntimeError("encoder_shared_capture_owners_missing")
++        streams.append(owner._capture_stream)
++    for entry in owner.graphs.values():
++        if (
++            type(entry) is not tuple
++            or len(entry) != 2
++            or type(entry[1]) is not dict
++            or set(entry[1]) != {"tokens", "cnn", "att", "hidden", "new_cnn", "new_att"}
++            or not all(isinstance(tensor, torch.Tensor) for tensor in entry[1].values())
++        ):
++            raise RuntimeError("encoder_shared_graph_schema_unavailable")
++        graphs.append(entry[0])
++    for entry, slot in zip(owner.exact_graphs.values(), owner._slots, strict=True):
++        if (
++            type(entry) is not tuple
++            or len(entry) != 4
++            or type(entry[1]) is not tuple
++            or len(entry[1]) != 3
++            or not all(t is None or isinstance(t, torch.Tensor) for t in entry[1])
++            or type(entry[2]) not in {tuple, list}
++            or len(entry[2]) != 3
++            or not all(isinstance(t, torch.Tensor) for t in entry[2])
++            or type(entry[3]) is not tuple
++            or not all(isinstance(t, torch.Tensor) for t in entry[3])
++            or type(slot) is not tuple
++            or len(slot) != 6
++            or slot[1] is None
++            or not isinstance(slot[3], torch.Tensor)
++            or not isinstance(slot[4], torch.Tensor)
++            or getattr(entry[0], "_capture_stream_owner", None) is not slot[5]
++            or getattr(slot[2], "_capture_stream_owner", None) is not slot[5]
++        ):
++            raise RuntimeError("encoder_exact_graph_schema_unavailable")
++        lifetime.require_cuda(slot[0])
++        graphs.extend((entry[0], slot[2]))
++        streams.append(slot[5])
++    if (
++        any(type(graph) is not torch.cuda.CUDAGraph for graph in graphs)
++        or len({id(graph) for graph in graphs}) != len(graphs)
++        or {id(graph) for graph in graphs} != set(lifetime._graphs)
++        or any(lifetime._graphs[id(graph)] is not graph for graph in graphs)
++        or len({id(stream) for stream in streams}) != len(streams)
++        or any(lifetime._streams.get(id(stream)) is not stream for stream in streams)
++    ):
++        raise RuntimeError("encoder_graph_generation_ownership_incomplete")
++
++    def identity(value: object, depth: int = 0) -> object:
++        if depth > 6:
++            raise RuntimeError("encoder_graph_metadata_depth")
++        if type(value) in {dict, OrderedDict, tuple, list}:
++            if len(value) > 32768:
++                raise RuntimeError("encoder_graph_metadata_limit")
++            values = value.items() if type(value) in {dict, OrderedDict} else enumerate(value)
++            return (id(value), tuple((key, identity(item, depth + 1)) for key, item in values))
++        return id(value)
++
++    fields = (
++        owner.graphs,
++        owner.exact_graphs,
++        owner._slots,
++        owner._storage,
++        owner._held,
++        owner._pool,
++        owner._capture_stream,
++        owner._caller_stream,
++        owner._precision,
++        owner._amp,
++        owner.enabled,
++        owner.capture_on_request,
++        owner._npu_runners,
++        owner._npu_pe,
++        owner._npu_runners.runners,
++        owner.seen,
++        lifetime._graphs,
++        lifetime._resources,
++        lifetime._streams,
++        lifetime._failed,
++        lifetime._retired,
++    )
++    return (
++        tuple(identity(field) for field in fields),
++        tuple(graphs),
++        (len(owner.graphs), len(owner.exact_graphs), len(owner._slots)),
++    )
++
++
++def encoder_retirement_report(counts: tuple[int, int, int]) -> dict[str, object]:
++    return {
++        "schema_version": 1,
++        "scope": "terminal_private_flow_encoder_graphs_and_declared_static_owners_only",
++        "retired_shared_graphs": counts[0],
++        "retired_exact_graphs": counts[1],
++        "retired_sentinel_graphs": counts[2],
++        "terminal_rebuild_required": True,
++        "declared_graph_owners_retired": True,
++        "stream_destruction_verified": False,
++        "allocator_release_verified": False,
++        "other_codec_owners_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
++
++
++def require_encoder_retirement_report(report: object) -> None:
++    if type(report) is not dict or set(report) != set(encoder_retirement_report((0, 0, 0))):
++        raise RuntimeError("private_encoder_report_invalid")
++    counts = tuple(
++        report.get(key) for key in ("retired_shared_graphs", "retired_exact_graphs", "retired_sentinel_graphs")
++    )
++    if (
++        any(type(count) is not int or not 0 <= count <= 4096 for count in counts)
++        or counts[1] != counts[2]
++        or sum(counts) > 4096
++        or type(report["schema_version"]) is not int
++        or any(
++            report[key] is not value if type(value) is bool else report[key] != value
++            for key, value in encoder_retirement_report(counts).items()
++        )
++    ):
++        raise RuntimeError("private_encoder_report_invalid")
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/flow_encoder_graph.py b/vllm_omni/model_executor/models/minicpmo_4_5/flow_encoder_graph.py
+index 68e0f43..f25b74c 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/flow_encoder_graph.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/flow_encoder_graph.py
+@@ -28,6 +28,7 @@ from vllm.logger import init_logger
+ 
+ from .cuda_graph_wrapper import _graph_api, _graph_execution_context
+ from .encoder_graph import NPUEncoderGraphRunners
++from .encoder_graph_lifetime import EncoderGraphLifetime, encoder_operation
+ 
+ logger = init_logger(__name__)
+ 
+@@ -110,7 +111,11 @@ class FlowEncoderGraphs:
+         capture_after_precapture: bool = False,
+         eager_min_batch: int | None = None,
+         chunk_forward: Callable | None = None,
++        private_graph_lifetime: bool = False,
+     ) -> None:
++        if type(private_graph_lifetime) is not bool:
++            raise ValueError("encoder_private_graph_lifetime_must_be_boolean")
++        self._encoder_lifetime = EncoderGraphLifetime() if private_graph_lifetime else None
+         self.encode_fn = encode_fn
+         self.rows = tuple(sorted({int(r) for r in rows if int(r) > 0}))
+         self.lookahead, self.upsample = int(lookahead), int(upsample)
+@@ -174,9 +179,13 @@ class FlowEncoderGraphs:
+                 )
+             target.copy_(value)
+ 
++    @encoder_operation
+     def _record(self, views: dict[str, torch.Tensor]) -> Any:
+         """Warm up on a side stream, then capture into the shared private pool."""
+         device = views["att"].device
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(device)
++            self._encoder_lifetime.hold(views)
+         api = _graph_api(device)
+         current = api.current_stream(device)
+         if self._capture_stream is None:
+@@ -186,6 +195,8 @@ class FlowEncoderGraphs:
+                 else _new_capture_stream(device)
+             )
+         side = self._capture_stream
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.stream(side)
+         side.wait_stream(current)
+         amp, dtype = torch.is_autocast_enabled(device.type), torch.get_autocast_dtype(device.type)
+         with (
+@@ -200,6 +211,8 @@ class FlowEncoderGraphs:
+         if self._pool is None:
+             self._pool = api.graph_pool_handle()
+         graph = api.NPUGraph() if device.type == "npu" else api.CUDAGraph()
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.track(graph)
+         with (
+             _graph_execution_context(device),
+             torch.autocast(device.type, enabled=amp, dtype=dtype, cache_enabled=False),
+@@ -209,6 +222,7 @@ class FlowEncoderGraphs:
+         current.wait_stream(side)
+         return graph
+ 
++    @encoder_operation
+     def capture(
+         self,
+         keys: Iterable[tuple[int, int, int]],
+@@ -221,6 +235,10 @@ class FlowEncoderGraphs:
+         cnn_dtype: torch.dtype | None = None,
+     ) -> int:
+         """Capture ``keys``, all or none; ``cnn_shape`` ``(channels, width)``, ``att_layout`` ``(depth, heads, 2D)``."""
++        if self._failed:
++            raise RuntimeError("Code2Wav encoder graph capture failed; restart the stage before retrying")
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(device)
+         if self.graphs:
+             raise RuntimeError("flow encoder graphs are already captured")
+         depth, heads, att_width = att_layout
+@@ -243,6 +261,8 @@ class FlowEncoderGraphs:
+             key=lambda key: (key[0] * (key[2] + self.output_frames(key[1])), key[0] * key[1]),
+             reverse=True,
+         )
++        if self._encoder_lifetime is not None and len(keys) > 4096:
++            raise RuntimeError("encoder_shared_graph_limit")
+         if not keys:
+             return 0
+         layouts = [shapes(key) for key in keys]
+@@ -273,9 +293,10 @@ class FlowEncoderGraphs:
+                 self.graphs[key] = (self._record(views), views)
+         except Exception:
+             # A partial set would replay some shapes and not others.
+-            self.graphs.clear()
+-            self._storage.clear()
+-            self._pool = None
++            if self._encoder_lifetime is None:
++                self.graphs.clear()
++                self._storage.clear()
++                self._pool = None
+             self.enabled = False
+             self._failed = True
+             raise
+@@ -286,6 +307,7 @@ class FlowEncoderGraphs:
+         """Bytes of the shared static inputs and results (not the private pool)."""
+         return sum(t.numel() * t.element_size() for t in self._storage.values())
+ 
++    @encoder_operation
+     def run(
+         self,
+         tokens: torch.Tensor,
+@@ -299,6 +321,8 @@ class FlowEncoderGraphs:
+         """
+         if self._failed:
+             raise RuntimeError("Code2Wav encoder graph capture failed; restart the stage before retrying")
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(tokens.device)
+         if tokens.device.type in {"cuda", "npu"} and self._caller_stream is not None:
+             stream = _graph_api(tokens.device).current_stream(tokens.device)
+             stream_attr = "npu_stream" if tokens.device.type == "npu" else "cuda_stream"
+@@ -365,9 +389,12 @@ class FlowEncoderGraphs:
+         self.replays += 1
+         return views["hidden"], views["new_cnn"], views["new_att"]
+ 
++    @encoder_operation
+     def __call__(self, tokens, *, last_chunk, cnn_cache, att_cache, position_tables=(), shared_checked=False):
+         if self._failed:
+             raise RuntimeError("Code2Wav encoder graph capture failed; restart the stage before retrying")
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(tokens.device)
+         if (
+             self.graphs
+             and not shared_checked
+@@ -572,6 +599,7 @@ class FlowEncoderGraphs:
+                 len(self.exact_graphs) + len(self._npu_pe),
+             )
+ 
++    @encoder_operation
+     def capture_now(self, tokens, *, last_chunk, cnn_cache, att_cache, position_tables=()):
+         """Capture this exact CUDA shape immediately, skipping admission.
+ 
+@@ -580,6 +608,8 @@ class FlowEncoderGraphs:
+         """
+         if self._failed:
+             raise RuntimeError("Code2Wav encoder graph capture failed; restart the stage before retrying")
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(tokens.device)
+         if tokens.device.type != "cuda" or torch.version.hip is not None:
+             return False
+         shape = getattr(tokens, "shape", None)
+@@ -618,6 +648,7 @@ class FlowEncoderGraphs:
+             tuple((id(x), x.data_ptr(), x.shape, x.dtype, x.device) for x in position_tables),
+         )
+ 
++    @encoder_operation
+     def _install_capture(self, key, inputs, last_chunk, amp, dtype, position_tables):
+         slot = len(self._slots)
+         self._slots.append(None)
+@@ -628,13 +659,19 @@ class FlowEncoderGraphs:
+         logger.info("Code2Wav encoder captured CUDA graph %d/%d", len(self.exact_graphs), self.max_graphs)
+         return entry
+ 
++    @encoder_operation
+     def _ensure_pool(self, device, slot):
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.require_cuda(device)
+         existing = self._slots[slot]
+         if existing is not None and existing[0] == device:
+             return existing[1]
+         pool = torch.cuda.graph_pool_handle()
+         stream = _new_capture_stream(device)
+         static = torch.zeros(1, device=device)
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.stream(stream)
++            self._encoder_lifetime.hold(pool, static)
+         stream.wait_stream(torch.cuda.current_stream(device))
+         with torch.cuda.stream(stream):
+             for _ in range(2):
+@@ -642,12 +679,17 @@ class FlowEncoderGraphs:
+             stream.synchronize()
+             sentinel = torch.cuda.CUDAGraph()
+             sentinel._capture_stream_owner = stream
++            if self._encoder_lifetime is not None:
++                self._encoder_lifetime.track(sentinel)
+             with torch.cuda.graph(sentinel, pool=pool, stream=stream):
+                 kept = static + 0
+         torch.cuda.current_stream(device).wait_stream(stream)
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.hold(kept)
+         self._slots[slot] = (device, pool, sentinel, static, kept, stream)
+         return pool
+ 
++    @encoder_operation
+     def _capture(self, inputs, last_chunk, amp, dtype, position_tables, slot):
+         device = inputs[0].device
+         pool = self._ensure_pool(device, slot)
+@@ -655,6 +697,8 @@ class FlowEncoderGraphs:
+         stream.wait_stream(torch.cuda.current_stream(device))
+         with torch.cuda.stream(stream), torch.autocast("cuda", enabled=amp, dtype=dtype, cache_enabled=False):
+             static = tuple(None if x is None else x.clone() for x in inputs)
++            if self._encoder_lifetime is not None:
++                self._encoder_lifetime.hold(static, tuple(position_tables))
+ 
+             def compute():
+                 return self.forward(static[0], last_chunk=last_chunk, cnn_cache=static[1], att_cache=static[2])
+@@ -666,7 +710,19 @@ class FlowEncoderGraphs:
+             stream.synchronize()
+             graph = torch.cuda.CUDAGraph()
+             graph._capture_stream_owner = stream
++            if self._encoder_lifetime is not None:
++                self._encoder_lifetime.track(graph)
+             with torch.cuda.graph(graph, pool=pool, stream=stream):
+                 outputs = compute()
+         torch.cuda.current_stream(device).wait_stream(stream)
++        if self._encoder_lifetime is not None:
++            self._encoder_lifetime.hold(outputs)
+         return graph, static, outputs, tuple(position_tables)
++
++    def retire_idle_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        """Terminal declared-owner retirement; callers must rebuild before serving again."""
++        if type(self._encoder_lifetime) is not EncoderGraphLifetime:
++            raise NotImplementedError("encoder_private_graph_retirement_not_enabled")
++        return self._encoder_lifetime.retire(self, synchronize=synchronize, require_idle=require_idle)
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+index 87f242f..695eab8 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+@@ -488,6 +488,7 @@ class MiniCPMO45Code2Wav(nn.Module):
+         if not encoder_rows or any(row < 1 for row in encoder_rows):
+             raise ValueError("MiniCPM-o code2wav_encoder_graph_rows must be positive")
+         self._chunk_encoder_graph_config = {
++            "private_graph_lifetime": read_bool_flag(extra, "encoder_private_graph_lifetime", False),
+             "enabled": read_bool_flag(extra, "enable_code2wav_encoder_graph", False),
+             "max_graphs": int(extra.get("code2wav_encoder_max_graphs", 8)),
+             "capture_after": int(extra.get("code2wav_encoder_capture_after", 2)),
+@@ -526,6 +527,7 @@ class MiniCPMO45Code2Wav(nn.Module):
+         if any(r < 1 for r in rows):
+             raise ValueError("MiniCPM-o cfm_encoder_graph_rows must be positive")
+         self._encoder_graph_config = {
++            "private_graph_lifetime": read_bool_flag(extra, "encoder_private_graph_lifetime", False),
+             "enabled": read_bool_flag(extra, "cfm_encoder_cuda_graph", False),
+             "rows": [r for r in rows if not max_num_seqs or r <= int(max_num_seqs)],
+             "token_widths": [int(w) for w in extra.get("cfm_encoder_graph_token_widths") or ()],
+@@ -1583,6 +1585,39 @@ class MiniCPMO45Code2Wav(nn.Module):
+             "admission_eligible": False,
+         }
+ 
++    def retire_idle_encoder_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> list[dict[str, object]]:
++        """Terminal close of unique configured encoder wrappers; no whole-session claim."""
++        from .encoder_graph_lifetime import EncoderGraphLifetime
++        from .flow_encoder_graph import FlowEncoderGraphs
++
++        self.retire_idle_runtime_prompts()
++        backend = self.backend
++        if type(backend) is not BatchedToken2Wav:
++            raise NotImplementedError("encoder_graph_backend_unavailable")
++        bindings = (backend._encoder_graphs, backend._chunk_encoder_graph)
++        wrappers = tuple({id(value): value for value in bindings if value is not None}.values())
++        if not wrappers or any(
++            type(value) is not FlowEncoderGraphs or type(value._encoder_lifetime) is not EncoderGraphLifetime
++            for value in wrappers
++        ):
++            raise NotImplementedError("encoder_private_graph_owners_unavailable")
++
++        def check():
++            require_idle()
++            if self.backend is not backend or any(
++                actual is not expected
++                for actual, expected in zip(
++                    (backend._encoder_graphs, backend._chunk_encoder_graph), bindings, strict=True
++                )
++            ):
++                raise RuntimeError("encoder_graph_model_owner_changed_at_fence")
++
++        reports = [value.retire_idle_graphs(synchronize=synchronize, require_idle=check) for value in wrappers]
++        check()
++        return reports
++
+     def on_requests_added(self, prewarms: list[OmniRequestPrewarm]) -> None:
+         """Queue reference prefetches for new async-chunk placeholders.
+ 
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 014ffb5..d13c0ab 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -147,12 +147,19 @@ class OmniGPUWorkerBase(GPUWorker):
+         return report
+ 
+     def retire_idle_vocoder_prompts(
+-        self, *, retire_whole_euler_graphs: bool = False, retire_auxiliary_graphs: bool = False
++        self,
++        *,
++        retire_whole_euler_graphs: bool = False,
++        retire_auxiliary_graphs: bool = False,
++        retire_encoder_graphs: bool = False,
+     ) -> dict[str, object]:
+         """Retire only declared runtime-reference artifacts on the paused owner thread."""
+         from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
+ 
+-        if type(retire_whole_euler_graphs) is not bool or type(retire_auxiliary_graphs) is not bool:
++        if any(
++            type(value) is not bool
++            for value in (retire_whole_euler_graphs, retire_auxiliary_graphs, retire_encoder_graphs)
++        ):
+             raise ValueError("invalid_graph_retirement_control")
+         runner, config = self.model_runner, self.vllm_config
+         model = runner.model
+@@ -182,6 +189,10 @@ class OmniGPUWorkerBase(GPUWorker):
+             report["auxiliary_codec_graphs"] = model.retire_idle_auxiliary_graphs(
+                 synchronize=self.synchronize_device, require_idle=self.inspect_payload_transport_idle
+             )
++        if retire_encoder_graphs:
++            report["encoder_graphs"] = model.retire_idle_encoder_graphs(
++                synchronize=self.synchronize_device, require_idle=self.inspect_payload_transport_idle
++            )
+         self.inspect_payload_transport_idle()
+         if (
+             self.model_runner is not runner

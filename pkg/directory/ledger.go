@@ -87,7 +87,7 @@ func (m *MemLedger) Heartbeat(_ context.Context, sessionID, ownerRunner string, 
 	if cur.OwnerRunner != ownerRunner {
 		return ErrNotOwner
 	}
-	if now.After(cur.ExpiresAt) {
+	if !now.Before(cur.ExpiresAt) {
 		return &StaleEpochError{SessionID: sessionID, Expected: cur.Epoch, Current: cur.Epoch}
 	}
 
@@ -116,7 +116,7 @@ func (m *MemLedger) SweepExpired(_ context.Context, now time.Time) ([]Epoch, err
 
 	var expired []Epoch
 	for _, cur := range m.epochs {
-		if now.After(cur.ExpiresAt) {
+		if !now.Before(cur.ExpiresAt) {
 			expired = append(expired, cur)
 		}
 	}

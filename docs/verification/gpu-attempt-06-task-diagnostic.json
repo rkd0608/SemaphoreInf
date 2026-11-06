@@ -1,0 +1,45 @@
+{
+  "sandbox_id": "sb-DlXeo1Nv9pPt4E0QH220AC",
+  "task_lookup": {
+    "task_id": "ta-01M6KA1E3H12TA9R9SC9QV3VSS",
+    "task_result": {
+      "status": "GENERIC_STATUS_TERMINATED",
+      "exception": "Container terminated due to user termination request"
+    }
+  },
+  "task_info": {
+    "id": "ta-01M6KA1E3H12TA9R9SC9QV3VSS",
+    "started_at": 1793796916.111465,
+    "finished_at": 1793798846.814286,
+    "result": {
+      "status": "GENERIC_STATUS_TERMINATED",
+      "exception": "Container terminated due to user termination request"
+    },
+    "enqueued_at": 1793796913.373714,
+    "gpu_type": "H100",
+    "sandbox_id": "sb-DlXeo1Nv9pPt4E0QH220AC",
+    "gpu_config": {
+      "count": 1,
+      "gpu_type": "H100"
+    }
+  },
+  "resource_usage": {
+    "cpu_core_nanosecs": "1760001851081",
+    "mem_gib_nanosecs": "14080014808654",
+    "gpu_nanosecs": "440000462770",
+    "gpu_type": "H100"
+  },
+  "configured_timeout_secs": 4800,
+  "configured_idle_timeout_secs": 60,
+  "listed_task_info": {
+    "id": "ta-01M6KA1E3H12TA9R9SC9QV3VSS",
+    "started_at": 1793796916.111465,
+    "finished_at": 1793798846.814286,
+    "result": {
+      "status": "GENERIC_STATUS_TERMINATED",
+      "exception": "Container terminated due to user termination request"
+    },
+    "enqueued_at": 1793796913.373714,
+    "gpu_type": "H100"
+  }
+}

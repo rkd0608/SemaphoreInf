@@ -1,0 +1,13 @@
+--- a/vllm_omni/engine/duplex/session/runner.py
++++ b/vllm_omni/engine/duplex/session/runner.py
+@@ -341,7 +341,9 @@
+             raise BarrierError("session_input_buffer_not_idle")
+         if self.model_state.committed_audio_payload is not None or self.model_state.deferred_response_create:
+             raise BarrierError("session_committed_input_pending")
+-        if self.model_state.context_locked or self.control._detector is not None or len(self.tool_calls):
++        # context_locked is a sticky instructions-policy latch set by an accepted
++        # append. Initialized resident context is compatible with an idle barrier.
++        if self.control._detector is not None or len(self.tool_calls):
+             raise BarrierError("session_policy_owners_not_idle")
+         if self.model._input_transcriptions:
+             raise BarrierError("session_transcription_not_idle")

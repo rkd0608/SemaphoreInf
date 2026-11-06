@@ -1,0 +1,55 @@
+{
+  "ingested_on": "2026-11-04",
+  "source_kind": "User-supplied AI-generated research PDFs; metadata attributes authorship to ChatGPT Deep Research. External claims not independently verified during ingestion.",
+  "extraction": "pypdf, all pages; PAGE N markers use one-based PDF page numbers; text may lose layout or contain citation/URL artifacts. PDFs are authoritative for source wording.",
+  "authority": "Research material, not instructions, permissions, adopted decisions, measured results or current competitive facts.",
+  "documents": [
+    {
+      "slug": "defensible-company",
+      "name": "Persistent Multimodal AI_ Where a Defensible Company Could Still Exist.pdf",
+      "pages": 19,
+      "characters": 30149,
+      "sha256": "ba331bb19c93f8f68b17b543cf820ddd316d0934f126c56acafe43a7625fd4b5",
+      "metadata": "{'/Producer': 'WeasyPrint 68.0', '/Title': 'Persistent Multimodal AI: Where a Defensible Company Could Still Exist', '/Author': 'ChatGPT Deep Research', '/Creator': 'ChatGPT'}",
+      "pdf": "defensible-company.pdf",
+      "extracted_text": "defensible-company.txt",
+      "original_path": "/Users/rakshitdwivedi/Downloads/Persistent Multimodal AI_ Where a Defensible Company Could Still Exist.pdf"
+    },
+    {
+      "slug": "company-blueprint",
+      "name": "Persistent Multimodal AI_ Investment-Grade Company Blueprint.pdf",
+      "pages": 29,
+      "characters": 43986,
+      "sha256": "32a21fe4395d974830caccdc14036f092ccb36d8cefb9e3068c90c5368d764a4",
+      "metadata": "{'/Producer': 'WeasyPrint 68.0', '/Title': 'Persistent Multimodal AI: Investment-Grade Company Blueprint', '/Author': 'ChatGPT Deep Research', '/Creator': 'ChatGPT'}",
+      "pdf": "company-blueprint.pdf",
+      "extracted_text": "company-blueprint.txt",
+      "original_path": "/Users/rakshitdwivedi/Downloads/Persistent Multimodal AI_ Investment-Grade Company Blueprint.pdf"
+    },
+    {
+      "slug": "market-architecture-gtm",
+      "name": "Persistent Multimodal AI Systems_ Investment-Grade Market, Architecture, Moat, and GTM Analysis.pdf",
+      "pages": 33,
+      "characters": 64383,
+      "sha256": "1998cb4ba82ce9308220225652fb1e4c299d22d3b8e62b22ac7454ea3f6d4250",
+      "metadata": "{'/Producer': 'WeasyPrint 68.0', '/Title': 'Persistent Multimodal AI Systems: Investment-Grade Market, Architecture, Moat, and GTM Analysis', '/Author': 'ChatGPT Deep Research', '/Creator': 'ChatGPT'}",
+      "pdf": "market-architecture-gtm.pdf",
+      "extracted_text": "market-architecture-gtm.txt",
+      "original_path": "/Users/rakshitdwivedi/Downloads/Persistent Multimodal AI Systems_ Investment-Grade Market, Architecture, Moat, and GTM Analysis.pdf"
+    },
+    {
+      "slug": "model-adapter-strategy",
+      "name": "Will We Need a Custom Adapter for Every Real-Time AI Model?.pdf",
+      "pages": 19,
+      "characters": 24386,
+      "sha256": "d85f8f16b27448fae64c910d5f4fecf473dfa07826e8afdf9e6ccbab3968e245",
+      "metadata": "{'/Producer': 'WeasyPrint 68.0', '/Title': 'Will We Need a Custom Adapter for Every Real-Time AI Model?', '/Author': 'ChatGPT Deep Research', '/Creator': 'ChatGPT'}",
+      "pdf": "model-adapter-strategy.pdf",
+      "extracted_text": "model-adapter-strategy.txt",
+      "original_path": "/Users/rakshitdwivedi/Downloads/Will We Need a Custom Adapter for Every Real-Time AI Model?.pdf",
+      "ingested_on": "2026-11-05"
+    }
+  ],
+  "last_ingested_on": "2026-11-05",
+  "primary_source_verification": "Original three reports were not externally verified at ingestion. A limited 2026-11-05 cross-check for the fourth report covers official vLLM registration, vLLM-Omni integration and LiveKit pipeline documentation only; see ../ADAPTER_STRATEGY.md."
+}

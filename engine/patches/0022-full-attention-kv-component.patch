@@ -1,0 +1,660 @@
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -301,6 +301,12 @@
+         from vllm_omni.worker.stage0_capture import capture_core_component
+ 
+         return capture_core_component(self, request_ids, binding)
++
++    def omni_capture_ar_kv_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private scheduler-planned KV capture, not complete request/session recovery."""
++        from vllm_omni.worker.stage0_capture import capture_core_component
++
++        return capture_core_component(self, request_ids, binding, include_ar_kv=True)
+ 
+     def omni_inspect_scheduler_ownership(self, request_ids: list[str]) -> SchedulerOwnership:
+         """Read an idle paused local core's request/page maps, never allocator mutation."""
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -61,6 +61,12 @@
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+ 
+         return capture_worker_component(self, request_ids, binding)
++
++    def capture_ar_kv_component(self, plan: dict, binding: dict) -> dict:
++        """Private committed full-attention KV capture under the native owner-thread fence."""
++        from vllm_omni.worker.stage0_capture import capture_worker_component
++
++        return capture_worker_component(self, [plan["request_id"]], binding, ar_kv_plan=plan)
+ 
+     def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Internal worker RPC for bounded model-owned state metadata, never a snapshot."""
+diff --git a/vllm_omni/worker/stage0_capture.py b/vllm_omni/worker/stage0_capture.py
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -4,7 +4,7 @@
+ 
+ No frontend publication or restore activation is implemented here. The caller must own the native
+ session barrier/lease; the core checks local scheduling, not platform authority or heard frontiers.
+-The component codec still rejects CUDA tensors. No request, cache or output is retired to make it pass.
++Host-copy providers are explicit; their CUDA behavior is not hardware-qualified. No resident state is retired.
+ """
+ 
+ from __future__ import annotations
+@@ -82,7 +82,7 @@
+     return identity, snapshot
+ 
+ 
+-def validate_capture_result(result, binding: dict) -> dict:
++def validate_capture_result(result, binding: dict, *, scope: str = "stage0_host_component_only") -> dict:
+     """Bound private RPC bytes and claims without logging raw state or treating them as recovery."""
+     expected = {
+         "schema_version",
+@@ -100,7 +100,8 @@
+     _require(
+         type(result["schema_version"]) is int
+         and result["schema_version"] == 1
+-        and result["scope"] == "stage0_cpu_component_only"
++        and scope in {"stage0_host_component_only", "ar_full_attention_kv_component"}
++        and result["scope"] == scope
+         and type(result["stage_id"]) is int
+         and result["stage_id"] == 0
+         and type(result["worker_rank"]) is int
+@@ -118,9 +119,12 @@
+     return result
+ 
+ 
+-def capture_worker_component(worker, request_ids: list[str], binding: dict) -> dict:
++def capture_worker_component(worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None) -> dict:
+     """Capture a selected resident owner on the worker thread; leave every live map untouched."""
+-    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import MiniCPMO45Stage0DuplexRuntime
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import (
++        MiniCPMO45Stage0DuplexRuntime,
++        _MiniCPMO45Stage0SessionState,
++    )
+     from vllm_omni.model_executor.models.minicpmo_4_5.duplex.state_codec import (
+         CodecLimits,
+         export_stage0_state,
+@@ -148,6 +152,10 @@
+     sessions = helper.sessions
+     _require(type(sessions) is dict and set(sessions) == {identity.session_id}, "stage0_capture_session_set")
+     state = sessions[identity.session_id]
++    _require(
++        type(state) is _MiniCPMO45Stage0SessionState and state.session_id == identity.session_id,
++        "stage0_capture_state_owner",
++    )
+     mapping = getattr(model, "_minicpmo45_duplex_request_sessions", None)
+     _require(
+         type(mapping) is dict
+@@ -195,6 +203,8 @@
+         )
+         _require(
+             getattr(runner, "execute_model_state", None) is None
++            and state.current_turn_ended is True
++            and state.staged_prefill is None
+             and getattr(model, "_minicpmo45_duplex_pending_samples", None) is None
+             and type(helper._prefetched_vision) is dict
+             and not helper._prefetched_vision,
+@@ -205,12 +215,24 @@
+     check()
+     worker.synchronize_device()
+     check()
+-    data = export_stage0_state(state, binding=identity, limits=CodecLimits(max_bytes=MAX_COMPONENT_BYTES))
++    if ar_kv_plan is None:
++        data = export_stage0_state(
++            state,
++            binding=identity,
++            limits=CodecLimits(max_bytes=MAX_COMPONENT_BYTES),
++            copy_to_host=lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False),
++        )
++        scope = "stage0_host_component_only"
++    else:
++        from vllm_omni.worker.ar_kv_codec import export_ar_kv_component
++
++        data = export_ar_kv_component(runner, ar_kv_plan, binding_snapshot, require_idle=check)
++        scope = "ar_full_attention_kv_component"
+     check()
+     return validate_capture_result(
+         {
+             "schema_version": 1,
+-            "scope": "stage0_cpu_component_only",
++            "scope": scope,
+             "stage_id": 0,
+             "worker_rank": 0,
+             "binding": binding_snapshot,
+@@ -220,11 +242,12 @@
+             "admission_eligible": False,
+             "target_installed": False,
+         },
+-        binding,
+-    )
+-
+-
+-def capture_core_component(core, request_ids: list[str], binding: dict) -> dict:
++        binding_snapshot,
++        scope=scope,
++    )
++
++
++def capture_core_component(core, request_ids: list[str], binding: dict, *, include_ar_kv: bool = False) -> dict:
+     """Route synchronously only from a paused local native core; preserve resident scheduler state."""
+     from vllm.v1.core.sched.interface import PauseState
+     from vllm.v1.executor.uniproc_executor import UniProcExecutor
+@@ -233,6 +256,7 @@
+     from vllm_omni.model_executor.state_inventory import validate_request_ids
+ 
+     validate_request_ids(request_ids)
++    _require(type(include_ar_kv) is bool, "stage0_capture_component_selector")
+     selected_ids = request_ids.copy()
+     _identity, binding_snapshot = _capture_binding(binding)
+     config, scheduler, executor = core.vllm_config, core.scheduler, core.model_executor
+@@ -282,7 +306,19 @@
+         _require(type(registry) is ExecutionFutureRegistry, "stage0_capture_executor_registry")
+     with registry.observe_idle() if type(registry) is ExecutionFutureRegistry else nullcontext():
+         check()
+-        result = executor.collective_rpc("capture_stage0_component", timeout=4, args=(request_ids, binding))
++        if include_ar_kv:
++            from vllm_omni.worker.ar_kv_codec import make_capture_plan
++
++            _require(len(request_ids) == 1, "kv_codec_single_request")
++            plan, recheck = make_capture_plan(scheduler, request_ids[0])
++            result = executor.collective_rpc("capture_ar_kv_component", timeout=4, args=(plan, binding))
++            recheck()
++        else:
++            result = executor.collective_rpc("capture_stage0_component", timeout=4, args=(request_ids, binding))
+         check()
+     _require(type(result) is list and len(result) == 1, "stage0_capture_worker_count")
+-    return validate_capture_result(result[0], binding_snapshot)
++    return validate_capture_result(
++        result[0],
++        binding_snapshot,
++        scope="ar_full_attention_kv_component" if include_ar_kv else "stage0_host_component_only",
++    )
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
+@@ -255,8 +255,9 @@
+ 
+ 
+ class _Writer:
+-    def __init__(self, limits: CodecLimits):
++    def __init__(self, limits: CodecLimits, copy_to_host: Callable | None = None):
+         self.limits = limits
++        self.copy_to_host = copy_to_host
+         self.descriptors: list[TensorDescriptor] = []
+         self.payloads: list[bytes] = []
+         self.memo: dict[int, tuple[object, int]] = {}
+@@ -294,7 +295,10 @@
+             )
+             value = torch.from_numpy(value.copy())
+         _require(type(value) is torch.Tensor, "unsupported_state_value")
+-        _require(value.device.type == "cpu", "cuda_codec_unqualified")
++        _require(
++            value.device.type in ("cpu", "cuda") and (value.device.type == "cpu" or self.copy_to_host is not None),
++            "cuda_copy_provider_required",
++        )
+         _require(value.layout == torch.strided and value.dtype in DTYPES.values(), "tensor_type")
+         if id(value) in self.memo:
+             return Node("tensor", index=self.memo[id(value)][1])
+@@ -303,8 +307,17 @@
+         _require(len(self.descriptors) < self.limits.max_tensors, "tensor_count_budget")
+         nbytes = value.numel() * value.element_size()
+         _require(nbytes + self.nbytes <= self.limits.max_bytes, "tensor_byte_budget")
+-        _require(bool(torch.isfinite(value).all()), "nonfinite_tensor")
+-        data = value.detach().contiguous().reshape(-1).view(torch.uint8).numpy().tobytes() if nbytes else b""
++        host = self.copy_to_host(value) if self.copy_to_host is not None else value
++        _require(
++            type(host) is torch.Tensor
++            and host.device.type == "cpu"
++            and host.dtype == value.dtype
++            and host.shape == value.shape
++            and host.layout == torch.strided,
++            "invalid_host_copy",
++        )
++        _require(bool(torch.isfinite(host).all()), "nonfinite_tensor")
++        data = host.detach().contiguous().reshape(-1).view(torch.uint8).numpy().tobytes() if nbytes else b""
+         index = len(self.descriptors)
+         self.descriptors.append(
+             TensorDescriptor(
+@@ -322,7 +335,7 @@
+         return Node("numpy" if numpy else "tensor", index=index)
+ 
+ 
+-def _state_values(state, binding: Stage0Binding, limits: CodecLimits) -> dict:
++def _state_values(state, binding: Stage0Binding, limits: CodecLimits, *, allow_device_copy: bool = False) -> dict:
+     owner, unit, cache_type = _owners()
+     _require(type(state) is owner and set(vars(state)) == STATE_FIELDS, "state_owner_fields")
+     _require(state.session_id == binding.session_id, "session_mismatch")
+@@ -359,7 +372,10 @@
+             "audio_cache_length",
+         )
+         if cache._buffer is not None:
+-            _require(cache._buffer.device.type == "cpu", "cuda_codec_unqualified")
++            _require(
++                cache._buffer.device.type == "cpu" or (cache._buffer.device.type == "cuda" and allow_device_copy),
++                "cuda_copy_provider_required",
++            )
+             _require(
+                 cache._buffer.ndim == 4
+                 and tuple(cache._buffer.shape[:2]) == (cache.num_layers, 2)
+@@ -375,7 +391,7 @@
+         )
+         values["audio_past_key_values"] = {
+             "length": cache.length,
+-            "history": cache.history(cache.length).clone() if cache.length else None,
++            "history": cache.history(cache.length) if cache.length else None,
+         }
+     _validate_values(values, binding, limits)
+     if processor is not None:
+@@ -525,11 +541,13 @@
+         )
+ 
+ 
+-def export_stage0_state(state, *, binding: Stage0Binding, limits: CodecLimits = CodecLimits()) -> bytes:
+-    """Encode actual Stage0 state at a caller-held settled boundary; CPU tensors only for now."""
++def export_stage0_state(
++    state, *, binding: Stage0Binding, limits: CodecLimits = CodecLimits(), copy_to_host: Callable | None = None
++) -> bytes:
++    """Encode at a settled boundary; CUDA requires an explicit blocking host-copy provider."""
+     identity = _binding(binding)
+-    values = _state_values(state, binding, limits)
+-    writer = _Writer(limits)
++    values = _state_values(state, binding, limits, allow_device_copy=copy_to_host is not None)
++    writer = _Writer(limits, copy_to_host)
+     component = Component(1, identity, writer.node(values), writer.descriptors)
+     metadata = msgspec.json.encode(component)
+     _require(len(metadata) <= limits.max_metadata_bytes, "metadata_byte_budget")
+diff --git a/vllm_omni/worker/ar_kv_codec.py b/vllm_omni/worker/ar_kv_codec.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -0,0 +1,388 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Bounded full-attention KV component at a caller-held native keep-pause.
++
++Physical source page IDs stay in the private capture plan. Portable bytes contain only committed
++logical token rows. Restore builds detached compact pages, never allocator mappings or active requests.
++CUDA copy code is explicit and unqualified until a real device experiment; no default capability changes.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import math
++import struct
++from collections import defaultdict, deque
++from collections.abc import Callable
++from dataclasses import dataclass
++
++import msgspec
++import torch
++
++MAGIC = b"SEMAARKV\x01"
++MAX_BYTES = 64 * 1024 * 1024
++MAX_METADATA = 65536
++DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
++
++
++class KVCodecError(ValueError):
++    """Unsupported or inconsistent state; error messages contain no private tensor values."""
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise KVCodecError(reason)
++
++
++class KVHeader(msgspec.Struct, forbid_unknown_fields=True):
++    schema: int
++    binding: dict[str, str | int | list[int]]
++    request_id: str
++    computed_tokens: int
++    block_size: int
++    num_heads: int
++    head_size: int
++    dtype: str
++    layer_names: list[str]
++
++
++@dataclass(frozen=True)
++class DetachedKVState:
++    """Logical page ordinals in fresh CPU storage; not installed in a runner or allocator."""
++
++    header: KVHeader
++    layer_pages: dict[str, torch.Tensor]
++
++
++def _spec(group) -> dict:
++    from vllm.v1.kv_cache_interface import FullAttentionSpec, KVQuantMode
++
++    spec = group.kv_cache_spec
++    _require(
++        type(spec) is FullAttentionSpec and group.host_resident is False and group.is_eagle_group is False,
++        "kv_codec_group",
++    )
++    _require(
++        spec.dtype in DTYPES.values()
++        and spec.kv_quant_mode == KVQuantMode.NONE
++        and spec.sliding_window is None
++        and spec.attention_chunk_size is None
++        and spec.non_causal is False
++        and spec.tokens_per_state == 1
++        and spec.num_head_slots is None
++        and spec.state_content_bytes is None
++        and spec.head_size_v == spec.head_size,
++        "kv_codec_attention_mode",
++    )
++    values = {
++        "block_size": spec.block_size,
++        "num_heads": spec.num_kv_heads,
++        "head_size": spec.head_size,
++        "dtype": str(spec.dtype).removeprefix("torch."),
++    }
++    _require(
++        all(type(values[k]) is int and 0 < values[k] <= 65536 for k in ("block_size", "num_heads", "head_size")),
++        "kv_codec_dimensions",
++    )
++    _require(
++        type(group.layer_names) is list
++        and 0 < len(group.layer_names) <= 128
++        and len(set(group.layer_names)) == len(group.layer_names)
++        and all(type(n) is str and 0 < len(n) <= 256 for n in group.layer_names),
++        "kv_codec_layers",
++    )
++    return values
++
++
++def make_capture_plan(scheduler, request_id: str) -> tuple[dict, Callable[[], None]]:
++    """Bind actual scheduler request/page owners without mutation or portable physical addresses."""
++    from vllm.model_executor.models.utils import extract_layer_index
++
++    _require(type(request_id) is str and 0 < len(request_id) <= 256, "kv_codec_request_id")
++    requests, kv = scheduler.requests, scheduler.kv_cache_manager
++    _require(type(requests) is dict and set(requests) == {request_id}, "kv_codec_single_request")
++    request = requests[request_id]
++    config, coordinator = kv.kv_cache_config, kv.coordinator
++    groups, managers = config.kv_cache_groups, coordinator.single_type_managers
++    _require(
++        type(groups) is list and len(groups) == 1 and type(managers) is tuple and len(managers) == 1,
++        "kv_codec_single_group",
++    )
++    group, manager = groups[0], managers[0]
++    metadata = _spec(group)
++    layer_names = sorted(group.layer_names, key=extract_layer_index)
++    _require(len({extract_layer_index(n) for n in layer_names}) == len(layer_names), "kv_codec_layer_indices")
++    mapping = manager.req_to_blocks
++    _require(type(mapping) in (dict, defaultdict) and set(mapping) == {request_id}, "kv_codec_page_owners")
++    blocks = mapping[request_id]
++    _require(type(blocks) is list and len(blocks) <= 4096, "kv_codec_page_count")
++    block_objects = tuple(blocks)
++    deferred = scheduler.deferred_frees
++    _require(type(deferred) is deque and not deferred, "kv_codec_deferred_pages")
++
++    def describe() -> dict:
++        _require(
++            scheduler.requests is requests
++            and set(requests) == {request_id}
++            and requests.get(request_id) is request
++            and scheduler.kv_cache_manager is kv
++            and kv.kv_cache_config is config
++            and kv.coordinator is coordinator
++            and coordinator.single_type_managers is managers
++            and config.kv_cache_groups is groups
++            and len(groups) == 1
++            and groups[0] is group
++            and manager.req_to_blocks is mapping
++            and set(mapping) == {request_id}
++            and mapping.get(request_id) is blocks
++            and len(blocks) == len(block_objects)
++            and all(a is b for a, b in zip(blocks, block_objects))
++            and scheduler.deferred_frees is deferred
++            and not deferred,
++            "kv_codec_scheduler_owner_changed",
++        )
++        _require(
++            request.request_id == request_id
++            and _spec(group) == metadata
++            and sorted(group.layer_names, key=extract_layer_index) == layer_names,
++            "kv_codec_scheduler_config_changed",
++        )
++        count = request.num_computed_tokens
++        _require(type(count) is int and 0 < count <= 40960, "kv_codec_token_frontier")
++        _require(
++            all(
++                type(getattr(request, name)) is int and getattr(request, name) == 0
++                for name in ("num_in_flight_tokens", "num_output_placeholders", "num_stale_output_tokens")
++            ),
++            "kv_codec_unsettled_request",
++        )
++        _require(
++            request.streaming_queue is None or (type(request.streaming_queue) is deque and not request.streaming_queue),
++            "kv_codec_streaming_updates",
++        )
++        needed = math.ceil(count / metadata["block_size"])
++        _require(needed <= len(blocks), "kv_codec_missing_pages")
++        _require(type(config.num_blocks) is int and config.num_blocks > 0, "kv_codec_pool_size")
++        ids = []
++        for block in blocks:
++            _require(
++                type(block.block_id) is int
++                and 0 <= block.block_id < config.num_blocks
++                and block.is_null is False
++                and type(block.ref_cnt) is int
++                and block.ref_cnt == 1,
++                "kv_codec_page_not_exclusive",
++            )
++            ids.append(block.block_id)
++        _require(len(set(ids)) == len(ids), "kv_codec_duplicate_pages")
++        return {
++            "request_id": request_id,
++            "computed_tokens": count,
++            "spec": metadata.copy(),
++            "layer_names": layer_names.copy(),
++            "block_ids": ids,
++            "num_blocks": config.num_blocks,
++        }
++
++    plan = describe()
++
++    def check() -> None:
++        _require(describe() == plan, "kv_codec_scheduler_frontier_changed")
++
++    return plan, check
++
++
++def _runner_views(runner, plan: dict) -> dict[str, torch.Tensor]:
++    from vllm.model_executor.models.utils import extract_layer_index
++    from vllm.v1.kv_cache_interface import create_kv_cache_views
++
++    config = runner.kv_cache_config
++    _require(type(config.kv_cache_groups) is list and len(config.kv_cache_groups) == 1, "kv_codec_worker_group")
++    group = config.kv_cache_groups[0]
++    spec = _spec(group)
++    _require(
++        spec == plan["spec"]
++        and sorted(group.layer_names, key=extract_layer_index) == plan["layer_names"]
++        and config.num_blocks == plan["num_blocks"],
++        "kv_codec_worker_config",
++    )
++    _require(
++        runner._kernel_block_sizes == [spec["block_size"]]
++        and type(runner.shared_kv_cache_layers) is dict
++        and not runner.shared_kv_cache_layers,
++        "kv_codec_split_or_shared_layers",
++    )
++    caches = runner.kv_caches
++    _require(type(caches) is list and len(caches) == len(plan["layer_names"]), "kv_codec_worker_layers")
++    named = dict(zip(plan["layer_names"], caches))
++    request = runner.requests.get(plan["request_id"])
++    _require(
++        request is not None
++        and request.req_id == plan["request_id"]
++        and type(request.block_ids) is tuple
++        and len(request.block_ids) == 1
++        and request.block_ids[0] == plan["block_ids"],
++        "kv_codec_worker_page_table",
++    )
++    # Cached worker counters can lag the scheduler by the last completed step. The native frontier
++    # is authoritative; this check does not turn the lagging metadata into a restored Request.
++    _require(
++        type(request.num_computed_tokens) is int and 0 <= request.num_computed_tokens <= plan["computed_tokens"],
++        "kv_codec_worker_frontier",
++    )
++    layout = runner.cache_config.get_resolved_kv_cache_layout()
++    _require(
++        type(config.kv_cache_tensors) is list and 0 < len(config.kv_cache_tensors) <= 128, "kv_codec_allocation_records"
++    )
++    seen = set()
++    for allocation in config.kv_cache_tensors:
++        _require(
++            allocation.host_resident is False
++            and type(allocation.layers) is list
++            and bool(allocation.layers)
++            and all(name in named and name not in seen for name in allocation.layers),
++            "kv_codec_layer_placement",
++        )
++        first = named[allocation.layers[0]]
++        _require(
++            type(first) is torch.Tensor
++            and first.dtype in DTYPES.values()
++            and first.device.type in ("cpu", "cuda")
++            and first.layout == torch.strided
++            and first.untyped_storage().nbytes() == allocation.size,
++            "kv_codec_backing",
++        )
++        raw = first.as_strided((allocation.size // first.element_size(),), (1,), 0).view(torch.int8)
++        expected = create_kv_cache_views(raw, group.kv_cache_spec, config.num_blocks, layout, allocation)
++        for name, view in zip(allocation.layers, expected):
++            actual = named[name]
++            _require(
++                type(actual) is torch.Tensor
++                and actual.dtype == view.dtype
++                and actual.device == view.device
++                and actual.shape == view.shape
++                and actual.stride() == view.stride()
++                and actual.storage_offset() == view.storage_offset()
++                and actual.untyped_storage()._cdata == view.untyped_storage()._cdata,
++                "kv_codec_unverified_layer_view",
++            )
++            seen.add(name)
++    _require(seen == set(named), "kv_codec_incomplete_layer_views")
++    return named
++
++
++def export_ar_kv_component(runner, plan: dict, binding: dict, *, require_idle: Callable[[], None]) -> bytes:
++    """Copy only selected committed logical rows; caller owns a settled device/native barrier."""
++    from vllm_omni.worker.stage0_capture import _capture_binding
++
++    identity, _snapshot = _capture_binding(binding)
++    names, spec, count = plan["layer_names"], plan["spec"], plan["computed_tokens"]
++    dtype = DTYPES[spec["dtype"]]
++    per_layer = spec["num_heads"] * count * spec["head_size"] * 2 * torch.empty((), dtype=dtype).element_size()
++    _require(per_layer * len(names) + MAX_METADATA + 64 <= MAX_BYTES, "kv_codec_byte_budget")
++    require_idle()
++    layers = _runner_views(runner, plan)
++    original = tuple(layers.values())
++    blocks = plan["block_ids"][: math.ceil(count / spec["block_size"])]
++    payloads = []
++    for name in names:
++        require_idle()
++        _require(all(a is b for a, b in zip(_runner_views(runner, plan).values(), original)), "kv_codec_view_rebound")
++        view = layers[name]
++        host = torch.empty((spec["num_heads"], count, spec["head_size"] * 2), dtype=dtype, device="cpu")
++        full_pages, tail = divmod(count, spec["block_size"])
++        full_tokens = full_pages * spec["block_size"]
++        if full_pages:
++            indices = torch.tensor(blocks[:full_pages], dtype=torch.int64, device=view.device)
++            complete = view.index_select(0, indices)
++            destination = host[:, :full_tokens].view(spec["num_heads"], full_pages, spec["block_size"], -1)
++            destination.permute(1, 0, 2, 3).copy_(complete, non_blocking=False)
++        if tail:
++            # Slice before copying: never bring uncommitted tail rows into the host artifact.
++            host[:, full_tokens:].copy_(view[blocks[full_pages], :, :tail], non_blocking=False)
++        _require(bool(torch.isfinite(host).all()), "kv_codec_nonfinite_committed_rows")
++        payloads.append(host.reshape(-1).view(torch.uint8).numpy().tobytes())
++    require_idle()
++    _require(all(a is b for a, b in zip(_runner_views(runner, plan).values(), original)), "kv_codec_view_rebound")
++    portable_binding = {**binding, "audio_kv_dimensions": list(identity.audio_kv_dimensions)}
++    header = KVHeader(
++        1,
++        portable_binding,
++        plan["request_id"],
++        count,
++        spec["block_size"],
++        spec["num_heads"],
++        spec["head_size"],
++        spec["dtype"],
++        names.copy(),
++    )
++    metadata = msgspec.json.encode(header)
++    _require(len(metadata) <= MAX_METADATA, "kv_codec_metadata_budget")
++    body = MAGIC + struct.pack(">I", len(metadata)) + metadata + b"".join(payloads)
++    _require(len(body) + 32 <= MAX_BYTES, "kv_codec_byte_budget")
++    return body + hashlib.sha256(body).digest()
++
++
++def stage_ar_kv_restore(data: bytes, *, binding: dict) -> DetachedKVState:
++    """Validate before allocation, then rebuild compact logical CPU pages with zero tail capacity."""
++    from vllm_omni.worker.stage0_capture import _capture_binding
++
++    identity, snapshot = _capture_binding(binding)
++    snapshot["audio_kv_dimensions"] = list(identity.audio_kv_dimensions)
++    _require(type(data) is bytes and len(MAGIC) + 4 + 32 <= len(data) <= MAX_BYTES, "kv_codec_component_size")
++    _require(
++        data.startswith(MAGIC) and hashlib.sha256(memoryview(data)[:-32]).digest() == data[-32:],
++        "kv_codec_component_digest",
++    )
++    start = len(MAGIC) + 4
++    size = struct.unpack(">I", data[len(MAGIC) : start])[0]
++    _require(0 < size <= MAX_METADATA and start + size <= len(data) - 32, "kv_codec_metadata_size")
++    try:
++        header = msgspec.json.decode(data[start : start + size], type=KVHeader)
++    except (msgspec.DecodeError, RecursionError):
++        raise KVCodecError("kv_codec_schema") from None
++    _require(msgspec.json.encode(header) == data[start : start + size], "kv_codec_noncanonical_metadata")
++    _require(
++        header.schema == 1
++        and header.binding == snapshot
++        and type(header.request_id) is str
++        and 0 < len(header.request_id) <= 256,
++        "kv_codec_component_identity",
++    )
++    _require(
++        0 < header.computed_tokens <= 40960
++        and 0 < header.block_size <= 65536
++        and 0 < header.num_heads <= 65536
++        and 0 < header.head_size <= 65536
++        and header.dtype in DTYPES,
++        "kv_codec_component_dimensions",
++    )
++    _require(
++        0 < len(header.layer_names) <= 128
++        and len(set(header.layer_names)) == len(header.layer_names)
++        and all(0 < len(n) <= 256 for n in header.layer_names),
++        "kv_codec_component_layers",
++    )
++    pages = math.ceil(header.computed_tokens / header.block_size)
++    padded = pages * header.block_size
++    element_size = 4 if header.dtype == "float32" else 2
++    one_layer = header.num_heads * header.computed_tokens * header.head_size * 2 * element_size
++    needed = one_layer * len(header.layer_names)
++    _require(
++        start + size + needed + 32 == len(data)
++        and header.num_heads * padded * header.head_size * 2 * element_size * len(header.layer_names) <= MAX_BYTES,
++        "kv_codec_component_extent",
++    )
++    result = {}
++    for index, name in enumerate(header.layer_names):
++        begin = start + size + index * one_layer
++        logical = torch.frombuffer(bytearray(data[begin : begin + one_layer]), dtype=DTYPES[header.dtype])
++        logical = logical.reshape(header.num_heads, header.computed_tokens, header.head_size * 2)
++        _require(bool(torch.isfinite(logical).all()), "kv_codec_nonfinite_committed_rows")
++        padded_logical = torch.zeros((header.num_heads, padded, header.head_size * 2), dtype=logical.dtype)
++        padded_logical[:, : header.computed_tokens].copy_(logical)
++        target = padded_logical.view(header.num_heads, pages, header.block_size, header.head_size * 2).permute(
++            1, 0, 2, 3
++        )
++        result[name] = target
++    return DetachedKVState(header, result)

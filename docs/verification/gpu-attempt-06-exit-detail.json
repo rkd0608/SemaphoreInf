@@ -1,0 +1,6 @@
+{
+  "status": "GENERIC_STATUS_TERMINATED",
+  "exception": "Container terminated due to user termination request",
+  "exitcode": 0,
+  "propagation_reason": ""
+}

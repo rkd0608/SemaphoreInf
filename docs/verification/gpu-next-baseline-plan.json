@@ -1,0 +1,62 @@
+{
+  "gpu": "H100",
+  "gpu_lifetime_seconds": 4800,
+  "additional_compute_envelope_usd": 9.833333,
+  "cumulative_compute_envelope_usd": 38.499997,
+  "within_requested_ceiling": true,
+  "within_recorded_approval": false,
+  "cpu_prepare_rate_usd_per_hour": 1.5,
+  "gpu_container_rate_usd_per_hour": 7.0,
+  "cloud_contacted": false,
+  "wave2_readiness": {
+    "schema_version": 1,
+    "pins": {
+      "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+      "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+      "engine_contract_version": "v0.32.0",
+      "model": "openbmb/MiniCPM-o-4_5",
+      "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+      "stimulus": {
+        "url": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+        "sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+        "purpose": "upstream response-required question fixture; not the reference voice"
+      }
+    },
+    "audit_pins_match": true,
+    "cloud_contacted": false,
+    "compute_reserved_usd": 0,
+    "full_wave2_run_allowed": false,
+    "full_wave2_sealed": false,
+    "blockers": [
+      "explicit_native_resource_release_contract",
+      "checkpoint_export_import",
+      "reversible_pause",
+      "complete_state_inventory_and_quiesce_probe",
+      "real_engine_restore_continuation_and_fault_probes",
+      "private_heard_context_probe",
+      "per_session_allocator_profile_probe",
+      "integrated_real_engine_control_plane_gpu_probe",
+      "native_slot_reuse_probe"
+    ],
+    "baseline_run_allowed": false,
+    "baseline_blockers": [
+      "explicit_native_resource_release_contract"
+    ],
+    "pending_gpu_evidence": [
+      "continuous_hour_through_integrated_stack",
+      "real_state_continuation_and_restore",
+      "private_heard_context",
+      "session_allocator_profiles",
+      "native_release_and_slot_reuse",
+      "native_journal_consumption_under_load"
+    ],
+    "native_event_receipts": "dedicated authenticated RPC and ordered native ACK; locally tested",
+    "baseline_scope": "public stored history and continuous single-session soak only",
+    "baseline_requires_new_budget_approval": true,
+    "baseline_closes_full_wave2": false,
+    "native_stop_implementation": "requires explicit resources_released=true; experimental patch locally tested, not present in current image",
+    "local_protocol_or_fake_tests_are_gpu_evidence": false
+  },
+  "decision": "deferred: user selected full-qualification prerequisites first; current image also lacks explicit successful resource-release contract",
+  "approval_for_this_run": false
+}

@@ -1,0 +1,477 @@
+diff --git a/docs/design/feature/async_chunk.md b/docs/design/feature/async_chunk.md
+index e3ffdf2..fb65e7b 100644
+--- a/docs/design/feature/async_chunk.md
++++ b/docs/design/feature/async_chunk.md
+@@ -307,6 +307,34 @@ stages:
+     max_num_seqs: 64  # Enables batched audio generation
+ ```
+ 
++## Experimental Idle Transport Inspection
++
++The private `omni_inspect_chunk_transport_idle` utility observes one local SHM
++adapter only after exclusive native scheduler pause and selected request/page
++retirement. Scheduler and adapter identity are rechecked around observation.
++It does not cancel work, clear containers or grant session admission.
++
++Both background loops run payload-bearing work in separate iteration
++frames, returning before their idle condition waits. An I/O fence counts the
++whole frame, including synchronous completion callbacks. Empty queues or a
++completed Future cannot hide a callback that is still running. Sender give-up
++logging stores exception text, not the traceback-bearing exception object.
++Polling cadence, requeue order and scheduler failure collection stay unchanged.
++
++The adapter check holds the loop fence and its data-publication locks. It
++requires empty known sender/receiver/data/failure/confirmation owners, an empty
++tracked-name ledger, and confirmed local SHM mapping close. Busy, unknown,
++closed and unsupported owners refuse. Existing sender/receiver cleanup
++receipts remain separate operations and must finish before this observation.
++
++The result covers declared adapter data and local mappings at that instant.
++Callback-private caches, other processes/connectors, model/worker/device state,
++global POSIX-name absence and allocator release remain unverified. Shared FIFO
++resources remain connector control resources. The caller must retain the
++external barrier while composing any larger release operation; full session
++absence, checkpoint/restore and hardware qualification are not implemented by
++this utility. Other transport backends have no positive support claim here.
++
+ ## Related Files
+ 
+ - `vllm_omni/model_executor/stage_input_processors/qwen3_omni.py`: Chunk processing functions (receive `transfer_manager` as first param)
+diff --git a/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py b/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py
+index 9edf296..df32bfd 100644
+--- a/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py
++++ b/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+-"""Exclusive observation of the worker payload loops, not a session release verifier."""
++"""Exclusive observation of payload-bearing loop frames, not a session release verifier."""
+ 
+ from __future__ import annotations
+ 
+@@ -12,7 +12,7 @@ from contextlib import contextmanager
+ class PayloadIOFence:
+     """Count complete loop iterations, including payload locals and sink callbacks.
+ 
+-    The caller of observe_idle must already own the paused model thread. The
++    The caller of observe_idle must already own the paused scheduler/model thread. The
+     fence stops only these two loops; it cannot stop other execution owners.
+     Observation is nonblocking so a control RPC cannot hang behind connector I/O.
+     """
+diff --git a/vllm_omni/distributed/omni_connectors/transfer_adapter/base.py b/vllm_omni/distributed/omni_connectors/transfer_adapter/base.py
+index 8b64e3f..e7d844c 100644
+--- a/vllm_omni/distributed/omni_connectors/transfer_adapter/base.py
++++ b/vllm_omni/distributed/omni_connectors/transfer_adapter/base.py
+@@ -5,6 +5,7 @@ import threading
+ from collections import deque
+ from typing import Any
+ 
++from ..model_runner.payload_io_fence import PayloadIOFence
+ from ..utils.logging import get_connector_logger
+ 
+ logger = get_connector_logger(__name__)
+@@ -32,6 +33,7 @@ class OmniTransferAdapterBase:
+         self._finished_save_reqs = set()
+ 
+         self.stop_event = threading.Event()
++        self._transport_io_fence = PayloadIOFence()
+         self._recv_cond = threading.Condition()
+         self._save_cond = threading.Condition()
+         self._send_failures: dict[str, str] = {}
+@@ -57,22 +59,10 @@ class OmniTransferAdapterBase:
+         shm_open syscalls (which can burn a full CPU core).
+         """
+         while not self.stop_event.is_set():
+-            n = len(self._pending_load_reqs)
+-            any_success = False
+-            for _ in range(n):
+-                if not self._pending_load_reqs:
+-                    break
+-                request = self._pending_load_reqs.popleft()
+-                request_id = request.request_id
+-                try:
+-                    is_success = self._poll_single_request(request)
+-                    if is_success:
+-                        any_success = True
+-                    else:
+-                        self._pending_load_reqs.append(request)
+-                except Exception as e:
+-                    self._pending_load_reqs.append(request)
+-                    logger.warning(f"Error receiving data for {request_id}: {e}")
++            with self._transport_io_fence.iteration() as allowed:
++                if not allowed:
++                    return
++                any_success = self._recv_iteration()
+ 
+             # Timeout is the fallback for lock-free append/notify races.
+             with self._recv_cond:
+@@ -81,6 +71,25 @@ class OmniTransferAdapterBase:
+                 elif not any_success and not self.stop_event.is_set():
+                     self._recv_cond.wait(timeout=0.001)
+ 
++    def _recv_iteration(self) -> bool:
++        """Return before idle waits so the last request/payload frame is retired."""
++        n = len(self._pending_load_reqs)
++        any_success = False
++        for _ in range(n):
++            if not self._pending_load_reqs:
++                break
++            request = self._pending_load_reqs.popleft()
++            request_id = request.request_id
++            try:
++                if self._poll_single_request(request):
++                    any_success = True
++                else:
++                    self._pending_load_reqs.append(request)
++            except Exception as e:
++                self._pending_load_reqs.append(request)
++                logger.warning(f"Error receiving data for {request_id}: {e}")
++        return any_success
++
+     def record_send_failure(self, request_id: str | None, reason: str) -> None:
+         """Note that a chunk for *request_id* will never be delivered.
+ 
+@@ -113,30 +122,31 @@ class OmniTransferAdapterBase:
+     def save_loop(self):
+         """Loop to send outgoing data."""
+         while not self.stop_event.is_set():
+-            while self._pending_save_reqs:
+-                task = self._pending_save_reqs.popleft()
+-                try:
+-                    self._send_single_request(task)
+-                except Exception as e:
+-                    # R1.2 of #4855. The task was popleft()-ed and is not re-queued,
+-                    # so this is a give-up, not a retry: the consumer will wait for a
+-                    # chunk that is never coming. Record it so the scheduler can fail
+-                    # the request now instead of leaving it to the wait deadline.
+-                    # The task dict carries the Request object, not a bare id --
+-                    # `task.get("request_id")` is always None (it was that way in the
+-                    # original warning too, which logged "None" for every failure).
+-                    # Use the scheduler-side id: that is what `self.requests` is keyed
+-                    # by, and what `finish_requests` expects.
+-                    failed = getattr(task.get("request"), "request_id", None)
+-                    logger.error("Send gave up for %s: %s", failed, e)
+-                    self.record_send_failure(failed, f"{type(e).__name__}: {e}")
+-
+-            if self.connector is not None:
+-                self.connector.reap_consumed()
++            with self._transport_io_fence.iteration() as allowed:
++                if not allowed:
++                    return
++                self._save_iteration()
+             with self._save_cond:
+                 if not self._pending_save_reqs and not self.stop_event.is_set():
+                     self._save_cond.wait(timeout=0.1)
+ 
++    def _save_iteration(self) -> None:
++        """Keep task/request locals inside the observed frame, including callbacks."""
++        while self._pending_save_reqs:
++            task = self._pending_save_reqs.popleft()
++            try:
++                self._send_single_request(task)
++            except Exception as e:
++                # A popped task is a give-up, not a retry. Preserve the scheduler
++                # request ID (carried by Request) and existing failure semantics.
++                failed = getattr(task.get("request"), "request_id", None)
++                # Logging the exception object itself retains its traceback and
++                # task payload in buffered handlers. Keep only its text here.
++                logger.error("Send gave up for %s: %s", failed, str(e))
++                self.record_send_failure(failed, f"{type(e).__name__}: {e}")
++        if self.connector is not None:
++            self.connector.reap_consumed()
++
+     def _poll_single_request(self, *args, **kwargs):
+         """Poll connector for a single request task.
+         Subclasses should implement request-specific receive behavior."""
+@@ -170,6 +180,7 @@ class OmniTransferAdapterBase:
+     def shutdown(self):
+         """Stop background loops and close the connector."""
+         self.stop_event.set()
++        self._transport_io_fence.close()
+         with self._recv_cond:
+             self._recv_cond.notify_all()
+         with self._save_cond:
+diff --git a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+index 44224c6..80b759a 100644
+--- a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
++++ b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+@@ -6,7 +6,7 @@ import importlib
+ import inspect
+ import threading
+ import time
+-from collections import defaultdict, deque
++from collections import OrderedDict, defaultdict, deque
+ from collections.abc import Callable, Iterable, Mapping
+ from concurrent.futures import Future
+ from dataclasses import dataclass
+@@ -22,6 +22,7 @@ from vllm_omni.data_entry_keys import MetaStruct, OmniPayloadStruct, unflatten_p
+ from ..adapter import construct_next_stage_streaming_input_prompt
+ from ..connectors.shm_connector import SharedMemoryConnector
+ from ..factory import OmniConnectorFactory
++from ..model_runner.payload_io_fence import PayloadIOFence
+ from ..utils.config import ConnectorSpec, stage_receives_chunks
+ from ..utils.initialization import resolve_connector_spec
+ from ..utils.kv_utils import get_local_tp_rank, get_omni_replica_id
+@@ -1115,6 +1116,103 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         with self._receiver_state_lock:
+             self._clear_receiver_state_locked(request_id)
+ 
++    def inspect_idle_transport(self) -> dict[str, object]:
++        """Observe adapter-owned data only while its scheduler is exclusively paused.
++
++        Empty queues alone are insufficient: loop frames, known maps and local
++        mappings must also settle. This does not verify worker/peer/model memory.
++        """
++        fence, connector = self._transport_io_fence, self.connector
++        if type(fence) is not PayloadIOFence or type(connector) is not SharedMemoryConnector:
++            raise NotImplementedError("chunk_transport_idle_layout_unavailable")
++        with (
++            fence.observe_idle(),
++            self._receiver_state_lock,
++            self._sender_state_lock,
++            self._recv_cond,
++            self._save_cond,
++            self._send_failure_lock,
++            self._receive_failure_lock,
++            connector._pending_keys_lock,
++        ):
++            if self.stop_event.is_set() or any(
++                type(thread) is not threading.Thread or not thread.is_alive()
++                for thread in (self.recv_thread, self.save_thread)
++            ):
++                raise RuntimeError("chunk_transport_idle_threads_unavailable")
++            dictionaries = (
++                "_registered_load_entries",
++                "_receiver_draining_ids",
++                "_sender_tokens",
++                "_active_streams",
++                "_adaptive_states",
++                "_pending_ar_prompt_updates",
++                "_pending_streaming_prefills",
++                "_segment_generation",
++                "_streaming_condition_lengths",
++                "_streaming_condition_seqs",
++                "_waiting_since",
++                "code_prompt_token_ids",
++                "get_req_chunk",
++                "put_req_chunk",
++                "ramp_chunk_count",
++                "request_ids_mapping",
++                "request_payload",
++                "requests_num_chunks_sent",
++                "requests_origin_status",
++                "_send_failures",
++                "_receive_failures",
++            )
++            sets = (
++                "_finished_load_reqs",
++                "_finished_save_reqs",
++                "_release_confirmations",
++                "_receiver_confirmations",
++                "upstream_exhausted_requests",
++                "segment_finished_requests",
++                "requests_with_ready_chunks",
++                "replaced_streaming_prompt_ids",
++            )
++            queues = (
++                "_pending_load_reqs",
++                "_pending_save_reqs",
++                "_held_non_active",
++                "waiting_for_chunk_waiting_requests",
++                "waiting_for_chunk_running_requests",
++            )
++            for name in dictionaries + sets + queues:
++                owner = getattr(self, name, None)
++                expected = (dict, defaultdict) if name in dictionaries else (set,) if name in sets else (deque,)
++                if type(owner) not in expected:
++                    raise NotImplementedError("chunk_transport_owner_schema_unavailable")
++                if owner:
++                    raise RuntimeError("chunk_transport_declared_state_remaining")
++            for name in ("_cached_ic", "_qwen3_tts_emitted_frames"):
++                if hasattr(self, name):
++                    owner = getattr(self, name)
++                    if type(owner) is not dict or owner:
++                        raise RuntimeError("chunk_transport_optional_state_remaining")
++            if type(connector.stage_id) is not int:
++                raise NotImplementedError("chunk_transport_stage_unavailable")
++            if type(connector._pending_keys) is not OrderedDict or connector._pending_keys:
++                raise RuntimeError("chunk_transport_tracked_names_remaining_or_unknown")
++            mappings = connector.retire_local_mappings_confirmed()
++            if self.connector is not connector or self._transport_io_fence is not fence:
++                raise RuntimeError("chunk_transport_owner_changed_at_fence")
++            return {
++                "schema_version": 1,
++                "scope": "chunk_adapter_loop_frames_declared_maps_and_local_mappings_only",
++                "stage_id": connector.stage_id,
++                "transport_loops_observed_idle": True,
++                "declared_transport_maps_empty": True,
++                "tracked_shm_name_ledger_empty": True,
++                "local_shm_mappings": mappings,
++                "custom_payload_callbacks_verified": False,
++                "other_process_owners_verified": False,
++                "worker_transfer_absence_verified": False,
++                "admission_eligible": False,
++            }
++
+     def confirm_receiver_drain(self, request_id: str) -> Future[dict[str, object]]:
+         """After cleanup, enqueue an ACK behind in-flight reads without blocking the scheduler."""
+         if type(request_id) is not str or not 0 < len(request_id) <= 256:
+diff --git a/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py b/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py
+index 5b8fe01..12a6422 100644
+--- a/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py
++++ b/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py
+@@ -14,6 +14,37 @@ class SharedMemoryOwnershipError(RuntimeError):
+     """A mapping cannot currently be proved closed; never interpret it as absence."""
+ 
+ 
++def require_local_mapping_report(report: object) -> None:
++    """Validate the bounded partial ACK; broader ownership must remain unverified."""
++    if (
++        type(report) is not dict
++        or set(report)
++        != {
++            "schema_version",
++            "scope",
++            "local_mappings_absent",
++            "other_process_readers_verified",
++            "shm_names_absent",
++            "worker_transfer_absence_verified",
++            "admission_eligible",
++        }
++        or type(report.get("schema_version")) is not int
++        or report.get("schema_version") != 1
++        or report.get("scope") != "connector_owned_local_shm_mappings_only"
++        or report.get("local_mappings_absent") is not True
++        or any(
++            report.get(key) is not False
++            for key in (
++                "other_process_readers_verified",
++                "shm_names_absent",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++            )
++        )
++    ):
++        raise RuntimeError("shm_mapping_report_invalid")
++
++
+ class SharedMemoryOwnership:
+     def __init__(self) -> None:
+         self._lock = threading.Lock()
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 40a5b12..bf62193 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -300,39 +300,84 @@ class StageEngineCoreProc(EngineCoreProc):
+         ):
+             raise RuntimeError("payload_io_worker_report_invalid")
+         if retire_local_shm_mappings:
+-            mapping = worker.get("local_shm_mappings")
+-            if (
+-                type(mapping) is not dict
+-                or set(mapping)
+-                != {
+-                    "schema_version",
+-                    "scope",
+-                    "local_mappings_absent",
+-                    "other_process_readers_verified",
+-                    "shm_names_absent",
+-                    "worker_transfer_absence_verified",
+-                    "admission_eligible",
+-                }
+-                or type(mapping.get("schema_version")) is not int
+-                or mapping.get("schema_version") != 1
+-                or mapping.get("scope") != "connector_owned_local_shm_mappings_only"
+-                or mapping.get("local_mappings_absent") is not True
+-                or any(
+-                    mapping.get(key) is not False
+-                    for key in (
+-                        "other_process_readers_verified",
+-                        "shm_names_absent",
+-                        "worker_transfer_absence_verified",
+-                        "admission_eligible",
+-                    )
+-                )
+-            ):
+-                raise RuntimeError("payload_io_mapping_report_invalid")
++            from vllm_omni.distributed.omni_connectors.utils.shm_ownership import require_local_mapping_report
++
++            require_local_mapping_report(worker.get("local_shm_mappings"))
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         if self.scheduler.requests:
+             raise RuntimeError("payload_io_scheduler_changed_at_fence")
+         return worker
+ 
++    def omni_inspect_chunk_transport_idle(self, request_ids: list[str]) -> dict[str, object]:
++        """Observe this core's chunk adapter after native scheduling is exclusively paused."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++        from vllm_omni.distributed.omni_connectors.transfer_adapter.chunk_transfer_adapter import (
++            OmniChunkTransferAdapter,
++        )
++        from vllm_omni.distributed.omni_connectors.utils.shm_ownership import require_local_mapping_report
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        scheduler = self.scheduler
++        requests = scheduler.requests
++        if type(requests) is not dict or requests:
++            raise RuntimeError("chunk_transport_scheduler_not_empty")
++        adapter = getattr(scheduler, "chunk_transfer_adapter", None)
++        if type(adapter) is not OmniChunkTransferAdapter:
++            raise NotImplementedError("chunk_transport_adapter_layout_unavailable")
++        report = adapter.inspect_idle_transport()
++        stage_id = self.vllm_config.model_config.stage_id
++        if (
++            type(report) is not dict
++            or set(report)
++            != {
++                "schema_version",
++                "scope",
++                "stage_id",
++                "transport_loops_observed_idle",
++                "declared_transport_maps_empty",
++                "tracked_shm_name_ledger_empty",
++                "local_shm_mappings",
++                "custom_payload_callbacks_verified",
++                "other_process_owners_verified",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++            }
++            or type(report.get("schema_version")) is not int
++            or report.get("schema_version") != 1
++            or report.get("scope") != "chunk_adapter_loop_frames_declared_maps_and_local_mappings_only"
++            or type(report.get("stage_id")) is not int
++            or type(stage_id) is not int
++            or report.get("stage_id") != stage_id
++            or any(
++                report.get(key) is not True
++                for key in (
++                    "transport_loops_observed_idle",
++                    "declared_transport_maps_empty",
++                    "tracked_shm_name_ledger_empty",
++                )
++            )
++            or any(
++                report.get(key) is not False
++                for key in (
++                    "custom_payload_callbacks_verified",
++                    "other_process_owners_verified",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                )
++            )
++        ):
++            raise RuntimeError("chunk_transport_idle_report_invalid")
++        require_local_mapping_report(report["local_shm_mappings"])
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if (
++            self.scheduler is not scheduler
++            or scheduler.requests is not requests
++            or requests
++            or getattr(scheduler, "chunk_transfer_adapter", None) is not adapter
++        ):
++            raise RuntimeError("chunk_transport_scheduler_changed_at_fence")
++        return report
++
+     def omni_inspect_disabled_native_kv_transfer(self, request_ids: list[str]) -> dict[str, object]:
+         """Paused local observation of disabled native KV only; payload transfer is separate."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership

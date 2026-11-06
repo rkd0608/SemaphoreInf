@@ -1,0 +1,504 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 458abc5..f2526d4 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1910,3 +1910,23 @@ whole patch series; the initial cleanup-only patch is not a qualified candidate.
+   turn-based HTTP routes report "not available" in duplex mode. To use the
+   ordinary online serving stack, select `session_mode: turn` as described in
+   [Full Duplex](full_duplex_api.md#enable-full-duplex).
++
++### Private worker payload-idle observation (experimental)
++
++`omni_inspect_worker_payload_idle(request_ids)` is an internal engine-core utility
++for an idle paused local TP1/PP1/DP1 stage. It requires retired scheduler/page
++ownership and empty worker request/batch/intermediate maps before calling the
++worker control, then rechecks scheduling. It is not a public session event.
++
++The worker observes its receive/send iterations through a shared fence. A busy,
++failed, stopped or unobservable loop refuses immediately; this utility neither
++waits for connector I/O nor cancels work or clears remaining evidence. Successful
++observation holds both loops outside their payload-bearing iteration frames while
++checking the declared maps. Empty cursor/count/queue entries also count as state.
++
++This is an instant observation of payload loops and declared maps only. The gate
++is released on return, and the caller must retain its native exclusive pause.
++It does not attest KV transfer-manager internals, asynchronous model outputs,
++connector buffers, mapped readers, device reclamation or complete session state.
++`worker_transfer_absence_verified` and `admission_eligible` remain false. It cannot
++independently authorize capacity reuse, pause/checkpoint support or GPU readiness.
+diff --git a/tests/worker/test_payload_io_fence.py b/tests/worker/test_payload_io_fence.py
+new file mode 100644
+index 0000000..f39ff8e
+--- /dev/null
++++ b/tests/worker/test_payload_io_fence.py
+@@ -0,0 +1,52 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""CPU-only ownership checks; no model, connector or device initialization."""
++
++import threading
++
++import pytest
++
++from vllm_omni.distributed.omni_connectors.model_runner.payload_io_fence import PayloadIOFence
++
++pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
++
++
++def test_active_iteration_refuses_idle_without_waiting_for_io():
++    fence = PayloadIOFence()
++    entered, allow = threading.Event(), threading.Event()
++
++    def iteration():
++        with fence.iteration() as allowed:
++            assert allowed
++            entered.set()
++            assert allow.wait(timeout=2)
++
++    thread = threading.Thread(target=iteration)
++    thread.start()
++    try:
++        assert entered.wait(timeout=2)
++        with pytest.raises(RuntimeError, match="still_active"):
++            with fence.observe_idle():
++                pytest.fail("in-flight owner was missed")
++    finally:
++        allow.set()
++        thread.join(timeout=2)
++    assert not thread.is_alive()
++    with fence.observe_idle():
++        pass
++
++
++def test_failed_iteration_and_closed_fence_cannot_acknowledge():
++    fence = PayloadIOFence()
++    with pytest.raises(ValueError):
++        with fence.iteration():
++            raise ValueError("thread failed with uncertain locals")
++    with pytest.raises(RuntimeError, match="unavailable"):
++        with fence.observe_idle():
++            pytest.fail("failed worker")
++    fence = PayloadIOFence()
++    with pytest.raises(RuntimeError, match="changed_during_observation"):
++        with fence.observe_idle():
++            fence.close()
++    with fence.iteration() as allowed:
++        assert not allowed
+diff --git a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_payload_transport.py b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_payload_transport.py
+index 4e5dd99..6cc031d 100644
+--- a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_payload_transport.py
++++ b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_payload_transport.py
+@@ -964,36 +964,21 @@ class _OmniConnectorPayloadTransportMixin(_OmniConnectorRuntimeMixin):
+     # ------------------------------------------------------------------ #
+ 
+     def _recv_loop(self) -> None:
+-        """Background thread: poll connector for incoming data."""
+-        _recv_poll_count = 0
++        """Release poll/payload frames before idle waits or quiescence observation."""
++        poll_count = 0
+         while not self._stop_event.is_set():
+             snapshot = getattr(self._omni_connector, "get_wakeup_generation", None)
+             generation = snapshot() if callable(snapshot) else None
+-            with self._lock:
+-                pending_ids = list(self._pending_load_reqs.keys())
+-
+-            if not pending_ids:
++            with self._payload_io_fence.iteration() as allowed:
++                if not allowed:
++                    return
++                poll_count += 1
++                has_pending, made_progress = self._recv_iteration(poll_count)
++            if not has_pending:
+                 self._work_available.wait(timeout=0.01)
+                 self._work_available.clear()
+-                continue
+-
+-            _recv_poll_count += 1
+-            if _recv_poll_count % 5000 == 1:
+-                logger.debug(
+-                    "[Stage-%s] _recv_loop: polling %s pending reqs: %s (poll#%s)",
+-                    self._stage_id,
+-                    len(pending_ids),
+-                    pending_ids[:5],
+-                    _recv_poll_count,
+-                )
+-
+-            made_progress = self._poll_pending_requests_once(pending_ids)
+-
+-            if not made_progress and not self._stop_event.is_set():
+-                # Wait for a *new* arrival: existing future chunks may be
+-                # blocked by scheduler ownership of the previous payload.
+-                # A key-presence predicate would spin and compete for the
+-                # GIL. Honor the configured readiness recheck interval.
++            elif not made_progress and not self._stop_event.is_set():
++                # Preserve generation-based waiting without retaining poll locals.
+                 wait_for_change = getattr(self._omni_connector, "wait_for_change", None)
+                 if generation is not None and callable(wait_for_change):
+                     wait_for_change(generation, timeout=_RECV_POLL_S)
+@@ -1001,40 +986,62 @@ class _OmniConnectorPayloadTransportMixin(_OmniConnectorRuntimeMixin):
+                     self._work_available.wait(timeout=_RECV_POLL_S)
+                     self._work_available.clear()
+ 
++    def _recv_iteration(self, poll_count: int) -> tuple[bool, bool]:
++        with self._lock:
++            pending_ids = list(self._pending_load_reqs.keys())
++        if not pending_ids:
++            return False, False
++        if poll_count % 5000 == 1:
++            logger.debug(
++                "[Stage-%s] _recv_loop: polling %s pending reqs: %s (poll#%s)",
++                self._stage_id,
++                len(pending_ids),
++                pending_ids[:5],
++                poll_count,
++            )
++        return True, self._poll_pending_requests_once(pending_ids)
++
+     _MAX_SEND_RETRIES = 3
+ 
+     def _save_loop(self) -> None:
+-        """Background thread: send outgoing data via connector."""
++        """Release task/payload locals before making the sender observable as idle."""
+         while not self._stop_event.is_set():
+-            task = None
+-            with self._lock:
+-                for req_id in list(self._pending_save_reqs.keys()):
+-                    dq = self._pending_save_reqs[req_id]
+-                    if dq:
+-                        task = dq.popleft()
+-                        if not dq:
+-                            del self._pending_save_reqs[req_id]
+-                        break
+-                    del self._pending_save_reqs[req_id]
+-
+-            if task is not None:
+-                success = False
+-                send_error: BaseException | None = None
+-                try:
+-                    success = self._send_single_request(task)
+-                except Exception as error:
+-                    send_error = error
+-                    logger.error(
+-                        "Error saving data for %s",
+-                        task.get("request_id"),
+-                        exc_info=True,
+-                    )
+-                if not success:
+-                    self._requeue_or_drop_failed_send(task, error=send_error)
+-                continue
+-
+-            self._save_work_available.wait(timeout=0.01)
+-            self._save_work_available.clear()
++            with self._payload_io_fence.iteration() as allowed:
++                if not allowed:
++                    return
++                worked = self._save_iteration()
++            if not worked:
++                self._save_work_available.wait(timeout=0.01)
++                self._save_work_available.clear()
++
++    def _save_iteration(self) -> bool:
++        task = None
++        with self._lock:
++            for req_id in list(self._pending_save_reqs.keys()):
++                dq = self._pending_save_reqs[req_id]
++                if dq:
++                    task = dq.popleft()
++                    if not dq:
++                        del self._pending_save_reqs[req_id]
++                    break
++                del self._pending_save_reqs[req_id]
++
++        if task is not None:
++            success = False
++            send_error: BaseException | None = None
++            try:
++                success = self._send_single_request(task)
++            except Exception as error:
++                send_error = error
++                logger.error(
++                    "Error saving data for %s",
++                    task.get("request_id"),
++                    exc_info=True,
++                )
++            if not success:
++                self._requeue_or_drop_failed_send(task, error=send_error)
++            return True
++        return False
+ 
+     def _requeue_or_drop_failed_send(
+         self,
+diff --git a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
+index 4f99768..cb90535 100644
+--- a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
++++ b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
+@@ -16,6 +16,7 @@ import torch
+ from vllm.logger import init_logger
+ 
+ from vllm_omni.distributed.omni_connectors.factory import OmniConnectorFactory
++from vllm_omni.distributed.omni_connectors.model_runner.payload_io_fence import PayloadIOFence
+ from vllm_omni.distributed.omni_connectors.utils.config import (
+     ConnectorSpec,
+     get_stage_connector_role,
+@@ -318,6 +319,7 @@ class _OmniConnectorRuntimeMixin:
+         # Dedup guard: requests that have already triggered KV transfer
+         self._kv_triggered_requests: set[str] = set()
+ 
++        self._payload_io_fence = PayloadIOFence()
+         self._lock = threading.Lock()
+         self._omni_connector_output_drain_lock = threading.Lock()
+         self._stop_event = threading.Event()
+@@ -355,6 +357,7 @@ class _OmniConnectorRuntimeMixin:
+         """Stop background threads and release connector resources."""
+         if getattr(self, "_synchronous_payload_transport", False):
+             return
++        self._payload_io_fence.close()
+         self._stop_event.set()
+         self._work_available.set()
+         self._save_work_available.set()
+@@ -432,6 +435,80 @@ class _OmniConnectorRuntimeMixin:
+             self._kv_triggered_requests.discard(req_id)
+         self._cleanup_recv_delivery_state(req_id)
+ 
++    def inspect_payload_transport_idle(self) -> dict[str, object]:
++        """Observe the declared payload owners on the paused model thread.
++
++        A busy loop refuses immediately. No work is cancelled, drained into an
++        unobserved sink or cleared to manufacture absence. This is an instant
++        observation, not permission to reuse resources after this method returns.
++        """
++        if not getattr(self, "_omni_connector_initialized", False) or self._synchronous_payload_transport:
++            raise NotImplementedError("payload_io_layout_unavailable")
++        fence = self._payload_io_fence
++        if type(fence) is not PayloadIOFence:
++            raise NotImplementedError("payload_io_fence_unavailable")
++        with fence.observe_idle(), self._lock:
++            if self._stop_event.is_set():
++                raise RuntimeError("payload_io_shutting_down")
++            threads = (self._recv_thread, self._save_thread)
++            if self._omni_connector is None:
++                if any(thread is not None for thread in threads):
++                    raise RuntimeError("payload_io_thread_layout_changed")
++            elif any(type(thread) is not threading.Thread or not thread.is_alive() for thread in threads):
++                raise RuntimeError("payload_io_thread_unavailable")
++            dictionaries = (
++                "_put_req_chunk",
++                "_get_req_chunk",
++                "_ramp_chunk_count",
++                "_adaptive_states",
++                "_send_side_request_payload",
++                "_code_prompt_token_ids",
++                "_cached_ic",
++                "_request_ids_mapping",
++                "_pending_load_reqs",
++                "_recv_registration_tokens",
++                "_pending_save_reqs",
++                "_pending_save_counts",
++                "_local_stage_payload_cache",
++                "_local_request_metadata",
++                "_pending_full_payload_send",
++                "_kv_pending_transfers",
++            )
++            sets = (
++                "_finished_load_reqs",
++                "_deferred_send_cleanup",
++                "_chunk_ready_req_ids",
++                "_chunk_finished_req_ids",
++                "_stage_recv_req_ids",
++                "_full_payload_pending_broadcast_req_ids",
++                "_async_chunk_updated_req_ids",
++                "_chunk_stream_completed",
++                "_kv_active_transfers",
++                "_kv_completed_transfers",
++                "_kv_triggered_requests",
++            )
++            for name in dictionaries + sets + ("_kv_sent_req_ids",):
++                value = getattr(self, name, None)
++                expected = (dict, defaultdict) if name in dictionaries else (set,) if name in sets else (list,)
++                if type(value) not in expected:
++                    raise NotImplementedError("payload_io_owner_schema_unavailable")
++                if value:
++                    raise RuntimeError("payload_io_declared_state_remaining")
++            if hasattr(self, "_qwen3_tts_emitted_frames"):
++                watermark = self._qwen3_tts_emitted_frames
++                if type(watermark) is not dict or watermark:
++                    raise RuntimeError("payload_io_optional_state_remaining")
++            return {
++                "schema_version": 1,
++                "scope": "worker_payload_loop_frames_and_declared_maps_only",
++                "payload_loops_observed_idle": True,
++                "declared_payload_maps_empty": True,
++                "kv_transfer_manager_verified": False,
++                "async_model_outputs_verified": False,
++                "worker_transfer_absence_verified": False,
++                "admission_eligible": False,
++            }
++
+     def drop_inactive_request_delivery_state(self, req_id: str) -> None:
+         """Clear recv-side state for inactive requests."""
+         ext_id = self._request_ids_mapping.pop(req_id, None)
+diff --git a/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py b/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py
+new file mode 100644
+index 0000000..9edf296
+--- /dev/null
++++ b/vllm_omni/distributed/omni_connectors/model_runner/payload_io_fence.py
+@@ -0,0 +1,69 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Exclusive observation of the worker payload loops, not a session release verifier."""
++
++from __future__ import annotations
++
++import threading
++from collections.abc import Iterator
++from contextlib import contextmanager
++
++
++class PayloadIOFence:
++    """Count complete loop iterations, including payload locals and sink callbacks.
++
++    The caller of observe_idle must already own the paused model thread. The
++    fence stops only these two loops; it cannot stop other execution owners.
++    Observation is nonblocking so a control RPC cannot hang behind connector I/O.
++    """
++
++    def __init__(self) -> None:
++        self._condition = threading.Condition()
++        self._active = 0
++        self._observing = False
++        self._closed = False
++        self._failed = False
++
++    @contextmanager
++    def iteration(self) -> Iterator[bool]:
++        with self._condition:
++            self._condition.wait_for(lambda: not self._observing or self._closed)
++            if self._closed:
++                allowed = False
++            else:
++                self._active += 1
++                allowed = True
++        try:
++            yield allowed
++        except BaseException:
++            with self._condition:
++                self._failed = True
++            raise
++        finally:
++            if allowed:
++                with self._condition:
++                    self._active -= 1
++
++    @contextmanager
++    def observe_idle(self) -> Iterator[None]:
++        with self._condition:
++            if self._closed or self._failed:
++                raise RuntimeError("payload_io_fence_unavailable")
++            if self._observing or self._active:
++                raise RuntimeError("payload_io_still_active")
++            self._observing = True
++        try:
++            yield
++            with self._condition:
++                if self._closed or self._failed:
++                    raise RuntimeError("payload_io_fence_changed_during_observation")
++        finally:
++            with self._condition:
++                self._observing = False
++                self._condition.notify_all()
++
++    def close(self) -> None:
++        """Wake parked loops; this does not interrupt I/O or prove thread shutdown."""
++        with self._condition:
++            self._closed = True
++            self._condition.notify_all()
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index bc31f02..0e9af52 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -254,6 +254,46 @@ class StageEngineCoreProc(EngineCoreProc):
+             "admission_eligible": False,
+         }
+ 
++    def omni_inspect_worker_payload_idle(self, request_ids: list[str]) -> dict[str, object]:
++        """Observe payload loops only, with paused native scheduling before and after."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        report = self.omni_inspect_scheduler_ownership(request_ids)
++        require_no_selected_scheduler_ownership(report)
++        if self.scheduler.requests:
++            raise RuntimeError("payload_io_scheduler_not_empty")
++        results = self.model_executor.collective_rpc("inspect_payload_transport_idle", timeout=2)
++        stage_id = self.vllm_config.model_config.stage_id
++        if type(results) is not list or len(results) != 1:
++            raise RuntimeError("payload_io_worker_report_unavailable")
++        worker = results[0]
++        if (
++            type(worker) is not dict
++            or type(worker.get("schema_version")) is not int
++            or worker.get("schema_version") != 1
++            or worker.get("scope") != "worker_payload_loop_frames_and_declared_maps_only"
++            or worker.get("stage_id") != stage_id
++            or type(worker.get("stage_id")) is not int
++            or type(worker.get("worker_rank")) is not int
++            or worker.get("worker_rank") != 0
++            or worker.get("payload_loops_observed_idle") is not True
++            or worker.get("declared_payload_maps_empty") is not True
++            or any(
++                worker.get(key) is not False
++                for key in (
++                    "kv_transfer_manager_verified",
++                    "async_model_outputs_verified",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                )
++            )
++        ):
++            raise RuntimeError("payload_io_worker_report_invalid")
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if self.scheduler.requests:
++            raise RuntimeError("payload_io_scheduler_changed_at_fence")
++        return worker
++
+     @staticmethod
+     def run_stage_core(
+         *args: Any,
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 83f8516..055b044 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -95,6 +95,34 @@ class OmniGPUWorkerBase(GPUWorker):
+             raise RuntimeError("finished_state_worker_ownership_changed_at_fence")
+         settle(request_ids)
+ 
++    def inspect_payload_transport_idle(self) -> dict[str, object]:
++        """Paused owner-thread RPC; partial transport observation without device waits."""
++        runner = self.model_runner
++        requests = getattr(runner, "requests", None)
++        slots = getattr(getattr(runner, "input_batch", None), "req_id_to_index", None)
++        intermediate = getattr(runner, "model_intermediate_buffer", None)
++        if any(type(owner) is not dict for owner in (requests, slots, intermediate)):
++            raise NotImplementedError("payload_io_worker_owners_unavailable")
++        if requests or slots or intermediate or getattr(runner, "execute_model_state", None) is not None:
++            raise RuntimeError("payload_io_worker_not_idle")
++        inspect_idle = getattr(runner, "inspect_payload_transport_idle", None)
++        if not callable(inspect_idle):
++            raise NotImplementedError("payload_io_worker_control_unavailable")
++        report = inspect_idle()
++        if (
++            runner.requests is not requests
++            or runner.input_batch.req_id_to_index is not slots
++            or runner.model_intermediate_buffer is not intermediate
++            or requests
++            or slots
++            or intermediate
++            or getattr(runner, "execute_model_state", None) is not None
++        ):
++            raise RuntimeError("payload_io_worker_changed_at_fence")
++        report["worker_rank"] = self.rank
++        report["stage_id"] = self.vllm_config.model_config.stage_id
++        return report
++
+     def _profile_auxiliary_graph_memory(self) -> int:
+         """Measure the model's ``capture_auxiliary_graphs`` pools for the KV budget.
+ 

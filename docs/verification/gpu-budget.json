@@ -1,0 +1,360 @@
+{
+  "basis": "Conservative reserved compute envelopes, NOT actual billed spend",
+  "actual_billing_verified": false,
+  "scope_note": "Managed launcher attempts; initial manual hardware/cache preparation and storage charges are not verified by this ledger.",
+  "entries": [
+    {
+      "id": "gpu-attempt-01",
+      "reserved_usd": 2.083333,
+      "gpu": true,
+      "report": "gpu-attempt-01.json"
+    },
+    {
+      "id": "gpu-attempt-02",
+      "reserved_usd": 2.083333,
+      "gpu": true,
+      "report": "gpu-attempt-02.json"
+    },
+    {
+      "id": "decoder-cpu-check-01",
+      "reserved_usd": 0.333333,
+      "gpu": false,
+      "status": "failed: namespace collision"
+    },
+    {
+      "id": "decoder-cpu-check-02",
+      "reserved_usd": 0.333333,
+      "gpu": false,
+      "report": "gpu-decoder-preflight.json"
+    },
+    {
+      "id": "126fb3e0c9124725a5c7c84593e739fe",
+      "reserved_usd": 2.083333,
+      "gpu": true,
+      "status": "completed: smoke passed",
+      "report": "gpu-attempt-03.json",
+      "sandbox_terminated": true
+    },
+    {
+      "id": "1d3b26bf0eed4a92ac1fc2a5fddd0416",
+      "reserved_usd": 2.083333,
+      "gpu": true,
+      "status": "completed: history probe timed out",
+      "report": "gpu-attempt-04.json",
+      "sandbox_terminated": true
+    },
+    {
+      "id": "d1744678c48b4aef91ebdc297220ca7f",
+      "reserved_usd": 9.833333,
+      "gpu": true,
+      "status": "completed: stored-item history passed; single-session soak aborted on no recurring audio",
+      "report": "gpu-attempt-05.json",
+      "gpu_sandbox_id": "sb-ctnsZEvwFPPvERuxANb4qM",
+      "no_retries": true,
+      "sandbox_terminated": true
+    },
+    {
+      "id": "8b6ea23bb9554b11919f54b0cd9d5372",
+      "reserved_usd": 9.833333,
+      "gpu": true,
+      "status": "completed: interrupted by sandbox shutdown; last checkpoint 1383s/439 audio chunks; no hour pass",
+      "report": "gpu-attempt-06.json",
+      "gpu_sandbox_id": "sb-DlXeo1Nv9pPt4E0QH220AC",
+      "no_retries": true,
+      "sandbox_terminated": true
+    },
+    {
+      "id": "93e7c07778a9414b88596e282295a38e",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: CPU source/decoder preflight passed; GPU job failed before model startup on missing protocol package path",
+      "report": "gpu-checkpoint-20261106.json",
+      "sandbox_terminated": true,
+      "no_retries": true,
+      "cpu_sandbox_id": "sb-01M6QN14VR2QDHTK0YGK4M56SN",
+      "gpu_sandbox_id": "sb-NEEbZCAbUbvO07IAg1I3rV"
+    },
+    {
+      "id": "10b3a6e2c11d444d8652fe9058201cd9",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: actual patched model audio/reconnect/public history/query passed; test bridge failed on expected invalid-generation rejection; remaining native controls not reached",
+      "report": "gpu-checkpoint-20261106b.json",
+      "no_retries": true,
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6QN76VWNGC2QXF7TZ0PZWBR",
+      "gpu_sandbox_id": "sb-txAoseq4vd81WB3u5xxt9X"
+    },
+    {
+      "id": "b526b2d74d0c4b8897abce037a9e05c8",
+      "reserved_usd": 0.05,
+      "gpu": false,
+      "status": "completed: CPU-only real FastAPI/native exception bridge canary passed; no GPU",
+      "report": "gpu-checkpoint-bridge-cpu-20261106.json",
+      "sandbox_id": "sb-01M6QNTJHN3A9BCCQMNBHNBZ96",
+      "sandbox_terminated": true,
+      "no_retries": true
+    },
+    {
+      "id": "9c69721f83c547b5bb420ce50f3ed053",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: patched model audio/reconnect/public history/native query/stale-generation refusal passed; pause refused session_policy_owners_not_idle; no capture or native resume proof",
+      "report": "gpu-checkpoint-20261106c.json",
+      "no_retries": true,
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6QP07XXMAXF3TZ3FQMSJ7SQ",
+      "gpu_sandbox_id": "sb-emR4k3jYvgczvAKmwiXKFV"
+    },
+    {
+      "id": "87df7da832144dc991344daf22c8c1dd",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: real audio/reconnect/public history/stale-generation/native pause ACK passed; capture blocked because history cancellation retired current stage owners; no resident-state continuation proof",
+      "report": "gpu-checkpoint-20261106d.json",
+      "no_retries": true,
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6QPP4H85BANAB9FFMVSYYD7",
+      "gpu_sandbox_id": "sb-0g8NCwz85k44SMihSMkqWe"
+    },
+    {
+      "id": "4ac39dc95479421cbcfdb7b0c8222aad",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: fresh naturally completed input turn and new audio succeeded; live worker inventory exceeded its metadata limit while expanding scalar token sequences; no capture/continuation proof",
+      "report": "gpu-checkpoint-20261106e.json",
+      "sandbox_terminated": true,
+      "no_blind_retry": true,
+      "cpu_sandbox_id": "sb-01M6QQNQ82BQX6HWKW9SYX4ZR0",
+      "gpu_sandbox_id": "sb-yPe5vPyinWJiIIlv5ePGl1"
+    },
+    {
+      "id": "f28c73f39f5240408bc126c5ebe609f7",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: v0.26 live worker inventory and owned-state pause passed; validation binding RPC blocked by default refusal to serialize a Python function; no component capture or continuation proof",
+      "report": "gpu-checkpoint-20261106f.json",
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6QRFCZ1SSJ8EMTP0978HW26",
+      "gpu_sandbox_id": "sb-2ObFcUuH82RmsayhxcbqFW",
+      "no_blind_retry": true
+    },
+    {
+      "id": "7239d24e4aa94fad983340d61c250ad5",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: v0.26 live worker/scheduler inventory, named worker RPC and owned-state keep-pause passed; actual Stage0 capture refused deferred model work; no component export or resume proof",
+      "report": "gpu-checkpoint-20261106g.json",
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6QS5AT94Y55DRXHJYFK6WNR",
+      "gpu_sandbox_id": "sb-RhyDMGeRwNXaiuZkH0Bqw1",
+      "no_blind_retry": true
+    },
+    {
+      "id": "6bf8191d2e5b4a76ba68b969a63117e8",
+      "reserved_usd": 0.1,
+      "gpu": true,
+      "status": "completed: CPU installed native imports/RPC passed; L4 not scheduled, cancelled before component execution",
+      "report": "cuda-components-20261106.json",
+      "no_retries": true,
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6RDV4F5B60S6RBWQJXFNBEN",
+      "gpu_sandbox_id": "sb-fCfVCihyHcfEXeLgjCRww5",
+      "gpu_execution_started": false
+    },
+    {
+      "id": "709b44bac3ad41dbb914fde02dfa51ab",
+      "reserved_usd": 0.15,
+      "gpu": true,
+      "status": "completed: A10 native KV codec/attention, real pinned CUDA copies/events and native private Philox rewind passed",
+      "report": "cuda-components-a10-20261106.json",
+      "sandbox_terminated": true,
+      "no_retries": true,
+      "cpu_sandbox_id": "sb-01M6RES4T9GN05VXCF258HYQB5",
+      "gpu_sandbox_id": "sb-2GUQ1oYrVbE44S5gxXOHOf"
+    },
+    {
+      "id": "f5d72e24db6e4a8ca8114146c4dbb37a",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "status": "completed: H100 audio/history/reconnect/stale rejection/keep-pause/resume ACK passed; post-resume turn timed out, no fresh continuation proof",
+      "report": "gpu-resident-baseline-20261106.json",
+      "no_retries": true,
+      "sandbox_terminated": true,
+      "cpu_sandbox_id": "sb-01M6REXQF7XBCW987XSANV9Q3Z",
+      "gpu_sandbox_id": "sb-47toVe0VlPLSN1938dq0qE"
+    },
+    {
+      "id": "127f0aa581c742c093396e2d68b0e846",
+      "reserved_usd": 0.01,
+      "gpu": false,
+      "status": "completed: CPU source/HTTP/harness checks passed; native orchestrator instrumentation import timed out at 30 seconds, no GPU",
+      "report": "post-resume-cpu-canary-20261106.json",
+      "sandbox_terminated": true,
+      "sandbox_ids": [
+        "sb-01M6RGTVYWCC3241MER8S9WAXD"
+      ],
+      "no_retries": true
+    },
+    {
+      "id": "a8be8f14b1e64a7e9430b4503f1b2841",
+      "reserved_usd": 0.05,
+      "gpu": false,
+      "status": "completed: diagnostic CPU canary passed native orchestrator/postlude import, bridge, harness and named RPC; no GPU",
+      "report": "post-resume-import-diagnostic-20261106.json",
+      "sandbox_terminated": true,
+      "sandbox_ids": [
+        "sb-01M6RHAWRE8RX6WYGFZXMKDFTD"
+      ],
+      "no_retries": true
+    },
+    {
+      "id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+      "reserved_usd": 2.833333,
+      "gpu": true,
+      "gpu_continuation_claimed_by": "8374a491d95c4d21bb77bae559e65169",
+      "gpu_hardware_replacement_claimed_by": "0f1bb5307ac045d5aaa5f3d79d0a92ae",
+      "report": "gpu-resume-comparison-20261106.json",
+      "status": "completed: initial CPU preflight import timed out; no GPU; original maximum envelope retained",
+      "sandbox_terminated": true
+    },
+    {
+      "id": "8374a491d95c4d21bb77bae559e65169",
+      "reserved_usd": 0.125,
+      "gpu": false,
+      "purpose": "five-minute CPU continuation; original GPU envelope retained",
+      "original_reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+      "report": "gpu-resume-comparison-20261106b.json",
+      "status": "completed: CPU continuation passed; H100 hardware guard failed before model startup; containers terminated",
+      "sandbox_terminated": true
+    },
+    {
+      "id": "0f1bb5307ac045d5aaa5f3d79d0a92ae",
+      "reserved_usd": 0.125,
+      "gpu": false,
+      "purpose": "five-minute CPU continuation; original GPU envelope retained",
+      "original_reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+      "report": "gpu-resume-comparison-20261106c.json",
+      "status": "completed: CPU continuation and exact GPU UUID binding passed; unpaused model control produced audio but probe failed to recognize wrapped playback confirmations; treatment skipped; containers terminated",
+      "sandbox_terminated": true
+    }
+  ],
+  "approved_compute_allowance_usd": 54.893328,
+  "session_continuation_authorization": {
+    "date": "2026-11-06",
+    "user_instruction": "for this session, dont wait for me, and go ahead with the gpu test when you are done with fixes",
+    "authorization": "Continue necessary fixes and bounded Modal GPU validation during this session without further routine confirmation. Supersedes earlier one-attempt/no-retry limits for this continuation only.",
+    "agent_imposed_additional_reserved_compute_cap_usd": 9.0,
+    "agent_imposed_maximum_h100_attempts": 3,
+    "gpu_lifetime_limit_s_per_attempt": 1200,
+    "cpu_preflight_limit_s_per_attempt": 1200,
+    "safeguards": "CPU checks before GPU; no blind retries; preserve failures and clean up all owned containers; stop for larger architectural blockers. No continuous-hour/full Wave-2 seal is authorized by this narrow continuation.",
+    "prior_reserved_usd": 40.049996,
+    "ceiling_basis": "User delegated continued validation; the agent chose and announced a conservative finite continuation cap. This is not a user-specified exact dollar quote or verified billed spend.",
+    "h100_attempts_used": 3,
+    "reserved_compute_used_usd": 8.499999,
+    "exit_reason": "Three-attempt cap reached; next required engine provider is explicit deferred host-sample settlement at quiescence, with failure reconciliation. No blind GPU retry or full-qualification claim."
+  },
+  "initialized_context_retest_approval": {
+    "date": "2026-11-06",
+    "user_response": "approved go ahead",
+    "scope": "One retest of the v0.25 initialized-context pause correction, using the same bounded single-session H100 checkpoint. CPU preflight up to 20 minutes; GPU up to 20 minutes; automatic cleanup; no retries. Concurrent sessions and final Wave-2 qualification are not covered.",
+    "compute_envelope_usd": 2.833333,
+    "prior_reserved_usd": 37.216663,
+    "cumulative_reserved_envelope_usd": 40.049996,
+    "allowance_basis": "Latest approval continues the previously described one-attempt compute envelope; the recorded cumulative ceiling is limited to the amount needed for that attempt."
+  },
+  "remaining_control_test_approval": {
+    "date": "2026-11-06",
+    "user_response": "Approve the remaining control test",
+    "additional_compute_allowance_usd": 2.1,
+    "scope": "One H100 attempt to finish single-session pause/capture/resume before concurrent-session testing. CPU preflight up to 20 minutes; GPU up to 20 minutes; automatic cleanup; no retries.",
+    "compute_envelope_usd": 2.833333
+  },
+  "corrected_checkpoint_approval": {
+    "date": "2026-11-06",
+    "user_response": "Approve one corrected attempt",
+    "additional_compute_allowance_usd": 3.0,
+    "scope": "One corrected H100 checkpoint after fixing the protocol import path. CPU preparation at most 20 minutes; GPU at most 20 minutes; automatic cleanup; no further retries.",
+    "compute_envelope_usd": 2.833333
+  },
+  "checkpoint_approval": {
+    "date": "2026-11-06",
+    "user_instruction": "run it on the gpu through modal if it makes things easier. i approve your budget to run it.",
+    "additional_compute_allowance_usd": 3.0,
+    "scope": "One current-candidate integration checkpoint: CPU preflight up to 20 minutes, one H100 GPU up to 20 minutes, no retries, automatic cleanup. Not the final Wave-2 seal or continuous-hour run.",
+    "compute_envelope_usd": 2.833333,
+    "source_transfer": "Current patched engine runtime, runner, adapters, generated protocol, frozen profile and validation harness to the user's Modal test workspace"
+  },
+  "additional_run_approval": "2026-11-04: Approve corrected soak; up to $10 additional, $29.20 cumulative; one H100 max 80 minutes, no retries",
+  "weights_free_cuda_authorization": {
+    "date": "2026-11-06",
+    "user_instruction": "if you want to go with a quick gpu run in the meantime go for it while we can plan for the above",
+    "scope": "One weights-free L4 component gate, after exact-runtime CPU import/RPC preflight. No model weights, storage volume, H100 fallback or retries.",
+    "agent_imposed_reserved_compute_cap_usd": 0.1,
+    "cpu_lifetime_limit_s": 120,
+    "gpu_lifetime_limit_s": 120,
+    "prior_reserved_usd": 48.549995,
+    "allowance_basis": "Fits within existing recorded 49.05 compute allowance; agent announced the 0.10 cap, not a user-specified quote. Actual billing remains unverified.",
+    "outcome": "No CUDA result; placement wait cancelled, all containers terminated, full reservation retained, no retry"
+  },
+  "cheap_then_h100_authorization": {
+    "date": "2026-11-06",
+    "user_instruction": "can we run on the cheaper gpus and fully confirm if everything is working well and then do another full model run on h100 for the work that we have done on wave 2 so far",
+    "scope": "One A10 weights-free component attempt after CPU preflight, then one H100 full-model resident-session baseline only if component gates pass. Baseline deliberately does not invoke unsupported component capture; it tests implemented pause/resume with subsequent audio. Full checkpoint recovery and Wave-2 seal remain unsupported.",
+    "agent_imposed_additional_compute_cap_usd": 3.0,
+    "prior_reserved_usd": 48.649995,
+    "cheap_gpu_envelope_usd": 0.15,
+    "h100_envelope_usd": 2.833333,
+    "maximum_attempts_per_gpu": 1,
+    "cheap_cpu_gpu_lifetime_s": 120,
+    "h100_cpu_gpu_lifetime_s": 1200,
+    "automatic_cleanup": true,
+    "ceiling_basis": "The user requested both stages; the agent chose and announced a finite 3 dollar additional envelope. Reservations are not verified billed spend.",
+    "cheap_gpu_attempts_used": 1,
+    "h100_attempts_used": 1,
+    "reserved_compute_used_usd": 2.983333,
+    "outcome": "A10 components passed; H100 resident baseline failed on post-resume turn timeout. All containers terminated and service listing empty; no retries. Diagnose progress locally before further GPU spending.",
+    "reserved_compute_including_cpu_followup_usd": 2.993333
+  },
+  "post_resume_cpu_diagnosis": {
+    "date": "2026-11-06",
+    "user_instruction": "Ok sure go ahead but how will we test and fully confirm post resume",
+    "scope": "One CPU-only exact-image diagnostic canary; no GPU or weights.",
+    "agent_imposed_compute_envelope_usd": 0.01,
+    "container_limit_s": 60,
+    "source_transfer": "Existing approved allowlisted test bundle",
+    "within_existing_additional_3_usd_cap": true,
+    "outcome": "Import timeout retained; container terminated, no retry. Next GPU comparison remains gated."
+  },
+  "resume_resolution_authorization": {
+    "date": "2026-11-06",
+    "user_instruction": "Ok get it resolved and run it on the gpu. Do you see we did so much substantial work on wave 2 that issues are coming out now one by one.",
+    "scope": "Resolve exact-runtime CPU import/preflight failure, then one bounded paired H100 resident control/treatment experiment. Source upload remains the approved allowlisted test bundle. No full Wave-2 seal or automatic GPU retry.",
+    "agent_imposed_additional_compute_cap_usd": 3.25,
+    "prior_reserved_usd": 51.643328,
+    "cpu_diagnostic_envelope_usd_per_attempt": 0.05,
+    "maximum_cpu_diagnostic_attempts": 3,
+    "maximum_h100_allocations": 1,
+    "h100_compute_envelope_usd": 2.833333,
+    "cpu_diagnostic_lifetime_s": 300,
+    "h100_cpu_and_gpu_lifetime_s": 1200,
+    "automatic_cleanup": true,
+    "actual_billing_verified": false,
+    "cpu_diagnostic_attempts_used": 1,
+    "controlled_pre_model_replacement": {
+      "reason": "Hardware validation stopped before model startup. Replace host-wide monitoring assumption with exact CUDA/NVML UUID verification.",
+      "previous_h100_allocation_window_s": 13.996431827545166,
+      "conservative_previous_gpu_seconds": 200,
+      "replacement_gpu_limit_s": 1000,
+      "combined_gpu_limit_s": 1200,
+      "extra_cpu_envelope_usd": 0.125,
+      "additional_gpu_envelope_usd": 0,
+      "original_allocation_count_cap": 1,
+      "adjusted_allocation_count_cap": 2,
+      "maximum_paired_model_experiments": 1,
+      "maximum_further_replacements": 0,
+      "authority_basis": "User explicitly requested resolving failures and running GPU. Agent revised its own allocation-count guard while retaining the announced 3.25 dollar cap, all prior reservations and a bounded aggregate GPU lifetime."
+    }
+  }
+}

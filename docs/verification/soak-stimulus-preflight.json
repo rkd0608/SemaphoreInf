@@ -1,0 +1,11 @@
+{
+  "scope": "local CPU verification only; not GPU evidence",
+  "source": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+  "wave_sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+  "pcm_sha256": "770a6f677f0b0ec83675d127cab90723cc9b204af063dbebe03e2222383a9bc2",
+  "sample_rate_hz": 16000,
+  "bytes": 192000,
+  "unpadded_bytes": 175014,
+  "turn_protocol": "explicit final commit; temperature=0; no seeded initial greeting",
+  "gpu_retested": false
+}

@@ -1,0 +1,144 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index dfde460..8e71a9e 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1,5 +1,12 @@
+ # Realtime Duplex API
+ 
++Experimental SemaphoreInf extension: `session.closed` and `session.expired` include
++`resources_released`. Only `true` confirms that the session manager completed runner
++teardown, stage cleanup and admission/replica slot release. A terminal event with
++`false` (or no field on older images) does not prove resource reclamation. Cleanup
++may still be pending and replacement admission can fail. This does not attest to
++whole-device free memory, tensor zeroization or recovery of an unknown execution.
++
+ vLLM-Omni serves full-duplex speech models over a WebSocket endpoint,
+ `/v1/realtime?duplex=1`, that speaks the OpenAI Realtime vocabulary plus a
+ set of duplex extensions: the model decides when to listen and when to speak,
+diff --git a/tests/engine/duplex/test_session_manager.py b/tests/engine/duplex/test_session_manager.py
+index f947f39..6cf80fc 100644
+--- a/tests/engine/duplex/test_session_manager.py
++++ b/tests/engine/duplex/test_session_manager.py
+@@ -835,6 +835,8 @@ async def test_close_releases_stage_resources_and_is_idempotent() -> None:
+         assert len(closed) == 1
+         assert closed[0].reason == "client_close"
+         assert closed[0].is_terminal is True
++        assert closed[0].resources_released is True
++        assert closed[0].to_realtime()["resources_released"] is True
+ 
+         again = await harness.close("sid-close")
+         assert again.ok is True
+@@ -860,6 +862,11 @@ async def test_close_retains_the_admission_slot_until_stage_cleanup_succeeds() -
+         assert session.state == DuplexSessionState.CLOSED
+         assert (await harness.open("sid-replacement")).error_code == "resource_exhausted"
+ 
++        closed = [event for event in await harness.events("sid-close-retry") if isinstance(event, SessionClosed)]
++        assert len(closed) == 1
++        assert closed[0].resources_released is False
++        assert closed[0].to_realtime()["resources_released"] is False
++
+         assert await harness.manager.reap_expired() == 1
+         assert harness.stage_port.cleanup_calls == [([stage0_request_id("sid-close-retry")], True)] * 2
+         assert (await harness.open("sid-replacement")).ok is True
+diff --git a/vllm_omni/engine/duplex/session/manager.py b/vllm_omni/engine/duplex/session/manager.py
+index 20c7bc0..5afa6a1 100644
+--- a/vllm_omni/engine/duplex/session/manager.py
++++ b/vllm_omni/engine/duplex/session/manager.py
+@@ -790,23 +790,28 @@ class DuplexSessionManager:
+         if self.runners.get(session.session_id) is runner:
+             self.runners.pop(session.session_id, None)
+         emit_after_cleanup = kind in {"close", "expired"} and not runner.closed_emitted
++        runner_stopped = False
+         try:
+             if kind == "expired":
+                 await runner.expire(reason, emit_expired=not emit_after_cleanup)
+             else:
+                 await runner.close(reason, emit_closed=not emit_after_cleanup)
++            runner_stopped = True
+         except Exception:
+             logger.exception("duplex runner %s failed for session %s", kind, session.session_id)
+         session.close()
++        resources_released = False
+         try:
+-            await self._finalize_pending_cleanup(pending, session)
++            resources_released = await self._finalize_pending_cleanup(pending, session) and runner_stopped
+         finally:
+             # ``emit_after_cleanup`` was decided before the teardown awaits; a
+             # runtime close racing them may have emitted the terminal already.
+             if emit_after_cleanup and not runner.closed_emitted:
+                 runner.mark_closed_emitted()
+                 terminal: DuplexEvent = (
+-                    SessionExpired(reason=reason) if kind == "expired" else SessionClosed(reason=reason)
++                    SessionExpired(reason=reason, resources_released=resources_released)
++                    if kind == "expired"
++                    else SessionClosed(reason=reason, resources_released=resources_released)
+                 )
+                 self.emit(session, [terminal])
+ 
+@@ -814,7 +819,7 @@ class DuplexSessionManager:
+         self,
+         pending: _PendingSessionCleanup,
+         session: DuplexEngineSession | None,
+-    ) -> None:
++    ) -> bool:
+         if pending.submitted_request_ids:
+             await self.stage_port.cleanup(list(pending.submitted_request_ids), abort=True)
+         if pending.reserved_request_ids:
+@@ -822,12 +827,15 @@ class DuplexSessionManager:
+         if session is not None:
+             session.release_all_requests()
+         if self.runtime_config.replica_policy != "legacy" and self._closing.get(pending.session_id) is not pending:
+-            return
++            return False
+         self._unregister_session_requests(pending.session_id)
++        released = False
+         if self._closing.get(pending.session_id) is pending:
+             self.stage_port.release_session(pending.session_id)
+             self._closing.pop(pending.session_id, None)
++            released = True
+         self._session_snapshots.pop(pending.session_id, None)
++        return released
+ 
+     async def resume(self, message: ResumeDuplexSessionMessage) -> None:
+         session: DuplexEngineSession | None = None
+diff --git a/vllm_omni/protocol/duplex/events.py b/vllm_omni/protocol/duplex/events.py
+index cd17054..08b3c49 100644
+--- a/vllm_omni/protocol/duplex/events.py
++++ b/vllm_omni/protocol/duplex/events.py
+@@ -229,6 +229,9 @@ class SessionClosed(RealtimeEvent):
+     wire_type = "session.closed"
+ 
+     reason: str = "closed"
++    #: True only after the session manager successfully reclaimed every stage
++    #: resource and released the admission/replica slot. Terminal is not release.
++    resources_released: bool = False
+     #: The session-internal close event (kept for clients that inspect it).
+     details: Mapping[str, object] = field(default_factory=dict)
+ 
+@@ -237,7 +240,12 @@ class SessionClosed(RealtimeEvent):
+         return True
+ 
+     def _wire_fields(self) -> dict[str, object]:
+-        return {"session_id": self.session_id, "reason": self.reason, "event": wire_value(self.details)}
++        return {
++            "session_id": self.session_id,
++            "reason": self.reason,
++            "resources_released": self.resources_released,
++            "event": wire_value(self.details),
++        }
+ 
+ 
+ @dataclass(frozen=True, slots=True, kw_only=True)
+@@ -245,7 +253,11 @@ class SessionExpired(SessionClosed):
+     wire_type = "session.expired"
+ 
+     def _wire_fields(self) -> dict[str, object]:
+-        return {"session_id": self.session_id, "reason": self.reason}
++        return {
++            "session_id": self.session_id,
++            "reason": self.reason,
++            "resources_released": self.resources_released,
++        }
+ 
+ 
+ @dataclass(frozen=True, slots=True, kw_only=True)

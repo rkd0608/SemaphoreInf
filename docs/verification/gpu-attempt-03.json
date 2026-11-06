@@ -1,0 +1,206 @@
+{
+  "pins": {
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "engine_contract_version": "v0.32.0",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+  },
+  "qualification_complete": false,
+  "budget_usd": 7.1,
+  "budget_reservation_id": "126fb3e0c9124725a5c7c84593e739fe",
+  "conservative_compute_envelope_usd": 2.083,
+  "phases": [
+    {
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "legacy_decoder_package_path": "/tmp/semaphore-vocoder-namespaces",
+      "status": "prepared",
+      "pins": {
+        "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+        "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+        "engine_contract_version": "v0.32.0",
+        "model": "openbmb/MiniCPM-o-4_5",
+        "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "model_path": "/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728",
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6J3JVC9R0Y6QQSKRK5BYG7M"
+    },
+    {
+      "pins": {
+        "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+        "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+        "engine_contract_version": "v0.32.0",
+        "model": "openbmb/MiniCPM-o-4_5",
+        "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+      },
+      "qualification_complete": false,
+      "probe": "real_engine_smoke",
+      "hardware": [
+        {
+          "name": "NVIDIA H100 80GB HBM3",
+          "uuid": "GPU-8f8b68f8-831b-4d23-dd03-8ade32ea0a13",
+          "memory_total_mib": 81559,
+          "memory_used_mib": 53376,
+          "gpu_utilization_pct": 0
+        }
+      ],
+      "session": {
+        "event_counts": {
+          "session.updated": 1,
+          "response.listen": 1,
+          "response.created": 1,
+          "conversation.item.added": 1,
+          "conversation.item.created": 1,
+          "response.output_item.added": 1,
+          "response.content_part.added": 1,
+          "response.speak": 1,
+          "response.output_audio.delta": 3,
+          "response.output_audio_transcript.delta": 3,
+          "playback.acknowledged": 2
+        },
+        "audio_chunks": 3,
+        "audio_bytes": 136320,
+        "resumed": true,
+        "truncate_confirmed": true,
+        "playback_confirmations": [
+          {
+            "type": "playback.acknowledged",
+            "session_id": "duplex-0a3c11574890463a82ef5e343ecac144",
+            "epoch": 0,
+            "item_id": "item_resp-duplex-0a3c11574890463a82ef5e343ecac144-0-04a9a846",
+            "played_ms": 840,
+            "committed_ms": 840,
+            "truncate": false,
+            "playback": {
+              "generated_ms": 840,
+              "sent_ms": 840,
+              "played_ms": 840,
+              "committed_ms": 840
+            },
+            "history_committed": false
+          },
+          {
+            "type": "playback.acknowledged",
+            "session_id": "duplex-0a3c11574890463a82ef5e343ecac144",
+            "epoch": 0,
+            "item_id": "item_resp-duplex-0a3c11574890463a82ef5e343ecac144-0-04a9a846",
+            "played_ms": 840,
+            "committed_ms": 840,
+            "truncate": true,
+            "playback": {
+              "generated_ms": 2840,
+              "sent_ms": 2840,
+              "played_ms": 840,
+              "committed_ms": 840
+            },
+            "history_committed": false
+          }
+        ],
+        "errors": [],
+        "memory_samples": [
+          {
+            "elapsed_s": 0.357,
+            "gpus": [
+              {
+                "name": "NVIDIA H100 80GB HBM3",
+                "uuid": "GPU-8f8b68f8-831b-4d23-dd03-8ade32ea0a13",
+                "memory_total_mib": 81559,
+                "memory_used_mib": 53376,
+                "gpu_utilization_pct": 0
+              }
+            ]
+          }
+        ],
+        "capabilities": {
+          "supports_session_adapter": true,
+          "supports_model_native_turn_policy": true,
+          "supports_external_turn_signal": true,
+          "supports_client_commit": true,
+          "supports_barge_in": true,
+          "supports_playback_ack": true,
+          "supports_input_append": true,
+          "supports_replace_latest_chunk": false,
+          "supports_reencode_context": false,
+          "supports_rollback_to_checkpoint": false,
+          "supports_turn_commit_only": false,
+          "supports_kv_lease": false,
+          "supports_core_kv_lease": false,
+          "supports_model_internal_state": true,
+          "supports_stage_resumption": true,
+          "supports_scheduler_native_append": false,
+          "supports_core_resumable_request": true,
+          "supports_concurrent_turn_requests": false,
+          "required_input_modalities": [],
+          "optional_input_modalities": [
+            "audio",
+            "video"
+          ],
+          "supports_stage_connector_handoff": true,
+          "supports_independent_io_streams": true,
+          "supports_realtime_endpoint": true,
+          "supports_multi_session": true,
+          "supports_multi_session_same_replica": true,
+          "supports_session_lease": true,
+          "supports_session_resume": true,
+          "session_admission_mode": "engine_managed",
+          "supports_audio_truncate": true,
+          "supports_image_input": false,
+          "supports_text_only_turn": false,
+          "requires_model_runner_kv": true,
+          "requires_native_stage_role": true,
+          "implementation_level": "model_native_duplex",
+          "adapter_patterns": [
+            "scheduler_data_plane"
+          ],
+          "input_modes": [
+            "append_audio_chunk"
+          ],
+          "signal_sources": [
+            "model_native",
+            "client_event",
+            "server_policy"
+          ],
+          "stage_handoff_transport": "scheduler_data_plane",
+          "chunk_period_ms": 1000,
+          "target_barge_in_latency_ms": null
+        },
+        "engine_session_id": "duplex-0a3c11574890463a82ef5e343ecac144",
+        "first_audio_s": 4.509,
+        "resume_ms": 19.834,
+        "duration_s": 4.622,
+        "pass": true
+      },
+      "status": "pass",
+      "engine_startup_s": 391.906,
+      "probe_exit_code": 0,
+      "sandbox_id": "sb-26LBZ93ICGMiBhs5rPXt69"
+    }
+  ],
+  "elapsed_s": 439.954,
+  "cleanup_verified": true,
+  "active_gpu_sandboxes_after_cleanup": 0,
+  "actual_billing_verified": false,
+  "observed_engine_ready_s": 391.471,
+  "scope_limits": [
+    "Loopback smoke only; not internet RTT",
+    "Simulated player acknowledgment",
+    "Engine reports history_committed=false; final reconstructed history not verified",
+    "No 60-minute soak or multi-session economics measurement",
+    "Directory authority is mocked"
+  ]
+}

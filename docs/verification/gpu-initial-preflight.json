@@ -1,0 +1,15 @@
+{
+  "date_local": "2026-11-03",
+  "model": "openbmb/MiniCPM-o-4_5",
+  "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+  "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+  "hardware": "NVIDIA H100 80GB HBM3",
+  "memory_total_mib": 81559,
+  "driver": "610.57.04",
+  "sandbox_id": "sb-Vj2ZgOj4YFskvuckkmIdSp",
+  "sandbox_terminated": true,
+  "inference_executed": false,
+  "qualification_complete": false,
+  "finding": "Adding a second Python interpreter hid the inference image's installed packages. GPU sandbox stopped; further dependency diagnosis moved to CPU.",
+  "actual_billing_verified": false
+}

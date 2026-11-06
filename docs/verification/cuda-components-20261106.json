@@ -1,0 +1,71 @@
+{
+  "bundle_sha256": "ccf646b12af5ac0c943673fe719a0124bd8e5966908247b3c90f77d5b4cb1c7f",
+  "file_count": 84,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "weights_free_cuda_components_only",
+  "gpu": "L4",
+  "cpu_timeout_s": 120,
+  "gpu_timeout_s": 120,
+  "reserved_compute_usd": 0.1,
+  "no_retries": true,
+  "model_weights_loaded": false,
+  "model_serving_tested": false,
+  "settlement_provider_qualified": false,
+  "qualification_complete": false,
+  "reservation_id": "6bf8191d2e5b4a76ba68b969a63117e8",
+  "status": "fail",
+  "phases": [
+    {
+      "run_id": "64c94b44e3494b2ba7f2dcbce98fb161",
+      "phase": "cpu",
+      "status": "pass",
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "a4fc4a24f1bb1cdd2be1d92c486c0e52d6a99f9f29afe3a295ab5dcde96c2daa",
+        "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "imports": {
+        "installed_model_module_sha256": "a271bedce7526249fe9fbd7fae7da2525ee765fdfbaba97a53cc277446d88964",
+        "versions": {
+          "torch": "2.13.0+cu130",
+          "vllm": "0.32.0",
+          "vllm-omni": "0.32.0",
+          "transformers": "5.19.0"
+        },
+        "native_named_rpc": {
+          "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+          "named_rpc_roundtrip": true,
+          "insecure_serialization_enabled": false
+        }
+      },
+      "elapsed_s": 15.494,
+      "sandbox_id": "sb-01M6RDV4F5B60S6RBWQJXFNBEN",
+      "sandbox_terminated": true
+    },
+    {
+      "phase": "cuda",
+      "status": "fail",
+      "error_type": "SchedulingTimeout",
+      "error": "Control-plane task lookup reported: Sandbox was not scheduled within the timeout. Operator cancelled the pending create.",
+      "execution_started": false,
+      "sandbox_id": "sb-fCfVCihyHcfEXeLgjCRww5",
+      "sandbox_terminated": true,
+      "termination_exit_code": 137,
+      "cleanup": "Explicit terminate(wait=True) after interrupted creation did not return a handle"
+    }
+  ],
+  "outcome": "CPU installed-runtime gate passed; L4 was not scheduled; CUDA cases were not executed. Queued container manually terminated; no retries.",
+  "cloud_contacted": true,
+  "cleanup_confirmation": {
+    "active_validation_containers_after_cleanup": [],
+    "manual_control_plane_check": true
+  },
+  "follow_up": "Launcher now has a separate 60-second placement limit and unique-tag cleanup for queued containers. Local regression checks cover cancellation; this updated launcher has not had another cloud attempt."
+}

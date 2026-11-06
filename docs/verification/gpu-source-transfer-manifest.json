@@ -1,0 +1,144 @@
+{
+  "destination": "user-authorized Modal validation workspace",
+  "purpose": "bounded real-engine smoke test of our runner/adapter/protocol path",
+  "requires_explicit_source_transfer_approval": true,
+  "source_uploaded": true,
+  "archive_bytes": 50826,
+  "files": [
+    {
+      "path": "adapters/src/semaphore_adapters/playback.py",
+      "bytes": 4950,
+      "sha256": "02f84a5c7149162e9d8e12ed6e68604cbd061fb40bd47160bff150598df45f00"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/file_store.py",
+      "bytes": 3691,
+      "sha256": "d6b7047276dcd3b93002b297cb70f79c59b976775ba56c4b994380343a6bccf8"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/recovery.py",
+      "bytes": 780,
+      "sha256": "2c96f64692640337a70fdcd4eb217ef3bb3c64928e968c0927a3023b68e16c85"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/checkpoint.py",
+      "bytes": 11440,
+      "sha256": "e684eb2786900009dd48eb83a9098f0020104824c0ae619e1d98a5701c7e5a9f"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/sidecar.py",
+      "bytes": 5745,
+      "sha256": "77cd7597d8799b76601076ed3279317b30c967311dfb09b9a3191f8dbe129fe6"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/memory.py",
+      "bytes": 5687,
+      "sha256": "ddca61d313f114a0008f943fc238ab603063043b5e29d9a1cf96e01381109674"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/adapter.py",
+      "bytes": 5143,
+      "sha256": "4e7ca8ce2c4827e65682ba2ac9502f5690579bead15e16d52339b7276b4ba715"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/__init__.py",
+      "bytes": 709,
+      "sha256": "f89d2488d67d422ab47b00993f66d0a341576baf54b1bef931ccff3ec17d2590"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/fake_engine.py",
+      "bytes": 24595,
+      "sha256": "af482d5818af92e9236353e365c46d9ba79a1cd092bc117fc500487c6228f777"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/lead.py",
+      "bytes": 3982,
+      "sha256": "73e21741b54d28d8b90337f386cf29b8927c17ba0341bba36f4ff2a4c73f9dc1"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/name_branching_guard.py",
+      "bytes": 4130,
+      "sha256": "13131eac8fed467df7ec66e76b5a7cb15f7df32b339000d9636b17700c73f21b"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/conformance.py",
+      "bytes": 6458,
+      "sha256": "b8063d1a8c8a5a7baec11d906639a75835a6974e706862f3750e764c9cc095bc"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/model_profile.py",
+      "bytes": 8395,
+      "sha256": "b76dd4b1c8c6c0087566fee2a8826a42363435e2182ed2b4cc39bfc03b6479ac"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/vocabulary.py",
+      "bytes": 3933,
+      "sha256": "19d278190a3e7fa02b029590bdae6627f00780523ce465a075fd08b96f9bb524"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/negotiation.py",
+      "bytes": 6837,
+      "sha256": "193410cdecdcab5e1245369187634562faf654106792b96a34e2196efc2c639d"
+    },
+    {
+      "path": "adapters/src/semaphore_adapters/envelope.py",
+      "bytes": 920,
+      "sha256": "49340d197a1960ac1c6597439f71cb75292de349ac5eedcabbad3016545508f1"
+    },
+    {
+      "path": "runner/src/semaphore_runner/sidecar.py",
+      "bytes": 6142,
+      "sha256": "3b040a0847cc5c50307e2425737d5386d5ab1460ff610c722bbfcde9b9240852"
+    },
+    {
+      "path": "runner/src/semaphore_runner/__init__.py",
+      "bytes": 549,
+      "sha256": "79b2b762bca3a875433f03046b62edd67e61b16b6bddce36c15d3f893ce19c36"
+    },
+    {
+      "path": "runner/src/semaphore_runner/runtime.py",
+      "bytes": 7242,
+      "sha256": "27cc58354fd8e1d2a50a2bf1a915ad304b1ef32c729667f5124c295df45f6227"
+    },
+    {
+      "path": "runner/src/semaphore_runner/__main__.py",
+      "bytes": 3319,
+      "sha256": "e99ceb47f12d0358e5c668aa7f342e386fde5f321570d74005e894ec99db813a"
+    },
+    {
+      "path": "protocol/python/semaphore/session/v0/events_pb2.py",
+      "bytes": 3101,
+      "sha256": "c84769e87ff53e0635f7fcbc572d6bf4c39d1f51193c0082431e3142441ccd6b"
+    },
+    {
+      "path": "protocol/python/semaphore/session/v0/session_pb2.py",
+      "bytes": 3074,
+      "sha256": "19f8654a3b8edeecec8f5e0fdc5525a80f3613ff7973321352c7ce1778b2cb61"
+    },
+    {
+      "path": "protocol/python/semaphore/metering/v0/tick_pb2.py",
+      "bytes": 1578,
+      "sha256": "00555a5fb953790dec63ffa9c65315ef6b0f0da08e0d2ae00e1f81493816cd7d"
+    },
+    {
+      "path": "infra/validation/probe.py",
+      "bytes": 8411,
+      "sha256": "0a228420ee176d73f1c2a65164c76c1c2ac8997efdcc8f134223686093fa0032"
+    },
+    {
+      "path": "infra/validation/job.py",
+      "bytes": 5868,
+      "sha256": "1ace195d15448d22419e0539ee1ba526dc283226cd3045abdd3665927f0cca04"
+    },
+    {
+      "path": "infra/validation/pins.json",
+      "bytes": 314,
+      "sha256": "fb200d33dfb67435d346ba0dadeefa41d6d9d5a6085fa56071f3463a6a29539a"
+    }
+  ],
+  "explicit_approval_received": true,
+  "approval_text": "Allow these test sources",
+  "scope": "runner/src, adapters/src, protocol/python, and validation probe/job/pins only",
+  "manifest_kind": "Original source-transfer review; file scope approved, not a per-run source hash attestation",
+  "note": "The approved probe/job files evolved during decoder fixes and offline acknowledgment regression testing. No additional source directories were uploaded."
+}

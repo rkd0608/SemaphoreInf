@@ -1,0 +1,32 @@
+{
+  "date_local": "2026-11-03",
+  "status": "cpu_preflight_passed",
+  "model": "openbmb/MiniCPM-o-4_5",
+  "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+  "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+  "versions": {
+    "python": "3.12.3",
+    "vllm": "0.32.0",
+    "vllm-omni": "0.32.0",
+    "torch": "2.13.0+cu130",
+    "torchaudio": "2.11.0+cu130",
+    "librosa": "0.11.0",
+    "HyperPyYAML": "1.2.2",
+    "stepaudio2-minicpmo": "0.1.1"
+  },
+  "audio_import_passed": true,
+  "vocoder_import_passed": true,
+  "cached_files": 27,
+  "cached_bytes": 19991465261,
+  "weight_shards": 4,
+  "model_cache_volume": "semaphoreinf-validation-model-cache",
+  "cpu_sandbox_id": "sb-01M6J1E3Q92GFWZPKDVW8VN72R",
+  "inference_executed": false,
+  "qualification_complete": false,
+  "private_source_uploaded": false,
+  "next_step": "Await explicit approval to transfer runner/adapter/protocol/probe source, then execute one bounded GPU smoke test.",
+  "actual_billing_verified": false,
+  "cpu_sandbox_terminated": true,
+  "cpu_sandbox_exit_code": 137,
+  "termination_reason": "explicit stop after successful CPU preparation"
+}

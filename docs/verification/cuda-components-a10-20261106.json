@@ -1,0 +1,218 @@
+{
+  "bundle_sha256": "54bc9b135a14c7d8b1942b9eb2f83ed4aa5a611ce62b6d6c9f9c21f7b85b5aa3",
+  "file_count": 85,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "weights_free_cuda_components_only",
+  "gpu": "A10",
+  "cpu_timeout_s": 120,
+  "gpu_timeout_s": 120,
+  "placement_timeout_s": 60,
+  "reserved_compute_usd": 0.15,
+  "no_retries": true,
+  "model_weights_loaded": false,
+  "model_serving_tested": false,
+  "settlement_provider_qualified": false,
+  "qualification_complete": false,
+  "reservation_id": "709b44bac3ad41dbb914fde02dfa51ab",
+  "status": "pass",
+  "phases": [
+    {
+      "run_id": "73423ce73ae74f6c93a01c9cb5bd64d5",
+      "phase": "cpu",
+      "status": "pass",
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "1ec19e6c851959b91c101a2e8aea48a3dca2c8df78af425cfd053f83fd0cdb6c",
+        "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "imports": {
+        "installed_model_module_sha256": "a271bedce7526249fe9fbd7fae7da2525ee765fdfbaba97a53cc277446d88964",
+        "versions": {
+          "torch": "2.13.0+cu130",
+          "vllm": "0.32.0",
+          "vllm-omni": "0.32.0",
+          "transformers": "5.19.0"
+        },
+        "native_named_rpc": {
+          "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+          "named_rpc_roundtrip": true,
+          "insecure_serialization_enabled": false
+        }
+      },
+      "kv_components": [
+        {
+          "layout": "LBHNC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cpu",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "BLNHC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cpu",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "LHBNC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cpu",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "LBNHC",
+          "dtype": "torch.bfloat16",
+          "status": "pass",
+          "component_bytes": 830,
+          "device": "cpu",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        }
+      ],
+      "elapsed_s": 17.658,
+      "owned_sandbox_ids": [
+        "sb-01M6RES4T9GN05VXCF258HYQB5"
+      ],
+      "sandbox_terminated": true,
+      "sandbox_id": "sb-01M6RES4T9GN05VXCF258HYQB5"
+    },
+    {
+      "run_id": "73423ce73ae74f6c93a01c9cb5bd64d5",
+      "phase": "cuda",
+      "status": "pass",
+      "attestation": {
+        "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 43,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "1ec19e6c851959b91c101a2e8aea48a3dca2c8df78af425cfd053f83fd0cdb6c",
+        "validation_instrumentation_sha256": "96ba13001be67968c37d868e98f6b809f51703f425c7a3c9dc13c94bd57d13d4",
+        "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+        "production_image_qualified": false
+      },
+      "imports": {
+        "installed_model_module_sha256": "a271bedce7526249fe9fbd7fae7da2525ee765fdfbaba97a53cc277446d88964",
+        "versions": {
+          "torch": "2.13.0+cu130",
+          "vllm": "0.32.0",
+          "vllm-omni": "0.32.0",
+          "transformers": "5.19.0"
+        },
+        "native_named_rpc": {
+          "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+          "named_rpc_roundtrip": true,
+          "insecure_serialization_enabled": false
+        }
+      },
+      "kv_components": [
+        {
+          "layout": "LBHNC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cuda",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "BLNHC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cuda",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "LHBNC",
+          "dtype": "torch.float32",
+          "status": "pass",
+          "component_bytes": 1165,
+          "device": "cuda",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        },
+        {
+          "layout": "LBNHC",
+          "dtype": "torch.bfloat16",
+          "status": "pass",
+          "component_bytes": 830,
+          "device": "cuda",
+          "scope": "native codec and attention on synthetic pages; no allocator activation"
+        }
+      ],
+      "cuda": {
+        "device": "NVIDIA A10",
+        "torch_cuda": "13.0",
+        "pinned_strided_roundtrip_dtypes": [
+          "torch.float32",
+          "torch.bfloat16"
+        ],
+        "native_deferred_commit_cases": [
+          {
+            "stage2": true,
+            "hit": 0,
+            "status": "pass",
+            "callbacks": [
+              [
+                "generation",
+                2,
+                7
+              ],
+              [
+                "terminator",
+                2,
+                13
+              ]
+            ]
+          },
+          {
+            "stage2": true,
+            "hit": 1,
+            "status": "pass",
+            "callbacks": [
+              [
+                "rewind"
+              ],
+              [
+                "terminator",
+                2,
+                13
+              ]
+            ]
+          },
+          {
+            "stage2": false,
+            "hit": 0,
+            "status": "pass",
+            "callbacks": [
+              [
+                "terminator",
+                2,
+                13
+              ]
+            ]
+          }
+        ],
+        "peak_allocated_bytes": 8521728,
+        "callback_state": "explicit collaborator; no loaded model or scheduler",
+        "real_cuda_event": true,
+        "real_native_philox_rewind": true
+      },
+      "elapsed_s": 17.578,
+      "owned_sandbox_ids": [
+        "sb-2GUQ1oYrVbE44S5gxXOHOf"
+      ],
+      "sandbox_terminated": true,
+      "sandbox_id": "sb-2GUQ1oYrVbE44S5gxXOHOf"
+    }
+  ]
+}

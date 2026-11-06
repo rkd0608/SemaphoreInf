@@ -1,0 +1,484 @@
+diff --git a/docs/design/minicpm_o45_mrv2_performance.md b/docs/design/minicpm_o45_mrv2_performance.md
+index d2387a6..2f975ea 100644
+--- a/docs/design/minicpm_o45_mrv2_performance.md
++++ b/docs/design/minicpm_o45_mrv2_performance.md
+@@ -100,6 +100,36 @@ allocator release require independent proof. The caller must retain the
+ external barrier while composing a larger operation. Full state export/
+ restore and hardware qualification are not provided by this control.
+ 
++## Experimental private Whole-Euler graph lifetime
++
++`cfm_private_graph_lifetime: true` in connector extra opts the CUDA Whole-Euler
++wrapper into owned capture pools and capture streams. It defaults to false.
++The ordinary arena and resident-slot graph groups use separate pools/streams:
++an ordinary arena flush must not invalidate a still-live slot graph's capture
++workspace. Streams are created outside the round-robin capture stream pool.
++The existing shared capture path is unchanged when this option is false.
++
++With this option, the V1 private vocoder-retirement utility can additionally
++request `retire_whole_euler_graphs=true`. Worker/model/output/device and native
++scheduler checks protect the operation. Empty model requests/prefetches and
++reference retirement are required. Warm setup indexes are retired, and every
++resident attention slot must have actually returned to its pool. No live
++handle is force-released to make the check pass.
++
++The control resets all graphs in both private groups before dropping static
++storage, arenas or the unowned slot pool. Uncertain stream/capture/sync/reset
++outcomes block subsequent capture/replay/retirement and require stage restart;
++there is no automatic reset retry or eager fallback from that uncertain state.
++Fresh captures use new private pools; the owned streams remain reusable.
++
++The result covers one Whole-Euler wrapper's declared owners only. HiFT,
++encoder/other graph owners, external aliases and allocator release remain
++unverified. It does not enable whole-session admission release, checkpoint/
++restore or production support. The private pools can change memory headroom
++and capture costs; matching-device runtime/allocator/quality measurements are
++required before qualifying this option. Source/CPU lifecycle checks do not
++exercise CUDA graph capture/reset or establish the hardware behavior.
++
+ ## Full-duplex MRv2
+ 
+ `minicpmo_4_5_duplex_mrv2.yaml` opts all three CUDA stages into MRv2 and
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index e586d32..fb83cdd 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -378,10 +378,14 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("chunk_transport_scheduler_changed_at_fence")
+         return report
+ 
+-    def omni_retire_idle_vocoder_prompts(self, request_ids: list[str]) -> dict[str, object]:
++    def omni_retire_idle_vocoder_prompts(
++        self, request_ids: list[str], *, retire_whole_euler_graphs: bool = False
++    ) -> dict[str, object]:
+         """Retire reference cache artifacts only after idle local scheduler/page fences."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+ 
++        if type(retire_whole_euler_graphs) is not bool:
++            raise ValueError("invalid_graph_retirement_control")
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         scheduler = self.scheduler
+         requests = scheduler.requests
+@@ -390,13 +394,18 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("runtime_prompt_scheduler_not_empty")
+         if config.model_config.model_stage != "code2wav" or config.model_config.worker_type != "generation":
+             raise NotImplementedError("runtime_prompt_core_layout_unavailable")
+-        results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4)
++        if retire_whole_euler_graphs:
++            results = self.model_executor.collective_rpc(
++                "retire_idle_vocoder_prompts", timeout=4, kwargs={"retire_whole_euler_graphs": True}
++            )
++        else:
++            results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4)
+         if type(results) is not list or len(results) != 1:
+             raise RuntimeError("runtime_prompt_worker_report_unavailable")
+         report = results[0]
+         if (
+             type(report) is not dict
+-            or set(report)
++            or set(report) - ({"whole_euler_graphs"} if retire_whole_euler_graphs else set())
+             != {
+                 "schema_version",
+                 "scope",
+@@ -433,6 +442,10 @@ class StageEngineCoreProc(EngineCoreProc):
+             )
+         ):
+             raise RuntimeError("runtime_prompt_worker_report_invalid")
++        if retire_whole_euler_graphs:
++            from vllm_omni.model_executor.models.minicpmo_4_5.cuda_graph_wrapper import require_graph_retirement_report
++
++            require_graph_retirement_report(report.get("whole_euler_graphs"))
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         if (
+             self.scheduler is not scheduler
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+index 3e9c849..db2dccf 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+@@ -561,6 +561,7 @@ class BatchedToken2Wav(nn.Module):
+                         )
+                         else None,
+                         row_offsets=self._row_offset_merge,
++                        private_graph_lifetime=cfm_graph_cfg.get("private_graph_lifetime", False),
+                     )
+                     logger.info(
+                         "Whole-Euler CFM device graph enabled "
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py b/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
+index 544cb92..cf44b15 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
+@@ -7,7 +7,7 @@ import time
+ import weakref
+ from collections import Counter
+ from collections.abc import Callable, Iterable
+-from contextlib import nullcontext
++from contextlib import contextmanager, nullcontext
+ from typing import NamedTuple
+ 
+ import numpy as np
+@@ -40,6 +40,8 @@ def _graph_execution_context(device: torch.device):
+ 
+ 
+ def _check_graph_failure(wrapper) -> None:
++    if getattr(wrapper, "_retirement_failed", False):
++        raise RuntimeError("Code2Wav graph retirement uncertain; restart the stage before retrying")
+     if getattr(wrapper, "_failed", False):
+         raise RuntimeError("Code2Wav NPUGraph capture failed; restart the stage before retrying")
+ 
+@@ -126,6 +128,42 @@ def _align_up(n: int, bucket: int) -> int:
+     return ((n + bucket - 1) // bucket) * bucket
+ 
+ 
++def require_graph_retirement_report(report: object) -> None:
++    """Accept only this component's bounded retirement claim."""
++    if (
++        type(report) is not dict
++        or set(report)
++        != {
++            "schema_version",
++            "scope",
++            "retired_graphs",
++            "declared_graph_owners_retired",
++            "slot_pool_owner_retired",
++            "other_codec_owners_verified",
++            "allocator_release_verified",
++            "worker_transfer_absence_verified",
++            "admission_eligible",
++        }
++        or type(report.get("schema_version")) is not int
++        or report.get("schema_version") != 1
++        or report.get("scope") != "private_whole_euler_graphs_arenas_and_unowned_slot_pool_only"
++        or type(report.get("retired_graphs")) is not int
++        or not 0 <= report["retired_graphs"] <= 512
++        or report.get("declared_graph_owners_retired") is not True
++        or report.get("slot_pool_owner_retired") is not True
++        or any(
++            report.get(key) is not False
++            for key in (
++                "other_codec_owners_verified",
++                "allocator_release_verified",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++            )
++        )
++    ):
++        raise RuntimeError("graph_retirement_report_invalid")
++
++
+ class HiFTGraphWrapper:
+     def __init__(self, token2wav, connector_config, capture_batch_sizes, max_serial_batch: int | None = None):
+         self.decode_fn = token2wav.hift.inference
+@@ -1151,6 +1189,7 @@ class WholeEulerCFMGraphWrapper:
+         modulation_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+         att_slots: int = 0,
+         row_offsets: bool = False,
++        private_graph_lifetime: bool = False,
+     ) -> None:
+         """``ragged_body(estimator, input, t_emb, mask, cnn, att, cnn_out, att_out, lengths)``
+         replaces ``estimator.blocks_forward_chunk`` in the captured solve when
+@@ -1168,6 +1207,14 @@ class WholeEulerCFMGraphWrapper:
+         keyed by batch and width alone, with no cache copies, and with
+         ``row_offsets`` rows of different cache lengths share one replay.
+         """
++        if type(private_graph_lifetime) is not bool:
++            raise ValueError("private_graph_lifetime must be a boolean")
++        self.private_graph_lifetime = private_graph_lifetime
++        self._private_graph_pool = None
++        self._private_capture_stream = None
++        self._private_slot_graph_pool = None
++        self._private_slot_capture_stream = None
++        self._retirement_failed = False
+         self.estimator = estimator
+         self.ragged_body = ragged_body
+         self.modulation_fn = modulation_fn if ragged_body is not None else None
+@@ -1244,6 +1291,158 @@ class WholeEulerCFMGraphWrapper:
+         """Bounded cumulative telemetry for the graph cache."""
+         return {**self._stats, "cache_size": len(self._cache) + len(self._slot_graphs)}
+ 
++    @contextmanager
++    def _capture_graph(self, graph, *, slot_group: bool = False):
++        """An opted-in wrapper owns both pool and capture stream for its lifetime."""
++        _check_graph_failure(self)
++        if not self.private_graph_lifetime:
++            with _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()):
++                yield
++            return
++        try:
++            if self.device.type != "cuda":
++                raise NotImplementedError("private_graph_lifetime_requires_cuda")
++            api = _graph_api(self.device)
++            pool_name = "_private_slot_graph_pool" if slot_group else "_private_graph_pool"
++            stream_name = "_private_slot_capture_stream" if slot_group else "_private_capture_stream"
++            stream = getattr(self, stream_name)
++            pool = getattr(self, pool_name)
++            if stream is None:
++                # Lazy import avoids the encoder module's dependency on this module.
++                # Its stream is created outside PyTorch's round-robin capture pool.
++                from .flow_encoder_graph import _new_capture_stream
++
++                stream = _new_capture_stream(self.device)
++                setattr(self, stream_name, stream)
++            if pool is None:
++                pool = api.graph_pool_handle()
++                other_pool = self._private_graph_pool if slot_group else self._private_slot_graph_pool
++                if other_pool is not None and pool == other_pool:
++                    raise RuntimeError("private_graph_pool_identity_collision")
++                setattr(self, pool_name, pool)
++            current = api.current_stream(self.device)
++            stream.wait_stream(current)
++            with api.graph(graph, pool=pool, stream=stream):
++                yield
++            current.wait_stream(stream)
++        except BaseException:
++            self._retirement_failed = True
++            raise
++
++    def retire_idle_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        """Retire this private generation only, after the caller's exclusive model barrier."""
++        _check_graph_failure(self)
++        if self.private_graph_lifetime is not True or self.device.type != "cuda":
++            raise NotImplementedError("graph_retirement_requires_private_cuda_lifetime")
++        if _graph_api(self.device).is_current_stream_capturing():
++            raise RuntimeError("graph_retirement_during_capture")
++        caches = (self._cache, self._slot_graphs)
++        if any(type(cache) is not dict or len(cache) > 256 for cache in caches):
++            raise NotImplementedError("graph_retirement_cache_layout_unavailable")
++        if type(self._capture_key_masks) is not dict or type(self._unsupported) is not set:
++            raise NotImplementedError("graph_retirement_metadata_layout_unavailable")
++        arenas = (self.arena, self._slot_arena)
++        if any(type(arena) is not WholeEulerExecutionArena or type(arena._buffers) is not dict for arena in arenas):
++            raise NotImplementedError("graph_retirement_arena_layout_unavailable")
++        pool = self.slot_pool
++
++        def require_free_slots() -> None:
++            if pool is None:
++                return
++            if (
++                type(pool) is not AttSlotPool
++                or type(pool.slots) is not int
++                or not 0 < pool.slots <= 4096
++                or type(pool._free) is not list
++                or len(pool._free) != pool.slots
++                or any(type(slot) is not int for slot in pool._free)
++                or set(pool._free) != set(range(pool.slots))
++            ):
++                raise RuntimeError("graph_retirement_slot_owner_remaining_or_unknown")
++
++        require_free_slots()
++        entries = tuple(entry for cache in caches for entry in cache.values())
++        ownership = (
++            self._private_graph_pool,
++            self._private_capture_stream,
++            self._private_slot_graph_pool,
++            self._private_slot_capture_stream,
++        )
++        if (self._cache and any(value is None for value in ownership[:2])) or (
++            self._slot_graphs and any(value is None for value in ownership[2:])
++        ):
++            raise RuntimeError("graph_retirement_private_ownership_missing")
++        if any(type(entry) is not tuple or len(entry) != 5 or type(entry[4]) is not CUDAGraph for entry in entries):
++            raise NotImplementedError("graph_retirement_entry_layout_unavailable")
++        graphs = tuple({id(entry[4]): entry[4] for entry in entries}.values())
++        bindings = tuple(tuple(cache.items()) for cache in caches)
++        require_idle()
++        try:
++            synchronize()
++        except BaseException:
++            self._retirement_failed = True
++            raise
++        require_idle()
++        require_free_slots()
++        if (
++            self._cache is not caches[0]
++            or self._slot_graphs is not caches[1]
++            or self.arena is not arenas[0]
++            or self._slot_arena is not arenas[1]
++            or self.slot_pool is not pool
++            or any(
++                before is not after
++                for before, after in zip(
++                    ownership,
++                    (
++                        self._private_graph_pool,
++                        self._private_capture_stream,
++                        self._private_slot_graph_pool,
++                        self._private_slot_capture_stream,
++                    ),
++                    strict=True,
++                )
++            )
++            or any(
++                len(cache) != len(before) or any(cache.get(key) is not entry for key, entry in before)
++                for cache, before in zip(caches, bindings, strict=True)
++            )
++        ):
++            raise RuntimeError("graph_retirement_owner_changed_at_fence")
++        try:
++            # Reset every graph before dropping any static storage in the
++            # generation. A partial reset is poisoned, never an eager fallback.
++            for graph in graphs:
++                graph.reset()
++            require_idle()
++            require_free_slots()
++            self._cache.clear()
++            self._slot_graphs.clear()
++            self.arena.clear()
++            self._slot_arena.clear()
++            self.slot_pool = None
++            self._capture_key_masks.clear()
++            self._unsupported.clear()
++            self._att_capacity = 0
++            self._private_graph_pool = None
++            self._private_slot_graph_pool = None
++        except BaseException:
++            self._retirement_failed = True
++            raise
++        return {
++            "schema_version": 1,
++            "scope": "private_whole_euler_graphs_arenas_and_unowned_slot_pool_only",
++            "retired_graphs": len(graphs),
++            "declared_graph_owners_retired": True,
++            "slot_pool_owner_retired": True,
++            "other_codec_owners_verified": False,
++            "allocator_release_verified": False,
++            "worker_transfer_absence_verified": False,
++            "admission_eligible": False,
++        }
++
+     def _record_peak(self) -> None:
+         peak = _memory_peak(self.device)
+         if peak is not None:
+@@ -1258,12 +1457,17 @@ class WholeEulerCFMGraphWrapper:
+ 
+     def _flush(self) -> None:
+         """Retire every captured graph at once."""
+-        torch.accelerator.synchronize(self.device)
+-        if self._cache:
+-            self._retire(self._cache)
+-            self._stats["flushes"] += 1
+-            logger.info("Whole-Euler CFM graph cache flushed; stats=%s", self.stats_snapshot())
+-        self.arena.clear()
++        try:
++            torch.accelerator.synchronize(self.device)
++            if self._cache:
++                self._retire(self._cache)
++                self._stats["flushes"] += 1
++                logger.info("Whole-Euler CFM graph cache flushed; stats=%s", self.stats_snapshot())
++            self.arena.clear()
++        except BaseException:
++            if self.private_graph_lifetime:
++                self._retirement_failed = True
++            raise
+ 
+     def _disable(self, reason: str, key: tuple) -> None:
+         logger.warning(
+@@ -1555,11 +1759,14 @@ class WholeEulerCFMGraphWrapper:
+             with (
+                 torch.no_grad(),
+                 _graph_execution_context(self.device),
+-                _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()),
++                self._capture_graph(graph, slot_group=statics.slot_rows is not None),
+             ):
+                 static_final_x = self._run_euler_loop(*loop_args, batch_size=graph_batch)
+             capture_host_s = time.perf_counter() - capture_started
+         except Exception:
++            if self.private_graph_lifetime:
++                self._retirement_failed = True
++                raise
+             _raise_npu_capture_failure(self)
+             self._disable("capture failed", key)
+             return None
+@@ -1887,6 +2094,7 @@ class WholeEulerCFMGraphWrapper:
+         tail_frames: int = 0,
+     ) -> int:
+         """Capture Whole-Euler graphs for one prompt before serving. Returns the capture count."""
++        _check_graph_failure(self)
+         if not self.enabled:
+             return 0
+         if self.att_slots and keep is not None and self._ensure_slot_pool(keep) is not None:
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+index 9481420..4e78296 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+@@ -35,7 +35,7 @@ from .batched_token2wav import (
+     state_shape_signature,
+ )
+ from .config_flags import read_bool_flag
+-from .cuda_graph_wrapper import ResidentAttCache, _format_memory_delta, _memory_snapshot
++from .cuda_graph_wrapper import ResidentAttCache, WholeEulerCFMGraphWrapper, _format_memory_delta, _memory_snapshot
+ 
+ if TYPE_CHECKING:
+     from vllm_omni.core.sched.output import OmniRequestPrewarm
+@@ -488,6 +488,7 @@ class MiniCPMO45Code2Wav(nn.Module):
+         }
+         self._cfm_graph_config = {
+             "enabled": read_bool_flag(extra, "enable_cfm_graph", False),
++            "private_graph_lifetime": read_bool_flag(extra, "cfm_private_graph_lifetime", False),
+             "max_graphs": int(extra.get("cfm_max_graphs", 32)),
+             "bucket_frames": int(extra.get("cfm_graph_bucket_frames", 0)),
+             "capture_frames": extra.get("cfm_graph_capture_frames"),
+@@ -1506,6 +1507,33 @@ class MiniCPMO45Code2Wav(nn.Module):
+             "admission_eligible": False,
+         }
+ 
++    def retire_idle_whole_euler_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        """Retire one private graph owner, never all codec/device state."""
++        # Reuse the complete model/prefetch/reference preflight. This explicit
++        # operation can finish a prior partial reference retirement first.
++        self.retire_idle_runtime_prompts()
++        backend = self.backend
++        if type(backend) is not BatchedToken2Wav or type(backend._setup_cache) is not OrderedDict:
++            raise NotImplementedError("graph_retirement_backend_layout_unavailable")
++        wrapper = backend._whole_euler_graph_wrapper
++        if type(wrapper) is not WholeEulerCFMGraphWrapper or wrapper.private_graph_lifetime is not True:
++            raise NotImplementedError("graph_retirement_private_wrapper_unavailable")
++        require_idle()
++        synchronize()
++        require_idle()
++        if self.backend is not backend or backend._whole_euler_graph_wrapper is not wrapper:
++            raise RuntimeError("graph_retirement_model_owner_changed_at_fence")
++        # Default prompt setup entries are also warm state and may pin slots.
++        # Model requests/prefetches are empty; remove this declared index before
++        # requiring every slot handle to have actually returned to the pool.
++        backend._setup_cache.clear()
++        report = wrapper.retire_idle_graphs(synchronize=synchronize, require_idle=require_idle)
++        if self.backend is not backend or backend._whole_euler_graph_wrapper is not wrapper:
++            raise RuntimeError("graph_retirement_model_owner_changed_at_fence")
++        return report
++
+     def on_requests_added(self, prewarms: list[OmniRequestPrewarm]) -> None:
+         """Queue reference prefetches for new async-chunk placeholders.
+ 
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 28973c4..6fa1066 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -146,10 +146,12 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
+-    def retire_idle_vocoder_prompts(self) -> dict[str, object]:
++    def retire_idle_vocoder_prompts(self, *, retire_whole_euler_graphs: bool = False) -> dict[str, object]:
+         """Retire only declared runtime-reference artifacts on the paused owner thread."""
+         from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
+ 
++        if type(retire_whole_euler_graphs) is not bool:
++            raise ValueError("invalid_graph_retirement_control")
+         runner, config = self.model_runner, self.vllm_config
+         model = runner.model
+         registry = getattr(self, "_async_output_registry", None)
+@@ -170,6 +172,10 @@ class OmniGPUWorkerBase(GPUWorker):
+         ):
+             raise RuntimeError("runtime_prompt_worker_changed_at_fence")
+         report = model.retire_idle_runtime_prompts()
++        if retire_whole_euler_graphs:
++            report["whole_euler_graphs"] = model.retire_idle_whole_euler_graphs(
++                synchronize=self.synchronize_device, require_idle=self.inspect_payload_transport_idle
++            )
+         self.inspect_payload_transport_idle()
+         if (
+             self.model_runner is not runner

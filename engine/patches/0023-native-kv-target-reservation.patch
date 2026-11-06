@@ -1,0 +1,377 @@
+diff --git a/vllm_omni/worker/ar_kv_codec.py b/vllm_omni/worker/ar_kv_codec.py
+--- a/vllm_omni/worker/ar_kv_codec.py
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -192,7 +192,7 @@
+     return plan, check
+ 
+ 
+-def _runner_views(runner, plan: dict) -> dict[str, torch.Tensor]:
++def _runner_views(runner, plan: dict, *, require_worker_request: bool = True) -> dict[str, torch.Tensor]:
+     from vllm.model_executor.models.utils import extract_layer_index
+     from vllm.v1.kv_cache_interface import create_kv_cache_views
+ 
+@@ -216,20 +216,9 @@
+     _require(type(caches) is list and len(caches) == len(plan["layer_names"]), "kv_codec_worker_layers")
+     named = dict(zip(plan["layer_names"], caches))
+     request = runner.requests.get(plan["request_id"])
+-    _require(
+-        request is not None
+-        and request.req_id == plan["request_id"]
+-        and type(request.block_ids) is tuple
+-        and len(request.block_ids) == 1
+-        and request.block_ids[0] == plan["block_ids"],
+-        "kv_codec_worker_page_table",
+-    )
+-    # Cached worker counters can lag the scheduler by the last completed step. The native frontier
+-    # is authoritative; this check does not turn the lagging metadata into a restored Request.
+-    _require(
+-        type(request.num_computed_tokens) is int and 0 <= request.num_computed_tokens <= plan["computed_tokens"],
+-        "kv_codec_worker_frontier",
+-    )
++    _require(type(require_worker_request) is bool, "kv_codec_request_check_mode")
++    if require_worker_request:
++        _validate_worker_request(request, plan)
+     layout = runner.cache_config.get_resolved_kv_cache_layout()
+     _require(
+         type(config.kv_cache_tensors) is list and 0 < len(config.kv_cache_tensors) <= 128, "kv_codec_allocation_records"
+@@ -269,6 +258,23 @@
+             seen.add(name)
+     _require(seen == set(named), "kv_codec_incomplete_layer_views")
+     return named
++
++
++def _validate_worker_request(request, plan: dict) -> None:
++    _require(
++        request is not None
++        and request.req_id == plan["request_id"]
++        and type(request.block_ids) is tuple
++        and len(request.block_ids) == 1
++        and request.block_ids[0] == plan["block_ids"],
++        "kv_codec_worker_page_table",
++    )
++    # Cached worker counters can lag the scheduler by the last completed step. The native frontier
++    # is authoritative; this check does not turn the lagging metadata into a restored Request.
++    _require(
++        type(request.num_computed_tokens) is int and 0 <= request.num_computed_tokens <= plan["computed_tokens"],
++        "kv_codec_worker_frontier",
++    )
+ 
+ 
+ def export_ar_kv_component(runner, plan: dict, binding: dict, *, require_idle: Callable[[], None]) -> bytes:
+diff --git a/vllm_omni/worker/kv_restore_target.py b/vllm_omni/worker/kv_restore_target.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/kv_restore_target.py
+@@ -0,0 +1,312 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Native KV reservation and verified copy into an isolated, unscheduled target.
++
++This is not request metadata reconstruction or all-stage activation. The caller supplies a fresh
++native Request from a separately validated provider and holds the target's admission/lease barrier.
++Failures after reservation retain ownership until explicit verified discard or reconciliation.
++"""
++
++from __future__ import annotations
++
++import math
++from collections.abc import Callable
++
++import torch
++
++from vllm_omni.worker.ar_kv_codec import _runner_views, _spec, stage_ar_kv_restore
++from vllm_omni.worker.stage0_capture import _capture_binding, _selected_config
++
++
++class KVTargetError(RuntimeError):
++    """A target stays inactive/uncertain; this error never authorizes capacity release."""
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise KVTargetError(reason)
++
++
++class NativeKVRestoreTarget:
++    """One nonemitting native KV reservation. No activation or scheduler registration API."""
++
++    def __init__(self, core, worker, request, binding: dict, *, require_isolated: Callable[[], None]):
++        self.core, self.worker, self.request = core, worker, request
++        self.identity, self.binding = _capture_binding(binding)
++        self.require_isolated = require_isolated
++        self.phase = "new"
++        self.manager = None
++        self.single = None
++        self.runner = None
++        self.scheduler = None
++        self.blocks: tuple = ()
++        self.block_ids: list[int] = []
++        self.views: dict[str, torch.Tensor] = {}
++        self.zero_queue = None
++        self.zero_snapshot: list[int] = []
++        self.initial_free = 0
++        self.saved_tokens = 0
++        self.plan = None
++
++    def _isolated(self) -> None:
++        self.require_isolated()
++        self.core._require_idle_local_state_control()
++        _selected_config(self.core.vllm_config, self.binding)
++        _require(
++            self.core.vllm_config is self.worker.vllm_config
++            and self.core.model_executor.driver_worker is self.worker
++            and type(self.worker.rank) is int
++            and self.worker.rank == 0,
++            "kv_target_worker_binding",
++        )
++        scheduler, runner = self.core.scheduler, self.worker.model_runner
++        helper = getattr(runner.model, "_minicpmo45_duplex_data_plane_helper", None)
++        _require(
++            (helper is None or (not helper.sessions and not helper._prefetched_vision))
++            and not getattr(runner.model, "_minicpmo45_duplex_request_sessions", {})
++            and getattr(runner.model, "_minicpmo45_duplex_pending_samples", None) is None,
++            "kv_target_model_not_fresh",
++        )
++        _require(
++            type(scheduler.requests) is dict
++            and not scheduler.requests
++            and type(runner.requests) is dict
++            and not runner.requests
++            and type(runner.input_batch.req_id_to_index) is dict
++            and not runner.input_batch.req_id_to_index
++            and getattr(runner, "execute_model_state", None) is None,
++            "kv_target_not_unscheduled",
++        )
++        registry = self.worker._async_output_registry
++        from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++
++        _require(type(registry) is OutputWorkRegistry, "kv_target_output_registry")
++        registry.require_idle()
++        if self.scheduler is not None:
++            _require(
++                scheduler is self.scheduler
++                and runner is self.runner
++                and scheduler.kv_cache_manager is self.manager
++                and self.manager.coordinator.single_type_managers == (self.single,),
++                "kv_target_owner_changed",
++            )
++
++    def _owned(self) -> None:
++        self._isolated()
++        mapping = self.single.req_to_blocks
++        _require(
++            set(mapping) == {self.request.request_id}
++            and tuple(mapping[self.request.request_id]) == self.blocks
++            and all(block is current for block, current in zip(self.blocks, mapping[self.request.request_id]))
++            and all(block.ref_cnt == 1 and block.is_null is False for block in self.blocks),
++            "kv_target_reservation_changed",
++        )
++        _require(
++            self.single.new_block_ids is self.zero_queue and self.zero_queue == self.zero_snapshot,
++            "kv_target_zero_queue_changed",
++        )
++        _require(
++            self.request.num_computed_tokens == (self.saved_tokens if self.phase == "kv_ready" else 0),
++            "kv_target_request_frontier_changed",
++        )
++        current = _runner_views(self.runner, self.plan, require_worker_request=False)
++        _require(
++            set(current) == set(self.views) and all(current[name] is view for name, view in self.views.items()),
++            "kv_target_views_changed",
++        )
++
++    def prepare(self, component: bytes) -> dict:
++        """Decode first, reserve native pages, write/verify all bytes, then expose a KV-only receipt."""
++        _require(self.phase == "new", "kv_target_attempt_already_used")
++        image = stage_ar_kv_restore(component, binding=self.binding)
++        from vllm.v1.core.kv_cache_coordinator import KVCacheCoordinatorNoPrefixCache
++        from vllm.v1.core.kv_cache_manager import KVCacheManager
++        from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
++        from vllm.v1.request import Request, RequestStatus
++
++        self._isolated()
++        scheduler, runner = self.core.scheduler, self.worker.model_runner
++        manager = scheduler.kv_cache_manager
++        _require(
++            type(manager) is KVCacheManager
++            and manager.enable_caching is False
++            and manager.use_eagle is False
++            and type(manager.coordinator) is KVCacheCoordinatorNoPrefixCache,
++            "kv_target_allocator_mode",
++        )
++        singles = manager.coordinator.single_type_managers
++        _require(
++            type(singles) is tuple and len(singles) == 1 and type(singles[0]) is FullAttentionManager,
++            "kv_target_manager_type",
++        )
++        single = singles[0]
++        _require(
++            not single.req_to_blocks
++            and not single.num_cached_block
++            and not single.new_block_ids
++            and not single._partial_hit_reqs
++            and not single._pending_cow_copies,
++            "kv_target_allocator_not_fresh",
++        )
++        _require(
++            type(self.request) is Request
++            and self.request.request_id == image.header.request_id
++            and self.request.session_id == self.identity.session_id
++            and self.request.status == RequestStatus.WAITING
++            and self.request.num_computed_tokens == 0
++            and self.request.num_in_flight_tokens == 0
++            and self.request.num_output_placeholders == 0
++            and self.request.num_stale_output_tokens == 0
++            and not self.request.streaming_queue
++            and self.request.num_tokens >= image.header.computed_tokens,
++            "kv_target_request_not_fresh_or_complete",
++        )
++        groups = manager.kv_cache_config.kv_cache_groups
++        _require(len(groups) == 1, "kv_target_group_count")
++        expected = _spec(groups[0])
++        header_spec = {key: getattr(image.header, key) for key in ("block_size", "num_heads", "head_size", "dtype")}
++        _require(
++            expected == header_spec and set(groups[0].layer_names) == set(image.header.layer_names),
++            "kv_target_component_layout_mismatch",
++        )
++        self.scheduler, self.runner, self.manager, self.single = scheduler, runner, manager, single
++        self.initial_free = manager.block_pool.get_num_free_blocks()
++        _require(self.initial_free == manager.kv_cache_config.num_blocks - 1, "kv_target_pool_not_fresh")
++        self.saved_tokens = image.header.computed_tokens
++        self.plan = {
++            "request_id": self.request.request_id,
++            "computed_tokens": self.saved_tokens,
++            "spec": header_spec,
++            "layer_names": image.header.layer_names,
++            "block_ids": [],
++            "num_blocks": manager.kv_cache_config.num_blocks,
++        }
++        self.views = _runner_views(runner, self.plan, require_worker_request=False)
++        self.phase = "reserving"
++        try:
++            allocation = manager.allocate_slots(
++                self.request,
++                self.saved_tokens,
++                delay_cache_blocks=True,
++                full_sequence_must_fit=True,
++                has_scheduled_reqs=False,
++            )
++            if allocation is None:
++                _require(
++                    not single.req_to_blocks and manager.block_pool.get_num_free_blocks() == self.initial_free,
++                    "kv_target_failed_reservation_had_effects",
++                )
++                self.phase = "refused"
++                raise KVTargetError("kv_target_insufficient_capacity")
++            self.blocks = tuple(single.req_to_blocks[self.request.request_id])
++            self.block_ids = [block.block_id for block in self.blocks]
++            _require(
++                len(self.blocks) == math.ceil(self.saved_tokens / image.header.block_size)
++                and allocation.get_block_ids() == (self.block_ids,),
++                "kv_target_allocation_shape",
++            )
++            self.zero_queue = single.new_block_ids
++            self.zero_snapshot = self.zero_queue.copy()
++            _require(
++                self.zero_snapshot == (self.block_ids if single.records_new_block_ids else []),
++                "kv_target_zeroing_schema",
++            )
++            self.plan = {
++                "request_id": self.request.request_id,
++                "computed_tokens": self.saved_tokens,
++                "spec": header_spec,
++                "layer_names": image.header.layer_names,
++                "block_ids": self.block_ids,
++                "num_blocks": manager.kv_cache_config.num_blocks,
++            }
++            self.views = _runner_views(runner, self.plan, require_worker_request=False)
++            self.phase = "copying"
++            self._owned()
++            self.worker.synchronize_device()
++            self._owned()
++            for name, view in self.views.items():
++                indices = torch.tensor(self.block_ids, dtype=torch.int64, device=view.device)
++                private_pages = image.layer_pages[name].to(device=view.device, copy=True, non_blocking=False)
++                view.index_copy_(0, indices, private_pages)
++                self._owned()
++            self.worker.synchronize_device()
++            self._owned()
++            for name, view in self.views.items():
++                indices = torch.tensor(self.block_ids, dtype=torch.int64, device=view.device)
++                observed = view.index_select(0, indices).to(device="cpu", copy=True, non_blocking=False)
++                _require(torch.equal(observed, image.layer_pages[name]), "kv_target_readback_mismatch")
++            self.worker.synchronize_device()
++            self._owned()
++            taken = manager.take_new_block_ids()
++            _require(taken == self.zero_snapshot, "kv_target_zero_ack_mismatch")
++            self.zero_queue, self.zero_snapshot = single.new_block_ids, []
++            self.request.num_computed_tokens = self.saved_tokens
++            self.phase = "kv_ready"
++            self._owned()
++            return self.receipt()
++        except BaseException:
++            if self.phase != "refused":
++                self.phase = "uncertain"
++            raise
++
++    def discard(self) -> dict:
++        """Zero and fence exclusively owned pages before native free; ambiguous frees cannot retry."""
++        if self.phase == "discarded":
++            return self.receipt()
++        _require(
++            self.phase in {"kv_ready", "uncertain"} and bool(self.blocks) and bool(self.views),
++            "kv_target_discard_requires_reconciliation",
++        )
++        previous = self.phase
++        # On a failed prepare the request frontier must still be zero unless the KV-only commit finished.
++        if previous == "uncertain" and self.request.num_computed_tokens == self.saved_tokens:
++            _require(False, "kv_target_commit_uncertain_requires_reconciliation")
++        self._owned()
++        self.phase = "discarding"
++        try:
++            for view in self.views.values():
++                indices = torch.tensor(self.block_ids, dtype=torch.int64, device=view.device)
++                view.index_fill_(0, indices, 0)
++            self.worker.synchronize_device()
++            self.require_isolated()
++            for view in self.views.values():
++                indices = torch.tensor(self.block_ids, dtype=torch.int64, device=view.device)
++                _require(
++                    torch.count_nonzero(view.index_select(0, indices)).item() == 0, "kv_target_discard_zero_unconfirmed"
++                )
++            # Check ownership at the old frontier before changing it or returning pages to the pool.
++            self.phase = previous
++            self._owned()
++            self.phase = "discarding"
++            if self.single.new_block_ids:
++                _require(self.manager.take_new_block_ids() == self.zero_snapshot, "kv_target_discard_zero_queue")
++            self.manager.free(self.request)
++            _require(
++                not self.single.req_to_blocks
++                and all(block.ref_cnt == 0 for block in self.blocks)
++                and self.manager.block_pool.get_num_free_blocks() == self.initial_free,
++                "kv_target_discard_free_unconfirmed",
++            )
++            self.request.num_computed_tokens = 0
++            self.phase = "discarded"
++            return self.receipt()
++        except BaseException:
++            self.phase = "discard_uncertain"
++            raise
++
++    def receipt(self) -> dict:
++        """A KV component result only; metadata/RNG/other-stage/authority verification is external."""
++        reserved = (
++            False if self.phase in {"new", "refused", "discarded"} else (True if self.phase == "kv_ready" else None)
++        )
++        return {
++            "phase": self.phase,
++            "native_pages_reserved": reserved,
++            "kv_bytes_verified": self.phase == "kv_ready",
++            "request_registered": False,
++            "worker_request_restored": False,
++            "request_metadata_verified": False,
++            "target_active": False,
++            "checkpoint_restored": False,
++            "admission_eligible": False,
++        }

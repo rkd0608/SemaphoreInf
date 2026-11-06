@@ -5,7 +5,7 @@ description = "sema-runner: engine client + adapter host (checkpoint hooks, self
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
-dependencies = []
+dependencies = ["semaphore-adapters", "semaphore-session-protocol"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.12"]
@@ -13,3 +13,10 @@ dev = ["pytest>=8", "ruff>=0.12"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[project.scripts]
+sema-runner = "semaphore_runner.__main__:main"
+
+[tool.uv.sources]
+semaphore-adapters = { path = "../adapters", editable = true }
+semaphore-session-protocol = { path = "../protocol", editable = true }

@@ -1,0 +1,803 @@
+diff --git a/docs/design/minicpm_o45_mrv2_performance.md b/docs/design/minicpm_o45_mrv2_performance.md
+index 2f975ea..1748976 100644
+--- a/docs/design/minicpm_o45_mrv2_performance.md
++++ b/docs/design/minicpm_o45_mrv2_performance.md
+@@ -130,6 +130,31 @@ and capture costs; matching-device runtime/allocator/quality measurements are
+ required before qualifying this option. Source/CPU lifecycle checks do not
+ exercise CUDA graph capture/reset or establish the hardware behavior.
+ 
++## Experimental private HiFT and CFM-step lifetimes
++
++`hift_private_graph_lifetime: true` and
++`cfm_step_private_graph_lifetime: true` independently opt their CUDA wrappers
++into private capture lifetimes. Both default to false. They do not change
++`cfm_private_graph_lifetime`, which controls the Whole-Euler wrapper.
++
++The common lifetime reserves active warmup before stream creation and records
++each graph before capture. It warms kernels on their eventual capture stream
++and keeps uncommitted capture owners visible. A generation can retire only when its registered graph set
++exactly matches the wrapper's complete cache. HiFT's graph and five static
++buffer tables must agree; the CFM-step cache must retain complete entries.
++Every graph resets before any declared static owner is cleared. Uncertain
++creation/warmup/capture/sync/reset/clear outcomes block reuse and require stage
++reconciliation; a private capture failure does not silently fall back eager.
++
++The private V1 vocoder utility accepts `retire_auxiliary_graphs=true` for this
++pair. Worker/model/output/device and native scheduler checks protect it.
++Partial retirement of the pair is possible on failure, but no positive pair
++ACK is returned until both complete. Encoder owners and allocator release
++remain explicitly unverified. Streams remain warm; later captures use fresh
++pool generations. Normal shared capture and private flags defaulting off are
++unchanged. Memory/capture costs and actual CUDA behavior still need matching
++GPU/image qualification; CPU lifecycle checks isolate CUDA APIs.
++
+ ## Full-duplex MRv2
+ 
+ `minicpmo_4_5_duplex_mrv2.yaml` opts all three CUDA stages into MRv2 and
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index fb83cdd..b7e10f1 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -379,12 +379,12 @@ class StageEngineCoreProc(EngineCoreProc):
+         return report
+ 
+     def omni_retire_idle_vocoder_prompts(
+-        self, request_ids: list[str], *, retire_whole_euler_graphs: bool = False
++        self, request_ids: list[str], *, retire_whole_euler_graphs: bool = False, retire_auxiliary_graphs: bool = False
+     ) -> dict[str, object]:
+         """Retire reference cache artifacts only after idle local scheduler/page fences."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+ 
+-        if type(retire_whole_euler_graphs) is not bool:
++        if type(retire_whole_euler_graphs) is not bool or type(retire_auxiliary_graphs) is not bool:
+             raise ValueError("invalid_graph_retirement_control")
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         scheduler = self.scheduler
+@@ -394,10 +394,13 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("runtime_prompt_scheduler_not_empty")
+         if config.model_config.model_stage != "code2wav" or config.model_config.worker_type != "generation":
+             raise NotImplementedError("runtime_prompt_core_layout_unavailable")
+-        if retire_whole_euler_graphs:
+-            results = self.model_executor.collective_rpc(
+-                "retire_idle_vocoder_prompts", timeout=4, kwargs={"retire_whole_euler_graphs": True}
+-            )
++        if retire_whole_euler_graphs or retire_auxiliary_graphs:
++            options = {}
++            if retire_whole_euler_graphs:
++                options["retire_whole_euler_graphs"] = True
++            if retire_auxiliary_graphs:
++                options["retire_auxiliary_graphs"] = True
++            results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4, kwargs=options)
+         else:
+             results = self.model_executor.collective_rpc("retire_idle_vocoder_prompts", timeout=4)
+         if type(results) is not list or len(results) != 1:
+@@ -405,7 +408,9 @@ class StageEngineCoreProc(EngineCoreProc):
+         report = results[0]
+         if (
+             type(report) is not dict
+-            or set(report) - ({"whole_euler_graphs"} if retire_whole_euler_graphs else set())
++            or set(report)
++            - ({"whole_euler_graphs"} if retire_whole_euler_graphs else set())
++            - ({"auxiliary_codec_graphs"} if retire_auxiliary_graphs else set())
+             != {
+                 "schema_version",
+                 "scope",
+@@ -446,6 +451,12 @@ class StageEngineCoreProc(EngineCoreProc):
+             from vllm_omni.model_executor.models.minicpmo_4_5.cuda_graph_wrapper import require_graph_retirement_report
+ 
+             require_graph_retirement_report(report.get("whole_euler_graphs"))
++        if retire_auxiliary_graphs:
++            from vllm_omni.model_executor.models.minicpmo_4_5.private_graph_lifetime import (
++                require_auxiliary_codec_report,
++            )
++
++            require_auxiliary_codec_report(report.get("auxiliary_codec_graphs"))
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         if (
+             self.scheduler is not scheduler
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+index db2dccf..a1945f4 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py
+@@ -473,6 +473,7 @@ class BatchedToken2Wav(nn.Module):
+                     connector_config=dict(connector_config),
+                     capture_batch_sizes=capture_batch_sizes,
+                     max_serial_batch=max_serial_batch,
++                    private_graph_lifetime=graph_config.get("private_graph_lifetime", False),
+                 )
+                 # Captured by the first forward (``precapture_hift``): graphs
+                 # captured while vLLM loads the weights hold far more memory.
+@@ -582,6 +583,7 @@ class BatchedToken2Wav(nn.Module):
+                 self._cfm_graph_wrapper = CFMGraphWrapper(
+                     graph_fn=estimator.blocks_forward_chunk,
+                     max_graphs=max_graphs,
++                    private_graph_lifetime=cfm_graph_cfg.get("step_private_graph_lifetime", False),
+                 )
+                 logger.info("CFM device graph enabled (max_graphs=%d)", max_graphs)
+             else:
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py b/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
+index cf44b15..5de124c 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/cuda_graph_wrapper.py
+@@ -19,6 +19,8 @@ from vllm.platforms import current_platform
+ 
+ from vllm_omni.utils.device_copy import index_to_device, to_device_nonblocking
+ 
++from .private_graph_lifetime import PrivateGraphLifetime, auxiliary_retirement_report
++
+ logger = init_logger(__name__)
+ 
+ 
+@@ -40,6 +42,9 @@ def _graph_execution_context(device: torch.device):
+ 
+ 
+ def _check_graph_failure(wrapper) -> None:
++    lifetime = getattr(wrapper, "_private_lifetime", None)
++    if lifetime is not None:
++        lifetime.require_ready()
+     if getattr(wrapper, "_retirement_failed", False):
+         raise RuntimeError("Code2Wav graph retirement uncertain; restart the stage before retrying")
+     if getattr(wrapper, "_failed", False):
+@@ -164,8 +169,56 @@ def require_graph_retirement_report(report: object) -> None:
+         raise RuntimeError("graph_retirement_report_invalid")
+ 
+ 
++def _retire_private_tables(
++    owner,
++    table_names: tuple[str, ...],
++    *,
++    graph_index: int | None,
++    synchronize: Callable[[], None],
++    require_idle: Callable[[], None],
++    component: str,
++) -> dict[str, object]:
++    lifetime = owner._private_lifetime
++    if type(lifetime) is not PrivateGraphLifetime:
++        raise NotImplementedError("private_codec_graph_lifetime_unavailable")
++    tables = tuple(getattr(owner, name) for name in table_names)
++    if any(type(table) is not dict or len(table) > 256 for table in tables):
++        raise NotImplementedError("private_codec_graph_table_schema_unavailable")
++    if any(set(table) != set(tables[0]) for table in tables[1:]):
++        raise RuntimeError("private_codec_graph_static_owners_incomplete")
++    if graph_index is not None and any(type(entry) is not tuple or len(entry) != 3 for entry in tables[0].values()):
++        raise NotImplementedError("private_codec_graph_entry_schema_unavailable")
++    graphs = tuple(entry if graph_index is None else entry[graph_index] for entry in tables[0].values())
++    bindings = tuple(tuple(table.items()) for table in tables)
++
++    def check() -> None:
++        require_idle()
++        if owner._private_lifetime is not lifetime or any(
++            getattr(owner, name) is not table
++            or len(table) != len(before)
++            or any(table.get(key) is not value for key, value in before)
++            for name, table, before in zip(table_names, tables, bindings, strict=True)
++        ):
++            raise RuntimeError("private_codec_graph_owner_changed_at_fence")
++
++    def clear() -> None:
++        check()
++        for table in tables:
++            table.clear()
++
++    count = lifetime.retire(graphs, synchronize=synchronize, require_idle=check, clear_owners=clear)
++    return auxiliary_retirement_report(count, component)
++
++
+ class HiFTGraphWrapper:
+-    def __init__(self, token2wav, connector_config, capture_batch_sizes, max_serial_batch: int | None = None):
++    def __init__(
++        self,
++        token2wav,
++        connector_config,
++        capture_batch_sizes,
++        max_serial_batch: int | None = None,
++        private_graph_lifetime: bool = False,
++    ):
+         self.decode_fn = token2wav.hift.inference
+         self.graph_fn = token2wav.hift._inference_pre_istft
+         self.finalize_fn = token2wav.hift._finalize_decode
+@@ -212,6 +265,9 @@ class HiFTGraphWrapper:
+         parameter = next(token2wav.hift.parameters())
+         self.device = parameter.device
+         self.dtype = parameter.dtype
++        if type(private_graph_lifetime) is not bool:
++            raise ValueError("private_graph_lifetime must be a boolean")
++        self._private_lifetime = PrivateGraphLifetime(self.device) if private_graph_lifetime else None
+         if self.device.type == "npu":
+             token2wav.hift.enable_npu_graph_stft()
+         self.max_lazy_graphs = int(connector_config.get("hift_max_lazy_graphs", 8))
+@@ -270,7 +326,37 @@ class HiFTGraphWrapper:
+             )
+         return len(self.graph) - before
+ 
+-    def _capture(
++    def _capture(self, batch_size: int, mel_frames: int, source_cache_len: int):
++        _check_graph_failure(self)
++        try:
++            return self._capture_impl(batch_size, mel_frames, source_cache_len)
++        except BaseException:
++            if self._private_lifetime is not None:
++                self._private_lifetime.fail()
++            raise
++
++    def retire_idle_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        report = _retire_private_tables(
++            self,
++            (
++                "graph",
++                "static_speech_inputs",
++                "static_cache_source_inputs",
++                "static_magnitude_outputs",
++                "static_phase_outputs",
++                "static_cache_source_outputs",
++            ),
++            graph_index=None,
++            synchronize=synchronize,
++            require_idle=require_idle,
++            component="hift",
++        )
++        self.lazy_graph_count = 0
++        return report
++
++    def _capture_impl(
+         self,
+         batch_size: int,
+         mel_frames: int,
+@@ -289,19 +375,28 @@ class HiFTGraphWrapper:
+         static_source_cache = torch.zeros(batch_size, 1, source_cache_len, device=self.device, dtype=self.dtype)
+         try:
+             current_stream = _graph_api(self.device).current_stream(self.device)
+-            warmup_stream = _graph_api(self.device).Stream(device=self.device)
+-            warmup_stream.wait_stream(current_stream)
+-            with _graph_api(self.device).stream(warmup_stream), torch.no_grad(), _graph_execution_context(self.device):
+-                for _ in range(3):
+-                    warmup_outputs = self.graph_fn(static_mel, static_source_cache)
+-            current_stream.wait_stream(warmup_stream)
+-            del warmup_outputs
++
++            def warmup() -> None:
++                with torch.no_grad(), _graph_execution_context(self.device):
++                    for _ in range(3):
++                        self.graph_fn(static_mel, static_source_cache)
++
++            if self._private_lifetime is not None:
++                self._private_lifetime.warmup(warmup)
++            else:
++                warmup_stream = _graph_api(self.device).Stream(device=self.device)
++                warmup_stream.wait_stream(current_stream)
++                with _graph_api(self.device).stream(warmup_stream):
++                    warmup()
++                current_stream.wait_stream(warmup_stream)
+ 
+             graph = _new_graph(self.device)
+             with (
+                 torch.no_grad(),
+                 _graph_execution_context(self.device),
+-                _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()),
++                self._private_lifetime.capture(graph)
++                if self._private_lifetime is not None
++                else _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()),
+             ):
+                 static_magnitude_output, static_phase_output, static_cache_source_output = self.graph_fn(
+                     static_mel,
+@@ -676,10 +771,14 @@ class CFMGraphWrapper:
+         graph_fn,
+         *,
+         max_graphs: int = 32,
++        private_graph_lifetime: bool = False,
+     ) -> None:
+         self.graph_fn = graph_fn
+         self.max_graphs = int(max_graphs)
+         self.device = next(graph_fn.__self__.parameters()).device
++        if type(private_graph_lifetime) is not bool:
++            raise ValueError("private_graph_lifetime must be a boolean")
++        self._private_lifetime = PrivateGraphLifetime(self.device) if private_graph_lifetime else None
+         # A non-positive budget means "no graphs", the same as
+         # `enable_cfm_graph: false`. Clamping to 1 would instead build a
+         # one-entry cache that flushes on every new shape.
+@@ -724,6 +823,12 @@ class CFMGraphWrapper:
+         Python drops the last reference. Nothing process-wide is touched: the
+         cuBLAS workspace is shared with graphs this wrapper does not own.
+         """
++        if self._private_lifetime is not None:
++            self.retire_idle_graphs(
++                synchronize=lambda: torch.accelerator.synchronize(self.device), require_idle=lambda: None
++            )
++            self._stats["flushes"] += 1
++            return
+         if not self._cache:
+             return
+         torch.accelerator.synchronize(self.device)
+@@ -738,7 +843,23 @@ class CFMGraphWrapper:
+         self.enabled = False
+         self._flush()
+ 
++    def retire_idle_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        return _retire_private_tables(
++            self, ("_cache",), graph_index=2, synchronize=synchronize, require_idle=require_idle, component="cfm_step"
++        )
++
+     def _capture(self, key: tuple, inputs: tuple | None = None) -> tuple | None:
++        _check_graph_failure(self)
++        try:
++            return self._capture_impl(key, inputs)
++        except BaseException:
++            if self._private_lifetime is not None:
++                self._private_lifetime.fail()
++            raise
++
++    def _capture_impl(self, key: tuple, inputs: tuple | None = None) -> tuple | None:
+         """Capture a CUDA graph for the given key. Returns None on failure.
+ 
+         ``inputs`` should be the real tensors for this key whenever they are
+@@ -766,25 +887,37 @@ class CFMGraphWrapper:
+             # leaves the same dirty capture-stream and pool state, and must be
+             # handled the same way.
+             current_stream = _graph_api(self.device).current_stream(self.device)
+-            warmup_stream = _graph_api(self.device).Stream(device=self.device)
+-            warmup_stream.wait_stream(current_stream)
+-            with _graph_api(self.device).stream(warmup_stream), torch.no_grad(), _graph_execution_context(self.device):
+-                for _ in range(3):
+-                    warmup_output = self._call_graph_fn(static_inputs)
+-            current_stream.wait_stream(warmup_stream)
+-            del warmup_output
++
++            def warmup() -> None:
++                with torch.no_grad(), _graph_execution_context(self.device):
++                    for _ in range(3):
++                        self._call_graph_fn(static_inputs)
++
++            if self._private_lifetime is not None:
++                self._private_lifetime.warmup(warmup)
++            else:
++                warmup_stream = _graph_api(self.device).Stream(device=self.device)
++                warmup_stream.wait_stream(current_stream)
++                with _graph_api(self.device).stream(warmup_stream):
++                    warmup()
++                current_stream.wait_stream(warmup_stream)
+ 
+             graph = _new_graph(self.device)
+             with (
+                 torch.no_grad(),
+                 _graph_execution_context(self.device),
+-                _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()),
++                self._private_lifetime.capture(graph)
++                if self._private_lifetime is not None
++                else _graph_api(self.device).graph(graph, pool=current_platform.get_global_graph_pool()),
+             ):
+                 static_output = self._call_graph_fn(static_inputs)
+         except Exception:
+             # A failed capture can leave the capture stream current and the
+             # allocator still routing into the graph pool, so there is no safe
+             # way to keep capturing afterwards.
++            if self._private_lifetime is not None:
++                self._private_lifetime.fail()
++                raise
+             _raise_npu_capture_failure(self)
+             self._disable("capture failed", key)
+             return None
+@@ -1292,7 +1425,7 @@ class WholeEulerCFMGraphWrapper:
+         return {**self._stats, "cache_size": len(self._cache) + len(self._slot_graphs)}
+ 
+     @contextmanager
+-    def _capture_graph(self, graph, *, slot_group: bool = False):
++    def _capture_graph(self, graph, *, slot_group: bool = False, warmup: Callable[[], None] | None = None):
+         """An opted-in wrapper owns both pool and capture stream for its lifetime."""
+         _check_graph_failure(self)
+         if not self.private_graph_lifetime:
+@@ -1322,6 +1455,9 @@ class WholeEulerCFMGraphWrapper:
+                 setattr(self, pool_name, pool)
+             current = api.current_stream(self.device)
+             stream.wait_stream(current)
++            if warmup is not None:
++                with api.stream(stream):
++                    warmup()
+             with api.graph(graph, pool=pool, stream=stream):
+                 yield
+             current.wait_stream(stream)
+@@ -1742,27 +1878,41 @@ class WholeEulerCFMGraphWrapper:
+         initial_x = static_x.clone()
+         loop_args = (statics, out_cnn_cache, out_att_cache)
+         memory_before = _memory_snapshot(self.device)
+-        warmup_started = time.perf_counter()
+         try:
+             current_stream = _graph_api(self.device).current_stream(self.device)
+-            warmup_stream = _graph_api(self.device).Stream(device=self.device)
+-            warmup_stream.wait_stream(current_stream)
+-            with _graph_api(self.device).stream(warmup_stream), torch.no_grad(), _graph_execution_context(self.device):
+-                for _ in range(3):
++            warmup_host_s = 0.0
++
++            def warmup() -> None:
++                nonlocal warmup_host_s
++                started = time.perf_counter()
++                with torch.no_grad(), _graph_execution_context(self.device):
++                    for _ in range(3):
++                        static_x.copy_(initial_x)
++                        self._run_euler_loop(*loop_args, batch_size=graph_batch)
+                     static_x.copy_(initial_x)
+-                    self._run_euler_loop(*loop_args, batch_size=graph_batch)
+-            current_stream.wait_stream(warmup_stream)
+-            warmup_host_s = time.perf_counter() - warmup_started
+-            static_x.copy_(initial_x)
++                warmup_host_s = time.perf_counter() - started
++
++            if not self.private_graph_lifetime:
++                warmup_stream = _graph_api(self.device).Stream(device=self.device)
++                warmup_stream.wait_stream(current_stream)
++                with _graph_api(self.device).stream(warmup_stream):
++                    warmup()
++                current_stream.wait_stream(warmup_stream)
+             graph = _new_graph(self.device)
+             capture_started = time.perf_counter()
+             with (
+                 torch.no_grad(),
+                 _graph_execution_context(self.device),
+-                self._capture_graph(graph, slot_group=statics.slot_rows is not None),
++                self._capture_graph(
++                    graph,
++                    slot_group=statics.slot_rows is not None,
++                    warmup=warmup if self.private_graph_lifetime else None,
++                ),
+             ):
+                 static_final_x = self._run_euler_loop(*loop_args, batch_size=graph_batch)
+-            capture_host_s = time.perf_counter() - capture_started
++            capture_host_s = (
++                time.perf_counter() - capture_started - (warmup_host_s if self.private_graph_lifetime else 0)
++            )
+         except Exception:
+             if self.private_graph_lifetime:
+                 self._retirement_failed = True
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+index 4e78296..87f242f 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py
+@@ -35,7 +35,14 @@ from .batched_token2wav import (
+     state_shape_signature,
+ )
+ from .config_flags import read_bool_flag
+-from .cuda_graph_wrapper import ResidentAttCache, WholeEulerCFMGraphWrapper, _format_memory_delta, _memory_snapshot
++from .cuda_graph_wrapper import (
++    CFMGraphWrapper,
++    HiFTGraphWrapper,
++    ResidentAttCache,
++    WholeEulerCFMGraphWrapper,
++    _format_memory_delta,
++    _memory_snapshot,
++)
+ 
+ if TYPE_CHECKING:
+     from vllm_omni.core.sched.output import OmniRequestPrewarm
+@@ -458,6 +465,7 @@ class MiniCPMO45Code2Wav(nn.Module):
+         max_serial_batch = 4 if max_serial_batch is None else int(max_serial_batch)
+         self._hift_graph_config = {
+             "enabled": read_bool_flag(extra, "enable_hift_graph", False),
++            "private_graph_lifetime": read_bool_flag(extra, "hift_private_graph_lifetime", False),
+             "capture_batch_sizes": capture_batch_sizes,
+             "max_serial_batch": max_serial_batch,
+         }
+@@ -489,6 +497,7 @@ class MiniCPMO45Code2Wav(nn.Module):
+         self._cfm_graph_config = {
+             "enabled": read_bool_flag(extra, "enable_cfm_graph", False),
+             "private_graph_lifetime": read_bool_flag(extra, "cfm_private_graph_lifetime", False),
++            "step_private_graph_lifetime": read_bool_flag(extra, "cfm_step_private_graph_lifetime", False),
+             "max_graphs": int(extra.get("cfm_max_graphs", 32)),
+             "bucket_frames": int(extra.get("cfm_graph_bucket_frames", 0)),
+             "capture_frames": extra.get("cfm_graph_capture_frames"),
+@@ -1534,6 +1543,46 @@ class MiniCPMO45Code2Wav(nn.Module):
+             raise RuntimeError("graph_retirement_model_owner_changed_at_fence")
+         return report
+ 
++    def retire_idle_auxiliary_graphs(
++        self, *, synchronize: Callable[[], None], require_idle: Callable[[], None]
++    ) -> dict[str, object]:
++        """Retire private HiFT and CFM-step owners; encoder/other state remains separate."""
++        from .private_graph_lifetime import PrivateGraphLifetime
++
++        self.retire_idle_runtime_prompts()
++        backend = self.backend
++        if type(backend) is not BatchedToken2Wav:
++            raise NotImplementedError("auxiliary_graph_backend_unavailable")
++        wrappers = (backend.hift_graph_wrapper, backend._cfm_graph_wrapper)
++        if (
++            type(wrappers[0]) is not HiFTGraphWrapper
++            or type(wrappers[1]) is not CFMGraphWrapper
++            or any(type(wrapper._private_lifetime) is not PrivateGraphLifetime for wrapper in wrappers)
++        ):
++            raise NotImplementedError("auxiliary_private_graph_owners_unavailable")
++
++        def check() -> None:
++            require_idle()
++            if (
++                self.backend is not backend
++                or backend.hift_graph_wrapper is not wrappers[0]
++                or backend._cfm_graph_wrapper is not wrappers[1]
++            ):
++                raise RuntimeError("auxiliary_graph_model_owner_changed_at_fence")
++
++        reports = [wrapper.retire_idle_graphs(synchronize=synchronize, require_idle=check) for wrapper in wrappers]
++        check()
++        return {
++            "schema_version": 1,
++            "scope": "private_hift_and_cfm_step_graphs_only",
++            "hift": reports[0],
++            "cfm_step": reports[1],
++            "encoder_owners_verified": False,
++            "allocator_release_verified": False,
++            "worker_transfer_absence_verified": False,
++            "admission_eligible": False,
++        }
++
+     def on_requests_added(self, prewarms: list[OmniRequestPrewarm]) -> None:
+         """Queue reference prefetches for new async-chunk placeholders.
+ 
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/private_graph_lifetime.py b/vllm_omni/model_executor/models/minicpmo_4_5/private_graph_lifetime.py
+new file mode 100644
+index 0000000..fe6abe2
+--- /dev/null
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/private_graph_lifetime.py
+@@ -0,0 +1,229 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Owned CUDA graph generations; callers retain the exclusive model barrier."""
++
++import threading
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++
++import torch
++from torch.cuda import CUDAGraph
++
++
++class PrivateGraphLifetime:
++    """Keep graph ownership before capture through confirmed reset, without auto retry."""
++
++    def __init__(self, device: torch.device) -> None:
++        if device.type != "cuda":
++            raise NotImplementedError("private_graph_lifetime_requires_cuda")
++        self.device = device
++        self._lock = threading.Lock()
++        self._graphs: dict[int, CUDAGraph] = {}
++        self._stream = None
++        self._pool = None
++        self._active = False
++        self._retiring = False
++        self._failed = False
++
++    def require_ready(self) -> None:
++        with self._lock:
++            if self._failed or self._retiring or self._active:
++                raise RuntimeError("private_graph_lifetime_unavailable_restart_if_uncertain")
++
++    def fail(self) -> None:
++        with self._lock:
++            self._failed = True
++
++    def warmup(self, operation: Callable[[], None]) -> None:
++        """Warm kernels on their eventual capture stream, with observable ownership."""
++        with self._lock:
++            if self._failed or self._active or self._retiring:
++                raise RuntimeError("private_graph_lifetime_unavailable_restart_if_uncertain")
++            self._active = True
++        try:
++            from .flow_encoder_graph import _new_capture_stream
++
++            if self._stream is None:
++                self._stream = _new_capture_stream(self.device)
++            current = torch.cuda.current_stream(self.device)
++            self._stream.wait_stream(current)
++            with torch.cuda.stream(self._stream):
++                operation()
++            current.wait_stream(self._stream)
++        except BaseException:
++            self.fail()
++            raise
++        finally:
++            with self._lock:
++                self._active = False
++
++    @contextmanager
++    def capture(self, graph: CUDAGraph) -> Iterator[None]:
++        with self._lock:
++            if self._failed or self._active or self._retiring:
++                raise RuntimeError("private_graph_lifetime_unavailable_restart_if_uncertain")
++            if type(graph) is not CUDAGraph or id(graph) in self._graphs or len(self._graphs) >= 256:
++                raise RuntimeError("private_graph_capture_identity_or_limit")
++            # Reserve before stream/pool creation or capture can acquire GPU owners.
++            self._graphs[id(graph)] = graph
++            self._active = True
++        try:
++            from .flow_encoder_graph import _new_capture_stream
++
++            api = torch.cuda
++            if self._stream is None:
++                self._stream = _new_capture_stream(self.device)
++            if self._pool is None:
++                self._pool = api.graph_pool_handle()
++            current = api.current_stream(self.device)
++            self._stream.wait_stream(current)
++            with api.graph(graph, pool=self._pool, stream=self._stream):
++                yield
++            current.wait_stream(self._stream)
++        except BaseException:
++            with self._lock:
++                self._failed = True
++            raise
++        finally:
++            with self._lock:
++                self._active = False
++
++    def retire(
++        self,
++        graphs: tuple[CUDAGraph, ...],
++        *,
++        synchronize: Callable[[], None],
++        require_idle: Callable[[], None],
++        clear_owners: Callable[[], None],
++    ) -> int:
++        """Reset the complete generation before clearing wrapper-owned static buffers."""
++        if torch.cuda.is_current_stream_capturing():
++            raise RuntimeError("private_graph_retirement_during_capture")
++        if type(graphs) is not tuple or len(graphs) > 256 or any(type(graph) is not CUDAGraph for graph in graphs):
++            raise RuntimeError("private_graph_retirement_schema_unavailable")
++        with self._lock:
++            if self._failed or self._active or self._retiring:
++                raise RuntimeError("private_graph_lifetime_unavailable_restart_if_uncertain")
++            expected = {id(graph) for graph in graphs}
++            if len(expected) != len(graphs) or expected != set(self._graphs):
++                raise RuntimeError("private_graph_generation_ownership_incomplete")
++            if graphs and (self._pool is None or self._stream is None):
++                raise RuntimeError("private_graph_capture_owners_missing")
++            self._retiring = True
++            bindings = tuple(self._graphs.items())
++            stream, pool = self._stream, self._pool
++        try:
++            require_idle()
++            try:
++                synchronize()
++            except BaseException:
++                with self._lock:
++                    self._failed = True
++                raise
++            require_idle()
++            with self._lock:
++                if (
++                    len(self._graphs) != len(bindings)
++                    or self._pool is not pool
++                    or self._stream is not stream
++                    or any(self._graphs.get(key) is not graph for key, graph in bindings)
++                ):
++                    self._failed = True
++                    raise RuntimeError("private_graph_owner_changed_at_fence")
++            try:
++                for graph in graphs:
++                    graph.reset()
++                require_idle()
++                clear_owners()
++                with self._lock:
++                    self._graphs.clear()
++                    self._pool = None
++            except BaseException:
++                with self._lock:
++                    self._failed = True
++                raise
++            return len(graphs)
++        finally:
++            with self._lock:
++                self._retiring = False
++
++
++def auxiliary_retirement_report(count: int, component: str) -> dict[str, object]:
++    return {
++        "schema_version": 1,
++        "scope": "private_codec_graph_and_declared_static_buffers_only",
++        "component": component,
++        "retired_graphs": count,
++        "declared_graph_owners_retired": True,
++        "allocator_release_verified": False,
++        "other_codec_owners_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
++
++
++def require_auxiliary_retirement_report(report: object, component: str) -> None:
++    if (
++        type(report) is not dict
++        or set(report)
++        != {
++            "schema_version",
++            "scope",
++            "component",
++            "retired_graphs",
++            "declared_graph_owners_retired",
++            "allocator_release_verified",
++            "other_codec_owners_verified",
++            "worker_transfer_absence_verified",
++            "admission_eligible",
++        }
++        or type(report.get("schema_version")) is not int
++        or report.get("schema_version") != 1
++        or report.get("scope") != "private_codec_graph_and_declared_static_buffers_only"
++        or report.get("component") != component
++        or type(report.get("retired_graphs")) is not int
++        or not 0 <= report["retired_graphs"] <= 256
++        or report.get("declared_graph_owners_retired") is not True
++        or any(
++            report.get(key) is not False
++            for key in (
++                "allocator_release_verified",
++                "other_codec_owners_verified",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++            )
++        )
++    ):
++        raise RuntimeError("private_auxiliary_graph_report_invalid")
++
++
++def require_auxiliary_codec_report(report: object) -> None:
++    if (
++        type(report) is not dict
++        or set(report)
++        != {
++            "schema_version",
++            "scope",
++            "hift",
++            "cfm_step",
++            "encoder_owners_verified",
++            "allocator_release_verified",
++            "worker_transfer_absence_verified",
++            "admission_eligible",
++        }
++        or type(report.get("schema_version")) is not int
++        or report.get("schema_version") != 1
++        or report.get("scope") != "private_hift_and_cfm_step_graphs_only"
++        or any(
++            report.get(key) is not False
++            for key in (
++                "encoder_owners_verified",
++                "allocator_release_verified",
++                "worker_transfer_absence_verified",
++                "admission_eligible",
++            )
++        )
++    ):
++        raise RuntimeError("private_auxiliary_codec_report_invalid")
++    require_auxiliary_retirement_report(report["hift"], "hift")
++    require_auxiliary_retirement_report(report["cfm_step"], "cfm_step")
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 6fa1066..014ffb5 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -146,11 +146,13 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
+-    def retire_idle_vocoder_prompts(self, *, retire_whole_euler_graphs: bool = False) -> dict[str, object]:
++    def retire_idle_vocoder_prompts(
++        self, *, retire_whole_euler_graphs: bool = False, retire_auxiliary_graphs: bool = False
++    ) -> dict[str, object]:
+         """Retire only declared runtime-reference artifacts on the paused owner thread."""
+         from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
+ 
+-        if type(retire_whole_euler_graphs) is not bool:
++        if type(retire_whole_euler_graphs) is not bool or type(retire_auxiliary_graphs) is not bool:
+             raise ValueError("invalid_graph_retirement_control")
+         runner, config = self.model_runner, self.vllm_config
+         model = runner.model
+@@ -176,6 +178,10 @@ class OmniGPUWorkerBase(GPUWorker):
+             report["whole_euler_graphs"] = model.retire_idle_whole_euler_graphs(
+                 synchronize=self.synchronize_device, require_idle=self.inspect_payload_transport_idle
+             )
++        if retire_auxiliary_graphs:
++            report["auxiliary_codec_graphs"] = model.retire_idle_auxiliary_graphs(
++                synchronize=self.synchronize_device, require_idle=self.inspect_payload_transport_idle
++            )
+         self.inspect_payload_transport_idle()
+         if (
+             self.model_runner is not runner

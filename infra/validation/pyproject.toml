@@ -1,0 +1,13 @@
+[project]
+name = "semaphore-gpu-validation"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["modal==1.6.3", "httpx==0.28.1", "pyyaml>=6.0.3,<7"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "semaphore-runner", "semaphore-adapters", "semaphore-session-protocol"]
+
+[tool.uv.sources]
+semaphore-runner = { path = "../../runner", editable = true }
+semaphore-adapters = { path = "../../adapters", editable = true }
+semaphore-session-protocol = { path = "../../protocol", editable = true }

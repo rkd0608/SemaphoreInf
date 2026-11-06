@@ -1,0 +1,47 @@
+{
+  "bundle_sha256": "929bbbbcbb5c5e9b0f7fac4357006b4782996049f09a2701052d2455fe9277b7",
+  "file_count": 86,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "CPU installed native instrumentation imports, bridge and codec only",
+  "status": "fail",
+  "gpu_allocated": false,
+  "model_weights_loaded": false,
+  "qualification_complete": false,
+  "reserved_compute_usd": 0.01,
+  "timeout_s": 60,
+  "no_retries": true,
+  "reservation_id": "127f0aa581c742c093396e2d68b0e846",
+  "job": {
+    "run_id": "2524d2289efd4f7bbb9e796869ef1111",
+    "phase": "canary",
+    "status": "fail",
+    "qualification_complete": false,
+    "attestation": {
+      "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+      "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+      "runtime_files": 43,
+      "dependency_files": 36,
+      "bundle_inventory_sha256": "a80368a6492d1be48ca3f1fbf77927a86f7d1f425a89d64d51db2901741788ab",
+      "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+      "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+      "production_image_qualified": false
+    },
+    "bridge_canary": {
+      "scope": "CPU HTTP bridge with native error class and collaborator engine",
+      "query_success": true,
+      "positive_generation_refusal": true,
+      "unauthorized_refused": true
+    },
+    "harness_canary": {
+      "fresh_process_job_probe_protocol_imports": true
+    },
+    "error_type": "TimeoutExpired",
+    "error": "Command '['/usr/bin/python', '-c', \"from vllm_omni.engine.duplex_orchestrator import DuplexSessionManager; assert getattr(DuplexSessionManager._put_result, '_semaphore_validation_live_progress', False)\"]' timed out after 30 seconds"
+  },
+  "sandbox_ids": [
+    "sb-01M6RGTVYWCC3241MER8S9WAXD"
+  ],
+  "sandbox_terminated": true
+}

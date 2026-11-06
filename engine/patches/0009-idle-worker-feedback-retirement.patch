@@ -1,0 +1,355 @@
+diff --git a/docs/serving/realtime_duplex_api.md b/docs/serving/realtime_duplex_api.md
+index 2860828..2b4b9b8 100644
+--- a/docs/serving/realtime_duplex_api.md
++++ b/docs/serving/realtime_duplex_api.md
+@@ -1950,3 +1950,28 @@ outputs can still be owned by the executor, scheduler and delivery journal, and
+ runner batch feedback or other device/model/connector owners remain outside this
+ proof. `async_model_outputs_verified`, whole-worker absence and admission flags
+ stay false. No checkpoint capability or additional supported deployment is implied.
++
++`omni_settle_idle_worker_feedback(request_ids)` retires six selected last-step
++references from a paused local V1 stage: previous sampled tokens/binding, sampled
++host tokens, the copy event, last Omni model output and scheduled-count metadata.
++The scheduler and worker must already have no live requests; normal batch removal,
++condensation and metadata updates must have completed. Pending outputs, updates,
++generators, prompt/encoder owners and unknown layouts refuse without mutation.
++Thinking-budget state holders are explicitly unsupported by this operation.
++
++After output/payload idle checks, the worker synchronizes the device, rechecks its
++owners and reference identities, then retires the selected references. A failed
++device fence or changed ownership cannot report success. The native utility
++rechecks scheduler/page state and validates the exact stage/rank and partial ACK.
++Driver waits are not device reclamation receipts, and a timed-out caller must
++retain uncertainty. This control adds no work to the inference hot path.
++
++A stage with constructor-disabled payload transport can verify that configuration
++using the same needs_omni_connector predicate, provided no initialized/partial
++payload-runtime owners exist. Missing owners in a required runtime remain errors.
++This does not verify the stage's separate KV transfer manager.
++
++The feedback receipt does not release fixed batch buffers, custom logits-processor
++state, other model/device owners or persistent session state. It performs no
++zeroization and does not measure allocator bytes. Whole-worker absence and
++admission_eligible remain false; complete checkpoint/restore is still unsupported.
+diff --git a/tests/worker/test_idle_feedback.py b/tests/worker/test_idle_feedback.py
+new file mode 100644
+index 0000000..b071515
+--- /dev/null
++++ b/tests/worker/test_idle_feedback.py
+@@ -0,0 +1,34 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""CPU-only idle-control preconditions; full batch/device cases live in qualification."""
++
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from vllm_omni.worker.idle_feedback import inspect_disabled_payload_transport, settle_idle_feedback
++
++pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
++
++
++def test_unknown_batch_cannot_reach_device_fence():
++    synchronize = Mock()
++    with pytest.raises(NotImplementedError, match="layout_unavailable"):
++        settle_idle_feedback(object(), synchronize=synchronize, require_outputs_idle=Mock())
++    synchronize.assert_not_called()
++
++
++def test_disabled_transport_requires_constructor_predicate_and_no_partial_runtime():
++    runner = SimpleNamespace()
++    config = SimpleNamespace(requires_full_payload_input=False, custom_process_next_stage_input_func=None)
++    report = inspect_disabled_payload_transport(runner, config)
++    assert report["payload_transport_disabled_by_configuration"] is True
++    assert report["admission_eligible"] is False
++    config.requires_full_payload_input = True
++    with pytest.raises(NotImplementedError, match="required_but_uninitialized"):
++        inspect_disabled_payload_transport(runner, config)
++    config.requires_full_payload_input = False
++    runner._omni_connector_initialized = False
++    with pytest.raises(RuntimeError, match="runtime_owners"):
++        inspect_disabled_payload_transport(runner, config)
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index 766c2ab..3412cd5 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -295,6 +295,45 @@ class StageEngineCoreProc(EngineCoreProc):
+             raise RuntimeError("payload_io_scheduler_changed_at_fence")
+         return worker
+ 
++    def omni_settle_idle_worker_feedback(self, request_ids: list[str]) -> dict[str, object]:
++        """Owner-fenced retirement of selected step references, never whole-session release."""
++        from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if self.scheduler.requests:
++            raise RuntimeError("idle_feedback_scheduler_not_empty")
++        results = self.model_executor.collective_rpc("settle_idle_worker_feedback", timeout=4)
++        if type(results) is not list or len(results) != 1:
++            raise RuntimeError("idle_feedback_worker_report_unavailable")
++        report = results[0]
++        if (
++            type(report) is not dict
++            or type(report.get("schema_version")) is not int
++            or report.get("schema_version") != 1
++            or report.get("scope") != "retired_worker_last_step_feedback_references_only"
++            or type(report.get("worker_rank")) is not int
++            or report.get("worker_rank") != 0
++            or type(report.get("stage_id")) is not int
++            or report.get("stage_id") != self.vllm_config.model_config.stage_id
++            or report.get("worker_feedback_references_retired") is not True
++            or type(report.get("retired_reference_fields")) is not int
++            or report.get("retired_reference_fields") != 6
++            or any(
++                report.get(key) is not False
++                for key in (
++                    "shared_batch_buffers_released",
++                    "model_session_state_released",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                )
++            )
++        ):
++            raise RuntimeError("idle_feedback_worker_report_invalid")
++        require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
++        if self.scheduler.requests:
++            raise RuntimeError("idle_feedback_scheduler_changed_at_fence")
++        return report
++
+     @staticmethod
+     def run_stage_core(
+         *args: Any,
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 4df8a5e..622695b 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -115,10 +115,15 @@ class OmniGPUWorkerBase(GPUWorker):
+         if type(registry) is not OutputWorkRegistry:
+             raise NotImplementedError("output_work_registry_unavailable")
+         registry.require_idle()
+-        inspect_idle = getattr(runner, "inspect_payload_transport_idle", None)
+-        if not callable(inspect_idle):
+-            raise NotImplementedError("payload_io_worker_control_unavailable")
+-        report = inspect_idle()
++        if not hasattr(runner, "_omni_connector_initialized"):
++            from vllm_omni.worker.idle_feedback import inspect_disabled_payload_transport
++
++            report = inspect_disabled_payload_transport(runner, self.vllm_config.model_config)
++        else:
++            inspect_idle = getattr(runner, "inspect_payload_transport_idle", None)
++            if not callable(inspect_idle):
++                raise NotImplementedError("payload_io_worker_control_unavailable")
++            report = inspect_idle()
+         if (
+             getattr(self, "_async_output_registry", None) is not registry
+             or runner.requests is not requests
+@@ -136,6 +141,24 @@ class OmniGPUWorkerBase(GPUWorker):
+         report["stage_id"] = self.vllm_config.model_config.stage_id
+         return report
+ 
++    def settle_idle_worker_feedback(self) -> dict[str, object]:
++        """Retire selected last-step references after the native exclusive idle pause."""
++        from vllm_omni.worker.idle_feedback import settle_idle_feedback
++
++        registry = getattr(self, "_async_output_registry", None)
++
++        def require_settled() -> None:
++            if getattr(self, "_async_output_registry", None) is not registry:
++                raise RuntimeError("idle_feedback_output_registry_changed")
++            self.inspect_payload_transport_idle()
++
++        report = settle_idle_feedback(
++            self.model_runner, synchronize=self.synchronize_device, require_outputs_idle=require_settled
++        )
++        report["worker_rank"] = self.rank
++        report["stage_id"] = self.vllm_config.model_config.stage_id
++        return report
++
+     def _profile_auxiliary_graph_memory(self) -> int:
+         """Measure the model's ``capture_auxiliary_graphs`` pools for the KV budget.
+ 
+diff --git a/vllm_omni/worker/idle_feedback.py b/vllm_omni/worker/idle_feedback.py
+new file mode 100644
+index 0000000..0cc0dcf
+--- /dev/null
++++ b/vllm_omni/worker/idle_feedback.py
+@@ -0,0 +1,177 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Retire selected last-step references after an exclusive idle worker/device fence."""
++
++from __future__ import annotations
++
++from collections.abc import Callable
++
++from vllm.v1.sample.logits_processor.state import BatchUpdateBuilder
++from vllm.v1.sample.metadata import SamplingMetadata
++from vllm.v1.worker.gpu_input_batch import InputBatch
++
++from vllm_omni.distributed.omni_connectors.model_runner.omni_connector_runtime import needs_omni_connector
++
++
++def inspect_disabled_payload_transport(runner: object, model_config: object) -> dict[str, object]:
++    """Use the constructor's predicate to distinguish disabled transport from missing owners."""
++    if needs_omni_connector(model_config):
++        raise NotImplementedError("payload_io_required_but_uninitialized")
++    if any(
++        hasattr(runner, name)
++        for name in (
++            "_omni_connector_initialized",
++            "_omni_connector",
++            "_payload_io_fence",
++            "_recv_thread",
++            "_save_thread",
++            "_pending_load_reqs",
++            "_pending_save_reqs",
++        )
++    ):
++        raise RuntimeError("payload_io_disabled_layout_has_runtime_owners")
++    return {
++        "schema_version": 1,
++        "scope": "worker_payload_loop_frames_and_declared_maps_only",
++        "payload_transport_disabled_by_configuration": True,
++        "payload_loops_observed_idle": True,
++        "declared_payload_maps_empty": True,
++        "kv_transfer_manager_verified": False,
++        "async_model_outputs_verified": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }
++
++
++def _require_empty_list(value: object) -> None:
++    if type(value) is not list or value:
++        raise RuntimeError("idle_feedback_list_owner_remaining_or_unknown")
++
++
++def _require_empty_rows(value: object) -> None:
++    if value is None:
++        return
++    if type(value) is not list or len(value) > 4096:
++        raise RuntimeError("idle_feedback_rows_unavailable")
++    for row in value:
++        _require_empty_list(row)
++
++
++def require_idle_feedback_owners(runner: object) -> InputBatch:
++    """Refuse live/unknown owners; do not cancel requests or clear pending updates."""
++    batch = getattr(runner, "input_batch", None)
++    if type(batch) is not InputBatch:
++        raise NotImplementedError("idle_feedback_batch_layout_unavailable")
++    for name in ("requests", "model_intermediate_buffer", "num_prompt_logprobs", "encoder_cache"):
++        owner = getattr(runner, name, None)
++        if type(owner) is not dict or owner:
++            raise RuntimeError("idle_feedback_runner_owner_remaining_or_unknown")
++    if not hasattr(runner, "execute_model_state") or getattr(runner, "execute_model_state") is not None:
++        raise RuntimeError("idle_feedback_sampling_not_settled")
++    for name in ("_downstream_payload_cache", "_talker_mtp_generators"):
++        if hasattr(runner, name):
++            owner = getattr(runner, name)
++            if type(owner) is not dict or owner:
++                raise RuntimeError("idle_feedback_optional_runner_owner_remaining")
++    for name in (
++        "req_id_to_index",
++        "generators",
++        "req_prompt_embeds",
++        "pooling_params",
++        "pooling_states",
++        "lora_id_to_request_ids",
++        "lora_id_to_lora_request",
++        "bad_words_token_ids",
++        "num_logprobs",
++        "logprob_token_ids",
++    ):
++        owner = getattr(batch, name, None)
++        if type(owner) is not dict or owner:
++            raise RuntimeError("idle_feedback_batch_owner_remaining_or_unknown")
++    for name in (
++        "greedy_reqs",
++        "random_reqs",
++        "top_p_reqs",
++        "top_k_reqs",
++        "frequency_penalties_reqs",
++        "presence_penalties_reqs",
++        "repetition_penalties_reqs",
++        "has_allowed_token_ids",
++        "thinking_token_budget_reqs",
++    ):
++        owner = getattr(batch, name, None)
++        if type(owner) is not set or owner:
++            raise RuntimeError("idle_feedback_sampling_owner_remaining_or_unknown")
++    _require_empty_list(batch._req_ids)
++    _require_empty_list(batch.req_output_token_ids)
++    if type(batch.spec_token_ids) is not list:
++        raise NotImplementedError("idle_feedback_batch_speculative_rows_unavailable")
++    _require_empty_rows(batch.spec_token_ids)
++    previous = batch.prev_req_id_to_index
++    if previous is not None and (type(previous) is not dict or previous):
++        raise RuntimeError("idle_feedback_previous_request_binding_remaining")
++    updates = batch.batch_update_builder
++    if type(updates) is not BatchUpdateBuilder:
++        raise NotImplementedError("idle_feedback_batch_updates_unavailable")
++    for name in ("_removed", "added", "moved"):
++        _require_empty_list(getattr(updates, name))
++    if updates.batch_changed is not False:
++        raise RuntimeError("idle_feedback_batch_updates_pending")
++    metadata = batch.sampling_metadata
++    if type(metadata) is not SamplingMetadata:
++        raise NotImplementedError("idle_feedback_sampling_schema_unavailable")
++    for owner in (metadata.generators, metadata.bad_words_token_ids):
++        if type(owner) is not dict or owner:
++            raise RuntimeError("idle_feedback_sampling_metadata_owner_remaining")
++    _require_empty_list(metadata.output_token_ids)
++    _require_empty_rows(metadata.spec_token_ids)
++    if metadata.logprob_token_ids is not None and (
++        type(metadata.logprob_token_ids) is not dict or metadata.logprob_token_ids
++    ):
++        raise RuntimeError("idle_feedback_sampling_logprobs_remaining")
++    if batch.thinking_budget_state_holder is not None or metadata.thinking_budget_state_holder is not None:
++        raise NotImplementedError("idle_feedback_thinking_budget_owner_unsupported")
++    for owner, names in (
++        (batch, ("prev_sampled_token_ids", "sampled_token_ids_cpu", "async_copy_ready_event")),
++        (runner, ("_omni_last_model_output", "_omni_num_scheduled_tokens_np")),
++    ):
++        if any(not hasattr(owner, name) for name in names):
++            raise NotImplementedError("idle_feedback_reference_schema_unavailable")
++    return batch
++
++
++def settle_idle_feedback(
++    runner: object, *, synchronize: Callable[[], None], require_outputs_idle: Callable[[], None]
++) -> dict[str, object]:
++    """Retire six known references only; fixed buffers and model/session state survive."""
++    require_outputs_idle()
++    batch = require_idle_feedback_owners(runner)
++    references = (
++        (batch, "prev_sampled_token_ids"),
++        (batch, "sampled_token_ids_cpu"),
++        (batch, "async_copy_ready_event"),
++        (batch, "prev_req_id_to_index"),
++        (runner, "_omni_last_model_output"),
++        (runner, "_omni_num_scheduled_tokens_np"),
++    )
++    before = tuple(getattr(owner, name) for owner, name in references)
++    synchronize()
++    require_outputs_idle()
++    if require_idle_feedback_owners(runner) is not batch or any(
++        getattr(owner, name) is not value for (owner, name), value in zip(references, before, strict=True)
++    ):
++        raise RuntimeError("idle_feedback_ownership_changed_at_fence")
++    for owner, name in references:
++        setattr(owner, name, None)
++    # Release temporary old-reference ownership before constructing the receipt.
++    del before
++    return {
++        "schema_version": 1,
++        "scope": "retired_worker_last_step_feedback_references_only",
++        "worker_feedback_references_retired": True,
++        "retired_reference_fields": 6,
++        "shared_batch_buffers_released": False,
++        "model_session_state_released": False,
++        "worker_transfer_absence_verified": False,
++        "admission_eligible": False,
++    }

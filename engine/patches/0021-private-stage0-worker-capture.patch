@@ -1,0 +1,325 @@
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -295,6 +295,12 @@
+             or self.has_work()
+         ):
+             raise RuntimeError("scheduler_inventory_requires_idle_local_pause")
++
++    def omni_capture_stage0_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private native component capture; no full checkpoint, publication or activation."""
++        from vllm_omni.worker.stage0_capture import capture_core_component
++
++        return capture_core_component(self, request_ids, binding)
+ 
+     def omni_inspect_scheduler_ownership(self, request_ids: list[str]) -> SchedulerOwnership:
+         """Read an idle paused local core's request/page maps, never allocator mutation."""
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -55,6 +55,12 @@
+         capture = getattr(self.model_runner.model, "capture_auxiliary_graphs", None)
+         if callable(capture):
+             capture()
++
++    def capture_stage0_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private owner-thread component export; native keep-pause and authority are external."""
++        from vllm_omni.worker.stage0_capture import capture_worker_component
++
++        return capture_worker_component(self, request_ids, binding)
+ 
+     def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Internal worker RPC for bounded model-owned state metadata, never a snapshot."""
+diff --git a/vllm_omni/worker/stage0_capture.py b/vllm_omni/worker/stage0_capture.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -0,0 +1,288 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Private owner-thread Stage0 capture, preserving resident requests and KV.
++
++No frontend publication or restore activation is implemented here. The caller must own the native
++session barrier/lease; the core checks local scheduling, not platform authority or heard frontiers.
++The component codec still rejects CUDA tensors. No request, cache or output is retired to make it pass.
++"""
++
++from __future__ import annotations
++
++import hashlib
++from contextlib import nullcontext
++
++MAX_COMPONENT_BYTES = 64 * 1024 * 1024
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise RuntimeError(reason)
++
++
++def _selected_config(config, binding: dict) -> None:
++    model, parallel, scheduler = config.model_config, config.parallel_config, config.scheduler_config
++    _require(type(binding) is dict, "stage0_capture_binding")
++    _require(type(model.stage_id) is int and model.stage_id == 0, "stage0_capture_stage")
++    _require(
++        model.session_mode == "duplex"
++        and model.use_v2_model_runner is False
++        and type(model.duplex_max_sessions) is int
++        and model.duplex_max_sessions == 1,
++        "stage0_capture_deployment",
++    )
++    _require(
++        model.enforce_eager is True
++        and scheduler.async_scheduling is False
++        and type(scheduler.max_num_seqs) is int
++        and scheduler.max_num_seqs == 1,
++        "stage0_capture_execution_policy",
++    )
++    _require(
++        all(
++            type(getattr(parallel, name)) is int and getattr(parallel, name) == 1
++            for name in ("tensor_parallel_size", "pipeline_parallel_size", "data_parallel_size")
++        ),
++        "stage0_capture_parallel",
++    )
++    _require(
++        model.revision == binding.get("model_revision")
++        and model.revision == "eb4141de24550a3a1a4082f718be58f46b761728",
++        "stage0_capture_model_pin",
++    )
++    text = model.hf_text_config
++    _require(
++        type(text.hidden_size) is int
++        and type(text.vocab_size) is int
++        and text.hidden_size == binding.get("hidden_size")
++        and text.vocab_size == binding.get("vocab_size"),
++        "stage0_capture_text_config",
++    )
++
++
++def _resident_requests(requests, request_ids: list[str]) -> tuple:
++    _require(type(requests) is dict and set(requests) <= set(request_ids), "stage0_capture_unrelated_requests")
++    return tuple((key, id(value)) for key, value in requests.items())
++
++
++def _capture_binding(binding: dict):
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.state_codec import Stage0Binding, _binding
++
++    _require(
++        type(binding) is dict
++        and set(binding)
++        == {"session_id", "profile_sha256", "hidden_size", "vocab_size", "audio_kv_dimensions", "model_revision"},
++        "stage0_capture_binding_fields",
++    )
++    dims = binding["audio_kv_dimensions"]
++    _require(type(dims) in (list, tuple), "stage0_capture_audio_dimensions")
++    identity = Stage0Binding(**{**binding, "audio_kv_dimensions": tuple(dims)})
++    _binding(identity)
++    snapshot = {**binding, "audio_kv_dimensions": dims.copy() if type(dims) is list else tuple(dims)}
++    return identity, snapshot
++
++
++def validate_capture_result(result, binding: dict) -> dict:
++    """Bound private RPC bytes and claims without logging raw state or treating them as recovery."""
++    expected = {
++        "schema_version",
++        "scope",
++        "stage_id",
++        "worker_rank",
++        "binding",
++        "component",
++        "sha256",
++        "checkpoint_supported",
++        "admission_eligible",
++        "target_installed",
++    }
++    _require(type(result) is dict and set(result) == expected, "stage0_capture_result_schema")
++    _require(
++        type(result["schema_version"]) is int
++        and result["schema_version"] == 1
++        and result["scope"] == "stage0_cpu_component_only"
++        and type(result["stage_id"]) is int
++        and result["stage_id"] == 0
++        and type(result["worker_rank"]) is int
++        and result["worker_rank"] == 0
++        and result["binding"] == binding,
++        "stage0_capture_result_identity",
++    )
++    _require(
++        all(result[key] is False for key in ("checkpoint_supported", "admission_eligible", "target_installed")),
++        "stage0_capture_false_claim",
++    )
++    data = result["component"]
++    _require(type(data) is bytes and 0 < len(data) <= MAX_COMPONENT_BYTES, "stage0_capture_component_budget")
++    _require(hashlib.sha256(data).hexdigest() == result["sha256"], "stage0_capture_component_digest")
++    return result
++
++
++def capture_worker_component(worker, request_ids: list[str], binding: dict) -> dict:
++    """Capture a selected resident owner on the worker thread; leave every live map untouched."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import MiniCPMO45Stage0DuplexRuntime
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.state_codec import (
++        CodecLimits,
++        export_stage0_state,
++    )
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni import (
++        MiniCPMO45OmniForConditionalGeneration,
++    )
++    from vllm_omni.model_executor.models.minicpmo_4_5.streaming_audio_encoder import StreamingAudioKVCache
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++
++    validate_request_ids(request_ids)
++    selected_ids = request_ids.copy()
++    identity, binding_snapshot = _capture_binding(binding)
++    config, runner = worker.vllm_config, worker.model_runner
++    _selected_config(config, binding)
++    _require(type(worker.rank) is int and worker.rank == 0, "stage0_capture_rank")
++    model = runner.model
++    _require(
++        type(model) is MiniCPMO45OmniForConditionalGeneration and model.model_stage == "llm",
++        "stage0_capture_model_type",
++    )
++    helper = getattr(model, "_minicpmo45_duplex_data_plane_helper", None)
++    _require(type(helper) is MiniCPMO45Stage0DuplexRuntime, "stage0_capture_helper_missing")
++    sessions = helper.sessions
++    _require(type(sessions) is dict and set(sessions) == {identity.session_id}, "stage0_capture_session_set")
++    state = sessions[identity.session_id]
++    mapping = getattr(model, "_minicpmo45_duplex_request_sessions", None)
++    _require(
++        type(mapping) is dict
++        and bool(mapping)
++        and set(mapping) <= set(request_ids)
++        and all(value == identity.session_id for value in mapping.values()),
++        "stage0_capture_request_session",
++    )
++    requests, batch = runner.requests, runner.input_batch
++    slots = batch.req_id_to_index
++    resident = _resident_requests(requests, request_ids)
++    _require(type(slots) is dict and set(slots) <= set(request_ids), "stage0_capture_slots")
++    slot_snapshot = slots.copy()
++    mapping_snapshot = mapping.copy()
++    registry = getattr(worker, "_async_output_registry", None)
++    _require(type(registry) is OutputWorkRegistry, "stage0_capture_output_registry")
++    encoder = helper.thinker.apm
++    expected_cache = StreamingAudioKVCache.for_encoder(encoder, helper.thinker._duplex_audio_kv_page_positions())
++    dims = tuple(
++        getattr(expected_cache, name)
++        for name in ("num_layers", "embed_dim", "num_heads", "max_positions", "page_positions")
++    )
++    _require(identity.audio_kv_dimensions == dims, "stage0_capture_audio_config")
++
++    def check() -> None:
++        _require(binding == binding_snapshot and request_ids == selected_ids, "stage0_capture_input_changed")
++        _selected_config(config, binding)
++        _require(
++            worker.vllm_config is config
++            and worker.model_runner is runner
++            and runner.model is model
++            and worker._async_output_registry is registry
++            and runner.requests is requests
++            and runner.input_batch is batch
++            and batch.req_id_to_index is slots
++            and helper.sessions is sessions
++            and set(sessions) == {identity.session_id}
++            and sessions.get(identity.session_id) is state
++            and getattr(model, "_minicpmo45_duplex_data_plane_helper", None) is helper
++            and getattr(model, "_minicpmo45_duplex_request_sessions", None) is mapping
++            and mapping == mapping_snapshot
++            and slots == slot_snapshot
++            and _resident_requests(requests, request_ids) == resident,
++            "stage0_capture_worker_owner_changed",
++        )
++        _require(
++            getattr(runner, "execute_model_state", None) is None
++            and getattr(model, "_minicpmo45_duplex_pending_samples", None) is None
++            and type(helper._prefetched_vision) is dict
++            and not helper._prefetched_vision,
++            "stage0_capture_model_work_pending",
++        )
++        registry.require_idle()
++
++    check()
++    worker.synchronize_device()
++    check()
++    data = export_stage0_state(state, binding=identity, limits=CodecLimits(max_bytes=MAX_COMPONENT_BYTES))
++    check()
++    return validate_capture_result(
++        {
++            "schema_version": 1,
++            "scope": "stage0_cpu_component_only",
++            "stage_id": 0,
++            "worker_rank": 0,
++            "binding": binding_snapshot,
++            "component": data,
++            "sha256": hashlib.sha256(data).hexdigest(),
++            "checkpoint_supported": False,
++            "admission_eligible": False,
++            "target_installed": False,
++        },
++        binding,
++    )
++
++
++def capture_core_component(core, request_ids: list[str], binding: dict) -> dict:
++    """Route synchronously only from a paused local native core; preserve resident scheduler state."""
++    from vllm.v1.core.sched.interface import PauseState
++    from vllm.v1.executor.uniproc_executor import UniProcExecutor
++
++    from vllm_omni.engine.executor_ownership import ExecutionFutureRegistry, ExecutorOwnershipMixin
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    selected_ids = request_ids.copy()
++    _identity, binding_snapshot = _capture_binding(binding)
++    config, scheduler, executor = core.vllm_config, core.scheduler, core.model_executor
++    _selected_config(config, binding)
++    base = type(executor)
++    if isinstance(executor, ExecutorOwnershipMixin):
++        _require(
++            len(base.__bases__) == 2 and base.__bases__[0] is ExecutorOwnershipMixin, "stage0_capture_executor_wrapper"
++        )
++        base = base.__bases__[1]
++    phase_locked = base.__module__ == "vllm_omni.engine.stage_phase_lock" and base.__bases__ == (UniProcExecutor,)
++    expected_rpc = (
++        ExecutorOwnershipMixin.collective_rpc
++        if isinstance(executor, ExecutorOwnershipMixin)
++        else UniProcExecutor.collective_rpc
++    )
++    _require(
++        (base is UniProcExecutor or phase_locked)
++        and base.collective_rpc is UniProcExecutor.collective_rpc
++        and type(executor).collective_rpc is expected_rpc,
++        "stage0_capture_executor",
++    )
++    requests = scheduler.requests
++    resident = _resident_requests(requests, request_ids)
++    registry = getattr(executor, "_execution_future_registry", None)
++
++    def check() -> None:
++        _require(binding == binding_snapshot and request_ids == selected_ids, "stage0_capture_input_changed")
++        core._require_idle_local_state_control()
++        _selected_config(config, binding)
++        _require(
++            core.vllm_config is config
++            and core.scheduler is scheduler
++            and core.model_executor is executor
++            and getattr(executor, "_execution_future_registry", None) is registry
++            and scheduler.requests is requests
++            and _resident_requests(requests, request_ids) == resident
++            and scheduler.pause_state == PauseState.PAUSED_ALL
++            and core.batch_queue is None
++            and type(core.batch_queue_size) is int
++            and core.batch_queue_size == 1,
++            "stage0_capture_native_boundary_changed_or_pending",
++        )
++
++    check()
++    if isinstance(executor, ExecutorOwnershipMixin):
++        _require(type(registry) is ExecutionFutureRegistry, "stage0_capture_executor_registry")
++    with registry.observe_idle() if type(registry) is ExecutionFutureRegistry else nullcontext():
++        check()
++        result = executor.collective_rpc("capture_stage0_component", timeout=4, args=(request_ids, binding))
++        check()
++    _require(type(result) is list and len(result) == 1, "stage0_capture_worker_count")
++    return validate_capture_result(result[0], binding_snapshot)

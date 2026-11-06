@@ -1,0 +1,44 @@
+{
+  "pins": {
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "engine_contract_version": "v0.32.0",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+  },
+  "qualification_complete": false,
+  "budget_usd": 5.0,
+  "conservative_compute_envelope_usd": 0.333,
+  "phases": [
+    {
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "legacy_decoder_package_path": "/tmp/semaphore-vocoder-namespaces",
+      "status": "prepared",
+      "pins": {
+        "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+        "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+        "engine_contract_version": "v0.32.0",
+        "model": "openbmb/MiniCPM-o-4_5",
+        "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "model_path": "/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728",
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6J3DDFFZAR3G56GS9CMXBSJ"
+    }
+  ],
+  "elapsed_s": 19.37
+}

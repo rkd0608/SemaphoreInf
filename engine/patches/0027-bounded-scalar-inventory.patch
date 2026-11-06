@@ -1,0 +1,80 @@
+--- a/vllm_omni/model_executor/state_inventory.py
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -43,18 +43,22 @@
+         max_nodes: int = 4096,
+         max_depth: int = 24,
+         max_bytes: int = 65536,
++        max_items: int = 262144,
+     ) -> None:
+         if (
+-            any(type(value) is not int for value in (max_nodes, max_depth, max_bytes))
++            any(type(value) is not int for value in (max_nodes, max_depth, max_bytes, max_items))
+             or not 0 < max_nodes <= 65536
+             or not 0 < max_depth <= 64
+             or not 0 < max_bytes <= 1048576
++            or not 0 < max_items <= 1048576
+         ):
+             raise ValueError("invalid_state_inventory_limits")
+         if any(not is_dataclass(cls) or not isinstance(cls, type) for cls in registered_types):
+             raise ValueError("state_inventory_requires_explicit_dataclass_types")
+         self.registered_types = registered_types
+         self.max_nodes, self.max_depth, self.max_bytes = max_nodes, max_depth, max_bytes
++        self.max_items = max_items
++        self._scanned_items = 0
+         self.nodes: list[dict[str, object]] = []
+         self.storages: list[dict[str, object]] = []
+         self.roots: list[dict[str, object]] = []
+@@ -153,19 +157,51 @@
+             node.update({"kind": "rng", "device": str(value.device)})
+             return node_id
+         if type(value) in (dict, list, tuple, set, frozenset):
+-            node["length"] = len(value)
+-            if len(value) > self.max_nodes - len(self.nodes):
++            length = len(value)
++            node["length"] = length
++            # Bound all container scanning independently of emitted graph nodes.
++            # Reserve both a classification pass and traversal; dicts visit keys too.
++            work = length * (3 if type(value) is dict else 2)
++            if work > self.max_items - self._scanned_items:
++                raise InventoryLimitError("state_inventory_scan_limit")
++            self._scanned_items += work
++            if type(value) is not dict and length >= 32:
++                counts: dict[str, int] = {}
++                scanned = 0
++                for item in value:
++                    if scanned >= length:
++                        raise InventoryLimitError("state_inventory_container_changed")
++                    scanned += 1
++                    if item is not None and type(item) not in (bool, int, float):
++                        break
++                    kind = type(item).__name__
++                    counts[kind] = counts.get(kind, 0) + 1
++                if len(value) != length:
++                    raise InventoryLimitError("state_inventory_container_changed")
++                if sum(counts.values()) == length:
++                    # Values are already redacted by this diagnostic. Compact only
++                    # immutable scalar leaves, never tensors or unknown live owners.
++                    node["scalar_counts"] = counts
++                    self._charge(48 + 24 * len(counts))
++                    return node_id
++            if length > self.max_nodes - len(self.nodes):
+                 raise InventoryLimitError("state_inventory_container_limit")
+             # Never expose keys, which can contain user content. Their structure
+             # still participates in coverage and work limits.
+             items = value.items() if type(value) is dict else enumerate(value)
+             children = []
+             node["children"] = children
++            scanned = 0
+             for key, item in items:
++                if scanned >= length:
++                    raise InventoryLimitError("state_inventory_container_changed")
++                scanned += 1
+                 if type(value) is dict:
+                     children.append(self._walk(key, depth + 1))
+                 children.append(self._walk(item, depth + 1))
+                 self._charge(16)
++            if scanned != length or len(value) != length:
++                raise InventoryLimitError("state_inventory_container_changed")
+             return node_id
+         if type(value) in self.registered_types:
+             declared = {item.name for item in fields(value)}

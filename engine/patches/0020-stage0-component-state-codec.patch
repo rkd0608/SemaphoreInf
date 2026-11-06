@@ -1,0 +1,703 @@
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
+new file mode 100644
+index 0000000..648a63c
+--- /dev/null
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
+@@ -0,0 +1,697 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Private Stage0 component codec. Caller must hold an exclusive settled barrier.
++
++Restores are detached objects, never installed sessions or all-stage checkpoints.
++No pickle, executable payloads, allocator addresses or uncommitted KV rows are encoded.
++CUDA export requires the caller's device fence; device restore is deliberately not enabled yet.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import struct
++import sys
++from collections.abc import Callable
++from dataclasses import dataclass, fields
++from pathlib import Path
++
++import msgspec
++import numpy as np
++import torch
++
++PROCESSOR_SHA256 = "3a1f017339b92c2fa768d7737db76cc4689d2280b68a71866b06f7dedc8ac1c2"
++MAGIC = b"SEMAST0\x01"
++DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
++STATE_FIELDS = frozenset(
++    {
++        "session_id",
++        "streaming_processor",
++        "audio_buffer",
++        "audio_chunk_idx",
++        "audio_encoder_chunk_idx",
++        "context_embeds",
++        "context_token_ids",
++        "context_prefix_embeds",
++        "context_prefix_token_ids",
++        "context_suffix_embeds",
++        "context_suffix_token_ids",
++        "window_units",
++        "window_enabled",
++        "pending_window_unit",
++        "pending_window_generated_tokens",
++        "current_turn_ended",
++        "prepared_append_identity",
++        "prepared_inputs_embeds",
++        "prepared_input_token_ids",
++        "prepared_result",
++        "audio_past_key_values",
++        "attempted_append_identity",
++        "staged_prefill",
++        "pending_terminator_token",
++        "last_terminator_token",
++        "pending_speech_context",
++        "pending_speech_append_identity",
++        "pending_speech_response_open",
++        "generated_tokens",
++    }
++)
++MEL_STATE = frozenset(
++    {
++        "buffer",
++        "chunk_count",
++        "last_emitted_T",
++        "total_samples_processed",
++        "base_T",
++        "left_samples_dropped",
++        "is_first",
++    }
++)
++MEL_CONFIG = frozenset(
++    {
++        "chunk_frames",
++        "chunk_ms",
++        "chunk_samples",
++        "cnn_redundancy_frames",
++        "cnn_redundancy_ms",
++        "cnn_redundancy_samples",
++        "enable_sliding_window",
++        "first_chunk_ms",
++        "first_chunk_samples",
++        "half_window",
++        "hop_length",
++        "n_fft",
++        "n_mels",
++        "sample_rate",
++        "slide_seconds",
++        "trigger_seconds",
++    }
++)
++FE_DYNAMIC = frozenset({"dynamic_log_norm", "dynamic_range_db", "log_floor_db"})
++
++
++class StateCodecError(ValueError):
++    """Unsupported, inconsistent, corrupt or oversized component; contains no user values."""
++
++
++@dataclass(frozen=True)
++class Stage0Binding:
++    """Trusted caller's identity/config expectations, never taken from the checkpoint."""
++
++    session_id: str
++    profile_sha256: str
++    hidden_size: int
++    vocab_size: int
++    # layers, embedding width, heads, max positions, page positions
++    audio_kv_dimensions: tuple[int, int, int, int, int]
++    model_revision: str = "eb4141de24550a3a1a4082f718be58f46b761728"
++
++
++@dataclass(frozen=True)
++class CodecLimits:
++    """Serialized/per-allocation bounds; peak host use includes copies, not GPU admission."""
++
++    max_bytes: int = 512 * 1024 * 1024
++    max_metadata_bytes: int = 2 * 1024 * 1024
++    max_tensors: int = 4096
++    max_nodes: int = 100_000
++    max_sequence: int = 65_536
++    max_audio_samples: int = 640_000
++    max_context_rows: int = 40_960
++
++
++class Node(msgspec.Struct, forbid_unknown_fields=True):
++    kind: str
++    scalar: None | bool | int | float | str = None
++    items: list[Node] | None = None
++    keys: list[str] | None = None
++    index: int | None = None
++
++
++class TensorDescriptor(msgspec.Struct, forbid_unknown_fields=True):
++    dtype: str
++    shape: list[int]
++    offset: int
++    nbytes: int
++    sha256: str
++
++
++class Component(msgspec.Struct, forbid_unknown_fields=True):
++    schema: int
++    binding: dict[str, str | int | list[int]]
++    state: Node
++    tensors: list[TensorDescriptor]
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise StateCodecError(reason)
++
++
++def _binding(binding: Stage0Binding) -> dict:
++    _require(binding.model_revision == "eb4141de24550a3a1a4082f718be58f46b761728", "binding_model")
++    _require(type(binding.session_id) is str and 0 < len(binding.session_id) <= 256, "binding_session")
++    _require(
++        len(binding.profile_sha256) == 64 and all(c in "0123456789abcdef" for c in binding.profile_sha256),
++        "binding_profile",
++    )
++    _require(type(binding.hidden_size) is int and 0 < binding.hidden_size <= 16384, "binding_hidden")
++    _require(type(binding.vocab_size) is int and 0 < binding.vocab_size <= 1_000_000, "binding_vocab")
++    dims = binding.audio_kv_dimensions
++    _require(
++        type(dims) is tuple and len(dims) == 5 and all(type(v) is int and 0 < v <= 65536 for v in dims),
++        "binding_audio_dimensions",
++    )
++    _require(dims[1] % dims[2] == 0, "binding_audio_heads")
++    return {
++        "session_id": binding.session_id,
++        "profile_sha256": binding.profile_sha256,
++        "hidden_size": binding.hidden_size,
++        "vocab_size": binding.vocab_size,
++        "audio_kv_dimensions": list(dims),
++        "model_revision": binding.model_revision,
++    }
++
++
++def _owners():
++    from ..streaming_audio_encoder import StreamingAudioKVCache
++    from .stage0 import _MiniCPMO45Stage0SessionState, _MiniCPMO45WindowUnit
++
++    _require(
++        {f.name for f in fields(_MiniCPMO45Stage0SessionState)} == STATE_FIELDS,
++        "owner_schema_changed",
++    )
++    return _MiniCPMO45Stage0SessionState, _MiniCPMO45WindowUnit, StreamingAudioKVCache
++
++
++def _config_value(value, depth: int = 0):
++    """Fingerprint inherited feature-extractor config without retaining arbitrary objects."""
++    _require(depth < 12, "processor_config_depth")
++    if value is None or type(value) in (bool, int, str):
++        _require(type(value) is not str or len(value) <= 4096, "processor_config_string")
++        return value
++    if type(value) is float:
++        _require(math.isfinite(value), "processor_config_float")
++        return value
++    if type(value) is np.ndarray:
++        _require(value.dtype.kind in "fiu" and value.nbytes <= 4 * 1024 * 1024, "processor_config_array")
++        return {
++            "dtype": str(value.dtype),
++            "shape": list(value.shape),
++            "sha256": hashlib.sha256(value.tobytes()).hexdigest(),
++        }
++    if type(value) in (list, tuple):
++        _require(len(value) <= 4096, "processor_config_sequence")
++        return [_config_value(v, depth + 1) for v in value]
++    if type(value) is dict:
++        _require(len(value) <= 256 and all(type(k) is str for k in value), "processor_config_mapping")
++        return {k: _config_value(v, depth + 1) for k, v in value.items()}
++    raise StateCodecError("processor_config_unsupported")
++
++
++def _processor_signature(processor) -> str:
++    """Bind exact remote processor source, mel layout and inherited extractor configuration."""
++    cls = type(processor)
++    module = sys.modules.get(cls.__module__)
++    path = getattr(module, "__file__", None)
++    _require(cls.__name__ == "MiniCPMOProcessor" and path is not None, "processor_type")
++    _require(hashlib.sha256(Path(path).read_bytes()).hexdigest() == PROCESSOR_SHA256, "processor_source")
++    core = {"audio_processor", "_streaming_mel_processor", "_streaming_mode", "pool_step", "version"}
++    _require(
++        core <= set(vars(processor)) <= core | {"image_processor", "tokenizer", "chat_template"},
++        "processor_instance_fields",
++    )
++    mel, fe = processor._streaming_mel_processor, processor.audio_processor
++    for obj, name in ((mel, "StreamingMelProcessorExact"), (fe, "MiniCPMAAudioProcessor")):
++        _require(
++            type(obj).__name__ == name and type(obj).__module__ == cls.__module__,
++            "processor_owner_type",
++        )
++    _require(mel.feature_extractor is fe, "processor_extractor_alias")
++    _require(set(vars(mel)) == MEL_STATE | MEL_CONFIG | {"feature_extractor"}, "processor_mel_fields")
++    _require(processor._streaming_mode == "exact", "processor_mode")
++    config = {
++        "mel": {k: getattr(mel, k) for k in sorted(MEL_CONFIG)},
++        "feature": {k: v for k, v in vars(fe).items() if k not in FE_DYNAMIC},
++        "pool_step": processor.pool_step,
++        "chat_template": getattr(processor, "chat_template", None),
++        "version": processor.version,
++    }
++    encoded = json.dumps(_config_value(config), sort_keys=True, allow_nan=False).encode()
++    _require(len(encoded) <= 65536, "processor_config_size")
++    return hashlib.sha256(encoded).hexdigest()
++
++
++def _mel_frontier(snapshot: dict, mel) -> None:
++    _require(
++        snapshot["left_samples_dropped"] % mel.hop_length == 0
++        and snapshot["base_T"] == snapshot["left_samples_dropped"] // mel.hop_length
++        and snapshot["last_emitted_T"] <= snapshot["total_samples_processed"] // mel.hop_length + mel.chunk_frames,
++        "mel_frame_frontier",
++    )
++    _require(snapshot["is_first"] == (snapshot["chunk_count"] == 0), "mel_first_frontier")
++
++
++class _Writer:
++    def __init__(self, limits: CodecLimits):
++        self.limits = limits
++        self.descriptors: list[TensorDescriptor] = []
++        self.payloads: list[bytes] = []
++        self.memo: dict[int, tuple[object, int]] = {}
++        self.storages: dict[int, int] = {}
++        self.nbytes = 0
++        self.nodes = 0
++
++    def node(self, value, depth: int = 0) -> Node:
++        self.nodes += 1
++        _require(self.nodes <= self.limits.max_nodes and depth < 24, "metadata_budget")
++        if value is None or type(value) in (bool, int, float, str):
++            _require(type(value) is not float or math.isfinite(value), "nonfinite_scalar")
++            _require(type(value) is not int or -(2**63) <= value < 2**63, "scalar_range")
++            _require(type(value) is not str or len(value) <= 4096, "scalar_size")
++            return Node("scalar", scalar=value)
++        if type(value) in (list, tuple, dict):
++            _require(len(value) <= self.limits.max_sequence, "sequence_budget")
++            if type(value) is dict:
++                _require(all(type(k) is str and len(k) <= 128 for k in value), "mapping_key")
++                return Node(
++                    "dict",
++                    items=[self.node(v, depth + 1) for v in value.values()],
++                    keys=list(value),
++                )
++            return Node(
++                "tuple" if type(value) is tuple else "list",
++                items=[self.node(v, depth + 1) for v in value],
++            )
++        numpy = type(value) is np.ndarray
++        if numpy:
++            _require(value.dtype == np.float32 and value.ndim == 1, "audio_array_type")
++            _require(
++                value.size <= self.limits.max_audio_samples and np.isfinite(value).all(),
++                "audio_array_bounds",
++            )
++            value = torch.from_numpy(value.copy())
++        _require(type(value) is torch.Tensor, "unsupported_state_value")
++        _require(value.device.type == "cpu", "cuda_codec_unqualified")
++        _require(value.layout == torch.strided and value.dtype in DTYPES.values(), "tensor_type")
++        if id(value) in self.memo:
++            return Node("tensor", index=self.memo[id(value)][1])
++        storage = value.untyped_storage()._cdata
++        _require(storage not in self.storages, "distinct_tensor_storage_alias")
++        _require(len(self.descriptors) < self.limits.max_tensors, "tensor_count_budget")
++        nbytes = value.numel() * value.element_size()
++        _require(nbytes + self.nbytes <= self.limits.max_bytes, "tensor_byte_budget")
++        _require(bool(torch.isfinite(value).all()), "nonfinite_tensor")
++        data = value.detach().contiguous().reshape(-1).view(torch.uint8).numpy().tobytes() if nbytes else b""
++        index = len(self.descriptors)
++        self.descriptors.append(
++            TensorDescriptor(
++                str(value.dtype).removeprefix("torch."),
++                list(value.shape),
++                self.nbytes,
++                len(data),
++                hashlib.sha256(data).hexdigest(),
++            )
++        )
++        self.payloads.append(data)
++        self.memo[id(value)] = (value, index)
++        self.storages[storage] = index
++        self.nbytes += len(data)
++        return Node("numpy" if numpy else "tensor", index=index)
++
++
++def _state_values(state, binding: Stage0Binding, limits: CodecLimits) -> dict:
++    owner, unit, cache_type = _owners()
++    _require(type(state) is owner and set(vars(state)) == STATE_FIELDS, "state_owner_fields")
++    _require(state.session_id == binding.session_id, "session_mismatch")
++    _require(
++        state.current_turn_ended is True and state.staged_prefill is None,
++        "unsettled_turn_or_prefill",
++    )
++    values = vars(state).copy()
++    for name in ("window_units",):
++        _require(type(values[name]) is list and len(values[name]) <= limits.max_sequence, "window_budget")
++
++    def window(value):
++        _require(type(value) is unit and set(vars(value)) == {"embeds", "token_ids"}, "window_owner")
++        return {"embeds": value.embeds, "token_ids": value.token_ids}
++
++    values["window_units"] = [window(w) for w in state.window_units]
++    values["pending_window_unit"] = None if state.pending_window_unit is None else window(state.pending_window_unit)
++    processor = state.streaming_processor
++    if processor is not None:
++        signature = _processor_signature(processor)
++        values["streaming_processor"] = {
++            "signature": signature,
++            "snapshot": processor.get_streaming_snapshot(),
++        }
++    cache = state.audio_past_key_values
++    if cache is not None:
++        _require(type(cache) is cache_type, "unsupported_audio_cache")
++        dims = tuple(
++            getattr(cache, k) for k in ("num_layers", "embed_dim", "num_heads", "max_positions", "page_positions")
++        )
++        _require(dims == binding.audio_kv_dimensions, "audio_cache_dimensions")
++        _require(
++            type(cache.length) is int and 0 <= cache.length <= cache.max_positions,
++            "audio_cache_length",
++        )
++        if cache._buffer is not None:
++            _require(cache._buffer.device.type == "cpu", "cuda_codec_unqualified")
++            _require(
++                cache._buffer.ndim == 4
++                and tuple(cache._buffer.shape[:2]) == (cache.num_layers, 2)
++                and cache._buffer.shape[3] == cache.embed_dim
++                and cache.length <= cache.capacity <= cache.max_positions,
++                "audio_cache_storage",
++            )
++        else:
++            _require(cache.length == 0, "audio_cache_storage")
++        _require(
++            cache.length * cache.num_layers * 2 * cache.embed_dim * 4 <= limits.max_bytes,
++            "audio_cache_byte_budget",
++        )
++        values["audio_past_key_values"] = {
++            "length": cache.length,
++            "history": cache.history(cache.length).clone() if cache.length else None,
++        }
++    _validate_values(values, binding, limits)
++    if processor is not None:
++        _mel_frontier(values["streaming_processor"]["snapshot"], processor._streaming_mel_processor)
++    return values
++
++
++def _validate_values(values: dict, binding: Stage0Binding, limits: CodecLimits) -> None:
++    _require(type(values) is dict and set(values) == STATE_FIELDS, "state_fields")
++    _require(values["session_id"] == binding.session_id, "session_mismatch")
++    _require(
++        values["current_turn_ended"] is True and values["staged_prefill"] is None,
++        "unsettled_turn_or_prefill",
++    )
++    for name in ("window_enabled", "pending_speech_context", "pending_speech_response_open"):
++        _require(type(values[name]) is bool, "state_boolean")
++    for name in ("audio_chunk_idx", "audio_encoder_chunk_idx"):
++        _require(type(values[name]) is int and 0 <= values[name] < 2**63, "state_counter")
++    _require(values["audio_encoder_chunk_idx"] <= values["audio_chunk_idx"], "audio_counter_order")
++    _require(
++        type(values["audio_buffer"]) is np.ndarray
++        and values["audio_buffer"].dtype == np.float32
++        and values["audio_buffer"].ndim == 1
++        and values["audio_buffer"].size <= limits.max_audio_samples,
++        "audio_buffer",
++    )
++
++    def tokens(value):
++        _require(
++            type(value) is list
++            and len(value) <= limits.max_sequence
++            and all(type(v) is int and 0 <= v < binding.vocab_size for v in value),
++            "token_ids",
++        )
++
++    def embeds_and_tokens(embeds, ids):
++        tokens(ids)
++        _require(type(embeds) is list and len(embeds) <= limits.max_sequence, "embedding_list")
++        rows = 0
++        for tensor in embeds:
++            _require(
++                type(tensor) is torch.Tensor
++                and tensor.dtype in DTYPES.values()
++                and (tensor.ndim in (1, 2) or (tensor.ndim == 3 and tensor.shape[0] == 1))
++                and tensor.shape[-1] == binding.hidden_size,
++                "embedding_shape",
++            )
++            rows += 1 if tensor.ndim == 1 else tensor.shape[-2]
++        _require(rows == len(ids) and rows <= limits.max_context_rows, "embedding_token_alignment")
++
++    for prefix in ("context", "context_prefix", "context_suffix"):
++        embeds_and_tokens(values[prefix + "_embeds"], values[prefix + "_token_ids"])
++    windows = values["window_units"]
++    _require(type(windows) is list and len(windows) <= limits.max_sequence, "window_budget")
++    for window in [*windows, values["pending_window_unit"]]:
++        if window is not None:
++            _require(type(window) is dict and set(window) == {"embeds", "token_ids"}, "window_fields")
++            embeds_and_tokens(window["embeds"], window["token_ids"])
++    for name in (
++        "prepared_append_identity",
++        "attempted_append_identity",
++        "pending_speech_append_identity",
++    ):
++        value = values[name]
++        _require(
++            value is None
++            or (
++                type(value) is tuple
++                and len(value) == 2
++                and (value[0] is None or (type(value[0]) is int and 0 <= value[0] < 2**63))
++                and type(value[1]) is int
++                and 0 <= value[1] < 2**63
++            ),
++            "append_identity",
++        )
++    _require(
++        values["attempted_append_identity"] in (None, values["prepared_append_identity"]),
++        "partial_append",
++    )
++    for name in ("pending_terminator_token", "last_terminator_token"):
++        _require(
++            values[name] is None or (type(values[name]) is int and 0 <= values[name] < binding.vocab_size),
++            "terminator",
++        )
++    for name in ("pending_window_generated_tokens", "generated_tokens", "prepared_input_token_ids"):
++        tokens(values[name])
++    prepared = values["prepared_inputs_embeds"]
++    if prepared is not None:
++        _require(values["prepared_append_identity"] is not None, "prepared_identity_missing")
++        embeds_and_tokens([prepared], values["prepared_input_token_ids"])
++    else:
++        _require(
++            values["prepared_append_identity"] is None
++            and not values["prepared_input_token_ids"]
++            and not values["prepared_result"],
++            "incomplete_prepared_state",
++        )
++    _require(type(values["prepared_result"]) is dict, "prepared_result")
++    processor = values["streaming_processor"]
++    if processor is not None:
++        _require(
++            type(processor) is dict and set(processor) == {"signature", "snapshot"},
++            "processor_fields",
++        )
++        snap = processor["snapshot"]
++        expected = MEL_STATE | {"fe_dynamic_log_norm", "fe_dynamic_range_db", "fe_log_floor_db"}
++        _require(type(snap) is dict and set(snap) == expected, "mel_snapshot_fields")
++        for key in MEL_STATE - {"buffer", "is_first"}:
++            _require(type(snap[key]) is int and 0 <= snap[key] < 2**63, "mel_counter")
++        _require(
++            type(snap["buffer"]) is np.ndarray
++            and snap["buffer"].dtype == np.float32
++            and snap["buffer"].ndim == 1
++            and snap["buffer"].size <= limits.max_audio_samples,
++            "mel_buffer",
++        )
++        _require(
++            snap["total_samples_processed"] == snap["left_samples_dropped"] + snap["buffer"].size,
++            "mel_sample_frontier",
++        )
++        _require(
++            type(snap["is_first"]) is bool and type(snap["fe_dynamic_log_norm"]) is bool,
++            "mel_boolean",
++        )
++        _require(
++            type(snap["fe_dynamic_range_db"]) in (int, float)
++            and math.isfinite(snap["fe_dynamic_range_db"])
++            and snap["fe_dynamic_range_db"] >= 0,
++            "mel_range",
++        )
++        _require(
++            type(snap["fe_log_floor_db"]) in (int, float)
++            and math.isfinite(snap["fe_log_floor_db"])
++            and snap["fe_log_floor_db"] <= 0,
++            "mel_floor",
++        )
++    cache = values["audio_past_key_values"]
++    if cache is not None:
++        _require(type(cache) is dict and set(cache) == {"length", "history"}, "audio_cache_fields")
++        length, history = cache["length"], cache["history"]
++        layers, width, _, max_positions, _ = binding.audio_kv_dimensions
++        _require(type(length) is int and 0 <= length <= max_positions, "audio_cache_length")
++        _require(
++            (length == 0 and history is None)
++            or (length > 0 and type(history) is torch.Tensor and tuple(history.shape) == (layers, 2, length, width)),
++            "audio_cache_history",
++        )
++
++
++def export_stage0_state(state, *, binding: Stage0Binding, limits: CodecLimits = CodecLimits()) -> bytes:
++    """Encode actual Stage0 state at a caller-held settled boundary; CPU tensors only for now."""
++    identity = _binding(binding)
++    values = _state_values(state, binding, limits)
++    writer = _Writer(limits)
++    component = Component(1, identity, writer.node(values), writer.descriptors)
++    metadata = msgspec.json.encode(component)
++    _require(len(metadata) <= limits.max_metadata_bytes, "metadata_byte_budget")
++    result_size = len(MAGIC) + 4 + len(metadata) + writer.nbytes + 32
++    _require(result_size <= limits.max_bytes, "component_byte_budget")
++    body = MAGIC + struct.pack(">I", len(metadata)) + metadata + b"".join(writer.payloads)
++    return body + hashlib.sha256(body).digest()
++
++
++def stage_stage0_restore(
++    data: bytes,
++    *,
++    binding: Stage0Binding,
++    processor_factory: Callable | None = None,
++    limits: CodecLimits = CodecLimits(),
++):
++    """Validate all bytes, then build a detached CPU owner. Never mutates an installed target.
++
++    Factory must return a fresh isolated processor configured from trusted target assets. Hashes detect
++    corruption, not malicious replacement; authenticated encrypted storage and lease checks are external.
++    """
++    identity = _binding(binding)
++    _require(
++        type(data) is bytes and len(MAGIC) + 4 + 32 <= len(data) <= limits.max_bytes,
++        "component_size",
++    )
++    _require(
++        data.startswith(MAGIC) and hashlib.sha256(data[:-32]).digest() == data[-32:],
++        "component_digest",
++    )
++    size = struct.unpack(">I", data[len(MAGIC) : len(MAGIC) + 4])[0]
++    start = len(MAGIC) + 4
++    _require(0 < size <= limits.max_metadata_bytes and start + size <= len(data) - 32, "metadata_size")
++    try:
++        component = msgspec.json.decode(data[start : start + size], type=Component)
++    except (msgspec.DecodeError, RecursionError):
++        raise StateCodecError("component_schema") from None
++    _require(msgspec.json.encode(component) == data[start : start + size], "noncanonical_metadata")
++    _require(component.schema == 1 and component.binding == identity, "component_binding")
++    _require(len(component.tensors) <= limits.max_tensors, "tensor_count_budget")
++    payload = memoryview(data)[start + size : -32]
++    tensors, offset = [], 0
++    # Validate every descriptor and byte extent before constructing a tensor or invoking the factory.
++    for desc in component.tensors:
++        _require(
++            desc.dtype in DTYPES
++            and len(desc.shape) <= 4
++            and all(
++                type(n) is int and 0 <= n <= max(limits.max_sequence, limits.max_audio_samples) for n in desc.shape
++            ),
++            "tensor_descriptor",
++        )
++        expected = math.prod(desc.shape) * (4 if desc.dtype == "float32" else 2)
++        _require(
++            desc.offset == offset and desc.nbytes == expected and offset + expected <= len(payload),
++            "tensor_extent",
++        )
++        _require(
++            hashlib.sha256(payload[offset : offset + expected]).hexdigest() == desc.sha256,
++            "tensor_digest",
++        )
++        offset += expected
++    _require(offset == len(payload), "trailing_payload")
++    for desc in component.tensors:
++        if desc.nbytes:
++            tensor = torch.frombuffer(
++                bytearray(payload[desc.offset : desc.offset + desc.nbytes]),
++                dtype=DTYPES[desc.dtype],
++            )
++            tensor = tensor.reshape(desc.shape)
++        else:
++            tensor = torch.empty(desc.shape, dtype=DTYPES[desc.dtype])
++        _require(bool(torch.isfinite(tensor).all()), "nonfinite_tensor")
++        tensors.append(tensor)
++    visited, used = 0, set()
++    numpy_views = {}
++
++    def decode(node: Node, depth: int = 0):
++        nonlocal visited
++        visited += 1
++        _require(visited <= limits.max_nodes and depth < 24, "metadata_budget")
++        if node.kind == "scalar":
++            _require(node.items is None and node.keys is None and node.index is None, "scalar_node")
++            value = node.scalar
++            _require(type(value) is not float or math.isfinite(value), "nonfinite_scalar")
++            _require(type(value) is not int or -(2**63) <= value < 2**63, "scalar_range")
++            _require(type(value) is not str or len(value) <= 4096, "scalar_size")
++            return value
++        _require(node.scalar is None, "node_fields")
++        if node.kind in ("tensor", "numpy"):
++            _require(
++                node.items is None and node.keys is None and node.index is not None and 0 <= node.index < len(tensors),
++                "tensor_node",
++            )
++            used.add(node.index)
++            value = tensors[node.index]
++            if node.kind == "numpy":
++                _require(
++                    value.dtype == torch.float32 and value.ndim == 1 and value.numel() <= limits.max_audio_samples,
++                    "numpy_node",
++                )
++                if node.index not in numpy_views:
++                    numpy_views[node.index] = value.numpy().copy()
++                return numpy_views[node.index]
++            return value
++        _require(
++            node.kind in ("dict", "list", "tuple")
++            and node.items is not None
++            and len(node.items) <= limits.max_sequence
++            and node.index is None,
++            "collection_node",
++        )
++        if node.kind == "dict":
++            _require(
++                node.keys is not None
++                and len(node.keys) == len(node.items)
++                and len(set(node.keys)) == len(node.keys)
++                and all(len(k) <= 128 for k in node.keys),
++                "dict_node",
++            )
++            return {k: decode(v, depth + 1) for k, v in zip(node.keys, node.items)}
++        _require(node.keys is None, "sequence_node")
++        values = [decode(v, depth + 1) for v in node.items]
++        return tuple(values) if node.kind == "tuple" else values
++
++    values = decode(component.state)
++    _require(used == set(range(len(tensors))), "unreferenced_tensor")
++    _validate_values(values, binding, limits)
++    owner, unit, cache_type = _owners()
++    processor_data = values["streaming_processor"]
++    if processor_data is not None:
++        _require(processor_factory is not None, "processor_factory_required")
++        processor = processor_factory()
++        _require(
++            _processor_signature(processor) == processor_data["signature"],
++            "processor_config_mismatch",
++        )
++        mel = processor._streaming_mel_processor
++        snap = processor_data["snapshot"]
++        _mel_frontier(snap, mel)
++        _require(mel.buffer.size == 0 and mel.total_samples_processed == 0, "processor_target_not_fresh")
++        processor.restore_streaming_snapshot(snap)
++        values["streaming_processor"] = processor
++    cache_data = values["audio_past_key_values"]
++    if cache_data is not None:
++        cache = cache_type(*binding.audio_kv_dimensions)
++        if cache_data["length"]:
++            history = cache_data["history"]
++            capacity = min(
++                cache.max_positions,
++                math.ceil(cache_data["length"] / cache.page_positions) * cache.page_positions,
++            )
++            _require(
++                cache.num_layers * 2 * capacity * cache.embed_dim * history.element_size() <= limits.max_bytes,
++                "audio_cache_allocation_budget",
++            )
++            cache.reserve(cache_data["length"], dtype=history.dtype, device=torch.device("cpu"))
++            cache._buffer.zero_()
++            cache.commit(0, history)
++            cache.length = cache_data["length"]
++        values["audio_past_key_values"] = cache
++    values["window_units"] = [unit(**w) for w in values["window_units"]]
++    if values["pending_window_unit"] is not None:
++        values["pending_window_unit"] = unit(**values["pending_window_unit"])
++    return owner(**values)

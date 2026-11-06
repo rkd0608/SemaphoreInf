@@ -1,0 +1,9 @@
+{
+  "report_sha256": "4d61d1233982763745766803136ee89415d96c126e4293392a2a9a2d5a977796",
+  "birthtime": 1793972930.3388357,
+  "mtime": 1793972944.3352675,
+  "observed_gpu_lifecycle_window_s": 13.996431827545166,
+  "conservative_gpu_seconds": 200,
+  "basis": "The first report file is created after CPU termination before GPU creation; its final write follows GPU terminate(wait=True). Actual billed spend is unverified.",
+  "model_started": false
+}

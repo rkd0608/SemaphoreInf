@@ -1,0 +1,203 @@
+diff --git a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+index c7edaee..44224c6 100644
+--- a/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
++++ b/vllm_omni/distributed/omni_connectors/transfer_adapter/chunk_transfer_adapter.py
+@@ -42,6 +42,15 @@ class _ConfirmedSHMRelease:
+     result: Future[dict[str, object]]
+ 
+ 
++@dataclass(frozen=True)
++class _ConfirmedReceiverDrain:
++    """Payload-free marker processed only after earlier receiver polls return."""
++
++    request_id: str
++    deadline: float
++    result: Future[dict[str, object]]
++
++
+ class _SenderGeneration:
+     """Fence one external request generation without blocking cleanup."""
+ 
+@@ -156,6 +165,8 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         # construction and connector writes never hold it.
+         self._sender_state_lock = threading.Lock()
+         self._release_confirmations: set[Future[dict[str, object]]] = set()
++        self._receiver_confirmations: set[Future[dict[str, object]]] = set()
++        self._receiver_draining_ids: dict[str, int] = {}
+         # Serialize receiver registration/cleanup with the commit of a chunk
+         # returned by connector.get(). The get itself stays outside the lock so
+         # scheduler cleanup never waits for connector I/O.
+@@ -360,12 +371,14 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+ 
+         if stage_id == 0 or not self.receives_chunks:
+             return
+-        if not hasattr(request, "additional_information"):
+-            request.additional_information = None
+         with self._receiver_state_lock:
+             request_id = request.request_id
++            if self.stop_event.is_set() or request_id in self._receiver_draining_ids:
++                raise RuntimeError("receiver_registration_blocked_by_drain_or_shutdown")
+             if request_id in self._registered_load_entries:
+                 return
++            if not hasattr(request, "additional_information"):
++                request.additional_information = None
+             entry = _LoadEntry(request)
+             self._registered_load_entries[request_id] = entry
+             self._pending_load_reqs.append(entry)
+@@ -564,7 +577,10 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+             return None
+         return task
+ 
+-    def _poll_single_request(self, entry: _LoadEntry):
++    def _poll_single_request(self, entry: _LoadEntry | _ConfirmedReceiverDrain):
++        if isinstance(entry, _ConfirmedReceiverDrain):
++            self._run_confirmed_receiver_drain(entry)
++            return True
+         request = entry.request
+         stage_id = self.connector.stage_id
+         target_stage_id = stage_id - 1
+@@ -1099,6 +1115,111 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         with self._receiver_state_lock:
+             self._clear_receiver_state_locked(request_id)
+ 
++    def confirm_receiver_drain(self, request_id: str) -> Future[dict[str, object]]:
++        """After cleanup, enqueue an ACK behind in-flight reads without blocking the scheduler."""
++        if type(request_id) is not str or not 0 < len(request_id) <= 256:
++            raise ValueError("invalid_receiver_drain_identity")
++        result: Future[dict[str, object]] = Future()
++        with self._receiver_state_lock:
++            if (
++                type(self._registered_load_entries) is not dict
++                or type(self._receiver_draining_ids) is not dict
++                or type(self._pending_load_reqs) is not deque
++            ):
++                raise RuntimeError("receiver_drain_registry_unavailable")
++            if request_id in self._registered_load_entries:
++                raise RuntimeError("receiver_drain_requires_retired_registration")
++            with self._recv_cond:
++                if type(self._receiver_confirmations) is not set:
++                    raise RuntimeError("receiver_drain_confirmation_registry_unavailable")
++                if self.stop_event.is_set() or not self.recv_thread.is_alive():
++                    raise RuntimeError("receiver_drain_thread_stopped")
++                if len(self._receiver_confirmations) >= 64:
++                    raise RuntimeError("receiver_drain_confirmation_limit")
++                self._receiver_confirmations.add(result)
++                self._receiver_draining_ids[request_id] = self._receiver_draining_ids.get(request_id, 0) + 1
++                self._pending_load_reqs.append(_ConfirmedReceiverDrain(request_id, time.monotonic() + 5, result))
++                self._recv_cond.notify()
++        return result
++
++    def _run_confirmed_receiver_drain(self, marker: _ConfirmedReceiverDrain) -> None:
++        """A receiver-thread ACK covers its queue and known maps, not all process memory."""
++        result = marker.result
++        try:
++            if result.done() or not result.set_running_or_notify_cancel():
++                return
++            if time.monotonic() >= marker.deadline:
++                raise TimeoutError("receiver_drain_deadline")
++            with self._receiver_state_lock:
++                if marker.request_id in self._registered_load_entries:
++                    raise RuntimeError("receiver_drain_registration_reappeared")
++                if len(self._pending_load_reqs) > 65536:
++                    raise RuntimeError("receiver_drain_queue_limit")
++                removed = 0
++                queued = None
++                for _ in range(len(self._pending_load_reqs)):
++                    queued = self._pending_load_reqs.popleft()
++                    if not isinstance(queued, _ConfirmedReceiverDrain) and queued.request_id == marker.request_id:
++                        removed += 1
++                    else:
++                        self._pending_load_reqs.append(queued)
++                # Do not keep the last purged payload alive in the marker's
++                # own stack while publishing its acknowledgement.
++                queued = None
++                for name in (
++                    "_registered_load_entries",
++                    "_active_streams",
++                    "upstream_exhausted_requests",
++                    "segment_finished_requests",
++                    "get_req_chunk",
++                    "requests_with_ready_chunks",
++                    "replaced_streaming_prompt_ids",
++                    "request_ids_mapping",
++                    "requests_origin_status",
++                    "_pending_ar_prompt_updates",
++                    "_streaming_condition_lengths",
++                    "_streaming_condition_seqs",
++                    "_finished_load_reqs",
++                    "_waiting_since",
++                ):
++                    owner = getattr(self, name, None)
++                    if type(owner) not in (dict, defaultdict, set) or marker.request_id in owner:
++                        raise RuntimeError("receiver_drain_owned_state_unconfirmed")
++                for name in (
++                    "waiting_for_chunk_waiting_requests",
++                    "waiting_for_chunk_running_requests",
++                    "_held_non_active",
++                ):
++                    queue = getattr(self, name, None)
++                    if type(queue) is not deque or len(queue) > 65536:
++                        raise RuntimeError("receiver_drain_owner_queue_unavailable")
++                    if any(entry.request_id == marker.request_id for entry in queue):
++                        raise RuntimeError("receiver_drain_parked_owner_remaining")
++            if time.monotonic() >= marker.deadline:
++                raise TimeoutError("receiver_drain_deadline")
++            result.set_result(
++                {
++                    "schema_version": 1,
++                    "scope": "chunk_adapter_receiver_queue_and_declared_maps_only",
++                    "receiver_queue_prefix_drained": True,
++                    "stale_queued_entries_removed": removed,
++                    "worker_transfer_absence_verified": False,
++                    "admission_eligible": False,
++                }
++            )
++        except Exception as exc:
++            if not result.done():
++                result.set_exception(exc)
++        finally:
++            with self._receiver_state_lock:
++                count = self._receiver_draining_ids.get(marker.request_id, 0)
++                if count <= 1:
++                    self._receiver_draining_ids.pop(marker.request_id, None)
++                else:
++                    self._receiver_draining_ids[marker.request_id] = count - 1
++            with self._recv_cond:
++                self._receiver_confirmations.discard(result)
++
+     def _clear_receiver_state_locked(self, request_id: str) -> None:
+         """Clear receiver state while ``_receiver_state_lock`` is held."""
+         self._active_streams.pop(request_id, None)
+@@ -1280,6 +1401,8 @@ class OmniChunkTransferAdapter(OmniTransferAdapterBase):
+         self.stop_event.set()
+         with self._save_cond:
+             pending = tuple(self._release_confirmations)
++        with self._recv_cond:
++            pending += tuple(self._receiver_confirmations)
+         for result in pending:
+             result.cancel()
+         super().shutdown()
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index be2a651..bc31f02 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -200,6 +200,19 @@ class StageEngineCoreProc(EngineCoreProc):
+         # the result only when this Future completes. Do not block its loop.
+         return release(request_id=request_id, external_request_id=external_request_id)
+ 
++    def omni_confirm_receiver_drain(self, request_id: str) -> Future[dict[str, object]]:
++        """Wait for the chunk-adapter receiver thread, not just scheduler map removal."""
++        if type(request_id) is not str or not 0 < len(request_id) <= 256:
++            raise ValueError("invalid_receiver_drain_identity")
++        requests = getattr(self.scheduler, "requests", None)
++        if type(requests) is not dict or request_id in requests:
++            raise RuntimeError("receiver_drain_scheduler_not_retired")
++        adapter = getattr(self.scheduler, "chunk_transfer_adapter", None)
++        confirm = getattr(adapter, "confirm_receiver_drain", None)
++        if not callable(confirm):
++            raise NotImplementedError("receiver_drain_confirmation_unavailable")
++        return confirm(request_id)
++
+     def _require_idle_local_state_control(self) -> None:
+         """Require a paused local core with no queued device work for state controls."""
+         parallel = self.vllm_config.parallel_config

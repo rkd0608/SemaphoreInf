@@ -1,0 +1,53 @@
+{
+  "bundle_sha256": "c4ef060c4146a2bb813b0ae52e1578231445dba8d0c00f9d538e72e0283d40f4",
+  "file_count": 86,
+  "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.26-experimental",
+  "scope": "CPU installed native instrumentation imports, bridge and codec only",
+  "status": "pass",
+  "gpu_allocated": false,
+  "model_weights_loaded": false,
+  "qualification_complete": false,
+  "reserved_compute_usd": 0.05,
+  "timeout_s": 300,
+  "no_retries": true,
+  "reservation_id": "a8be8f14b1e64a7e9430b4503f1b2841",
+  "job": {
+    "run_id": "bc2857e38a404544a44c9ab9edb4163e",
+    "phase": "canary",
+    "status": "pass",
+    "qualification_complete": false,
+    "attestation": {
+      "manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+      "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+      "runtime_files": 43,
+      "dependency_files": 36,
+      "bundle_inventory_sha256": "06c97c404ecae5176d6206d7a6e813e8da5afcbc179afb4351a1ee0dd6932896",
+      "validation_instrumentation_sha256": "f69c1dec23e0e430daeba8732020fcf84db5bef70d46d7e2321cc75e229d296a",
+      "validation_worker_instrumentation_sha256": "20cca74533ce7949af9d9c460bd0cef23a8dfb485718c0c89087cc97050dae79",
+      "production_image_qualified": false
+    },
+    "bridge_canary": {
+      "scope": "CPU HTTP bridge with native error class and collaborator engine",
+      "query_success": true,
+      "positive_generation_refusal": true,
+      "unauthorized_refused": true
+    },
+    "harness_canary": {
+      "fresh_process_job_probe_protocol_imports": true
+    },
+    "instrumentation_canary": {
+      "installed_orchestrator_manager_instrumentation_imported": true
+    },
+    "binding_transport_canary": {
+      "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+      "named_rpc_roundtrip": true,
+      "insecure_serialization_enabled": false
+    }
+  },
+  "sandbox_ids": [
+    "sb-01M6RHAWRE8RX6WYGFZXMKDFTD"
+  ],
+  "sandbox_terminated": true
+}

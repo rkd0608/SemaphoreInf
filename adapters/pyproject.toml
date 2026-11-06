@@ -5,7 +5,12 @@ description = "Model adapter implementations + the semaphore-session conformance
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.2",
+    "pyyaml>=6.0.3",
+    "semaphore-session-protocol",
+    "websockets>=15,<17",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.12"]
@@ -13,3 +18,9 @@ dev = ["pytest>=8", "ruff>=0.12"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../runner/src", "../protocol/python", "../bench/src"]
+
+[tool.uv.sources]
+semaphore-session-protocol = { path = "../protocol", editable = true }

@@ -1,0 +1,1196 @@
+===== PAGE 1 =====
+Persistent Multimodal AI: Investment-Grade
+Company Blueprint
+Executive summary
+Investment thesis: there is a credible company-sized infrastructure opportunity around persistent AI
+sessions—AI workloads that continuously receive multimodal input, retain model/runtime state across
+interactions, and must keep producing useful output under latency and continuity constraints. This is
+meaningfully different from ordinary request/response inference. vLLM-Omni's own 2026 design work now
+treats full-duplex speech and realtime world models as long-lived, stateful workloads with explicit
+admission, backpressure, session locality, persistent KV/non-KV state, reconnection, and deadline-style
+metrics rather than ordinary HTTP requests. 
+The market is not empty. fal has launched a World Model Accelerator with WebRTC, cross-region GPU
+capacity, and model distribution; Reactor is explicitly building a platform for realtime world models; Modal
+runs realtime video, robotics and world-model workloads for companies including Runway and Physical
+Intelligence; AWS, Google Cloud and Azure now expose realtime bidirectional AI primitives; NVIDIA is
+productizing world-model serving through Cosmos/NIM; and vLLM-Omni is rapidly commoditizing the
+runtime layer . 
+Therefore the company should not be "WebRTC for AI," "vLLM for multimodal models," or "serverless GPUs
+for world models." Those are already becoming features or open infrastructure.
+The stronger thesis is:
+Build the control plane and execution fabric for long-lived, stateful AI sessions,
+optimized around cost per successful session-minute rather than requests per second.
+The initial product should let a model developer deploy a stateful realtime model and obtain a production
+endpoint that survives disconnects, manages model state, enforces memory and latency budgets, applies
+backpressure, meters session economics, and routes sessions to the best available execution topology.
+The critical technical moat is not basic inference. It is becoming exceptionally good at packing,
+preserving, migrating, recovering, and economically operating live model state across thousands of
+concurrent sessions. That remains considerably less mature than stateless inference. vLLM-Omni's
+October 2026 roadmap still lists bounded persistent state, multi-session scheduling, state locality,
+backpressure, cancellation semantics, long-run stability, and realtime video serving as active work. 
+My recommendation is a horizontal infrastructure company with a narrow initial workload, rather than
+an industry vertical. Start with BYOM realtime generative video/world models and full-duplex
+multimodal models, because these workloads make persistent state and GPU economics impossible to
+1
+2
+3
+1
+
+===== PAGE 2 =====
+ignore. Expand later into speech, interactive simulation, robotics, avatars, and other session-oriented
+workloads only after the abstraction proves reusable.
+The first 24 weeks should not attempt to build a new GPU cloud. Lease capacity from existing providers, use
+vLLM-Omni/custom runners underneath, and own the session orchestration layer .
+The company earns the right to become large only if it proves three things:
+one GPU can economically support substantially more useful session-minutes through your
+scheduler/state management than through naive dedicated runners;
+production sessions survive faults and reconnections without restarting expensive model state;
+customers move real workload because the platform materially lowers infrastructure engineering
+effort or cost.
+Everything else is secondary.
+Assumptions: open and proprietary persistent multimodal models continue improving; developers
+increasingly want to deploy their own/custom models rather than only consume closed realtime APIs; the
+first market is developer infrastructure rather than a consumer application; no assumption is made about a
+specific vertical or founder background.
+What “persistent multimodal” actually means, and who pays for it
+The precise definition
+A workload should qualify as persistent multimodal only when all four properties exist.
+Property Precise meaning Why it changes infrastructure
+Session
+persistence
+A logical session outlives individual inference
+calls and may span many interactions or
+transport reconnects
+Scheduling becomes session-
+aware rather than request-aware
+Multimodality
+Input/output may include combinations of
+text, audio, video, images, actions or other
+continuous streams
+Bandwidth, codecs, clocking and
+heterogeneous model stages
+matter
+Stateful
+execution
+Reusing prior model/runtime state materially
+changes latency, quality or cost
+State placement becomes part of
+scheduling
+Realtime
+constraint
+Output is valuable only if produced within a
+workload-specific latency/cadence budget
+p95/p99 cadence becomes more
+important than average
+throughput
+Google's Live API already exposes stateful audio/video sessions and session resumption, and explicitly
+documents context accumulation and compression requirements. vLLM-Omni's realtime world-model RFC
+describes a lifecycle of session creation, incremental generation, persistent-state commits, live control
+updates and eventual session close rather than ordinary one-shot video generation. 
+1. 
+2. 
+3. 
+4
+2
+
+===== PAGE 3 =====
+A useful taxonomy is therefore:
+Workload Persistence Latency State intensity Initial
+attractiveness
+Speech-to-speech
+assistant High ~human
+conversational Medium Large market,
+crowded
+Realtime video avatar High subsecond–few
+seconds High Attractive
+Interactive world
+model Very high cadence-bound Very high Best technical
+wedge
+Streaming video
+transformation High frame-bound Medium-high Attractive
+Robotics policy High strict control-loop
+dependent High Future expansion
+Offline video
+generation Low minutes acceptable Low
+persistence Not target
+Ordinary LLM chat Medium token latency KV-heavy but
+mature
+Too
+commoditized
+The user's prior Neura primer describes one physical-AI form of the same continuous-loop problem—fresh
+observations, persistent execution context and action deadlines—but this report deliberately treats robotics
+as only one possible future workload rather than the target market. fileciteturn0file0
+What customers are already proving
+Runway uses Modal for realtime inference behind Runway Characters, and Modal says thousands of
+organizations use that product across technology, Hollywood, advertising and gaming. Physical Intelligence
+uses Modal for continuous robot-policy inference with reported 10–15 ms added network overhead in its
+setup. Lemon Slice previously assembled Modal, Pipecat and Daily to operate a realtime video character
+system. 
+Reactor offers LingBot World at \$0.198 per generated minute and says Overworld operates its realtime
+model on Reactor globally; fal offers persistent WebRTC world-model sessions and live generated-video
+products. 
+This establishes an important distinction: continuous generative inference is already commercial, but
+the category has not yet converged on one standard infrastructure architecture.
+5
+6
+3
+
+===== PAGE 4 =====
+Prioritized early-adopter profiles
+The strongest first ICP is model companies building realtime models but not wanting to build global
+serving infrastructure. They have a model that already runs, need to expose it to customers, and care
+deeply about session concurrency, predictable latency and model-state handling.
+The second ICP is AI application companies with a custom model or pipeline whose product economics
+depend on realtime generated media. They currently combine GPU providers, WebRTC, model servers,
+bespoke session state and observability themselves.
+The third ICP is larger AI labs with multiple realtime model families that want one control plane across
+model runtimes and GPU providers.
+Do not initially target teams whose only requirement is invoking Gemini Live, OpenAI Realtime, or another
+fully managed closed model. Google, Azure and AWS increasingly provide the transport and session
+functionality those customers need already. 
+Customer value proposition
+The initial promise should be simple:
+Bring us a stateful realtime model. We turn it into a production session endpoint and
+maximize the number of reliable session-minutes you can serve per GPU.
+The hierarchy of customer value should be:
+Priority Value Customer metric
+1 More economically useful sessions/
+GPU \$ / successful session-minute
+2 Production continuity session survival and recovery rate
+3 Predictable latency p95/p99 media lead, TTFF and interaction
+latency
+4 Less infrastructure engineering engineering weeks removed from deployment
+5 Global placement RTT and user-region coverage
+6 Unified model portability time to onboard another model/runtime
+Assumptions: developers can provide containerized or supported open models; early buyers already spend
+at least low five figures annually on GPU inference or expect rapid growth; the product is initially BYOC/
+BYOM capable rather than dependent on owning GPUs.
+7
+4
+
+===== PAGE 5 =====
+Competition, company boundaries and the moat worth pursuing
+Competitive landscape
+Player What it owns today Strength Gap a startup could target
+fal
+Generative media APIs,
+serverless GPUs, WMA,
+WebRTC, distribution
+Strong media-model
+ecosystem and developer
+distribution
+Hard to beat as generic
+generative-media API
+Reactor Realtime world-model API/
+network
+Focused directly on this
+thesis
+Direct competitor; forces
+differentiation on runtime
+economics
+Modal
+General programmable
+compute + realtime/model
+serving
+Excellent developer
+abstraction, broad
+compute supply
+Session-state optimization
+isn't its sole product
+abstraction
+vLLM-
+Omni
+Open runtime for omni
+models
+Fast-moving OSS; already
+supports sessions, duplex
+and world models
+It is an engine, not
+necessarily a global managed
+control plane
+AWS
+GPU infrastructure,
+SageMaker , AgentCore
+WebRTC
+Distribution, cloud
+integration
+Generic cloud primitives still
+leave model-specific
+optimization
+Google
+Cloud Gemini Live / Vertex
+Strong proprietary
+realtime models and
+session APIs
+Mainly valuable when
+customer uses Google's
+models
+Azure/
+OpenAI
+Realtime APIs over
+WebRTC/SIP/WebSocket
+Mature closed-model
+developer surface Same closed-model limitation
+NVIDIA Cosmos, NIM, TensorRT,
+hardware
+Owns accelerator stack
+and world-model
+ecosystem
+Usually supplies building
+blocks rather than cross-
+provider application
+economics
+fal explicitly advertises 1→1,000 GPU scaling, WebRTC, global delivery and model distribution. Reactor is
+already positioning itself as the production platform for world models. Modal supports custom runtimes
+and advertises realtime/world-model customers. Any pitch consisting of those capabilities alone is already
+undifferentiated. 
+The moat that is still comparatively underdeveloped
+The most promising moat is persistent-state economics.
+Stateless serving asks:
+Which available worker should handle this request?
+8
+5
+
+===== PAGE 6 =====
+Persistent serving asks:
+Which worker should own this session for its lifetime, how much state should remain
+resident, when may that state be compressed/spilled/migrated, what admission decision
+preserves every active SLO, and how do we recover the session after failure without paying
+the full startup cost again?
+Those are significantly harder questions.
+vLLM-Omni's current design allocates session authority to an engine-resident session object, uses
+admission slots, bounded output buffers, lease semantics and session-specific backpressure. Its world-
+model roadmap separately calls out multi-session scheduling, session locality, bounded memory and long-
+run stability. 
+That suggests five compounding assets.
+Potential moat Why it can compound Commodity risk
+Session packing optimizer Production traces reveal model-specific
+concurrency/frontier curves Algorithms can be copied
+State checkpoint/
+migration layer
+More model integrations create reusable
+state adapters
+Runtime projects may
+standardize it
+Model × hardware
+performance corpus
+Every deployment improves admission
+and placement decisions
+Needs real volume to
+matter
+Global capacity/router
+network
+Supply diversity improves price and
+latency
+Capital-intensive; Modal/fal
+already strong
+Open session protocol +
+ecosystem
+Applications integrate once and models/
+runtimes plug in
+Requires adoption before
+incumbents copy
+The combined moat is stronger than any single item.
+The strategic control point
+Do not fork vLLM-Omni and try to out-maintain it.
+Make the serving engines replaceable.
+Your control plane should schedule sessions across:
+9
+6
+
+===== PAGE 7 =====
+If vLLM-Omni becomes excellent, your platform gets better . If another runtime wins, you route there.
+The thing you own is session placement and lifecycle, not tensor execution.
+Where not to build a moat
+WebRTC itself is not a moat. AWS AgentCore, Azure, fal and others already provide it. 
+A unified API is not a moat.
+A dashboard is not a moat.
+"Supports many models" becomes a feature unless the model catalog creates distribution.
+Raw GPU resale is a low-differentiation business unless the scheduling layer creates material utilization
+advantage.
+OpenAI-compatible endpoints are table stakes; vLLM-Omni already provides OpenAI-compatible APIs and
+realtime extensions. 
+Assumption: the strongest long-term opportunity will come from operational performance and workload
+data rather than proprietary model IP .
+Application
+Persistent
+Session
+SDK
+Session
+Control
+Plane
+VLLM-Omni
+Custom
+CUDA
+/
+PyTorch
+runner
+TensorRT
+/
+NIM
+Future
+runtimes
+GPU
+pool
+A
+GPU
+pool
+B
+Customer
+/
+cloud
+GPU
+10
+11
+7
+
+===== PAGE 8 =====
+MVP: product, architecture and elimination of core failure modes
+MVP boundary
+The MVP should support one model family extremely well, plus one second architecture proving the
+abstraction isn't model-specific.
+I would choose:
+Primary: realtime causal/AR video or world model.
+Secondary: full-duplex audio/omni model.
+That pair forces the runtime to handle both persistent visual state and conversational full-duplex semantics
+without prematurely supporting every model type.
+Frontend and developer UX
+The MVP needs three interfaces.
+CLI
+persist deploy ./model \
+--runtime vllm-omni \
+--gpu h100 \
+--region us-east
+persist benchmark model-123
+persist sessions tail
+SDK
+session = client.sessions.create(
+model="my-world-model",
+latency_slo_ms=250,
+memory_policy="balanced",
+)
+await session.send(control)
+async for event in session:
+...
+Console
+8
+
+===== PAGE 9 =====
+A developer should see active sessions, GPU placement, per-session latency, state footprint, backpressure,
+reconnects, effective concurrency, revenue, compute cost and gross margin.
+The console's killer screen is Session Economics, not a generic GPU dashboard.
+External API
+Expose three surfaces:
+API Role
+POST /v1/sessions Create logical session and negotiate capabilities
+WS /v1/realtime/{session} Ordered control/event channel
+WebRTC peer connection High-bandwidth media path
+Adopt OpenAI Realtime-style event naming where sensible, because both vLLM-Omni and major clouds are
+converging on related realtime concepts. vLLM-Omni itself deliberately separates transport-neutral session
+semantics from its wire codec. 
+Backend architecture
+12
+GPU Region
+media + controls
+Browser
+/
+App
+/
+Robot
+/
+Device
+Regional
+Session
+Gateway
+WebRTC
++
+WebSocket
+Auth
+/
+Rate
+limits
+Global
+Session
+Directory
+State-aware
+Placement
+Scheduler
+Durable
+Session
+Ledger
+Session
+Runner
+vLLM-Omni
+/
+Custom
+Runtime
+GPU
+resident
+state
+Pinned
+host
+state
+Checkpoint
+object
+Media
+relay
+/
+TURN
+Metering
++
+Billing
+Telemetry
+/
+SLO
+engine
+Postgres
++
+Object
+Storage
+9
+
+===== PAGE 10 =====
+Session/state management
+Every session needs a durable logical identity independent of the current WebSocket, WebRTC connection
+or GPU worker .
+Persist only the minimum control state synchronously:
+session_id
+session_epoch
+model_revision
+runner_id
+state_generation
+last_committed_input_seq
+last_committed_output_seq
+resume_token_hash
+resource_lease
+SLO profile
+billing counters
+Large model state remains tiered:
+Tier 0 — VRAM: hot KV/cache/latent/recurrent state.
+Tier 1 — host RAM: compressed/spillable state with fast restoration.
+Tier 2 — NVMe/object storage: checkpointable state for long disconnects, migration and disaster recovery.
+Do not assume arbitrary model state is serializable. Each runtime adapter declares:
+checkpointable?
+checkpoint_cost_ms
+restore_cost_ms
+max_state_bytes
+safe_checkpoint_boundary
+state_schema_version
+That contract becomes important intellectual property over time.
+Session epochs and fencing
+A persistent session cannot allow two workers to believe they own the same mutable model state.
+Use monotonically increasing session epochs.
+10
+
+===== PAGE 11 =====
+This prevents "ghost" runners after network partitions from emitting output into a recovered session.
+KV-cache and model memory
+The first version should not invent a new KV-cache implementation. Use native runtime cache mechanisms
+and build an abstraction around ownership, reservation and spill.
+For each model, profile:
+Admission becomes:
+where  is deliberately below 1 to preserve fragmentation/headroom.
+vLLM-Omni now includes unified paged KV behavior across AR/DiT paths and native cross-stage payload
+transfer; leverage those mechanisms instead of rebuilding them. 
+Latency budgets
+Do not define one universal "realtime" latency.
+Runner B
+Session Directory
+Runner A
+Gateway
+Client
+Runner B
+Session Directory
+Runner A
+Gateway
+Client
+Resume session S
+Acquire S
+Epoch 41 -> 42
+Lease S / epoch 42
+Restore checkpoint
+Ready
+Resumed
+Late output epoch 41
+Drop stale epoch
+M (t)=session M +fixed M (t)+KV M (t)+latent M (t)decoder
+M +
+i
+∑ session,i
+reserved M <model α⋅M 
+GPU
+α
+13
+11
+
+===== PAGE 12 =====
+Represent a session as a vector:
+Budget Example measurement
+Transport ingress client → edge
+Queue/admission edge → scheduled runner
+Model stage latency encode / AR / diffusion / decode
+Media egress runner → player
+Interaction response control input → first affected output
+Cadence next chunk before currently buffered media ends
+For world models, media lead is the most useful invariant:
+Too little lead → playback underrun.
+Too much lead → wasted GPU work and user controls take too long to affect generated output.
+vLLM-Omni's current roadmap explicitly treats generation-faster-than-consumption, paused playback, slow
+clients and interaction timing as backpressure problems. 
+Backpressure
+Implement three levels.
+Network backpressure: bounded per-session input/output buffers.
+Generation backpressure: stop advancing model chunks when media lead exceeds target.
+Fleet backpressure: refuse/admit sessions based on predicted memory and cadence.
+Never solve overload by letting latency silently deteriorate. Return a retryable admission rejection before an
+existing session violates its SLO.
+Fault recovery
+MVP guarantee:
+A recoverable connection/worker failure must either resume the same logical session or
+explicitly tell the application that state has been lost.
+No silent restart.
+L=t −generated playable media t 
+playback clock
+14
+12
+
+===== PAGE 13 =====
+Recovery levels:
+Failure Target
+WebSocket reconnect <1 s logical recovery
+WebRTC ICE reconnect transport-dependent, no model restart
+gateway crash reconnect via session directory
+runner process crash checkpoint restore
+GPU reset restore on another GPU where supported
+region loss initially "session lost"; cross-region later
+vLLM-Omni already supports some session resumption for compatible full-duplex models, but its docs note
+that support varies by model and that some deployment modes cannot migrate state. 
+Billing and metrics
+Bill on successful active session-seconds, not socket-open time alone.
+Required metrics:
+Metric group Metrics
+Experience TTFO, interaction latency, cadence misses, underruns
+State resident bytes, spill bytes, restore time
+Infrastructure GPU utilization, memory utilization, sessions/GPU
+Reliability resumed %, lost sessions, stale epochs rejected
+Economics cost/session-min, revenue/session-min, idle GPU-minutes
+Quality proxy generated fps/audio RTF/model-specific score
+The most important north-star technical metric:
+subject to latency and quality SLOs.
+Security and compliance
+MVP security should include tenant-isolated namespaces, TLS everywhere, short-lived session credentials,
+encrypted state snapshots, signed model images, audit logs, secrets through a managed KMS, container
+isolation, per-model egress policy, and an explicit retention TTL.
+15
+Useful session-minutes / GPU-hour
+13
+
+===== PAGE 14 =====
+Do not promise HIPAA/SOC 2/FedRAMP initially. Architect for SOC 2 controls, then pursue certification when
+enterprise pilots make the revenue opportunity concrete.
+Assumptions: the MVP will run customer code in containers, so isolation must be treated as adversarial;
+strong VM/microVM isolation can follow once customers demand untrusted-code execution.
+Technical stack and the unsolved engineering problems
+Recommended stack
+Layer Recommendation Why Trade-off
+Control plane Go concurrency, networking,
+predictable resource use
+less ML ecosystem than
+Python
+Model adapter
+SDK Python native ML ecosystem slower orchestration
+code
+Hot data plane Rust or C++ only where
+profiling requires
+low overhead, native
+runtime integration
+higher development
+cost
+External
+transport WebRTC + WebSocket media path + ordered
+control channel TURN/ICE complexity
+RPC gRPC/Protobuf typed internal control browser unfriendly
+Runtime vLLM-Omni first
+already supports realtime
+multimodal and world-
+model patterns
+fast-moving API surface
+Orchestration Kubernetes initially GPU ecosystem, portability
+Kubernetes does not
+solve session placement
+by itself
+Scheduler Custom service core differentiated logic operational burden
+Metadata DB PostgreSQL transactions and reliable
+metadata not high-rate telemetry
+Hot ephemeral
+state
+Redis/Valkey only for
+non-authoritative cache fast lookups don't make it source of
+truth
+State
+snapshots
+S3-compatible object
+store + local NVMe
+cheap durable snapshots +
+fast local restore serialization complexity
+Metrics OpenTelemetry +
+Prometheus ecosystem compatibility high-cardinality session
+data needs care
+Logs/events ClickHouse session traces and
+economics analytics
+another system to
+operate
+GPU telemetry DCGM exporter native NVIDIA metrics vendor-specific
+14
+
+===== PAGE 15 =====
+Layer Recommendation Why Trade-off
+IaC Terraform/OpenTofu cloud portability provider abstractions
+leak
+Why Kubernetes is not the product
+A Kubernetes pod scheduler doesn't understand that migrating a pod may destroy 24 GB of live model state
+and cost six seconds of recovery.
+Your scheduler therefore sits above Kubernetes.
+Kubernetes allocates machines.
+Your scheduler allocates session state.
+Hard problem: online session packing
+Suppose session memory and compute fluctuate with context and media complexity.
+Naive packing:
+H100
+session A ███████
+session B ███████
+session C ███████
+           idle headroom
+Intelligent packing observes actual memory and cadence distributions and safely fits additional sessions
+while maintaining p99 SLOs.
+The scheduler should learn a per-model frontier:
+and admit session  only below a target risk.
+This is where production telemetry becomes valuable.
+Hard problem: state migration
+Migration is the most strategically valuable unsolved problem.
+For a 20 GB live state, even a theoretical 25 GB/s host transfer takes roughly 0.8 seconds before
+serialization, network, scheduling and restore overhead.
+P(SLO miss∣n, memory, context, GPU, transport)
+n+1
+15
+
+===== PAGE 16 =====
+Cross-region migration is dramatically harder .
+Therefore the goal is not "migration everywhere."
+It is:
+prevent migration whenever possible, checkpoint incrementally, and migrate only when expected
+benefit exceeds state-transfer cost.
+The scheduler needs a cost function:
+versus:
+This is a genuine systems-research area.
+Hard problem: long-session memory growth
+Google documents that realtime audio/video sessions accumulate context and require context-window
+compression for long-running use. 
+The analogous infrastructure problem appears across open models: old state cannot grow forever .
+Support model-specific policies:
+truncate → summarize → compress → offload → recompute
+Each can change output quality.
+Therefore memory policy must be benchmarked against model quality, not treated only as a systems
+optimization.
+Hard problem: clock synchronization
+Persistent multimodal systems have multiple clocks:
+capture clock
+model-input clock
+generation clock
+decoder clock
+playback clock
+control-event clock
+C =move T +checkpoint T +transfer T +restore P 
+quality−loss
+C =stay GPU +premium latency +penalty fragmentation 
+cost
+16
+16
+
+===== PAGE 17 =====
+An event can be low-latency but semantically wrong if it applies to a frame the user has already passed.
+Every media/control event should carry monotonic timestamps and sequence identities. Maintain a
+playback ledger so control events are associated with the chunk on which they actually became effective.
+vLLM-Omni's full-duplex design already maintains playback information specifically to keep session history
+consistent with what a user actually heard. 
+Hard problem: session-level observability
+Traditional request metrics fail because a persistent session may last 45 minutes.
+vLLM-Omni's own issue tracker recently documented that its ordinary request metrics path did not naturally
+capture full-duplex session lifecycle metrics, explicitly calling this a production blocker for operators
+comparing realtime SLOs. 
+Store hierarchical traces:
+session
+ ├── interaction
+ │    ├── ingress
+ │    ├── encode
+ │    ├── model stage A
+ │    ├── model stage B
+ │    ├── decode
+ │    └── delivery
+ └── lifecycle
+      ├── placement
+      ├── checkpoint
+      ├── resume
+      └── migration
+Hard problem: failure isolation
+One corrupted model runner must not kill every session on a GPU host.
+Initial architecture:
+host agent
+ ├── runner process A
+ ├── runner process B
+ └── runner process C
+Later , evaluate stronger isolation with containers/process-per-model or microVMs where economics permit.
+17
+18
+17
+
+===== PAGE 18 =====
+vLLM-Omni's current duplex deployment documentation notes that some shared-engine configurations do
+not isolate engine failure or migrate sessions, which is precisely the sort of operational gap a managed
+platform must solve. 
+Assumptions: NVIDIA GPUs dominate the MVP; AMD/TPU support is explicitly deferred; cloud interconnect
+and GPU availability are bought rather than built during the first 24 weeks.
+Engineering roadmap, pilot validation and decision gates
+The 24-week roadmap
+Phase outcomes
+Weeks Deliverable Pass metric
+1–4 One realtime world model through
+SDK Stable 30-minute session
+5–8 Durable logical sessions reconnect without model restart where runtime
+supports it
+9–12 Multi-session GPU runner no SLO regressions under controlled concurrency
+13–16 State-aware admission/
+backpressure
+overload rejected rather than degrading active
+sessions
+17–20 Multi-node placement + checkpoint deterministic recovery tests pass
+21–24 Two live pilots production-like traffic and economics captured
+Benchmark harness
+Every benchmark must measure:
+Metric Minimum requirement before pilot
+60-minute session completion >99% in controlled environment
+duplicate/stale events 0
+p99 cadence miss rate <1% for agreed workload
+19
+Dec 01
+Jan 01
+Feb 01
+Mar 01
+Apr 01
+Session protocol + SDK
+Single-GPU runtime adapter
+Metrics + benchmark harness
+Session directory + leases
+Reconnect + epoch fencing
+State checkpoint adapter
+Multi-session admission
+Backpressure + SLO scheduler
+Session economics dashboard
+Multi-node placement
+Failure recovery
+Customer pilots
+Foundation
+Persistence
+Economics
+Production
+Persistent Multimodal MVP — 24 Weeks
+18
+
+===== PAGE 19 =====
+Metric Minimum requirement before pilot
+reconnect correctness 100% logical event continuity
+overload behavior existing SLOs preserved
+memory leak <2% unbounded growth after stabilization
+billing error <0.1% relative to metered runtime
+deployment reproducibility clean deploy from config
+These are proposed engineering thresholds, not industry standards.
+Pilot comparison
+Never benchmark against a deliberately weak Flask/PyTorch server .
+Compare against:
+Baseline A: customer implementation.
+Baseline B: direct vLLM-Omni.
+Baseline C: nearest managed provider available to the customer .
+Measure the same model, GPU class and quality configuration.
+The primary economic KPI:
+The primary developer KPI:
+The primary reliability KPI:
+Pilot qualification
+Accept only pilots where at least one is true:
+current realtime GPU spend is already meaningful;
+the company is building its own session infrastructure;
+session reliability is blocking launch;
+model demand is growing fast enough for concurrency economics to matter .
+GPU $
+successful session minutes
+time from model checkpoint to production endpoint
+sessions started
+sessions completed or recovered without restart
+• 
+• 
+• 
+• 
+19
+
+===== PAGE 20 =====
+Do not waste pilot capacity on users who merely want a demo API.
+Decision gates
+Gate A — Week 4: can one open model run persistently for one hour?
+Fail → runtime architecture is premature.
+Gate B — Week 12: can session-aware sharing improve useful session-minutes/GPU by ≥25% over a
+dedicated-runner baseline without harming quality/SLO?
+Fail → economics moat is weak.
+Gate C — Week 16: can a disconnected session resume without full cold-start for at least one model
+architecture?
+Fail → persistence is mostly marketing.
+Gate D — Week 20: can a second model integrate through the abstraction with <5 engineer-days?
+Fail → platform is actually bespoke consulting.
+Gate E — Week 24: will at least two design partners route genuine production-like traffic or sign paid
+pilots?
+Fail → stop broad infrastructure build and reassess market timing.
+Assumptions: thresholds deliberately favor learning over vanity benchmarks; customer-specific SLOs
+override generic latency targets.
+GTM, pricing, economics, team and open-source strategy
+GTM: don't sell “persistent multimodal infrastructure”
+Sell the customer outcome.
+Bad:
+Persistent multimodal AI infrastructure.
+Better:
+Turn your realtime model into a production service without building the session
+runtime yourself.
+20
+
+===== PAGE 21 =====
+Best, once benchmarked:
+Serve 2.4× more realtime sessions per GPU while preserving your latency SLO.
+Performance becomes GTM.
+Founder-led customer acquisition
+Target model labs publishing or previewing realtime video/audio/world models.
+The trigger event is usually public:
+new model release
+→ demo becomes popular
+→ API requested
+→ team discovers serving economics
+→ infrastructure work begins
+Reach the team between the third and fourth events.
+Channels:
+Channel Purpose
+GitHub model repos Find engineers actively integrating realtime models
+Hugging Face releases Discover model creators before infrastructure matures
+arXiv / model launches Detect new architectures
+Direct technical outreach Offer benchmark + deployment
+OSS runtime community Become trusted infrastructure contributor
+GPU-provider partnerships Receive customers whose workload needs higher-level orchestration
+Launch strategy
+Do not launch with 50 models.
+Launch one public benchmark:
+"How many concurrent LingBot-style realtime sessions can one H100 reliably serve?"
+Publish:
+raw traces;• 
+21
+
+===== PAGE 22 =====
+exact model revision;
+failure modes;
+direct vLLM-Omni baseline;
+latency histograms;
+state memory;
+cost/session-minute;
+source benchmark harness.
+That becomes developer distribution.
+Pricing experiments
+Use two plans initially.
+Managed usage
+BYOC
+Annual platform minimum + metered session orchestration.
+Avoid seat pricing. The product captures compute/operation value.
+Unit economics
+Current publicly advertised H100 rates provide useful reference points: Modal lists H100 SXM at \$0.001097/
+sec, roughly \$3.95/hour , while fal lists an H100 at \$4.50/hour before volume discounts. 
+Assume for modeling:
+GPU cost: \$4.50/hour
+25% additional direct infrastructure/egress overhead
+70% sellable utilization
+desired infrastructure gross margin: 70%
+Then:
+Required active-session price for 70% gross margin:
+Concurrent sessions/GPU Required price/min
+1 \$0.446
+2 \$0.223
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+Price=sessionseconds+dedicatedcapacity
+20
+• 
+• 
+• 
+• 
+COGS =GPUhr 4.50×1.25=$5.625
+22
+
+===== PAGE 23 =====
+Concurrent sessions/GPU Required price/min
+4 \$0.112
+8 \$0.056
+This is a crucial result.
+Reactor currently advertises LingBot World 2 at \$0.198/minute. That does not reveal Reactor's underlying
+GPU, concurrency, discounts or margins, but it shows that a market price in this range already exists. 
+This chart reveals why concurrency is the business.
+If the model consumes an entire H100 per user , the platform risks becoming a thin GPU reseller .
+If the scheduler safely increases sessions/GPU from 1 to 4, the company acquires substantial pricing
+flexibility.
+Worked revenue example
+Assume 500 average concurrent paid sessions, \$0.15 per active minute, 24/7 workload:
+21
+70% GM price target vs sessions per H100
+1
+2
+4
+8
+Concurrent sessions
+0.5
+0.45
+0.4
+0.35
+0.3
+0.25
+0.2
+0.15
+0.1
+0.05
+0
+Required $ / active minute
+500×60×24×30×$0.15=$3.24M/month
+23
+
+===== PAGE 24 =====
+or about \$38.9M annualized revenue.
+At four sessions/GPU, approximately 125 concurrently provisioned GPUs are required before headroom. At \
+$4.50/GPU-hour , raw GPU expense is about \$405k/month; applying the illustrative 25% overhead gives
+about \$506k/month before support and other corporate costs.
+This is intentionally a high-utilization thought experiment, not a revenue forecast.
+At one session/GPU, raw GPU expense would be roughly four times higher .
+That is the difference between an infrastructure platform with compelling economics and a GPU
+passthrough business.
+Team
+First 7–8 people:
+Role Priority Responsibility
+Distributed systems lead immediate session directory, leases, recovery
+ML inference engineer immediate runtime/model adapters, memory
+GPU performance engineer immediate profiling, concurrency
+Realtime networking engineer immediate WebRTC, jitter , backpressure
+Backend/platform engineer immediate control plane, auth, billing
+DevEx/full-stack engineer next CLI, SDK, console
+Founder/GTM technical seller immediate design partners
+SRE/security engineer after pilots production hardening
+Do not hire a large frontend team, model research organization or Kubernetes operations team first.
+Open-source strategy
+Open-source:
+Session protocol + SDK + benchmark harness + runtime adapter specification.
+Keep proprietary:
+global scheduler, session-placement optimizer, fleet performance data, managed control plane,
+billing and cross-provider capacity optimization.
+Why open the protocol?
+24
+
+===== PAGE 25 =====
+Because developers should be comfortable building against the interface without fearing lock-in.
+Why keep the scheduler closed?
+Because that is where operating data and economics compound.
+Contribute upstream to vLLM-Omni rather than maintain a hostile fork. Its runtime has already become
+substantial enough that competing with it at the engine layer would consume enormous effort. 
+Partnerships
+Priority partnerships:
+Model developers: launch API endpoints with them.
+GPU clouds: turn their undifferentiated GPU supply into higher-value realtime capacity.
+WebRTC networks: use existing TURN/edge expertise rather than building a global media network
+immediately.
+Runtime projects: contribute session abstractions and model adapters upstream.
+NVIDIA's Cosmos stack now supports multiple inference backends including vLLM-Omni, vLLM, TensorRT
+and NIM, demonstrating why runtime neutrality is strategically valuable. 
+Assumptions: sales begins developer-led; enterprise procurement is postponed until technical pull
+appears; initial margins tolerate rented GPUs rather than owning capacity.
+Risks, unresolved research and final recommendation
+The largest risk: the category becomes a feature of general compute
+Modal already serves realtime Runway workloads and supports world models; fal explicitly offers WMA;
+Reactor is directly focused on this market; AWS, Google and Microsoft continue adding realtime session
+capabilities. 
+If persistent-session scheduling creates only a 5–10% advantage, incumbents can absorb it.
+Required answer: show a large economic or reliability delta.
+Risk: open source solves the hardest runtime work
+vLLM-Omni is advancing extremely quickly. Its September/October 2026 releases already include engine-
+owned sessions, full-duplex paths, cross-stage KV transfer , world-model serving and realtime APIs. 
+This is why the company must sit above the engine and benefit from it.
+13
+22
+23
+13
+25
+
+===== PAGE 26 =====
+Risk: each model has incompatible state
+This may be the biggest technical threat to the general-platform thesis.
+If every model requires three months of custom engineering to checkpoint, migrate and schedule correctly,
+the business turns into professional services.
+The Week-20 decision gate exists specifically to test this.
+Risk: persistent workloads destroy utilization
+Long-lived state encourages GPU pinning.
+If sessions must reserve almost entire GPUs and cannot be co-located, your economics may be worse than
+ordinary serverless inference.
+This is why no GTM should begin before sessions/GPU and utilization are measured.
+Risk: "multimodal" may conceal several unrelated markets
+Voice agents, generated worlds, robotics and streaming video have different latency and quality
+requirements.
+Do not build one giant abstraction upfront.
+Start with one workload and discover the common substrate empirically.
+Risk: world-model application demand may remain niche
+Infrastructure can be technically essential but commercially small if interactive-world applications fail to
+attract users.
+Reactor's funding and fal's launches demonstrate ecosystem investment, not proof of a hundred-billion-
+dollar end market. Reactor has raised \$74M and is actively hiring into robotics/world-model serving, while
+fal is already commercializing realtime generated-video models; those are positive signals but not market
+guarantees. 
+Risk: hyperscalers commoditize transport and sessions
+Google already supports session resumption and context compression; AWS AgentCore exposes WebRTC;
+Azure supports realtime WebRTC/SIP/WebSocket. 
+Therefore transport cannot be the core intellectual property.
+24
+25
+26
+
+===== PAGE 27 =====
+The unanswered research problems worth attacking
+The deepest defensible research questions are:
+Can live model state be partially checkpointed or incrementally migrated without stopping
+generation?
+Can the scheduler predict session memory/compute demand sufficiently well to safely
+overcommit GPUs?
+Can KV/latent state be compressed with negligible perceptual quality loss?
+Can persistent sessions migrate across accelerators or runtime versions without semantic
+drift?
+Can generation cadence be scheduled against actual playback state instead of nominal
+request timing?
+Can active sessions be multiplexed across GPU partitions while preserving p99 interaction
+latency?
+These are not merely feature requests. Answers that significantly improve session density or availability
+translate directly into infrastructure economics.
+The company I would build
+Not:
+"A platform for persistent multimodal AI."
+That is too vague.
+Not:
+"The Modal for world models."
+That is positioning by analogy.
+I would build:
+A stateful inference cloud for realtime AI
+Deploy any supported realtime model as a persistent session. The platform keeps model
+state alive, packs sessions efficiently across GPUs, maintains latency/cadence SLOs, survives
+reconnects and failures, and tells you exactly what each successful session-minute costs.
+Start with realtime video/world models.
+Prove stateful session economics.
+Then expand into full-duplex multimodal models.
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+27
+
+===== PAGE 28 =====
+Then determine whether robotics, simulation or additional continuous workloads actually share enough
+substrate to justify bringing them onto the platform.
+Prioritized next experiments
+The next actions are ordered deliberately:
+Choose one open realtime world model and run direct vLLM-Omni for 60 minutes. Establish
+memory growth, cadence, state representation and GPU utilization.
+Determine the true concurrency curve. 1, 2, 4, 8 sessions/GPU, holding quality/SLO constant.
+Kill the transport mid-session. Quantify exactly what state is needed for useful resume.
+Kill the runner. Measure checkpoint/restore cost and identify uncheckpointable model state.
+Implement media-lead backpressure. Compare GPU waste and interaction responsiveness.
+Run the same abstraction on a full-duplex audio/omni model. This tests whether the session
+model generalizes.
+Interview ten model developers with live or imminent realtime products. Ask for current
+architecture, GPU spend, sessions/GPU, engineering headcount and failure modes.
+Secure two design partners before building multi-cloud scheduling.
+The most important decision criterion is simple:
+If the platform cannot produce a large improvement in useful session-minutes per GPU
+or dramatically reduce the engineering required to obtain production continuity, do not
+build it.
+If it can, the opportunity is much larger than a runtime feature. You are sitting directly on the expanding
+compute workload and can capture recurring infrastructure spend as customer usage grows—the same
+economic characteristic that made companies such as Modal and Baseten powerful, while attacking a
+newer and less-settled execution primitive.
+As of November 3, 2026, I would classify this as a high-upside, technically credible, but not yet de-risked
+company thesis. The existence of fal, Reactor , Modal and vLLM-Omni makes the bar much higher—but it
+also provides strong evidence that the workload is becoming real.
+The wedge worth proving is not multimodality itself.
+It is persistent state as a first-class cloud resource.
+[RFC] Real-Time Stateful Video Generation Serving Runtime · Issue #6227 · vllm-project/vllm-omni ·
+GitHub
+https://github.com/vllm-project/vllm-omni/issues/6227?utm_source=chatgpt.com
+fal · WMA · World Model Accelerator
+https://fal.ai/wma?utm_source=chatgpt.com
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 
+8. 
+1 3
+2 8
+28
+
+===== PAGE 29 =====
+Start and manage live sessions  |  Gemini Enterprise Agent Platform  |  Google Cloud
+Documentation
+https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/start-manage-session?
+utm_source=chatgpt.com
+Runway chooses Modal to power real-time inference for Runway Characters
+https://modal.com/blog/runway-chooses-modal-to-power-real-time-inference-for-runway-characters?utm_source=chatgpt.com
+LingBot World 2 — Specs, Pricing & Overview | Reactor
+https://www.reactor .inc/models/lingbot-world-2/info?utm_source=chatgpt.com
+Gemini Live API reference  |  Gemini Enterprise Agent Platform  |  Google Cloud Documentation
+https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/live-api?utm_source=chatgpt.com
+vllm-omni/docs/design/fullduplex.md at main · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/blob/main/docs/design/fullduplex.md?utm_source=chatgpt.com
+Amazon Bedrock AgentCore Runtime adds WebRTC support for real-time bidirectional streaming - AWS
+https://aws.amazon.com/about-aws/whats-new/2026/03/amazon-bedrock-webrtc/?utm_source=chatgpt.com
+Overview - vLLM-Omni
+https://docs.vllm.ai/projects/vllm-omni/en/stable/serving/?utm_source=chatgpt.com
+GitHub - vllm-project/vllm-omni: A framework for efficient model inference with omni-modality models ·
+GitHub
+https://github.com/vllm-project/vllm-omni?utm_source=chatgpt.com
+[RFC]: World Model Runtime — October 2026 Roadmap · Issue #8659 · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/issues/8659?utm_source=chatgpt.com
+vllm-omni/docs/serving/realtime_duplex_api.md at main · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/blob/main/docs/serving/realtime_duplex_api.md?utm_source=chatgpt.com
+[RFC]: Duplex Request Metrics · Issue #6614 · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/issues/6614?utm_source=chatgpt.com
+Pricing: Pay per second for GPUs and CPUs | Modal
+https://modal.com/pricing?utm_source=chatgpt.com
+Build World Models for Interactive Simulation with NVIDIA Cosmos | NVIDIA Technical Blog
+https://developer .nvidia.com/blog/build-world-models-for-interactive-simulation-with-nvidia-cosmos/?utm_source=chatgpt.com
+Member of Technical Staff, Robotics — Reactor
+https://www.reactor .inc/careers/549304?utm_source=chatgpt.com
+4 16 25
+5 23
+6 21
+7
+9 12
+10
+11
+13
+14
+15 17 19
+18
+20
+22
+24
+29

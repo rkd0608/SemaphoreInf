@@ -1,0 +1,574 @@
+(MainProcess pid=6) INFO 11-04 01:22:56 [logo.py:52]        █     █     █▄   ▄█       ▄▀▀▀▀▄ █▄   ▄█ █▄    █ ▀█▀ 
+(MainProcess pid=6) INFO 11-04 01:22:56 [logo.py:52]  ▄▄ ▄█ █     █     █ ▀▄▀ █  ▄▄▄  █    █ █ ▀▄▀ █ █ ▀▄  █  █  
+(MainProcess pid=6) INFO 11-04 01:22:56 [logo.py:52]   █▄█▀ █     █     █     █       █    █ █     █ █   ▀▄█  █  
+(MainProcess pid=6) INFO 11-04 01:22:56 [logo.py:52]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀        ▀▀▀▀  ▀     ▀ ▀     ▀ ▀▀▀ 
+(MainProcess pid=6) INFO 11-04 01:22:56 [logo.py:52] 
+(APIServer pid=6) INFO 11-04 01:22:56 [api_utils.py:347] vLLM server version 0.32.0, serving model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728
+(APIServer pid=6) INFO 11-04 01:22:56 [api_utils.py:286] non-default args: {'model_tag': '/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', 'host': '127.0.0.1', 'port': 8099, 'model': '/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', 'trust_remote_code': True, 'served_model_name': ['openbmb/MiniCPM-o-4_5']}
+(APIServer pid=6) WARNING 11-04 01:22:57 [config_factory.py:317] Inferred model type minicpmo is not registered to an Omni pipeline
+(APIServer pid=6) INFO 11-04 01:22:57 [omni_base.py:211] [DuplexOmni] Initializing with model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728
+(APIServer pid=6) INFO 11-04 01:22:57 [omni_engine_base.py:166] [OmniEngine] Initializing with model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728
+(APIServer pid=6) WARNING 11-04 01:22:57 [config_factory.py:317] Inferred model type minicpmo is not registered to an Omni pipeline
+(APIServer pid=6) WARNING 11-04 01:22:57 [config_factory.py:317] Inferred model type minicpmo is not registered to an Omni pipeline
+(APIServer pid=6) INFO 11-04 01:22:57 [omni_engine_base.py:321] [OmniEngine] Launching Orchestrator thread with 3 stages
+(APIServer pid=6) INFO 11-04 01:22:57 [initialization.py:443] Loaded OmniTransferConfig with 1 connector configurations
+(APIServer pid=6) INFO 11-04 01:23:09 [model.py:733] Resolved architecture: MiniCPMO45OmniForConditionalGeneration
+(APIServer pid=6) INFO 11-04 01:23:09 [model.py:2152] Using max model len 40960
+(APIServer pid=6) WARNING 11-04 01:23:09 [model.py:1103] Model does not support mm_device_do_normalize, forcing mm_device_do_normalize = False.
+(APIServer pid=6) INFO 11-04 01:23:11 [scheduler.py:307] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(APIServer pid=6) INFO 11-04 01:23:11 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=6) INFO 11-04 01:23:11 [model.py:733] Resolved architecture: MiniCPMO45OmniForConditionalGeneration
+(APIServer pid=6) INFO 11-04 01:23:11 [model.py:2152] Using max model len 4096
+(APIServer pid=6) WARNING 11-04 01:23:11 [model.py:1103] Model does not support mm_device_do_normalize, forcing mm_device_do_normalize = False.
+(APIServer pid=6) INFO 11-04 01:23:11 [model.py:2152] Using max model len 4096
+(APIServer pid=6) INFO 11-04 01:23:11 [scheduler.py:307] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(APIServer pid=6) INFO 11-04 01:23:11 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=6) INFO 11-04 01:23:23 [model.py:733] Resolved architecture: MiniCPMO45Code2Wav
+(APIServer pid=6) WARNING 11-04 01:23:23 [model.py:2660] User-specified max_model_len (65536) is greater than the derived max_model_len (max_position_embeddings=40960.0 or model_max_length=None in model's config.json). VLLM_ALLOW_LONG_MAX_MODEL_LEN must be used with extreme caution. If the model uses relative position encoding (RoPE), positions exceeding derived_max_model_len lead to nan. If the model uses absolute position encoding, positions exceeding derived_max_model_len will cause a CUDA array out-of-bounds error.
+(APIServer pid=6) INFO 11-04 01:23:23 [model.py:2152] Using max model len 65536
+(APIServer pid=6) WARNING 11-04 01:23:23 [arg_utils.py:3005] This model does not officially support disabling chunked prefill. Disabling this manually may cause the engine to crash or produce incorrect outputs.
+(APIServer pid=6) WARNING 11-04 01:23:23 [vllm.py:1703] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(APIServer pid=6) WARNING 11-04 01:23:23 [vllm.py:1727] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(APIServer pid=6) INFO 11-04 01:23:23 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=6) INFO 11-04 01:23:23 [vllm.py:1929] Cudagraph is disabled under eager mode
+(APIServer pid=6) INFO 11-04 01:23:23 [compilation.py:317] Enabled custom fusions: norm_quant, act_quant
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:38 [core.py:133] Initializing a V1 LLM engine (v0.32.0) with config: model='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', speculative_config=None, tokenizer='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=True, dtype=torch.bfloat16, max_seq_len=40960, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=openbmb/MiniCPM-o-4_5, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::mamba_mixer', 'vllm::short_conv', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::qwen4_exp_qsa_prepare_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [16384], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 32, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:38 [parallel_state.py:1906] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_50f3b1f8a43143f2a5d8277c3cddef96 backend=nccl
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:39 [parallel_state.py:2350] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:40 [topk_topp_sampler.py:124] Using FlashInfer for top-p & top-k sampling.
+[transformers] `MiniCPMOProcessor` defines `image_processor_class = 'AutoImageProcessor'`, which is deprecated. Register the correct mapping in `AutoImageProcessor` instead.
+[transformers] Requested torchvision backend is not available. Falling back to pil backend.
+[transformers] `MiniCPMOProcessor` defines `feature_extractor_class = 'WhisperFeatureExtractor'`, which is deprecated. Register the correct mapping in `AutoFeatureExtractor` instead.
+[transformers] Image processor MiniCPMVImageProcessor: kwargs ['max_slice_nums'] were applied for backward compatibility. To avoid this warning, add them to valid_kwargs: create a custom TypedDict extending ImagesKwargs with these keys and set it as the `valid_kwargs` class attribute.
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:23:53 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:23:53 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:53 [gpu_model_runner.py:5039] Starting to load model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728...
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:54 [cuda.py:446] Using AttentionBackendEnum.TRITON_ATTN backend.
+[transformers] `MiniCPMOProcessor` defines `audio_processor_class = 'AutoFeatureExtractor'`, which is deprecated. Register the correct mapping in `AutoFeatureExtractor` instead.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:55 [base_loader.py:82] Initializing model took 1.334195 seconds
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:55 [weight_utils.py:1108] Filesystem type for checkpoints: 9P. Checkpoint size: 17.46 GiB. Available RAM: 24.89 GiB.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:23:55 [weight_utils.py:1131] Auto-prefetch is disabled because the filesystem (9P) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/4 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards:  25% Completed | 1/4 [00:02<00:06,  2.14s/it]
+Loading safetensors checkpoint shards:  50% Completed | 2/4 [00:03<00:03,  1.95s/it]
+Loading safetensors checkpoint shards:  75% Completed | 3/4 [00:05<00:01,  1.98s/it]
+Loading safetensors checkpoint shards: 100% Completed | 4/4 [00:07<00:00,  1.71s/it]
+Loading safetensors checkpoint shards: 100% Completed | 4/4 [00:07<00:00,  1.82s/it]
+
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:08 [minicpmo_4_5_omni_llm.py:5004] Captured MiniCPM-o streaming audio encoder CUDA graphs: unit_frames=104 batch_sizes=(1, 2, 4, 8, 16, 32) cache_buckets=(250, 500, 750, 900) pinned_h2d=False, took 3.59 GiB
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:09 [default_loader.py:501] Loading weights took 13.73 seconds
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:10 [gpu_model_runner.py:5149] Model loading took 20.42 GiB memory and 15.944171 seconds
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:10 [gpu_model_runner.py:260] Model-local KV (outside the paged manager): 140.62 MiB across 1 declaration(s) at max_num_seqs=16
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:10 [gpu_model_runner.py:267]   thinker.apm.whisper_encoder_self_attn: 140.62 MiB (1 rows from fixed(1; one EncoderDecoderCache per streaming session, encoder runs at batch size 1) x 140.62 MiB/row, scope=session, 1500 positions from embed_positions rows (max_source_positions))
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:24:10 [torch_utils.py:283] OMP_NUM_THREADS=4 is set; leaving Torch threads at 4 for serving. Multi-threaded torch CPU ops during serving can degrade performance through spin-wait contention and cgroup CPU-quota throttling.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:10 [utils.py:347] Using LBNHC KV cache layout.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:11 [gpu_model_runner.py:6165] Encoder cache will be initialized with a budget of 16384 tokens, and profiled with 4 video items of the maximum feature size.
+[transformers] `use_return_dict` is deprecated! Use `return_dict` instead!
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:12 [encoder_cudagraph.py:208] EncoderCudaGraphManager initialized with paths={'default': [16384]}, max_batch_size=1, max_frames_per_batch=0, use_dp=False, capture_axes=()
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:12 [encoder_cudagraph.py:269] Encoder CUDA graph capture complete. Captured 1 graphs across 1 paths.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:13 [monitor.py:40] [backbone] Starting torch.compile
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:19 [backends.py:1104] [backbone] Using cache directory: /root/.cache/vllm/torch_compile_cache/0325c028b1/rank_0_0/backbone for vLLM's torch.compile
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:19 [backends.py:1166] [backbone] Dynamo bytecode transform time: 6.02 s
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:40 [backends.py:398] [backbone] Compiling a graph for compile range (1, 16384) takes 20.67 s
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:43 [backends.py:927] collected artifacts: 37 entries, 4 artifacts, 8001195 bytes total
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:43 [decorators.py:743] [backbone] saved AOT compiled function to /root/.cache/vllm/torch_compile_cache/torch_aot_compile/2a4714e3b10ab77ac77adbbe877005c62c15169ae411fd6f726594282ec57246/rank_0_0/model
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:43 [monitor.py:62] [backbone] torch.compile took 30.03 s in total
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:43 [monitor.py:91] [backbone] Initial profiling/warmup run took 0.15 s
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:49 [gpu_model_runner.py:6369] Profiling CUDA graph memory: PIECEWISE=7 (largest=32), FULL=5 (largest=16)
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:52 [gpu_model_runner.py:6474] Estimated CUDA graph memory: 0.08 GiB total
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:52 [base.py:267] Available KV cache memory: 8.47 GiB (device-level profiling)
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:52 [base.py:300] Reserved 0.08 GiB for CUDA graphs out of this stage's KV budget; raise --gpu-memory-utilization from 0.5500 to 0.5511 to keep the previous KV size, or set VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0 to leave the graph pool unreserved.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:52 [kv_cache_utils.py:2327] GPU KV cache size: 61,728 tokens, Maximum concurrency for 40,960 tokens per request: 1.51x
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:24:52 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:24:52 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:24:52 [kernel_warmup.py:176] JIT kernel warmup starting.
+JIT kernel warmup (57 compile keys):   0%|          | 0/5 [00:00<?, ?kernel/s]JIT kernel warmup (57 compile keys):  20%|██        | 1/5 [00:04<00:19,  4.76s/kernel, _DecoratedTritonJitKernel (8 keys)]JIT kernel warmup (57 compile keys):  40%|████      | 2/5 [00:05<00:06,  2.30s/kernel, _DecoratedTritonJitKernel (12 keys)]JIT kernel warmup (57 compile keys):  60%|██████    | 3/5 [00:08<00:05,  2.50s/kernel, _DecoratedTritonJitKernel (24 keys)]JIT kernel warmup (57 compile keys):  80%|████████  | 4/5 [00:10<00:02,  2.40s/kernel, _DecoratedTritonJitKernel (12 keys)]JIT kernel warmup (57 compile keys): 100%|██████████| 5/5 [00:10<00:00,  2.08s/kernel, ComputeSlotMappingKernel (1 keys)]  
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:03 [kernel_warmup.py:189] JIT kernel warmup finished in 10.43s.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:03 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:03 [kernel_warmup.py:460] Using FlashInfer autotune cache file: /root/.cache/vllm/flashinfer_autotune_cache/0.7.0.post1/90a/07b3c64539679cc7cd8ad78e06fe0d8900da47319e4fc1be736095c9606a9f54/autotune_configs_dp0_rank0.json
+2026-11-04 01:25:03,172 - INFO - autotuner.py:1046 - flashinfer.jit: [Autotuner]: Autotuning process starts ...
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:03 [kernel_warmup.py:367] Running FlashInfer autotune with 16384 tokens and token buckets (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 8192, 16384).
+2026-11-04 01:25:03,187 - INFO - autotuner.py:1069 - flashinfer.jit: [Autotuner]: Autotuning process ends
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:03 [gpu_model_runner.py:6535] Rank 0: Torch profiler disabled for CUDA graph capture
+Capturing CUDA graphs (mixed prefill-decode, PIECEWISE):   0%|          | 0/7 [00:00<?, ?it/s]Capturing CUDA graphs (mixed prefill-decode, PIECEWISE):  43%|████▎     | 3/7 [00:00<00:00, 24.51it/s]Capturing CUDA graphs (mixed prefill-decode, PIECEWISE): 100%|██████████| 7/7 [00:00<00:00, 27.50it/s]Capturing CUDA graphs (mixed prefill-decode, PIECEWISE): 100%|██████████| 7/7 [00:00<00:00, 27.02it/s]
+Capturing CUDA graphs (decode, FULL):   0%|          | 0/5 [00:00<?, ?it/s]Capturing CUDA graphs (decode, FULL):  80%|████████  | 4/5 [00:00<00:00, 27.96it/s]Capturing CUDA graphs (decode, FULL): 100%|██████████| 5/5 [00:00<00:00,  7.85it/s]
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:05 [gpu_model_runner.py:6581] Graph capturing finished in 2 secs, took 0.08 GiB
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:05 [gpu_worker.py:971] CUDA graph pool memory: 0.08 GiB (actual), 0.08 GiB (estimated), difference: 0.0 GiB (4.7%).
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:05 [gpu_worker.py:1034] Free memory on device (78.66/79.17 GiB) on startup. Desired GPU memory utilization is (0.55, 43.54 GiB). Actual usage is 27.32 GiB for consumed memory (weights + non-torch), 14.31 GiB for peak activation, and 0.08 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=1810070016` (1.69 GiB) to fit into requested memory, or `--kv-cache-memory=39511685632` (36.8 GiB) to fully utilize gpu memory. Current kv cache memory in use is 8.47 GiB.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:05 [jit_monitor.py:84] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:06 [core.py:395] init engine (profile, create kv cache, warmup model) took 55.58 s (compilation: 30.03 s)
+(StageEngineCoreProc_stage0_replica0 pid=100) WARNING 11-04 01:25:06 [scheduler.py:244] Using custom scheduler class vllm_omni.core.sched.omni_ar_scheduler.OmniARAsyncScheduler. This scheduler interface is not public and compatibility may not be maintained. If you have subclassed Scheduler instead of AsyncScheduler, you will see degraded performance due to async scheduling being disabled.
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:06 [factory.py:46] Created connector: SharedMemoryConnector
+(StageEngineCoreProc_stage0_replica0 pid=100) INFO 11-04 01:25:06 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=6) INFO 11-04 01:25:06 [stage_engine_core_client.py:169] [StageEngineCoreClient] stage-0 [rep-0] initializing EngineCore
+(APIServer pid=6) INFO 11-04 01:25:07 [stage_engine_core_client.py:229] [StageEngineCoreClient] stage-0 [rep-0] EngineCore running
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:22 [core.py:133] Initializing a V1 LLM engine (v0.32.0) with config: model='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', speculative_config=None, tokenizer='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=True, dtype=torch.bfloat16, max_seq_len=4096, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=openbmb/MiniCPM-o-4_5, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::mamba_mixer', 'vllm::short_conv', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::qwen4_exp_qsa_prepare_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [8192], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 32, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:22 [parallel_state.py:1906] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_5589dfe7a83449b38ac44ea2d49078e1 backend=nccl
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:22 [parallel_state.py:2350] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:24 [topk_topp_sampler.py:124] Using FlashInfer for top-p & top-k sampling.
+[transformers] `MiniCPMOProcessor` defines `image_processor_class = 'AutoImageProcessor'`, which is deprecated. Register the correct mapping in `AutoImageProcessor` instead.
+[transformers] Requested torchvision backend is not available. Falling back to pil backend.
+[transformers] `MiniCPMOProcessor` defines `feature_extractor_class = 'WhisperFeatureExtractor'`, which is deprecated. Register the correct mapping in `AutoFeatureExtractor` instead.
+[transformers] Image processor MiniCPMVImageProcessor: kwargs ['max_slice_nums'] were applied for backward compatibility. To avoid this warning, add them to valid_kwargs: create a custom TypedDict extending ImagesKwargs with these keys and set it as the `valid_kwargs` class attribute.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:36 [factory.py:46] Created connector: SharedMemoryConnector
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:36 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:36 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:36 [gpu_model_runner.py:5039] Starting to load model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728...
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:36 [minicpmo_4_5_omni_tts.py:371] MiniCPM-o Talker codec sampling {'seed': 42, 'temperature': 0.8, 'top_k': 100, 'top_p': 0.8, 'repetition_penalty': 1.05, 'min_tokens': 50, 'max_tokens': 2048} (from {'seed': 'default', 'temperature': 'tts_config', 'top_k': 'tts_config', 'top_p': 'tts_config', 'repetition_penalty': 'tts_config', 'min_tokens': 'default', 'max_tokens': 'default'})
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:36 [cuda.py:506] Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN', 'FLEX_ATTENTION'].
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:36 [flash_attn.py:1117] Using FlashAttention version 3
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:37 [base_loader.py:82] Initializing model took 0.239343 seconds
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:37 [weight_utils.py:1108] Filesystem type for checkpoints: 9P. Checkpoint size: 17.46 GiB. Available RAM: 22.11 GiB.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:37 [weight_utils.py:1131] Auto-prefetch is disabled because the filesystem (9P) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/4 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards: 100% Completed | 4/4 [00:00<00:00, 193.83it/s]
+
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:37 [default_loader.py:501] Loading weights took 0.21 seconds
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:38 [gpu_model_runner.py:5149] Model loading took 0.65 GiB memory and 1.259562 seconds
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:38 [gpu_model_runner.py:226] CUDAGraphWrapper.talker defines gpu_resident_buffer_keys but CUDAGraphWrapper does not expose them; the runner reads these on CUDAGraphWrapper.
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:38 [torch_utils.py:283] OMP_NUM_THREADS=4 is set; leaving Torch threads at 4 for serving. Multi-threaded torch CPU ops during serving can degrade performance through spin-wait contention and cgroup CPU-quota throttling.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:39 [utils.py:347] Using LBNHC KV cache layout.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:39 [gpu_model_runner.py:6138] Skipping memory profiling for multimodal encoder and encoder cache.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:39 [monitor.py:40] [backbone] Starting torch.compile
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:42 [backends.py:1104] [backbone] Using cache directory: /root/.cache/vllm/torch_compile_cache/684601b44e/rank_0_0/backbone for vLLM's torch.compile
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:42 [backends.py:1166] [backbone] Dynamo bytecode transform time: 2.71 s
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:47 [backends.py:398] [backbone] Compiling a graph for compile range (1, 8192) takes 4.46 s
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:48 [backends.py:927] collected artifacts: 21 entries, 4 artifacts, 5101558 bytes total
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:48 [decorators.py:743] [backbone] saved AOT compiled function to /root/.cache/vllm/torch_compile_cache/torch_aot_compile/e2991ac339c600b29377aabd1403913863c9ec7e9d350e355fdbb75198e99272/rank_0_0/model
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:48 [monitor.py:62] [backbone] torch.compile took 8.95 s in total
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:48 [monitor.py:91] [backbone] Initial profiling/warmup run took 0.07 s
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:53 [kv_cache_utils.py:2327] GPU KV cache size: 69,904 tokens, Maximum concurrency for 4,096 tokens per request: 17.07x
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:53 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:25:53 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:53 [kernel_warmup.py:176] JIT kernel warmup starting.
+JIT kernel warmup (57 compile keys):   0%|          | 0/5 [00:00<?, ?kernel/s]JIT kernel warmup (57 compile keys):  20%|██        | 1/5 [00:01<00:04,  1.21s/kernel, _DecoratedTritonJitKernel (8 keys)]JIT kernel warmup (57 compile keys):  40%|████      | 2/5 [00:01<00:01,  1.55kernel/s, _DecoratedTritonJitKernel (12 keys)]JIT kernel warmup (57 compile keys):  60%|██████    | 3/5 [00:03<00:02,  1.33s/kernel, _DecoratedTritonJitKernel (24 keys)]JIT kernel warmup (57 compile keys):  80%|████████  | 4/5 [00:04<00:01,  1.04s/kernel, _DecoratedTritonJitKernel (12 keys)]JIT kernel warmup (57 compile keys): 100%|██████████| 5/5 [00:04<00:00,  1.17kernel/s, ComputeSlotMappingKernel (1 keys)]  
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:57 [kernel_warmup.py:189] JIT kernel warmup finished in 4.29s.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:57 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:57 [kernel_warmup.py:460] Using FlashInfer autotune cache file: /root/.cache/vllm/flashinfer_autotune_cache/0.7.0.post1/90a/c13addd885d13c7e474880c5823ad3384d3780b2cd7a50c51ad790301bba8869/autotune_configs_dp0_rank0.json
+2026-11-04 01:25:57,895 - INFO - autotuner.py:1046 - flashinfer.jit: [Autotuner]: Autotuning process starts ...
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:57 [kernel_warmup.py:367] Running FlashInfer autotune with 8192 tokens and token buckets (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 8192).
+2026-11-04 01:25:57,902 - INFO - autotuner.py:1069 - flashinfer.jit: [Autotuner]: Autotuning process ends
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:57 [gpu_model_runner.py:6535] Rank 0: Torch profiler disabled for CUDA graph capture
+Capturing CUDA graphs (mixed prefill-decode, PIECEWISE):   0%|          | 0/7 [00:00<?, ?it/s]Capturing CUDA graphs (mixed prefill-decode, PIECEWISE):  57%|█████▋    | 4/7 [00:00<00:00, 35.92it/s]Capturing CUDA graphs (mixed prefill-decode, PIECEWISE): 100%|██████████| 7/7 [00:00<00:00, 42.32it/s]
+Capturing CUDA graphs (decode, FULL):   0%|          | 0/5 [00:00<?, ?it/s]Capturing CUDA graphs (decode, FULL): 100%|██████████| 5/5 [00:00<00:00, 77.53it/s]
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:59 [gpu_model_runner.py:6581] Graph capturing finished in 1 secs, took 0.08 GiB
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:25:59 [jit_monitor.py:84] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:26:00 [core.py:395] init engine (profile, create kv cache, warmup model) took 20.92 s (compilation: 8.95 s)
+(StageEngineCoreProc_stage1_replica0 pid=353) WARNING 11-04 01:26:00 [scheduler.py:244] Using custom scheduler class vllm_omni.core.sched.omni_ar_scheduler.OmniARAsyncScheduler. This scheduler interface is not public and compatibility may not be maintained. If you have subclassed Scheduler instead of AsyncScheduler, you will see degraded performance due to async scheduling being disabled.
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:26:00 [fast_allocate.py:95] Decode allocate_slots fast path enabled (block_size=16)
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:26:00 [factory.py:46] Created connector: SharedMemoryConnector
+(StageEngineCoreProc_stage1_replica0 pid=353) INFO 11-04 01:26:00 [kernel.py:467] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=6) INFO 11-04 01:26:00 [stage_engine_core_client.py:169] [StageEngineCoreClient] stage-1 [rep-0] initializing EngineCore
+(APIServer pid=6) INFO 11-04 01:26:00 [stage_engine_core_client.py:229] [StageEngineCoreClient] stage-1 [rep-0] EngineCore running
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:15 [core.py:133] Initializing a V1 LLM engine (v0.32.0) with config: model='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', speculative_config=None, tokenizer='/__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=True, dtype=torch.bfloat16, max_seq_len=65536, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=True, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=openbmb/MiniCPM-o-4_5, enable_prefix_caching=False, enable_chunked_prefill=False, pooler_config=None, compilation_config={'mode': <CompilationMode.NONE: 0>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['all'], 'ir_enable_torch_wrap': False, 'splitting_ops': [], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [65536], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.NONE: 0>, 'cudagraph_num_of_warmups': 0, 'cudagraph_capture_sizes': [], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 0, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_cutedsl_warmup=True, enable_jit_warmup=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:15 [parallel_state.py:1906] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_e5d91ddcf8ce4b9bab63ed076aaf4ec0 backend=nccl
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:15 [parallel_state.py:2350] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:16 [topk_topp_sampler.py:124] Using FlashInfer for top-p & top-k sampling.
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:16 [factory.py:46] Created connector: SharedMemoryConnector
+(StageEngineCoreProc_stage2_replica0 pid=554) WARNING 11-04 01:26:16 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage2_replica0 pid=554) WARNING 11-04 01:26:16 [base.py:338] [LLM Worker 0] Sleep Mode DISABLED.
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:16 [gpu_model_runner.py:5039] Starting to load model /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728...
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:17 [base_loader.py:82] Initializing model took 0.064070 seconds
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:17 [weight_utils.py:1108] Filesystem type for checkpoints: 9P. Checkpoint size: 17.46 GiB. Available RAM: 20.29 GiB.
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:17 [weight_utils.py:1131] Auto-prefetch is disabled because the filesystem (9P) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/4 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards: 100% Completed | 4/4 [00:00<00:00, 194.75it/s]
+
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:17 [minicpmo_4_5_code2wav.py:1543] MiniCPM-o Code2Wav: ordinary TF32 enabled for CFM DiT GEMMs
+(StageEngineCoreProc_stage2_replica0 pid=554) INFO 11-04 01:26:17 [step_audio2_token2wav.py:183] Loading Token2Wav models from: /__modal/volumes/vo-zlkNEkib9Ovs0QCHVEOs3u/hf/hub/models--openbmb--MiniCPM-o-4_5/snapshots/eb4141de24550a3a1a4082f718be58f46b761728/assets/token2wav
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331] StageEngineCoreProc failed to start.
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331] Traceback (most recent call last):
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_core_proc.py", line 282, in run_stage_core
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     engine_core = StageEngineCoreProc(
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                   ^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_core_proc.py", line 142, in __init__
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     super().__init__(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1194, in __init__
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     super().__init__(
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 144, in __init__
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self.model_executor = executor_class(vllm_config)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/abstract.py", line 126, in __init__
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self._init_executor()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/uniproc_executor.py", line 74, in _init_executor
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self.driver_worker.load_model()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/worker/base.py", line 92, in load_model
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     res = super().load_model(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_worker.py", line 594, in load_model
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self.model_runner.load_model(load_dummy_weights=load_dummy_weights)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/worker/gpu_model_runner.py", line 192, in load_model
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     super().load_model(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_model_runner.py", line 5057, in load_model
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self.model = model or model_loader.load_model(
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                           ^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/model_loader/base_loader.py", line 88, in load_model
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self.load_weights(model, model_config)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return func(*args, **kwargs)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/model_loader/default_loader.py", line 498, in load_weights
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     loaded_weights = model.load_weights(self.get_all_weights(model_config, model))
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py", line 1504, in load_weights
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self._build_backend()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py", line 1551, in _build_backend
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     token2wav = Token2wav(
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                 ^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_token2wav.py", line 81, in __init__
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     self._core._ensure_models_loaded()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/step_audio2/step_audio2_token2wav.py", line 190, in _ensure_models_loaded
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     configs = load_hyperpyyaml(f)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]               ^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/hyperpyyaml/core.py", line 188, in load_hyperpyyaml
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     hparams = yaml.load(yaml_stream, Loader=loader)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/yaml/__init__.py", line 81, in load
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     return loader.get_single_data()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/constructor.py", line 117, in get_single_data
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     node = self.composer.get_single_node()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 77, in get_single_node
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     document = self.compose_document()
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]                ^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 100, in compose_document
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     node = self.compose_node(None, None)
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]   File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 121, in compose_node
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]     if self.loader.max_depth and self.depth > self.loader.max_depth:
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331]        ^^^^^^^^^^^^^^^^^^^^^
+(StageEngineCoreProc_stage2_replica0 pid=554) ERROR 11-04 01:26:20 [stage_engine_core_proc.py:331] AttributeError: 'Loader' object has no attribute 'max_depth'
+Process StageEngineCoreProc_stage2_replica0:
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/multiprocessing/process.py", line 314, in _bootstrap
+    self.run()
+  File "/usr/lib/python3.12/multiprocessing/process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_core_proc.py", line 282, in run_stage_core
+    engine_core = StageEngineCoreProc(
+                  ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_core_proc.py", line 142, in __init__
+    super().__init__(*args, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1194, in __init__
+    super().__init__(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 144, in __init__
+    self.model_executor = executor_class(vllm_config)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/abstract.py", line 126, in __init__
+    self._init_executor()
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/uniproc_executor.py", line 74, in _init_executor
+    self.driver_worker.load_model()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/worker/base.py", line 92, in load_model
+    res = super().load_model(*args, **kwargs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_worker.py", line 594, in load_model
+    self.model_runner.load_model(load_dummy_weights=load_dummy_weights)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/worker/gpu_model_runner.py", line 192, in load_model
+    super().load_model(*args, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_model_runner.py", line 5057, in load_model
+    self.model = model or model_loader.load_model(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/model_loader/base_loader.py", line 88, in load_model
+    self.load_weights(model, model_config)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/model_loader/default_loader.py", line 498, in load_weights
+    loaded_weights = model.load_weights(self.get_all_weights(model_config, model))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py", line 1504, in load_weights
+    self._build_backend()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_code2wav.py", line 1551, in _build_backend
+    token2wav = Token2wav(
+                ^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_token2wav.py", line 81, in __init__
+    self._core._ensure_models_loaded()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/models/step_audio2/step_audio2_token2wav.py", line 190, in _ensure_models_loaded
+    configs = load_hyperpyyaml(f)
+              ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/hyperpyyaml/core.py", line 188, in load_hyperpyyaml
+    hparams = yaml.load(yaml_stream, Loader=loader)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/yaml/__init__.py", line 81, in load
+    return loader.get_single_data()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/constructor.py", line 117, in get_single_data
+    node = self.composer.get_single_node()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 77, in get_single_node
+    document = self.compose_document()
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 100, in compose_document
+    node = self.compose_node(None, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/ruamel/yaml/composer.py", line 121, in compose_node
+    if self.loader.max_depth and self.depth > self.loader.max_depth:
+       ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'Loader' object has no attribute 'max_depth'
+[rank0]:[W1104 01:26:21.844920095 ProcessGroupNCCL.cpp:1624] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())
+(APIServer pid=6) INFO 11-04 01:26:22 [utils.py:628] [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage2_replica0
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313] [StageRuntime] Stage initialization failed; shutting down 2 initialized client(s)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313] Traceback (most recent call last):
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 300, in initialize
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     initialized_clients = self._initialize_stage_replicas(stage_plans, self._stage_init_timeout)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1020, in _initialize_stage_replicas
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     raise primary_exc
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 981, in _init_group
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     client = self._initialize_replica(
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]              ^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1211, in _initialize_replica
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     return self._initialize_local_llm_replica(plan, stage_init_timeout)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1254, in _initialize_local_llm_replica
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     with self.launch_stage_engines(
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/lib/python3.12/contextlib.py", line 137, in __enter__
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     return next(self.gen)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]            ^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 472, in launch_stage_engines
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     launch_context.__exit__(None, None, None)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     next(self.gen)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_startup.py", line 1244, in launch_stage_replica
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     wait_for_engine_startup_with_deadline(
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_init_deadline.py", line 70, in wait_for_engine_startup_with_deadline
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     wait_for_engine_startup(handshake_socket, core_engines, parallel_config, coordinated_dp, cache_config, launch)
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1431, in wait_for_engine_startup
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313]     raise RuntimeError(
+(APIServer pid=6) ERROR 11-04 01:26:22 [stage_runtime.py:313] RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+(APIServer pid=6) INFO 11-04 01:26:22 [core_client.py:770] [shutdown] MPClient: start timeout=default
+(APIServer pid=6) INFO 11-04 01:26:22 [core_client.py:772] [shutdown] MPClient: stopping engine manager
+(APIServer pid=6) INFO 11-04 01:26:22 [utils.py:628] [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage1_replica0
+(APIServer pid=6) INFO 11-04 01:26:26 [core_client.py:774] [shutdown] MPClient: engine manager stopped
+(APIServer pid=6) INFO 11-04 01:26:26 [core_client.py:775] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=6) INFO 11-04 01:26:26 [core_client.py:777] [shutdown] MPClient: complete
+(APIServer pid=6) INFO 11-04 01:26:26 [core_client.py:770] [shutdown] MPClient: start timeout=default
+(APIServer pid=6) INFO 11-04 01:26:26 [utils.py:628] [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage0_replica0
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502] [OmniEngine] Orchestrator thread crashed
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502] Traceback (most recent call last):
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 496, in _bootstrap_orchestrator
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     loop.run_until_complete(_run_orchestrator())
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/lib/python3.12/asyncio/base_events.py", line 687, in run_until_complete
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     return future.result()
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]            ^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 469, in _run_orchestrator
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     self._initialize_stages(stage_init_timeout)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 412, in _initialize_stages
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     self._runtime.initialize()
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 319, in initialize
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     raise exc
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 300, in initialize
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     initialized_clients = self._initialize_stage_replicas(stage_plans, self._stage_init_timeout)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1020, in _initialize_stage_replicas
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     raise primary_exc
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 981, in _init_group
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     client = self._initialize_replica(
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]              ^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1211, in _initialize_replica
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     return self._initialize_local_llm_replica(plan, stage_init_timeout)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1254, in _initialize_local_llm_replica
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     with self.launch_stage_engines(
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/lib/python3.12/contextlib.py", line 137, in __enter__
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     return next(self.gen)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]            ^^^^^^^^^^^^^^
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 472, in launch_stage_engines
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     launch_context.__exit__(None, None, None)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     next(self.gen)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_startup.py", line 1244, in launch_stage_replica
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     wait_for_engine_startup_with_deadline(
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_init_deadline.py", line 70, in wait_for_engine_startup_with_deadline
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     wait_for_engine_startup(handshake_socket, core_engines, parallel_config, coordinated_dp, cache_config, launch)
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1431, in wait_for_engine_startup
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502]     raise RuntimeError(
+(APIServer pid=6) ERROR 11-04 01:26:30 [omni_engine_base.py:502] RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+(APIServer pid=6) INFO 11-04 01:26:30 [omni_engine_base.py:928] [OmniEngine] Shutting down Orchestrator
+Exception in thread orchestrator:
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 496, in _bootstrap_orchestrator
+    loop.run_until_complete(_run_orchestrator())
+  File "/usr/lib/python3.12/asyncio/base_events.py", line 687, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 469, in _run_orchestrator
+    self._initialize_stages(stage_init_timeout)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 412, in _initialize_stages
+    self._runtime.initialize()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 319, in initialize
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 300, in initialize
+    initialized_clients = self._initialize_stage_replicas(stage_plans, self._stage_init_timeout)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1020, in _initialize_stage_replicas
+    raise primary_exc
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 981, in _init_group
+    client = self._initialize_replica(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1211, in _initialize_replica
+    return self._initialize_local_llm_replica(plan, stage_init_timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1254, in _initialize_local_llm_replica
+    with self.launch_stage_engines(
+  File "/usr/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 472, in launch_stage_engines
+    launch_context.__exit__(None, None, None)
+  File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_startup.py", line 1244, in launch_stage_replica
+    wait_for_engine_startup_with_deadline(
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_init_deadline.py", line 70, in wait_for_engine_startup_with_deadline
+    wait_for_engine_startup(handshake_socket, core_engines, parallel_config, coordinated_dp, cache_config, launch)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1431, in wait_for_engine_startup
+    raise RuntimeError(
+RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 496, in _bootstrap_orchestrator
+    loop.run_until_complete(_run_orchestrator())
+  File "/usr/lib/python3.12/asyncio/base_events.py", line 687, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 469, in _run_orchestrator
+    self._initialize_stages(stage_init_timeout)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 412, in _initialize_stages
+    self._runtime.initialize()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 319, in initialize
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 300, in initialize
+    initialized_clients = self._initialize_stage_replicas(stage_plans, self._stage_init_timeout)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1020, in _initialize_stage_replicas
+    raise primary_exc
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 981, in _init_group
+    client = self._initialize_replica(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1211, in _initialize_replica
+    return self._initialize_local_llm_replica(plan, stage_init_timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 1254, in _initialize_local_llm_replica
+    with self.launch_stage_engines(
+  File "/usr/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_runtime.py", line 472, in launch_stage_engines
+    launch_context.__exit__(None, None, None)
+  File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_engine_startup.py", line 1244, in launch_stage_replica
+    wait_for_engine_startup_with_deadline(
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/stage_init_deadline.py", line 70, in wait_for_engine_startup_with_deadline
+    wait_for_engine_startup(handshake_socket, core_engines, parallel_config, coordinated_dp, cache_config, launch)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1431, in wait_for_engine_startup
+    raise RuntimeError(
+RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/usr/local/bin/vllm", line 10, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py", line 40, in main
+    if maybe_run_omni():
+       ^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py", line 34, in maybe_run_omni
+    omni_main()
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/cli/main.py", line 77, in main
+    args.dispatch_function(args)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/cli/serve.py", line 178, in cmd
+    uvloop.run(omni_run_server(args))
+  File "/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py", line 96, in run
+    return __asyncio.run(
+           ^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/runners.py", line 194, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "uvloop/loop.pyx", line 1515, in uvloop.loop.Loop.run_until_complete
+  File "/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py", line 48, in wrapper
+    return await main
+           ^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py", line 256, in omni_run_server
+    await omni_run_server_worker(listen_address, sock, args, **uvicorn_kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py", line 382, in omni_run_server_worker
+    async with build_async_omni(
+  File "/usr/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py", line 590, in build_async_omni
+    async with build_async_omni_from_stage_config(
+  File "/usr/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py", line 698, in build_async_omni_from_stage_config
+    async_omni = DuplexOmni(model=model, **kwargs)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/duplex_omni.py", line 326, in __init__
+    super().__init__(model, *args, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/async_omni.py", line 100, in __init__
+    AsyncOmniBase.__init__(self, *args, model=model, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/async_omni_base.py", line 109, in __init__
+    OmniBase.__init__(self, model=model, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/omni_base.py", line 218, in __init__
+    self.engine = self._create_engine(
+                  ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/duplex_omni.py", line 323, in _create_engine
+    return DuplexOmniEngine(duplex_audio_encoder=encode_audio, **engine_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/duplex_omni_engine.py", line 74, in __init__
+    super().__init__(model, **kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 336, in __init__
+    self._wait_for_orchestrator_init(startup_future, startup_timeout)
+  File "/usr/local/lib/python3.12/dist-packages/vllm_omni/engine/omni_engine_base.py", line 554, in _wait_for_orchestrator_init
+    self.orchestrator_loop = startup_future.result(timeout=min(remaining, _STARTUP_POLL_INTERVAL_S))
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+RuntimeError: Orchestrator initialization failed: Engine core initialization failed. See root cause above. Failed core proc(s): {}

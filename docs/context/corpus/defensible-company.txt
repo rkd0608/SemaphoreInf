@@ -1,0 +1,788 @@
+===== PAGE 1 =====
+Persistent Multimodal AI: Where a Defensible
+Company Could Still Exist
+Executive summary
+The research points to a narrower and more technically demanding opportunity than “persistent
+multimodal inference.”
+fal, Reactor, Modal, LiveKit, vLLM-Omni, NVIDIA and others are rapidly commoditizing real-time
+multimodal transport, GPU execution, autoscaling, model serving and even session-oriented APIs. fal
+now offers persistent WebSockets, WebRTC media transport, warm GPU runners, autoscaling controls and a
+World Model Accelerator; Reactor is explicitly positioning itself as infrastructure for real-time world models;
+Modal is already running latency-sensitive robotics and generative-video workloads; vLLM-Omni now has
+engine-owned sessions, full-duplex serving and cross-stage KV transfer . 
+So the opportunity is not:
+“A better API for persistent multimodal inference.”
+The most promising unresolved failure is instead:
+Long-running multimodal sessions do not have a trustworthy continuity layer: when
+workers, providers, caches or model sessions fail, the system cannot reliably
+reconstruct the exact perceptual and conversational state with bounded semantic loss.
+There is unusually concrete evidence for this problem. Recent LiveKit production issues describe native-
+audio conversations silently losing model context after session resumption, reconnect paths retaining
+assistant content users never heard, and sessions hanging indefinitely after disconnections. vLLM-Omni
+issues show long-running video sessions dropping audio KV state after roughly 30 seconds in one
+implementation, multimodal caches becoming inconsistent across replicas, and prefix caching hanging on
+large visual inputs. 
+That suggests a possible company built around session continuity infrastructure, not generic inference:
+A persistence and orchestration layer that can survive model-worker failure, provider reconnection
+and GPU relocation while preserving an auditable, bounded-loss representation of what the model
+has seen, heard, said and done.
+But there is an important qualification. Cross-GPU migration of arbitrary live model state is likely too
+model-specific to be the initial product. The stronger MVP is a model-aware continuity runtime with
+1
+2
+1
+
+===== PAGE 2 =====
+event sourcing, checkpoints, context reconstruction, semantic recovery guarantees and session-aware
+scheduling. True hot-state migration can become an R&D moat later .
+My ranking of possible differentiators is:
+Candidate Pain Defensibility MVP
+feasibility
+Incumbent
+response risk Verdict
+Bounded-loss
+session continuity Very high High High Medium Best wedge
+Auditable temporal
+memory +
+provenance
+High High High Medium Build with
+wedge
+Session-aware
+scheduling + cost
+guarantees
+High Medium High High Supporting
+capability
+Cross-GPU hot-state
+migration
+Potentially
+very high Very high Low Low–medium Long-term
+R&D
+Regulatory-grade
+evidence capture
+High in some
+markets
+Medium–
+high Medium Medium Vertical
+expansion
+The investment case should therefore be tested against one thesis:
+Can we turn “session resumption” from a best-effort application feature into an
+infrastructure guarantee that developers will pay materially more for?
+If the answer is no, I would not build the company.
+The competitive boundary
+fal is much closer than it initially appears
+fal's current real-time offering already covers much of the obvious platform.
+Its Serverless real-time endpoints keep one WebSocket attached to a GPU runner , bypass the ordinary
+request queue, keep the runner warm for the duration of the connection and can transport media using
+WebRTC. fal also supports raw WebSocket protocols and ordinary HTTP requests carried over WebSockets. 
+fal's World Model Accelerator goes further . fal describes optimized kernel dispatch, autoscaling from one to
+1,000 GPUs, WebRTC transport, edge delivery and dashboards for latency and GPU utilization. fal publishes
+a WMA p50 frame-latency figure of 36 ms and p99 of 48 ms for its infrastructure; these are vendor-reported
+figures, not independently validated benchmarks. 
+3
+4
+2
+
+===== PAGE 3 =====
+Critically, fal documents a limitation that matters to this thesis: its real-time endpoints do not get ordinary
+queue retries. If a connection fails, errors are returned through the connection and the client establishes a
+new connection on a subsequent send. 
+That is a useful distinction.
+fal provides connection persistence and compute persistence.
+The proposed company would need to provide semantic persistence.
+Those are not equivalent.
+Consider a world-model session:
+The hard problem is the middle section.
+A replacement GPU does not magically possess the previous GPU's KV cache, audio state, image
+embeddings, generated-but-unacknowledged output, tool state or model-specific recurrent state.
+Reactor attacks the same broad market
+Reactor emerged in 2026 with $59 million in announced funding and explicitly describes itself as the
+developer platform for real-time world models. It offers a globally distributed GPU network, APIs, model
+5
+Continuity Layer
+Model State
+GPU Worker
+Realtime Gateway
+User
+Continuity Layer
+Model State
+GPU Worker
+Realtime Gateway
+User
+GPU worker dies
+video + audio + controls
+stream
+update KV / temporal state
+generated output
+live response
+load durable event log
+load latest semantic checkpoint
+allocate replacement worker
+reconstruct model-compatible context
+replay unresolved events
+resume session
+3
+
+===== PAGE 4 =====
+hosting and robotics inference. Reactor claims sub-50-ms streaming through its proprietary networking
+layer , although again this is vendor-reported rather than an independent measurement. 
+Therefore neither “world-model infrastructure” nor “low-latency multimodal inference” is a whitespace
+position.
+Modal attacks the compute layer
+Modal's competitive threat is even broader because it owns significant infrastructure below the model
+runtime: the company says it built its own scheduler , container runtime, filesystem and image builder . 
+Modal is already serving workloads close to our proposed category. Runway selected Modal for real-time
+multi-GPU inference behind Runway Characters; Physical Intelligence uses Modal for remote robot
+inference; Modal's customer material cites real-time robot control with 10–15 ms latency in one
+deployment. 
+Modal has also demonstrated its ability to move upward from generic compute into workload-specific
+primitives. Its recent materials describe GPU snapshotting, globally elastic low-latency inference and
+specialized inference services. 
+This means scheduler sophistication alone is unlikely to sustain a moat.
+LiveKit occupies the session/application boundary
+LiveKit's Agents framework already abstracts multimodal sessions, audio/video input, model-provider
+integration, metrics, fallbacks and agent state. Its fallback adapter can switch providers when failures occur
+during session creation, connection or midstream execution. 
+But LiveKit's own issue tracker provides some of the strongest evidence that provider-independent 
+semantic continuity remains difficult.
+Open-source runtimes are moving quickly
+vLLM-Omni's September 2026 release introduced an engine-owned full-duplex session framework, native
+multimodal transfer between stages and interactive world-model serving. Its benchmark tooling already
+measures real-time WebSocket workloads and supports multimodal datasets. 
+A vLLM-Omni RFC also proposes cache-aware scheduling, unified KV management and asynchronous cache
+transfer across pipeline stages to eliminate redundant transfers and GPU stalls. 
+So merely inventing “session-aware KV-cache scheduling” is unlikely to remain proprietary.
+The defensible layer needs to sit above model-runtime implementation but below the application.
+6
+7
+8
+9
+10
+11
+12
+4
+
+===== PAGE 5 =====
+The expensive failure
+The strongest evidence points to state divergence and unrecoverable session continuity, particularly
+once a session spans multiple modalities.
+Silent loss is worse than obvious failure
+One LiveKit issue from August 2026 describes a production voice agent whose model context effectively
+restarted midconversation without the WebSocket itself reporting a failure. The developer observed audio
+context collapsing during reconnection while text context remained. Their analysis found that resumption
+converted session history back into provider format in a way that dropped native audio content. 
+That is precisely the class of problem that matters commercially.
+A server returning HTTP 500 is easy to detect.
+A model that appears healthy but has forgotten what happened is substantially harder because the
+application may continue producing plausible but incorrect output.
+Another LiveKit issue reports a reconnect/context-replay failure in which assistant messages that had never
+actually been played to the user remained in model context. The reporter says a small production patch
+eliminated the observed corrupted-context errors. 
+This demonstrates a deeper problem:
+The model's state can diverge from the user's experienced state.
+For a persistent AI system, you effectively have several timelines:
+A robust system needs to know the difference between:
+observed, processed, generated, sent, acknowledged and experienced.
+Ordinary inference platforms generally do not expose that as a transactional abstraction.
+Long-running multimodal sessions amplify the problem
+A September 2026 vLLM-Omni issue describes long MiniCPM-o 4.5 video sessions in which audio processing
+state was reset after approximately 30 seconds, video frames accumulated incorrectly, playback
+13
+14
+Physical
+events
+Captured
+media
+Model
+input
+state
+Model
+internal
+state
+Generated
+output
+Delivered
+output
+User-perceived
+state
+Durable
+event
+ledger
+Recovery
+engine
+5
+
+===== PAGE 6 =====
+acknowledgments became misaligned and the real-time session could eventually fail. The report specifically
+notes that short demonstrations could pass while longer real-world sessions failed. 
+Another vLLM-Omni bug demonstrates the difficulty of distributed multimodal caches: repeated audio
+requests routed between replicas produced cache misses because the shared frontend considered content
+cached even though the receiving replica did not possess the tensors. Ten of 28 requests failed in the
+reporter's baseline test; the proposed fix changed cache scoping and reportedly passed 76/76 requests. 
+Upstream vLLM has also had a reported issue where prefix caching with large multimodal inputs caused
+indefinite prefill hangs. 
+Together , these support an architectural conclusion:
+State locality is becoming one of the hardest problems in real-time multimodal serving.
+The economic problem is larger than downtime
+There are at least four distinct economic costs.
+GPU waste. fal bills for idle GPU runners while they remain warm. Its November 3 documentation lists an
+H100 at $4.50/GPU-hour list price and explicitly notes that setup, idle, running, draining and teardown time
+are billed. One continuously warm H100 therefore costs about $108/day or roughly $39,420/year at that list
+rate. 
+For illustration—not a market estimate—suppose an application maintains 50 warm H100-equivalent
+workers to avoid session cold starts:
+A scheduler that can safely multiplex or recover sessions while reducing the warm fleet by 20% would save
+approximately $394,000/year under those assumptions.
+But cost optimization alone is vulnerable to fal, Modal, NVIDIA and open-source schedulers copying it.
+Engineering cost. Baseten's customer evidence repeatedly shows companies paying inference vendors
+partly to remove infrastructure work. Superhuman explicitly says it did not consider building an inference
+platform internally a good use of engineering bandwidth. Speechify reports replacing an estate containing
+roughly 940 self-managed GPUs across multiple clusters and regions after moving substantial serving
+infrastructure to Baseten. 
+Modal similarly attributes a four-month acceleration of Suno's launch to avoiding infrastructure
+construction. 
+This indicates customers do pay substantial amounts to outsource operational complexity.
+15
+16
+17
+18
+50×$4.50×8760≈$1.97M/year
+19
+20
+6
+
+===== PAGE 7 =====
+User abandonment. For interactive products, a five-second outage and a five-minute semantic reset are
+not equivalent. The latter may require restarting the entire interaction. Public data does not support a
+universal churn percentage, so any numerical conversion assumption must be treated as a hypothesis.
+A useful customer-specific model would be:
+For example, with purely illustrative assumptions:
+2 million monthly sessions
+0.5% unrecoverable state-loss rate
+25% abandonment after state loss
+$10 contribution value per affected retained user
+monthly economic loss would be:
+At higher-value workflows—robotics, enterprise agents, teleoperations, financial processes—the per-
+session loss could be orders of magnitude higher . That must be discovered customer by customer rather
+than invented.
+Incorrect autonomous action. In robotics, timing errors have physical consequences. NVIDIA's Isaac
+documentation explicitly manages timestamp alignment, stale-frame selection, bounded queues and action
+timing; its GR00T/WBC benchmark measures tail latencies against 20-ms and 200-ms budgets. 
+That demonstrates why persistent multimodal systems cannot treat temporal state as ordinary chat history.
+The product I would test
+Core primitive: recoverable sessions
+The MVP should expose a session abstraction:
+session = continuity.Session(
+model="...",
+recovery_slo={
+"max_state_loss_ms": 1000,
+"max_recovery_ms": 5000
+}
+)
+Internally the platform maintains an append-only session ledger containing:
+incoming media timestamps and IDs;
+FailureCost=Sessions×FailureRate×AbandonmentRate×LTV
+• 
+• 
+• 
+• 
+2,000,000×.005×.25×$10=$25,000
+21
+• 
+7
+
+===== PAGE 8 =====
+model-visible observations;
+tool calls;
+model outputs;
+transmission status;
+client acknowledgments;
+model/session configuration;
+checkpoint references;
+model runtime version;
+worker identity;
+causal sequence numbers.
+Then it periodically builds semantic checkpoints.
+The checkpoint is not necessarily the raw KV cache.
+It can contain:
+compressed conversational state;
+recent media features;
+temporal summaries;
+tool state;
+unfinished actions;
+acknowledged output boundary;
+selected model-native cache artifacts where portable;
+replay window.
+This gives the recovery engine three strategies:
+Recovery strategy Speed Portability Fidelity
+Full event replay Slow Very high High
+Semantic checkpoint + replay tail Medium High High
+Native KV/cache restoration Very fast Low Potentially highest
+The company should initially perfect the middle path.
+What should be owned
+Build:
+Session ledger → checkpoint engine → state adapters → recovery controller → continuity benchmark
+suite.
+Reuse:
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+8
+
+===== PAGE 9 =====
+WebRTC, TURN, GPU provisioning, Kubernetes, object storage, database infrastructure and eventually even
+inference providers.
+That distinction matters.
+You could initially run the product on fal, Modal, Kubernetes or customer infrastructure.
+That avoids immediately becoming another GPU cloud.
+The architecture could be:
+This creates a strategically attractive possibility:
+Be the Temporal/Stripe-like reliability layer for stateful AI sessions instead of competing directly with
+GPU infrastructure providers.
+Auditable temporal memory belongs in the MVP
+Continuity alone tells you that a session recovered.
+Provenance tells you what the recovered model believes and why.
+Client
+SDK
+/
+WebRTC
+Session
+Gateway
+Durable
+Event
+Ledger
+Session
+Router
+GPU
+Worker
+A
+GPU
+Worker
+B
+Model
+State
+Adapter
+Checkpoint
+Engine
+Checkpoint
+Store
+Recovery
+Controller
+fal
+/
+Modal
+/
+own
+GPUs
+/
+customer
+cluster
+Continuity
+Metrics
+9
+
+===== PAGE 10 =====
+Every durable memory should therefore retain pointers back to source media:
+{
+"fact": "operator moved valve 17",
+"observed_at": "10:41:32.390",
+"video_segment": "s3://session/...",
+"frame_range": [8932, 8991],
+"model": "vision-model-x",
+"model_version": "sha256:...",
+"confidence": 0.94
+}
+This is valuable because memory itself becomes inspectable.
+That can eventually support regulated or safety-sensitive deployments without making “compliance” the
+initial wedge.
+Cross-GPU hot-state migration should remain research
+Directly migrating active KV caches between GPUs is attractive because recovery could become nearly
+instantaneous.
+But it has difficult constraints:
+model architecture differs;
+tensor-parallel layouts differ;
+caches can be huge;
+transport bandwidth matters;
+model runtimes mutate internal representations;
+speculative-decoding or multimodal pipeline stages add state;
+source and target workers may not have identical topology.
+vLLM-Omni's ongoing work on cross-stage KV transfers and cache-aware scheduling confirms both the
+importance and the complexity of this area. 
+I would fund this as a second-stage systems research program, not make it necessary for MVP success.
+The experiments that determine whether there is a company
+Do not benchmark “tokens per second.”
+Benchmark session integrity under failure.
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+12
+10
+
+===== PAGE 11 =====
+Continuity benchmark
+Create a 30–60 minute controlled multimodal stream containing timestamped events:
+objects enter and leave;
+speakers change factual information;
+tool calls change application state;
+users interrupt generated responses;
+audio/video streams jitter;
+network connectivity drops;
+workers are deliberately killed.
+At random intervals inject:
+WebSocket disconnect;
+GPU process crash;
+worker termination;
+provider failover;
+cache eviction;
+region relocation;
+latency spike.
+Then ask questions whose answers require information from before the failure.
+Measure:
+Metric Definition Initial target
+Recovery time Failure → valid new output <5 s MVP
+Recovery point loss Amount of unrecoverable session timeline <1 s
+Semantic recovery accuracy Post-recovery answers versus uninterrupted control >98%
+Delivered-state consistency No output assumed heard unless ACKed 100%
+Duplicate action rate Replayed external actions 0
+p95 latency penalty Normal operation with continuity layer <10%
+Storage overhead Continuity data per session-minute Benchmark
+Recovery success Faults restored automatically >99%
+These are proposed acceptance targets, not measured results.
+A real benchmark chart should look like this after testing:
+Semantic fidelity after worker failure
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 
+11
+
+===== PAGE 12 =====
+Our continuity runtime      [ measurement pending ]
+DIY LiveKit + model API     [ measurement pending ]
+fal realtime                [ measurement pending ]
+vLLM-Omni baseline          [ measurement pending ]
+I will not invent benchmark bars before experiments exist.
+Long-session degradation test
+Run identical streams for:
+5 min → 30 min → 2 h → 8 h.
+Measure:
+GPU memory growth;
+KV/cache growth;
+latency distribution;
+frame/audio synchronization;
+temporal-recall accuracy;
+session failures;
+cost per successful session-minute.
+The vLLM-Omni long-video issue makes this test especially important because short healthy tests can
+conceal long-session degradation. 
+Cross-worker recovery test
+Run session on Worker A.
+At minute 20:
+kill -9 <model_process>
+Worker B must recover .
+Ask:
+“What was written on the blue sign at minute 7?”
+Then compare against the uninterrupted control session.
+The critical metric is not whether the application reconnects.
+It is whether the recovered AI has the right world state.
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+15
+12
+
+===== PAGE 13 =====
+Economic benchmark
+Measure:
+The word successful is essential.
+An apparently cheaper runtime that loses 2% of sessions may be economically worse.
+Competitive target
+The MVP must outperform:
+LiveKit + model provider + Redis/Postgres
+and at least one of:
+fal realtime, vLLM-Omni self-hosted, Modal custom runtime.
+If we cannot produce a dramatic difference in recovery semantics or engineering complexity, kill the project.
+Commercialization and GTM
+The Modal/Baseten playbook contains a useful pattern.
+Neither company appears to have won merely by advertising infrastructure primitives.
+They repeatedly solve painful production workloads with developers.
+Baseten explicitly describes founder/early-engineer forward-deployed work as part of discovering product-
+market fit. Its own FDE essay says founders often perform that role initially because it tightens the feedback
+loop between product and customer pain. 
+Its customer case studies emphasize measurable outcomes: Superhuman sought consistent low-latency
+inference without dedicating internal bandwidth to infrastructure; Hebbia reports more than 10× inference-
+cost reduction after moving workloads; Posit required sub-200-ms latency for its product experience. 
+Modal similarly entered production through demanding users. Its pre-GA customers included Ramp,
+Substack and SphinxBio, and later customer stories consistently emphasize engineering time saved, latency
+reductions and dramatically faster launches. 
+The lesson is:
+Cost/sessionminute= 
+successfulsessionminutes
+GPU +CPU +Network+Storage+Recoveryoverhead
+22
+23
+24
+13
+
+===== PAGE 14 =====
+Do not sell “persistent multimodal infrastructure.” Find five teams whose real-time
+sessions already fail in production and make their failures disappear.
+Initial customer profile
+The best design partners are not ordinary LLM startups.
+Target teams already operating:
+real-time voice agents with long conversations;
+avatar/video agents;
+live world-model applications;
+cloud robotics/teleoperation;
+multimodal copilots that remain active for hours;
+AI gaming experiences;
+continuous vision agents.
+The right prospect has:
+high session value + session duration >10 minutes + observable state-loss incidents + engineering
+staff currently maintaining recovery logic.
+Outreach
+A concise technical message:
+We are benchmarking failure recovery in long-running multimodal AI sessions. We're seeing
+production stacks reconnect successfully while silently losing or corrupting model context.
+We're building a session continuity layer that reconstructs the exact acknowledged
+interaction state after worker/provider failure. If you're running sessions longer than ~10
+minutes, we'd like to instrument one workload and quantify your current recovery loss before
+asking you to buy anything.
+That is substantially stronger than:
+“We're building persistent multimodal infrastructure.”
+Pilot
+The first engagement should be:
+two weeks, one production-like workload, zero migration of existing inference infrastructure.
+Install SDK → mirror events → inject failures in staging → measure baseline → enable recovery → compare.
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+14
+
+===== PAGE 15 =====
+Success criteria:
+95% reduction in unrecovered session failures;
+<10% latency overhead;
+<10% runtime-cost overhead;
+no duplicated external actions;
+evidence that at least one incident would have caused meaningful customer or engineering cost.
+Pricing
+I would test three models:
+Model Pilot hypothesis
+Platform fee $2K–$10K/month
+Session usage $0.005–$0.05/session-minute
+Reliability tier 10–30% premium over underlying inference cost
+These are pricing experiments, not market-derived prevailing prices.
+The most strategically attractive eventual model is likely:
+usage-based session-minute fee + enterprise continuity SLA.
+Avoid charging purely by GPU-hour . That makes you look like another inference provider .
+What “grab attention” should mean
+Launch with a benchmark, not marketing.
+For example:
+We killed the GPU every five minutes for eight hours. The session never forgot what
+happened.
+Release:
+benchmark harness;
+public failure corpus;
+reproducible tests against open-source baselines;
+traces of recovery;
+latency/cost dashboard;
+fault-injection demo.
+That is the infrastructure equivalent of a spectacular product demo.
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+15
+
+===== PAGE 16 =====
+Risk register and kill criteria
+The biggest risk is that this is a legitimate engineering problem but not a separate purchasing
+category.
+fal could add durable session snapshots.
+LiveKit could improve replay semantics.
+vLLM-Omni could standardize portable session state.
+Model providers could expose native resumable sessions.
+Modal could implement GPU snapshotting deeply enough to cover most recovery requirements.
+All are credible competitive responses given their existing capabilities. 
+The company therefore needs defensibility from accumulated compatibility and operational knowledge:
+model-specific state adapters + recovery protocols + session traces + failure corpus + benchmark
+suite + application integrations + reliability reputation.
+That is much stronger than “our scheduler is better .”
+The key risks are:
+Risk Severity Test
+Customers tolerate session restart Fatal 20 customer interviews
+Failures too rare to justify spend Fatal Instrument production traffic
+Providers solve native resumption Very
+high Architecture review quarterly
+Model-specific state makes product unscalable High Integrate 3 materially different
+runtimes
+Recovery introduces too much latency High <10% p95 overhead
+Semantic reconstruction is unreliable Fatal >98% fidelity benchmark
+GPU vendors/runtime projects commoditize
+cache migration High Keep moat at session semantics
+Customers refuse proxy/control-plane
+dependency Medium Offer sidecar/VPC deployment
+25
+16
+
+===== PAGE 17 =====
+Risk Severity Test
+Product becomes consultancy High Second/third customer must reuse
+>70% of core
+I would impose unusually aggressive kill criteria.
+Kill the company thesis if any of these happen:
+Fewer than 5 of 20 serious real-time AI teams can name a costly session-state failure from the
+previous 90 days.
+Fewer than 3 agree to let us instrument a workload.
+No customer will pay at least $2,000/month or a meaningful percentage of inference spend after
+a successful pilot.
+Our continuity layer cannot achieve >98% post-recovery semantic fidelity in controlled testing.
+p95 latency overhead remains >15% after optimization.
+Supporting a second model runtime requires effectively rebuilding the system.
+fal/Modal/LiveKit can reproduce the customer-visible advantage with a configuration switch.
+The overwhelming customer response is: “We'll just restart the session.”
+If those tests pass, the long-term company becomes considerably more interesting.
+The product could expand from:
+session continuity
+→ temporal provenance
+→ session-aware scheduling
+→ portable model state
+→ cross-GPU / cross-cloud migration
+→ multimodal reliability control plane.
+That would place the company in a different category from fal.
+fal answers:
+“Where and how should this real-time model run?”
+The company worth building would answer:
+“How do I guarantee that this AI session remains the same coherent session even when
+the infrastructure underneath it changes or fails?”
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 
+8. 
+17
+
+===== PAGE 18 =====
+That is a sufficiently distinct technical problem.
+The public evidence suggests it is genuinely unsolved today. 
+What is not yet proven is whether the pain is frequent and expensive enough that customers will buy a
+separate platform for it.
+That—not another six months of infrastructure engineering—is now the decisive experiment.
+Real-Time GPU Inference over WebSockets | fal
+https://fal.ai/learn/serverless/real-time-gpu-inference-websockets?utm_source=chatgpt.com
+google realtime: conversation context lost on session resumption — model restarts with a
+greeting mid-conversation · Issue #2346 · livekit/agents-js · GitHub
+https://github.com/livekit/agents-js/issues/2346?utm_source=chatgpt.com
+fal · WMA · World Model Accelerator
+https://fal.ai/wma?utm_source=chatgpt.com
+Introducing Reactor: The Developer Platform for World Models
+https://www.reactor .inc/blog/reactor-launch?from_theconsensus=1&utm_source=chatgpt.com
+Company | Modal
+https://modal.com/company?utm_source=chatgpt.com
+Runway chooses Modal to power real-time inference for Runway Characters
+https://modal.com/blog/runway-chooses-modal-to-power-real-time-inference-for-runway-characters?utm_source=chatgpt.com
+Modal's Series C: Raising $355M at a $4.65B valuation
+https://modal.com/blog/modal-series-c?utm_source=chatgpt.com
+Video | LiveKit Documentation
+https://docs.livekit.io/agents/multimodality/vision/video/?utm_source=chatgpt.com
+vllm-omni/README.md at main · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/blob/main/README.md?utm_source=chatgpt.com
+[RFC]: vllm-omni multi-stage kvcache transfer manager · Issue #5244 · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/issues/5244?utm_source=chatgpt.com
+OpenAI realtime plugin throws on `agent_config_update`: post-interruption context prune and WS
+reconnect both fail · Issue #2006 · livekit/agents-js · GitHub
+https://github.com/livekit/agents-js/issues/2006?utm_source=chatgpt.com
+[Bug]: MiniCPM-o 4.5 native full-duplex: long video input drifts, drops APM cache, and breaks the
+Realtime session · Issue #7251 · vllm-project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/issues/7251?utm_source=chatgpt.com
+[Bug]: Repeated audio requests fail across stage-0 replicas with multimodal caching · Issue #7295 · vllm-
+project/vllm-omni · GitHub
+https://github.com/vllm-project/vllm-omni/issues/7295?utm_source=chatgpt.com
+26
+1 3 5 25
+2 13 26
+4
+6
+7
+8
+9
+10
+11
+12
+14
+15
+16
+18
+
+===== PAGE 19 =====
+[Bug]: Prefix Caching hangs with large multimodal inputs (Qwen3.8-VL) – CPU-bound hash alignment
+blocks prefill · Issue #52583 · vllm-project/vllm · GitHub
+https://github.com/vllm-project/vllm/issues/52583?utm_source=chatgpt.com
+Production Serverless GPU Inference: What It Needs | fal
+https://fal.ai/learn/serverless/production-serverless-gpu-inference?utm_source=chatgpt.com
+Inference Platform: Deploy AI models in production | Baseten
+https://www.baseten.co/resources/customers/superhuman?utm_source=chatgpt.com
+How Suno shaved 4 months off their launch timeline with Modal
+https://modal.com/blog/suno-case-study?utm_source=chatgpt.com
+Unitree G1 GR00T N1.7 and WBC | Isaac OS Documentation
+https://docs.nvidia.com/isaac-os/reference/applications/gr00t-n1-7-wbc-g1?utm_source=chatgpt.com
+Forward deployed engineering on the frontier of AI
+https://www.baseten.co/blog/forward-deployed-engineering/?trk=article-ssr-frontend-pulse_little-text-
+block&utm_source=chatgpt.com
+Press release: Modal Labs announces Series A financing round
+https://modal.com/blog/general-availability-and-series-a-press-release?utm_source=chatgpt.com
+17
+18
+19 23
+20
+21
+22
+24
+19

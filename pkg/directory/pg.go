@@ -23,8 +23,8 @@ import (
 //   - FAIL-CLOSED on Postgres quorum loss: PostgreSQL semantics surface lost elections as an
 //     error for writes (plan 06 F18) — clients/agents retry with re-read Current.
 //
-// NOTE: sessions rows must be provisioned by the create-session flow (Wave 2 service) BEFORE
-// the first TryBump (epoch 1); FK violations surface honestly as ErrUnknownSession today.
+// Activate provisions managed sessions, capacity and epoch 1 atomically. Legacy callers must
+// provision sessions before TryBump; TryBump cannot change managed ownership independently.
 type PgLedger struct {
 	pool *pgxpool.Pool
 	ttl  time.Duration
@@ -50,10 +50,7 @@ const insertEpochSQL = `
 INSERT INTO session_epochs
     (session_id, lease_epoch, owner_agent, owner_runner, reason, leased_at, expires_at)
 SELECT $1, $2::bigint + 1, $3, $4, $5, $6::timestamptz, $6::timestamptz + make_interval(secs => $7::float8)
-WHERE NOT EXISTS (
-    SELECT 1 FROM session_epochs
-    WHERE session_id = $1 AND lease_epoch > $2::bigint
-)
+WHERE COALESCE((SELECT MAX(lease_epoch) FROM session_epochs WHERE session_id = $1), 0) = $2::bigint
 RETURNING lease_epoch, owner_agent, owner_runner, reason, leased_at, expires_at
 `
 
@@ -65,6 +62,7 @@ WHERE session_id = $1
   AND owner_runner = $2
   AND lease_epoch = (SELECT MAX(lease_epoch) FROM session_epochs WHERE session_id = $1)
   AND expires_at > $3::timestamptz
+  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=session_epochs.session_id AND s.status NOT IN ('CLOSED','LOST','EXPIRED'))
 `
 
 const currentSQL = `
@@ -79,24 +77,43 @@ const sweepSQL = `
 SELECT e.session_id, e.lease_epoch, e.owner_agent, e.owner_runner, e.reason, e.leased_at, e.expires_at
 FROM session_epochs e
 WHERE e.lease_epoch = (SELECT MAX(lease_epoch) FROM session_epochs m WHERE m.session_id = e.session_id)
-  AND e.expires_at < $1::timestamptz
+  AND e.expires_at <= $1::timestamptz
 `
 
 // TryBump implements the guarded CAS insert; a lost race yields *StaleEpochError carrying the
 // diverged current epoch. FK violations (missing sessions row) map honestly to ErrUnknownSession.
 func (p *PgLedger) TryBump(ctx context.Context, sessionID string, expectedEpoch uint64, reason EpochReason, ownerAgent, ownerRunner string, now time.Time) (Epoch, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Epoch{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var managed bool
+	err = tx.QueryRow(ctx, `SELECT activation_request IS NOT NULL FROM sessions WHERE id=$1 FOR UPDATE`, sessionID).Scan(&managed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Epoch{}, ErrUnknownSession
+	}
+	if err != nil {
+		return Epoch{}, err
+	}
+	if managed {
+		return Epoch{}, ErrManagedActivation
+	}
 	var (
 		epoch     int64
 		oA, oR, r string
 		leasedAt  time.Time
 		expiresAt time.Time
 	)
-	err := p.pool.QueryRow(ctx, insertEpochSQL,
+	err = tx.QueryRow(ctx, insertEpochSQL,
 		sessionID, expectedEpoch, ownerAgent, ownerRunner, string(reason), now, p.ttl.Seconds(),
 	).Scan(&epoch, &oA, &oR, &r, &leasedAt, &expiresAt)
 
 	switch {
 	case err == nil:
+		if err := tx.Commit(ctx); err != nil {
+			return Epoch{}, err
+		}
 		return Epoch{
 			SessionID:   sessionID,
 			Epoch:       uint64(epoch),
@@ -106,9 +123,10 @@ func (p *PgLedger) TryBump(ctx context.Context, sessionID string, expectedEpoch 
 			LeasedAt:    leasedAt,
 			ExpiresAt:   expiresAt,
 		}, nil
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows) || isUniqueViolation(err):
 		// No row inserted ⇒ snapshots saw an epoch > expected. Read Current to build the
 		// diagnosable divergence (or surface unknown-session if the row vanished).
+		_ = tx.Rollback(ctx)
 		cur, cerr := p.Current(ctx, sessionID)
 		if cerr != nil {
 			return Epoch{}, cerr
@@ -140,7 +158,7 @@ func (p *PgLedger) Heartbeat(ctx context.Context, sessionID, ownerRunner string,
 		return cerr
 	case cur.OwnerRunner != ownerRunner:
 		return ErrNotOwner
-	case now.After(cur.ExpiresAt):
+	case !now.Before(cur.ExpiresAt):
 		return &StaleEpochError{SessionID: sessionID, Expected: cur.Epoch, Current: cur.Epoch}
 	default:
 		// Unreachable in sane states; be loud rather than silently claim health.
@@ -207,4 +225,9 @@ func (p *PgLedger) scanEpoch(ctx context.Context, sql string, sessionID string) 
 		ExpiresAt:   expiresAt,
 	}
 	return e, nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

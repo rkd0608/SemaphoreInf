@@ -1,0 +1,592 @@
+diff --git a/docs/design/feature/omni_connectors/shared_memory_connector.md b/docs/design/feature/omni_connectors/shared_memory_connector.md
+index 1c02723..68bd1a8 100644
+--- a/docs/design/feature/omni_connectors/shared_memory_connector.md
++++ b/docs/design/feature/omni_connectors/shared_memory_connector.md
+@@ -62,7 +62,7 @@ The connector is built around the following goals:
+ - **Low-friction local transfer** for single-node multi-process pipelines.
+ - **Unified object semantics** for arbitrary Python payloads.
+ - **Small control-plane overhead** by passing only metadata through queues.
+-- **Zero external dependencies** beyond Python shared memory and the existing stage utilities.
++- **Zero external dependencies** beyond Python shared memory and the existing serializer.
+ 
+ It is not intended to provide cross-node transfer, RDMA, or raw tensor zero-copy semantics across processes.
+ 
+@@ -86,8 +86,13 @@ This keeps the connector behavior consistent with the rest of the connector stac
+ 
+ The actual data plane is a shared-memory segment created by:
+ 
+-- `shm_write_bytes(...)`
+-- `shm_read_bytes(...)`
++- connector-local `_write_shm_bytes(...)`
++- connector-local `_read_shm_bytes(...)`
++
++Every connector mapping is registered before initialization and retained through
++confirmed close. A read copies independent bytes, releases its temporary view,
++unlinks the name and closes its mapping before deserialization or success.
++The older stage utility helpers remain separate IPC paths.
+ 
+ The connector stores a small metadata object such as:
+ 
+@@ -151,8 +156,8 @@ This is the path used by the current stage-to-stage connector flow.
+ 
+ The connector also keeps a compatibility path for callers that only know the key:
+ 
+-1. Attempt to open the shared-memory segment by name via `SharedMemory(name=get_key)`.
+-2. If the segment exists and has non-zero size, acquire the exclusive lock and read the bytes.
++1. Acquire the per-key exclusive lock without waiting for a busy writer.
++2. Open one tracked mapping and read its physical size; do not open a separate sizing handle.
+ 3. Deserialize the bytes and return the object.
+ 
+ If the segment does not exist or any exception occurs, the call returns `None` immediately. There is no retry loop in this path -- it is a single-attempt open.
+@@ -166,18 +171,35 @@ This path is mainly for older code paths and is not the preferred mode for the c
+ `put()` writes every serialized payload to shared memory. The connector has no
+ inline-payload path or size threshold.
+ 
+-#### 6.2 Cleanup Is Currently Passive
++#### 6.2 Names and Mappings Have Separate Ownership
+ 
+-`cleanup()` is currently a no-op. The intended assumption is:
++`cleanup()` unlinks an exact tracked key and its lockfile. Prefix cleanup is
++limited to recorded chunk keys; confirmed cleanup retains uncertain outcomes.
++The sender records intent before creating resources, including failed writes.
++Normal receivers also unlink consumed names. Missing names do not prove that
++another process has released an already-open mapping.
+ 
+-- the consumer reads the segment
+-- the underlying shared-memory helpers unlink it
++The local mapping registry is bounded to 64 owners. Active I/O and failed or
++uncertain construction/close refuse mapping confirmation. Expected missing or
++existing names are cleared only if no native resource was acquired. Under the
++reviewed POSIX CPython close order, an exported-view BufferError occurs before
++descriptor close; only that known case permits retry after view release.
++Other close outcomes require process reconciliation, not an unsafe FD retry.
+ 
+-If the consumer never executes `get()`, the shared-memory segment may remain allocated. This means the connector relies on the normal success path for resource reclamation.
++The private `retire_local_mappings_confirmed()` observation neither unlinks names
++nor verifies peer processes, other connector instances, decoded heap/tensor
++payloads, shared FIFO resources or model/device allocations. Its broader absence
++and admission flags remain false. The caller must retain an external barrier.
++The experimental paused worker payload utility can request local retirement
++under its loop/publication fences, with scheduler/output checks and native ACK
++validation. Unknown, non-SHM and no-connector mapping-control layouts refuse;
++ordinary default payload-idle observation remains available separately.
+ 
+-#### 6.3 Close Is Currently Minimal
++#### 6.3 Close Is Best Effort
+ 
+-`close()` is also a no-op. There is no connector-owned background thread, socket, or memory pool to tear down, so the lifecycle is simple. The trade-off is that `close()` does not scan or recover leaked shared-memory resources.
++`close()` stops new mapping opens, attempts retained mapping retirement, cleans
++tracked names and closes wakeup FIFOs. Failed mappings/names remain recorded;
++logging or return from close is not a complete concurrent shutdown/release ACK.
+ 
+ ### 7. Data Flow in the Pipeline
+ 
+@@ -217,7 +239,8 @@ This is a classic split-control-plane / data-plane design, but constrained to a
+ 
+ - Same-node only.
+ - Full object serialization and deserialization are still required.
+-- Resource cleanup depends on the normal consumer path.
++- Name cleanup and local mapping retirement need separate acknowledgements;
++  complete peer/session release needs additional ownership verification.
+ - Shared memory capacity is limited by host configuration.
+ 
+ ### 9. Summary
+@@ -231,7 +254,7 @@ This is a classic split-control-plane / data-plane design, but constrained to a
+ 
+ It plays two important roles in vLLM-Omni:
+ 
+-1. It is the simplest production-ready connector for same-node stage pipelines.
++1. It provides the default local connector for same-node stage pipelines.
+ 2. It serves as the automatic fallback connector when no explicit edge transport is configured.
+ 
+ Although the current implementation is deliberately minimal, it provides the foundation for reliable local connector semantics and keeps the stage communication model uniform across the system.
+diff --git a/tests/distributed/omni_connectors/test_basic_connectors.py b/tests/distributed/omni_connectors/test_basic_connectors.py
+index 2cd0fce..d07b18b 100644
+--- a/tests/distributed/omni_connectors/test_basic_connectors.py
++++ b/tests/distributed/omni_connectors/test_basic_connectors.py
+@@ -115,12 +115,12 @@ def test_put_get_shm(mocker: MockerFixture, shm_connector, monkeypatch: pytest.M
+     # Mock SHM return values
+     mock_handle = {"name": "req_2", "size": 200}
+     mock_write = mocker.MagicMock(return_value=mock_handle)
+-    monkeypatch.setattr("vllm_omni.distributed.omni_connectors.connectors.shm_connector.shm_write_bytes", mock_write)
++    monkeypatch.setattr(shm_connector, "_write_shm_bytes", mock_write)
+ 
+     # When reading, return the serialized bytes of the data
+     serialized_data = shm_connector.serialize_obj(data)
+     mock_read = mocker.MagicMock(return_value=serialized_data)
+-    monkeypatch.setattr("vllm_omni.distributed.omni_connectors.connectors.shm_connector.shm_read_bytes", mock_read)
++    monkeypatch.setattr(shm_connector, "_read_shm_bytes", mock_read)
+ 
+     # Put
+     success, size, metadata = shm_connector.put("stage_0", "stage_1", "req_2", data)
+diff --git a/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py b/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
+index f87ac6c..e9f4b82 100644
+--- a/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
++++ b/vllm_omni/distributed/omni_connectors/connectors/shm_connector.py
+@@ -11,12 +11,10 @@ import threading
+ import time
+ import uuid
+ from collections import OrderedDict
+-from multiprocessing import shared_memory as shm_pkg
+ from typing import Any
+ 
+-from vllm_omni.entrypoints.stage_utils import shm_read_bytes, shm_write_bytes
+-
+ from ..utils.logging import get_connector_logger
++from ..utils.shm_ownership import SharedMemoryOwnership
+ from .base import OmniConnectorBase
+ 
+ logger = get_connector_logger(__name__)
+@@ -63,6 +61,7 @@ class SharedMemoryConnector(OmniConnectorBase):
+         )
+         self._pending_keys: OrderedDict[str, None] = OrderedDict()
+         self._pending_keys_lock = threading.Lock()
++        self._mapping_owner = SharedMemoryOwnership()
+         self._metrics = {
+             "puts": 0,
+             "gets": 0,
+@@ -213,7 +212,7 @@ class SharedMemoryConnector(OmniConnectorBase):
+                 self._pending_keys[put_key] = None
+                 with open(lock_file, "wb+") as lockf:
+                     fcntl.flock(lockf, fcntl.LOCK_EX)
+-                    meta = shm_write_bytes(payload, name=put_key)
++                    meta = self._write_shm_bytes(payload, name=put_key)
+                     fcntl.flock(lockf, fcntl.LOCK_UN)
+ 
+             # meta contains {'name': ..., 'size': ...}
+@@ -229,18 +228,60 @@ class SharedMemoryConnector(OmniConnectorBase):
+             logger.error(f"SharedMemoryConnector put failed for req {put_key}: {e}")
+             return False, 0, None
+ 
++    def _write_shm_bytes(self, payload: bytes, *, name: str) -> dict[str, object]:
++        # Preserve existing key replacement semantics, but own every mapping,
++        # including the old object's unlink handle and failed writes/closes.
++        try:
++            with self._mapping_owner.open(name, create=True, size=len(payload)) as segment:
++                segment.buf[: len(payload)] = payload
++        except FileExistsError:
++            with self._mapping_owner.open(name) as previous:
++                previous.unlink()
++            with self._mapping_owner.open(name, create=True, size=len(payload)) as segment:
++                segment.buf[: len(payload)] = payload
++        return {"name": name, "size": len(payload)}
++
++    def _read_shm_bytes(self, metadata: dict[str, Any]) -> bytes:
++        with self._mapping_owner.open(metadata["name"]) as segment:
++            size = metadata.get("size")
++            if size is None:
++                size = segment.size
++            if type(size) is not int or not 0 < size <= segment.size:
++                raise ValueError("invalid_shm_payload_size")
++            view = segment.buf[:size]
++            try:
++                # Only independent heap bytes leave the mapping context.
++                payload = bytes(view)
++            finally:
++                view.release()
++            try:
++                segment.unlink()
++            except FileNotFoundError:
++                pass
++        return payload
++
++    def retire_local_mappings_confirmed(self) -> dict[str, object]:
++        """Observe only this connector's local mappings at an externally fenced boundary.
++
++        The caller must retain its producer/receiver barrier. This neither
++        unlinks names nor observes peer processes, decoded payloads or FIFO FDs.
++        """
++        return self._mapping_owner.retire_confirmed()
++
+     def _get_data_with_lock(self, lock_file: str, shm_handle: dict[str, Any]) -> tuple[Any, int] | None:
+         consumed = False
+         try:
+             with open(lock_file, "rb+") as lockf:
+                 fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+-                data_bytes = shm_read_bytes(shm_handle)
++                data_bytes = self._read_shm_bytes(shm_handle)
+                 consumed = True
+                 fcntl.flock(lockf, fcntl.LOCK_UN)
+             obj = self.deserialize_obj(data_bytes)
+-            result = (obj, int(shm_handle.get("size", 0)))
++            result = (obj, len(data_bytes))
+             return result
+-        except BlockingIOError:
++        except (BlockingIOError, FileNotFoundError):
++            # Missing/unpublished chunks and busy writers are normal polling
++            # outcomes, including the key-only path before a lockfile exists.
+             return None
+         except Exception as e:
+             logger.error(f"SharedMemoryConnector shm get failed for req : {e}")
+@@ -254,13 +295,10 @@ class SharedMemoryConnector(OmniConnectorBase):
+ 
+     def _get_by_key(self, get_key: str) -> tuple[Any, int] | None:
+         """Read a SHM segment addressed purely by *get_key*."""
+-        shm = None
+         try:
+-            shm = shm_pkg.SharedMemory(name=get_key)
+-            if shm is None or shm.size == 0:
+-                return None
+             lock_file = f"/dev/shm/shm_{get_key}_lockfile.lock"
+-            shm_handle = {"name": get_key, "size": shm.size}
++            # Acquire the writer's lock before opening/sizing the mapping.
++            shm_handle = {"name": get_key, "size": None}
+             result = self._get_data_with_lock(lock_file, shm_handle)
+             if result is not None:
+                 with self._pending_keys_lock:
+@@ -268,20 +306,9 @@ class SharedMemoryConnector(OmniConnectorBase):
+             return result
+         except FileNotFoundError:
+             return None
+-        except ValueError as e:
+-            # A receiver can observe a newly-created POSIX SHM object before
+-            # the writer has finished sizing it. Treat that as "not ready yet"
+-            # so async polling can retry without a traceback.
+-            if "empty file" in str(e):
+-                return None
+-            logger.debug("_get_by_key: unexpected error reading SHM segment %s", get_key, exc_info=True)
+-            return None
+         except Exception:
+             logger.debug("_get_by_key: unexpected error reading SHM segment %s", get_key, exc_info=True)
+             return None
+-        finally:
+-            if shm:
+-                shm.close()
+ 
+     def get(
+         self,
+@@ -324,12 +351,9 @@ class SharedMemoryConnector(OmniConnectorBase):
+         unlinked = False
+         failed = False
+         try:
+-            seg = shm_pkg.SharedMemory(name=key)
+-            try:
++            with self._mapping_owner.open(key, cleanup=True) as seg:
+                 seg.unlink()
+                 unlinked = True
+-            finally:
+-                seg.close()
+         except FileNotFoundError:
+             pass
+         except Exception:
+@@ -342,14 +366,12 @@ class SharedMemoryConnector(OmniConnectorBase):
+             failed = True
+         if strict and not failed:
+             try:
+-                remaining = shm_pkg.SharedMemory(name=key)
++                with self._mapping_owner.open(key, cleanup=True):
++                    failed = True
+             except FileNotFoundError:
+                 pass
+             except Exception:
+                 failed = True
+-            else:
+-                remaining.close()
+-                failed = True
+         if failed:
+             self._pending_keys[key] = None
+             if strict:
+@@ -407,7 +429,12 @@ class SharedMemoryConnector(OmniConnectorBase):
+         return sum(self.cleanup(key) for key in keys)
+ 
+     def close(self) -> None:
+-        """Unlink all remaining tracked SHM segments."""
++        """Stop new transfers; retain unconfirmed mappings and names on failure."""
++        self._mapping_owner.stop_new_transfers()
++        try:
++            self.retire_local_mappings_confirmed()
++        except Exception:
++            logger.error("SHM mappings remain unconfirmed during connector close", exc_info=True)
+         with self._pending_keys_lock:
+             keys = list(self._pending_keys)
+         for key in keys:
+diff --git a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
+index cb90535..2ae5702 100644
+--- a/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
++++ b/vllm_omni/distributed/omni_connectors/model_runner/omni_connector_runtime.py
+@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
+ import torch
+ from vllm.logger import init_logger
+ 
++from vllm_omni.distributed.omni_connectors.connectors.shm_connector import SharedMemoryConnector
+ from vllm_omni.distributed.omni_connectors.factory import OmniConnectorFactory
+ from vllm_omni.distributed.omni_connectors.model_runner.payload_io_fence import PayloadIOFence
+ from vllm_omni.distributed.omni_connectors.utils.config import (
+@@ -435,13 +436,15 @@ class _OmniConnectorRuntimeMixin:
+             self._kv_triggered_requests.discard(req_id)
+         self._cleanup_recv_delivery_state(req_id)
+ 
+-    def inspect_payload_transport_idle(self) -> dict[str, object]:
++    def inspect_payload_transport_idle(self, *, retire_local_shm_mappings: bool = False) -> dict[str, object]:
+         """Observe the declared payload owners on the paused model thread.
+ 
+         A busy loop refuses immediately. No work is cancelled, drained into an
+         unobserved sink or cleared to manufacture absence. This is an instant
+         observation, not permission to reuse resources after this method returns.
+         """
++        if type(retire_local_shm_mappings) is not bool:
++            raise ValueError("invalid_payload_mapping_observation")
+         if not getattr(self, "_omni_connector_initialized", False) or self._synchronous_payload_transport:
+             raise NotImplementedError("payload_io_layout_unavailable")
+         fence = self._payload_io_fence
+@@ -498,7 +501,14 @@ class _OmniConnectorRuntimeMixin:
+                 watermark = self._qwen3_tts_emitted_frames
+                 if type(watermark) is not dict or watermark:
+                     raise RuntimeError("payload_io_optional_state_remaining")
+-            return {
++            mapping_report = None
++            if retire_local_shm_mappings:
++                if type(self._omni_connector) is not SharedMemoryConnector:
++                    raise NotImplementedError("payload_shm_connector_layout_unavailable")
++                # Both loops remain outside their payload-bearing frames and
++                # publications remain locked throughout local mapping close.
++                mapping_report = self._omni_connector.retire_local_mappings_confirmed()
++            report = {
+                 "schema_version": 1,
+                 "scope": "worker_payload_loop_frames_and_declared_maps_only",
+                 "payload_loops_observed_idle": True,
+@@ -508,6 +518,9 @@ class _OmniConnectorRuntimeMixin:
+                 "worker_transfer_absence_verified": False,
+                 "admission_eligible": False,
+             }
++            if mapping_report is not None:
++                report["local_shm_mappings"] = mapping_report
++            return report
+ 
+     def drop_inactive_request_delivery_state(self, req_id: str) -> None:
+         """Clear recv-side state for inactive requests."""
+diff --git a/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py b/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py
+new file mode 100644
+index 0000000..5b8fe01
+--- /dev/null
++++ b/vllm_omni/distributed/omni_connectors/utils/shm_ownership.py
+@@ -0,0 +1,127 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Own local SHM mappings through confirmed close, independently of POSIX names."""
++
++from __future__ import annotations
++
++import threading
++from collections.abc import Iterator
++from contextlib import contextmanager
++from multiprocessing import shared_memory
++
++
++class SharedMemoryOwnershipError(RuntimeError):
++    """A mapping cannot currently be proved closed; never interpret it as absence."""
++
++
++class SharedMemoryOwnership:
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._handles: dict[object, shared_memory.SharedMemory | None] = {}
++        self._retryable: set[object] = set()
++        self._active = 0
++        self._retiring = False
++        self._closed = False
++        self._uncertain = False
++
++    @contextmanager
++    def open(
++        self, name: str, *, create: bool = False, size: int = 0, cleanup: bool = False
++    ) -> Iterator[shared_memory.SharedMemory]:
++        with self._lock:
++            if self._retiring or self._uncertain or self._retryable or (self._closed and not cleanup):
++                raise SharedMemoryOwnershipError("shm_mapping_owner_unavailable")
++            if len(self._handles) >= 64:
++                raise SharedMemoryOwnershipError("shm_mapping_owner_limit")
++            token = object()
++            # Reserve before construction: a constructor that fails after opening
++            # OS resources must not disappear from observation as an empty map.
++            self._handles[token] = None
++            self._active += 1
++        segment = None
++        try:
++            # Keep the object itself even if __init__ fails after opening a
++            # descriptor. Otherwise its destructor can discard that evidence.
++            segment = shared_memory.SharedMemory.__new__(shared_memory.SharedMemory)
++            with self._lock:
++                self._handles[token] = segment
++            segment.__init__(name=name, create=create, size=size)
++        except (FileNotFoundError, FileExistsError):
++            # Expected shm_open misses/conflicts are safe only when no native
++            # resource was acquired. An unlink failure can have the same type.
++            with self._lock:
++                if segment is not None and segment._fd == -1 and segment._mmap is None and segment._buf is None:
++                    self._handles.pop(token)
++                else:
++                    self._uncertain = True
++                self._active -= 1
++            raise
++        except BaseException:
++            with self._lock:
++                self._uncertain = True
++                self._active -= 1
++            raise
++        try:
++            yield segment
++        finally:
++            try:
++                segment.close()
++            except BufferError as error:
++                # In the supported CPython SharedMemory.close implementation,
++                # an exported view blocks mmap.close before os.close is tried.
++                # Retain the exact owner; retry only after that view is released.
++                with self._lock:
++                    self._retryable.add(token)
++                raise SharedMemoryOwnershipError("shm_mapping_exported_view_remaining") from error
++            except BaseException:
++                # Do not retry an uncertain FD close (e.g. EINTR): its number
++                # could already have been reused. Reconcile/replace the process.
++                with self._lock:
++                    self._uncertain = True
++                raise
++            else:
++                with self._lock:
++                    self._handles.pop(token)
++            finally:
++                with self._lock:
++                    self._active -= 1
++
++    def retire_confirmed(self) -> dict[str, object]:
++        """Close retained exported-view owners after I/O has returned; never unlink names."""
++        with self._lock:
++            if self._active or self._retiring:
++                raise SharedMemoryOwnershipError("shm_mapping_io_still_active")
++            if self._uncertain or any(handle is None for handle in self._handles.values()):
++                raise SharedMemoryOwnershipError("shm_mapping_outcome_uncertain")
++            self._retiring = True
++            pending = list(self._handles.items())
++        try:
++            for token, segment in pending:
++                assert segment is not None
++                try:
++                    segment.close()
++                except BufferError as error:
++                    raise SharedMemoryOwnershipError("shm_mapping_exported_view_remaining") from error
++                except BaseException:
++                    with self._lock:
++                        self._uncertain = True
++                    raise
++                with self._lock:
++                    self._handles.pop(token)
++                    self._retryable.discard(token)
++            return {
++                "schema_version": 1,
++                "scope": "connector_owned_local_shm_mappings_only",
++                "local_mappings_absent": True,
++                "other_process_readers_verified": False,
++                "shm_names_absent": False,
++                "worker_transfer_absence_verified": False,
++                "admission_eligible": False,
++            }
++        finally:
++            with self._lock:
++                self._retiring = False
++
++    def stop_new_transfers(self) -> None:
++        with self._lock:
++            self._closed = True
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+index a1e6292..40a5b12 100644
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -254,15 +254,24 @@ class StageEngineCoreProc(EngineCoreProc):
+             "admission_eligible": False,
+         }
+ 
+-    def omni_inspect_worker_payload_idle(self, request_ids: list[str]) -> dict[str, object]:
++    def omni_inspect_worker_payload_idle(
++        self, request_ids: list[str], *, retire_local_shm_mappings: bool = False
++    ) -> dict[str, object]:
+         """Observe payload loops only, with paused native scheduling before and after."""
+         from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
+ 
++        if type(retire_local_shm_mappings) is not bool:
++            raise ValueError("invalid_payload_mapping_observation")
+         report = self.omni_inspect_scheduler_ownership(request_ids)
+         require_no_selected_scheduler_ownership(report)
+         if self.scheduler.requests:
+             raise RuntimeError("payload_io_scheduler_not_empty")
+-        results = self.model_executor.collective_rpc("inspect_payload_transport_idle", timeout=2)
++        if retire_local_shm_mappings:
++            results = self.model_executor.collective_rpc(
++                "inspect_payload_transport_idle", timeout=2, kwargs={"retire_local_shm_mappings": True}
++            )
++        else:
++            results = self.model_executor.collective_rpc("inspect_payload_transport_idle", timeout=2)
+         stage_id = self.vllm_config.model_config.stage_id
+         if type(results) is not list or len(results) != 1:
+             raise RuntimeError("payload_io_worker_report_unavailable")
+@@ -290,6 +299,35 @@ class StageEngineCoreProc(EngineCoreProc):
+             )
+         ):
+             raise RuntimeError("payload_io_worker_report_invalid")
++        if retire_local_shm_mappings:
++            mapping = worker.get("local_shm_mappings")
++            if (
++                type(mapping) is not dict
++                or set(mapping)
++                != {
++                    "schema_version",
++                    "scope",
++                    "local_mappings_absent",
++                    "other_process_readers_verified",
++                    "shm_names_absent",
++                    "worker_transfer_absence_verified",
++                    "admission_eligible",
++                }
++                or type(mapping.get("schema_version")) is not int
++                or mapping.get("schema_version") != 1
++                or mapping.get("scope") != "connector_owned_local_shm_mappings_only"
++                or mapping.get("local_mappings_absent") is not True
++                or any(
++                    mapping.get(key) is not False
++                    for key in (
++                        "other_process_readers_verified",
++                        "shm_names_absent",
++                        "worker_transfer_absence_verified",
++                        "admission_eligible",
++                    )
++                )
++            ):
++                raise RuntimeError("payload_io_mapping_report_invalid")
+         require_no_selected_scheduler_ownership(self.omni_inspect_scheduler_ownership(request_ids))
+         if self.scheduler.requests:
+             raise RuntimeError("payload_io_scheduler_changed_at_fence")
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+index 51cdcce..fd99888 100644
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -101,8 +101,10 @@ class OmniGPUWorkerBase(GPUWorker):
+             raise RuntimeError("finished_state_worker_ownership_changed_at_fence")
+         settle(request_ids)
+ 
+-    def inspect_payload_transport_idle(self) -> dict[str, object]:
++    def inspect_payload_transport_idle(self, *, retire_local_shm_mappings: bool = False) -> dict[str, object]:
+         """Paused owner-thread RPC; partial transport observation without device waits."""
++        if type(retire_local_shm_mappings) is not bool:
++            raise ValueError("invalid_payload_mapping_observation")
+         runner = self.model_runner
+         requests = getattr(runner, "requests", None)
+         slots = getattr(getattr(runner, "input_batch", None), "req_id_to_index", None)
+@@ -119,13 +121,16 @@ class OmniGPUWorkerBase(GPUWorker):
+             from vllm_omni.worker.idle_feedback import inspect_disabled_payload_transport
+ 
+             report = inspect_disabled_payload_transport(runner, self.vllm_config.model_config)
++            if retire_local_shm_mappings:
++                raise NotImplementedError("payload_shm_connector_layout_unavailable")
+         else:
+             inspect_idle = getattr(runner, "inspect_payload_transport_idle", None)
+             if not callable(inspect_idle):
+                 raise NotImplementedError("payload_io_worker_control_unavailable")
+-            report = inspect_idle()
++            report = inspect_idle(retire_local_shm_mappings=True) if retire_local_shm_mappings else inspect_idle()
+         if (
+-            getattr(self, "_async_output_registry", None) is not registry
++            self.model_runner is not runner
++            or getattr(self, "_async_output_registry", None) is not registry
+             or runner.requests is not requests
+             or runner.input_batch.req_id_to_index is not slots
+             or runner.model_intermediate_buffer is not intermediate
