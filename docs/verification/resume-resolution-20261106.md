@@ -1,5 +1,12 @@
 # CPU preflight corrections and one paired H100 comparison
 
+**Subsequent completed result:** the [final corrected pair](final-resident-comparison-20261106.md)
+passed actual-image CPU serialization and both H100 arms, including fresh completed post-resume audio,
+confirmed simulated playback and native counter advancement. All owned containers terminated.
+147 local validation tests pass; reservations are $54.876661 under $54.893328. No further GPU attempt
+is admitted by this continuation. Full recovery and native release remain open. This supersedes
+the pending-run statements below while preserving their failed reports and authorization history.
+
 **Latest handoff update:** [the continuation checkpoint](../context/HANDOFF_2026-11-06_POST_RESUME.md)
 records the subsequent failed unpaused control, actual native playback-wrapper regression and local
 fix. The control produced fresh completed audio; the probe missed nested acknowledgements, so the

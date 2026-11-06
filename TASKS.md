@@ -3,6 +3,12 @@
 Rule: single-writer per package; cross-package needs get filed here, never edited directly.
 Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 
+2026-11-06 latest evidence: [final paired resident comparison](docs/verification/final-resident-comparison-20261106.md)
+passes actual-image CPU preflight and H100 unpaused/control versus keep-pause/resume with completed
+new audio, confirmed simulated playback and advancing native counters. All owned containers
+terminated; 147 harness tests pass. This is narrow resident continuation, not Wave-2 closeout.
+Next selected-path provider: deferred host-sample settlement with uncertainty/resume fencing.
+
 ---
 
 ## Wave 0 — Scaffold (concurrency 1)

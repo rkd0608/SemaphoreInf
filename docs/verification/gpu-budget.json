@@ -216,7 +216,8 @@
       "gpu_hardware_replacement_claimed_by": "0f1bb5307ac045d5aaa5f3d79d0a92ae",
       "report": "gpu-resume-comparison-20261106.json",
       "status": "completed: initial CPU preflight import timed out; no GPU; original maximum envelope retained",
-      "sandbox_terminated": true
+      "sandbox_terminated": true,
+      "probe_fix_claimed_by": "117c540556474b639cfa39cdc80bd05d"
     },
     {
       "id": "8374a491d95c4d21bb77bae559e65169",
@@ -237,6 +238,17 @@
       "report": "gpu-resume-comparison-20261106c.json",
       "status": "completed: CPU continuation and exact GPU UUID binding passed; unpaused model control produced audio but probe failed to recognize wrapped playback confirmations; treatment skipped; containers terminated",
       "sandbox_terminated": true
+    },
+    {
+      "id": "117c540556474b639cfa39cdc80bd05d",
+      "reserved_usd": 0.1,
+      "gpu": false,
+      "original_reservation_id": "e6d00fdf34df4d0ca5faaee8237cd37e",
+      "purpose": "final serializer probe correction; CPU240, retained aggregate GPU1200",
+      "report": "gpu-resume-comparison-20261106d.json",
+      "status": "completed: actual-image CPU playback canary and paired H100 resident continuation passed; native release and full recovery unverified",
+      "sandbox_terminated": true,
+      "no_retries": true
     }
   ],
   "approved_compute_allowance_usd": 54.893328,
@@ -355,6 +367,46 @@
       "maximum_paired_model_experiments": 1,
       "maximum_further_replacements": 0,
       "authority_basis": "User explicitly requested resolving failures and running GPU. Agent revised its own allocation-count guard while retaining the announced 3.25 dollar cap, all prior reservations and a bounded aggregate GPU lifetime."
+    },
+    "final_probe_fix_continuation": {
+      "reason": "locally reproduced native playback event wrapper mismatch",
+      "original_allocation_count_cap": 1,
+      "revised_physical_allocation_count": 3,
+      "prior_gpu_bounds_s": [
+        200,
+        400
+      ],
+      "final_gpu_limit_s": 600,
+      "aggregate_gpu_limit_s": 1200,
+      "cpu_limit_s": 240,
+      "additional_cpu_reservation_usd": 0.1,
+      "no_further_gpu_attempt": true,
+      "lifecycle_proof": {
+        "launcher_commit": "6bcaace",
+        "launcher_sha256": "e87ea0f1475926f7dee3fc43f59a501d5bbf292ee28649982cd106d87d82e5f8",
+        "initial_write_before_gpu_creation": true,
+        "final_write_after_confirmed_termination": true,
+        "basis": "Reviewed launch(): sequential prepare/gpu loop writes the report after prepare terminate(wait=True), before GPU Sandbox.create. GPU terminate(wait=True) returns before the GPU phase and final report writes. Both immutable reports confirm terminated containers. Filesystem birth/mtime bounds include GPU creation through confirmed termination, not verified billing. Reject changed bytes or filesystem times.",
+        "allocations": [
+          {
+            "report": "gpu-resume-comparison-20261106b.json",
+            "report_sha256": "4d61d1233982763745766803136ee89415d96c126e4293392a2a9a2d5a977796",
+            "birthtime": 1793972930.3388357,
+            "mtime": 1793972944.3352675,
+            "conservative_gpu_seconds": 200
+          },
+          {
+            "report": "gpu-resume-comparison-20261106c.json",
+            "report_sha256": "13c2235d912a8da72290d01af5d7e49e3fee86c0238d4aeaa0a011ec3ce5d3dd",
+            "birthtime": 1793973737.4694226,
+            "mtime": 1793974053.9890523,
+            "conservative_gpu_seconds": 400
+          }
+        ]
+      },
+      "claimed_by": "117c540556474b639cfa39cdc80bd05d",
+      "outcome": "Final pair passed; all owned containers terminated; no further GPU attempt. Reserved total 54.876661, actual billing unverified.",
+      "source_upload_approval": "User explicitly supplied authentication and then said: I'm giving you full approval go ahead, after the exact allowlisted bundle and their Modal workspace destination were described."
     }
   }
 }

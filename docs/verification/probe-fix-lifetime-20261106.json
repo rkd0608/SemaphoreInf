@@ -1,0 +1,23 @@
+{
+  "launcher_commit": "6bcaace",
+  "launcher_sha256": "e87ea0f1475926f7dee3fc43f59a501d5bbf292ee28649982cd106d87d82e5f8",
+  "initial_write_before_gpu_creation": true,
+  "final_write_after_confirmed_termination": true,
+  "basis": "Reviewed launch(): sequential prepare/gpu loop writes the report after prepare terminate(wait=True), before GPU Sandbox.create. GPU terminate(wait=True) returns before the GPU phase and final report writes. Both immutable reports confirm terminated containers. Filesystem birth/mtime bounds include GPU creation through confirmed termination, not verified billing. Reject changed bytes or filesystem times.",
+  "allocations": [
+    {
+      "report": "gpu-resume-comparison-20261106b.json",
+      "report_sha256": "4d61d1233982763745766803136ee89415d96c126e4293392a2a9a2d5a977796",
+      "birthtime": 1793972930.3388357,
+      "mtime": 1793972944.3352675,
+      "conservative_gpu_seconds": 200
+    },
+    {
+      "report": "gpu-resume-comparison-20261106c.json",
+      "report_sha256": "13c2235d912a8da72290d01af5d7e49e3fee86c0238d4aeaa0a011ec3ce5d3dd",
+      "birthtime": 1793973737.4694226,
+      "mtime": 1793974053.9890523,
+      "conservative_gpu_seconds": 400
+    }
+  ]
+}

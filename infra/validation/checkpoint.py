@@ -35,6 +35,160 @@ HARNESS = (
     "qualification.py",
     "pins.json",
 )
+PROBE_FIX_ANCHORS = (
+    (
+        "gpu-resume-comparison-20261106b.json",
+        "4d61d1233982763745766803136ee89415d96c126e4293392a2a9a2d5a977796",
+        200,
+    ),
+    (
+        "gpu-resume-comparison-20261106c.json",
+        "13c2235d912a8da72290d01af5d7e49e3fee86c0238d4aeaa0a011ec3ce5d3dd",
+        400,
+    ),
+)
+PROBE_FIX_ORIGINAL = "e6d00fdf34df4d0ca5faaee8237cd37e"
+PROBE_FIX_CEILING = 54.893328
+
+
+def validate_probe_fix(proof_path: Path, candidate: dict) -> tuple[dict, dict]:
+    """Admit only the reviewed serializer failure with causally bounded prior allocations."""
+    proof = json.loads(proof_path.read_text())
+    if (
+        proof.get("launcher_sha256")
+        != "e87ea0f1475926f7dee3fc43f59a501d5bbf292ee28649982cd106d87d82e5f8"
+        or proof.get("initial_write_before_gpu_creation") is not True
+        or proof.get("final_write_after_confirmed_termination") is not True
+        or len(proof.get("allocations", [])) != 2
+    ):
+        raise ValueError("probe_fix_lifecycle_proof_required")
+    reports = []
+    for anchor, item in zip(PROBE_FIX_ANCHORS, proof["allocations"], strict=True):
+        name, expected_hash, bound = anchor
+        path = proof_path.parent / name
+        stat = path.stat()
+        birth = getattr(stat, "st_birthtime", None)
+        if (
+            item.get("report") != name
+            or item.get("report_sha256") != expected_hash
+            or digest(path.read_bytes()) != expected_hash
+            or item.get("birthtime") != birth
+            or item.get("mtime") != stat.st_mtime
+            or birth is None
+            or not 0 <= stat.st_mtime - birth <= bound
+            or item.get("conservative_gpu_seconds") != bound
+        ):
+            raise ValueError("probe_fix_lifecycle_bound_unverified")
+        previous = json.loads(path.read_text())
+        phases = previous.get("phases", [])
+        if (
+            previous.get("status") != "fail"
+            or previous.get("reservation_id") != PROBE_FIX_ORIGINAL
+            or candidate.get("scenario") != "resident_comparison"
+            or candidate.get("gpu") != "H100"
+            or any(
+                previous.get(key) != candidate.get(key)
+                for key in ("manifest_sha256", "profile_sha256", "extension", "scenario", "gpu")
+            )
+            or [p.get("phase") for p in phases] != ["prepare", "gpu"]
+            or phases[0].get("status") != "pass"
+            or any(p.get("sandbox_terminated") is not True for p in phases)
+            or len(phases[-1].get("arms", [])) != 1
+        ):
+            raise ValueError("probe_fix_same_candidate_and_cleanup_required")
+        reports.append(previous)
+    hardware_arm = reports[0]["phases"][-1]["arms"][0]
+    arm = reports[1]["phases"][-1]["arms"][0]
+    probe = arm.get("probe", {})
+    native = probe.get("probe", {})
+    attempts = native.get("turn_attempts", [])
+    if (
+        hardware_arm.get("error") != "checkpoint_hardware_mismatch"
+        or "startup_s" in hardware_arm
+        or arm.get("scenario") != "resident_control"
+        or arm.get("engine_stopped") is not True
+        or arm.get("fresh_process_boundary_confirmed") is not True
+        or arm.get("hardware_before") != arm.get("hardware_after")
+        or probe.get("resident_pause_resume_status") != "not_exercised"
+        or len(attempts) != 1
+        or attempts[0].get("status") != "timeout"
+        or attempts[0].get("last_event_kind") != "playback.acknowledged"
+        or attempts[0].get("playback_confirmed_ms") != {}
+        or attempts[0].get("audio_bytes", 0) <= 0
+        or attempts[0].get("completed_response_count", 0) <= 0
+    ):
+        raise ValueError("probe_fix_exact_serializer_failure_required")
+    return proof, reports[-1]
+
+
+def reserve_probe_fix(ledger: Path, ceiling: float, proof_path: Path, candidate: dict):
+    """Claim the final CPU240/GPU600 continuation once under the retained GPU envelope."""
+    proof, previous = validate_probe_fix(proof_path, candidate)
+    with ledger.open("r+") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        state = json.load(stream)
+        total = sum(entry["reserved_usd"] for entry in state["entries"])
+        authorization = state.get("resume_resolution_authorization", {})
+        if (
+            not math.isfinite(ceiling)
+            or not 0 < ceiling <= PROBE_FIX_CEILING
+            or ceiling > state["approved_compute_allowance_usd"]
+            or total + 0.10 > ceiling
+            or total + 0.10 - authorization.get("prior_reserved_usd", 0) > 3.25
+            or authorization.get("agent_imposed_additional_compute_cap_usd") != 3.25
+        ):
+            raise ValueError("probe_fix_exceeds_recorded_budget")
+        original = next(e for e in state["entries"] if e["id"] == PROBE_FIX_ORIGINAL)
+        if (
+            original.get("gpu") is not True
+            or original.get("reserved_usd") != round(ENVELOPE, 6)
+            or original.get("probe_fix_claimed_by")
+            or original.get("gpu_continuation_claimed_by") != "8374a491d95c4d21bb77bae559e65169"
+            or original.get("gpu_hardware_replacement_claimed_by")
+            != previous.get("cpu_continuation_reservation_id")
+        ):
+            raise ValueError("probe_fix_envelope_not_available")
+        for item in proof["allocations"]:
+            prior = json.loads((proof_path.parent / item["report"]).read_text())
+            entries = [
+                e for e in state["entries"] if e["id"] == prior["cpu_continuation_reservation_id"]
+            ]
+            if (
+                len(entries) != 1
+                or entries[0].get("original_reservation_id") != original["id"]
+                or entries[0].get("sandbox_terminated") is not True
+            ):
+                raise ValueError("probe_fix_prior_cleanup_required")
+        identity = uuid4().hex
+        original["probe_fix_claimed_by"] = identity
+        state["entries"].append(
+            {
+                "id": identity,
+                "reserved_usd": 0.10,
+                "gpu": False,
+                "original_reservation_id": original["id"],
+                "purpose": "final serializer probe correction; CPU240, retained aggregate GPU1200",
+            }
+        )
+        authorization["final_probe_fix_continuation"] = {
+            "reason": "locally reproduced native playback event wrapper mismatch",
+            "original_allocation_count_cap": authorization["maximum_h100_allocations"],
+            "revised_physical_allocation_count": 3,
+            "prior_gpu_bounds_s": [200, 400],
+            "final_gpu_limit_s": 600,
+            "aggregate_gpu_limit_s": 1200,
+            "cpu_limit_s": 240,
+            "additional_cpu_reservation_usd": 0.10,
+            "no_further_gpu_attempt": True,
+            "lifecycle_proof": proof,
+            "claimed_by": identity,
+        }
+        stream.seek(0)
+        stream.truncate()
+        stream.write(json.dumps(state, indent=2) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    return original["id"], identity, previous
 
 
 def digest(data: bytes) -> str:
@@ -308,6 +462,7 @@ def launch(
     resume_before_allocation: bool = False,
     continue_cpu_from: Path | None = None,
     hardware_lifetime_proof: Path | None = None,
+    probe_fix_lifetime_proof: Path | None = None,
 ) -> dict:
     """Reserve once, prepare on CPU, run at most one GPU, and always terminate owned containers."""
     import modal
@@ -332,7 +487,19 @@ def launch(
     cpu_continuation_id = None
     cpu_seconds = CPU_SECONDS
     gpu_seconds = GPU_SECONDS
-    if continue_cpu_from is not None:
+    if probe_fix_lifetime_proof is not None:
+        if (
+            output.exists()
+            or resume_before_allocation
+            or continue_cpu_from
+            or hardware_lifetime_proof
+        ):
+            raise ValueError("probe_fix_requires_exclusive_mode_and_new_report")
+        reservation, cpu_continuation_id, previous = reserve_probe_fix(
+            ledger, ceiling, probe_fix_lifetime_proof, evidence
+        )
+        cpu_seconds, gpu_seconds = 240, 600
+    elif continue_cpu_from is not None:
         if output.exists() or resume_before_allocation:
             raise ValueError("cpu_continuation_requires_new_report_path")
         reservation, cpu_continuation_id, previous = reserve_cpu_continuation(
@@ -383,6 +550,16 @@ def launch(
         )
         if hardware_lifetime_proof is not None:
             report["prior_gpu_lifetime_proof"] = json.loads(hardware_lifetime_proof.read_text())
+        if probe_fix_lifetime_proof is not None:
+            report.update(
+                additional_compute_envelope_usd=0.10,
+                gpu_envelope_reused_without_prior_allocation=False,
+                hardware_replacement=False,
+                probe_fix_continuation=True,
+                no_retries=True,
+                no_gpu_retries=True,
+                prior_gpu_lifetime_proof=json.loads(probe_fix_lifetime_proof.read_text()),
+            )
     elif previous is not None:
         report["prior_connection_failure"] = previous
         report["prior_reserved_usd"] = previous["prior_reserved_usd"]
@@ -474,6 +651,7 @@ def main() -> None:
     parser.add_argument("--resume-before-allocation", action="store_true")
     parser.add_argument("--continue-cpu-preflight-from", type=Path)
     parser.add_argument("--hardware-lifetime-proof", type=Path)
+    parser.add_argument("--probe-fix-lifetime-proof", type=Path)
     scenarios = parser.add_mutually_exclusive_group()
     scenarios.add_argument("--resident-baseline", action="store_true")
     scenarios.add_argument("--resident-control", action="store_true")
@@ -535,6 +713,7 @@ def main() -> None:
         resume_before_allocation=args.resume_before_allocation,
         continue_cpu_from=args.continue_cpu_preflight_from,
         hardware_lifetime_proof=args.hardware_lifetime_proof,
+        probe_fix_lifetime_proof=args.probe_fix_lifetime_proof,
     )
     print(f"Checkpoint {result['status']}: {args.output}", flush=True)
     raise SystemExit(0 if result["status"] == "pass" else 1)

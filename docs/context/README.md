@@ -1,5 +1,14 @@
 # Shared project memory
 
+**Latest completed result, 2026-11-06:** [final bounded resident comparison](../verification/final-resident-comparison-20261106.md)
+**passed** actual-image CPU playback serialization and both H100 control/keep-pause-resume arms.
+Fresh completed audio, confirmed simulated playback and native input/output advancement passed in
+the same identity/lease/turn epoch per arm. Both engine processes returned the assigned GPU to 4 MiB;
+both containers terminated. **147 validation tests** and lint/format/diff checks pass. Reservations
+are **$54.876661** under **$54.893328**, not verified billing; this continuation admits no further GPU
+attempt. Full recovery/native release/concurrency/Wave-2 closeout remain open. `6bcaace` committed the
+previous checkout at the user's request. This result supersedes the pending-run statements below.
+
 **Latest continuation checkpoint, 2026-11-06:** [new-chat handoff](HANDOFF_2026-11-06_POST_RESUME.md).
 The paired H100 control failed before pause because the new probe missed wrapped native playback
 confirmations. That probe bug is reproduced and fixed locally; **129 validation tests pass**. Its

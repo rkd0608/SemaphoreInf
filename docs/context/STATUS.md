@@ -1,5 +1,18 @@
 # Implementation and evidence snapshot
 
+**Latest completed result, 2026-11-06:** [paired H100 resident comparison](../verification/final-resident-comparison-20261106.md)
+**passed**, after the actual-image CPU native serialized-playback canary passed. Each separate engine
+arm produced 151,680 follow-up audio bytes, a naturally completed new response and confirmed 3,160ms
+simulated playback. Native input advanced 8→15; accepted output advanced 36→51 in control and 35→50
+after keep-pause/resume, with stable native identity/lease/turn epoch. Both process groups stopped,
+memory returned to 4 MiB and both containers terminated. **147 validation tests** and lint/format/diff
+checks pass. The one-claim CPU240/GPU600 guard retains earlier failed envelopes; reservations total
+**$54.876661** against **$54.893328**, not verified billing. No more GPU attempt is admitted by this
+continuation. Native release remains unverified (the nested broad probe retains its close failure).
+Full checkpoint recovery, concurrency and Wave-2 closeout remain open. The next selected-path
+provider is [deferred host-sample settlement](../verification/deferred-host-sample-settlement.md).
+This supersedes the earlier pending-run statements below.
+
 **Latest execution checkpoint, 2026-11-06:** [handoff and next steps](HANDOFF_2026-11-06_POST_RESUME.md).
 The latest H100 unpaused control produced fresh completed audio but failed because the probe missed
 the native playback-ack wrapper; no pause/resume treatment ran. The actual serializer regression now

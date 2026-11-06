@@ -1,5 +1,14 @@
 # Wave-2 continuation handoff — 2026-11-06
 
+**Completed continuation:** [final evidence](../verification/final-resident-comparison-20261106.md)
+supersedes this checkpoint's pending actions. The user requested a commit, so `6bcaace` preserves
+the previous checkout. The new single-claim guard, actual-image CPU canary and final paired H100
+comparison now pass; **147 local validation tests** pass. Productive resident continuation is proved
+for this profile only. All owned containers terminated; reservations are $54.876661 under $54.893328.
+No further GPU attempt is allowed under this continuation. Return to the explicit deferred host-sample
+settlement provider; full recovery, native release, concurrency and full Wave 2 remain open.
+The original handoff below is historical, including its old instruction against committing.
+
 Prepared at the user's explicit request to move work to a new chat and continue there. This is the
 latest execution checkpoint; it supersedes older status paragraphs where they conflict. No GPU test
 is currently running. All containers owned by the completed tests below were terminated. The final
