@@ -25,7 +25,9 @@ HARNESS = (
     "cuda_components.py",
     "component_kv.py",
     "resume_evidence.py",
+    "settlement_canary.py",
     "checkpoint.py",
+    "checkpoint_continuous.py",
     "checkpoint_job.py",
     "checkpoint_probe.py",
     "checkpoint_server.py",
@@ -49,6 +51,131 @@ PROBE_FIX_ANCHORS = (
 )
 PROBE_FIX_ORIGINAL = "e6d00fdf34df4d0ca5faaee8237cd37e"
 PROBE_FIX_CEILING = 54.893328
+EXACT_GPU = "H100!"
+SETTLEMENT_ENVELOPE = round(1.5 * 240 / 3600 + 7 * 600 / 3600, 6)
+AB_ENVELOPE = round(1.5 * 240 / 3600 + 7 * 2700 / 3600, 6)
+# One arm per allocation, so independent arms run on separate H100s at the same time.
+ARM_ENVELOPE = round(1.5 * 240 / 3600 + 7 * 900 / 3600, 6)
+# scenario -> (cpu_s, gpu_s, envelope_usd, per-approval cap_usd); each claim is single-use.
+# Keep in lockstep with checkpoint_job.AB_ARMS (asserted by tests).
+AB_ARMS = (
+    "closure_resume",
+    "settlement_resume",
+    "closure_resume",
+    "settlement_resume",
+    "closure_resume",
+    "settlement_resume",
+)
+# Keep in lockstep with checkpoint_job.ARM_SPECS (asserted by tests).
+ARM_SPECS = frozenset(
+    {
+        "closure_resume",
+        "settlement_resume",
+        "unpaused_closure",
+        "closure_resume+same",
+        "settlement_resume+same",
+        "unpaused_closure+same",
+    }
+)
+# Gate A (docs/verification/gate-a-plan.md): GPU lifetime = startup (<=600) + session +
+# release/slot-reuse/report tail (<=480) + exec margin (60). Keep in lockstep with
+# checkpoint_continuous.CONTINUOUS_SECONDS (asserted by tests).
+CONTINUOUS_SCENARIOS = ("continuous_fail_fast", "continuous_hour")
+CONTINUOUS_FAIL_FAST_ENVELOPE = round(1.5 * 240 / 3600 + 7 * 2100 / 3600, 6)
+CONTINUOUS_HOUR_ENVELOPE = round(1.5 * 240 / 3600 + 7 * 4800 / 3600, 6)
+SETTLING_SCENARIOS = ("settlement_capture", "continuation_ab", "continuation_arm")
+# CPU-only rehearsal of the prepare phase (installed canaries in the exact image), no GPU.
+CPU_REHEARSAL_ENVELOPE = round(1.5 * 240 / 3600, 6)
+HARDWARE_LIMITS = {
+    "settlement_capture": (240, 600, SETTLEMENT_ENVELOPE, 1.30),
+    "continuation_ab": (240, 2700, AB_ENVELOPE, 5.50),
+    "continuation_arm": (240, 900, ARM_ENVELOPE, 2.00),
+    "continuous_fail_fast": (240, 2100, CONTINUOUS_FAIL_FAST_ENVELOPE, 4.30),
+    "continuous_hour": (240, 4800, CONTINUOUS_HOUR_ENVELOPE, 9.50),
+}
+SETTLEMENT_AUTHORIZATIONS = (
+    "settlement_hardware_authorization",
+    "settlement_binding_retest_authorization",
+    "turn_latch_diagnostic_authorization",
+)
+
+
+STANDING_CAMPAIGN = "standing_wave2_campaign_authorization"
+
+
+def campaign_authorization(state: dict, key: str) -> bool:
+    """A per-run record citing the user's recorded standing Wave-2 authorization."""
+    return (
+        isinstance(key, str)
+        and key.startswith("campaign_")
+        and key.endswith("_authorization")
+        and isinstance(state.get(STANDING_CAMPAIGN), dict)
+        and isinstance(state.get(key), dict)
+        and state[key].get("standing_authorization") == STANDING_CAMPAIGN
+    )
+
+
+def reserve_settlement_hardware(ledger: Path, ceiling: float, candidate: dict) -> str:
+    """Claim a newly authorized experiment once, retaining all previous envelopes and caps."""
+    authorization_key = candidate.get("authorization_key", SETTLEMENT_AUTHORIZATIONS[0])
+    with ledger.open("r+") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        state = json.load(stream)
+        if authorization_key not in SETTLEMENT_AUTHORIZATIONS and not campaign_authorization(
+            state, authorization_key
+        ):
+            raise ValueError("settlement_hardware_unknown_authorization")
+        approval = state.get(authorization_key, {})
+        total = sum(entry["reserved_usd"] for entry in state["entries"])
+        scenario = candidate.get("scenario")
+        cpu_s, gpu_s, envelope, cap = HARDWARE_LIMITS.get(scenario, (None, None, None, None))
+        if (
+            approval.get("claimed_by")
+            or (
+                approval.get("require_native_release") is True
+                and candidate.get("require_native_release") is not True
+            )
+            or scenario not in HARDWARE_LIMITS
+            or (
+                scenario != "settlement_capture"
+                and not campaign_authorization(state, authorization_key)
+            )
+            or candidate.get("gpu") != "H100"
+            or any(
+                approval.get(key) != candidate.get(key)
+                for key in ("manifest_sha256", "profile_sha256", "extension")
+            )
+            or approval.get("cpu_limit_s") != cpu_s
+            or approval.get("gpu_limit_s") != gpu_s
+            or approval.get("maximum_attempts") != 1
+            or approval.get("additional_reserved_compute_cap_usd") != cap
+            or approval.get("prior_reserved_usd") != round(total, 6)
+            or not math.isfinite(ceiling)
+            or ceiling > state["approved_compute_allowance_usd"]
+            or ceiling > round(approval.get("prior_reserved_usd", 0) + cap, 6)
+            or round(total + envelope, 6) > ceiling
+        ):
+            raise ValueError("settlement_hardware_requires_unclaimed_matching_approval_and_budget")
+        identity = uuid4().hex
+        approval["claimed_by"] = identity
+        state["entries"].append(
+            {
+                "id": identity,
+                "reserved_usd": envelope,
+                "gpu": True,
+                "purpose": "one " + candidate["extension"] + " " + scenario + " hardware run",
+                "authorization_key": authorization_key,
+                "cpu_limit_s": cpu_s,
+                "gpu_limit_s": gpu_s,
+                "no_retries": True,
+            }
+        )
+        stream.seek(0)
+        stream.truncate()
+        stream.write(json.dumps(state, indent=2) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    return identity
 
 
 def validate_probe_fix(proof_path: Path, candidate: dict) -> tuple[dict, dict]:
@@ -332,6 +459,18 @@ def execute(
     return report
 
 
+def read_progress(sandbox, run_id: str) -> dict | None:
+    """Best effort: the last durable Gate A progress report, when the stream itself broke."""
+    try:
+        from infra.validation.checkpoint_continuous import progress_file
+
+        read = sandbox.exec("cat", str(progress_file(run_id)), timeout=15)
+        raw = read.stdout.read()
+        return json.loads(raw) if read.wait() == 0 and raw else None
+    except Exception as exc:
+        return {"read_error": type(exc).__name__}
+
+
 def validate_component_gate(path: Path, candidate: dict) -> dict:
     """Require completed, source-matched cheap CUDA evidence before the resident baseline."""
     raw = path.read_bytes()
@@ -463,6 +602,7 @@ def launch(
     continue_cpu_from: Path | None = None,
     hardware_lifetime_proof: Path | None = None,
     probe_fix_lifetime_proof: Path | None = None,
+    cpu_rehearsal: bool = False,
 ) -> dict:
     """Reserve once, prepare on CPU, run at most one GPU, and always terminate owned containers."""
     import modal
@@ -473,10 +613,28 @@ def launch(
         "resident_baseline",
         "resident_control",
         "resident_comparison",
+        "settlement_capture",
+        "continuation_ab",
+        "continuation_arm",
+        *CONTINUOUS_SCENARIOS,
     }:
         raise ValueError("unknown_checkpoint_scenario")
+    if scenario in CONTINUOUS_SCENARIOS and evidence.get("require_native_release") is not True:
+        raise ValueError("continuous_session_requires_native_release")
+    arms = evidence.get("arms") or []
+    if scenario == "continuation_arm" and (
+        len(arms) != 1 or any(arm not in ARM_SPECS for arm in arms)
+    ):
+        raise ValueError("continuation_arm_requires_one_known_arm")
     if (
-        scenario != "component_capture"
+        scenario
+        not in {
+            "component_capture",
+            "settlement_capture",
+            "continuation_ab",
+            "continuation_arm",
+            *CONTINUOUS_SCENARIOS,
+        }
         and evidence.get("component_gate", {}).get("status") != "pass"
     ):
         raise ValueError("resident_baseline_requires_component_gate")
@@ -487,7 +645,30 @@ def launch(
     cpu_continuation_id = None
     cpu_seconds = CPU_SECONDS
     gpu_seconds = GPU_SECONDS
-    if probe_fix_lifetime_proof is not None:
+    if cpu_rehearsal:
+        if (
+            scenario not in CONTINUOUS_SCENARIOS
+            or output.exists()
+            or resume_before_allocation
+            or continue_cpu_from
+            or hardware_lifetime_proof
+            or probe_fix_lifetime_proof
+        ):
+            raise ValueError("cpu_rehearsal_requires_continuous_scenario_and_new_report")
+        reservation = reserve_budget(ledger, ceiling, CPU_REHEARSAL_ENVELOPE, False)
+        cpu_seconds = HARDWARE_LIMITS[scenario][0]
+    elif scenario in HARDWARE_LIMITS:
+        if (
+            output.exists()
+            or resume_before_allocation
+            or continue_cpu_from
+            or hardware_lifetime_proof
+            or probe_fix_lifetime_proof
+        ):
+            raise ValueError("settlement_hardware_requires_new_report_and_exclusive_mode")
+        reservation = reserve_settlement_hardware(ledger, ceiling, evidence)
+        cpu_seconds, gpu_seconds = HARDWARE_LIMITS[scenario][:2]
+    elif probe_fix_lifetime_proof is not None:
         if (
             output.exists()
             or resume_before_allocation
@@ -530,6 +711,30 @@ def launch(
     else:
         reservation = reserve_budget(ledger, ceiling, ENVELOPE, True)
     report = {**evidence, "reservation_id": reservation, "phases": [], "status": "fail"}
+    if cpu_rehearsal:
+        report.update(
+            cpu_rehearsal=True,
+            gpu_allocated=False,
+            cpu_timeout_s=cpu_seconds,
+            gpu_timeout_s=0,
+            additional_compute_envelope_usd=CPU_REHEARSAL_ENVELOPE,
+            cumulative_reserved_usd=round(
+                sum(e["reserved_usd"] for e in json.loads(ledger.read_text())["entries"]), 6
+            ),
+            no_retries=True,
+        )
+    elif scenario in HARDWARE_LIMITS:
+        report.update(
+            cpu_timeout_s=cpu_seconds,
+            gpu_timeout_s=gpu_seconds,
+            additional_compute_envelope_usd=HARDWARE_LIMITS[scenario][2],
+            cumulative_reserved_usd=round(
+                sum(e["reserved_usd"] for e in json.loads(ledger.read_text())["entries"]), 6
+            ),
+            within_recorded_approval=True,
+            within_requested_ceiling=True,
+            no_retries=True,
+        )
     if cpu_continuation_id is not None:
         report.update(
             cpu_continuation_reservation_id=cpu_continuation_id,
@@ -584,7 +789,7 @@ def launch(
             "semaphoreinf-validation-model-cache", create_if_missing=True, client=client
         )
         report["cloud_contacted"] = True
-        for phase in ("prepare", "gpu"):
+        for phase in ("prepare",) if cpu_rehearsal else ("prepare", "gpu"):
             sandbox = None
             result = {"run_id": run_id, "phase": phase, "status": "fail"}
             try:
@@ -594,7 +799,9 @@ def launch(
                     app=app,
                     client=client,
                     image=image,
-                    gpu="H100" if phase == "gpu" else None,
+                    # "H100!" pins exact H100 hardware; a plain "H100" may be upgraded to an H200,
+                    # which the frozen single-session profile refuses (gate 6, 2026-11-06).
+                    gpu=EXACT_GPU if phase == "gpu" else None,
                     cpu=(4, 4),
                     memory=(32768, 32768),
                     timeout=cpu_seconds if phase == "prepare" else gpu_seconds,
@@ -606,6 +813,14 @@ def launch(
                         "VLLM_CACHE_ROOT": "/cache/vllm",
                         "TRITON_CACHE_DIR": "/cache/triton",
                         "SEMA_CHECKPOINT_SCENARIO": scenario,
+                        "SEMA_CHECKPOINT_REQUIRE_NATIVE_RELEASE": (
+                            "1" if evidence.get("require_native_release") is True else "0"
+                        ),
+                        **(
+                            {"SEMA_CHECKPOINT_ARMS": ",".join(arms)}
+                            if scenario == "continuation_arm"
+                            else {}
+                        ),
                     },
                 )
                 upload(sandbox, payload)
@@ -613,14 +828,58 @@ def launch(
                     execute(
                         sandbox, phase, run_id, cpu_timeout_s=cpu_seconds, gpu_timeout_s=gpu_seconds
                     )
-                    if cpu_continuation_id is not None
+                    if cpu_seconds != CPU_SECONDS or gpu_seconds != GPU_SECONDS
                     else execute(sandbox, phase, run_id)
                 )
+                if (
+                    evidence.get("require_native_release") is True
+                    and phase == "prepare"
+                    and result.get("status") == "pass"
+                    and any(
+                        result.get("instrumentation_canary", {}).get(name) is not True
+                        for name in (
+                            "native_request_list_shape_canary",
+                            "native_ordered_close_handoff_canary",
+                            "native_release_census_report_canary",
+                            "native_release_source_identity_canary",
+                        )
+                    )
+                ):
+                    raise RuntimeError("checkpoint_exact_image_native_release_canaries_required")
+                if (
+                    scenario in CONTINUOUS_SCENARIOS
+                    and phase == "prepare"
+                    and result.get("status") == "pass"
+                    and result.get("instrumentation_canary", {}).get("continuous_session_canary")
+                    is not True
+                ):
+                    raise RuntimeError("checkpoint_exact_image_continuous_canary_required")
+                if (
+                    scenario in SETTLING_SCENARIOS
+                    and phase == "prepare"
+                    and result.get("instrumentation_canary", {}).get("native_settlement_canary")
+                    is not True
+                ):
+                    # Keep the job's own failure; the canary refusal must not overwrite its cause.
+                    raise RuntimeError(
+                        "checkpoint_exact_image_settlement_canary_required:"
+                        + str(result.get("error_type", ""))
+                        + ":"
+                        + str(result.get("error", ""))[-3000:]
+                    )
             except Exception as exc:
                 result.update(status="fail", error_type=type(exc).__name__, error=str(exc))
+                if scenario in CONTINUOUS_SCENARIOS and phase == "gpu" and sandbox is not None:
+                    result["last_progress"] = read_progress(sandbox, run_id)
             finally:
                 if sandbox is not None:
                     result["sandbox_id"] = sandbox.object_id
+                    # Record provider status before our own cleanup can change it
+                    # (attempt 6 could not tell an external stop from its own).
+                    try:
+                        result["pre_cleanup_exit_code"] = sandbox.poll()
+                    except Exception as status_exc:
+                        result["pre_cleanup_status_error"] = type(status_exc).__name__
                     try:
                         sandbox.terminate(wait=True)
                         result["sandbox_terminated"] = True
@@ -633,7 +892,10 @@ def launch(
                 output.write_text(json.dumps(report, indent=2) + "\n")
             if result.get("status") != "pass":
                 break
-        if len(report["phases"]) == 2 and all(p["status"] == "pass" for p in report["phases"]):
+        expected = 1 if cpu_rehearsal else 2
+        if len(report["phases"]) == expected and all(
+            p["status"] == "pass" for p in report["phases"]
+        ):
             report["status"] = "pass"
     except Exception as exc:
         report.update(error_type=type(exc).__name__, error=str(exc))
@@ -656,6 +918,26 @@ def main() -> None:
     scenarios.add_argument("--resident-baseline", action="store_true")
     scenarios.add_argument("--resident-control", action="store_true")
     scenarios.add_argument("--resident-comparison", action="store_true")
+    scenarios.add_argument("--settlement-capture", action="store_true")
+    parser.add_argument(
+        "--require-native-release",
+        action="store_true",
+        help="fail the bounded hardware gate unless native all-stage release is confirmed",
+    )
+    scenarios.add_argument("--continuation-ab", action="store_true")
+    scenarios.add_argument("--continuation-arm", choices=sorted(ARM_SPECS))
+    scenarios.add_argument("--continuous-fail-fast", action="store_true")
+    scenarios.add_argument("--continuous-hour", action="store_true")
+    parser.add_argument(
+        "--cpu-rehearsal",
+        action="store_true",
+        help="run only the CPU prepare phase and installed canaries of a continuous scenario",
+    )
+    parser.add_argument(
+        "--settlement-authorization",
+        default=SETTLEMENT_AUTHORIZATIONS[0],
+        help="a recorded settlement key, or a campaign_*_authorization citing the standing record",
+    )
     parser.add_argument("--component-evidence", type=Path)
     parser.add_argument("--budget-usd", type=float, default=29.20)
     parser.add_argument(
@@ -665,7 +947,124 @@ def main() -> None:
         "--output", type=Path, default=ROOT / "docs/verification/gpu-checkpoint.json"
     )
     args = parser.parse_args()
+    continuous = (
+        "continuous_fail_fast"
+        if args.continuous_fail_fast
+        else "continuous_hour"
+        if args.continuous_hour
+        else None
+    )
+    if (
+        not (args.settlement_capture or args.continuation_ab or args.continuation_arm or continuous)
+        and args.settlement_authorization != SETTLEMENT_AUTHORIZATIONS[0]
+    ):
+        parser.error("settlement authorization requires a settlement or continuation scenario")
+    if continuous and not args.require_native_release:
+        parser.error("continuous sessions require --require-native-release")
+    if args.cpu_rehearsal and not continuous:
+        parser.error("--cpu-rehearsal requires a continuous scenario")
     payload, evidence = plan(args.source, args.budget_ledger, args.budget_usd)
+    evidence["require_native_release"] = args.require_native_release
+    if args.continuation_ab:
+        cpu_s, gpu_s, envelope, _cap = HARDWARE_LIMITS["continuation_ab"]
+        evidence.update(
+            scenario="continuation_ab",
+            authorization_key=args.settlement_authorization,
+            scope="diagnostic_continuation_ab_not_qualification",
+            arms=list(AB_ARMS),
+            fresh_engine_process_per_arm=True,
+            cpu_timeout_s=cpu_s,
+            gpu_timeout_s=gpu_s,
+            additional_compute_envelope_usd=envelope,
+            cumulative_reserved_usd=round(evidence["prior_reserved_usd"] + envelope, 6),
+            within_recorded_approval=evidence["prior_reserved_usd"] + envelope
+            <= json.loads(args.budget_ledger.read_text())["approved_compute_allowance_usd"],
+            within_requested_ceiling=evidence["prior_reserved_usd"] + envelope <= args.budget_usd,
+        )
+    if args.continuation_arm:
+        cpu_s, gpu_s, envelope, _cap = HARDWARE_LIMITS["continuation_arm"]
+        evidence.update(
+            scenario="continuation_arm",
+            authorization_key=args.settlement_authorization,
+            scope="diagnostic_continuation_arm_not_qualification",
+            arms=[args.continuation_arm],
+            fresh_engine_process_per_arm=True,
+            cpu_timeout_s=cpu_s,
+            gpu_timeout_s=gpu_s,
+            additional_compute_envelope_usd=envelope,
+            cumulative_reserved_usd=round(evidence["prior_reserved_usd"] + envelope, 6),
+            within_recorded_approval=evidence["prior_reserved_usd"] + envelope
+            <= json.loads(args.budget_ledger.read_text())["approved_compute_allowance_usd"],
+            within_requested_ceiling=evidence["prior_reserved_usd"] + envelope <= args.budget_usd,
+        )
+    if args.settlement_capture:
+        evidence.update(
+            scenario="settlement_capture",
+            authorization_key=args.settlement_authorization,
+            scope="stage0_host_settlement_components_and_resident_continuation_not_full_recovery",
+            cpu_timeout_s=240,
+            gpu_timeout_s=600,
+            additional_compute_envelope_usd=SETTLEMENT_ENVELOPE,
+            cumulative_reserved_usd=round(evidence["prior_reserved_usd"] + SETTLEMENT_ENVELOPE, 6),
+            within_recorded_approval=(
+                evidence["prior_reserved_usd"] + SETTLEMENT_ENVELOPE
+                <= json.loads(args.budget_ledger.read_text())["approved_compute_allowance_usd"]
+            ),
+            within_requested_ceiling=evidence["prior_reserved_usd"] + SETTLEMENT_ENVELOPE
+            <= args.budget_usd,
+        )
+    if continuous:
+        from infra.validation.checkpoint_continuous import CONTINUOUS_SECONDS
+
+        cpu_s, gpu_s, envelope, _cap = HARDWARE_LIMITS[continuous]
+        evidence.update(
+            scenario=continuous,
+            authorization_key=args.settlement_authorization,
+            scope="gate_a_continuous_native_session_not_qualification",
+            requested_session_s=CONTINUOUS_SECONDS[continuous],
+            cpu_timeout_s=cpu_s,
+            gpu_timeout_s=gpu_s,
+            additional_compute_envelope_usd=envelope,
+            cumulative_reserved_usd=round(evidence["prior_reserved_usd"] + envelope, 6),
+            # Rounded like the reservation check, so float noise cannot misreport the plan.
+            within_recorded_approval=round(evidence["prior_reserved_usd"] + envelope, 6)
+            <= json.loads(args.budget_ledger.read_text())["approved_compute_allowance_usd"],
+            within_requested_ceiling=round(evidence["prior_reserved_usd"] + envelope, 6)
+            <= args.budget_usd,
+            checks=[
+                "installed release, census, source-identity and continuous-session canaries",
+                "one native session with the same identity for the requested duration",
+                "paced input gap <= 2.5 s, recurring output gap <= 90 s",
+                "device memory samples <= 10 s apart, <= 2 GiB growth after 300 s warmup, "
+                "host RAM below 95 percent",
+                "mandatory native release at close (independent all-stage and frontend census)",
+                "separate slot-reuse verdict: a second session with real audio and its own release",
+                "duplex window reanchor count from the engine log",
+            ],
+            unqualified=[
+                "production control plane and gateway integration",
+                "persistent private context or durable recovery",
+                "per-session allocator profile, density or latency SLO",
+            ],
+        )
+        if args.cpu_rehearsal:
+            evidence.update(
+                cpu_rehearsal=True,
+                scope="cpu_rehearsal_installed_canaries_no_gpu",
+                gpu_timeout_s=0,
+                additional_compute_envelope_usd=CPU_REHEARSAL_ENVELOPE,
+                cumulative_reserved_usd=round(
+                    evidence["prior_reserved_usd"] + CPU_REHEARSAL_ENVELOPE, 6
+                ),
+                within_recorded_approval=round(
+                    evidence["prior_reserved_usd"] + CPU_REHEARSAL_ENVELOPE, 6
+                )
+                <= json.loads(args.budget_ledger.read_text())["approved_compute_allowance_usd"],
+                within_requested_ceiling=round(
+                    evidence["prior_reserved_usd"] + CPU_REHEARSAL_ENVELOPE, 6
+                )
+                <= args.budget_usd,
+            )
     if args.resident_baseline or args.resident_control or args.resident_comparison:
         if args.component_evidence is None:
             parser.error("resident baseline requires completed --component-evidence")
@@ -714,6 +1113,7 @@ def main() -> None:
         continue_cpu_from=args.continue_cpu_preflight_from,
         hardware_lifetime_proof=args.hardware_lifetime_proof,
         probe_fix_lifetime_proof=args.probe_fix_lifetime_proof,
+        cpu_rehearsal=args.cpu_rehearsal,
     )
     print(f"Checkpoint {result['status']}: {args.output}", flush=True)
     raise SystemExit(0 if result["status"] == "pass" else 1)

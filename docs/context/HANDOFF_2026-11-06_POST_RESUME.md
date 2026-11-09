@@ -1,5 +1,52 @@
 # Wave-2 continuation handoff — 2026-11-06
 
+**Latest final result:** [v0.28 H100 retest failed safely](../verification/settlement-binding-retest-20261106.md)
+at `settle_worker`'s initial worker-boundary check: `stage0_capture_model_work_pending`. The exact-image
+corrected row-binding canary passed (28.333s), but the loaded model did not reach that binding guard,
+host mutation, capture or resume. The grouped worker predicate does not identify the exact pending
+condition; do not guess, weaken the guard, clear state or send extra input. Next diagnostic must
+distinguish idle execution, model turn-end, staged prefill and prefetch ownership. Both containers
+terminated; engine stopped and same device returned to 4 MiB. No hardware settlement pass.
+Report SHA256: `0a011f62be413e20fbce7acc22874dfbe11b4c9fd93560545ee93c0e3861419d`.
+New authorization consumed, no retry; reservations $57.409995 under $57.443328. Current engine source
+remains v0.28, 29 patches / 56 files; 1,105 engine CPU tests are inherited evidence, 167 harness tests
+pass for the authorization update. Earlier running-status checkpoints below are historical.
+
+**New explicit H100 verification request:** [v0.28 retest checkpoint](../verification/settlement-binding-retest-20261106.md).
+The user requested hardware again and forbade workarounds. The unchanged v0.28 candidate now has
+a separately recorded, single-claim CPU240/GPU600 authorization; earlier failures/claims are retained.
+CPU preflight passed, including the corrected native row-binding canary (28.333s), then terminated.
+H100 is loading the model; consult `gpu-settlement-capture-20261106b.json` for the final outcome.
+No GPU pass is claimed yet. Reservation total is $57.409995 under $57.443328; no automatic retry.
+
+**Latest completed hardware/local checkpoint:** [settlement result](../verification/settlement-hardware-result-20261106.md).
+The authorized v0.27 run failed before capture/resume on `deferred_settlement_pending_append_mismatch`.
+Both containers terminated and GPU memory returned to 4 MiB. The exact native row builder reproduces
+the wrong media-vs-outer-metadata identity check; patch 29 / **v0.28** fixes it locally while retaining
+stale/alias/fence refusal. **1,105 engine CPU tests pass in 92.86s**, including 28 focused settlement
+tests and complete patch reproduction; **164 harness tests** pass separately. Current manifest SHA256:
+`2139c0222253225f9419cec375298b2d8efc436f843ce4e1557baf9d70430e72`.
+The newest exact-image CPU row-binding canary and v0.28 GPU test have not run. No retry under the
+consumed attempt; reservations remain $56.143328 under $56.176661. No hardware settlement pass or
+all-stage restore is claimed. Earlier running-status/source checkpoints below are historical.
+
+**Latest hardware checkpoint:** [settlement verification](../verification/settlement-hardware-preparation-20261106.md)
+was explicitly requested and its updated 88-file upload directly approved. Exact-image CPU
+preparation passed (native settlement canary included; 25.516s import/canary), then terminated.
+One H100 attempt is currently running; consult `gpu-settlement-capture-20261106.json` for the final
+outcome. No GPU pass is claimed yet. New separate reservation is $1.266667, total $56.143328 under
+the newly announced $56.176661 ceiling; no retry. The earlier continuation remains completed.
+
+**Subsequent local source checkpoint:** [ADR-054](../adr/0054-deferred-host-sample-settlement.md)
+implements the deferred Stage0 host-settlement provider and sticky uncertainty fencing through the
+private frontend/core/worker route. Current source is **v0.27 / 28 patches / 55 files**, with a refreshed
+manifest/profile lock. **23 focused CPU checks** pass; the v0.26 GPU pins/results below are historical
+and do not qualify this changed candidate. No new GPU/cloud work or compute reservation occurred.
+All-stage restore and activation remain the next substantial software gap.
+Final full local suite: **1,100 engine CPU tests in 91.64s**, **147 validation-harness tests**;
+complete patch reproduction, source/profile and owner checks pass. Current manifest SHA256 is
+`7696bb177b282579f8641a0b59795a7c0959df5d40bc2e61a1b475bbf5eb09d5`.
+
 **Completed continuation:** [final evidence](../verification/final-resident-comparison-20261106.md)
 supersedes this checkpoint's pending actions. The user requested a commit, so `6bcaace` preserves
 the previous checkout. The new single-claim guard, actual-image CPU canary and final paired H100

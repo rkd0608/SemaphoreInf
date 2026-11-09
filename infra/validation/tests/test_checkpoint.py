@@ -366,3 +366,249 @@ def test_narrow_result_preserves_unknown_release_and_cannot_promote_qualificatio
     assert result["qualification_complete"] is False and probe["errors"]
     probe["errors"].append({"type": "RuntimeError", "detail": "native capture failed"})
     assert evaluate(probe)["status"] == "fail"
+
+
+def _paused_native(error):
+    class Native:
+        session_manager = SimpleNamespace(
+            _state_barrier_session="native",
+            runners={"native": SimpleNamespace(state_barrier=SimpleNamespace(phase="paused"))},
+        )
+
+        async def inspect_session_state(self, request_ids):
+            raise error
+
+    return Native
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Call to collective_rpc method failed: state_inventory_scan_limit:{}",
+        "state_inventory_stage_did_not_acknowledge",
+    ],
+)
+def test_settlement_sweep_keeps_capture_evidence_but_records_inventory_failure(
+    monkeypatch, message
+):
+    from infra.validation import checkpoint_hooks
+
+    captured = []
+
+    async def capture(orchestrator, request_ids):
+        captured.append(request_ids)
+        return {"components": {}, "host_settlement": {"status": "settled"}}
+
+    monkeypatch.setenv("SEMA_CHECKPOINT_SCENARIO", "settlement_capture")
+    monkeypatch.setattr(checkpoint_hooks, "capture_components", capture)
+    native = _paused_native(RuntimeError(message))
+    checkpoint_hooks.install(native)
+    report = asyncio.run(native().inspect_session_state(["request"]))
+    assert captured == [["request"]]
+    assert report["native_inventory_error"] == message
+    assert report["validation_capture"]["real_cuda_pending_owner_before"] == "unverified"
+    assert report["validation_capture"]["pending_owner_drained_after"] == "unverified"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "message"),
+    [
+        ("settlement_capture", "worker_request_owner_mismatch"),
+        ("component_capture", "state_inventory_scan_limit"),
+    ],
+)
+def test_sweep_never_swallows_other_errors_or_other_scenarios(monkeypatch, scenario, message):
+    from infra.validation import checkpoint_hooks
+
+    async def unexpected(*args):
+        pytest.fail("capture must not run after a non-inventory failure")
+
+    monkeypatch.setenv("SEMA_CHECKPOINT_SCENARIO", scenario)
+    monkeypatch.setattr(checkpoint_hooks, "capture_components", unexpected)
+    native = _paused_native(RuntimeError(message))
+    checkpoint_hooks.install(native)
+    with pytest.raises(RuntimeError, match=message):
+        asyncio.run(native().inspect_session_state(["request"]))
+
+
+def _ab_arm(status="pass", clean=True):
+    hw = [{"uuid": "gpu", "memory_used_mib": 4}]
+    return {
+        "status": status,
+        "engine_stopped": True,
+        "hardware_before": hw,
+        "hardware_after": hw if clean else [{"uuid": "gpu", "memory_used_mib": 900}],
+        "probe": {"probe": {"native_controls": {}, "turn_attempts": [{}, {"status": "timeout"}]}},
+    }
+
+
+@pytest.mark.parametrize("failure", [None, "failed_arm", "unclean"])
+def test_continuation_ab_runs_fresh_arms_and_stops_only_on_unclean_reuse(
+    monkeypatch, tmp_path, failure
+):
+    import os
+
+    monkeypatch.setattr(checkpoint_job, "CACHE", tmp_path)
+    prepared = {"followup_stimulus": {"pcm_sha256": "f" * 64}}
+    (tmp_path / "checkpoint-run-prepared.json").write_text(json.dumps(prepared))
+    seen = []
+
+    def fake_gpu(arm_id, attestation, *, scenario, startup_timeout_s, probe_timeout_s):
+        seen.append((scenario, os.environ["SEMA_CHECKPOINT_SCENARIO"]))
+        index = len(seen) - 1
+        if failure == "failed_arm" and index == 1:
+            return _ab_arm(status="fail")
+        if failure == "unclean" and index == 2:
+            return _ab_arm(clean=False)
+        return _ab_arm()
+
+    monkeypatch.setenv("SEMA_CHECKPOINT_SCENARIO", "continuation_ab")
+    monkeypatch.setattr(checkpoint_job, "gpu", fake_gpu)
+    result = checkpoint_job.continuation_ab("run", {})
+    assert all(scenario == env for scenario, env in seen)
+    assert os.environ["SEMA_CHECKPOINT_SCENARIO"] == "continuation_ab"
+    assert result["scope"] == "diagnostic_continuation_ab_not_qualification"
+    if failure == "unclean":
+        assert len(seen) == 3 and result["stopped"] == "unclean_process_boundary"
+        assert result["status"] == "fail"
+        return
+    assert [s for s, _ in seen] == list(checkpoint_job.AB_ARMS)
+    assert result["status"] == "pass" and len(result["summary"]) == len(checkpoint_job.AB_ARMS)
+    assert result["summary"][0]["post_resume_status"] == "timeout"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "closure_resume,",
+        "unknown",
+        "resident_control",
+        "closure_resume+other",
+        ",".join(["closure_resume"] * 7),
+    ],
+)
+def test_arm_specs_refuse_unknown_or_unbounded_lists(value):
+    with pytest.raises(ValueError, match="checkpoint_invalid_arms"):
+        checkpoint_job.parse_arms(value)
+
+
+def test_arm_specs_accept_known_arms_in_order():
+    assert checkpoint_job.parse_arms("unpaused_closure,closure_resume+same") == (
+        "unpaused_closure",
+        "closure_resume+same",
+    )
+
+
+def _wave(frames: bytes, rate=16000) -> bytes:
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(frames)
+    return buffer.getvalue()
+
+
+def test_followup_stimulus_is_an_exact_pinned_slice(monkeypatch):
+    speech = b"\x10\x00" * 16000 * 8
+    encoded = _wave(speech)
+    monkeypatch.setitem(checkpoint_job.FOLLOWUP_STIMULUS, "sha256", sha(encoded))
+    pcm, metadata = checkpoint_job.decode_followup(encoded)
+    seconds = (
+        checkpoint_job.FOLLOWUP_STIMULUS["end_s"] - checkpoint_job.FOLLOWUP_STIMULUS["start_s"]
+    )
+    assert len(pcm) == seconds * 32000 and pcm == speech[: len(pcm)]
+    assert metadata["pcm_sha256"] == sha(pcm) and metadata["wave_sha256"] == sha(encoded)
+
+
+@pytest.mark.parametrize("fault", ["sha", "rate", "short", "silent"])
+def test_followup_stimulus_refuses_mismatched_or_unusable_audio(monkeypatch, fault):
+    speech = b"\x10\x00" * 16000 * 8
+    encoded = {
+        "sha": _wave(speech),
+        "rate": _wave(speech, rate=24000),
+        "short": _wave(speech[:32000]),
+        "silent": _wave(bytes(len(speech))),
+    }[fault]
+    expected = "0" * 64 if fault == "sha" else sha(encoded)
+    monkeypatch.setitem(checkpoint_job.FOLLOWUP_STIMULUS, "sha256", expected)
+    with pytest.raises(ValueError, match="followup_stimulus"):
+        checkpoint_job.decode_followup(encoded)
+
+
+def test_single_arm_sets_followup_kind_and_restores_the_environment(monkeypatch, tmp_path):
+    import os
+
+    monkeypatch.setattr(checkpoint_job, "CACHE", tmp_path)
+    prepared = {"followup_stimulus": {"pcm_sha256": "f" * 64}}
+    (tmp_path / "checkpoint-run-prepared.json").write_text(json.dumps(prepared))
+    seen = []
+
+    def fake_gpu(arm_id, attestation, *, scenario, startup_timeout_s, probe_timeout_s):
+        env = checkpoint_job.followup_env(prepared)
+        seen.append((scenario, os.environ["SEMA_CHECKPOINT_SCENARIO"], *env.values()))
+        return _ab_arm()
+
+    monkeypatch.setenv("SEMA_CHECKPOINT_SCENARIO", "continuation_arm")
+    monkeypatch.delenv("SEMA_CHECKPOINT_FOLLOWUP", raising=False)
+    monkeypatch.setattr(checkpoint_job, "gpu", fake_gpu)
+    result = checkpoint_job.continuation_ab(
+        "run", {}, arms=("unpaused_closure", "closure_resume+same")
+    )
+    assert seen == [
+        ("unpaused_closure", "unpaused_closure", "distinct", "f" * 64),
+        ("closure_resume", "closure_resume", "same", "f" * 64),
+    ]
+    assert os.environ["SEMA_CHECKPOINT_SCENARIO"] == "continuation_arm"
+    assert "SEMA_CHECKPOINT_FOLLOWUP" not in os.environ
+    assert [s["scenario"] for s in result["summary"]] == ["unpaused_closure", "closure_resume+same"]
+    assert result["status"] == "pass"
+
+
+def test_followup_env_defaults_to_the_prepared_distinct_utterance(monkeypatch):
+    monkeypatch.delenv("SEMA_CHECKPOINT_FOLLOWUP", raising=False)
+    prepared = {"followup_stimulus": {"pcm_sha256": "e" * 64}}
+    assert checkpoint_job.followup_env(prepared) == {
+        "SEMA_CHECKPOINT_FOLLOWUP": "distinct",
+        "SEMA_CHECKPOINT_FOLLOWUP_SHA256": "e" * 64,
+    }
+    # Without a prepared digest the probe's checksum comparison refuses; nothing falls back.
+    assert checkpoint_job.followup_env({})["SEMA_CHECKPOINT_FOLLOWUP_SHA256"] == ""
+
+
+def test_distinct_followup_arm_fails_without_a_prepared_stimulus(monkeypatch, tmp_path):
+    monkeypatch.setattr(checkpoint_job, "CACHE", tmp_path)
+    (tmp_path / "checkpoint-run-prepared.json").write_text("{}")
+    monkeypatch.setattr(checkpoint_job, "gpu", lambda *a, **k: pytest.fail("must not start"))
+    result = checkpoint_job.continuation_ab("run", {}, arms=("closure_resume",))
+    assert result["status"] == "fail"
+    assert result["arms"][0]["error"] == "checkpoint_followup_stimulus_not_prepared"
+
+
+def test_release_gate_cannot_pass_narrow_serving_with_unconfirmed_native_close(monkeypatch):
+    from infra.validation import checkpoint_probe
+
+    monkeypatch.setenv("SEMA_CHECKPOINT_REQUIRE_NATIVE_RELEASE", "1")
+    probe = {
+        "audio_bytes": 16,
+        "resumed": True,
+        "truncate_confirmed": True,
+        "late_ack_cannot_expand_history": True,
+        "native_release_confirmed": False,
+        "native_controls": {
+            "post_resume_audio": {"status": "pass"},
+            "live_continuation": {"status": "pass"},
+        },
+        "errors": ["native_close_unconfirmed:UnsupportedCapability"],
+    }
+    result = checkpoint_probe.evaluate(probe)
+    assert result["status"] == "fail" and result["native_release_required"] is True
+    assert result["native_release_status"] == "unverified"
+    probe["native_release_confirmed"] = True
+    probe["errors"] = []
+    result = checkpoint_probe.evaluate(probe)
+    assert result["status"] == "pass" and result["native_release_status"] == "pass"
+    assert result["qualification_complete"] is False

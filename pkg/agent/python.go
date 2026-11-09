@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/semaphoreinf/platform/pkg/directory"
@@ -15,6 +16,7 @@ type pythonUnit struct {
 	mesh          *runnerlink.ProcessMesh
 	outputClaimed bool
 	nativeStopped bool
+	released      bool
 }
 
 // PythonRuntime owns supervised trusted runner processes. It is not a container discovery or
@@ -28,8 +30,12 @@ type PythonRuntime struct {
 	// NativeAbsent must confirm engine/container session removal, not just a closed
 	// runner socket. Missing evidence retains the reservation after local child stop.
 	NativeAbsent func(context.Context, ProcessSpec) error
-	mu           sync.Mutex
-	units        map[string]pythonUnit
+	// RestartRelease serves packages that declare process_restart release (plan 10, M2): a
+	// finished session is released by restarting its exclusive engine, never by trusting a
+	// native acknowledgement the model does not provide.
+	RestartRelease *EngineSupervisor
+	mu             sync.Mutex
+	units          map[string]pythonUnit
 }
 
 func (r *PythonRuntime) EnsureReady(ctx context.Context, spec ProcessSpec, e directory.Epoch) error {
@@ -119,6 +125,9 @@ func (r *PythonRuntime) Stop(ctx context.Context, spec ProcessSpec) error {
 		unit.mesh = nil
 		r.units[spec.SessionID] = unit
 	}
+	if r.RealEngine && r.RestartRelease != nil {
+		return r.releaseByRestart(ctx, spec, unit)
+	}
 	if r.RealEngine && !unit.nativeStopped {
 		if r.NativeAbsent == nil {
 			return directory.ErrExecutionNotStopped
@@ -129,6 +138,25 @@ func (r *PythonRuntime) Stop(ctx context.Context, spec ProcessSpec) error {
 		unit.nativeStopped = true
 		r.units[spec.SessionID] = unit
 	}
+	return nil
+}
+
+// releaseByRestart frees a finished session's capacity by restarting its exclusive engine. The
+// caller holds r.mu. A restart is refused while any other session still uses the engine.
+func (r *PythonRuntime) releaseByRestart(ctx context.Context, spec ProcessSpec, unit pythonUnit) error {
+	if unit.released {
+		return nil
+	}
+	for id, other := range r.units {
+		if id != spec.SessionID && other.mesh != nil {
+			return errors.New("agent: another live session shares the engine; restart release refused")
+		}
+	}
+	if err := r.RestartRelease.Restart(ctx); err != nil {
+		return fmt.Errorf("agent: restart release: %w", err)
+	}
+	unit.released, unit.nativeStopped = true, true
+	r.units[spec.SessionID] = unit
 	return nil
 }
 

@@ -1,0 +1,33 @@
+{
+  "description": "SemaphoreInf credential-free compaction handover and single-writer protocol. Review and trust these repository hooks in Codex Settings > Hooks.",
+  "hooks": {
+    "PreCompact": [{
+      "matcher": "auto|manual",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"$(git rev-parse --show-toplevel)/tools/agent_harness.py\" hook",
+        "timeout": 30,
+        "statusMessage": "Saving Codex and Claude handover"
+      }]
+    }],
+    "SessionStart": [{
+      "matcher": "startup|resume|compact",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"$(git rev-parse --show-toplevel)/tools/agent_harness.py\" hook",
+        "timeout": 30,
+        "additionalContextLimit": 1800,
+        "statusMessage": "Restoring handover and successor protocol"
+      }]
+    }],
+    "PreToolUse": [{
+      "matcher": "*",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"$(git rev-parse --show-toplevel)/tools/agent_harness.py\" hook",
+        "timeout": 10,
+        "statusMessage": "Checking handover writer ownership"
+      }]
+    }]
+  }
+}

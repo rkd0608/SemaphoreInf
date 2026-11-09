@@ -28,6 +28,17 @@ torch = pytest.importorskip("torch")
 
 @pytest.fixture
 def request_state(source, vllm_source, target, native_allocator, monkeypatch):
+    import re
+
+    # The functions used here split and base64-decode only; the CPU venv has no `regex` wheel.
+    monkeypatch.setitem(sys.modules, "regex", sys.modules.get("regex", re))
+    contracts_name = "vllm_omni.engine.duplex.contracts"
+    contracts_spec = importlib.util.spec_from_file_location(
+        contracts_name, source / "vllm_omni/engine/duplex/contracts.py"
+    )
+    contracts = importlib.util.module_from_spec(contracts_spec)
+    monkeypatch.setitem(sys.modules, contracts_name, contracts)
+    contracts_spec.loader.exec_module(contracts)
     mixin = ast_module(
         vllm_source,
         "vllm/v1/serial_utils.py",
@@ -90,7 +101,7 @@ def request_state(source, vllm_source, target, native_allocator, monkeypatch):
     params._eos_token_id = 8
     params._all_stop_token_ids.add(8)
     request = native_allocator.request.Request(
-        "resident-request",
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0",
         list(range(4)),
         params,
         None,
@@ -360,7 +371,9 @@ def test_native_keep_paused_route_reaches_request_codec(request_state, source):
     runner.model_intermediate_buffer = r.runner.model_intermediate_buffer
     runner.kv_caches = k.views
     runner.input_batch.req_id_to_index = {r.cached.req_id: 0}
-    c.helper.sessions = {r.request.session_id: state(c.codec)}
+    idle = state(c.codec)
+    idle.pending_terminator_token = idle.last_terminator_token = 8  # fixture `listen`: idle point
+    c.helper.sessions = {r.request.session_id: idle}
     c.model._minicpmo45_duplex_request_sessions = {r.request.request_id: r.request.session_id}
     core = source_methods(
         source,
@@ -434,4 +447,110 @@ def test_native_additional_information_payload_is_bounded_and_decoded(
     assert torch.equal(staged.request.additional_information["codes"]["audio"], codes)
     r.request.additional_information.entries["codes.audio"].tensor_shape = [65536, 65536]
     with pytest.raises(r.api.RequestStateError, match="tensor_extent"):
+        image(r)
+
+
+def test_omni_request_payload_field_and_window_bookkeeping_round_trip(request_state):
+    """H100: the native OmniRequest always carries prompt_embeds_payload; trims add window state."""
+    r = request_state
+    r.request.prompt_embeds_payload = None
+    r.request._minicpmo45_reanchor_count = 2
+    r.request._minicpmo45_window_open_start = 96
+    r.request._minicpmo45_window_units = [
+        {"length": 40, "generated_token_ids": [5, 6]},
+        {"length": 17, "generated_token_ids": []},
+    ]
+    state = restore(r, image(r))
+    assert state.request.prompt_embeds_payload is None
+    assert state.request._minicpmo45_reanchor_count == 2
+    assert state.request._minicpmo45_window_open_start == 96
+    assert state.request._minicpmo45_window_units == r.request._minicpmo45_window_units
+    assert state.request._minicpmo45_window_units is not r.request._minicpmo45_window_units
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "reason"),
+    [
+        ("prompt_embeds_payload", object(), "request_"),
+        ("_minicpmo45_reanchor_count", -1, "request_window_reanchor_count"),
+        ("_minicpmo45_window_open_start", "96", "request_window_open_start"),
+        (
+            "_minicpmo45_window_units",
+            [{"length": 0, "generated_token_ids": []}],
+            "request_window_units",
+        ),
+        (
+            "_minicpmo45_window_units",
+            [{"length": 3, "generated_token_ids": [1], "x": 1}],
+            "request_window_units",
+        ),
+    ],
+)
+def test_invalid_omni_or_window_fields_refuse(request_state, name, value, reason):
+    r = request_state
+    setattr(r.request, name, value)
+    with pytest.raises(r.api.RequestStateError, match=reason):
+        image(r)
+
+
+def test_unknown_native_fields_are_named_without_values(request_state):
+    import json
+
+    r = request_state
+    r.request.hidden_runtime_state = {"secret": "content"}
+    with pytest.raises(r.api.RequestStateError) as raised:
+        image(r)
+    report = json.loads(str(raised.value).split("request_native_owner_fields:", 1)[1])
+    assert report["unexpected"] == ["hidden_runtime_state"] and report["missing"] == []
+    assert "secret" not in str(raised.value) and "content" not in str(raised.value)
+
+
+def test_native_streaming_session_id_is_captured_as_observed(request_state):
+    r = request_state
+    r.request.session_id = None
+    state = restore(r, image(r))
+    assert state.request.session_id is None
+    r.request.session_id = r.t.c.binding["session_id"]
+    assert restore(r, image(r)).request.session_id == r.t.c.binding["session_id"]
+
+
+@pytest.mark.parametrize(
+    ("change", "failed"),
+    [
+        ("foreign_session_id", "native_session_id"),
+        ("worker_mismatch", "worker_request_match"),
+    ],
+)
+def test_request_identity_refusal_names_the_failed_binding(request_state, change, failed):
+    import json
+
+    r = request_state
+    if change == "foreign_session_id":
+        r.request.session_id = "another-session"
+    else:
+        r.cached.req_id = "duplex-s.b3RoZXI.e.1.r.stage0"
+    with pytest.raises(r.api.RequestStateError) as raised:
+        image(r)
+    report = json.loads(str(raised.value).split("request_native_identity:", 1)[1])
+    expected_bad = (
+        {"native_session_id": "other"} if failed == "native_session_id" else {failed: False}
+    )
+    assert {k: report[k] for k in expected_bad} == expected_bad
+    assert "another-session" not in str(raised.value)
+
+
+def test_duplex_audio_payload_scalar_fits_and_oversized_scalar_refuses(request_state):
+    """H100: the last append's base64 float32 audio (85,336 chars) exceeded a 64 KiB scalar cap."""
+    r = request_state
+    r.request.external_req_id = "x"
+    payload = "A" * 85_336
+    r.cached.additional_information_cpu = {"duplex": {"payload": {"audio": payload}}}
+    r.runner.model_intermediate_buffer[r.request.request_id] = r.cached.additional_information_cpu
+    state = restore(r, image(r))
+    assert state.intermediate["duplex"]["payload"]["audio"] == payload
+    assert r.api.MAX_SCALAR_CHARS == 4 * -(-(640_000 * 4) // 3)
+    huge = "A" * (r.api.MAX_SCALAR_CHARS + 1)
+    r.cached.additional_information_cpu = {"duplex": {"payload": {"audio": huge}}}
+    r.runner.model_intermediate_buffer[r.request.request_id] = r.cached.additional_information_cpu
+    with pytest.raises(r.api.RequestStateError, match="request_scalar_size"):
         image(r)

@@ -363,6 +363,12 @@ async def session_probe(
     return result
 
 
+def emit_progress(evidence, elapsed: float, progress) -> None:
+    """Hand the partial evidence report to an optional durable progress sink."""
+    if progress is not None:
+        progress(evidence.report(elapsed))
+
+
 async def continuous_soak(
     url: str,
     pins: dict,
@@ -371,8 +377,15 @@ async def continuous_soak(
     seconds: int,
     *,
     clock=time.monotonic,
+    progress=None,
+    config: dict | None = None,
 ) -> dict:
-    """Keep ONE native engine session active throughout a paced speech/silence workload."""
+    """Keep ONE native engine session active throughout a paced speech/silence workload.
+
+    ``progress`` (optional) receives the partial evidence report every 60 s, so a
+    caller can keep telemetry durable if the stream to the launcher breaks. ``config``
+    (optional) is a model package's session template; by default the MiniCPM-o workload.
+    """
     authority = ProbeAuthority()
     wire = Sidecar(url, engine_revision=pins["engine_commit"], timeout=10)
     session_id = "continuous-" + uuid4().hex
@@ -382,10 +395,14 @@ async def continuous_soak(
     evidence = None
     report = {"pass": False, "native_release_confirmed": False}
     try:
-        config = session_config(pins, ref_audio)
-        config["extra_body"].pop("duplex_initial_user_text", None)
-        config["temperature"] = 0.0
-        config["overlap_policy"] = "listen_only"
+        if config is None:
+            config = session_config(pins, ref_audio)
+            config["extra_body"].pop("duplex_initial_user_text", None)
+            config["temperature"] = 0.0
+            config["overlap_policy"] = "listen_only"
+        else:
+            # A model package's session template, used exactly as declared (plan 10).
+            config = json.loads(json.dumps(config))
         await runner.open(config)
         started = clock()
         evidence = SoakEvidence(runner.engine_session_id, seconds)
@@ -449,6 +466,7 @@ async def continuous_soak(
                         ),
                         flush=True,
                     )
+                    emit_progress(evidence, elapsed, progress)
                     last_report = elapsed
                 if not evidence.check(elapsed):
                     break

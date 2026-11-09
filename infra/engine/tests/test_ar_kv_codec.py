@@ -4,6 +4,7 @@ import ast
 import enum
 import hashlib
 import importlib.util
+import json
 import math
 import struct
 import sys
@@ -91,18 +92,21 @@ def kv(source, vllm_source, census, capture, monkeypatch, request):
         view[5] = torch.arange(48).reshape(2, 4, 6) / 10 + index
         view[2, :, :3] = torch.arange(36).reshape(2, 3, 6) / 10 + index + 1
     blocks = [block_class(5, 1), block_class(2, 1), block_class(7, 1)]
-    mapping = defaultdict(list, {"resident-request": blocks})
+    mapping = defaultdict(list, {"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": blocks})
     manager = SimpleNamespace(req_to_blocks=mapping)
     native_request_class = ast_module(
         vllm_source, "vllm/v1/request.py", {"Request"}, "native_kv_request", monkeypatch
     ).Request
     native_request = native_request_class.__new__(native_request_class)
-    native_request.request_id, native_request.num_computed_tokens = "resident-request", 7
+    native_request.request_id, native_request.num_computed_tokens = (
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0",
+        7,
+    )
     native_request.num_in_flight_tokens = native_request.num_output_placeholders = (
         native_request.num_stale_output_tokens
     ) = 0
     native_request.streaming_queue = deque()
-    c.core.scheduler.requests = {"resident-request": native_request}
+    c.core.scheduler.requests = {"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": native_request}
     c.core.scheduler.kv_cache_manager = SimpleNamespace(
         kv_cache_config=config, coordinator=SimpleNamespace(single_type_managers=(manager,))
     )
@@ -115,9 +119,18 @@ def kv(source, vllm_source, census, capture, monkeypatch, request):
         monkeypatch,
         scope={"length_from_prompt_token_ids_or_embeds": lambda tokens, embeds: len(tokens)},
     ).CachedRequestState
-    worker_request = cached("resident-request", list(range(8)), [], None, None, ([5, 2, 7],), 4, [])
+    worker_request = cached(
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0",
+        list(range(8)),
+        [],
+        None,
+        None,
+        ([5, 2, 7],),
+        4,
+        [],
+    )
     runner = c.worker.model_runner
-    runner.requests = {"resident-request": worker_request}
+    runner.requests = {"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": worker_request}
     runner.kv_cache_config, runner.kv_caches = config, views
     runner.cache_config = SimpleNamespace(get_resolved_kv_cache_layout=lambda: layout)
     runner.shared_kv_cache_layers, runner._kernel_block_sizes = {}, [4]
@@ -149,7 +162,9 @@ def kv(source, vllm_source, census, capture, monkeypatch, request):
 
 
 def capture_bytes(k):
-    reply = k.c.core.omni_capture_ar_kv_component(["resident-request"], k.c.binding)
+    reply = k.c.core.omni_capture_ar_kv_component(
+        ["duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"], k.c.binding
+    )
     assert reply["scope"] == "ar_full_attention_kv_component"
     assert (
         reply["checkpoint_supported"]
@@ -170,7 +185,7 @@ def test_native_page_capture_detached_restore_and_attention_continuation(kv):
     restored = k.api.stage_ar_kv_restore(image, binding=k.c.binding)
     assert restored.header.computed_tokens == 7  # The actual cached worker count is still 4.
     assert k.worker_request.num_computed_tokens == 4
-    assert k.mapping["resident-request"] is k.blocks
+    assert k.mapping["duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"] is k.blocks
     for name, view in zip(k.names, k.views, strict=True):
         target = restored.layer_pages[name]
         expected = torch.cat([view[5], view[2, :, :3]], dim=1)
@@ -291,3 +306,152 @@ def test_restore_rejects_digest_binding_and_forged_extent_before_allocation(kv, 
     ):
         with pytest.raises(k.api.KVCodecError, match=reason):
             k.api.stage_ar_kv_restore(data, binding=binding)
+
+
+def test_component_beyond_inline_transport_refuses_with_named_reason(kv, monkeypatch):
+    k = kv
+    monkeypatch.setattr(k.api, "MAX_BYTES", 256)
+    with pytest.raises(Exception, match="kv_codec_requires_chunked_transport"):
+        capture_bytes(k)
+
+
+def _replace_group(k, spec, **flags):
+    group = k.interface.KVCacheGroupSpec(list(k.names), spec)
+    for name, value in flags.items():
+        object.__setattr__(group, name, value)
+    k.config.kv_cache_groups[0] = group
+    return group
+
+
+def test_uniform_type_wrapper_is_not_a_supported_layout(kv):
+    """Only exact layouts observed on the selected path are accepted."""
+    k = kv
+    wrapper = k.interface.UniformTypeKVCacheSpecs(
+        block_size=k.group.kv_cache_spec.block_size,
+        kv_cache_specs=dict.fromkeys(k.names, k.group.kv_cache_spec),
+    )
+    _replace_group(k, wrapper)
+    with pytest.raises(Exception, match='kv_codec_group:.*"inner_equal":true'):
+        capture_bytes(k)
+
+
+def _window_spec_class(k, source, monkeypatch):
+    def keep(**kwargs):
+        return lambda cls: cls
+
+    chunk = ast_module(
+        source,
+        "vllm_omni/experimental/ar_diffusion/kv_cache/paged.py",
+        {"ChunkWindowSpec"},
+        "native_chunk_window_spec",
+        monkeypatch,
+        scope={
+            "SlidingWindowSpec": k.interface.SlidingWindowSpec,
+            "register_kv_cache_spec": keep,
+            "ChunkWindowManager": object,
+        },
+    )
+    return ast_module(
+        source,
+        "vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py",
+        {"MiniCPMO45DuplexWindowSpec"},
+        "vllm_omni.model_executor.models.minicpmo_4_5.duplex.window_kv",
+        monkeypatch,
+        scope={
+            "ChunkWindowSpec": chunk.ChunkWindowSpec,
+            "register_kv_cache_spec": keep,
+            "MiniCPMO45DuplexWindowManager": object,
+        },
+    ).MiniCPMO45DuplexWindowSpec
+
+
+def _window(k, cls, *, window=16, **overrides):
+    base = k.group.kv_cache_spec
+    fields = {
+        "block_size": base.block_size,
+        "num_kv_heads": base.num_kv_heads,
+        "head_size": base.head_size,
+        "dtype": base.dtype,
+        "sliding_window": window,
+        "chunk_size": base.block_size,
+        "window_chunks": window // base.block_size,
+        "sink_chunks": 1,
+        **overrides,
+    }
+    return cls(**fields)
+
+
+def test_duplex_window_layout_captures_the_dense_full_attention_rows(kv, source, monkeypatch):
+    """H100 Stage0 uses MiniCPMO45DuplexWindowSpec: a sizing-only window over a dense table."""
+    k = kv
+    exact = k.api.stage_ar_kv_restore(capture_bytes(k), binding=k.c.binding)
+    cls = _window_spec_class(k, source, monkeypatch)
+    _replace_group(k, _window(k, cls))
+    windowed = k.api.stage_ar_kv_restore(capture_bytes(k), binding=k.c.binding)
+    assert windowed.header.attention == "duplex_window" and windowed.header.window_tokens == 16
+    assert exact.header.attention == "full_attention" and exact.header.window_tokens is None
+    assert windowed.header.computed_tokens == exact.header.computed_tokens == 7
+    for name in k.names:
+        assert torch.equal(
+            logical(windowed.layer_pages[name], 7), logical(exact.layer_pages[name], 7)
+        )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"window": 4}, "kv_codec_window_mask_active"),
+        ({"reset_at_boundary": True}, "kv_codec_window_geometry"),
+        ({"chunk_size": 8, "window_chunks": 2}, "kv_codec_window_geometry"),
+    ],
+)
+def test_duplex_window_refuses_masked_or_unsupported_geometry(
+    kv, source, monkeypatch, change, reason
+):
+    k = kv
+    cls = _window_spec_class(k, source, monkeypatch)
+    _replace_group(k, _window(k, cls, **change))
+    with pytest.raises(Exception, match=reason):
+        capture_bytes(k)
+
+
+def test_duplex_window_refuses_an_unapplied_worker_reanchor(kv, source, monkeypatch):
+    k = kv
+    cls = _window_spec_class(k, source, monkeypatch)
+    _replace_group(k, _window(k, cls))
+    k.c.worker.model_runner.model_intermediate_buffer = {
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": {
+            "duplex": {"stage0_reanchor": {"delta": 16}}
+        }
+    }
+    with pytest.raises(Exception, match="kv_codec_pending_window_reanchor"):
+        capture_bytes(k)
+
+
+def test_non_identical_or_flagged_groups_refuse_with_bounded_class_names(kv):
+    k = kv
+    base = k.group.kv_cache_spec
+    other = k.interface.FullAttentionSpec(
+        block_size=base.block_size,
+        num_kv_heads=base.num_kv_heads + 1,
+        head_size=base.head_size,
+        dtype=base.dtype,
+    )
+    mixed = k.interface.UniformTypeKVCacheSpecs(
+        block_size=base.block_size, kv_cache_specs={k.names[0]: base, k.names[1]: other}
+    )
+    _replace_group(k, mixed)
+    with pytest.raises(Exception, match="kv_codec_group:") as raised:
+        capture_bytes(k)
+    report = json.loads(str(raised.value).split("kv_codec_group:", 1)[1])
+    assert report == {
+        "spec": "UniformTypeKVCacheSpecs",
+        "host_resident": False,
+        "eagle": False,
+        "inner": ["FullAttentionSpec"],
+        "inner_equal": False,
+        "inner_layers_match": True,
+    }
+    _replace_group(k, base, host_resident=True)
+    with pytest.raises(Exception, match='kv_codec_group:.*"host_resident":true'):
+        capture_bytes(k)

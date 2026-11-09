@@ -215,3 +215,22 @@ Near-term questions to answer with evidence:
 
 These questions connect research to the [current evidence and dependencies](STATUS.md). Ingestion itself
 does not answer them, adopt a pivot, pass a gate or authorize new paid execution.
+
+## Primary-source competitive check — 2026-11-08
+
+During the user's product-vision/scalability discussion, Modal's current public documentation
+was checked directly. [Sticky Sessions](https://modal.com/docs/guide/sticky-sessions) documents
+strong container affinity, WebSocket reconnect routing, container retention while a session is
+active (bounded by maximum runtime), capacity limits per container, queued session creation and
+autoscaling driven by active session count. [Scaling out](https://modal.com/docs/guide/scale)
+documents warm/buffer containers, limits and scale-down controls. These are documented provider
+capabilities, not independently benchmarked behavior or evidence of GPU model-state recovery.
+No release date, comparative reliability, cost advantage or performance ranking was verified.
+
+Implication: basic affinity, session-count scaling and warm pools cannot by themselves establish
+SemaphoreInf's differentiation from Modal. The accepted vision already treats black-box hosting
+as the on-ramp and measured useful-session economics/optional continuity as the potential moat.
+Whether workload-specific operations, measured concurrency and optional state integration improve
+customer cost/latency/reliability enough to buy remains a hypothesis requiring a customer baseline.
+This check does not change plan 12, resume paused engine work, prove a competitive advantage or
+authorize new infrastructure spending.

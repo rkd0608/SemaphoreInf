@@ -92,6 +92,11 @@ test-placement:
 test-gpu-probes:
 	infra/validation/.venv/bin/python -m pytest infra/validation/tests -q
 
+.PHONY: test-agent-harness
+## Local handover/ownership tests; no chat creation, credentials or cloud jobs.
+test-agent-harness:
+	infra/validation/.venv/bin/python -m pytest tools/tests/test_agent_harness.py -q
+
 .PHONY: test-engine-patch
 ## CPU isolation of the actual patched source methods; not full engine/CUDA qualification.
 test-engine-patch:

@@ -1,0 +1,147 @@
+--- a/vllm_omni/engine/duplex_orchestrator.py
++++ b/vllm_omni/engine/duplex_orchestrator.py
+@@ -508,6 +508,18 @@
+         pools = [pool for pool in self.stage_pools if pool.stage_id == 0]
+         if len(pools) != 1:
+             raise RuntimeError("settlement_stage0_pool_missing")
++        from vllm_omni.worker.stage0_capture import SettlementBoundaryNotReachedError, validate_readiness_result
++
++        # Read-only: the paused boundary must already satisfy every settlement predicate (for example a
++        # closed native model turn). Not-ready is reported before any dispatch or uncertainty marker.
++        readiness = validate_readiness_result(
++            await pools[0].clients[0].call_utility_async("omni_stage0_settlement_readiness", request_ids, binding)
++        )
++        self._require_exclusive_state_control(session_id)
++        if self.session_manager.runners.get(session_id) is not runner or runner.state_barrier is not barrier:
++            raise RuntimeError("settlement_frontend_owner_changed")
++        if not readiness["ready"]:
++            raise SettlementBoundaryNotReachedError(readiness["refusal"])
+ 
+         async def dispatch() -> dict:
+             self._host_settlement_uncertain = True
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -303,6 +303,12 @@
+         from vllm_omni.worker.stage0_capture import capture_core_component
+ 
+         return capture_core_component(self, request_ids, binding)
++
++    def omni_stage0_settlement_readiness(self, request_ids: list[str], binding: dict) -> dict:
++        """Read-only paused-boundary readiness; never dispatches settlement or marks uncertainty."""
++        from vllm_omni.worker.stage0_capture import capture_core_component
++
++        return capture_core_component(self, request_ids, binding, readiness=True)
+ 
+     def omni_settle_deferred_samples(self, request_ids: list[str], binding: dict, operation: dict) -> dict:
+         """Named primitive-only host settlement under the existing paused native owner fence."""
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -63,6 +63,12 @@
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+ 
+         return capture_worker_component(self, request_ids, binding)
++
++    def stage0_settlement_readiness(self, request_ids: list[str], binding: dict) -> dict:
++        """Read-only owner-thread report of the exact settlement predicates; no fence or mutation."""
++        from vllm_omni.worker.stage0_capture import settlement_readiness_worker
++
++        return settlement_readiness_worker(self, request_ids, binding)
+ 
+     def settle_deferred_samples(self, request_ids: list[str], binding: dict, operation: dict) -> dict:
+         """Owner-thread host commit under a separately acknowledged native keep-pause."""
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -327,7 +327,14 @@
+         }
+         if not all(readiness.values()):
+             _require(
+-                phase in {"capture_check", "settlement_initial", "settlement_fenced", "settlement_committed"},
++                phase
++                in {
++                    "capture_check",
++                    "settlement_precheck",
++                    "settlement_initial",
++                    "settlement_fenced",
++                    "settlement_committed",
++                },
+                 "stage0_capture_diagnostic_phase",
+             )
+             report = {"phase": phase, "readiness": readiness}
+@@ -343,8 +350,56 @@
+             require_settled(worker)
+ 
+     return state, identity, binding_snapshot, check
++
++
++class SettlementBoundaryNotReachedError(RuntimeError):
++    """The paused boundary does not yet satisfy settlement; nothing was dispatched or poisoned."""
++
++    code = "settlement_boundary_not_reached"
++
++
++READINESS_MARKER = "stage0_capture_model_work_pending:"
++MAX_READINESS_MESSAGE = 2048
++
++
++def settlement_readiness_worker(worker, request_ids: list[str], binding: dict) -> dict:
++    """Read-only pre-dispatch boundary check: the exact settlement predicates, reported, never raised.
++
++    Owner/configuration/identity mismatches still raise. Nothing is fenced, committed or marked uncertain,
++    so a not-ready result leaves the native pause reversible.
++    """
++    from vllm_omni.worker.deferred_settlement import require_settled
++
++    require_settled(worker)
++    _state, _identity, _binding, check = worker_boundary(worker, request_ids, binding, allow_pending=True)
++    try:
++        check("settlement_precheck")
++    except RuntimeError as exc:
++        message = str(exc)
++        if not message.startswith(READINESS_MARKER) or len(message) > MAX_READINESS_MESSAGE:
++            raise
++        return {"schema_version": 1, "ready": False, "refusal": message}
++    return {"schema_version": 1, "ready": True, "refusal": None}
+ 
+ 
++def validate_readiness_result(result) -> dict:
++    _require(
++        type(result) is dict
++        and set(result) == {"schema_version", "ready", "refusal"}
++        and result["schema_version"] == 1
++        and type(result["ready"]) is bool
++        and (
++            result["refusal"] is None
++            if result["ready"]
++            else type(result["refusal"]) is str
++            and result["refusal"].startswith(READINESS_MARKER)
++            and len(result["refusal"]) <= MAX_READINESS_MESSAGE
++        ),
++        "stage0_settlement_readiness_result",
++    )
++    return dict(result)
++
++
+ def capture_worker_component(
+     worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None, native_request=None
+ ) -> dict:
+@@ -413,6 +468,7 @@
+     include_ar_kv: bool = False,
+     include_ar_request: bool = False,
+     settlement: dict | None = None,
++    readiness: bool = False,
+ ) -> dict:
+     """Route synchronously only from a paused local native core; preserve resident scheduler state."""
+     from vllm.v1.core.sched.interface import PauseState
+@@ -478,6 +534,12 @@
+         _require(type(registry) is ExecutionFutureRegistry, "stage0_capture_executor_registry")
+     with registry.observe_idle() if type(registry) is ExecutionFutureRegistry else nullcontext():
+         check()
++        if readiness:
++            _require(settlement is None and not (include_ar_kv or include_ar_request), "stage0_readiness_selector")
++            result = executor.collective_rpc("stage0_settlement_readiness", timeout=4, args=(request_ids, binding))
++            check()
++            _require(type(result) is list and len(result) == 1, "stage0_capture_worker_count")
++            return validate_readiness_result(result[0])
+         if settlement is not None:
+             from vllm_omni.worker.deferred_settlement import settle_core_dispatch
+ 

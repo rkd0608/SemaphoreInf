@@ -1,0 +1,58 @@
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -609,6 +609,9 @@
+         """prompt_token_ids prompt_embeds prompt_is_token_ids num_computed_tokens output_token_ids
+     sampling intermediate prompt_embeds_cpu has_prompt_embeds_cpu has_additional_information_cpu""".split()
+     )
++    if profile.frontier == "chunk":
++        # The generation runner never recomputes the cached prompt length (see _source_values).
++        worker_keys.add("num_prompt_tokens")
+     _require(
+         type(n) is dict
+         and set(n) == native_keys
+@@ -619,6 +622,9 @@
+         "request_portable_fields",
+     )
+     _require(n["session_id"] is None or n["session_id"] == binding.session_id, "request_native_session_id")
++    if profile.frontier == "chunk":
++        count = w["num_prompt_tokens"]
++        _require(type(count) is int and 0 <= count <= MAX_TOKENS, "request_worker_prompt_length")
+     _validate_tokens_and_embeds(n["prompt_token_ids"], n["prompt_embeds"], n["prompt_is_token_ids"], binding)
+     _validate_tokens_and_embeds(w["prompt_token_ids"], w["prompt_embeds"], w["prompt_is_token_ids"], binding)
+     if profile.compact:
+@@ -857,7 +863,16 @@
+     )
+     _tokens(cached.prompt_token_ids, binding.vocab_size)
+     _tokens(cached.output_token_ids, binding.vocab_size)
+-    _require(cached.num_prompt_tokens == len(cached.prompt_token_ids), "request_worker_prompt_length")
++    if profile.frontier == "ar":
++        _require(cached.num_prompt_tokens == len(cached.prompt_token_ids), "request_worker_prompt_length")
++    else:
++        # GPUGenerationModelRunner._update_request_states replaces the cached prompt with each chunk
++        # and never recomputes num_prompt_tokens; InputBatch.add_request derives its own length. The
++        # stale value is engine state (H100 v0.47): captured as-is and restored exactly.
++        _require(
++            type(cached.num_prompt_tokens) is int and 0 <= cached.num_prompt_tokens <= MAX_TOKENS,
++            "request_worker_prompt_length",
++        )
+     params = _sampling_values(request.sampling_params)
+     worker_params = _sampling_values(cached.sampling_params)
+     generator = cached.generator
+@@ -916,6 +931,8 @@
+         k: getattr(cached, k)
+         for k in ("prompt_token_ids", "prompt_embeds", "prompt_is_token_ids", "num_computed_tokens", "output_token_ids")
+     }
++    if profile.frontier == "chunk":
++        worker["num_prompt_tokens"] = cached.num_prompt_tokens
+     info = runner.model_intermediate_buffer.get(request.request_id)
+     _require(
+         not hasattr(cached, "additional_information_cpu") or cached.additional_information_cpu is info,
+@@ -1274,6 +1291,8 @@
+         cached.additional_information_cpu = w["intermediate"]
+     if w["has_prompt_embeds_cpu"]:
+         cached.prompt_embeds_cpu = w["prompt_embeds_cpu"]
++    if spec.frontier == "chunk":
++        cached.num_prompt_tokens = w["num_prompt_tokens"]
+     return StagedRequestState(
+         request,
+         cached,

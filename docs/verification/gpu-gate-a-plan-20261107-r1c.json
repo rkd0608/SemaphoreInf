@@ -1,0 +1,43 @@
+{
+  "bundle_sha256": "4b5a025d764a7d0d06a6c9296ab962f2761ce2e97a52a00d8ed339c8720b3f73",
+  "file_count": 103,
+  "manifest_sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.56-experimental",
+  "scope": "gate_a_continuous_native_session_not_qualification",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 2100,
+  "additional_compute_envelope_usd": 4.183333,
+  "prior_reserved_usd": 137.043333,
+  "cumulative_reserved_usd": 141.226666,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": false,
+  "qualification_complete": false,
+  "checks": [
+    "installed release, census, source-identity and continuous-session canaries",
+    "one native session with the same identity for the requested duration",
+    "paced input gap <= 2.5 s, recurring output gap <= 90 s",
+    "device memory samples <= 10 s apart, <= 2 GiB growth after 300 s warmup, host RAM below 95 percent",
+    "mandatory native release at close (independent all-stage and frontend census)",
+    "separate slot-reuse verdict: a second session with real audio and its own release",
+    "duplex window reanchor count from the engine log"
+  ],
+  "unqualified": [
+    "production control plane and gateway integration",
+    "persistent private context or durable recovery",
+    "per-session allocator profile, density or latency SLO"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "require_native_release": true,
+  "scenario": "continuous_fail_fast",
+  "authorization_key": "campaign_v056_gate_a_fail_fast_3_authorization",
+  "requested_session_s": 900
+}

@@ -1,0 +1,324 @@
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -329,6 +329,12 @@ class StageEngineCoreProc(EngineCoreProc):
+ 
+         return capture_talker_core(self, request_ids, binding)
+ 
++    def omni_capture_talker_kv_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private stage-1 scheduler-planned KV capture; not request metadata or restore."""
++        from vllm_omni.worker.talker_capture import capture_talker_kv_core
++
++        return capture_talker_kv_core(self, request_ids, binding)
++
+     def omni_code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
+         """Read-only stage-2 boundary evidence under the paused local core."""
+         from vllm_omni.worker.talker_capture import code2wav_boundary_core
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -82,6 +82,12 @@ class OmniGPUWorkerBase(GPUWorker):
+ 
+         return capture_talker_worker(self, request_ids, binding)
+ 
++    def capture_talker_kv_component(self, plan: dict, binding: dict) -> dict:
++        """Private stage-1 committed KV copy under the native owner-thread fence."""
++        from vllm_omni.worker.talker_capture import capture_talker_kv_worker
++
++        return capture_talker_kv_worker(self, plan, binding)
++
+     def code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
+         """Read-only stage-2 evidence: no per-request vocoder work, prompt identity only."""
+         from vllm_omni.worker.talker_capture import code2wav_boundary_worker
+--- a/vllm_omni/worker/ar_kv_codec.py
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -26,6 +26,23 @@ MAX_METADATA = 65536
+ DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
+ 
+ 
++# Which stage identity a component is bound to: the Stage0 Thinker binding or the stage-1 Talker one.
++BINDING_KINDS = ("stage0", "talker")
++
++
++def _portable_binding(binding: dict, kind: str) -> dict:
++    """The exact binding recorded in (and required by) a component of this kind."""
++    _require(kind in BINDING_KINDS, "kv_codec_binding_kind")
++    if kind == "stage0":
++        from vllm_omni.worker.stage0_capture import _capture_binding
++
++        identity, _snapshot = _capture_binding(binding)
++        return {**binding, "audio_kv_dimensions": list(identity.audio_kv_dimensions)}
++    from vllm_omni.worker.talker_capture import talker_binding
++
++    return talker_binding(binding).identity()
++
++
+ class KVCodecError(ValueError):
+     """Unsupported or inconsistent state; error messages contain no private tensor values."""
+ 
+@@ -352,11 +369,11 @@ def _validate_worker_request(request, plan: dict) -> None:
+     )
+ 
+ 
+-def export_ar_kv_component(runner, plan: dict, binding: dict, *, require_idle: Callable[[], None]) -> bytes:
++def export_ar_kv_component(
++    runner, plan: dict, binding: dict, *, require_idle: Callable[[], None], binding_kind: str = "stage0"
++) -> bytes:
+     """Copy only selected committed logical rows; caller owns a settled device/native barrier."""
+-    from vllm_omni.worker.stage0_capture import _capture_binding
+-
+-    identity, _snapshot = _capture_binding(binding)
++    portable_binding = _portable_binding(binding, binding_kind)
+     names, spec, count = plan["layer_names"], plan["spec"], plan["computed_tokens"]
+     dtype = DTYPES[spec["dtype"]]
+     per_layer = spec["num_heads"] * count * spec["head_size"] * 2 * torch.empty((), dtype=dtype).element_size()
+@@ -385,7 +402,6 @@ def export_ar_kv_component(runner, plan: dict, binding: dict, *, require_idle: C
+         payloads.append(host.reshape(-1).view(torch.uint8).numpy().tobytes())
+     require_idle()
+     _require(all(a is b for a, b in zip(_runner_views(runner, plan).values(), original)), "kv_codec_view_rebound")
+-    portable_binding = {**binding, "audio_kv_dimensions": list(identity.audio_kv_dimensions)}
+     header = KVHeader(
+         1,
+         portable_binding,
+@@ -406,12 +422,9 @@ def export_ar_kv_component(runner, plan: dict, binding: dict, *, require_idle: C
+     return body + hashlib.sha256(body).digest()
+ 
+ 
+-def stage_ar_kv_restore(data: bytes, *, binding: dict) -> DetachedKVState:
++def stage_ar_kv_restore(data: bytes, *, binding: dict, binding_kind: str = "stage0") -> DetachedKVState:
+     """Validate before allocation, then rebuild compact logical CPU pages with zero tail capacity."""
+-    from vllm_omni.worker.stage0_capture import _capture_binding
+-
+-    identity, snapshot = _capture_binding(binding)
+-    snapshot["audio_kv_dimensions"] = list(identity.audio_kv_dimensions)
++    snapshot = _portable_binding(binding, binding_kind)
+     _require(type(data) is bytes and len(MAGIC) + 4 + 32 <= len(data) <= MAX_BYTES, "kv_codec_component_size")
+     _require(
+         data.startswith(MAGIC) and hashlib.sha256(memoryview(data)[:-32]).digest() == data[-32:],
+--- a/vllm_omni/worker/talker_capture.py
++++ b/vllm_omni/worker/talker_capture.py
+@@ -13,7 +13,10 @@ import hashlib
+ 
+ STAGE0_MODEL_REVISION = "eb4141de24550a3a1a4082f718be58f46b761728"
+ TALKER_SCOPE = "talker_model_state_component"
++TALKER_KV_SCOPE = "talker_ar_kv_component"
+ CODE2WAV_SCOPE = "code2wav_boundary_evidence"
++# Per-scope inline transport ceilings; full-context KV beyond 1 GiB needs chunked transport.
++CEILINGS = {TALKER_SCOPE: 64 * 1024 * 1024, TALKER_KV_SCOPE: 1024 * 1024 * 1024}
+ TALKER_BINDING_FIELDS = frozenset(
+     {
+         "session_id",
+@@ -26,7 +29,6 @@ TALKER_BINDING_FIELDS = frozenset(
+         "max_condition_rows",
+     }
+ )
+-INLINE_CEILING = 64 * 1024 * 1024
+ RESULT_FIELDS = frozenset(
+     {
+         "schema_version",
+@@ -66,7 +68,8 @@ def _stage_config(config, stage_id: int, revision: str) -> None:
+     _require(model.revision == revision == STAGE0_MODEL_REVISION, "stage_capture_model_pin")
+ 
+ 
+-def _talker_binding(binding):
++def talker_binding(binding):
++    """Exact Talker binding fields; also the identity recorded in stage-1 KV components."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import TalkerBinding
+ 
+     _require(type(binding) is dict and set(binding) == TALKER_BINDING_FIELDS, "talker_capture_binding_fields")
+@@ -75,39 +78,84 @@ def _talker_binding(binding):
+     return value
+ 
+ 
+-def _device_fence(device) -> None:
+-    import torch
++_talker_binding = talker_binding
+ 
+-    if getattr(device, "type", None) == "cuda":
+-        torch.cuda.current_stream(device).synchronize()
+ 
++def _stage_request(request_id: str, role: str, session_id: str | None = None) -> None:
++    """A canonical resumable stage request of this role (and session, when bound)."""
++    from vllm_omni.engine.duplex.contracts import _duplex_resource_request_fields, duplex_session_id_from_request_id
+ 
+-def capture_talker_worker(worker, request_ids: list[str], binding: dict) -> dict:
+-    """Owner-thread export of one session's Talker model state; the core holds the native pause."""
++    fields = _duplex_resource_request_fields(request_id)
++    _require(
++        fields is not None
++        and fields[2] == role
++        and (session_id is None or duplex_session_id_from_request_id(request_id) == session_id),
++        "stage_capture_request_identity",
++    )
++
++
++def _talker_boundary(worker, request_ids: list[str], binding: dict):
++    """Owner-thread Talker boundary and a recheck: same owners, maps, slots and no queued output."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni_tts import (
+         MiniCPMO45OmniTTSForConditionalGeneration,
+     )
+-    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import capture_talker_state
+     from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
+ 
+     validate_request_ids(request_ids)
+     _require(len(request_ids) == 1, "talker_capture_single_request")
++    selected = request_ids.copy()
+     snapshot = dict(binding) if type(binding) is dict else binding
+-    identity = _talker_binding(binding)
+-    _stage_config(worker.vllm_config, 1, identity.model_revision)
++    identity = talker_binding(binding)
++    _stage_request(request_ids[0], "stage1", identity.session_id)
++    config = worker.vllm_config
++    _stage_config(config, 1, identity.model_revision)
+     _require(type(worker.rank) is int and worker.rank == 0, "talker_capture_rank")
+-    wrapper = worker.model_runner.model
++    runner = worker.model_runner
++    wrapper = runner.model
+     talker = getattr(wrapper, "talker", None)
+     _require(
+         getattr(wrapper, "model_stage", None) == "tts" and type(talker) is MiniCPMO45OmniTTSForConditionalGeneration,
+         "talker_capture_model_type",
+     )
+-    device = talker.emb_code[0].weight.device
+-    data = capture_talker_state(talker, request_ids[0], identity, fence=lambda: _device_fence(device))
+-    _require(binding == snapshot, "talker_capture_input_changed")
++    registry = getattr(worker, "_async_output_registry", None)
++    _require(type(registry) is OutputWorkRegistry, "talker_capture_output_registry")
++    requests, slots = runner.requests, runner.input_batch.req_id_to_index
++    _require(
++        type(requests) is dict
++        and set(requests) <= set(request_ids)
++        and type(slots) is dict
++        and set(slots) <= set(request_ids),
++        "talker_capture_unrelated_requests",
++    )
++    resident = tuple((key, id(value)) for key, value in requests.items())
++    slot_snapshot = slots.copy()
++
++    def check() -> None:
++        _require(binding == snapshot and request_ids == selected, "talker_capture_input_changed")
++        _stage_config(config, 1, identity.model_revision)
++        registry.require_idle()
++        _require(
++            worker.vllm_config is config
++            and worker.model_runner is runner
++            and runner.model is wrapper
++            and getattr(wrapper, "talker", None) is talker
++            and worker._async_output_registry is registry
++            and runner.requests is requests
++            and runner.input_batch.req_id_to_index is slots
++            and slots == slot_snapshot
++            and tuple((key, id(value)) for key, value in requests.items()) == resident
++            and getattr(runner, "execute_model_state", None) is None,
++            "talker_capture_worker_owner_changed",
++        )
++
++    return identity, snapshot, runner, talker, check
++
++
++def _result(scope: str, snapshot: dict, data: bytes) -> dict:
+     return {
+         "schema_version": 1,
+-        "scope": TALKER_SCOPE,
++        "scope": scope,
+         "stage_id": 1,
+         "worker_rank": 0,
+         "binding": snapshot,
+@@ -119,6 +167,35 @@ def capture_talker_worker(worker, request_ids: list[str], binding: dict) -> dict
+     }
+ 
+ 
++def capture_talker_worker(worker, request_ids: list[str], binding: dict) -> dict:
++    """Owner-thread export of one session's Talker model state; the core holds the native pause."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import capture_talker_state
++
++    identity, snapshot, _runner, talker, check = _talker_boundary(worker, request_ids, binding)
++    check()
++    worker.synchronize_device()
++    check()
++    data = capture_talker_state(talker, request_ids[0], identity, fence=check)
++    check()
++    return _result(TALKER_SCOPE, snapshot, data)
++
++
++def capture_talker_kv_worker(worker, plan: dict, binding: dict) -> dict:
++    """Owner-thread copy of the Talker's committed KV rows under the scheduler-bound plan."""
++    from vllm_omni.worker.ar_kv_codec import _runner_views, export_ar_kv_component
++
++    _require(type(plan) is dict and type(plan.get("request_id")) is str, "talker_kv_plan")
++    _identity, snapshot, runner, _talker, check = _talker_boundary(worker, [plan["request_id"]], binding)
++    check()
++    worker.synchronize_device()
++    check()
++    _runner_views(runner, plan)
++    data = export_ar_kv_component(runner, plan, snapshot, require_idle=check, binding_kind="talker")
++    _runner_views(runner, plan)
++    check()
++    return _result(TALKER_KV_SCOPE, snapshot, data)
++
++
+ def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str) -> dict:
+     """Owner-thread, read-only vocoder evidence: no per-request work, prompt identity only."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
+@@ -127,6 +204,7 @@ def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str
+ 
+     validate_request_ids(request_ids)
+     _require(len(request_ids) == 1, "code2wav_boundary_single_request")
++    _stage_request(request_ids[0], "stage2")
+     _stage_config(worker.vllm_config, 2, model_revision)
+     _require(type(worker.rank) is int and worker.rank == 0, "code2wav_boundary_rank")
+     model = worker.model_runner.model
+@@ -140,12 +218,13 @@ def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str
+     }
+ 
+ 
+-def validate_talker_result(result, binding: dict) -> dict:
++def validate_talker_result(result, binding: dict, *, scope: str = TALKER_SCOPE) -> dict:
+     """Bound private RPC bytes and claims; a capture is never a checkpoint or admission."""
++    _require(scope in CEILINGS, "talker_capture_scope")
+     _require(type(result) is dict and set(result) == RESULT_FIELDS, "talker_capture_result_schema")
+     _require(
+         result["schema_version"] == 1
+-        and result["scope"] == TALKER_SCOPE
++        and result["scope"] == scope
+         and result["stage_id"] == 1
+         and result["worker_rank"] == 0
+         and result["binding"] == binding,
+@@ -156,7 +235,7 @@ def validate_talker_result(result, binding: dict) -> dict:
+         "talker_capture_false_claim",
+     )
+     data = result["component"]
+-    _require(type(data) is bytes and 0 < len(data) <= INLINE_CEILING, "talker_capture_component_budget")
++    _require(type(data) is bytes and 0 < len(data) <= CEILINGS[scope], "talker_capture_component_budget")
+     _require(hashlib.sha256(data).hexdigest() == result["sha256"], "talker_capture_component_digest")
+     return result
+ 
+@@ -197,12 +276,27 @@ def _paused_dispatch(core, request_ids: list[str], method: str, args: tuple):
+ def capture_talker_core(core, request_ids: list[str], binding: dict) -> dict:
+     """Core route for the Talker component; the frontend barrier owns authority and resume."""
+     snapshot = dict(binding) if type(binding) is dict else binding
+-    _talker_binding(binding)
+-    _stage_config(core.vllm_config, 1, binding["model_revision"])
++    identity = talker_binding(binding)
++    _stage_config(core.vllm_config, 1, identity.model_revision)
+     result = _paused_dispatch(core, request_ids, "capture_talker_component", (request_ids, binding))
+     return validate_talker_result(result, snapshot)
+ 
+ 
++def capture_talker_kv_core(core, request_ids: list[str], binding: dict) -> dict:
++    """Core route for the Talker KV component: bind actual scheduler pages, then one worker copy."""
++    from vllm_omni.worker.ar_kv_codec import make_capture_plan
++
++    snapshot = dict(binding) if type(binding) is dict else binding
++    identity = talker_binding(binding)
++    _stage_config(core.vllm_config, 1, identity.model_revision)
++    _require(type(request_ids) is list and len(request_ids) == 1, "talker_capture_single_request")
++    _stage_request(request_ids[0], "stage1", identity.session_id)
++    plan, recheck = make_capture_plan(core.scheduler, request_ids[0])
++    result = _paused_dispatch(core, request_ids, "capture_talker_kv_component", (plan, binding))
++    recheck()
++    return validate_talker_result(result, snapshot, scope=TALKER_KV_SCOPE)
++
++
+ def code2wav_boundary_core(core, request_ids: list[str], model_revision: str) -> dict:
+     """Core route for read-only Code2Wav boundary evidence."""
+     _stage_config(core.vllm_config, 2, model_revision)

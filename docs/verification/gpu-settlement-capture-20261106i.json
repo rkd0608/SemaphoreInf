@@ -1,0 +1,137 @@
+{
+  "bundle_sha256": "bfab5fae7161d9013bd5a402e383089d5be5fd14da541d01e69a93274a83fa50",
+  "file_count": 89,
+  "manifest_sha256": "b88257a4a926adc2d833291fdd9091c2312c4b3360af91cd9d6de153a5e49d9d",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.36-experimental",
+  "scope": "stage0_host_settlement_components_and_resident_continuation_not_full_recovery",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 600,
+  "additional_compute_envelope_usd": 1.266667,
+  "prior_reserved_usd": 65.009997,
+  "cumulative_reserved_usd": 66.276664,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency source hashes before GPU",
+    "pinned weights and decoder",
+    "real audio through runner and WebSocket",
+    "playback ACK and reconnect/history",
+    "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+    "resident resume and subsequent audio",
+    "honest close and container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "settlement_capture",
+  "authorization_key": "campaign_v036_sweep_capture_resume_authorization",
+  "reservation_id": "c22fbc2cbd844068bcdd465975eb4478",
+  "phases": [
+    {
+      "run_id": "4503bf6c944045e0ae21dcd1a3737289",
+      "phase": "prepare",
+      "status": "pass",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "b88257a4a926adc2d833291fdd9091c2312c4b3360af91cd9d6de153a5e49d9d",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 45,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "0256a8dcf9d21bdd1edc18522c373b4c4927aa9e2a59f574befc8ddab6f2b491",
+        "validation_instrumentation_sha256": "67bbe3302d6dd3bcaccb6d624af41717e82a14dbfce3bca8db60a29ce620a3de",
+        "validation_worker_instrumentation_sha256": "4dc766dde827d35dcea0dfabf7c490756ddee53ec618a3836216a6abaa549d0d",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "instrumentation_canary": {
+        "installed_orchestrator_manager_instrumentation_imported": true,
+        "native_session_append_counter_canary": true,
+        "native_serialized_playback_confirmation_canary": true,
+        "native_settlement_canary": true,
+        "elapsed_s": 28.069,
+        "slow_import_trace_emitted": true
+      },
+      "bridge_canary": {
+        "scope": "CPU HTTP bridge with native error class and collaborator engine",
+        "query_success": true,
+        "positive_generation_refusal": true,
+        "unauthorized_refused": true
+      },
+      "binding_transport_canary": {
+        "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+        "named_rpc_roundtrip": true,
+        "insecure_serialization_enabled": false
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6S8HGPBQ3Q0B9JPC8DZGR7Y",
+      "sandbox_terminated": true
+    },
+    {
+      "run_id": "4503bf6c944045e0ae21dcd1a3737289",
+      "phase": "gpu",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "b88257a4a926adc2d833291fdd9091c2312c4b3360af91cd9d6de153a5e49d9d",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 45,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "0256a8dcf9d21bdd1edc18522c373b4c4927aa9e2a59f574befc8ddab6f2b491",
+        "validation_instrumentation_sha256": "67bbe3302d6dd3bcaccb6d624af41717e82a14dbfce3bca8db60a29ce620a3de",
+        "validation_worker_instrumentation_sha256": "4dc766dde827d35dcea0dfabf7c490756ddee53ec618a3836216a6abaa549d0d",
+        "production_image_qualified": false
+      },
+      "error": "checkpoint_hardware_mismatch",
+      "hardware_before": [
+        {
+          "name": "NVIDIA H200",
+          "uuid": "GPU-7ae1f067-d48a-58ff-5dec-e26f3e5413bc",
+          "memory_total_mib": 143771,
+          "memory_used_mib": 4,
+          "gpu_utilization_pct": 0,
+          "cuda_name": "NVIDIA H200",
+          "cuda_total_memory_mib": 143148,
+          "cuda_uuid_verified": true
+        }
+      ],
+      "engine_started": false,
+      "engine_stopped": true,
+      "sandbox_id": "sb-J39uytAYv1j4xQRJx62jHw",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cloud_contact_attempted": true
+}

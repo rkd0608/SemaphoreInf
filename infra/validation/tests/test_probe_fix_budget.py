@@ -220,7 +220,7 @@ def test_launcher_enforces_cpu_first_deadlines_and_cleanup(continuation, monkeyp
         probe_fix_lifetime_proof=proof,
     )
     assert [call["timeout"] for call in calls] == ([240, 600] if cpu_pass else [240])
-    assert [call["gpu"] for call in calls] == ([None, "H100"] if cpu_pass else [None])
+    assert [call["gpu"] for call in calls] == ([None, "H100!"] if cpu_pass else [None])
     assert len(terminated) == len(calls)
     assert result["additional_compute_envelope_usd"] == 0.10
     assert result["no_retries"] is True

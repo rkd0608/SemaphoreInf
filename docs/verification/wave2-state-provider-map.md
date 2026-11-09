@@ -1,5 +1,11 @@
 # Wave-2 selected state providers and feasibility result
 
+Latest source checkpoint, 2026-11-06: **v0.28 / 29 patches / 56 files** implements the dedicated
+Stage0 host-settlement route and [corrects its native append binding](settlement-hardware-result-20261106.md).
+The v0.27 hardware attempt refused before capture/resume; the correction has CPU evidence only.
+1,105 engine CPU and 164 harness tests pass. This changes the settlement implementation status;
+the complete all-stage export/import/device application/activation path below is still missing.
+
 2026-11-05. Source assessment for the [single-session V1 development profile](../../infra/engine/qualification/README.md),
 following [scope control](wave2-scope-control.md). The profile and source map checkpoint is now concrete.
 **There is no complete all-stage export/import/activation path to execute.** The first

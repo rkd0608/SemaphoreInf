@@ -1,0 +1,210 @@
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -335,6 +335,12 @@ class StageEngineCoreProc(EngineCoreProc):
+ 
+         return capture_talker_kv_core(self, request_ids, binding)
+ 
++    def omni_describe_native_requests(self, request_ids: list[str]) -> dict:
++        """Value-free shape of selected native requests under the paused local core (diagnostic)."""
++        from vllm_omni.core.sched.request_shape import describe_native_requests
++
++        return describe_native_requests(self, request_ids)
++
+     def omni_code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
+         """Read-only stage-2 boundary evidence under the paused local core."""
+         from vllm_omni.worker.talker_capture import code2wav_boundary_core
+--- a/vllm_omni/worker/talker_capture.py
++++ b/vllm_omni/worker/talker_capture.py
+@@ -81,14 +81,18 @@ def talker_binding(binding):
+ _talker_binding = talker_binding
+ 
+ 
+-def _stage_request(request_id: str, role: str, session_id: str | None = None) -> None:
+-    """A canonical resumable stage request of this role (and session, when bound)."""
++def _pipeline_request(request_id: str, session_id: str | None = None) -> None:
++    """The session's canonical duplex request id.
++
++    vLLM-Omni carries one request id through every stage; its duplex resource role names the entry
++    stage (``stage0``). The Talker and Code2Wav requests therefore use that same id.
++    """
+     from vllm_omni.engine.duplex.contracts import _duplex_resource_request_fields, duplex_session_id_from_request_id
+ 
+     fields = _duplex_resource_request_fields(request_id)
+     _require(
+         fields is not None
+-        and fields[2] == role
++        and fields[2] == "stage0"
+         and (session_id is None or duplex_session_id_from_request_id(request_id) == session_id),
+         "stage_capture_request_identity",
+     )
+@@ -107,7 +111,7 @@ def _talker_boundary(worker, request_ids: list[str], binding: dict):
+     selected = request_ids.copy()
+     snapshot = dict(binding) if type(binding) is dict else binding
+     identity = talker_binding(binding)
+-    _stage_request(request_ids[0], "stage1", identity.session_id)
++    _pipeline_request(request_ids[0], identity.session_id)
+     config = worker.vllm_config
+     _stage_config(config, 1, identity.model_revision)
+     _require(type(worker.rank) is int and worker.rank == 0, "talker_capture_rank")
+@@ -204,7 +208,7 @@ def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str
+ 
+     validate_request_ids(request_ids)
+     _require(len(request_ids) == 1, "code2wav_boundary_single_request")
+-    _stage_request(request_ids[0], "stage2")
++    _pipeline_request(request_ids[0])
+     _stage_config(worker.vllm_config, 2, model_revision)
+     _require(type(worker.rank) is int and worker.rank == 0, "code2wav_boundary_rank")
+     model = worker.model_runner.model
+@@ -290,7 +294,7 @@ def capture_talker_kv_core(core, request_ids: list[str], binding: dict) -> dict:
+     identity = talker_binding(binding)
+     _stage_config(core.vllm_config, 1, identity.model_revision)
+     _require(type(request_ids) is list and len(request_ids) == 1, "talker_capture_single_request")
+-    _stage_request(request_ids[0], "stage1", identity.session_id)
++    _pipeline_request(request_ids[0], identity.session_id)
+     plan, recheck = make_capture_plan(core.scheduler, request_ids[0])
+     result = _paused_dispatch(core, request_ids, "capture_talker_kv_component", (plan, binding))
+     recheck()
+diff --git a/vllm_omni/core/sched/request_shape.py b/vllm_omni/core/sched/request_shape.py
+new file mode 100644
+index 0000000..12392f0
+--- /dev/null
++++ b/vllm_omni/core/sched/request_shape.py
+@@ -0,0 +1,138 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Read-only shape of selected native scheduler requests at a paused local core (diagnostic).
++
++The report names fields and gives their kinds, lengths, dtypes and shapes. It never contains token
++ids, embeddings, payload values, strings, sampling values or seeds. Counter fields and lifecycle
++flags are reported as values because they are scheduler bookkeeping, not session content. It
++exists to review a stage's native request before writing a state codec for it.
++"""
++
++from __future__ import annotations
++
++import json
++from collections import deque
++from enum import Enum
++
++MAX_REPORT_BYTES = 32768
++MAX_KEYS = 64
++COUNTERS = frozenset(
++    {
++        "num_computed_tokens",
++        "num_prompt_tokens",
++        "num_output_placeholders",
++        "num_in_flight_tokens",
++        "num_stale_output_tokens",
++        "num_preemptions",
++        "max_tokens",
++        "client_index",
++        "priority",
++    }
++)
++FLAGS = frozenset(
++    {
++        "resumable",
++        "prompt_is_token_ids",
++        "drop_stale_output",
++        "skip_reading_prefix_cache",
++        "abort_immediately",
++        "is_prefill_chunk",
++    }
++)
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise RuntimeError(reason)
++
++
++def _name(value) -> str:
++    return type(value).__name__[:64]
++
++
++def _shape(value, depth: int = 0) -> dict:
++    """Kinds and extents only; recursion is bounded and strings never leave the process."""
++    import torch
++
++    if value is None:
++        return {"kind": "none"}
++    if isinstance(value, torch.Tensor):
++        return {"kind": "tensor", "dtype": str(value.dtype).removeprefix("torch."), "shape": list(value.shape)}
++    if isinstance(value, Enum):
++        return {"kind": "enum", "type": _name(value), "name": str(value.name)[:64]}
++    if type(value) in (bool, int, float):
++        return {"kind": _name(value)}
++    if type(value) in (str, bytes):
++        return {"kind": _name(value), "length": len(value)}
++    if type(value) in (list, tuple, deque, set, frozenset):
++        items = list(value)[:MAX_KEYS]
++        return {
++            "kind": _name(value),
++            "length": len(value),
++            "item_kinds": sorted({_shape(item, depth + 1)["kind"] for item in items})[:16],
++        }
++    if type(value) is dict or depth < 2 and hasattr(value, "__dict__"):
++        fields = value if type(value) is dict else vars(value)
++        keys = sorted(str(key)[:64] for key in fields)[:MAX_KEYS]
++        if depth >= 2:
++            return {"kind": _name(value), "keys": keys}
++        return {
++            "kind": _name(value),
++            "fields": {str(key)[:64]: _shape(item, depth + 1) for key, item in list(fields.items())[:MAX_KEYS]},
++        }
++    return {"kind": _name(value)}
++
++
++def _token_bounds(ids, vocab) -> dict:
++    """Whether token ids fall inside the text vocabulary; no id is reported."""
++    if not isinstance(ids, list) or not isinstance(vocab, int):
++        return {"checked": False}
++    ints = all(type(token) is int for token in ids)
++    return {
++        "checked": ints,
++        "length": len(ids),
++        "below_text_vocab": ints and all(0 <= token < vocab for token in ids),
++        "below_int31": ints and all(0 <= token < 2**31 for token in ids),
++    }
++
++
++def describe_native_requests(core, request_ids: list[str]) -> dict:
++    """Bounded, value-free description of each selected native request under the paused core."""
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    core._require_idle_local_state_control()
++    requests = core.scheduler.requests
++    _require(type(requests) is dict and set(requests) <= set(request_ids), "request_shape_unrelated_requests")
++    config = core.vllm_config.model_config
++    vocab = getattr(getattr(config, "hf_text_config", None), "vocab_size", None)
++    described = []
++    for request_id in request_ids:
++        request = requests.get(request_id)
++        if request is None:
++            described.append({"present": False})
++            continue
++        fields = {}
++        for key, item in sorted(vars(request).items())[: 4 * MAX_KEYS]:
++            if key in COUNTERS and type(item) is int:
++                fields[key] = {"kind": "int", "value": item}
++            elif key in FLAGS and type(item) is bool:
++                fields[key] = {"kind": "bool", "value": item}
++            else:
++                fields[key] = _shape(item)
++        described.append(
++            {
++                "present": True,
++                "type": _name(request),
++                "fields": fields,
++                "prompt_token_bounds": _token_bounds(getattr(request, "prompt_token_ids", None), vocab),
++            }
++        )
++    report = {
++        "schema_version": 1,
++        "scope": "native_request_shape_diagnostic",
++        "stage_id": config.stage_id,
++        "requests": described,
++    }
++    _require(len(json.dumps(report).encode()) <= MAX_REPORT_BYTES, "request_shape_report_limit")
++    return report

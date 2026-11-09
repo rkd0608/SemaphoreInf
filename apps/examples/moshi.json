@@ -1,0 +1,14 @@
+{
+  "name": "moshi",
+  "image": "modal-dockerfile/kyutai-labs/moshi@sha256:6fc179efae1044036e3bd67705cd43b172e4d7d588751c6f02ea93acc603af44",
+  "command": ["uv", "run", "-p", "3.10", "-m", "moshi.server", "--host", "0.0.0.0", "--hf-repo", "kyutai/moshika-pytorch-bf16"],
+  "port": 8998,
+  "path": "/api/chat",
+  "protocol": "websocket",
+  "health": {"path": "/", "startup_timeout_s": 1800},
+  "gpu": {"type": "H100", "count": 1},
+  "sessions_per_replica": 1,
+  "session": {"idle_timeout_s": 60, "max_duration_s": 900},
+  "recycle": "restart_after_session",
+  "scaling": {"min_warm": 1, "max_replicas": 1}
+}

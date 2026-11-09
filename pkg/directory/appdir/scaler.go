@@ -1,0 +1,268 @@
+package appdir
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+)
+
+// ScalerConfig drives session-demand scaling through the allocator (ADR-061).
+type ScalerConfig struct {
+	Allocator *Allocator
+	Tick      time.Duration
+	// IdleAfter is how long a replica must sit ready and empty before it may be scaled away.
+	IdleAfter time.Duration
+	// MaxAllocations caps the whole cluster's live allocations: the operator's budget bound.
+	MaxAllocations int
+	Logger         *slog.Logger
+}
+
+// ScaleReport counts one pass's decisions.
+type ScaleReport struct {
+	Allocated, Retired, ReleasedDead, ReleasedStale int
+}
+
+// RunScaler renews the controller lease, reconciles the provider and scales every app, until
+// ctx ends or the lease is lost (then ErrFenced: the caller rejoins as a new controller).
+func RunScaler(ctx context.Context, cfg ScalerConfig) error {
+	a := cfg.Allocator
+	if a == nil || cfg.MaxAllocations < 1 {
+		return errors.New("appdir scaler: allocator and a cluster allocation cap required")
+	}
+	if cfg.Tick <= 0 {
+		cfg.Tick = time.Second
+	}
+	if cfg.IdleAfter <= 0 {
+		cfg.IdleAfter = time.Minute
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	ticker := time.NewTicker(cfg.Tick)
+	defer ticker.Stop()
+	lastOK := time.Now()
+	for {
+		call, cancel := context.WithTimeout(ctx, a.member.TTL/3)
+		err := a.cfg.Store.Renew(call, a.member)
+		cancel()
+		switch {
+		case err == nil:
+			lastOK = time.Now()
+		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= a.member.TTL:
+			return ErrFenced
+		}
+		if err == nil {
+			if _, err := a.Reconcile(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logger.Warn("allocator reconcile", "error", err)
+			}
+			if report, err := ScaleOnce(ctx, cfg); err != nil && ctx.Err() == nil {
+				cfg.Logger.Warn("scale pass", "error", err)
+			} else if report != (ScaleReport{}) {
+				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead, "released_stale", report.ReleasedStale)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+type appDemand struct {
+	rec                  AppRecord
+	spec                 appspec.Spec
+	held, waiters, alive int
+}
+
+// ScaleOnce makes one pass: release dead or stale allocations, scale up to demand, and scale
+// down one idle replica at a time when no session is waiting.
+func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
+	a := cfg.Allocator
+	var report ScaleReport
+	var result error
+	// 1. Allocations whose agent never produced a usable replica, or whose app/version is gone.
+	dead, stale, err := a.releasable(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, id := range dead {
+		if err := a.Release(ctx, id); err == nil {
+			report.ReleasedDead++
+		} else {
+			result = errors.Join(result, err)
+		}
+	}
+	for _, id := range stale {
+		if a.retireAgentIfEmpty(ctx, id) {
+			if err := a.Release(ctx, id); err == nil {
+				report.ReleasedStale++
+			} else {
+				result = errors.Join(result, err)
+			}
+		}
+	}
+	// 2. Demand per active app.
+	apps, err := a.demand(ctx)
+	if err != nil {
+		return report, errors.Join(result, err)
+	}
+	clusterOpen, err := a.openAllocations(ctx, "")
+	if err != nil {
+		return report, errors.Join(result, err)
+	}
+	for _, d := range apps {
+		capacity := d.spec.Capacity()
+		needed := d.held + d.waiters
+		replicas := (needed + capacity - 1) / capacity
+		desired := max(d.spec.Scaling.MinWarm, replicas)
+		desired = min(desired, d.spec.Scaling.MaxReplicas)
+		for supply := d.alive; supply < desired && clusterOpen < cfg.MaxAllocations; supply++ {
+			if _, err := a.Allocate(ctx, d.rec, d.spec.Scaling.MaxReplicas); err != nil {
+				if !errors.Is(err, ErrNoCapacity) {
+					result = errors.Join(result, fmt.Errorf("allocate %s: %w", d.rec.App, err))
+				}
+				break
+			}
+			report.Allocated++
+			clusterOpen++
+		}
+		// Scale down only empty capacity, one replica per pass, never while sessions wait.
+		if d.waiters == 0 && d.alive > desired {
+			if id, ok := a.retireIdle(ctx, d.rec, cfg.IdleAfter); ok {
+				if err := a.Release(ctx, id); err == nil {
+					report.Retired++
+				} else {
+					result = errors.Join(result, err)
+				}
+			}
+		}
+	}
+	return report, result
+}
+
+// demand reads held sessions, live waiters and live supply for every active app.
+func (a *Allocator) demand(ctx context.Context) ([]appDemand, error) {
+	rows, err := a.cfg.Store.pool.Query(ctx, `
+SELECT `+appColumns+`,
+  (SELECT COALESCE(sum(r.held),0)::int FROM app_replicas r
+     WHERE r.app=g.app AND r.state IN ('starting','ready','draining','recycling')),
+  (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at > now()),
+  (SELECT count(*)::int FROM app_allocations x
+     WHERE x.cluster=$1 AND x.app=g.app AND x.spec_sha256=g.spec_sha256
+       AND x.state IN ('intent','running','unknown'))
+FROM app_registry g WHERE g.state='active' ORDER BY g.app`, a.cfg.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []appDemand
+	for rows.Next() {
+		var d appDemand
+		if err := rows.Scan(&d.rec.App, &d.rec.TenantID, &d.rec.Spec, &d.rec.SpecSHA256, &d.rec.State, &d.rec.Version, &d.rec.UpdatedAt, &d.rec.RegistryAuth, &d.held, &d.waiters, &d.alive); err != nil {
+			return nil, err
+		}
+		spec, err := appspec.Parse(d.rec.Spec)
+		if err != nil {
+			continue // an unparsable record is never scaled
+		}
+		d.spec = spec
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (a *Allocator) openAllocations(ctx context.Context, app string) (int, error) {
+	var n int
+	err := a.cfg.Store.pool.QueryRow(ctx, `
+SELECT count(*)::int FROM app_allocations
+WHERE cluster=$1 AND ($2='' OR app=$2) AND state IN ('intent','running','unknown','terminating')`, a.cfg.Cluster, app).Scan(&n)
+	return n, err
+}
+
+// releasable finds running allocations that are dead (no usable replica after the app's
+// startup timeout) or stale (app deleted or redeployed with another digest).
+func (a *Allocator) releasable(ctx context.Context) (dead, stale []string, err error) {
+	rows, err := a.cfg.Store.pool.Query(ctx, `
+SELECT x.allocation_id,
+  (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256) AS stale,
+  x.created_at < now() - make_interval(secs => COALESCE((g.spec->'health'->>'startup_timeout_s')::float8, 900) + 30)
+    AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id
+                    AND r.state IN ('starting','ready','draining','recycling')) AS dead
+FROM app_allocations x LEFT JOIN app_registry g ON g.app=x.app
+WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var isStale, isDead bool
+		if err := rows.Scan(&id, &isStale, &isDead); err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case isStale:
+			stale = append(stale, id)
+		case isDead:
+			dead = append(dead, id)
+		}
+	}
+	return dead, stale, rows.Err()
+}
+
+// retireAgentIfEmpty removes the allocation's replicas only when none holds a session.
+func (a *Allocator) retireAgentIfEmpty(ctx context.Context, allocationID string) bool {
+	empty := false
+	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		// Lock the agent's replica rows (no aggregate with FOR UPDATE), then check none is busy.
+		rows, err := tx.Query(ctx, `
+SELECT held FROM app_replicas WHERE agent_id=$1 AND state NOT IN ('lost','removed') FOR UPDATE`, allocationID)
+		if err != nil {
+			return err
+		}
+		busy := false
+		for rows.Next() {
+			var held int
+			if err := rows.Scan(&held); err != nil {
+				rows.Close()
+				return err
+			}
+			busy = busy || held > 0
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || busy {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE app_replicas SET state='removed', updated_at=now()
+WHERE agent_id=$1 AND state IN ('starting','ready','draining','failed') AND held=0`, allocationID)
+		empty = err == nil
+		return err
+	})
+	return err == nil && empty
+}
+
+// retireIdle atomically retires one current-version replica that has been ready and empty for
+// the idle period, so admission can never race it, and returns its allocation.
+func (a *Allocator) retireIdle(ctx context.Context, rec AppRecord, idle time.Duration) (string, bool) {
+	var allocation string
+	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+UPDATE app_replicas SET state='removed', updated_at=now()
+WHERE replica_id = (
+  SELECT r.replica_id FROM app_replicas r
+  JOIN app_allocations x ON x.allocation_id = r.agent_id AND x.cluster=$1 AND x.state='running'
+  WHERE r.app=$2 AND r.spec_sha256=$3 AND r.state='ready' AND r.held=0
+    AND r.updated_at < now() - make_interval(secs => $4::float8)
+  ORDER BY r.updated_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+  AND state='ready' AND held=0
+RETURNING agent_id`, a.cfg.Cluster, rec.App, rec.SpecSHA256, idle.Seconds()).Scan(&allocation)
+	})
+	return allocation, err == nil && allocation != ""
+}

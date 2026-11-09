@@ -33,6 +33,8 @@ def census(source, vllm_source, monkeypatch, inspection):
             "KVCacheTensor",
             "KVCacheGroupSpec",
             "KVCacheConfig",
+            "UniformTypeKVCacheSpecs",
+            "SlidingWindowSpec",
         },
         "vllm.v1.kv_cache_interface",
         monkeypatch,

@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "name": "qwen3-omni-30b-a3b-instruct",
+  "description": "Qwen3-Omni MoE full-duplex voice model; interruptible turns by client commit or server VAD; named speakers.",
+  "model": {
+    "id": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "revision": "26291f793822fb6be9555850f06dfe95f2d7e695"
+  },
+  "engine": {
+    "image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "deploy_config": {
+      "bundled": "qwen3_omni_duplex.yaml"
+    },
+    "patch_manifest": null,
+    "gpus": 2,
+    "gpu_type": "H100"
+  },
+  "session": {
+    "template": {
+      "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+      "modalities": [
+        "audio",
+        "text"
+      ],
+      "input_audio_format": "pcm16",
+      "output_audio_format": "pcm16",
+      "turn_detection": null,
+      "playback_commit_policy": "ack_only",
+      "idle_timeout_s": 120
+    },
+    "turn_policy": "client_commit",
+    "reference_voice": false
+  },
+  "capabilities": {
+    "model_native_turn_policy": false,
+    "barge_in": true,
+    "playback_ack": true,
+    "session_resume": true,
+    "audio_truncate": true
+  },
+  "continuity": "resident_only",
+  "release": {
+    "mode": "process_restart"
+  }
+}

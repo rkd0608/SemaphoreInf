@@ -348,3 +348,80 @@ def test_processor_source_drift_refuses(codec, processor_factory, monkeypatch, t
     monkeypatch.setattr(module, "__file__", str(changed))
     with pytest.raises(codec.api.StateCodecError, match="processor_source"):
         codec.api.export_stage0_state(owner, binding=codec.binding)
+
+
+def _cache_only_owner(c, dims, *, dtype, length):
+    owner = c.stage._MiniCPMO45Stage0SessionState(c.binding.session_id)
+    owner.audio_past_key_values = c.cache(*dims)
+    cache = owner.audio_past_key_values
+    cache.reserve(length, dtype=dtype, device=torch.device("cpu"))
+    layers, width = dims[0], dims[1]
+    rows = torch.arange(layers * 2 * length * width, dtype=torch.float32)
+    cache.commit(0, (rows.reshape(layers, 2, length, width) % 97 / 97).to(dtype))
+    cache.length = length
+    return owner
+
+
+def test_full_profile_bf16_audio_cache_round_trips_within_old_cap(codec):
+    """H100 refusal case: 24 layers x 1024 width x 500 positions of bf16 is 46.9 MiB, not 93.75."""
+    c = codec
+    dims = (24, 1024, 16, 500, 250)
+    binding = replace(c.binding, audio_kv_dimensions=dims)
+    owner = _cache_only_owner(c, dims, dtype=torch.bfloat16, length=500)
+    old_cap = c.api.CodecLimits(max_bytes=64 * 1024 * 1024)
+    data = c.api.export_stage0_state(owner, binding=binding, limits=old_cap)
+    restored = c.api.stage_stage0_restore(data, binding=binding)
+    assert restored.audio_past_key_values.length == 500
+    assert torch.equal(
+        restored.audio_past_key_values.history(500), owner.audio_past_key_values.history(500)
+    )
+
+
+def test_audio_cache_is_priced_by_actual_element_size(codec):
+    c = codec
+    dims = c.binding.audio_kv_dimensions
+    limits = c.api.CodecLimits(max_bytes=3000)  # 32 positions: bf16 2,048 bytes, float32 4,096
+    wide = _cache_only_owner(c, dims, dtype=torch.float32, length=32)
+    with pytest.raises(c.api.StateCodecError, match="audio_cache_byte_budget"):
+        c.api.export_stage0_state(wide, binding=c.binding, limits=limits)
+    narrow = _cache_only_owner(c, dims, dtype=torch.bfloat16, length=32)
+    try:
+        c.api.export_stage0_state(narrow, binding=c.binding, limits=limits)
+    except c.api.StateCodecError as exc:
+        assert "audio_cache_byte_budget" not in str(exc)
+
+
+def test_profile_worst_case_stage0_fits_the_shared_inline_ceiling(codec, source):
+    """Structural maxima from the frozen profile bound Stage0 below the inline transport ceiling."""
+    import json
+    import re
+    from pathlib import Path
+
+    c = codec
+    limits = c.api.CodecLimits()
+    ceilings = {
+        "stage0_capture": "vllm_omni/worker/stage0_capture.py",
+        "ar_kv_codec": "vllm_omni/worker/ar_kv_codec.py",
+    }
+    values = {}
+    for name, path in ceilings.items():
+        text = (source / path).read_text()
+        match = re.search(r"^(?:INLINE_COMPONENT_CEILING|MAX_BYTES) = ([0-9 *]+)$", text, re.M)
+        values[name] = math.prod(int(part) for part in match.group(1).split("*"))
+    assert values["stage0_capture"] == values["ar_kv_codec"] == limits.max_bytes == 1024**3
+    profile = json.loads(
+        (
+            Path(__file__).resolve().parents[1] / "qualification/single-session-v1.resolved.json"
+        ).read_text()
+    )
+    stage0 = profile["stages"][0]
+    assert profile["dtype"] == "bfloat16" and limits.max_context_rows == stage0["max_model_len"]
+    hidden, element = 4096, 2  # observed H100 context row shape [1, 4096] bf16
+    worst = (
+        stage0["max_model_len"] * hidden * element  # committed context rows
+        + stage0["max_num_batched_tokens"] * hidden * element  # prepared append inputs
+        + 500 * 24 * 2 * 1024 * element  # streaming audio-encoder KV at max positions
+        + limits.max_audio_samples * 4  # float32 audio buffer
+        + limits.max_metadata_bytes
+    )
+    assert worst < limits.max_bytes

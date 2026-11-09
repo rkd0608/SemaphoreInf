@@ -1,0 +1,28 @@
+{
+  "run_id": "b2f4be90abbb4ac49c0b7af308f8aa81",
+  "plan_sha256": "2555f85db7b92041876e82f674122459a0d2728e53536ed348061ee4c87fcee5",
+  "cluster": "s45-b2f4be90",
+  "phases": [
+    {
+      "name": "warm_floor",
+      "wait_ready": 1,
+      "timeout_s": 1800,
+      "ok": false,
+      "seconds": 1803.6,
+      "cold_start_s": 1803.6
+    }
+  ],
+  "control_plane": {
+    "sandbox": "sb-01M6YMGRED2JQW0DEJK8090G0P"
+  },
+  "remaining_tagged_after_sweep": 1,
+  "control_plane_terminated": true,
+  "cleanup_confirmed": false,
+  "evaluation": {
+    "checks": {
+      "warm_floor": false,
+      "cleanup": true
+    },
+    "pass": false
+  }
+}

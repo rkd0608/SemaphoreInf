@@ -1,5 +1,64 @@
 # Experimental vLLM-Omni extension
 
+Current candidate, **2026-11-07: v0.56 / 57 patches**. v0.55 passed the exact-H100 gate including
+mandatory native release (one short session). Patch 0057 adds one value-free log line per Stage-0
+duplex window compaction for Gate A observability (no behaviour change, CPU-tested only). Gate A
+(continuous 3,600 s) and slot reuse remain open; see
+[the Gate A plan](../docs/verification/gate-a-plan.md). The frozen profile is unchanged, and the
+candidate image is still null. Next patch is **0058**. Exact all-stage restore is parked.
+
+The entries below are historical and retain their original evidence scopes.
+
+Latest source: **v0.44 / patch 45** adds Talker KV capture. It goes through the reviewed AR KV codec with a
+Talker binding, routed from the paused stage-1 core. CPU-tested only.
+
+Patch 44 adds the [Talker model-state component](../docs/verification/talker-model-state-component.md):
+- read-only capture of the stage-1 audio state, committed condition and `CodecState` slot row;
+- strict staging, plus all-or-nothing install and discard on CPU;
+- read-only Code2Wav boundary evidence;
+- paused-core routing for both.
+
+All of this is CPU-tested only. Patches 41–43 add the idle-listening boundary and readiness evidence.
+
+Earlier: **v0.39 / patch 40**, from the 2026-11-06 [hardware campaign](../docs/verification/wave2-campaign-20261106.md).
+Patches 32–40 make the following changes:
+- profile-bounded component transport with exact element pricing;
+- a read-only settlement precheck;
+- exact inventory compaction and structural scan diagnostics;
+- the duplex-window AR KV layout;
+- OmniRequest and window request fields;
+- canonical request identity;
+- an audio-derived scalar bound.
+
+On exact H100, all three private components capture and resident resume passes. Post-resume continuation after
+settlement and capture is not yet demonstrated. 1,225 engine CPU tests pass.
+
+Earlier: **v0.30 / patch 31** adds [bounded turn-latch evidence](../docs/verification/turn-latch-readiness-evidence-20261106.md)
+to the same refusal: committed latch flags, terminator role classes and a non-blocking classification
+of an already-completed pending sample with its detached native post-commit latch. Diagnostic only;
+guards, owners and the profile are unchanged, and no GPU result is claimed.
+
+Previous source: **v0.29 / patch 30** adds [read-only worker readiness diagnostics](../docs/verification/worker-readiness-diagnostics-20261106.md).
+Native failures report each blocked predicate and check phase; the validation bridge retains failure.
+The v0.28 H100 refusal remains unresolved. No changed-source GPU qualification is claimed.
+All 1,122 engine CPU tests and 194 validation tests pass; all 30 patches / 56 files reproduce.
+
+Latest correction: **v0.28 / patch 29** binds settlement to the native outer append metadata and
+exact inner media alias. The [v0.27 hardware attempt](../docs/verification/settlement-hardware-result-20261106.md)
+refused the earlier incorrect media-field check before capture/resume; all owned containers terminated.
+The exact whole native row builder reproduces that failure locally. Corrected source passes
+1,105 engine CPU tests, including 28 settlement cases and full reproduction of 29 patches / 56 files.
+The new native sampling dependency is explicitly hashed. No v0.28 GPU result or capability promotion
+is claimed; the earlier source checkpoint below is historical.
+
+Latest source candidate: **v0.27 / patch 28**, the dedicated Stage0
+[host-settlement operation](../docs/adr/0054-deferred-host-sample-settlement.md). It connects the private
+frontend barrier, primitive native utility and owning worker; retains uncertain pending owners;
+checks native host/private-RNG results; and leaves capture read-only. Uncertain settlement requires
+process retirement and blocks capture, execute/sample, scheduler resume and close/reuse. This source
+candidate is CPU-tested only. The earlier v0.26 paired H100 result does not qualify these changed
+source hashes; candidate image and full qualification flags remain unset.
+
 [ADR-027](../docs/adr/0027-experimental-engine-extension.md) authorizes local engine changes.
 [ADR-028](../docs/adr/0028-engine-state-foundation.md) defines the current implementation boundary.
 [Evidence and remaining work](../docs/verification/engine-state-foundation.md).

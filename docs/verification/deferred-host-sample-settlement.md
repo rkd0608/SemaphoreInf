@@ -1,5 +1,47 @@
 # Deferred host-sample settlement: the next selected-path engine requirement
 
+**Latest correction and hardware boundary:** [the v0.27 H100 run failed before capture/resume](settlement-hardware-result-20261106.md)
+because the new provider read append identity from media instead of the actual native outer mapping.
+The whole native row builder reproduces the failure; patch 29 / **v0.28** corrects it while preserving
+stale/alias/fence refusal. **1,105 engine CPU tests**, including 28 settlement cases, and **164 harness
+tests** pass. No corrected exact-image or GPU retest occurred; all owned containers terminated and
+the one-attempt reservation is retained. The implementation/evidence checkpoints below are historical.
+
+**Subsequent implementation, 2026-11-06:** patch 28 / experimental v0.27 implements the explicit
+private orchestrator → native core → worker host-settlement operation in
+[ADR-054](../adr/0054-deferred-host-sample-settlement.md). All-stage keep-pause precedes settlement;
+read-only Stage0 capture reuses its original boundary checks afterward. The worker retains the
+original pending owner on ambiguity, verifies native host/RNG outcomes and preserves row bindings.
+Core/frontend dispatch markers remain sticky across failed or late RPC outcomes; uncertain
+settlement forbids capture, native resume and close/reuse until process retirement. The source and
+profile lock are updated; no capability is promoted. The workplan below records the original failure
+and remains the hardware acceptance map. The previous v0.26 resident pass did not test this new code.
+
+Focused CPU evidence: **23 passing settlement tests**, including the actual orchestrator, three
+collaborator stage-pause ACKs, pinned UniProc/core/worker dispatch, actual native host bookkeeping,
+actual read-only capture/CPU restore, private generator rewind/preservation and idempotent receipts.
+Failure cases cover mixed ownership, stale input/operation generation, active output/model work,
+event failure, partial host mutation, postcondition failure, missing receipts, timeout, cancellation,
+lease/frontier changes, output during settlement and late success. Events/transport/authority are
+collaborators; these tests do not execute a CUDA event or a loaded model.
+
+Final verification on the v0.27 source: **1,100 engine CPU tests pass in 91.64 seconds**, including
+all 23 settlement tests and complete patch-series reconstruction. **147 validation-harness tests**
+pass separately in 4.12 seconds. All 28 patches / 55 source files and the profile lock verify;
+the reviewed owner census is 84 owners / 919 fields, without a completeness claim. Changed native
+sources compile and pass their Ruff checks; new tests/conftest pass lint and format checks.
+The first restricted full run could not create OS shared-memory objects; the permitted local run
+then exposed a missing new-file marker in patch 28. That packaging error was corrected before the
+final fully passing run. No test was skipped to conceal either failure.
+
+Current manifest SHA256: `7696bb177b282579f8641a0b59795a7c0959df5d40bc2e61a1b475bbf5eb09d5`.
+The resolved deployment/model/base-engine pins are unchanged; the manifest hash in the profile lock
+changes with this source candidate. Candidate image remains null and GPU/all-stage qualification
+flags remain false. Budget reservations remain $54.876661 under $54.893328, with no further GPU
+attempt under the completed continuation. The next software gap is coordinated all-stage/device
+application and activation, including Talker/codec state and process RNG; actual-device settlement
+and complete capture remain unqualified. This provider does not make a full recovery claim.
+
 2026-11-06. **Workplan and reproduced boundary, not an implemented provider.** This follows the
 [third autonomous H100 attempt](gpu-checkpoint-20261106g.json). It adds no GPU qualification flag
 and does not waive the existing full Wave-2 contract.

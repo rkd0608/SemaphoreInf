@@ -1,0 +1,12 @@
+--- a/vllm_omni/engine/duplex/session/manager.py
++++ b/vllm_omni/engine/duplex/session/manager.py
+@@ -966,7 +966,8 @@
+             session.release_all_requests()
+         verified = await self.stage_port.verify_session_released(
+             pending.session_id,
+-            list(pending.submitted_request_ids + pending.reserved_request_ids),
++            # One pipeline ID can be submitted in one stage and reserved in another.
++            list(dict.fromkeys(pending.submitted_request_ids + pending.reserved_request_ids)),
+         )
+         if verified is not True:
+             raise RuntimeError("native_worker_and_transfer_absence_unconfirmed")

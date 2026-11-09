@@ -145,7 +145,7 @@ def test_unreviewed_storage_cannot_silently_qualify(inspection, value):
 
 def test_bounds_cycles_and_partial_reports(inspection):
     for kwargs, value in [
-        ({"max_nodes": 3}, [1, 2, 3]),
+        ({"max_nodes": 3}, [[1], [2], [3]]),
         ({"max_depth": 2}, [[[[1]]]]),
         ({"max_bytes": 100}, {"x": [1, 2]}),
     ]:
@@ -450,3 +450,99 @@ def test_actual_vocoder_state_hook_deduplicates_shared_tensor_storage(
         report
     ) and "/private/reference.wav" not in json.dumps(report)
     assert not report["checkpoint_supported"] and report["missing_owners"]
+
+
+@pytest.mark.parametrize("length", [32, 2048, 40960])
+def test_per_token_tensor_context_has_exact_bounded_metadata(inspection, length):
+    """H100: per-token context embeddings made the read-only inventory grow with conversation."""
+    rows = [torch.zeros((1, 8), dtype=torch.bfloat16) for _ in range(length)]
+    inventory = inspection.StateInventory()
+    inventory.add_root("stage0.context", rows)
+    report = inventory.report()
+    assert len(report["nodes"]) == 1 and report["nodes"][0]["length"] == length
+    sequence = report["nodes"][0]["tensor_sequence"]
+    assert sequence == {
+        "dtype": "torch.bfloat16",
+        "device": "cpu",
+        "ndim": 2,
+        "shape_bounds": [[1, 1], [8, 8]],
+        "storage": 0,
+        "storage_count": length,
+        "storage_bytes": length * 16,
+    }
+    assert report["storages"] == [{"bytes": length * 16, "device": "cpu", "count": length}]
+    assert report["referenced_storage_bytes"] == length * 16
+    assert report["observed_roots_covered"]
+
+
+def test_tensor_sequence_keeps_aliases_resolvable_and_counts_storage_once(inspection):
+    rows = [torch.ones((1, 4)) for _ in range(40)]
+    owner = {"context": rows, "suffix": rows[-3:], "prepared": rows[5]}
+    inventory = inspection.StateInventory()
+    inventory.add_root("stage0", owner)
+    report = inventory.report()
+    nodes = report["nodes"]
+    sequence_node = next(i for i, n in enumerate(nodes) if "tensor_sequence" in n)
+    suffix = next(n for n in nodes if n["kind"] == "list" and n.get("length") == 3)
+    assert suffix["children"] == [sequence_node] * 3
+    assert sequence_node in nodes[0]["children"]
+    assert report["referenced_storage_bytes"] == 40 * 16
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: [torch.zeros(4) for _ in range(31)] + [torch.zeros(4, dtype=torch.float64)],
+        lambda: [torch.zeros(4) for _ in range(31)] + [torch.zeros((1, 4))],
+        lambda: [torch.zeros(4) for _ in range(31)] + [object()],
+        lambda: (lambda base: [base[i : i + 1] for i in range(40)])(torch.zeros(40)),
+    ],
+)
+def test_mixed_or_shared_storage_sequences_keep_the_per_item_walk(inspection, make):
+    inventory = inspection.StateInventory()
+    inventory.add_root("state", make())
+    report = inventory.report()
+    assert "tensor_sequence" not in report["nodes"][0]
+    assert len(report["nodes"][0]["children"]) == report["nodes"][0]["length"]
+
+
+def test_scan_limit_reports_structural_location_without_content(inspection):
+    inventory = inspection.StateInventory(max_items=160)
+    inventory.add_root("first", [0] * 64)
+    with pytest.raises(inspection.InventoryLimitError) as raised:
+        inventory.add_root("second", {"history": [[7] * 3 for _ in range(40)]})
+    message = str(raised.value)
+    report = json.loads(message.split("state_inventory_scan_limit:", 1)[1])
+    assert report["root"] == "second" and report["kind"] in ("dict", "list")
+    assert report["root_items"]["first"] == 128 and "7" not in json.dumps(report["root_items"])
+    assert set(report) == {"root", "depth", "kind", "length", "scanned", "root_items", "path"}
+    import hashlib
+
+    digest = hashlib.sha256(b"str:'history'").hexdigest()[:12]
+    assert report["path"][0] == ["dict", 0, digest] and "history" not in json.dumps(report)
+
+
+def test_talker_request_with_reference_voice_fits_the_request_inventory(worker_inventory):
+    """H100: codes.ref (96,256 samples) plus Talker tokens exceeded the generic scan default."""
+    module, owner_type = worker_inventory
+    generator = torch.Generator().manual_seed(7)
+    prompt = list(range(4096))  # Talker max_model_len
+    # 55,000 output ids reproduce the 111,319 scan units observed before codes.ref on H100, so the
+    # total (~310k) exceeds the generic 262,144 default and only the derived bound admits it.
+    outputs = list(range(55_000))
+    owner = owner_type("talker", prompt, [], None, generator, ([1, 2],), 4096, outputs)
+    reference = [0.0] * 96_256
+    owner.additional_information_cpu = {"codes": {"ref": reference}, "meta": {"n": 1}}
+    runner = SimpleNamespace(
+        requests={"talker": owner},
+        input_batch=SimpleNamespace(
+            req_id_to_index={"talker": 0}, _req_ids=["talker"], generators={0: generator}
+        ),
+        model_intermediate_buffer={"talker": owner.additional_information_cpu},
+    )
+    report = module.inspect_worker_request_state(runner, ["talker"])
+    assert report["request_presence"] == [
+        {"request_owner_present": True, "batch_slot_present": True}
+    ]
+    counts = [n.get("scalar_counts") for n in report["nodes"] if n.get("length") == 96_256]
+    assert counts and counts[0] == {"float": 96_256}

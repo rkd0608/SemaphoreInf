@@ -1,0 +1,46 @@
+--- a/vllm_omni/model_executor/state_inventory.py
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -59,6 +59,8 @@
+         self.max_nodes, self.max_depth, self.max_bytes = max_nodes, max_depth, max_bytes
+         self.max_items = max_items
+         self._scanned_items = 0
++        self._root = None
++        self._root_items: dict[str, int] = {}
+         self.nodes: list[dict[str, object]] = []
+         self.storages: list[dict[str, object]] = []
+         self.roots: list[dict[str, object]] = []
+@@ -86,6 +88,7 @@
+             raise ValueError("duplicate_state_inventory_owner")
+         try:
+             self._charge(len(name) + 32)
++            self._root = name
+             self.roots.append({"owner": name, "node": self._walk(value, 0)})
+         except BaseException:
+             self._failed = True
+@@ -224,8 +227,25 @@
+             # Reserve both a classification pass and traversal; dicts visit keys too.
+             work = length * (3 if type(value) is dict else 2)
+             if work > self.max_items - self._scanned_items:
+-                raise InventoryLimitError("state_inventory_scan_limit")
++                # Structural counts only: which operator-named root, how deep, and how large.
++                raise InventoryLimitError(
++                    "state_inventory_scan_limit:"
++                    + json.dumps(
++                        {
++                            "root": self._root,
++                            "depth": depth,
++                            "kind": type(value).__name__,
++                            "length": length,
++                            "scanned": self._scanned_items,
++                            "root_items": dict(sorted(self._root_items.items())[:16]),
++                        },
++                        sort_keys=True,
++                        separators=(",", ":"),
++                    )
++                )
+             self._scanned_items += work
++            if self._root is not None:
++                self._root_items[self._root] = self._root_items.get(self._root, 0) + work
+             if type(value) is not dict and length >= 2:
+                 counts: dict[str, int] = {}
+                 scanned = 0

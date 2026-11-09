@@ -1,0 +1,599 @@
+diff --git a/vllm_omni/engine/duplex/session/quiesce.py b/vllm_omni/engine/duplex/session/quiesce.py
+--- a/vllm_omni/engine/duplex/session/quiesce.py
++++ b/vllm_omni/engine/duplex/session/quiesce.py
+@@ -11,6 +11,7 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import copy
+ from collections.abc import Awaitable, Callable
+ 
+ 
+@@ -46,6 +47,59 @@
+         self.frontier: dict[str, int] = {}
+         self.used_ids: set[str] = set()
+         self._lock = asyncio.Lock()
++        self.settlement_uncertain = False
++        self.settlement_receipt = None
++
++    async def settle(
++        self,
++        *,
++        operation_id: str,
++        native_lease_generation: int,
++        state_generation: int,
++        dispatch: Callable[[], Awaitable[dict]],
++    ) -> dict:
++        """Apply a host settlement once; ambiguous mutation requires process retirement."""
++        async with self._lock:
++            self._confirm(native_lease_generation)
++            if (
++                operation_id != self.operation_id
++                or native_lease_generation != self.native_lease_generation
++                or type(state_generation) is not int
++                or state_generation != self.generation
++                or self.phase != "paused"
++                or self.settlement_uncertain
++            ):
++                raise BarrierError("settlement_requires_exact_paused_generation")
++            if self.settlement_receipt is not None:
++                return copy.deepcopy(self.settlement_receipt)
++            self.assert_idle()
++            before = dict(self.watermark())
++            if before != self.frontier:
++                raise BarrierError("settlement_paused_frontier_changed")
++            self.settlement_uncertain = True
++            self.phase = "settling"
++            try:
++                async with asyncio.timeout(self.timeout_s):
++                    receipt = await dispatch()
++                self._confirm(native_lease_generation)
++                self.assert_idle()
++                if (
++                    self.phase != "settling"
++                    or dict(self.watermark()) != before
++                    or type(receipt) is not dict
++                    or receipt.get("status") != "settled"
++                    or receipt.get("operation_id") != operation_id
++                    or receipt.get("state_generation") != state_generation
++                    or receipt.get("native_lease_generation") != native_lease_generation
++                ):
++                    raise BarrierError("settlement_receipt_or_frontier_mismatch")
++                self.settlement_receipt = copy.deepcopy(receipt)
++                self.settlement_uncertain = False
++                self.phase = "paused"
++                return copy.deepcopy(receipt)
++            except BaseException:
++                self.phase = "uncertain"
++                raise
+ 
+     @property
+     def blocks_input(self) -> bool:
+@@ -88,6 +142,7 @@
+             self.assert_idle()
+             self.used_ids.add(operation_id)
+             self.operation_id = operation_id
++            self.settlement_receipt = None
+             self.native_lease_generation = native_lease_generation
+             self.generation += 1
+             self.phase = "pausing"
+@@ -107,6 +162,8 @@
+         """Resume the exact resident barrier; never acknowledge an ambiguous reopen."""
+         async with self._lock:
+             self._confirm(native_lease_generation)
++            if self.settlement_uncertain:
++                raise BarrierError("settlement_uncertain_requires_process_retirement")
+             if (
+                 operation_id != self.operation_id
+                 or native_lease_generation != self.native_lease_generation
+@@ -132,6 +189,8 @@
+     async def release_after_close(self) -> None:
+         """Reopen stage scheduling only after the manager has cleaned native requests."""
+         async with self._lock:
++            if self.settlement_uncertain:
++                raise BarrierError("settlement_uncertain_requires_process_retirement")
+             if self.phase == "running":
+                 return
+             try:
+diff --git a/vllm_omni/engine/duplex/session/runner.py b/vllm_omni/engine/duplex/session/runner.py
+--- a/vllm_omni/engine/duplex/session/runner.py
++++ b/vllm_omni/engine/duplex/session/runner.py
+@@ -373,7 +373,7 @@
+         input_item_id: str | None = None,
+     ) -> bool:
+         """Accept one stage output (orchestrator loop); return True when it must not be forwarded."""
+-        if self.state_barrier.phase in {"paused", "resuming", "uncertain"}:
++        if self.state_barrier.phase in {"paused", "resuming", "uncertain", "settling"}:
+             self._invalidate_state_barrier()
+             return True
+         if self.model.is_input_transcription(request_id):
+@@ -664,7 +664,7 @@
+         return await loop.run_in_executor(self.manager.executor, fn, *args)
+ 
+     async def _handle_item(self, item: DuplexCommand | StageOutput | _Internal) -> None:
+-        if self.state_barrier.phase in {"paused", "resuming", "uncertain"}:
++        if self.state_barrier.phase in {"paused", "resuming", "uncertain", "settling"}:
+             self._invalidate_state_barrier()
+             return
+         session = self.session
+diff --git a/vllm_omni/engine/duplex_orchestrator.py b/vllm_omni/engine/duplex_orchestrator.py
+--- a/vllm_omni/engine/duplex_orchestrator.py
++++ b/vllm_omni/engine/duplex_orchestrator.py
+@@ -483,10 +483,53 @@
+     async def resume_dedicated_session(self, session_id: str) -> None:
+         """Reopen all stages only while the dedicated deployment gate is held."""
+         self._require_exclusive_state_control(session_id, closing=True)
++        if getattr(self, "_host_settlement_uncertain", False):
++            raise RuntimeError("settlement_uncertain_requires_process_retirement")
+         for pool in reversed(self.stage_pools):
+             result = await pool.collective_rpc(replica_id=0, method="resume_scheduler", timeout=4)
+             if result is not None:
+                 raise RuntimeError("barrier_stage_resume_not_acknowledged")
++
++    async def settle_dedicated_session(self, session_id: str, request_ids: list[str], binding: dict) -> dict:
++        """Settle Stage0 only after all native keep-pause ACKs; never export as a side effect."""
++        from vllm_omni.worker.deferred_settlement import validate_receipt
++
++        self._require_exclusive_state_control(session_id)
++        runner = self.session_manager.runners[session_id]
++        barrier = runner.state_barrier
++        if binding.get("session_id") != session_id:
++            raise RuntimeError("settlement_session_binding_mismatch")
++        operation = {
++            "operation_id": barrier.operation_id,
++            "state_generation": barrier.generation,
++            "native_lease_generation": barrier.native_lease_generation,
++            "frontier": dict(barrier.frontier),
++        }
++        pools = [pool for pool in self.stage_pools if pool.stage_id == 0]
++        if len(pools) != 1:
++            raise RuntimeError("settlement_stage0_pool_missing")
++
++        async def dispatch() -> dict:
++            self._host_settlement_uncertain = True
++            result = (
++                await pools[0]
++                .clients[0]
++                .call_utility_async("omni_settle_deferred_samples", request_ids, binding, operation)
++            )
++            self._require_exclusive_state_control(session_id)
++            if self.session_manager.runners.get(session_id) is not runner:
++                raise RuntimeError("settlement_frontend_owner_changed")
++            return validate_receipt(result, binding, operation, request_ids)
++
++        receipt = await barrier.settle(
++            operation_id=operation["operation_id"],
++            native_lease_generation=operation["native_lease_generation"],
++            state_generation=operation["state_generation"],
++            dispatch=dispatch,
++        )
++        confirmed = validate_receipt(receipt, binding, operation, request_ids)
++        self._host_settlement_uncertain = False
++        return confirmed
+ 
+     async def inspect_scheduler_ownership(self, request_ids: list[str]) -> dict[str, object]:
+         """Read each paused stage core through its UTILITY route, not worker-only maps."""
+diff --git a/vllm_omni/engine/stage_engine_core_proc.py b/vllm_omni/engine/stage_engine_core_proc.py
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -284,6 +284,8 @@
+             raise NotImplementedError("receiver_drain_confirmation_unavailable")
+         return confirm(request_id)
+ 
++    _deferred_settlement: dict | None = None
++
+     def _require_idle_local_state_control(self) -> None:
+         """Require a paused local core with no queued device work for state controls."""
+         parallel = self.vllm_config.parallel_config
+@@ -301,6 +303,19 @@
+         from vllm_omni.worker.stage0_capture import capture_core_component
+ 
+         return capture_core_component(self, request_ids, binding)
++
++    def omni_settle_deferred_samples(self, request_ids: list[str], binding: dict, operation: dict) -> dict:
++        """Named primitive-only host settlement under the existing paused native owner fence."""
++        from vllm_omni.worker.stage0_capture import capture_core_component
++
++        return capture_core_component(self, request_ids, binding, settlement=operation)
++
++    def resume_scheduler(self) -> None:
++        """A host mutation with an uncertain outcome requires process retirement."""
++        from vllm_omni.worker.deferred_settlement import require_settled
++
++        require_settled(self)
++        return super().resume_scheduler()
+ 
+     def omni_capture_ar_kv_component(self, request_ids: list[str], binding: dict) -> dict:
+         """Private scheduler-planned KV capture, not complete request/session recovery."""
+diff --git a/vllm_omni/worker/base.py b/vllm_omni/worker/base.py
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -50,6 +50,8 @@
+     for custom trace naming, background gzip, and trace path collection.
+     """
+ 
++    _deferred_settlement: dict | None = None
++
+     def _capture_auxiliary_graphs(self) -> None:
+         """Let opt-in models warm valid inputs before the worker becomes ready."""
+         capture = getattr(self.model_runner.model, "capture_auxiliary_graphs", None)
+@@ -61,6 +63,12 @@
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+ 
+         return capture_worker_component(self, request_ids, binding)
++
++    def settle_deferred_samples(self, request_ids: list[str], binding: dict, operation: dict) -> dict:
++        """Owner-thread host commit under a separately acknowledged native keep-pause."""
++        from vllm_omni.worker.deferred_settlement import settle_worker
++
++        return settle_worker(self, request_ids, binding, operation)
+ 
+     def capture_ar_kv_component(self, plan: dict, binding: dict) -> dict:
+         """Private committed full-attention KV capture under the native owner-thread fence."""
+@@ -362,10 +370,16 @@
+             self.profiler = CudaProfilerWrapper(profiler_config)
+ 
+     def execute_model(self, scheduler_output: SchedulerOutput) -> ModelRunnerOutput | AsyncModelRunnerOutput | None:
++        from vllm_omni.worker.deferred_settlement import require_settled
++
++        require_settled(self)
+         execute = super().execute_model
+         return self._async_output_registry.track_call(lambda: execute(scheduler_output))
+ 
+     def sample_tokens(self, grammar_output: GrammarOutput | None) -> ModelRunnerOutput | AsyncModelRunnerOutput:
++        from vllm_omni.worker.deferred_settlement import require_settled
++
++        require_settled(self)
+         sample = super().sample_tokens
+         result = self._async_output_registry.track_call(lambda: sample(grammar_output))
+         if result is None:
+diff --git a/vllm_omni/worker/stage0_capture.py b/vllm_omni/worker/stage0_capture.py
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -119,17 +119,11 @@
+     return result
+ 
+ 
+-def capture_worker_component(
+-    worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None, native_request=None
+-) -> dict:
+-    """Capture a selected resident owner on the worker thread; leave every live map untouched."""
++def worker_boundary(worker, request_ids: list[str], binding: dict, *, allow_pending: bool = False):
++    """Observe the same selected owner boundary for capture and explicit host settlement."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import (
+         MiniCPMO45Stage0DuplexRuntime,
+         _MiniCPMO45Stage0SessionState,
+-    )
+-    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.state_codec import (
+-        CodecLimits,
+-        export_stage0_state,
+     )
+     from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni import (
+         MiniCPMO45OmniForConditionalGeneration,
+@@ -207,12 +201,28 @@
+             getattr(runner, "execute_model_state", None) is None
+             and state.current_turn_ended is True
+             and state.staged_prefill is None
+-            and getattr(model, "_minicpmo45_duplex_pending_samples", None) is None
++            and (allow_pending or getattr(model, "_minicpmo45_duplex_pending_samples", None) is None)
+             and type(helper._prefetched_vision) is dict
+             and not helper._prefetched_vision,
+             "stage0_capture_model_work_pending",
+         )
+         registry.require_idle()
++        if not allow_pending:
++            from vllm_omni.worker.deferred_settlement import require_settled
++
++            require_settled(worker)
++
++    return state, identity, binding_snapshot, check
++
++
++def capture_worker_component(
++    worker, request_ids: list[str], binding: dict, *, ar_kv_plan: dict | None = None, native_request=None
++) -> dict:
++    """Read-only component capture; pending host work requires a separate settlement operation."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.state_codec import CodecLimits, export_stage0_state
++
++    state, identity, binding_snapshot, check = worker_boundary(worker, request_ids, binding)
++    runner = worker.model_runner
+ 
+     check()
+     worker.synchronize_device()
+@@ -266,7 +276,13 @@
+ 
+ 
+ def capture_core_component(
+-    core, request_ids: list[str], binding: dict, *, include_ar_kv: bool = False, include_ar_request: bool = False
++    core,
++    request_ids: list[str],
++    binding: dict,
++    *,
++    include_ar_kv: bool = False,
++    include_ar_request: bool = False,
++    settlement: dict | None = None,
+ ) -> dict:
+     """Route synchronously only from a paused local native core; preserve resident scheduler state."""
+     from vllm.v1.core.sched.interface import PauseState
+@@ -280,6 +296,9 @@
+         type(include_ar_kv) is bool and type(include_ar_request) is bool and not (include_ar_kv and include_ar_request),
+         "stage0_capture_component_selector",
+     )
++    from vllm_omni.worker.deferred_settlement import require_settled
++
++    require_settled(core)
+     selected_ids = request_ids.copy()
+     _identity, binding_snapshot = _capture_binding(binding)
+     config, scheduler, executor = core.vllm_config, core.scheduler, core.model_executor
+@@ -329,6 +348,10 @@
+         _require(type(registry) is ExecutionFutureRegistry, "stage0_capture_executor_registry")
+     with registry.observe_idle() if type(registry) is ExecutionFutureRegistry else nullcontext():
+         check()
++        if settlement is not None:
++            from vllm_omni.worker.deferred_settlement import settle_core_dispatch
++
++            return settle_core_dispatch(core, request_ids, binding, settlement, check)
+         if include_ar_kv or include_ar_request:
+             from vllm_omni.worker.ar_kv_codec import make_capture_plan
+ 
+diff --git a/vllm_omni/worker/deferred_settlement.py b/vllm_omni/worker/deferred_settlement.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_omni/worker/deferred_settlement.py
+@@ -0,0 +1,256 @@
++"""Explicit dedicated Stage0 host settlement, retaining uncertainty until process retirement."""
++
++from __future__ import annotations
++
++import copy
++from types import CodeType, FunctionType, SimpleNamespace
++
++
++def require_settled(owner) -> None:
++    """Never admit inference, capture or reuse after an ambiguous host mutation."""
++    record = getattr(owner, "_deferred_settlement", None)
++    if record is not None and record["phase"] != "settled":
++        raise RuntimeError("deferred_settlement_uncertain_requires_process_retirement")
++
++
++def validate_operation(operation: dict) -> None:
++    """Accept only bounded primitive native barrier identities and cursor domains."""
++    if (
++        type(operation) is not dict
++        or set(operation) != {"operation_id", "state_generation", "native_lease_generation", "frontier"}
++        or type(operation["operation_id"]) is not str
++        or len(operation["operation_id"]) != 32
++        or any(char not in "0123456789abcdef" for char in operation["operation_id"])
++        or any(
++            type(operation[key]) is not int or operation[key] < 1
++            for key in ("state_generation", "native_lease_generation")
++        )
++        or type(operation["frontier"]) is not dict
++        or set(operation["frontier"]) != {"input_seq", "input_turn_seq", "turn_epoch", "accepted_model_output_seq"}
++        or any(type(value) is not int or value < 0 for value in operation["frontier"].values())
++    ):
++        raise ValueError("invalid_deferred_settlement_operation")
++
++
++def validate_receipt(receipt: dict, binding: dict, operation: dict, request_ids: list[str]) -> dict:
++    """Keep a host-settlement acknowledgement distinct from complete capture or release."""
++    if (
++        type(receipt) is not dict
++        or any(type(receipt.get(key)) is not int for key in ("state_generation", "native_lease_generation"))
++        or receipt.get("checkpoint_supported") is not False
++        or receipt.get("admission_eligible") is not False
++    ):
++        raise RuntimeError("deferred_settlement_receipt_mismatch")
++    if type(receipt) is not dict or receipt != {
++        **operation,
++        "status": "settled",
++        "session_id": binding["session_id"],
++        "profile_sha256": binding["profile_sha256"],
++        "scope": "stage0_host_settlement_only",
++        "request_ids": request_ids,
++        "checkpoint_supported": False,
++        "admission_eligible": False,
++    }:
++        raise RuntimeError("deferred_settlement_receipt_mismatch")
++    return copy.deepcopy(receipt)
++
++
++def settle_worker(worker, request_ids: list[str], binding: dict, operation: dict) -> dict:
++    """Run pinned native bookkeeping once, retaining the pending owner on every failure."""
++    import torch
++
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni import (
++        MiniCPMO45OmniForConditionalGeneration,
++        _generator_rewind,
++        _MiniCPMO45PendingSamples,
++    )
++    from vllm_omni.worker.stage0_capture import _require, worker_boundary
++
++    validate_operation(operation)
++    require_settled(worker)
++    state, identity, _, check = worker_boundary(worker, request_ids, binding, allow_pending=True)
++    check()
++    model = worker.model_runner.model
++    pending = getattr(model, "_minicpmo45_duplex_pending_samples", None)
++    previous = getattr(worker, "_deferred_settlement", None)
++    key = copy.deepcopy((request_ids, binding, operation))
++    if previous is not None:
++        if previous["key"] == key:
++            _require(
++                pending is None and state.prepared_append_identity == previous["append"],
++                "deferred_settlement_retry_owner_changed",
++            )
++            return copy.deepcopy(previous["receipt"])
++        _require(
++            operation["state_generation"] > previous["key"][2]["state_generation"],
++            "deferred_settlement_stale_generation",
++        )
++    append = state.prepared_append_identity
++    _require(type(append) is tuple and len(append) == 2, "deferred_settlement_append_identity")
++    native = MiniCPMO45OmniForConditionalGeneration
++    names = (
++        "_commit_minicpmo45_duplex_pending_samples",
++        "_record_minicpmo45_duplex_generation_token",
++        "_record_minicpmo45_duplex_terminator",
++        "_minicpmo45_duplex_state_for_row",
++        "_minicpmo45_duplex_payload_for_row",
++        "_minicpmo45_chunk_terminator_token_ids",
++    )
++    _require(
++        all(getattr(model, name) == getattr(native, name).__get__(model, native) for name in names[:-1]),
++        "deferred_settlement_native_methods_changed",
++    )
++    if pending is not None:
++        _require(
++            type(pending) is _MiniCPMO45PendingSamples
++            and type(pending.row_idxs) is list
++            and len(pending.row_idxs) == 1
++            and type(pending.row_idxs[0]) is int
++            and pending.row_idxs == list(worker.model_runner.input_batch.req_id_to_index.values())
++            and pending.row_sessions == {pending.row_idxs[0]: identity.session_id}
++            and type(pending.stage2) is list
++            and len(pending.stage2) == 1
++            and type(pending.stage2[0]) is bool
++            and type(pending.row_payloads) is dict
++            and set(pending.row_payloads) == set(pending.row_idxs)
++            and type(pending.token_ids) is dict
++            and all(type(key) is str and type(value) is int for key, value in pending.token_ids.items())
++            and type(pending.rewinds) is dict
++            and set(pending.rewinds) <= {0}
++            and type(pending.host) is torch.Tensor
++            and pending.host.device.type == "cpu"
++            and pending.host.dtype == torch.int64
++            and tuple(pending.host.shape) == (1, 3),
++            "deferred_settlement_pending_schema_or_mixed_batch",
++        )
++        row = pending.row_idxs[0]
++        payload = pending.row_payloads[row]
++        _require(
++            type(payload) is dict and (payload.get("epoch"), payload.get("seq")) == append,
++            "deferred_settlement_pending_append_mismatch",
++        )
++        rewind = pending.rewinds.get(0)
++        if rewind is not None:
++            codes = tuple(value for value in _generator_rewind.__code__.co_consts if isinstance(value, CodeType))
++            _require(type(rewind) is FunctionType and rewind.__code__ in codes, "deferred_settlement_unknown_rewind")
++    record = {"phase": "uncertain", "key": key, "pending": pending, "append": append}
++
++    def stamp():
++        if pending is None:
++            return None
++        return (
++            tuple(pending.row_idxs),
++            tuple(pending.stage2),
++            dict(pending.row_sessions),
++            tuple(
++                (row, id(value), value.get("epoch"), value.get("seq"), value.get("force_listen"))
++                for row, value in pending.row_payloads.items()
++            ),
++            dict(pending.token_ids),
++            dict(pending.rewinds),
++            id(pending.host),
++            id(pending.event),
++        )
++
++    before_pending = stamp()
++    worker._deferred_settlement = record
++    try:
++        worker.synchronize_device()
++        check()
++        _require(
++            getattr(model, "_minicpmo45_duplex_pending_samples", None) is pending
++            and state.prepared_append_identity == append
++            and operation == key[2]
++            and stamp() == before_pending,
++            "deferred_settlement_owner_changed_at_fence",
++        )
++        expected = copy.copy(state)
++        expected.generated_tokens = list(state.generated_tokens)
++        rng = None
++        if pending is not None:
++            values = pending.host.tolist()[0]
++            _require(values[2] in (0, 1), "deferred_settlement_invalid_rewind_bit")
++            shadow = SimpleNamespace(
++                _minicpmo45_duplex_state_for_row=lambda index: expected,
++                _minicpmo45_duplex_payload_for_row=lambda index: payload,
++                _minicpmo45_chunk_terminator_token_ids=native._minicpmo45_chunk_terminator_token_ids,
++            )
++            if pending.stage2[0] and not values[2]:
++                native._record_minicpmo45_duplex_generation_token(shadow, row, values[1])
++            native._record_minicpmo45_duplex_terminator(shadow, row, values[0], pending.token_ids)
++            if rewind is not None:
++                closure = dict(
++                    zip(rewind.__code__.co_freevars, (cell.cell_contents for cell in rewind.__closure__), strict=True)
++                )
++                generator = closure["generator"]
++                rng = (generator, generator.get_state().clone(), closure, bool(pending.stage2[0] and values[2]))
++            saved = (
++                getattr(model, "_minicpmo45_duplex_row_sessions", None),
++                getattr(model, "_minicpmo45_duplex_row_payloads", None),
++            )
++            model._commit_minicpmo45_duplex_pending_samples(session_ids={identity.session_id})
++            _require(
++                model._minicpmo45_duplex_row_sessions is saved[0] and model._minicpmo45_duplex_row_payloads is saved[1],
++                "deferred_settlement_row_bindings_changed",
++            )
++        fields = (
++            "generated_tokens",
++            "pending_terminator_token",
++            "last_terminator_token",
++            "current_turn_ended",
++            "pending_speech_response_open",
++            "pending_speech_context",
++        )
++        _require(
++            all(getattr(state, name) == getattr(expected, name) for name in fields),
++            "deferred_settlement_host_state_mismatch",
++        )
++        if rng is not None:
++            generator, before, closure, rewound = rng
++            if rewound and "offset" in closure:
++                _require(generator.get_offset() == closure["offset"], "deferred_settlement_rng_mismatch")
++            else:
++                expected_rng = closure["state"] if rewound else before
++                _require(torch.equal(generator.get_state(), expected_rng), "deferred_settlement_rng_mismatch")
++        _require(
++            getattr(model, "_minicpmo45_duplex_pending_samples", None) is None
++            and state.prepared_append_identity == append,
++            "deferred_settlement_not_drained",
++        )
++        check()
++        receipt = validate_receipt(
++            {
++                **operation,
++                "status": "settled",
++                "session_id": identity.session_id,
++                "profile_sha256": binding["profile_sha256"],
++                "scope": "stage0_host_settlement_only",
++                "request_ids": request_ids,
++                "checkpoint_supported": False,
++                "admission_eligible": False,
++            },
++            binding,
++            operation,
++            request_ids,
++        )
++        record.update(phase="settled", pending=None, receipt=receipt)
++        return copy.deepcopy(receipt)
++    except BaseException:
++        record["phase"] = "uncertain"
++        raise
++
++
++def settle_core_dispatch(core, request_ids, binding, operation, check) -> dict:
++    """Retain a core poison marker before RPC; late worker success cannot reopen scheduling."""
++    validate_operation(operation)
++    require_settled(core)
++    core._deferred_settlement = {"phase": "uncertain"}
++    result = core.model_executor.collective_rpc(
++        "settle_deferred_samples", timeout=4, args=(request_ids, binding, operation)
++    )
++    if type(result) is not list or len(result) != 1:
++        raise RuntimeError("deferred_settlement_worker_receipt_missing")
++    receipt = validate_receipt(result[0], binding, operation, request_ids)
++    check()
++    core._deferred_settlement = {"phase": "settled"}
++    return receipt

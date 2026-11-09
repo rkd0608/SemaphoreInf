@@ -75,9 +75,35 @@ async def _exercise_turn(
     seq = result.get("checkpoint_input_seq", max(runner.output, default=0) + 100)
     started, sent, audio_bytes = time.monotonic(), 0, 0
     chunks = [stimulus[i : i + 32000] for i in range(0, len(stimulus), 32000)]
+    trailing = 0
     async with asyncio.timeout(timeout_s):
         while True:
             elapsed = time.monotonic() - started
+            if sent == len(chunks) and elapsed >= sent + trailing:
+                # A live client keeps streaming after the user stops: a duplex model often answers
+                # only once it hears the end of speech, and it can only generate as units arrive.
+                seq += 1
+                trailing += 1
+                await runner.handle(
+                    Envelope(
+                        session_id=runner.session_id,
+                        lease_epoch=runner.epoch,
+                        kind="input_audio_buffer.append",
+                        seq=seq,
+                        session_clock_ns=time.monotonic_ns(),
+                        payload_json=json.dumps(
+                            {
+                                "audio": base64.b64encode(SILENCE_CHUNK).decode(),
+                                "format": "pcm16",
+                                "sample_rate_hz": 16000,
+                                "duration_ms": 1000,
+                                "is_speech": False,
+                            }
+                        ).encode(),
+                    )
+                )
+                result["checkpoint_input_seq"] = seq
+                progress.update(trailing_silence_chunks=trailing, last_input_seq=seq)
             if sent < len(chunks) and elapsed >= sent:
                 seq += 1
                 progress["phase"] = "input_append"
@@ -126,12 +152,18 @@ async def _exercise_turn(
             await runner.acknowledge_event(event)
             payload = json.loads(event.payload_json)
             progress["last_event_kind"] = event.kind
+            kinds = progress.setdefault("event_kinds", {})
+            if event.kind in kinds or len(kinds) < 32:
+                kinds[event.kind] = kinds.get(event.kind, 0) + 1
             identity = payload.get("response_id") or payload.get("response", {}).get("id")
             if event.kind == "error":
                 raise RuntimeError("checkpoint_engine_error_during_new_turn")
             if identity and identity not in excluded and event.kind == "response.created":
                 fresh_ids.add(identity)
+            if identity in fresh_ids and event.kind == "response.output_audio_transcript.delta":
+                keep_transcript(progress.setdefault("transcripts", {}), identity, payload)
             if identity in fresh_ids and event.kind == "response.output_audio.delta":
+                progress.setdefault("first_fresh_audio_s", round(time.monotonic() - started, 3))
                 progress["phase"] = "playback_ack_send"
                 audio_bytes += await playback.consume(runner.sidecar, identity, payload)
             if event.kind == "playback.acknowledged":
@@ -165,6 +197,143 @@ async def _exercise_turn(
                     "playback_confirmed": True,
                     "playback_scope": "simulated_test_consumer_not_acoustic_playback",
                 }
+
+
+SILENCE_CHUNK = bytes(32000)  # 1 s of 16 kHz PCM16 silence
+MAX_TURN_CLOSE_CYCLES = 6
+TURN_CLOSE_SILENCE_S = 2
+TRANSCRIPT_CHARS = 480  # bounded public-fixture model output text, per response
+MAX_TRANSCRIPTS = 8
+UNPAUSED_SCENARIOS = ("resident_control", "unpaused_closure")
+# A complete long answer can take more than a minute (H100 arm 07); completion stays required.
+FOLLOWUP_TURN_TIMEOUT_S = 120
+FOLLOWUP_PATH = "/cache/checkpoint-followup-distinct.pcm"
+
+
+def keep_transcript(transcripts: dict, identity: str, payload: dict) -> None:
+    """Append a bounded transcript delta for a fresh response; never unbounded model output."""
+    delta = payload.get("delta")
+    if not isinstance(delta, str) or (
+        identity not in transcripts and len(transcripts) >= MAX_TRANSCRIPTS
+    ):
+        return
+    transcripts[identity] = (transcripts.get(identity, "") + delta)[:TRANSCRIPT_CHARS]
+
+
+def followup_stimulus(stimulus: bytes) -> tuple[bytes, dict]:
+    """The post-boundary utterance: a verified distinct one by default, or the first replayed.
+
+    A byte-identical repeat of a question the model chose not to answer goes unanswered even in a
+    never-paused session (H100 arms 03, 08), so it cannot test state continuity.
+    """
+    import hashlib
+
+    kind = os.environ.get("SEMA_CHECKPOINT_FOLLOWUP", "distinct")
+    if kind == "same":
+        return stimulus, {"kind": "same"}
+    if kind != "distinct":
+        raise RuntimeError("checkpoint_unknown_followup")
+    data = Path(FOLLOWUP_PATH).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != os.environ.get("SEMA_CHECKPOINT_FOLLOWUP_SHA256") or not data or len(data) % 32000:
+        raise RuntimeError("checkpoint_followup_stimulus_mismatch")
+    return data, {"kind": "distinct", "pcm_sha256": digest, "seconds": len(data) // 32000}
+
+
+RESPONSE_ACTIVITY = frozenset(
+    {
+        "response.created",
+        "response.output_audio.delta",
+        "response.output_audio.done",
+        "response.done",
+    }
+)
+
+
+async def stream_silence(runner, result: dict, seconds: int, *, timeout_s: float = 45) -> dict:
+    """Act as a live duplex client: keep pacing silence until the model is idle again.
+
+    A duplex model generates only as input units arrive, so a response it starts (for example to
+    user speech it had not answered yet) cannot finish if the client stops streaming. Send at least
+    ``seconds`` chunks, then keep one per second until no response is open, playback is confirmed
+    and there has been no response activity for 1.5 s (the model's own ``listen`` does not count).
+    Nothing here forces a terminator, cancels output or mutates native state.
+    """
+    playback = SimulatedPlayback()
+    excluded = set(result.get("checkpoint_response_ids", []))
+    seen, done, statuses, transcripts = set(), set(), {}, {}
+    seq = result.get("checkpoint_input_seq", max(runner.output, default=0) + 100)
+    started, sent, audio_bytes, last_activity = time.monotonic(), 0, 0, time.monotonic()
+    async with asyncio.timeout(timeout_s):
+        while True:
+            now = time.monotonic()
+            # Every response seen is done and all of its audio is confirmed played. Unlike
+            # ``playback.complete``, no response at all (the model kept listening) is idle too.
+            played = all(playback.confirmed.get(i, 0) >= playback.sent.get(i, 0) for i in seen)
+            idle = sent >= seconds and seen == done and played and now - last_activity >= 1.5
+            if not idle and now - started >= sent:
+                seq += 1
+                await runner.handle(
+                    Envelope(
+                        session_id=runner.session_id,
+                        lease_epoch=runner.epoch,
+                        kind="input_audio_buffer.append",
+                        seq=seq,
+                        session_clock_ns=time.monotonic_ns(),
+                        payload_json=json.dumps(
+                            {
+                                "audio": base64.b64encode(SILENCE_CHUNK).decode(),
+                                "format": "pcm16",
+                                "sample_rate_hz": 16000,
+                                "duration_ms": 1000,
+                                "is_speech": False,
+                            }
+                        ).encode(),
+                    )
+                )
+                sent += 1
+                result["checkpoint_input_seq"] = seq
+            if idle:
+                result["checkpoint_response_ids"] = sorted(excluded | seen)
+                return {
+                    "silence_chunks": sent,
+                    "audio_bytes": audio_bytes,
+                    "responses": sorted(seen),
+                    "response_statuses": statuses,
+                    "transcripts": transcripts,
+                    "playback_confirmed": True,
+                    "elapsed_s": round(now - started, 3),
+                }
+            try:
+                async with asyncio.timeout(0.2):
+                    event = await runner.next_output()
+            except TimeoutError:
+                continue
+            if event.kind in RESPONSE_ACTIVITY:
+                last_activity = time.monotonic()
+            await runner.acknowledge_event(event)
+            payload = json.loads(event.payload_json)
+            identity = payload.get("response_id") or payload.get("response", {}).get("id")
+            if event.kind == "error":
+                raise RuntimeError("checkpoint_engine_error_during_turn_close")
+            if identity and identity not in excluded and event.kind == "response.created":
+                seen.add(identity)
+            if identity in seen and event.kind == "response.output_audio_transcript.delta":
+                keep_transcript(transcripts, identity, payload)
+            if identity in seen and event.kind == "response.output_audio.delta":
+                audio_bytes += await playback.consume(runner.sidecar, identity, payload)
+            if event.kind == "playback.acknowledged":
+                playback.observe(payload)
+            if identity in seen and event.kind == "response.done":
+                response = payload.get("response", {})
+                statuses[identity] = response.get("status", payload.get("status"))
+                done.add(identity)
+
+
+def boundary_not_reached(report: dict) -> bool:
+    """Only the read-only pre-dispatch settlement check may return the session to serving."""
+    diagnostic = report.get("worker_readiness_failure") or {}
+    return report.get("ok") is False and diagnostic.get("phase") == "settlement_precheck"
 
 
 async def lifecycle(runner, wire, result: dict) -> None:
@@ -208,22 +377,88 @@ async def lifecycle(runner, wire, result: dict) -> None:
         owned = await control("inspect", label="owners_before_pause")
         if owned.get("ok") is not True or not owned.get("inventory", {}).get("stages"):
             raise RuntimeError("checkpoint_live_stage_owners_missing_before_pause")
-        unpaused = os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "resident_control"
+        unpaused = os.environ.get("SEMA_CHECKPOINT_SCENARIO") in UNPAUSED_SCENARIOS
         if unpaused:
             reports["pause_control"] = {"status": "not_exercised", "scope": "unpaused_control_arm"}
             reports["component_capture"] = {"status": "not_exercised", "reason": "unpaused_control"}
+            if os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "unpaused_closure":
+                # The closure arms' live-client silence, without any pause, inspect or resume.
+                reports["unpaused_turn_close"] = await stream_silence(
+                    runner, result, TURN_CLOSE_SILENCE_S
+                )
         else:
-            operation_id = uuid4().hex
-            paused = await pause_when_idle(control, reports, operation_id, generation)
-            if paused.get("ok") is not True or paused["barrier"]["phase"] != "paused":
-                raise RuntimeError("checkpoint_native_idle_pause_failed")
-            if paused["barrier"]["frontier"].get("input_seq", 0) <= 0:
-                raise RuntimeError("checkpoint_pause_requires_initialized_input_frontier")
-            generation = paused["barrier"]["state_generation"]
-            inventory = await control("inspect")
-            if inventory.get("ok") is not True:
-                raise RuntimeError("checkpoint_native_inventory_failed")
+            scenario = os.environ.get("SEMA_CHECKPOINT_SCENARIO")
+            settling = scenario in ("settlement_capture", "settlement_resume")
+            closing = settling or scenario == "closure_resume"
+            cycles = reports["turn_close_cycles"] = []
+            for cycle in range(MAX_TURN_CLOSE_CYCLES + 1):
+                operation_id = uuid4().hex
+                paused = await pause_when_idle(control, reports, operation_id, generation)
+                if paused.get("ok") is not True or paused["barrier"]["phase"] != "paused":
+                    raise RuntimeError("checkpoint_native_idle_pause_failed")
+                if paused["barrier"]["frontier"].get("input_seq", 0) <= 0:
+                    raise RuntimeError("checkpoint_pause_requires_initialized_input_frontier")
+                generation = paused["barrier"]["state_generation"]
+                inventory = await control("inspect")
+                if inventory.get("ok") is True:
+                    break
+                last = cycle == MAX_TURN_CLOSE_CYCLES
+                if not (closing and boundary_not_reached(inventory)) or last:
+                    raise RuntimeError("checkpoint_native_inventory_failed")
+                # Nothing was dispatched: the paused boundary is reversible. Continue serving.
+                resumed = await control(
+                    "resume",
+                    label=f"turn_close_resume_{cycle}",
+                    operation_id=operation_id,
+                    generation=generation,
+                )
+                if resumed.get("ok") is not True or resumed["barrier"]["phase"] != "running":
+                    raise RuntimeError("checkpoint_turn_close_resume_failed")
+                generation = resumed["barrier"]["state_generation"]
+                cycles.append(
+                    {
+                        "cycle": cycle,
+                        "readiness": inventory["worker_readiness_failure"],
+                        "silence": await stream_silence(runner, result, TURN_CLOSE_SILENCE_S),
+                    }
+                )
+            sweep_error = inventory.get("inventory", {}).get("native_inventory_error")
+            if sweep_error is not None:
+                # Never a pass: the run fails after collecting the independent evidence below.
+                reports["native_inventory"] = {"status": "fail", "error": sweep_error}
+            if settling:
+                capture_evidence = inventory.get("inventory", {}).get("validation_capture", {})
+                transition = (
+                    capture_evidence.get("real_cuda_pending_owner_before"),
+                    capture_evidence.get("pending_owner_drained_after"),
+                )
+                expected = ("unverified", "unverified") if sweep_error else (True, True)
+                if transition != expected:
+                    raise RuntimeError("checkpoint_settlement_cuda_owner_transition_missing")
+                settlement = (
+                    inventory.get("inventory", {})
+                    .get("validation_capture", {})
+                    .get("host_settlement", {})
+                )
+                if (
+                    settlement.get("status") != "settled"
+                    or settlement.get("session_id") != runner.engine_session_id
+                    or settlement.get("operation_id") != operation_id
+                    or settlement.get("state_generation") != generation
+                    or settlement.get("native_lease_generation")
+                    != paused["barrier"]["native_lease_generation"]
+                    or settlement.get("frontier") != paused["barrier"]["frontier"]
+                    or settlement.get("checkpoint_supported") is not False
+                    or settlement.get("admission_eligible") is not False
+                ):
+                    raise RuntimeError("checkpoint_settlement_receipt_missing_or_mismatched")
+                reports["host_settlement"] = settlement
             require_capture_receipt(inventory, reports)
+            capture = inventory.get("inventory", {}).get("validation_capture", {})
+            if scenario == "settlement_capture":
+                # Recorded now, judged after the follow-up turn, like the sweep diagnostics.
+                reports["stage_components"] = capture.get("stage_components")
+                reports["native_request_shapes"] = capture.get("native_request_shapes")
             # The baseline never invokes capture; uncertain capture cannot resume.
             resumed = await control("resume", operation_id=operation_id, generation=generation)
             if resumed.get("ok") is not True or resumed["barrier"]["phase"] != "running":
@@ -232,7 +467,12 @@ async def lifecycle(runner, wire, result: dict) -> None:
         after = {"ok": False}
         try:
             key = "unpaused_followup_audio" if unpaused else "post_resume_audio"
-            reports[key] = await exercise_turn(runner, result, stimulus, require_completion=True)
+            followup, reports["followup_stimulus"] = await asyncio.to_thread(
+                followup_stimulus, stimulus
+            )
+            reports[key] = await exercise_turn(
+                runner, result, followup, require_completion=True, timeout_s=FOLLOWUP_TURN_TIMEOUT_S
+            )
         finally:
             # Pure metadata diagnostics run even after a failed turn. No capture,
             # cancellation, second pause or input mutation is attempted here.
@@ -247,10 +487,41 @@ async def lifecycle(runner, wire, result: dict) -> None:
         reports["live_continuation"] = require_native_advance(
             current, after, runner.engine_session_id
         )
+        if reports.get("native_inventory", {}).get("status") == "fail":
+            raise RuntimeError("checkpoint_native_inventory_failed")
+        if "stage_components" in reports and not stage_components_passed(
+            reports["stage_components"]
+        ):
+            raise RuntimeError("checkpoint_stage_component_capture_failed")
+
+
+STAGE_COMPONENTS = frozenset(
+    {"talker_state", "talker_kv", "talker_request", "code2wav", "code2wav_request"}
+)
+
+
+def stage_components_passed(components) -> bool:
+    """Every Talker/Code2Wav component at the settled boundary passed; anything missing fails."""
+    return (
+        type(components) is dict
+        and set(components) == STAGE_COMPONENTS
+        and all(type(v) is dict and v.get("status") == "pass" for v in components.values())
+    )
 
 
 def require_capture_receipt(inventory: dict, reports: dict) -> None:
     """Separate baseline serving from strict capture without waiving a failed capture."""
+    if os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "closure_resume":
+        capture = inventory["inventory"].get("validation_capture", {})
+        if capture.get("components") or capture.get("host_settlement") is not None:
+            raise RuntimeError("closure_control_must_not_settle_or_capture")
+        reports["component_capture"] = {"status": "not_exercised", "reason": "closure_control_arm"}
+        return
+    if os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "settlement_resume":
+        if inventory["inventory"].get("validation_capture", {}).get("components"):
+            raise RuntimeError("settle_only_arm_must_not_capture")
+        reports["component_capture"] = {"status": "not_exercised", "reason": "settle_only_ab_arm"}
+        return
     if os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "resident_baseline":
         if "validation_capture" in inventory["inventory"]:
             raise RuntimeError("baseline_must_not_invoke_component_capture")
@@ -319,14 +590,22 @@ def evaluate(probe: dict) -> dict:
         and probe.get("late_ack_cannot_expand_history")
         and (not other_errors or probe.get("serving_history_verified_before_controls") is True)
     )
-    control_arm = os.environ.get("SEMA_CHECKPOINT_SCENARIO") == "resident_control"
+    control_arm = os.environ.get("SEMA_CHECKPOINT_SCENARIO") in UNPAUSED_SCENARIOS
     turn = "unpaused_followup_audio" if control_arm else "post_resume_audio"
     controls = (
         probe.get("native_controls", {}).get(turn, {}).get("status") == "pass"
         and probe.get("native_controls", {}).get("live_continuation", {}).get("status") == "pass"
     )
+    release_required = os.environ.get("SEMA_CHECKPOINT_REQUIRE_NATIVE_RELEASE") == "1"
+    release_pass = probe.get("native_release_confirmed") is True
     return {
-        "status": "pass" if serving and controls and not other_errors else "fail",
+        "status": "pass"
+        if serving
+        and controls
+        and not other_errors
+        and (not release_required or (release_pass and not release_errors))
+        else "fail",
+        "native_release_required": release_required,
         "probe": probe,
         "serving_history_status": "pass" if serving else "fail",
         "native_control_status": "pass" if controls else "fail",

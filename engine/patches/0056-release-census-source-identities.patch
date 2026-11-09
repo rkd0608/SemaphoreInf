@@ -1,0 +1,102 @@
+--- a/vllm_omni/engine/session_release.py
++++ b/vllm_omni/engine/session_release.py
+@@ -341,16 +341,25 @@
+     )
+ 
+ 
++SENDER_MODULE = "vllm_omni.model_executor.stage_input_processors.minicpmo_4_5_omni"
++
++
++def sender_callback():
++    """The pinned MiniCPM-o async-chunk sender: a module-level function, not session state."""
++    import importlib
++
++    return importlib.import_module(SENDER_MODULE).tts2code2wav_async_chunk
++
++
+ def _inspect_chunk_adapter(core) -> None:
+     adapter = core.scheduler.chunk_transfer_adapter
+     require(adapter is not None, "chunk_adapter_missing")
+     # Pinned callbacks may keep state on the adapter; its complete declared-map
+     # census must include the MiniCPM sender stream record, not just generic maps.
+-    from vllm_omni.model_executor.stage_input_processors import minicpmo_4_5 as processors
+-
++    expected = sender_callback()
+     census = Census()
+     callback = adapter.custom_process_next_stage_input_func
+-    census.check("chunk_custom_callback", lambda: callback is None or callback is processors.tts2code2wav_async_chunk)
++    census.check("chunk_custom_callback", lambda: callback is None or callback is expected)
+     census.check("chunk_custom_batch_callback", lambda: adapter.custom_process_next_stage_input_batch_func is None)
+     for key in ("_minicpmo45_async_codec_state", "_minicpmo45_async_stream_record"):
+         if hasattr(adapter, key):
+--- a/vllm_omni/worker/session_release.py
++++ b/vllm_omni/worker/session_release.py
+@@ -10,7 +10,7 @@
+ 
+ from collections import OrderedDict
+ 
+-from vllm_omni.engine.session_release import Census, empty, require, tracking_required
++from vllm_omni.engine.session_release import Census, empty, require, sender_callback, tracking_required
+ 
+ STAGE0_ROWS = (
+     "_minicpmo45_active_duplex_rows",
+@@ -138,15 +138,36 @@
+     )
+ 
+ 
++def _declared_worker_sender(stage_id: int, runner) -> bool:
++    expected = sender_callback() if stage_id == 1 else None
++    return runner._custom_process_func is expected and getattr(runner, "_custom_process_batch_func", None) is None
++
++
++def _default_voice_identities(model) -> set:
++    """The two default-voice identities the model derives itself, as (cache id, prompt WAV).
++
++    The configured pair serves placeholder pre-warm items; startup precapture and
++    reference-free requests use the memoized normalized default (stored as
++    ``(prompt_wav, prompt_cache_id)``), whose fallback is the configured pair.
++    """
++    identities = {(model._default_prompt_id, model._default_prompt_wav)}
++    normalized = getattr(model, "_default_prompt_normalized", None)
++    if type(normalized) is tuple and len(normalized) == 2 and all(type(v) is str for v in normalized):
++        identities.add((normalized[1], normalized[0]))
++    return identities
++
++
+ def _vocoder_cache_default_only(model, backend, key: str) -> None:
+     owner = getattr(backend, key, None)
+     require(type(owner) in (dict, OrderedDict), "vocoder_cache_schema:" + key)
++    if not owner:
++        return
++    # Match the full (id, WAV) pair: any other identity, including a session
++    # voice under a default-looking id, is not static model state.
++    allowed = _default_voice_identities(model)
+     for identity in owner:
+         pair = identity if key == "_prompt_features" else identity[0]
+-        require(
+-            type(pair) is tuple and len(pair) == 2 and pair[0] == model._default_prompt_id,
+-            "nondefault_vocoder_cache",
+-        )
++        require(type(pair) is tuple and len(pair) == 2 and pair in allowed, "nondefault_vocoder_cache")
+ 
+ 
+ def _retire_worker(worker, request_ids: list[str]) -> None:
+@@ -219,12 +240,12 @@
+     )
+     census.probe("kv_transfer", inspect_disabled_kv_transfer, runner, worker.vllm_config)
+     if hasattr(runner, "_custom_process_func"):
+-        # Frozen V1 worker payload transport has no model-specific callbacks;
+-        # MiniCPM's sender callback belongs to the scheduler chunk adapter.
+-        census.check(
+-            "worker_custom_callback",
+-            lambda: runner._custom_process_func is None and getattr(runner, "_custom_process_batch_func", None) is None,
+-        )
++        # With async chunks the pinned pipeline configures stage 1's payload
++        # runtime with the same module-level sender as the scheduler adapter.
++        # Its per-request state lives in the runtime's request_payload and
++        # code_prompt_token_ids maps, which the payload census above observes.
++        # No other stage sends through a callback, and none has a batch peer.
++        census.check("worker_custom_callback", lambda: _declared_worker_sender(stage_id, runner))
+     census.check("sampling_cache_reference", lambda: not _sampling_references_held(runner))
+     for key in ("prev_sampled_token_ids", "sampled_token_ids_cpu", "async_copy_ready_event", "prev_req_id_to_index"):
+         census.check("worker_feedback:" + key, lambda key=key: getattr(runner.input_batch, key, object()) is None)

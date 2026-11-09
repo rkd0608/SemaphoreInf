@@ -3,9 +3,33 @@
 import importlib.util
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def deferred_settlement_module(monkeypatch):
+    value = os.environ.get("SEMA_ENGINE_SOURCE")
+    if not value:
+        return None
+    source = Path(value)
+    release_name = "vllm_omni.engine.session_release"
+    release_spec = importlib.util.spec_from_file_location(
+        release_name, source / "vllm_omni/engine/session_release.py"
+    )
+    release = importlib.util.module_from_spec(release_spec)
+    monkeypatch.setitem(sys.modules, release_name, release)
+    release_spec.loader.exec_module(release)
+    name = "vllm_omni.worker.deferred_settlement"
+    spec = importlib.util.spec_from_file_location(
+        name, source / "vllm_omni/worker/deferred_settlement.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture

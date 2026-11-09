@@ -1,0 +1,174 @@
+--- a/vllm_omni/worker/ar_kv_codec.py
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -45,6 +45,8 @@
+     head_size: int
+     dtype: str
+     layer_names: list[str]
++    attention: str
++    window_tokens: int | None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -74,41 +76,61 @@
+     return "kv_codec_group:" + json.dumps(report, sort_keys=True, separators=(",", ":"))
+ 
+ 
++WINDOW_SPEC = "MiniCPMO45DuplexWindowSpec"
++ATTENTION_KINDS = ("full_attention", "duplex_window")
++
++
+ def _layer_spec(group):
+-    """The single full-attention layer spec of a group, refusing every non-identical layout.
++    """``(kind, spec)`` for the exact layouts this codec supports; everything else refuses precisely.
+ 
+-    vLLM resolves a ``UniformTypeKVCacheSpecs`` group per layer (``kv_cache_specs[layer]``) when it
+-    builds views and attention metadata. When every layer spec is exactly the same plain
+-    ``FullAttentionSpec``, that layout is the merged full-attention layout this codec supports.
++    ``duplex_window`` is the MiniCPM-o 4.5 Stage0 window: a sizing-only sliding window over a block
++    table that trims keep dense (sink + retained pages, keys re-RoPE'd in place). At a settled
++    boundary with the whole table inside the window bound, its rows are the full-attention layout.
+     """
+-    from vllm.v1.kv_cache_interface import FullAttentionSpec, UniformTypeKVCacheSpecs
++    from vllm.v1.kv_cache_interface import FullAttentionSpec
+ 
+     spec = group.kv_cache_spec
+     if group.host_resident is not False or group.is_eagle_group is not False:
+         raise KVCodecError(_group_refusal(group))
+     if type(spec) is FullAttentionSpec:
+-        return spec
+-    if type(spec) is UniformTypeKVCacheSpecs and type(spec.kv_cache_specs) is dict:
+-        values = list(spec.kv_cache_specs.values())
+-        if (
+-            values
+-            and set(spec.kv_cache_specs) == set(group.layer_names)
+-            and all(type(value) is FullAttentionSpec and value == values[0] for value in values)
+-        ):
+-            return values[0]
++        return "full_attention", spec
++    if type(spec).__name__ == WINDOW_SPEC:
++        from vllm_omni.model_executor.models.minicpmo_4_5.duplex.window_kv import MiniCPMO45DuplexWindowSpec
++
++        if type(spec) is MiniCPMO45DuplexWindowSpec:
++            return "duplex_window", spec
+     raise KVCodecError(_group_refusal(group))
+ 
+ 
+ def _spec(group) -> dict:
+     from vllm.v1.kv_cache_interface import KVQuantMode
+ 
+-    spec = _layer_spec(group)
++    kind, spec = _layer_spec(group)
++    window = None
++    if kind == "duplex_window":
++        window = spec.sliding_window
++        _require(
++            type(window) is int
++            and type(spec.block_size) is int
++            and spec.block_size > 0
++            and 0 < window <= 40960
++            and window % spec.block_size == 0
++            and spec.chunk_size == spec.block_size
++            and spec.window_chunks * spec.block_size == window
++            and type(spec.sink_chunks) is int
++            and 0 <= spec.sink_chunks * spec.block_size <= window
++            and spec.reset_at_boundary is False,
++            "kv_codec_window_geometry",
++        )
++    if kind == "full_attention":
++        layout_ok = spec.sliding_window is None and spec.attention_chunk_size is None and spec.non_causal is False
++    else:
++        # SlidingWindowSpec has no chunked/non-causal fields; its retained tail must be exactly the window.
++        layout_ok = spec.sliding_window == window and spec.extra_retained_tokens == 0
+     _require(
+-        spec.dtype in DTYPES.values()
++        layout_ok
++        and spec.dtype in DTYPES.values()
+         and spec.kv_quant_mode == KVQuantMode.NONE
+-        and spec.sliding_window is None
+-        and spec.attention_chunk_size is None
+-        and spec.non_causal is False
+         and spec.tokens_per_state == 1
+         and spec.num_head_slots is None
+         and spec.state_content_bytes is None
+@@ -116,6 +138,8 @@
+         "kv_codec_attention_mode",
+     )
+     values = {
++        "attention": kind,
++        "window_tokens": window,
+         "block_size": spec.block_size,
+         "num_heads": spec.num_kv_heads,
+         "head_size": spec.head_size,
+@@ -190,6 +214,8 @@
+         )
+         count = request.num_computed_tokens
+         _require(type(count) is int and 0 < count <= 40960, "kv_codec_token_frontier")
++        # The window mask "never bites" only while the whole dense table fits its bound.
++        _require(metadata["window_tokens"] is None or count <= metadata["window_tokens"], "kv_codec_window_mask_active")
+         _require(
+             all(
+                 type(getattr(request, name)) is int and getattr(request, name) == 0
+@@ -241,6 +267,14 @@
+     _require(type(config.kv_cache_groups) is list and len(config.kv_cache_groups) == 1, "kv_codec_worker_group")
+     group = config.kv_cache_groups[0]
+     spec = _spec(group)
++    if spec["attention"] == "duplex_window":
++        # A trim's scheduler half is applied when scheduled; its worker key rotation runs before
++        # that step's forward. A plan still in the worker buffer means the rows are not re-RoPE'd.
++        buffer = getattr(runner, "model_intermediate_buffer", None) or {}
++        _require(type(buffer) is dict, "kv_codec_worker_buffer")
++        info = buffer.get(plan["request_id"])
++        duplex = info.get("duplex") if isinstance(info, dict) else None
++        _require(not (isinstance(duplex, dict) and "stage0_reanchor" in duplex), "kv_codec_pending_window_reanchor")
+     _require(
+         spec == plan["spec"]
+         and sorted(group.layer_names, key=extract_layer_index) == plan["layer_names"]
+@@ -283,7 +317,7 @@
+             "kv_codec_backing",
+         )
+         raw = first.as_strided((allocation.size // first.element_size(),), (1,), 0).view(torch.int8)
+-        expected = create_kv_cache_views(raw, _layer_spec(group), config.num_blocks, layout, allocation)
++        expected = create_kv_cache_views(raw, _layer_spec(group)[1], config.num_blocks, layout, allocation)
+         for name, view in zip(allocation.layers, expected):
+             actual = named[name]
+             _require(
+@@ -362,6 +396,8 @@
+         spec["head_size"],
+         spec["dtype"],
+         names.copy(),
++        spec["attention"],
++        spec["window_tokens"],
+     )
+     metadata = msgspec.json.encode(header)
+     _require(len(metadata) <= MAX_METADATA, "kv_codec_metadata_budget")
+@@ -401,7 +437,15 @@
+         and 0 < header.block_size <= 65536
+         and 0 < header.num_heads <= 65536
+         and 0 < header.head_size <= 65536
+-        and header.dtype in DTYPES,
++        and header.dtype in DTYPES
++        and header.attention in ATTENTION_KINDS
++        and (
++            header.window_tokens is None
++            if header.attention == "full_attention"
++            else type(header.window_tokens) is int
++            and header.computed_tokens <= header.window_tokens <= 40960
++            and header.window_tokens % header.block_size == 0
++        ),
+         "kv_codec_component_dimensions",
+     )
+     _require(
+--- a/vllm_omni/worker/kv_restore_target.py
++++ b/vllm_omni/worker/kv_restore_target.py
+@@ -183,7 +183,10 @@
+         groups = manager.kv_cache_config.kv_cache_groups
+         _require(len(groups) == 1, "kv_target_group_count")
+         expected = _spec(groups[0])
+-        header_spec = {key: getattr(image.header, key) for key in ("block_size", "num_heads", "head_size", "dtype")}
++        header_spec = {
++            key: getattr(image.header, key)
++            for key in ("attention", "window_tokens", "block_size", "num_heads", "head_size", "dtype")
++        }
+         _require(
+             expected == header_spec and set(groups[0].layer_names) == set(image.header.layer_names),
+             "kv_target_component_layout_mismatch",

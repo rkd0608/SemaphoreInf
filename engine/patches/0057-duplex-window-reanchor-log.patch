@@ -1,0 +1,28 @@
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py
+@@ -96,6 +96,7 @@
+ from __future__ import annotations
+ 
+ import functools
++import logging
+ from typing import Any
+ 
+ import torch
+@@ -114,6 +115,8 @@
+     plan_position_reanchor,
+ )
+ 
++logger = logging.getLogger(__name__)
++
+ #: Default block size for sliding window on CUDA. Hardware like Ascend NPU may
+ #: use larger page sizes (e.g. 128).
+ DUPLEX_WINDOW_BLOCK_SIZE = 16
+@@ -669,6 +672,8 @@
+ 
+         reanchor_count = getattr(session, "_minicpmo45_reanchor_count", 0) + 1
+         session._minicpmo45_reanchor_count = reanchor_count
++        # One value-free line per applied compaction (Gate A window observability).
++        logger.info("MiniCPM-o duplex window reanchored: count=%d delta=%d", reanchor_count, plan.delta)
+         reanchor_id = f"{session.request_id}-r{reanchor_count}-{plan.moved_from}-{plan.delta}"
+         duplex["stage0_reanchor"] = {
+             "reanchor_id": reanchor_id,

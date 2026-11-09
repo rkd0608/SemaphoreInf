@@ -1,0 +1,32 @@
+{
+  "run_id": "f7738f43497e4f31868b59113ba13e06",
+  "scope": "actual_cpu_container_entry_not_gpu_or_provider_proof",
+  "status": "pass",
+  "image": "python@sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8",
+  "image_id": "sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8",
+  "architecture": "arm64",
+  "cloud_contacted": false,
+  "gpu_used": false,
+  "spec_sha256": "323a0e05b411ebebae91c3fed17154d960d179df1798d7389ec5689ecec29130",
+  "binary_sha256": "637d08a1fc4516c264f13809e9740a54d2c7af18a176910d33aa5529fcebf967",
+  "container_id": "300f606a8d5a35fc9cf9af74e9f50533f41c8d3e3a56080de0e65cdedfc73168",
+  "outer_image_verified": true,
+  "gateway": {
+    "status": "pass",
+    "sessions": 2,
+    "fresh_after_each_close": true,
+    "opaque_text_binary": true,
+    "usage": [
+      {
+        "tenant_id": "cpu-proof",
+        "app": "echo",
+        "sessions": 2,
+        "session_minutes": 1.651945e-05
+      }
+    ]
+  },
+  "entry_exit_code": 0,
+  "outer_alive_after_entry_shutdown": true,
+  "app_stopped_before_outer_termination": true,
+  "container_removed": true
+}

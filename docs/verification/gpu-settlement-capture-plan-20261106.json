@@ -1,0 +1,45 @@
+{
+  "bundle_sha256": "32a2da388cb329aa6b9b2e8a3a6c07faad92fb4f1e7b3ae9f9f4f2ca3b22492e",
+  "file_count": 88,
+  "manifest_sha256": "7696bb177b282579f8641a0b59795a7c0959df5d40bc2e61a1b475bbf5eb09d5",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.27-experimental",
+  "scope": "stage0_host_settlement_components_and_resident_continuation_not_full_recovery",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 600,
+  "additional_compute_envelope_usd": 1.266667,
+  "prior_reserved_usd": 54.876661,
+  "cumulative_reserved_usd": 56.143328,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": false,
+  "qualification_complete": false,
+  "checks": [
+    "exact-image CPU native serializer, counter, host/RNG, wire receipt and poisoned-barrier canaries",
+    "actual loaded-model CUDA pending owner required before settlement",
+    "confirmed native host settlement with stable operation/identity/epoch/frontiers",
+    "Stage0, committed AR KV and native request component capture",
+    "confirmed owner drain, native resident resume, completed fresh audio and simulated playback",
+    "live native input/output advancement and process/container termination"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "settlement_capture",
+  "allocation_started": false,
+  "reservation_claimed": false,
+  "source_upload_status": "blocked_by_automatic_review_pending_direct_approval",
+  "destination": "user Modal workspace app semaphoreinf-gpu-validation"
+}

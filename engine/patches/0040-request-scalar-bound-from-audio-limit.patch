@@ -1,0 +1,31 @@
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -21,6 +21,10 @@
+ MAGIC = b"SEMAREQ\x01"
+ MAX_BYTES = 64 * 1024 * 1024
+ MAX_TOKENS = 65536
++# The largest legitimate request scalar is a duplex append's base64 audio payload. Bound it by the
++# Stage0 codec's audio limit (640,000 float32 samples), not an arbitrary 64 KiB (H100 gate 8).
++MAX_AUDIO_SAMPLES = 640_000
++MAX_SCALAR_CHARS = 4 * -(-(MAX_AUDIO_SAMPLES * 4) // 3)
+ DTYPES = {
+     str(d).removeprefix("torch."): d
+     for d in (torch.float16, torch.bfloat16, torch.float32, torch.int32, torch.int64, torch.bool, torch.uint8)
+@@ -144,7 +148,7 @@
+         if value is None or type(value) in (bool, int, float, str):
+             _require(type(value) is not float or math.isfinite(value), "request_scalar_finite")
+             _require(type(value) is not int or -(2**63) <= value < 2**63, "request_scalar_range")
+-            _require(type(value) not in (str, bytes) or len(value) <= 65536, "request_scalar_size")
++            _require(type(value) not in (str, bytes) or len(value) <= MAX_SCALAR_CHARS, "request_scalar_size")
+             if type(value) is str:
+                 self.nbytes += len(value.encode("utf-8"))
+                 _require(self.nbytes <= MAX_BYTES, "request_metadata_byte_budget")
+@@ -700,7 +704,7 @@
+             v = n.scalar
+             _require(type(v) is not float or math.isfinite(v), "request_scalar_finite")
+             _require(type(v) is not int or -(2**63) <= v < 2**63, "request_scalar_range")
+-            _require(type(v) not in (str, bytes) or len(v) <= 65536, "request_scalar_size")
++            _require(type(v) not in (str, bytes) or len(v) <= MAX_SCALAR_CHARS, "request_scalar_size")
+             return v
+         _require(n.scalar is None, "request_node_fields")
+         if n.kind == "tensor":

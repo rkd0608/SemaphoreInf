@@ -1,0 +1,783 @@
+--- a/vllm_omni/engine/duplex_orchestrator.py
++++ b/vllm_omni/engine/duplex_orchestrator.py
+@@ -857,6 +857,11 @@
+         finally:
+             req_state.skip_legacy_stage_forward = False
+ 
++    async def verify_session_released(self, session_id: str, request_ids: list[str]) -> bool:
++        from vllm_omni.engine.session_release import verify_orchestrator
++
++        return await verify_orchestrator(self, session_id, request_ids)
++
+     async def cleanup(self, request_ids: list[str], *, abort: bool = False) -> None:
+         await self._cleanup_request_ids(request_ids, abort=abort)
+ 
+--- a/vllm_omni/engine/executor_ownership.py
++++ b/vllm_omni/engine/executor_ownership.py
+@@ -159,7 +159,9 @@
+     value = extra.get("semaphore_executor_future_ownership", False) if type(extra) is dict else False
+     if type(value) is not bool:
+         raise ValueError("executor_future_configuration_must_be_boolean")
+-    return value
++    from vllm_omni.engine.session_release import tracking_required
++
++    return value or tracking_required(config)
+ 
+ 
+ def tracked_executor_class(executor_class: type) -> type:
+--- a/vllm_omni/engine/output_prefix.py
++++ b/vllm_omni/engine/output_prefix.py
+@@ -19,7 +19,9 @@
+     value = extra.get("semaphore_output_prefix_drain", False) if type(extra) is dict else False
+     if type(value) is not bool:
+         raise ValueError("output_prefix_configuration_must_be_boolean")
+-    return value
++    from vllm_omni.engine.session_release import tracking_required
++
++    return value or tracking_required(config)
+ 
+ 
+ @dataclass(frozen=True)
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -370,6 +370,20 @@
+         from vllm_omni.worker.stage0_capture import capture_core_component
+ 
+         return capture_core_component(self, request_ids, binding, include_ar_request=True)
++
++    def omni_retire_finished_session_owners(self, request_ids: list[str]) -> None:
++        from vllm_omni.engine.session_release import inspect_scheduler
++
++        inspect_scheduler(self, request_ids)
++        result = self.model_executor.collective_rpc("retire_finished_session_owners", timeout=4, args=(request_ids,))
++        if type(result) is not list or len(result) != 1 or result[0] is not None:
++            raise RuntimeError("session_release:retirement_ack")
++        inspect_scheduler(self, request_ids)
++
++    def omni_verify_session_owner_absence(self, request_ids: list[str], binding: dict) -> dict:
++        from vllm_omni.engine.session_release import inspect_core
++
++        return inspect_core(self, request_ids, binding)
+ 
+     def omni_inspect_scheduler_ownership(self, request_ids: list[str]) -> SchedulerOwnership:
+         """Read an idle paused local core's request/page maps, never allocator mutation."""
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -117,6 +117,16 @@
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+ 
+         return capture_worker_component(self, [plan["request_id"]], binding, ar_kv_plan=plan, native_request=request)
++
++    def retire_finished_session_owners(self, request_ids: list[str]) -> None:
++        from vllm_omni.worker.session_release import retire_worker
++
++        return retire_worker(self, request_ids)
++
++    def verify_session_owner_absence(self, request_ids: list[str], binding: dict) -> dict:
++        from vllm_omni.worker.session_release import inspect_worker
++
++        return inspect_worker(self, request_ids, binding)
+ 
+     def inspect_session_state(self, request_ids: list[str]) -> dict[str, object]:
+         """Internal worker RPC for bounded model-owned state metadata, never a snapshot."""
+--- /dev/null
++++ b/vllm_omni/engine/session_release.py
+@@ -0,0 +1,424 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Fail-closed composition of native release evidence for the dedicated V1 path.
++
++A terminal event, empty scheduler, or container death is not an absence proof.
++Each owner domain supplies its own observation. Partial component receipts retain
++exactly their original scope; they are never relabelled as complete absence.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import json
++from collections import OrderedDict, defaultdict, deque
++
++MODEL_REVISION = "eb4141de24550a3a1a4082f718be58f46b761728"
++PROFILE_SHA256 = "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e"
++DOMAINS = (
++    "scheduler_requests_and_kv",
++    "worker_requests_and_batch",
++    "model_session_owners",
++    "worker_payload_and_native_kv",
++    "scheduler_chunk_and_shm",
++    "execution_futures",
++    "output_prefix",
++)
++
++
++def require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise RuntimeError("session_release:" + reason)
++
++
++def tracking_required(config) -> bool:
++    """Observation is mandatory on this source-pinned path, without changing deploy flags."""
++    model = getattr(config, "model_config", None)
++    scheduler = getattr(config, "scheduler_config", None)
++    parallel = getattr(config, "parallel_config", None)
++    return (
++        getattr(model, "revision", None) == MODEL_REVISION
++        and type(getattr(model, "stage_id", None)) is int
++        and model.stage_id in (0, 1, 2)
++        and getattr(model, "enforce_eager", None) is True
++        and getattr(model, "use_v2_model_runner", False) is False
++        and type(getattr(scheduler, "max_num_seqs", None)) is int
++        and scheduler.max_num_seqs == 1
++        and all(
++            type(getattr(parallel, key, None)) is int and getattr(parallel, key) == 1
++            for key in ("tensor_parallel_size", "pipeline_parallel_size", "data_parallel_size")
++        )
++    )
++
++
++def empty(owner, name: str, kinds=(dict,)) -> None:
++    value = getattr(owner, name, None)
++    require(type(value) in kinds, "owner_schema:" + name)
++    require(not value, "owner_remaining:" + name)
++
++
++def stage_receipt(stage_id: int, binding: dict) -> dict:
++    require(type(stage_id) is int and stage_id in (0, 1, 2), "stage_identity")
++    return {
++        "schema_version": 1,
++        "scope": "dedicated_v1_session_owner_absence",
++        "stage_id": stage_id,
++        "binding": dict(binding),
++        "domains": dict.fromkeys(DOMAINS, True),
++        "session_owners_absent": True,
++        "persistent_allocations": "weights_static_assets_kv_pool_and_unbound_fixed_scratch_remain_resident",
++        "device_allocator_freed": False,
++        "checkpoint_supported": False,
++    }
++
++
++def validate_stage_receipt(value, stage_id: int, binding: dict) -> None:
++    # Equality alone would accept bool as an integer, or 1 as a boolean.
++    expected = stage_receipt(stage_id, binding)
++    require(type(value) is dict and set(value) == set(expected), "stage_receipt_schema")
++    require(type(value["schema_version"]) is int and type(value["stage_id"]) is int, "stage_receipt_identity")
++    require(type(value["binding"]) is dict and value["binding"] == binding, "stage_receipt_binding")
++    domains = value["domains"]
++    require(
++        type(domains) is dict and set(domains) == set(DOMAINS) and all(v is True for v in domains.values()),
++        "stage_receipt_domains",
++    )
++    for key, item in expected.items():
++        if type(item) is bool:
++            require(value[key] is item, "stage_receipt_claim")
++        else:
++            require(value[key] == item, "stage_receipt_value")
++    require(len(json.dumps(value).encode()) <= 8192, "stage_receipt_limit")
++
++
++def inspect_scheduler(core, request_ids: list[str]) -> None:
++    """Global emptiness is required because the admitted profile is exclusive."""
++    from vllm_omni.core.sched.session_inventory import require_no_selected_scheduler_ownership
++
++    core._require_idle_local_state_control()
++    report = core.omni_inspect_scheduler_ownership(request_ids)
++    require_no_selected_scheduler_ownership(report)
++    scheduler = core.scheduler
++    for key in ("requests", "_pending_request_prewarms"):
++        empty(scheduler, key)
++    if hasattr(scheduler, "_pending_input_timeout_outputs"):
++        empty(scheduler, "_pending_input_timeout_outputs")  # lazy, created only by timeout handling
++    for key in ("finished_req_ids", "deferred_waiting", "_pending_data_plane_terminal_req_ids"):
++        empty(scheduler, key, (set,))
++    empty(scheduler, "running", (list,))
++    empty(scheduler, "deferred_frees", (deque,))
++    for key in ("waiting", "kv_holding_waiting"):
++        owner = getattr(scheduler, key, None)
++        require(owner is not None and len(owner) == 0, "scheduler_queue:" + key)
++    for manager in scheduler.kv_cache_manager.coordinator.single_type_managers:
++        mapping = manager.req_to_blocks
++        require(not mapping, "kv_request_mapping_remaining")
++    for key in (
++        "prev_step_scheduled_req_ids",
++        "reset_preempted_req_ids",
++        "finished_recving_kv_req_ids",
++        "failed_recving_kv_req_ids",
++        "grammar_compile_error_reqs",
++        "encoder_cache_mismatch_reqs",
++    ):
++        empty(scheduler, key, (set,))
++    require(
++        type(scheduler.num_waiting_for_streaming_input) is int and scheduler.num_waiting_for_streaming_input == 0,
++        "streaming_wait_count",
++    )
++    encoder = scheduler.encoder_cache_manager
++    for key in ("cached", "num_embeds_by_hash", "request_cached_ids", "freeable"):
++        empty(encoder, key, (dict, OrderedDict))
++    empty(encoder, "freed", (list,))
++    require(encoder.num_free_slots == encoder.num_freeable_slots == encoder.cache_size, "encoder_slot_accounting")
++    pool = scheduler.kv_cache_manager.block_pool
++    require(
++        pool is scheduler.kv_cache_manager.coordinator.block_pool and pool.enable_caching is False, "kv_pool_policy"
++    )
++    require(
++        type(pool.blocks) is list and 0 < len(pool.blocks) <= 1048576 and len(pool.blocks) == pool.num_gpu_blocks,
++        "kv_pool_schema",
++    )
++    require(sum(block is pool.null_block for block in pool.blocks) == 1, "kv_null_block_identity")
++    require(
++        all(type(block.ref_cnt) is int and block.ref_cnt == 0 for block in pool.blocks if block is not pool.null_block),
++        "orphan_kv_page_reference",
++    )
++    require(pool.get_num_free_blocks() == len(pool.blocks) - 1, "kv_free_page_accounting")
++    require(len(pool.cached_block_hash_to_block) == 0, "kv_prefix_cache_owner")
++    empty(pool, "cached_block_hashes_by_block")
++    for manager in scheduler.kv_cache_manager.coordinator.single_type_managers:
++        for key in ("num_cached_block", "_partial_hit_reqs"):
++            empty(manager, key)
++        for key in ("new_block_ids", "_pending_cow_copies", "_pending_boundary_state_offloads"):
++            empty(manager, key, (list,))
++    for key in ("connector", "ec_connector", "input_coordinator"):
++        require(getattr(scheduler, key, None) is None, "unsupported_scheduler_owner:" + key)
++    inbox = getattr(scheduler, "_omni_connector_output_inbox", None)
++    require(inbox is not None and inbox.empty(), "scheduler_connector_inbox")
++    # AR and generation have distinct declared late-work ledgers.
++    if core.vllm_config.model_config.stage_id in (0, 1):
++        for key in (
++            "requests_needing_kv_transfer",
++            "_omits_kv_transfer_cache",
++            "_kv_wait_start_ts",
++            "_new_prompt_len_snapshot",
++            "_streaming_context_overflow",
++            "_held_token_ids",
++        ):
++            empty(scheduler, key)
++        for key in (
++            "waiting_for_transfer_free",
++            "active_kv_transfers",
++            "pending_stop_after_extraction",
++            "transfer_triggered_requests",
++            "_overflowed_streaming_requests",
++        ):
++            empty(scheduler, key, (set,))
++    else:
++        for key in ("_pending_finish_reqs", "_pending_chunk_error_outputs"):
++            empty(scheduler, key, (list,))
++        empty(scheduler, "_chunk_started", (set,))
++        empty(scheduler, "_stream_audio")
++    require(getattr(scheduler, "_latest_omni_connector_output", None) is None, "scheduler_last_connector_output")
++    finished = getattr(scheduler, "finished_req_ids_dict", None)
++    require(
++        type(finished) in (dict, defaultdict) and all(type(v) is set and not v for v in finished.values()),
++        "finished_output_ledger",
++    )
++
++
++def inspect_core(core, request_ids: list[str], binding: dict) -> dict:
++    """Observe after cleanup; do not clear or synthesize any missing owner evidence."""
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.deferred_settlement import require_settled
++
++    validate_request_ids(request_ids)
++    require(
++        type(binding) is dict and set(binding) == {"session_id", "request_ids_sha256", "profile_sha256"},
++        "binding_schema",
++    )
++    require(
++        binding["profile_sha256"] == PROFILE_SHA256
++        and binding["request_ids_sha256"] == hashlib.sha256(json.dumps(request_ids).encode()).hexdigest(),
++        "binding_identity",
++    )
++    require(tracking_required(core.vllm_config), "execution_policy")
++    require_settled(core)
++    inspect_scheduler(core, request_ids)
++    # These methods independently validate their local identities and narrow receipts.
++    core.omni_inspect_execution_futures(request_ids)
++    worker = core.model_executor.collective_rpc("verify_session_owner_absence", timeout=4, args=(request_ids, binding))
++    require(type(worker) is list and len(worker) == 1, "worker_ack")
++    require(
++        type(worker[0]) is dict
++        and worker[0]
++        == {
++            "stage_id": core.vllm_config.model_config.stage_id,
++            "worker_rank": 0,
++            "binding": binding,
++            "worker_session_owners_absent": True,
++        }
++        and worker[0]["worker_session_owners_absent"] is True
++        and type(worker[0]["worker_rank"]) is int
++        and type(worker[0]["stage_id"]) is int,
++        "worker_receipt",
++    )
++    adapter = core.scheduler.chunk_transfer_adapter
++    require(adapter is not None, "chunk_adapter_missing")
++    # Pinned callbacks may keep state on the adapter; its complete declared-map
++    # census must include the MiniCPM sender stream record, not just generic maps.
++    from vllm_omni.model_executor.stage_input_processors import minicpmo_4_5 as processors
++
++    callback = adapter.custom_process_next_stage_input_func
++    require(callback is None or callback is processors.tts2code2wav_async_chunk, "chunk_custom_callback")
++    require(adapter.custom_process_next_stage_input_batch_func is None, "chunk_custom_batch_callback")
++    for key in ("_minicpmo45_async_codec_state", "_minicpmo45_async_stream_record"):
++        if hasattr(adapter, key):
++            empty(adapter, key)
++    core.omni_inspect_chunk_transport_idle(request_ids)
++    inspect_scheduler(core, request_ids)
++    require_settled(core)
++    # Prefix confirmation is asynchronous on the core's output thread, so the
++    # orchestrator obtains and validates it separately before using this receipt.
++    result = stage_receipt(core.vllm_config.model_config.stage_id, binding)
++    result["domains"]["output_prefix"] = False
++    result["session_owners_absent"] = False
++    return result
++
++
++async def verify_orchestrator(owner, session_id: str, request_ids: list[str]) -> bool:
++    """Hold the native admission gate until every stage passes, twice, then reopen.
++
++    Failure/cancellation retains both the gate and capacity. No cached positive
++    proof survives a retry; a reaper must collect fresh evidence from all stages.
++    """
++    from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session
++    from vllm_omni.engine.output_prefix import prefix_report
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    require(all(duplex_resource_request_belongs_to_session(rid, session_id) for rid in request_ids), "request_session")
++    manager = owner.session_manager
++    pending = manager._closing.get(session_id)
++    require(
++        pending is not None
++        and not manager.runners
++        and not manager._admitting
++        and set(manager._closing) == {session_id},
++        "closing_owner",
++    )
++    require(manager._state_barrier_session in (None, session_id), "competing_gate")
++    manager._state_barrier_session = session_id
++    pools = tuple(owner.stage_pools)
++    require(tuple(pool.stage_id for pool in pools) == (0, 1, 2), "stage_set")
++
++    def check():
++        require(
++            owner.session_manager is manager
++            and manager._closing.get(session_id) is pending
++            and not manager.runners
++            and not manager._admitting
++            and set(manager._closing) == {session_id}
++            and tuple(owner.stage_pools) == pools,
++            "owner_changed",
++        )
++        owner._require_exclusive_state_control(session_id, closing=True)
++        for name in ("request_states", "_pd_kv_params"):
++            empty(owner, name)
++        for pool in pools:
++            for name in ("_request_bindings", "_affinity", "_pending_releases", "_release_flushers"):
++                empty(pool, name)
++
++    # Await the actual cleanup tasks instead of trusting best-effort scheduling.
++    async with asyncio.timeout(24):
++        for pool in pools:
++            tasks = tuple(pool._release_flushers.values())
++            if tasks:
++                await asyncio.gather(*(asyncio.shield(task) for task in tasks))
++        check()
++        binding = {
++            "session_id": session_id,
++            "profile_sha256": PROFILE_SHA256,
++            "request_ids_sha256": hashlib.sha256(json.dumps(request_ids).encode()).hexdigest(),
++        }
++        for pool in pools:
++            # Abort has already been dispatched by cleanup. WAIT permits the
++            # native finished-request batch to retire worker state; KEEP alone
++            # could freeze those notifications before the worker sees them.
++            require(
++                await pool.collective_rpc(
++                    replica_id=0, method="pause_scheduler", timeout=4, kwargs={"mode": "wait", "clear_cache": False}
++                )
++                is None,
++                "pause_ack",
++            )
++            require(
++                await pool.collective_rpc(
++                    replica_id=0, method="pause_scheduler", timeout=4, kwargs={"mode": "keep", "clear_cache": False}
++                )
++                is None,
++                "keep_ack",
++            )
++            check()
++        for pool in pools:
++            result = await pool.clients[0].call_utility_async("omni_retire_finished_session_owners", request_ids)
++            require(result is None, "retirement_ack")
++            check()
++        # Two complete passes close cross-stage late publication races. Each
++        # producer is paused and every known transport loop must be idle/empty.
++        for _ in range(2):
++            for pool in pools:
++                call = pool.clients[0].call_utility_async
++                report = await call("omni_verify_session_owner_absence", request_ids, binding)
++                require(type(report) is dict, "stage_ack")
++                prefix = await call("omni_confirm_output_prefix", request_ids)
++                require(
++                    type(prefix) is dict
++                    and type(prefix.get("sent_messages")) is int
++                    and prefix["sent_messages"] >= 0
++                    and prefix == prefix_report(prefix["sent_messages"], pool.stage_id),
++                    "output_prefix_receipt",
++                )
++                expected_prefix = prefix_report(prefix["sent_messages"], pool.stage_id)
++                require(
++                    all(type(prefix[key]) is type(value) for key, value in expected_prefix.items()),
++                    "output_prefix_receipt_types",
++                )
++                require(
++                    report.get("domains", {}).get("output_prefix") is False
++                    and report.get("session_owners_absent") is False,
++                    "partial_stage_claim",
++                )
++                report["domains"]["output_prefix"] = True
++                report["session_owners_absent"] = True
++                validate_stage_receipt(report, pool.stage_id, binding)
++                check()
++        # Give already-enqueued output work a bounded opportunity to return
++        # from its payload frames; errors other than transient work still refuse.
++        inspect_frontend_output_idle(owner)
++        # The manager releases the slot only after this succeeds. If a native
++        # resident barrier is active it will subsequently perform its own reopen.
++        for pool in reversed(pools):
++            require(await pool.collective_rpc(replica_id=0, method="resume_scheduler", timeout=4) is None, "resume_ack")
++            check()
++    return True
++
++
++def inspect_frontend_output_idle(owner) -> None:
++    """Observe actual dispatcher/client queues and pinned decoder frames, not queue size alone."""
++    import types
++
++    from vllm.v1.engine.core_client import AsyncMPClient
++
++    require(getattr(owner, "_event_driven_orch", None) is True, "unsupported_frontend_output_loop")
++    state = getattr(owner, "_release_output_state", None)
++    require(
++        type(state) is dict and set(state) == {"queue", "readers", "dispatching", "pending_get"},
++        "frontend_output_observation_missing",
++    )
++    require(
++        state["dispatching"] is False and type(state["queue"]) is asyncio.Queue and state["queue"].empty(),
++        "frontend_output_work_remaining",
++    )
++    pending = state["pending_get"]
++    require(type(pending) is asyncio.Task and not pending.done(), "frontend_output_get_pending")
++    readers = state["readers"]
++    require(type(readers) is dict and set(readers) == {(0, 0), (1, 0), (2, 0)}, "frontend_reader_set")
++    handler_codes = [
++        code
++        for code in AsyncMPClient._ensure_output_queue_task.__code__.co_consts
++        if type(code) is types.CodeType and code.co_name == "process_outputs_socket"
++    ]
++    require(len(handler_codes) == 1, "client_decoder_source")
++    for stage_id, pool in enumerate(owner.stage_pools):
++        client = pool.clients[0]
++        reader, bound = readers[(stage_id, 0)]
++        require(bound is client and type(reader) is asyncio.Task and not reader.done(), "frontend_reader_owner")
++        frame = reader.get_coro().cr_frame
++        require(frame is not None and frame.f_locals.get("raw_outputs") is None, "frontend_reader_payload_frame")
++        queue = client.outputs_queue
++        require(type(queue) is asyncio.Queue and queue.empty(), "client_output_queue")
++        task = client.resources.output_queue_task
++        require(type(task) is asyncio.Task and not task.done(), "client_decoder_task")
++        coro = task.get_coro()
++        require(coro.cr_code is handler_codes[0] and coro.cr_frame is not None, "client_decoder_frame")
++        local = coro.cr_frame.f_locals
++        decoded = local.get("outputs")
++        # The latest FIFO utility response (the output-prefix confirmation) has
++        # already replaced prior payload frames in this pinned decoder loop.
++        require(
++            decoded is not None and not decoded.outputs and decoded.utility_output is not None,
++            "client_decoder_payload_remaining",
++        )
++        decoder = local.get("decoder")
++        require(decoder is not None and not decoder.aux_buffers, "client_decoder_aux_buffers")
++        processor = pool.output_processor
++        require(processor is not None, "frontend_output_processor")
++        for key in ("request_states", "parent_requests", "external_req_ids"):
++            empty(processor, key, (dict, defaultdict))
++    tracker = owner._cfg_tracker
++    for key in ("_companion_map", "_companion_to_parent", "_done", "_pending_parents", "_companion_outputs"):
++        empty(tracker, key)
++    empty(tracker, "_companion_ids", (set,))
+--- /dev/null
++++ b/vllm_omni/worker/session_release.py
+@@ -0,0 +1,224 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Independent worker census, separate from irreversible post-finish retirement.
++
++Only the frozen eager MiniCPM V1 path is covered. Fixed unbound backing remains
++resident; this is neither memory sanitization nor a device allocator free claim.
++"""
++
++from __future__ import annotations
++
++from collections import OrderedDict
++
++from vllm_omni.engine.session_release import empty, require, tracking_required
++
++STAGE0_ROWS = (
++    "_minicpmo45_active_duplex_rows",
++    "_minicpmo45_duplex_row_sampling_host",
++    "_minicpmo45_duplex_row_sessions",
++    "_minicpmo45_duplex_row_payloads",
++    "_minicpmo45_duplex_row_max_tokens",
++)
++TALKER_MAPS = (
++    "_request_audio_states",
++    "_request_condition_states",
++    "_decode_codec_ids",
++    "_request_generators",
++    "_request_codec_device_states",
++    "_request_codec_device_inputs",
++    "_request_codec_history",
++)
++TALKER_STEPS = (
++    "_force_eos_rows",
++    "_mask_eos_rows",
++    "_pending_force_eos_rows",
++    "_penalty_histories",
++    "batch_stop_logits",
++    "_k_last_stop_rows",
++)
++
++
++def _layout(worker):
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni import (
++        MiniCPMO45OmniForConditionalGeneration,
++    )
++    from vllm_omni.worker.idle_feedback import require_idle_feedback_owners
++
++    require(tracking_required(worker.vllm_config), "worker_execution_policy")
++    stage_id = worker.vllm_config.model_config.stage_id
++    require(type(worker.rank) is int and worker.rank == 0, "worker_rank")
++    runner = worker.model_runner
++    require_idle_feedback_owners(runner)
++    model = runner.model
++    if stage_id < 2:
++        require(type(model) is MiniCPMO45OmniForConditionalGeneration, "model_type")
++        require(model.model_stage == ("llm" if stage_id == 0 else "tts"), "model_stage")
++    else:
++        require(type(model) is MiniCPMO45Code2Wav, "model_type")
++    return stage_id, runner, model
++
++
++def _model_absent(stage_id, model) -> None:
++    if stage_id == 0:
++        # These owners are lazy in the reviewed constructor; absent is valid
++        # only here, never for declared required dictionaries on other models.
++        helper = getattr(model, "_minicpmo45_duplex_data_plane_helper", None)
++        if helper is not None:
++            empty(helper, "sessions")
++            empty(helper, "_prefetched_vision")
++            thinker = getattr(helper, "thinker", None)
++            require(getattr(thinker, "audio_past_key_values", None) is None, "shared_audio_kv_owner")
++        for key in ("_minicpmo45_duplex_request_sessions", *STAGE0_ROWS):
++            if hasattr(model, key):
++                empty(model, key, (dict, list))
++        if hasattr(model, "_minicpmo45_force_listen_applied_segments"):
++            empty(model, "_minicpmo45_force_listen_applied_segments", (set,))
++        require(getattr(model, "_minicpmo45_duplex_pending_samples", None) is None, "deferred_samples")
++        require(getattr(model, "_mrv2_duplex_sampler", None) is None, "mrv2_sampler")
++    elif stage_id == 1:
++        talker = model.talker
++        for key in TALKER_MAPS:
++            empty(talker, key)
++        empty(talker, "_deferred_cleanup_ids", (set,))
++        for key in TALKER_STEPS:
++            require(hasattr(talker, key) and getattr(talker, key) is None, "talker_step_owner:" + key)
++        codec = getattr(talker, "_device_codec_state", None)
++        if codec is not None:
++            from vllm_omni.model_executor.models.minicpmo_4_5.codec_state import CodecState
++
++            require(type(codec) is CodecState, "codec_schema")
++            empty(codec, "slots")
++            require(
++                type(codec.free_slots) is list
++                and len(codec.free_slots) == codec.capacity
++                and set(codec.free_slots) == set(range(codec.capacity)),
++                "codec_slot_accounting",
++            )
++    else:
++        for key in ("_states", "_request_prompt_keys", "_prefetch_pins"):
++            empty(model, key)
++        for key in ("_prefetch_queue", "_runtime_prompts"):
++            empty(model, key, (OrderedDict,))
++        require(
++            model._prefetch_setup_holder is None and model._prefetch_setup_features is None, "vocoder_prefetch_setup"
++        )
++        backend = model.backend
++        for key in (
++            "_whole_euler_graph_wrapper",
++            "hift_graph_wrapper",
++            "_cfm_graph_wrapper",
++            "_encoder_graphs",
++            "_chunk_encoder_graph",
++        ):
++            require(hasattr(backend, key) and getattr(backend, key) is None, "vocoder_graph_owner:" + key)
++        # The selected workload uses the pinned static default voice after all
++        # runtime references are retired. Do not accept arbitrary warm caches.
++        for key in ("_prompt_features", "_setup_cache"):
++            owner = getattr(backend, key, None)
++            require(type(owner) in (dict, OrderedDict), "vocoder_cache_schema:" + key)
++            for identity in owner:
++                pair = identity if key == "_prompt_features" else identity[0]
++                require(
++                    type(pair) is tuple and len(pair) == 2 and pair[0] == model._default_prompt_id,
++                    "nondefault_vocoder_cache",
++                )
++
++
++def _retire_worker(worker, request_ids: list[str]) -> None:
++    """Discard only finished/last-step state under a native empty paused core.
++
++    The separate verifier never invokes this operation and never clears owners.
++    A live request or a missing finish notification still refuses.
++    """
++    stage_id, runner, model = _layout(worker)
++    worker.inspect_payload_transport_idle()
++    worker.synchronize_device()
++    require(_layout(worker) == (stage_id, runner, model), "worker_changed_at_fence")
++    if stage_id == 0:
++        helper = getattr(model, "_minicpmo45_duplex_data_plane_helper", None)
++        if helper is not None:
++            empty(helper, "sessions")
++            empty(helper, "_prefetched_vision")
++            thinker = getattr(helper, "thinker", None)
++            require(getattr(thinker, "audio_past_key_values", None) is None, "shared_audio_kv_owner")
++        if hasattr(model, "_minicpmo45_duplex_request_sessions"):
++            empty(model, "_minicpmo45_duplex_request_sessions")
++        # These are the model's last-step references, not live session owners.
++        # The session and native/worker requests must already be gone.
++        for key in STAGE0_ROWS:
++            if hasattr(model, key):
++                value = getattr(model, key)
++                require(type(value) in (dict, list), "stage0_row_schema")
++                setattr(model, key, [] if type(value) is list else {})
++        if hasattr(model, "_minicpmo45_duplex_pending_samples"):
++            model._minicpmo45_duplex_pending_samples = None
++    elif stage_id == 1:
++        model.talker.settle_finished_request_state(request_ids)
++        for key in TALKER_STEPS:
++            require(hasattr(model.talker, key), "talker_step_schema")
++            setattr(model.talker, key, None)
++    else:
++        model.retire_idle_runtime_prompts()
++    worker.settle_idle_worker_feedback()
++    worker.settle_idle_sampling_processors()
++    worker.synchronize_device()
++    _model_absent(stage_id, model)
++
++
++def inspect_worker(worker, request_ids: list[str], binding: dict) -> dict:
++    """Read actual owners after a device fence; no reliance on a cleanup success flag."""
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.transfer_inventory import inspect_disabled_kv_transfer
++
++    validate_request_ids(request_ids)
++    stage_id, runner, model = _layout(worker)
++    worker.synchronize_device()
++    require(_layout(worker) == (stage_id, runner, model), "worker_changed_at_fence")
++    _model_absent(stage_id, model)
++    # The worker base method validates the real output registry and all declared
++    # payload loops/maps. Confirm local SHM mappings when a connector exists.
++    has_connector = getattr(runner, "_omni_connector", None) is not None
++    worker.inspect_payload_transport_idle(retire_local_shm_mappings=has_connector)
++    inspect_disabled_kv_transfer(runner, worker.vllm_config)
++    if hasattr(runner, "_custom_process_func"):
++        # Frozen V1 worker payload transport has no model-specific callbacks;
++        # MiniCPM's sender callback belongs to the scheduler chunk adapter.
++        require(
++            runner._custom_process_func is None and getattr(runner, "_custom_process_batch_func", None) is None,
++            "worker_custom_callback",
++        )
++    from vllm_omni.worker.idle_sampling import _snapshot
++
++    _identities, references, _count = _snapshot(runner)
++    require(
++        not any(
++            tensor.numel()
++            for _proc, _name, value in references
++            for tensor in (value if type(value) is tuple else (value,))
++        ),
++        "sampling_cache_reference",
++    )
++    for key in ("prev_sampled_token_ids", "sampled_token_ids_cpu", "async_copy_ready_event", "prev_req_id_to_index"):
++        require(getattr(runner.input_batch, key, object()) is None, "worker_feedback:" + key)
++    for key in ("_omni_last_model_output", "_omni_num_scheduled_tokens_np"):
++        require(getattr(runner, key, object()) is None, "worker_feedback:" + key)
++    _model_absent(stage_id, model)
++    return {
++        "stage_id": stage_id,
++        "worker_rank": worker.rank,
++        "binding": dict(binding),
++        "worker_session_owners_absent": True,
++    }
++
++
++def retire_worker(worker, request_ids: list[str]) -> None:
++    """Retirement failures latch uncertainty; a later empty-looking census cannot erase it."""
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    try:
++        return _retire_worker(worker, request_ids)
++    except BaseException:
++        worker._async_output_registry.fail()
++        raise
+--- a/vllm_omni/engine/orchestrator.py
++++ b/vllm_omni/engine/orchestrator.py
+@@ -1174,6 +1174,7 @@
+         readers: dict[tuple[int, int], tuple[asyncio.Task, Any]] = {}
+         pollers: dict[int, asyncio.Task] = {}
+         reaped: list[asyncio.Task] = []
++        self._release_output_state = {"queue": ready_q, "readers": readers, "dispatching": False, "pending_get": None}
+ 
+         async def _llm_replica_reader(stage_id: int, replica_id: int, client: Any) -> None:
+             try:
+@@ -1190,6 +1191,7 @@
+                         await asyncio.sleep(0.001)
+                         continue
+                     await ready_q.put(("llm", stage_id, replica_id, raw_outputs))
++                    raw_outputs = None  # do not retain the previous batch while awaiting the next one
+                     self._orch_monitor.set_dispatch_queue_size(ready_q.qsize())
+             except asyncio.CancelledError:
+                 raise
+@@ -1323,8 +1325,12 @@
+             )
+ 
+             while not self._shutdown_event.is_set():
++                # Retire the dispatcher frame and completed Task result before the next wait.
++                payload = processed = done = None
++                self._release_output_state["dispatching"] = False
+                 if pending_get is None:
+                     pending_get = asyncio.create_task(ready_q.get(), name="orch-dispatch-get")
++                self._release_output_state["pending_get"] = pending_get
+                 done, _ = await asyncio.wait(
+                     {pending_get, shutdown_task, reconcile_task},
+                     timeout=max(0.0, next_reconcile - _time.monotonic()),
+@@ -1349,6 +1355,7 @@
+                     if not done:
+                         self._orch_monitor.note_loop(idle=True)
+                     continue
++                self._release_output_state["dispatching"] = True
+                 kind, stage_id, replica_id, payload = pending_get.result()
+                 pending_get = None
+                 # Record the queue after dequeue so the gauge reflects work
+@@ -1420,6 +1427,7 @@
+                 # `continue`s above without marking the tick active.
+                 self._orch_monitor.note_loop(idle=False)
+         finally:
++            self._release_output_state["dispatching"] = True  # shutdown is never an idle proof
+             for pool in self.stage_pools:
+                 if pool.membership_listener is _wake_reconcile:
+                     pool.membership_listener = None

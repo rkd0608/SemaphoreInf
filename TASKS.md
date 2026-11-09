@@ -11,6 +11,34 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
 
 ---
 
+## Black-box base tier — ADR-056 (2026-11-07)
+
+- [x] B1 app spec: validator, CPU echo, pinned Qwen and build-context-pinned Moshi examples implemented. [Local evidence](docs/verification/black-box-app-spec.md), [Moshi result](docs/verification/s3-moshi-result-20261108b.md).
+- [x] B2 agent replica execution: CPU command and actual Docker echo run, serve, recycle and reap. [Local evidence](docs/verification/black-box-app-replica.md).
+- [x] B3 local admitted WebSocket gateway, pinned sessions, lifecycle and metering. [CPU command + Docker evidence](docs/verification/black-box-app-gateway.md). Distributed authority and other transports remain outside this local proof.
+- [x] B4 local CPU warm pools, queued scale-up, safe idle removal and full cleanup. [Two-container Docker evidence](docs/verification/black-box-app-pool.md). GPU scaling and distributed ownership remain unproved.
+- [x] B5 Qwen3-Omni black-box proof PASSED on 2×H100 (2026-11-08): two native voice sessions, restart to idle baseline, two usage records, cleanup confirmed. [Result](docs/verification/app-launcher-preflight.md). Second-stack duplex proof also PASSED on one H100 with [Moshi attempt 2](docs/verification/s3-moshi-result-20261108b.md).
+- **Scoped next tasks: [plan 12](docs/plan/12-scoped-roadmap.md).** One ACTIVE task at a time: S2 durable control plane → S3 customer surface (includes S1 second-stack duplex) → S4 GPU fleet → S5 pilot. Out-of-scope findings are logged here, not fixed.
+  - [Detailed execution cards / Claude continuation](docs/plan/13-execution-handover-20261108.md): S3.1–3 independent proof/scope decision; conditional S4.1–5 allocator/shared authority/scaling/measurement/GPU proof; conditional S5.1–3 named pilot/required controls/week of evidence. No new GPU approval.
+- [x] S4.4 load, reliability and cost harness (ADR-062): `sema-app load` with a data-driven probe, outcome attribution, exactly-once usage reconciliation, and cost per successful session-minute. The real-fleet proof passes twice. [Evidence](docs/verification/s4-4-load-harness.md).
+- [ ] S4.5 STOPPED for user scope review. Modal CPU rehearsal PASSED. GPU attempt 1 failed (image downloads at start-up; 30 min, not ready). Attempt 2 failed in the CPU prewarm with no GPU used (cause uncaptured, a launcher defect). Both attempts consumed; reservations total $254.31. [Attempt 1](docs/verification/s45-fleet-result-20261108.md), [attempt 2](docs/verification/s45-fleet-result-20261108b.md). Earlier proposal: [frozen proposal](docs/verification/s4-5-campaign-proposal.md), about $18.50, NOT approved. CPU blockers first: Modal provider adapter, advertised URL behind a tunnel, Opus input fixture, CPU rehearsal.
+- [x] S4.3 demand scaling (ADR-061): waiters, a scaler under the controller lease, Docker provider, `sema-app controller`. The real-container proof shows a queued session admitted in 0.8 s, max_replicas held with refusal at the 20 s queue timeout, safe idle scale-down, controller kill and restart, and delete. Full race regression passes. [Evidence](docs/verification/s4-3-demand-scaling.md).
+- [x] S4.2 shared control plane (ADR-060): token-scoped agent API, so agents hold no database credential. The six-container topology test passes twice: cross-agent pinning, agent and gateway kills, database pause, API outage fencing and recovery, delete. [Evidence](docs/verification/s4-2-shared-control-plane.md).
+- [x] S4.1 replica allocator and ownership ledger (ADR-059): intent-first create, ambiguous results never retried, orphan adoption, fenced controller. 7 contract tests on real Postgres with a fake provider. S4 was started by user decision; S3 stays open. [Evidence](docs/verification/s4-1-allocator-reconciliation.md).
+- [x] S2 durable, crash-safe control plane (ADR-057): Postgres directory, epoch-fenced agents and gateways, orphan reaping, exactly-once usage. All 8 process-level crash scenarios pass. [Evidence](docs/verification/s2-durable-control-plane.md). Next: S3.
+- [~] S3 customer surface (ADR-058): registry, tenant keys, deploy API and CLI, private pulls, log tails, quickstart. Built; local process tests pass. Second-stack GPU/duplex proof PASSED; pending independent outsider onboarding. [Evidence](docs/verification/s3-customer-surface.md).
+  - 2026-11-08: S3.1 attempt 1 recorded as INCOMPLETE (one session and usage row, no delete, assisted exit) — [result](docs/verification/s3-outsider-result-20261108-attempt1.md). S3.2 fix: the onboarding shell prompt is now marked `[sema-onboarding]`. Awaiting attempt 2.
+  - Handover checkpoint: [partial user test observations](docs/verification/s3-outsider-observations-20261108.json) retain one echo session/usage row; full independent proof pending. Reported exit left owned shell alive; owner-assisted hangup triggered normal cleanup and all resources independently verified gone. Claude should collect actual user steps before rerun.
+  - 2026-11-08: user volunteered for independent onboarding; [CPU environment and tester pack](docs/verification/s3-outsider-onboarding.md) ready and operator-checked. Human result NOT RUN. Literal S3 proof still needs echo + GPU unaided; both GPU attempts consumed, so a further independent GPU test requires an explicit scope decision.
+  - 2026-11-08 GPU attempt 2: **PASS**, two duplex Moshi sessions, fresh generations, restart/baseline guards, two usage rows, retirement and cleanup. [Result](docs/verification/s3-moshi-result-20261108b.md). No further GPU run authorized. Older preparation and attempt-1 entries below are historical.
+  - 2026-11-08 GPU attempt 1: FAIL at first probe (`AttributeError`) after app readiness; no completed sessions. Cleanup confirmed. Real sphn API bug fixed on CPU; 11 focused checks pass. [Result](docs/verification/s3-moshi-result-20261108.md). Attempt 2 needs fresh approval; stop/review if it fails.
+  - 2026-11-08: Moshi Modal launcher built; shared stack CPU rehearsal passes (two sessions/restarts/usage/cleanup). [Evidence](docs/verification/s3-modal-launcher.md). Remote image build and GPU duplex proof require fresh approval and process-only credentials.
+- **Found during S2 (out of scope, not fixed):** golangci-lint reports about 24 older findings in B2–B4 files.
+  - errcheck on `CloseNow` and server `Close` in `pkg/gateway/app_proxy.go`, `pkg/appcontrol/*_test.go` and others;
+  - gci import order in `main_test.go`, `app_replica_test.go` and `app_proxy.go`;
+  - an unused field in `engine_restart_test.go`.
+  - The S2 files themselves are clean.
+
 ## Wave 0 — Scaffold (concurrency 1)
 - [x] Repo tree + git init + plan docs imported into docs/plan/
 - [x] CI workflow stub (go build/test, buf lint, ruff)
@@ -45,6 +73,16 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
         Seams (`apply_fault`, `script_for`, `catalog.run`) raise NotImplementedError → Wave 4.
 
 ## Wave 2 — Transport (local integration complete; GPU qualification pending)
+- [x] Implement the bounded private Stage0 deferred host-settlement operation and retained uncertainty
+      across frontend/core/worker, with read-only capture afterward and no unsafe resume/reuse.
+      28 focused CPU tests pass; see ADR-054 and docs/verification/deferred-host-sample-settlement.md.
+      Full engine CPU suite: 1,105 passes; 164 validation-harness tests pass separately.
+      v0.27 H100 attempt refused before capture/resume; v0.28 fixes the reproduced native binding
+      locally. Raw failure preserved, all owned containers terminated, no GPU retry.
+      A separately user-authorized v0.28 H100 retest subsequently refused its initial worker-ready
+      check before binding/mutation/capture/resume; exact pending predicate remains unisolated.
+      See docs/verification/settlement-binding-retest-20261106.md; no workaround or automatic retry.
+      Actual-device settlement and all-stage restore/activation remain unqualified.
 
 Resumed and verified 2026-11-03. ADR-014 records integration/recovery boundaries.
 Evidence and reproduction: [docs/verification/wave2.md](docs/verification/wave2.md).
@@ -153,8 +191,12 @@ failure. Full closeout criteria and paid-run blocks remain unchanged.
       exact patch replay verified. E1/E2 remain partial. See ADR-028 and engine-state-foundation.md.
 - [x] Preserve uncertain native capacity across explicit close, started-open rollback, request cleanup
       and failed stage reopen; require independent worker/transfer absence before release.
-- [ ] Implement the independent native worker/transfer absence verifier (currently false), complete
-      scheduler/shared-codec ownership and wire/heard barrier frontiers before complete export/import.
+- [x] Implement the scoped resident native worker/transfer absence verifier (patch 0050 / v0.49),
+      with separate finished-owner retirement, all-stage census and frontend frame/queue checks.
+      1,517 engine CPU checks pass; see docs/verification/resident-session-release.md.
+- [ ] Confirm that verifier on exact H100, then pass one continuous 3,600 s resident session.
+      Private heard-context, memory, faults and integrated serving/image proofs remain open.
+      Exact export/import and its wire/heard restore frontiers are parked under the 2026-11-07 scope decision.
 - [x] Paused scheduler/KV ownership census through every exclusive native stage, deferred-free detection,
       exact-stage report validation and native lease recheck. Guarded core/worker/Talker finished-state
       settlement requires existing finish notifications and pre/post device/ownership fences. Four-patch

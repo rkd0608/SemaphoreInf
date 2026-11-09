@@ -1,0 +1,64 @@
+diff --git a/vllm_omni/worker/deferred_settlement.py b/vllm_omni/worker/deferred_settlement.py
+--- a/vllm_omni/worker/deferred_settlement.py
++++ b/vllm_omni/worker/deferred_settlement.py
+@@ -11,6 +11,26 @@
+     record = getattr(owner, "_deferred_settlement", None)
+     if record is not None and record["phase"] != "settled":
+         raise RuntimeError("deferred_settlement_uncertain_requires_process_retirement")
++
++
++def pending_append_context(runner, request_id: str, payload: dict, session_id: str, append: tuple) -> tuple:
++    """Bind the inner media object to its real outer native append metadata."""
++    from vllm_omni.model_executor.duplex_sampling import DuplexSamplingHelper
++    from vllm_omni.worker.stage0_capture import _require
++
++    info = DuplexSamplingHelper._request_intermediate_info(runner, request_id)
++    duplex = info.get("duplex") if type(info) is dict else None
++    _require(
++        type(duplex) is dict
++        and duplex.get("data_plane") is True
++        and duplex.get("session_id") == session_id
++        and type(duplex.get("epoch")) is int
++        and type(duplex.get("seq")) is int
++        and (duplex["epoch"], duplex["seq"]) == append
++        and duplex.get("payload") is payload,
++        "deferred_settlement_pending_append_mismatch",
++    )
++    return id(info), id(duplex), duplex["epoch"], duplex["seq"], id(payload)
+ 
+ 
+ def validate_operation(operation: dict) -> None:
+@@ -126,9 +146,11 @@
+         row = pending.row_idxs[0]
+         payload = pending.row_payloads[row]
+         _require(
+-            type(payload) is dict and (payload.get("epoch"), payload.get("seq")) == append,
++            type(payload) is dict,
+             "deferred_settlement_pending_append_mismatch",
+         )
++        request_id = next(key for key, value in worker.model_runner.input_batch.req_id_to_index.items() if value == row)
++        context = pending_append_context(worker.model_runner, request_id, payload, identity.session_id, append)
+         rewind = pending.rewinds.get(0)
+         if rewind is not None:
+             codes = tuple(value for value in _generator_rewind.__code__.co_consts if isinstance(value, CodeType))
+@@ -142,17 +164,16 @@
+             tuple(pending.row_idxs),
+             tuple(pending.stage2),
+             dict(pending.row_sessions),
+-            tuple(
+-                (row, id(value), value.get("epoch"), value.get("seq"), value.get("force_listen"))
+-                for row, value in pending.row_payloads.items()
+-            ),
++            tuple((row, id(value), value.get("force_listen")) for row, value in pending.row_payloads.items()),
+             dict(pending.token_ids),
+             dict(pending.rewinds),
+             id(pending.host),
+             id(pending.event),
++            pending_append_context(worker.model_runner, request_id, payload, identity.session_id, append),
+         )
+ 
+     before_pending = stamp()
++    _require(pending is None or context == before_pending[-1], "deferred_settlement_pending_append_mismatch")
+     worker._deferred_settlement = record
+     try:
+         worker.synchronize_device()

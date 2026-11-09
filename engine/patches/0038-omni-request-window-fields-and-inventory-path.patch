@@ -1,0 +1,148 @@
+--- a/vllm_omni/model_executor/state_inventory.py
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -31,6 +31,13 @@
+         or len(set(request_ids)) != len(request_ids)
+     ):
+         raise ValueError("invalid_state_inventory_request_ids")
++
++
++def _key_digest(key: object) -> str:
++    """Twelve hex digits of a key's type and repr: matchable against known names, not readable."""
++    import hashlib
++
++    return hashlib.sha256((type(key).__name__ + ":" + repr(key)).encode()).hexdigest()[:12]
+ 
+ 
+ class StateInventory:
+@@ -60,6 +67,7 @@
+         self.max_items = max_items
+         self._scanned_items = 0
+         self._root = None
++        self._path: list[list[object]] = []
+         self._root_items: dict[str, int] = {}
+         self.nodes: list[dict[str, object]] = []
+         self.storages: list[dict[str, object]] = []
+@@ -238,6 +246,8 @@
+                             "length": length,
+                             "scanned": self._scanned_items,
+                             "root_items": dict(sorted(self._root_items.items())[:16]),
++                            # Positions only; dict keys appear as short digests, never as text.
++                            "path": self._path[:24],
+                         },
+                         sort_keys=True,
+                         separators=(",", ":"),
+@@ -277,13 +287,17 @@
+             children = []
+             node["children"] = children
+             scanned = 0
+-            for key, item in items:
++            for position, (key, item) in enumerate(items):
+                 if scanned >= length:
+                     raise InventoryLimitError("state_inventory_container_changed")
+                 scanned += 1
+                 if type(value) is dict:
+                     children.append(self._walk(key, depth + 1))
+-                children.append(self._walk(item, depth + 1))
++                self._path.append([type(value).__name__, position, _key_digest(key) if type(value) is dict else None])
++                try:
++                    children.append(self._walk(item, depth + 1))
++                finally:
++                    self._path.pop()
+                 self._charge(16)
+             if scanned != length or len(value) != length:
+                 raise InventoryLimitError("state_inventory_container_changed")
+@@ -300,7 +314,11 @@
+             node.update({"kind": "owner", "schema": type(value).__qualname__, "fields": children})
+             self._charge(sum(len(name) + 16 for name in declared))
+             for name in sorted(declared):
+-                children[name] = self._walk(getattr(value, name), depth + 1)
++                self._path.append(["owner_field", type(value).__qualname__[:64], name[:64]])
++                try:
++                    children[name] = self._walk(getattr(value, name), depth + 1)
++                finally:
++                    self._path.pop()
+             return node_id
+         node["kind"] = "live_task" if isinstance(value, asyncio.Future) else "unregistered_owner"
+         schema = type(value).__module__ + "." + type(value).__qualname__
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -40,9 +40,41 @@
+ OMNI_FIELDS = frozenset(
+     """
+ external_req_id payload_sender_info additional_information model_intermediate_buffer
+-_omni_segment_generation async_tokens_to_discard
++_omni_segment_generation async_tokens_to_discard prompt_embeds_payload
++_minicpmo45_reanchor_count _minicpmo45_window_units _minicpmo45_window_open_start
+ """.split()
+ )
++# Duplex window bookkeeping the Stage0 scheduler keeps on the native session request; it decides
++# future trims, so it is session state, not a cache.
++MAX_WINDOW_UNITS = 4096
++
++
++def _validate_window_extras(extras: dict) -> None:
++    if "_minicpmo45_reanchor_count" in extras:
++        count = extras["_minicpmo45_reanchor_count"]
++        _require(type(count) is int and 0 <= count < 2**31, "request_window_reanchor_count")
++    if "_minicpmo45_window_open_start" in extras:
++        start = extras["_minicpmo45_window_open_start"]
++        _require(start is None or (type(start) is int and 0 <= start <= MAX_TOKENS), "request_window_open_start")
++    if "_minicpmo45_window_units" in extras:
++        units = extras["_minicpmo45_window_units"]
++        _require(
++            type(units) is list
++            and len(units) <= MAX_WINDOW_UNITS
++            and all(
++                type(unit) is dict
++                and set(unit) == {"length", "generated_token_ids"}
++                and type(unit["length"]) is int
++                and 0 < unit["length"] <= MAX_TOKENS
++                and type(unit["generated_token_ids"]) is list
++                and len(unit["generated_token_ids"]) <= MAX_TOKENS
++                and all(type(t) is int and 0 <= t < 2**31 for t in unit["generated_token_ids"])
++                for unit in units
++            ),
++            "request_window_units",
++        )
++
++
+ WORKER_FIELDS = frozenset(
+     """
+ req_id prompt_token_ids mm_features sampling_params generator block_ids num_computed_tokens output_token_ids
+@@ -411,6 +443,9 @@
+     if "_omni_segment_generation" in n["extras"]:
+         generation = n["extras"]["_omni_segment_generation"]
+         _require(type(generation) is int and 0 <= generation < 2**63, "request_segment_generation")
++    # A creation-time serialized embedding payload is not supported on the resident duplex request.
++    _require(n["extras"].get("prompt_embeds_payload") is None, "request_prompt_embeds_payload")
++    _validate_window_extras(n["extras"])
+     _require(w["intermediate"] is None or type(w["intermediate"]) is dict, "request_intermediate_type")
+     _require(
+         w["prompt_embeds_cpu"] is None
+@@ -427,10 +462,22 @@
+     from vllm.v1.request import Request, RequestStatus
+     from vllm.v1.worker.gpu_input_batch import CachedRequestState
+ 
+-    _require(
+-        type(request) is Request and REQUEST_FIELDS <= set(vars(request)) <= REQUEST_FIELDS | OMNI_FIELDS,
+-        "request_native_owner_fields",
+-    )
++    if not (type(request) is Request and REQUEST_FIELDS <= set(vars(request)) <= REQUEST_FIELDS | OMNI_FIELDS):
++        import json
++
++        names = set(vars(request))
++        raise RequestStateError(
++            "request_native_owner_fields:"
++            + json.dumps(
++                {
++                    "type": type(request).__name__[:64],
++                    "unexpected": sorted(n[:64] for n in names - REQUEST_FIELDS - OMNI_FIELDS)[:16],
++                    "missing": sorted(REQUEST_FIELDS - names)[:16],
++                },
++                sort_keys=True,
++                separators=(",", ":"),
++            )
++        )
+     _require(
+         type(cached) is CachedRequestState and WORKER_FIELDS <= set(vars(cached)) <= WORKER_FIELDS | WORKER_EXTRA,
+         "request_worker_owner_fields",

@@ -1,0 +1,681 @@
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -323,6 +323,18 @@ class StageEngineCoreProc(EngineCoreProc):
+         require_settled(self)
+         return super().resume_scheduler()
+ 
++    def omni_capture_talker_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private stage-1 Talker model-state capture; KV, request metadata and restore are separate."""
++        from vllm_omni.worker.talker_capture import capture_talker_core
++
++        return capture_talker_core(self, request_ids, binding)
++
++    def omni_code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
++        """Read-only stage-2 boundary evidence under the paused local core."""
++        from vllm_omni.worker.talker_capture import code2wav_boundary_core
++
++        return code2wav_boundary_core(self, request_ids, model_revision)
++
+     def omni_capture_ar_kv_component(self, request_ids: list[str], binding: dict) -> dict:
+         """Private scheduler-planned KV capture, not complete request/session recovery."""
+         from vllm_omni.worker.stage0_capture import capture_core_component
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -76,6 +76,18 @@ class OmniGPUWorkerBase(GPUWorker):
+ 
+         return settle_worker(self, request_ids, binding, operation)
+ 
++    def capture_talker_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private stage-1 Talker model-state export under the native owner-thread fence."""
++        from vllm_omni.worker.talker_capture import capture_talker_worker
++
++        return capture_talker_worker(self, request_ids, binding)
++
++    def code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
++        """Read-only stage-2 evidence: no per-request vocoder work, prompt identity only."""
++        from vllm_omni.worker.talker_capture import code2wav_boundary_worker
++
++        return code2wav_boundary_worker(self, request_ids, model_revision)
++
+     def capture_ar_kv_component(self, plan: dict, binding: dict) -> dict:
+         """Private committed full-attention KV capture under the native owner-thread fence."""
+         from vllm_omni.worker.stage0_capture import capture_worker_component
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/talker_state_codec.py b/vllm_omni/model_executor/models/minicpmo_4_5/talker_state_codec.py
+new file mode 100644
+index 0000000..77e2548
+--- /dev/null
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/talker_state_codec.py
+@@ -0,0 +1,409 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Private Talker (stage 1) model-owned session component and Code2Wav boundary evidence.
++
++The caller holds the paused native owner fence. Capture is read-only. Restore installs only into a
++Talker with no state for the request, all-or-nothing. The component covers the session request's
++audio state, committed condition and ``CodecState`` slot row (device-authoritative step, finished,
++limits and penalty history). Talker KV pages, native request metadata, process RNG and activation
++are separate components. No pickle, executable payloads or device addresses are encoded.
++"""
++
++from __future__ import annotations
++
++import json
++import re
++from dataclasses import dataclass, fields
++
++import torch
++
++MAGIC = b"SEMATK1\x01"
++SCHEMA = ("minicpmo45.talker_model_state", 1)
++CODE2WAV_SCHEMA = ("minicpmo45.code2wav_boundary", 1)
++MAX_HEADER_BYTES = 1 << 20
++STATE_COLUMNS = 5  # CodecState: frame count, finished, frame limit, minimum frames, drain kind
++DRAIN_KINDS = (0, 1, 2)
++INT31 = 2**31
++AUDIO_KEYS = frozenset(
++    {"finished", "step", "max_tokens", "min_tokens", "turn_end_drain", "recent_codes", "last_code", "_gpu_slot"}
++)
++REQUIRED_AUDIO_KEYS = frozenset({"finished", "step", "max_tokens", "min_tokens", "turn_end_drain"})
++CONDITION_KEYS = frozenset({"condition_seq", "condition", "base_recent_codes"})
++# Per-step owners must be empty at an idle boundary: a value means work is in flight.
++TRANSIENT_OWNERS = (
++    "_decode_codec_ids",
++    "_request_generators",
++    "_request_codec_device_states",
++    "_request_codec_device_inputs",
++    "_request_codec_history",
++)
++STEP_OWNERS = (
++    "_force_eos_rows",
++    "_mask_eos_rows",
++    "_pending_force_eos_rows",
++    "_penalty_histories",
++    "batch_stop_logits",
++    "_k_last_stop_rows",
++)
++DTYPES = {"bfloat16": torch.bfloat16, "int64": torch.int64}
++HEX40, HEX64 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
++
++
++class TalkerStateError(ValueError):
++    """A bounded refusal code; never contains state values."""
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise TalkerStateError(reason)
++
++
++def _int(value, low: int, high: int) -> bool:
++    return type(value) is int and low <= value < high
++
++
++@dataclass(frozen=True)
++class TalkerBinding:
++    """Identity the component is bound to; ``max_condition_rows`` is a profile limit, not identity."""
++
++    session_id: str
++    profile_sha256: str
++    model_revision: str
++    hidden_size: int
++    num_audio_tokens: int
++    codec_window: int
++    penalty_window: int
++    max_condition_rows: int
++
++    def identity(self) -> dict:
++        _require(
++            type(self.session_id) is str
++            and 0 < len(self.session_id) <= 256
++            and type(self.profile_sha256) is str
++            and HEX64.fullmatch(self.profile_sha256) is not None
++            and type(self.model_revision) is str
++            and HEX40.fullmatch(self.model_revision) is not None
++            and all(
++                _int(getattr(self, name), 1, INT31)
++                for name in (
++                    "hidden_size",
++                    "num_audio_tokens",
++                    "codec_window",
++                    "penalty_window",
++                    "max_condition_rows",
++                )
++            ),
++            "talker_state_binding",
++        )
++        return {f.name: getattr(self, f.name) for f in fields(self) if f.name != "max_condition_rows"}
++
++
++@dataclass(frozen=True)
++class TalkerStaged:
++    """Validated CPU values; nothing here is installed or device resident."""
++
++    binding: TalkerBinding
++    audio: dict
++    condition: dict | None
++    codec_row: tuple[torch.Tensor, torch.Tensor] | None
++
++
++def _check_model(model, binding: TalkerBinding):
++    codec = getattr(model, "_device_codec_state", None)
++    _require(
++        getattr(model, "_hidden_size", None) == binding.hidden_size
++        and getattr(model, "_num_audio_tokens", None) == binding.num_audio_tokens
++        and (codec is None or (codec.window == binding.codec_window and codec.vocab_size == binding.num_audio_tokens)),
++        "talker_state_model_config",
++    )
++    return codec
++
++
++def _codes(value, binding: TalkerBinding, name: str) -> None:
++    """Penalty-window codec ids: a 1-D int64 tensor, a list or a tuple of in-range ids."""
++    if isinstance(value, torch.Tensor):
++        ok = value.dtype is torch.int64 and value.dim() == 1 and value.numel() <= binding.penalty_window
++        ok = ok and (value.numel() == 0 or bool(((value >= 0) & (value < binding.num_audio_tokens)).all()))
++    else:
++        ok = type(value) in (list, tuple) and len(value) <= binding.penalty_window
++        ok = ok and all(_int(code, 0, binding.num_audio_tokens) for code in value)
++    _require(ok, "talker_state_value:" + name)
++
++
++def _validate_audio(audio, binding: TalkerBinding) -> None:
++    _require(type(audio) is dict, "talker_state_audio_state_missing")
++    for name in sorted(set(audio) - AUDIO_KEYS):
++        raise TalkerStateError("talker_state_field:" + name.lstrip("_"))
++    for name in sorted(REQUIRED_AUDIO_KEYS - set(audio)):
++        raise TalkerStateError("talker_state_missing_field:" + name)
++    checks = {
++        "finished": type(audio["finished"]) is bool,
++        "step": _int(audio["step"], 0, INT31),
++        "max_tokens": _int(audio["max_tokens"], 1, INT31 + 1),
++        "min_tokens": audio["min_tokens"] is None or _int(audio["min_tokens"], 0, INT31),
++        "turn_end_drain": audio["turn_end_drain"] in DRAIN_KINDS and type(audio["turn_end_drain"]) is int,
++        "last_code": "last_code" not in audio or _int(audio["last_code"], 0, binding.num_audio_tokens),
++    }
++    for name, ok in checks.items():
++        _require(ok, "talker_state_value:" + name)
++    if "recent_codes" in audio:
++        _codes(audio["recent_codes"], binding, "recent_codes")
++
++
++def _validate_condition(condition, binding: TalkerBinding) -> None:
++    if condition is None:
++        return
++    _require(type(condition) is dict, "talker_state_value:condition_state")
++    for name in sorted(set(condition) ^ CONDITION_KEYS):
++        raise TalkerStateError("talker_state_condition_field:" + name)
++    _require(_int(condition["condition_seq"], 0, INT31), "talker_state_value:condition_seq")
++    value = condition["condition"]
++    _require(
++        isinstance(value, torch.Tensor)
++        and value.dtype is torch.bfloat16
++        and value.dim() == 2
++        and 1 <= value.shape[0] <= binding.max_condition_rows
++        and value.shape[1] == binding.hidden_size,
++        "talker_state_value:condition",
++    )
++    _codes(condition["base_recent_codes"], binding, "base_recent_codes")
++
++
++def _validate_row(state: torch.Tensor, history: torch.Tensor, binding: TalkerBinding) -> None:
++    _require(
++        state.dtype is torch.int64
++        and tuple(state.shape) == (STATE_COLUMNS,)
++        and history.dtype is torch.int64
++        and tuple(history.shape) == (binding.codec_window,),
++        "talker_state_value:codec_row",
++    )
++    step, finished, limit, minimum, drain = (int(v) for v in state.tolist())
++    _require(
++        0 <= step < INT31
++        and finished in (0, 1)
++        and -1 <= limit < INT31
++        and 0 <= minimum < INT31
++        and drain in DRAIN_KINDS
++        and bool(((history >= 0) & (history <= binding.num_audio_tokens)).all()),
++        "talker_state_value:codec_row",
++    )
++
++
++class _Tensors:
++    def __init__(self):
++        self.table, self.blobs = [], []
++
++    def add(self, value: torch.Tensor) -> dict:
++        # A device-to-host copy: the owner is never modified.
++        cpu = value.detach().to("cpu", copy=True).contiguous()
++        self.table.append({"dtype": str(cpu.dtype).removeprefix("torch."), "shape": list(cpu.shape)})
++        self.blobs.append(cpu.view(torch.uint8).reshape(-1).numpy().tobytes())
++        return {"tensor": len(self.table) - 1}
++
++
++def _encode(value, tensors: _Tensors):
++    if isinstance(value, torch.Tensor):
++        return tensors.add(value)
++    if type(value) is tuple:
++        return {"tuple": list(value)}
++    if type(value) is list:
++        return {"list": list(value)}
++    return value
++
++
++def capture_talker_state(model, request_id: str, binding: TalkerBinding, *, fence) -> bytes:
++    """Read-only export of one session request's Talker model state; ``fence`` orders device reads."""
++    identity = binding.identity()
++    codec = _check_model(model, binding)
++    _require(type(request_id) is str and 0 < len(request_id) <= 512, "talker_state_request_id")
++    for name in TRANSIENT_OWNERS:
++        owner = getattr(model, name, {})
++        _require(type(owner) is dict and owner.get(request_id) is None, "talker_state_transient_owner:" + name[1:])
++    for name in STEP_OWNERS:
++        _require(getattr(model, name, None) is None, "talker_state_step_owner:" + name.lstrip("_"))
++    _require(request_id not in getattr(model, "_deferred_cleanup_ids", set()), "talker_state_cleanup_pending")
++    audio = model._request_audio_states.get(request_id)
++    _validate_audio(audio, binding)
++    condition = model._request_condition_states.get(request_id)
++    _validate_condition(condition, binding)
++    slot = audio.get("_gpu_slot")
++    owned = codec.slots.get(request_id) if codec is not None else None
++    _require(slot == owned and (slot is None or type(slot) is int), "talker_state_slot_mismatch")
++    fence()
++    tensors = _Tensors()
++    header = {
++        "schema": list(SCHEMA),
++        "binding": identity,
++        "audio": {k: _encode(v, tensors) for k, v in sorted(audio.items()) if k != "_gpu_slot"},
++        "codec_slot": slot is not None,
++        "condition": None if condition is None else {k: _encode(v, tensors) for k, v in sorted(condition.items())},
++        "codec_row": None,
++    }
++    if slot is not None:
++        state = codec.state[slot].detach().to("cpu", copy=True)
++        history = codec.history[slot].detach().to("cpu", copy=True)
++        _validate_row(state, history, binding)
++        header["codec_row"] = {"state": state.tolist(), "history": history.tolist()}
++    header["tensors"] = tensors.table
++    text = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
++    _require(len(text) <= MAX_HEADER_BYTES, "talker_state_header")
++    return MAGIC + len(text).to_bytes(8, "big") + text + b"".join(tensors.blobs)
++
++
++def _decode_value(value, tensors: list[torch.Tensor]):
++    if type(value) is dict:
++        _require(len(value) == 1, "talker_state_header")
++        ((kind, item),) = value.items()
++        if kind == "tensor":
++            _require(_int(item, 0, len(tensors)), "talker_state_header")
++            return tensors[item]
++        _require(kind in ("tuple", "list") and type(item) is list, "talker_state_header")
++        return tuple(item) if kind == "tuple" else list(item)
++    _require(value is None or type(value) in (bool, int), "talker_state_header")
++    return value
++
++
++def stage_talker_restore(data: bytes, binding: TalkerBinding) -> TalkerStaged:
++    """Strictly decode and validate a component into detached CPU values; installs nothing."""
++    identity = binding.identity()
++    _require(type(data) is bytes and data[:8] == MAGIC and len(data) >= 16, "talker_state_magic")
++    size = int.from_bytes(data[8:16], "big")
++    _require(0 < size <= MAX_HEADER_BYTES and 16 + size <= len(data), "talker_state_header")
++    text = data[16 : 16 + size]
++    try:
++        header = json.loads(text)
++    except ValueError as exc:
++        raise TalkerStateError("talker_state_header") from exc
++    canonical = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
++    _require(type(header) is dict and canonical == text, "talker_state_header")
++    _require(
++        set(header) == {"schema", "binding", "audio", "codec_slot", "condition", "codec_row", "tensors"}
++        and header["schema"] == list(SCHEMA),
++        "talker_state_schema",
++    )
++    _require(header["binding"] == identity, "talker_state_binding")
++    table = header["tensors"]
++    _require(type(table) is list and len(table) <= 4, "talker_state_header")
++    tensors, offset, body = [], 0, data[16 + size :]
++    for entry in table:
++        _require(
++            type(entry) is dict
++            and set(entry) == {"dtype", "shape"}
++            and entry["dtype"] in DTYPES
++            and type(entry["shape"]) is list
++            and 1 <= len(entry["shape"]) <= 2
++            and all(_int(n, 0, 1 << 20) for n in entry["shape"]),
++            "talker_state_header",
++        )
++        dtype = DTYPES[entry["dtype"]]
++        count = 1
++        for n in entry["shape"]:
++            count *= n
++        nbytes = count * torch.tensor([], dtype=dtype).element_size()
++        _require(offset + nbytes <= len(body), "talker_state_tensor_bounds")
++        raw = bytearray(body[offset : offset + nbytes])
++        flat = torch.frombuffer(raw, dtype=torch.uint8) if nbytes else torch.empty(0, dtype=torch.uint8)
++        tensors.append(flat.view(dtype).reshape(entry["shape"]).clone())
++        offset += nbytes
++    _require(offset == len(body), "talker_state_trailing_bytes")
++    audio_values = header["audio"]
++    _require(type(audio_values) is dict and "_gpu_slot" not in audio_values, "talker_state_header")
++    audio = {k: _decode_value(v, tensors) for k, v in audio_values.items()}
++    _validate_audio(audio, binding)
++    condition = header["condition"]
++    if condition is not None:
++        _require(type(condition) is dict, "talker_state_header")
++        condition = {k: _decode_value(v, tensors) for k, v in condition.items()}
++    _validate_condition(condition, binding)
++    row = header["codec_row"]
++    _require(type(header["codec_slot"]) is bool and (row is not None) == header["codec_slot"], "talker_state_header")
++    codec_row = None
++    if row is not None:
++        _require(
++            type(row) is dict
++            and set(row) == {"state", "history"}
++            and all(type(v) is list and all(type(x) is int for x in v) for v in row.values()),
++            "talker_state_header",
++        )
++        codec_row = (torch.tensor(row["state"], dtype=torch.int64), torch.tensor(row["history"], dtype=torch.int64))
++        _validate_row(*codec_row, binding)
++    return TalkerStaged(binding, audio, condition, codec_row)
++
++
++def talker_state_absent(model, request_id: str) -> bool:
++    """True only when no Talker owner, codec slot or deferred cleanup references the request."""
++    owners = ("_request_audio_states", "_request_condition_states", *TRANSIENT_OWNERS)
++    codec = getattr(model, "_device_codec_state", None)
++    return (
++        all(request_id not in getattr(model, name, {}) for name in owners)
++        and (codec is None or request_id not in codec.slots)
++        and request_id not in getattr(model, "_deferred_cleanup_ids", set())
++    )
++
++
++def _place(value, device):
++    if isinstance(value, torch.Tensor):
++        return value.to(device=torch.device(device), copy=True)
++    return value
++
++
++def install_talker_state(model, staged: TalkerStaged, request_id: str, *, device) -> dict:
++    """Install into a Talker with no state for the request; any failure leaves it absent."""
++    codec = _check_model(model, staged.binding)
++    _require(talker_state_absent(model, request_id), "talker_state_target_not_empty")
++    _require(
++        staged.codec_row is None or (codec is not None and len(codec.free_slots) > 0),
++        "talker_state_target_slot_capacity",
++    )
++    try:
++        audio = {k: _place(v, device) for k, v in staged.audio.items()}
++        condition = None if staged.condition is None else {k: _place(v, device) for k, v in staged.condition.items()}
++        row = None if staged.codec_row is None else tuple(_place(v, device) for v in staged.codec_row)
++    except (RuntimeError, TypeError, ValueError) as exc:
++        raise TalkerStateError("talker_state_target_device") from exc
++    slot = None
++    try:
++        if row is not None:
++            slot = codec.free_slots.pop()
++            codec.slots[request_id] = slot
++            codec.state[slot] = row[0]
++            codec.history[slot] = row[1]
++            audio["_gpu_slot"] = slot
++        model._request_audio_states[request_id] = audio
++        if condition is not None:
++            model._request_condition_states[request_id] = condition
++    except BaseException:
++        discard_talker_state(model, request_id)
++        raise
++    return {"request_id": request_id, "slot": slot, "schema": list(SCHEMA)}
++
++
++def discard_talker_state(model, request_id: str) -> None:
++    """Remove an installed (or partially installed) request and zero its codec slot; idempotent."""
++    for name in ("_request_audio_states", "_request_condition_states", *TRANSIENT_OWNERS):
++        getattr(model, name, {}).pop(request_id, None)
++    codec = getattr(model, "_device_codec_state", None)
++    slot = None if codec is None else codec.slots.pop(request_id, None)
++    if slot is not None:
++        codec.state[slot].zero_()
++        codec.history[slot].zero_()
++        codec.free_slots.append(slot)
++
++
++def code2wav_boundary_evidence(model, request_id: str) -> dict:
++    """Read-only: per-request vocoder state is absent at the boundary; the prompt is identity only."""
++    key = getattr(model, "_request_prompt_keys", {}).get(request_id)
++    _require(key is None or (type(key) is str and HEX64.fullmatch(key) is not None), "code2wav_prompt_key")
++    return {
++        "schema": list(CODE2WAV_SCHEMA),
++        "request_state_absent": getattr(model, "_states", {}).get(request_id) is None,
++        "prefetch_absent": getattr(model, "_prefetch_queue", {}).get(request_id) is None,
++        "prompt_key": key,
++    }
++
++
++def require_code2wav_boundary(evidence: dict) -> None:
++    """A boundary with live vocoder work is not a capture point."""
++    _require(type(evidence) is dict and evidence.get("schema") == list(CODE2WAV_SCHEMA), "code2wav_schema")
++    _require(evidence.get("request_state_absent") is True, "code2wav_request_state_present")
++    _require(evidence.get("prefetch_absent") is True, "code2wav_prefetch_present")
+diff --git a/vllm_omni/worker/talker_capture.py b/vllm_omni/worker/talker_capture.py
+new file mode 100644
+index 0000000..a882178
+--- /dev/null
++++ b/vllm_omni/worker/talker_capture.py
+@@ -0,0 +1,218 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Private stage-1 Talker capture and stage-2 Code2Wav boundary evidence (ADR-055).
++
++Routing mirrors the Stage0 component: only a paused local core with no queued work dispatches one
++named worker RPC, and the worker reads its owners read-only after a device fence. Talker KV pages,
++native request metadata, publication, restore and activation are separate and not performed here.
++"""
++
++from __future__ import annotations
++
++import hashlib
++
++STAGE0_MODEL_REVISION = "eb4141de24550a3a1a4082f718be58f46b761728"
++TALKER_SCOPE = "talker_model_state_component"
++CODE2WAV_SCOPE = "code2wav_boundary_evidence"
++TALKER_BINDING_FIELDS = frozenset(
++    {
++        "session_id",
++        "profile_sha256",
++        "model_revision",
++        "hidden_size",
++        "num_audio_tokens",
++        "codec_window",
++        "penalty_window",
++        "max_condition_rows",
++    }
++)
++INLINE_CEILING = 64 * 1024 * 1024
++RESULT_FIELDS = frozenset(
++    {
++        "schema_version",
++        "scope",
++        "stage_id",
++        "worker_rank",
++        "binding",
++        "component",
++        "sha256",
++        "checkpoint_supported",
++        "admission_eligible",
++        "target_installed",
++    }
++)
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise RuntimeError(reason)
++
++
++def _stage_config(config, stage_id: int, revision: str) -> None:
++    """The frozen single-session profile for this stage; anything else refuses."""
++    model, parallel, scheduler = config.model_config, config.parallel_config, config.scheduler_config
++    _require(type(model.stage_id) is int and model.stage_id == stage_id, "stage_capture_stage")
++    _require(
++        model.enforce_eager is True
++        and scheduler.async_scheduling is False
++        and type(scheduler.max_num_seqs) is int
++        and scheduler.max_num_seqs == 1
++        and all(
++            type(getattr(parallel, name)) is int and getattr(parallel, name) == 1
++            for name in ("tensor_parallel_size", "pipeline_parallel_size", "data_parallel_size")
++        ),
++        "stage_capture_execution_policy",
++    )
++    _require(model.revision == revision == STAGE0_MODEL_REVISION, "stage_capture_model_pin")
++
++
++def _talker_binding(binding):
++    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import TalkerBinding
++
++    _require(type(binding) is dict and set(binding) == TALKER_BINDING_FIELDS, "talker_capture_binding_fields")
++    value = TalkerBinding(**binding)
++    value.identity()
++    return value
++
++
++def _device_fence(device) -> None:
++    import torch
++
++    if getattr(device, "type", None) == "cuda":
++        torch.cuda.current_stream(device).synchronize()
++
++
++def capture_talker_worker(worker, request_ids: list[str], binding: dict) -> dict:
++    """Owner-thread export of one session's Talker model state; the core holds the native pause."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni_tts import (
++        MiniCPMO45OmniTTSForConditionalGeneration,
++    )
++    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import capture_talker_state
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    _require(len(request_ids) == 1, "talker_capture_single_request")
++    snapshot = dict(binding) if type(binding) is dict else binding
++    identity = _talker_binding(binding)
++    _stage_config(worker.vllm_config, 1, identity.model_revision)
++    _require(type(worker.rank) is int and worker.rank == 0, "talker_capture_rank")
++    wrapper = worker.model_runner.model
++    talker = getattr(wrapper, "talker", None)
++    _require(
++        getattr(wrapper, "model_stage", None) == "tts" and type(talker) is MiniCPMO45OmniTTSForConditionalGeneration,
++        "talker_capture_model_type",
++    )
++    device = talker.emb_code[0].weight.device
++    data = capture_talker_state(talker, request_ids[0], identity, fence=lambda: _device_fence(device))
++    _require(binding == snapshot, "talker_capture_input_changed")
++    return {
++        "schema_version": 1,
++        "scope": TALKER_SCOPE,
++        "stage_id": 1,
++        "worker_rank": 0,
++        "binding": snapshot,
++        "component": data,
++        "sha256": hashlib.sha256(data).hexdigest(),
++        "checkpoint_supported": False,
++        "admission_eligible": False,
++        "target_installed": False,
++    }
++
++
++def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str) -> dict:
++    """Owner-thread, read-only vocoder evidence: no per-request work, prompt identity only."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
++    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import code2wav_boundary_evidence
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++
++    validate_request_ids(request_ids)
++    _require(len(request_ids) == 1, "code2wav_boundary_single_request")
++    _stage_config(worker.vllm_config, 2, model_revision)
++    _require(type(worker.rank) is int and worker.rank == 0, "code2wav_boundary_rank")
++    model = worker.model_runner.model
++    _require(type(model) is MiniCPMO45Code2Wav, "code2wav_boundary_model_type")
++    return {
++        "schema_version": 1,
++        "scope": CODE2WAV_SCOPE,
++        "stage_id": 2,
++        "worker_rank": 0,
++        "evidence": code2wav_boundary_evidence(model, request_ids[0]),
++    }
++
++
++def validate_talker_result(result, binding: dict) -> dict:
++    """Bound private RPC bytes and claims; a capture is never a checkpoint or admission."""
++    _require(type(result) is dict and set(result) == RESULT_FIELDS, "talker_capture_result_schema")
++    _require(
++        result["schema_version"] == 1
++        and result["scope"] == TALKER_SCOPE
++        and result["stage_id"] == 1
++        and result["worker_rank"] == 0
++        and result["binding"] == binding,
++        "talker_capture_result_identity",
++    )
++    _require(
++        all(result[key] is False for key in ("checkpoint_supported", "admission_eligible", "target_installed")),
++        "talker_capture_false_claim",
++    )
++    data = result["component"]
++    _require(type(data) is bytes and 0 < len(data) <= INLINE_CEILING, "talker_capture_component_budget")
++    _require(hashlib.sha256(data).hexdigest() == result["sha256"], "talker_capture_component_digest")
++    return result
++
++
++def _paused_dispatch(core, request_ids: list[str], method: str, args: tuple):
++    """One named RPC from a paused local core; the resident request map must not change."""
++    from vllm.v1.core.sched.interface import PauseState
++
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.deferred_settlement import require_settled
++
++    validate_request_ids(request_ids)
++    require_settled(core)
++    scheduler, executor = core.scheduler, core.model_executor
++    requests = scheduler.requests
++    _require(type(requests) is dict and set(requests) <= set(request_ids), "stage_capture_unrelated_requests")
++    resident = tuple((key, id(value)) for key, value in requests.items())
++
++    def check() -> None:
++        core._require_idle_local_state_control()
++        _require(
++            core.scheduler is scheduler
++            and core.model_executor is executor
++            and scheduler.requests is requests
++            and tuple((key, id(value)) for key, value in requests.items()) == resident
++            and scheduler.pause_state == PauseState.PAUSED_ALL
++            and core.batch_queue is None,
++            "stage_capture_native_boundary_changed_or_pending",
++        )
++
++    check()
++    result = executor.collective_rpc(method, timeout=4, args=args)
++    check()
++    _require(type(result) is list and len(result) == 1, "stage_capture_worker_count")
++    return result[0]
++
++
++def capture_talker_core(core, request_ids: list[str], binding: dict) -> dict:
++    """Core route for the Talker component; the frontend barrier owns authority and resume."""
++    snapshot = dict(binding) if type(binding) is dict else binding
++    _talker_binding(binding)
++    _stage_config(core.vllm_config, 1, binding["model_revision"])
++    result = _paused_dispatch(core, request_ids, "capture_talker_component", (request_ids, binding))
++    return validate_talker_result(result, snapshot)
++
++
++def code2wav_boundary_core(core, request_ids: list[str], model_revision: str) -> dict:
++    """Core route for read-only Code2Wav boundary evidence."""
++    _stage_config(core.vllm_config, 2, model_revision)
++    result = _paused_dispatch(core, request_ids, "code2wav_boundary", (request_ids, model_revision))
++    _require(
++        type(result) is dict
++        and set(result) == {"schema_version", "scope", "stage_id", "worker_rank", "evidence"}
++        and result["scope"] == CODE2WAV_SCOPE
++        and result["stage_id"] == 2
++        and result["worker_rank"] == 0,
++        "code2wav_boundary_result_schema",
++    )
++    return result

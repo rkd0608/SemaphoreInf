@@ -141,3 +141,57 @@ native next-input batch/page-table/sampling preparation on CPU. It verifies muta
 against the original component and retains uncertainty on partial outcomes. Native/runner all-stage
 wiring, model/audio/device apply, process RNG, coordinated activation and the integrated qualification
 gates remain open. Continue that path; this does not justify promising the last fix before GPU testing.
+
+## Decision, 2026-11-07: time-boxed restore spike (option A)
+
+Every stage's session state is now captured on exact H100, but nothing is restored. Asked whether
+full closure was a rabbit hole, the user chose a time-boxed spike over closing Wave 2 at
+`RESIDENT_ONLY` (option B).
+
+- **Question.** Can all-stage engine state be rebuilt from captured bytes and continue on H100?
+- **Method.** In-process engine-state replacement at the settled boundary: keep the duplex
+  session and orchestrator objects, discard each stage's live session owners, then stage, verify
+  and install every component into quarantined owners, apply process RNG, activate once and require
+  the distinct follow-up to answer and complete naturally.
+- **Box.** A design note tied to source; a CPU replacement round trip on real engine objects for all
+  three stages, with refusal and rollback on corrupt or partial input; a `restore_continue`
+  validation scenario; at most two short H100 allocations (≤ $3.70 reserved).
+- **Stop rule.** Fall back to option B at the first of: the CPU path needs changes outside
+  install/activation hooks (scheduler semantics, model forward, CUDA graphs); it fails after three
+  design-level revisions; both H100 runs fail.
+- **Not in the spike.** Orchestrator/frontend session state, the stage-1 sender stream record and
+  cross-process restore after worker loss. These start only if the spike passes.
+
+## Decision, 2026-11-07: rebalance toward the BYOM platform (supersedes the spike)
+
+Before the restore spike's build started, the user asked whether the work still served the vision: a
+general realtime inference platform where customers bring their models. The assessment was that
+byte-exact all-stage restore needs deep per-model engine patches (49 so far for one model), the
+opposite of plug-and-play, while Gates A, B, D and E were still open. The user agreed ("I think this
+is good") to rebalance:
+
+1. Close Wave 2 at `RESIDENT_ONLY`: an independent release verifier, the resident-tier probes and
+   fault cases, integration, and the continuous 3,600 s session (Gate A).
+2. Model-neutral crash recovery by replaying the platform's heard ledger into a fresh session, with
+   explicitly declared bounded loss. This is not exact-state recovery and must never be claimed as it.
+3. A second model through the ADR-055 contract, measuring the onboarding effort (Gate D).
+4. Customer discovery and pilots (Gate E), owned by the user.
+
+The restore spike ([design](restore-spike-design.md)) is parked, not failed. The captured components
+(patches 44–49) remain the basis for a possible premium exact-restore tier for selected models.
+
+## Decision, 2026-11-07 (evening): pause MiniCPM Gate A; build the general platform and onboard Qwen
+
+User: "this is an endless loop of rabbit hole … I want an inference company for customers who can
+easily host up their models and I become the layer. Can we please build a full generalized platform
+and try to onboard qwen model and see if that breaks too on this platform."
+
+- **Stop** model-specific MiniCPM-o engine work (Gate A, the Talker/throughput slowdown, further
+  release patches). Keep what is proven: serving, settled capture, resident pause/resume, native
+  release after a short session and after 483 s, slot reuse (v0.55/v0.56 on exact H100). Record the open
+  long-session throughput degradation as a known MiniCPM-o limitation, not a platform blocker.
+- **Next:** a model-neutral platform path (control plane → agent → runner → real engine on GPU) that
+  onboards a model through a declared package, and Gate D: onboard **Qwen3-Omni** (supported by the
+  pinned engine in duplex/VAD-turn mode, default two-GPU layout) and report what breaks and how much
+  model-specific platform code it needed.
+

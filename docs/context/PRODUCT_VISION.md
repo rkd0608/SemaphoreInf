@@ -3,15 +3,33 @@
 Reconciled **2026-11-05** against the [adopted overview](../plan/01-overview.md), [roadmap](../plan/04-roadmap.md),
 [ADRs](../adr/) and [research corpus](README.md#source-corpus). This describes intent, not shipped guarantees.
 
+**Updated 2026-11-07 (user decision, [ADR-056](../adr/0056-black-box-realtime-app-contract.md)):** any realtime model
+must be able to run on the platform without the customer worrying about how. The base tier is a
+**black box**: a customer brings a container, and we never require a particular engine, architecture or
+protocol. Deeper integration is an opt-in tier that improves economics; it is never a gate.
+
 ## The product in one paragraph
 
 SemaphoreInf is the **control plane and execution fabric for long-lived, stateful, realtime AI sessions**,
-above replaceable model engines. A model developer brings a supported model/checkpoint and gets a
-session endpoint and developer tools. The platform owns logical session identity, admission and placement,
+above replaceable model engines. A model developer brings **any realtime model as a container**
+(voice, world model or anything else that serves a long-lived streaming connection) and gets a
+session endpoint and developer tools, without needing to know how we run it. The platform owns logical session identity, admission and placement,
 state lifecycle, continuity, backpressure and session economics. Its promise is more **reliable, useful
 session-minutes per GPU-hour**, while maintaining the workload's agreed quality and latency requirements
 and reducing the customer's infrastructure work. Exact continuity capabilities depend on the runtime;
 unsupported recovery must produce explicit state loss rather than an invisible fresh session.
+
+## Two tiers: any container by default, deeper integration by choice
+
+| Tier | What the customer provides | What the platform does |
+|---|---|---|
+| **Base: black box (default)** | A container image, start command, port and protocol (WebSocket, WebRTC or HTTP stream), health check, GPU type and count, and sessions per replica | Admits each client session and pins it to one replica for its whole life; never exceeds declared capacity; keeps warm replicas because realtime models load slowly; detects session end and recycles the replica cleanly; meters session-minutes; scales on session demand. No engine, architecture or protocol requirement, and no model-specific code. |
+| **Opt-in: integrated** | Light hooks: load and health signals, our session protocol, pause/resume, state checkpoints | Packing more sessions per GPU, resume after a dropped connection, continuity and backpressure. This is where the session-economics moat lives (Gate B and Gate C). |
+
+A model that cooperates more gets better economics; a model that cooperates not at all still runs.
+Black-box hosting alone is not the differentiation (see "What we own and reuse"). It is the
+on-ramp that removes onboarding friction, while the realtime session semantics and the opt-in tier
+carry the value.
 
 ## Why this workload needs different infrastructure
 
@@ -77,8 +95,10 @@ is a thesis; it requires real workloads, reusable integrations and permissioned 
 
 ## Reusable model integration
 
-The intended boundary is a common session platform above **qualified execution classes and engine
-drivers**, with model packages for artifacts, processors, state providers and measured profiles.
+The base boundary is the black-box app contract ([ADR-056](../adr/0056-black-box-realtime-app-contract.md)):
+any realtime container runs without an engine driver. For the opt-in tier, the intended boundary is a
+common session platform above **qualified execution classes and engine drivers**, with model packages
+for artifacts, processors, state providers and measured profiles.
 Compatibility depends on state, topology, clocks/deadlines and lifecycle semantics; tensor shape or a
 shared engine name is insufficient. Similar models should reuse infrastructure, while genuinely new
 execution behavior may need a new class. The class set is extensible rather than a closed catalog.
@@ -97,10 +117,11 @@ records the new report's proposals, caveats and current code gaps; it adds no Wa
   engine `turn_epoch` have different meanings ([ADR-002](../adr/0002-two-layer-epochs.md)).
 - Resume context uses committed/heard output; generated, sent and acknowledged are different boundaries.
   Cancel unheard remainder; reject stale owners and replay duplicates ([ADR-011](../adr/0011-011-playback-ledger.md)).
-- Admission uses measured profiles and strict headroom below 80% of device memory. No measured profile
-  means rejection. Non-pausable models stay dedicated/non-packable. Placement proposals are not durable
+- Admission uses measured profiles and strict headroom below 80% of device memory. For black-box apps,
+  the app's declared sessions per replica (default one, dedicated) is the admission profile; packing
+  beyond it needs measured, opt-in profiles. Non-pausable models stay dedicated/non-packable. Placement proposals are not durable
   reservations or ownership grants ([ADR-004](../adr/0004-conservative-admission.md), [ADR-015](../adr/0015-conservative-placement-core.md)).
-- vLLM-Omni sidecar first with immutable pins and reviewed interfaces. The user authorized experimental
+- Black-box containers are the default execution path (ADR-056). For the opt-in tier, vLLM-Omni sidecar first with immutable pins and reviewed interfaces. The user authorized experimental
   engine extensions in [ADR-027](../adr/0027-experimental-engine-extension.md), changing ADR-006's blanket
   no-fork restriction. Keep source in a separate checkout with reproducible patches; new capabilities
   still require implementation/conformance and no upstream publication is implied.

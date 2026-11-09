@@ -1,0 +1,138 @@
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -21,6 +21,121 @@
+         raise RuntimeError(reason)
+ 
+ 
++_LATCH_TOKEN_NAMES = (
++    ("listen_token_id", "listen"),
++    ("chunk_eos_token_id", "chunk_eos"),
++    ("chunk_tts_eos_token_id", "chunk_tts_eos"),
++    ("turn_eos_token_id", "turn_eos"),
++    ("tts_bos_token_id", "tts_bos"),
++)
++
++
++def _flag(value) -> str:
++    return "true" if value is True else "false" if value is False else "other"
++
++
++def _token_class(value, token_ids) -> str:
++    """Name a sampled id only by its declared duplex role; ordinary text ids stay unnamed."""
++    if value is None:
++        return "none"
++    if type(value) is not int:
++        return "other"
++    if type(token_ids) is not dict:
++        return "unclassified"
++    for key, name in _LATCH_TOKEN_NAMES:
++        if type(token_ids.get(key)) is int and token_ids[key] >= 0 and value == token_ids[key]:
++            return name
++    return "text" if value >= 0 else "negative"
++
++
++def _pending_latch_evidence(model, state, pending) -> dict:
++    """Classify an already-completed deferred sample and its detached native latch outcome.
++
++    Non-blocking: an incomplete or unqueryable event is reported, never waited on. The original
++    pending owner, session state, row bindings and private generators are not mutated.
++    """
++    import copy
++    from types import SimpleNamespace
++
++    import torch
++
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni import (
++        MiniCPMO45OmniForConditionalGeneration,
++    )
++
++    native = MiniCPMO45OmniForConditionalGeneration
++
++    event = pending.event
++    if event is None:
++        status = "absent"
++    else:
++        try:
++            status = "complete" if event.query() is True else "incomplete"
++        except Exception:
++            status = "unavailable"
++    evidence = {"event": status}
++    host, rows, stage2 = pending.host, pending.row_idxs, pending.stage2
++    if (
++        status not in ("absent", "complete")
++        or type(host) is not torch.Tensor
++        or host.device.type != "cpu"
++        or host.dtype != torch.int64
++        or tuple(host.shape) != (1, 3)
++        or type(rows) is not list
++        or len(rows) != 1
++        or type(stage2) is not list
++        or len(stage2) != 1
++        or type(pending.row_payloads) is not dict
++    ):
++        evidence["readable"] = False
++        return evidence
++    final, raw, hit = (int(value) for value in host[0].tolist())
++    payload = pending.row_payloads.get(rows[0])
++    force_listen = isinstance(payload, dict) and payload.get("force_listen") is True
++    expected = copy.copy(state)
++    expected.generated_tokens = list(getattr(state, "generated_tokens", None) or ())
++    shadow = SimpleNamespace(
++        _minicpmo45_duplex_state_for_row=lambda index: expected,
++        _minicpmo45_duplex_payload_for_row=lambda index: payload,
++        _minicpmo45_chunk_terminator_token_ids=native._minicpmo45_chunk_terminator_token_ids,
++    )
++    try:
++        native._record_minicpmo45_duplex_terminator(shadow, rows[0], final, pending.token_ids)
++        after = _flag(expected.current_turn_ended)
++    except Exception:
++        after = "unavailable"
++    evidence.update(
++        readable=True,
++        final=_token_class(final, pending.token_ids),
++        raw=_token_class(raw, pending.token_ids) if stage2[0] is True else "none",
++        hit=hit == 1,
++        stage2=stage2[0] is True,
++        force_listen=force_listen,
++        turn_ended_after_commit=after,
++    )
++    return evidence
++
++
++def latch_evidence(model, state) -> dict:
++    """Bounded scalar context for a refused turn-ended latch; never payloads or text ids."""
++    pending = getattr(model, "_minicpmo45_duplex_pending_samples", None)
++    token_ids = getattr(pending, "token_ids", None)
++    evidence = {
++        "current_turn_ended": _flag(getattr(state, "current_turn_ended", None)),
++        "pending_speech_response_open": _flag(getattr(state, "pending_speech_response_open", None)),
++        "pending_speech_context": _flag(getattr(state, "pending_speech_context", None)),
++        "pending_terminator": _token_class(getattr(state, "pending_terminator_token", None), token_ids),
++        "last_terminator": _token_class(getattr(state, "last_terminator_token", None), token_ids),
++        "pending_sample": None,
++    }
++    if pending is not None:
++        try:
++            evidence["pending_sample"] = _pending_latch_evidence(model, state, pending)
++        except Exception:
++            evidence["pending_sample"] = {"event": "unavailable", "readable": False}
++    return evidence
++
++
+ def _selected_config(config, binding: dict) -> None:
+     model, parallel, scheduler = config.model_config, config.parallel_config, config.scheduler_config
+     _require(type(binding) is dict, "stage0_capture_binding")
+@@ -211,9 +326,11 @@
+                 phase in {"capture_check", "settlement_initial", "settlement_fenced", "settlement_committed"},
+                 "stage0_capture_diagnostic_phase",
+             )
++            report = {"phase": phase, "readiness": readiness}
++            if not readiness["turn_ended"]:
++                report["latch"] = latch_evidence(model, state)
+             raise RuntimeError(
+-                "stage0_capture_model_work_pending:"
+-                + json.dumps({"phase": phase, "readiness": readiness}, sort_keys=True, separators=(",", ":"))
++                "stage0_capture_model_work_pending:" + json.dumps(report, sort_keys=True, separators=(",", ":"))
+             )
+         registry.require_idle()
+         if not allow_pending:

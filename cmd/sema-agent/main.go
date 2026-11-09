@@ -32,12 +32,16 @@ func main() {
 func run() error {
 	dev := flag.Bool("dev-python", false, "local FakeEngine child processes only; no GPU")
 	engineConfig := flag.String("engine-config", "", "operator-owned pinned real-engine configuration")
+	engineLaunch := flag.String("engine-launch", "", "package-derived launch plan; the agent supervises the engine and releases by restart")
 	listen := flag.String("listen", "127.0.0.1:8092", "local mTLS lifecycle RPC")
 	authority := flag.String("authority", "127.0.0.1:8091", "local mTLS lease authority")
 	rootDir := flag.String("root", ".", "repository root")
 	flag.Parse()
 	if *dev == (*engineConfig != "") {
 		return errors.New("choose exactly one: pinned --engine-config or explicit --dev-python test mode")
+	}
+	if *dev && *engineLaunch != "" {
+		return errors.New("--engine-launch requires real execution (--engine-config)")
 	}
 	if *dev {
 		if err := agentrpc.RequireLoopback(*listen); err != nil {
@@ -119,6 +123,19 @@ func run() error {
 	}}
 	runtime.RealEngine, runtime.ModelRevision = !*dev, modelRevision
 	defer runtime.Close()
+	if *engineLaunch != "" {
+		launch, err := agent.LoadEngineLaunch(*engineLaunch)
+		if err != nil {
+			return err
+		}
+		supervisor := &agent.EngineSupervisor{Launch: launch, Sample: agent.NvidiaSMISampler}
+		// Record the idle device baseline and start the engine before accepting sessions.
+		if err := supervisor.Start(root); err != nil {
+			return err
+		}
+		defer supervisor.Close()
+		runtime.RestartRelease = supervisor
+	}
 	agentpb.RegisterAgentControlServiceServer(server, &agentrpc.AgentServer{Runtime: runtime, Authority: agentpb.NewLeaseAuthorityServiceClient(conn), AgentID: agentID})
 	agentpb.RegisterAgentMediaServiceServer(server, &agentrpc.MediaServer{Runtime: runtime, Authority: agentpb.NewLeaseAuthorityServiceClient(conn), AgentID: agentID})
 	listener, err := net.Listen("tcp", *listen)
@@ -127,6 +144,6 @@ func run() error {
 	}
 	defer func() { _ = listener.Close() }()
 	go func() { <-root.Done(); server.Stop() }()
-	slog.Info("agent RPC ready", "address", *listen, "development_test_mode", *dev, "model_revision", modelRevision)
+	slog.Info("agent RPC ready", "address", *listen, "development_test_mode", *dev, "model_revision", modelRevision, "restart_release", *engineLaunch != "")
 	return server.Serve(listener)
 }

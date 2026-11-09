@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "purpose": "base-tier voice serving and restart reuse, not full-duplex or continuity qualification",
+  "model_cache": {
+    "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+    "cache_subdir": "hf",
+    "reason": "Serve the pinned local snapshot: vLLM-Omni re-fetches a repo id without --revision, which offline resolves 'main' (B5 run 1)."
+  },
+  "query": {
+    "duplex": "0",
+    "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct"
+  },
+  "session_update": {
+    "type": "session.update",
+    "session": {
+      "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+      "type": "realtime",
+      "audio": {
+        "input": {
+          "format": {
+            "type": "audio/pcm",
+            "rate": 24000
+          },
+          "turn_detection": null
+        }
+      }
+    }
+  },
+  "stimulus": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/response_required_16k.wav",
+    "sha256": "2e5fd4eb3ee434ce107ee3a0591fa624a33f7683c7462f45fe651c443c9af941",
+    "purpose": "upstream response-required question fixture; not the reference voice",
+    "source_sample_rate_hz": 16000,
+    "wire_sample_rate_hz": 24000,
+    "preparation": "Decode pinned WAV, resample to mono PCM16 24000 Hz on CPU; record output PCM hash before GPU launch."
+  },
+  "send_events": [
+    "input_audio_buffer.append",
+    "input_audio_buffer.commit",
+    "response.create"
+  ],
+  "ready_event": "session.updated",
+  "required_output_events": [
+    "response.output_audio.delta",
+    "response.output_audio.done",
+    "response.done"
+  ],
+  "require_nonempty_nonsilent_audio": true,
+  "require_response_status": "completed",
+  "first_session_end": "client close, then wait for automatic restart readiness",
+  "second_session_end": "after a fresh naturally completed response, shut down gateway with connection still open; avoid loading a third warm engine",
+  "source": {
+    "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "path": "examples/online_serving/realtime_web/app/static/profiles/qwen3_turn.js",
+    "sha256": "93cd1fe503c26e278e81c0bf53a2e63fcc9cf4431a948f2034b020b673032906"
+  },
+  "qualification_complete": false
+}

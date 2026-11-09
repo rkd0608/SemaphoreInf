@@ -1,0 +1,57 @@
+{
+  "status": "pass",
+  "run_id": "600a5d3bf8724019a08145434b5f64a6",
+  "reservation_id": "77f37889f0c2446592916cc800957bb2",
+  "plan_sha256": "e90eb951596c00bc49733f9bdc7d912c16d3baafd083edb6ed5c40010fd8b99d",
+  "owned_containers": [
+    {
+      "container_id": "sb-m2c5XT3gnchw5TjHNeLUyR",
+      "terminated": true,
+      "pre_cleanup_exit_code": null
+    }
+  ],
+  "cleanup_uncertain": false,
+  "cloud_contacted": true,
+  "job": {
+    "status": "pass",
+    "run_id": "600a5d3bf8724019a08145434b5f64a6",
+    "container_id": "sb-m2c5XT3gnchw5TjHNeLUyR",
+    "cpu_only": false,
+    "spec_sha256": "4ed343a0421dd9f260a96eec1144b1f6e6b7be99defea2c8751b6d5748c3bec9",
+    "sessions": [
+      {
+        "handshake": true,
+        "audio_bytes": 54446,
+        "frames_sent": 250,
+        "overlap": true,
+        "decoded_bytes": 956160,
+        "peak_pcm16": 12473,
+        "status": "pass"
+      },
+      {
+        "handshake": true,
+        "audio_bytes": 54446,
+        "frames_sent": 250,
+        "overlap": true,
+        "decoded_bytes": 956160,
+        "peak_pcm16": 12473,
+        "status": "pass"
+      }
+    ],
+    "stage": "recycle_2",
+    "usage": [
+      {
+        "app": "moshi",
+        "sessions": 2,
+        "session_minutes": 0.7014726333333334
+      }
+    ],
+    "session_generations": "1,2",
+    "model_listener_stopped": true,
+    "restart_after_each_session": true,
+    "retired": true,
+    "gpu_baseline_checked_by_agent": true,
+    "inner_cleanup_confirmed": true
+  },
+  "creation_ambiguous": false
+}

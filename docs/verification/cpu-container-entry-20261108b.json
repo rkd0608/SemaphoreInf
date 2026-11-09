@@ -1,0 +1,19 @@
+{
+  "run_id": "14e968b14ef54a70b45cc678a6b80237",
+  "scope": "actual_cpu_container_entry_not_gpu_or_provider_proof",
+  "status": "fail",
+  "image": "python@sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8",
+  "image_id": "sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8",
+  "architecture": "arm64",
+  "cloud_contacted": false,
+  "gpu_used": false,
+  "spec_sha256": "323a0e05b411ebebae91c3fed17154d960d179df1798d7389ec5689ecec29130",
+  "binary_sha256": "3d47fe4095a3e1bc1e6d9662fc391923062f453bfbe766aa1d43e87feee92d65",
+  "container_id": "5fd9129f1256067b34286df3bd92ccd64319e82a2da36139a82edc9659f86261",
+  "outer_image_verified": true,
+  "error_type": "CalledProcessError",
+  "error": "Command '('docker', 'exec', '--env', 'SEMA_APP_CONTROL_TOKEN', '--env', 'SEMA_APP_SESSION_TOKEN', '5fd9129f1256067b34286df3bd92ccd64319e82a2da36139a82edc9659f86261', 'python', '/tmp/probe.py')' returned non-zero exit status 1.",
+  "command_stderr_tail": "Traceback (most recent call last):\n  File \"/tmp/probe.py\", line 142, in <module>\n    main()\n  File \"/tmp/probe.py\", line 119, in main\n    echo()\n  File \"/tmp/probe.py\", line 110, in echo\n    raise RuntimeError(\"application_payload_changed\")\nRuntimeError: application_payload_changed\n",
+  "entry_log_tail": "2026/11/08 13:44:42 INFO admitted app gateway ready app=echo listen=127.0.0.1:8080 control=127.0.0.1:8097\n",
+  "container_removed": true
+}

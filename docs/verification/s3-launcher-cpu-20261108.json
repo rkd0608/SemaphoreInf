@@ -1,0 +1,44 @@
+{
+  "status": "pass",
+  "run_id": "s3-cpu-20261108-final",
+  "container_id": "local-process",
+  "cpu_only": true,
+  "spec_sha256": "60afc3d980be102983580d821966c22257657a0b7a004c89a3db177f2821adf9",
+  "sessions": [
+    {
+      "status": "pass",
+      "opaque_text_binary": true
+    },
+    {
+      "status": "pass",
+      "opaque_text_binary": true
+    }
+  ],
+  "stage": "recycle_2",
+  "usage": [
+    {
+      "app": "echo",
+      "sessions": 2,
+      "session_minutes": 5.471666666666667e-05
+    }
+  ],
+  "session_generations": "1,2",
+  "model_listener_stopped": true,
+  "restart_after_each_session": true,
+  "retired": true,
+  "gpu_baseline_checked_by_agent": false,
+  "inner_cleanup_confirmed": true,
+  "scope": "Local native CPU processes with isolated Postgres; same s3_job as Modal. Outer provider lifecycle is fake-tested, not remotely executed.",
+  "cloud_contacted": false,
+  "gpu_allocated": false,
+  "source_commit": "9fd5bb874512184a14dd2416410b926397de1316",
+  "binary_sha256": "c52cfa7ac6645d65834173c7c35fb1340a51f8e7447d0f261eb1f6afa9604b07",
+  "echo_spec_file_sha256": "b85e5681e89adccca358b1ad8970662528758fe8e74fff23cf07a43408e0a0da",
+  "echo_spec_adjustments": [
+    "max_replicas=1 for contained mode",
+    "command interpreter is local python3"
+  ],
+  "job_sha256": "881937f12ef42f79aad6ee0eed31eb049132baeb4b9c433149c0f8e0862e3c54",
+  "moshi_archive_sha256": "6fc179efae1044036e3bd67705cd43b172e4d7d588751c6f02ea93acc603af44",
+  "modal_recipe_constructed_locally": true
+}

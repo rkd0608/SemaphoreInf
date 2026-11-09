@@ -1,0 +1,23 @@
+{
+  "status": "pass",
+  "cpu_only": true,
+  "cloud_contacted": false,
+  "python": "3.12",
+  "sphn_version": "0.2.1",
+  "dependency_range": "sphn>=0.2.0,<0.3.0; numpy>=1.26,<2.3 (upstream Moshi pyproject)",
+  "before": {
+    "error_type": "AttributeError",
+    "operation": "OpusStreamWriter.read_bytes",
+    "writer_public_methods": [
+      "append_pcm"
+    ],
+    "reader_public_methods": [
+      "append_bytes"
+    ]
+  },
+  "correction": "Use the append methods return values, as in pinned Moshi server.py lines 83 and 122.",
+  "verification": "11 tests passed in 7.99s: real sphn streaming roundtrip, three duplex framing fixtures, seven launcher checks.",
+  "probe_sha256": "f8f954773f6e8ab852ff9cf3a8b85b1bfc9aa93a04526c9c857180efce3bcb25",
+  "probe_test_sha256": "d5fc2076920e8ec35d357d230df4ebfe68b477690db80cf2490deb1e666b29e5",
+  "qualification_complete": false
+}

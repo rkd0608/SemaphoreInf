@@ -1,0 +1,33 @@
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -404,21 +404,26 @@
+     from vllm_omni.worker.deferred_settlement import require_settled
+ 
+     require_settled(worker)
+-    _state, _identity, _binding, check = worker_boundary(worker, request_ids, binding, allow_pending=True)
++    state, _identity, _binding, check = worker_boundary(worker, request_ids, binding, allow_pending=True)
++    # Bounded role classes and flags of the boundary itself (never values), so a ready boundary
++    # can be compared across runs as well as a refused one.
++    evidence = latch_evidence(worker.model_runner.model, state)
+     try:
+         check("settlement_precheck")
+     except RuntimeError as exc:
+         message = str(exc)
+         if not message.startswith(READINESS_MARKER) or len(message) > MAX_READINESS_MESSAGE:
+             raise
+-        return {"schema_version": 1, "ready": False, "refusal": message}
+-    return {"schema_version": 1, "ready": True, "refusal": None}
++        return {"schema_version": 1, "ready": False, "refusal": message, "evidence": evidence}
++    return {"schema_version": 1, "ready": True, "refusal": None, "evidence": evidence}
+ 
+ 
+ def validate_readiness_result(result) -> dict:
+     _require(
+         type(result) is dict
+-        and set(result) == {"schema_version", "ready", "refusal"}
++        and set(result) == {"schema_version", "ready", "refusal", "evidence"}
++        and type(result["evidence"]) is dict
++        and len(json.dumps(result["evidence"])) <= MAX_READINESS_MESSAGE
+         and result["schema_version"] == 1
+         and type(result["ready"]) is bool
+         and (

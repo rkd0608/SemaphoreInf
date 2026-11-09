@@ -1,0 +1,72 @@
+--- a/vllm_omni/worker/ar_kv_codec.py
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -55,14 +55,54 @@
+     layer_pages: dict[str, torch.Tensor]
+ 
+ 
+-def _spec(group) -> dict:
+-    from vllm.v1.kv_cache_interface import FullAttentionSpec, KVQuantMode
++def _group_refusal(group) -> str:
++    """Bounded reason naming only vLLM spec classes and group flags (code identifiers, no content)."""
++    import json
+ 
+     spec = group.kv_cache_spec
+-    _require(
+-        type(spec) is FullAttentionSpec and group.host_resident is False and group.is_eagle_group is False,
+-        "kv_codec_group",
+-    )
++    report = {
++        "spec": type(spec).__name__[:64],
++        "host_resident": group.host_resident is True,
++        "eagle": group.is_eagle_group is True,
++    }
++    inner = getattr(spec, "kv_cache_specs", None)
++    if type(inner) is dict:
++        values = list(inner.values())
++        report["inner"] = sorted({type(value).__name__[:64] for value in values})[:8]
++        report["inner_equal"] = bool(values) and all(value == values[0] for value in values)
++        report["inner_layers_match"] = set(inner) == set(group.layer_names)
++    return "kv_codec_group:" + json.dumps(report, sort_keys=True, separators=(",", ":"))
++
++
++def _layer_spec(group):
++    """The single full-attention layer spec of a group, refusing every non-identical layout.
++
++    vLLM resolves a ``UniformTypeKVCacheSpecs`` group per layer (``kv_cache_specs[layer]``) when it
++    builds views and attention metadata. When every layer spec is exactly the same plain
++    ``FullAttentionSpec``, that layout is the merged full-attention layout this codec supports.
++    """
++    from vllm.v1.kv_cache_interface import FullAttentionSpec, UniformTypeKVCacheSpecs
++
++    spec = group.kv_cache_spec
++    if group.host_resident is not False or group.is_eagle_group is not False:
++        raise KVCodecError(_group_refusal(group))
++    if type(spec) is FullAttentionSpec:
++        return spec
++    if type(spec) is UniformTypeKVCacheSpecs and type(spec.kv_cache_specs) is dict:
++        values = list(spec.kv_cache_specs.values())
++        if (
++            values
++            and set(spec.kv_cache_specs) == set(group.layer_names)
++            and all(type(value) is FullAttentionSpec and value == values[0] for value in values)
++        ):
++            return values[0]
++    raise KVCodecError(_group_refusal(group))
++
++
++def _spec(group) -> dict:
++    from vllm.v1.kv_cache_interface import KVQuantMode
++
++    spec = _layer_spec(group)
+     _require(
+         spec.dtype in DTYPES.values()
+         and spec.kv_quant_mode == KVQuantMode.NONE
+@@ -243,7 +283,7 @@
+             "kv_codec_backing",
+         )
+         raw = first.as_strided((allocation.size // first.element_size(),), (1,), 0).view(torch.int8)
+-        expected = create_kv_cache_views(raw, group.kv_cache_spec, config.num_blocks, layout, allocation)
++        expected = create_kv_cache_views(raw, _layer_spec(group), config.num_blocks, layout, allocation)
+         for name, view in zip(allocation.layers, expected):
+             actual = named[name]
+             _require(

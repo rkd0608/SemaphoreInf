@@ -1,0 +1,79 @@
+{
+  "bundle_sha256": "f94449da8dc531e407813eacc2d49fb28fe7740e76fe05c1661b065494ee49ce",
+  "file_count": 89,
+  "manifest_sha256": "983b8fce43fe568180aea7cf580db3d67750ebce51c52e8b303a02d669b4ca97",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.39-experimental",
+  "scope": "diagnostic_continuation_ab_not_qualification",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 2100,
+  "additional_compute_envelope_usd": 4.183333,
+  "prior_reserved_usd": 71.343332,
+  "cumulative_reserved_usd": 75.526665,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency source hashes before GPU",
+    "pinned weights and decoder",
+    "real audio through runner and WebSocket",
+    "playback ACK and reconnect/history",
+    "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+    "resident resume and subsequent audio",
+    "honest close and container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "continuation_ab",
+  "authorization_key": "campaign_v039_continuation_ab_authorization",
+  "arms": [
+    "settlement_resume",
+    "settlement_capture",
+    "settlement_resume",
+    "settlement_capture",
+    "resident_baseline"
+  ],
+  "fresh_engine_process_per_arm": true,
+  "reservation_id": "3d1098d796c7454f9ed0912d436e0382",
+  "phases": [
+    {
+      "run_id": "1ca45fb68ea34dcf8de8e5807e2f55a6",
+      "phase": "prepare",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "983b8fce43fe568180aea7cf580db3d67750ebce51c52e8b303a02d669b4ca97",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 45,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "7aac6688dbe85bcee00aff9ec027374ab5e099f987dff537e9c62eca91f654a9",
+        "validation_instrumentation_sha256": "67bbe3302d6dd3bcaccb6d624af41717e82a14dbfce3bca8db60a29ce620a3de",
+        "validation_worker_instrumentation_sha256": "4dc766dde827d35dcea0dfabf7c490756ddee53ec618a3836216a6abaa549d0d",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "error_type": "RuntimeError",
+      "error": "checkpoint_exact_image_settlement_canary_required",
+      "sandbox_id": "sb-01M6SBBMQZFYGEJCM8TCG2WYJ1",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cloud_contact_attempted": true
+}

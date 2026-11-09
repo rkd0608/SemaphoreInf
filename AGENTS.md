@@ -21,3 +21,18 @@ For Wave-2 work, read [scope control and the next bounded milestone](docs/verifi
 Tie new prerequisites to an observed selected-path failure or an accepted qualification requirement.
 Prioritize one executable state-lifecycle path; defer unrelated optional modes and optimization.
 Do not treat test/owner counts as completion or promise coverage of every conceivable edge case.
+
+## Cross-chat and cross-agent continuation
+
+Read `docs/context/CONTINUATION_STATE.json` and `docs/agent-harness.md` for the latest concise task
+and handover protocol. Keep that curated state current after meaningful decisions, failures,
+verification or resource changes; update evidence hashes when their referenced files change.
+Register active jobs before starting them, and mark `safe_to_handoff` false until they are resolved.
+
+The user authorizes automatic fresh Codex chats at native automatic compaction, using the same local
+checkout and default model. Trusted project hooks prepare immutable credential-free Codex/Claude
+packets and inject the native dispatch protocol immediately after compaction. A dispatch claim is
+single-use: no automatic retry after an ambiguous create-thread result. Register the returned real
+thread ID, stop work in the predecessor, and require the successor to claim ownership before edits.
+Never run two writers, create a worktree, copy raw transcripts/credentials, renew GPU authorization
+or bypass review/hook trust as part of handover. Claude/manual takeover requires writer release.

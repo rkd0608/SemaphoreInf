@@ -1,0 +1,219 @@
+// Package appspec defines the engine-independent contract for a realtime app.
+package appspec
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+)
+
+const maxSpecBytes = 64 * 1024
+
+// Digest binds an operator's container receipt to the validated, defaulted spec.
+func (s Spec) Digest() (string, error) {
+	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+type Health struct {
+	Path            string `json:"path"`
+	StartupTimeoutS int    `json:"startup_timeout_s"`
+}
+
+type GPU struct {
+	Type  string `json:"type"`
+	Count int    `json:"count"`
+}
+
+type Session struct {
+	IdleTimeoutS int `json:"idle_timeout_s"`
+	MaxDurationS int `json:"max_duration_s"`
+}
+
+type Scaling struct {
+	MinWarm     int `json:"min_warm"`
+	MaxReplicas int `json:"max_replicas"`
+}
+
+type Spec struct {
+	Name               string   `json:"name"`
+	Image              string   `json:"image"`
+	Command            []string `json:"command"`
+	Port               int      `json:"port"`
+	Path               string   `json:"path"`
+	Protocol           string   `json:"protocol"`
+	Health             Health   `json:"health"`
+	GPU                GPU      `json:"gpu"`
+	SessionsPerReplica int      `json:"sessions_per_replica"`
+	Session            Session  `json:"session"`
+	Recycle            string   `json:"recycle"`
+	Scaling            Scaling  `json:"scaling"`
+	Env                []string `json:"env,omitempty"`
+}
+
+var (
+	appName  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	imageRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$`)
+	envName  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+)
+
+// Parse accepts one bounded JSON object. Defaults apply only to omitted fields.
+func Parse(data []byte) (Spec, error) {
+	var spec Spec
+	if len(data) > maxSpecBytes {
+		return spec, errors.New("app spec: too large (maximum 64 KiB)")
+	}
+	// JSON null must not silently preserve defaults or turn required values into zeroes.
+	var shape any
+	if err := json.Unmarshal(data, &shape); err != nil {
+		return spec, fmt.Errorf("app spec: decode: %w", err)
+	}
+	if _, ok := shape.(map[string]any); !ok {
+		return spec, errors.New("app spec: object required")
+	}
+	if err := rejectNull(shape, "app spec"); err != nil {
+		return spec, err
+	}
+	spec.Path = "/"
+	spec.SessionsPerReplica = 1
+	spec.Recycle = "restart_after_session"
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&spec); err != nil {
+		return Spec{}, fmt.Errorf("app spec: decode: %w", err)
+	}
+	if err := spec.Validate(); err != nil {
+		return Spec{}, err
+	}
+	return spec, nil
+}
+
+func rejectNull(value any, path string) error {
+	if value == nil {
+		return fmt.Errorf("%s: null is not allowed", path)
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if err := rejectNull(child, path+"."+key); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, child := range v {
+			if err := rejectNull(child, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Load limits the read itself, including for files whose size is not known in advance.
+func Load(path string) (Spec, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Spec{}, fmt.Errorf("app spec: read: %w", err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxSpecBytes+1))
+	if err != nil {
+		return Spec{}, fmt.Errorf("app spec: read: %w", err)
+	}
+	return Parse(data)
+}
+
+// Validate also checks specs constructed directly by a caller.
+func (s Spec) Validate() error {
+	if !appName.MatchString(s.Name) {
+		return errors.New("app spec: name must be 1-63 lowercase letters, digits or internal hyphens")
+	}
+	if !imageRef.MatchString(s.Image) {
+		return errors.New("app spec: image must be pinned with @sha256 and 64 lowercase hex digits")
+	}
+	if len(s.Command) == 0 {
+		return errors.New("app spec: command is required")
+	}
+	for i, arg := range s.Command {
+		if strings.ContainsRune(arg, 0) || (i == 0 && strings.TrimSpace(arg) == "") {
+			return errors.New("app spec: command requires a nonempty executable and no NUL bytes")
+		}
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return errors.New("app spec: port must be 1-65535")
+	}
+	if !validPath(s.Path) {
+		return errors.New("app spec: path must be an absolute URL path without traversal, query or fragment")
+	}
+	switch s.Protocol {
+	case "websocket", "webrtc", "http_stream":
+	default:
+		return errors.New("app spec: protocol must be websocket, webrtc or http_stream")
+	}
+	if !validPath(s.Health.Path) || s.Health.StartupTimeoutS < 1 || s.Health.StartupTimeoutS > 3600 {
+		return errors.New("app spec: health requires an absolute path and startup_timeout_s of 1-3600")
+	}
+	if s.GPU.Count < 0 || s.GPU.Count > 8 || (s.GPU.Count == 0) != (s.GPU.Type == "") || strings.TrimSpace(s.GPU.Type) != s.GPU.Type || strings.ContainsAny(s.GPU.Type, "\x00\r\n") {
+		return errors.New("app spec: gpu count must be 0-8 with type required exactly when count is positive")
+	}
+	if s.SessionsPerReplica < 1 || s.SessionsPerReplica > 256 {
+		return errors.New("app spec: sessions_per_replica must be 1-256")
+	}
+	if s.Session.IdleTimeoutS < 5 || s.Session.IdleTimeoutS > 3600 || s.Session.MaxDurationS < 60 || s.Session.MaxDurationS > 86400 {
+		return errors.New("app spec: session requires idle_timeout_s of 5-3600 and max_duration_s of 60-86400")
+	}
+	if s.Recycle != "restart_after_session" && s.Recycle != "reuse" {
+		return errors.New("app spec: recycle must be restart_after_session or reuse")
+	}
+	if s.Scaling.MaxReplicas < 1 || s.Scaling.MaxReplicas > 64 || s.Scaling.MinWarm < 0 || s.Scaling.MinWarm > s.Scaling.MaxReplicas {
+		return errors.New("app spec: scaling requires 0 <= min_warm <= max_replicas and max_replicas of 1-64")
+	}
+	seen := make(map[string]bool)
+	for _, item := range s.Env {
+		key, value, ok := strings.Cut(item, "=")
+		if !ok || !envName.MatchString(key) || strings.ContainsRune(value, 0) || seen[key] {
+			return errors.New("app spec: env requires unique KEY=value entries without NUL bytes")
+		}
+		seen[key] = true
+		for _, word := range []string{"TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY", "CREDENTIAL", "PRIVATE_KEY", "ACCESS_KEY"} {
+			if strings.Contains(strings.ToUpper(key), word) {
+				return errors.New("app spec: env credential-like keys must be supplied at runtime")
+			}
+		}
+	}
+	return nil
+}
+
+func validPath(path string) bool {
+	u, err := url.ParseRequestURI(path)
+	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || u.IsAbs() || u.Host != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(path, "?#\\\r\n\x00") {
+		return false
+	}
+	if strings.ContainsAny(u.Path, "\\\r\n\x00") {
+		return false
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// Capacity is the number of concurrently admitted sessions on one replica.
+func (s Spec) Capacity() int { return s.SessionsPerReplica }
+
+func (s Spec) RestartAfterSession() bool { return s.Recycle == "restart_after_session" }

@@ -1,0 +1,57 @@
+--- a/vllm_omni/worker/talker_capture.py
++++ b/vllm_omni/worker/talker_capture.py
+@@ -10,6 +10,7 @@ native request metadata, publication, restore and activation are separate and no
+ from __future__ import annotations
+ 
+ import hashlib
++from collections import deque
+ 
+ STAGE0_MODEL_REVISION = "eb4141de24550a3a1a4082f718be58f46b761728"
+ TALKER_SCOPE = "talker_model_state_component"
+@@ -50,21 +51,28 @@ def _require(condition: bool, reason: str) -> None:
+         raise RuntimeError(reason)
+ 
+ 
++# Scheduler policy per stage, as the frozen single-session profile sets it: stages 0 and 1 disable
++# async scheduling explicitly; stage 2 leaves it to the engine default (a read-only check only needs
++# the paused core, no work and an empty batch queue).
++ASYNC_SCHEDULING = {1: False, 2: None}
++
++
+ def _stage_config(config, stage_id: int, revision: str) -> None:
+-    """The frozen single-session profile for this stage; anything else refuses."""
++    """The frozen single-session profile for this stage; each refusal names its predicate."""
+     model, parallel, scheduler = config.model_config, config.parallel_config, config.scheduler_config
+     _require(type(model.stage_id) is int and model.stage_id == stage_id, "stage_capture_stage")
+-    _require(
+-        model.enforce_eager is True
+-        and scheduler.async_scheduling is False
+-        and type(scheduler.max_num_seqs) is int
+-        and scheduler.max_num_seqs == 1
+-        and all(
++    expected_async = ASYNC_SCHEDULING[stage_id]
++    checks = {
++        "enforce_eager": model.enforce_eager is True,
++        "async_scheduling": expected_async is None or scheduler.async_scheduling is expected_async,
++        "max_num_seqs": type(scheduler.max_num_seqs) is int and scheduler.max_num_seqs == 1,
++        "parallel": all(
+             type(getattr(parallel, name)) is int and getattr(parallel, name) == 1
+             for name in ("tensor_parallel_size", "pipeline_parallel_size", "data_parallel_size")
+         ),
+-        "stage_capture_execution_policy",
+-    )
++    }
++    for name, ok in checks.items():
++        _require(ok, "stage_capture_execution_policy:" + name)
+     _require(model.revision == revision == STAGE0_MODEL_REVISION, "stage_capture_model_pin")
+ 
+ 
+@@ -266,7 +274,7 @@ def _paused_dispatch(core, request_ids: list[str], method: str, args: tuple):
+             and scheduler.requests is requests
+             and tuple((key, id(value)) for key, value in requests.items()) == resident
+             and scheduler.pause_state == PauseState.PAUSED_ALL
+-            and core.batch_queue is None,
++            and (core.batch_queue is None or (type(core.batch_queue) is deque and not core.batch_queue)),
+             "stage_capture_native_boundary_changed_or_pending",
+         )
+ 

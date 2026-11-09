@@ -1,5 +1,143 @@
 # Shared project memory
 
+**Scoped continuation, 2026-11-08:** [execution cards and Claude handover scope](../plan/13-execution-handover-20261108.md)
+cover remaining S3 onboarding, conditional S4 GPU fleet work and conditional S5 pilot work.
+S3 stays active; the user volunteered for the independent CPU test but has not returned results.
+Independent GPU acceptance vs the consumed two-attempt cap still needs an explicit user decision.
+No new compute approval or product pivot. Writer ownership is transferred only by the fresh packet's
+claim/release protocol; consult the coordinator, not this summary, for its current state.
+
+**Independent S3 onboarding preparation, 2026-11-08:** the user volunteered to test. The
+[CPU tester pack](../verification/s3-outsider-onboarding.md), disposable operator setup and runnable
+quickstart echo client are ready. Operator-only setup/cleanup and a direct CPU client fixture pass;
+no independent human result yet. The literal plan-12 proof requires unaided echo **and GPU**
+onboarding. Both S3 GPU attempts are consumed; the CPU test cannot waive that requirement or
+authorize another GPU run. No new provider work; reservations remain **$212.809999**.
+
+**Latest S3 technical proof, 2026-11-08:** [Moshi attempt 2](../verification/s3-moshi-result-20261108b.md)
+**PASS** on one H100: two native Opus duplex sessions through the deploy API/contained agent/
+unchanged gateway; non-silent output overlapped input; fresh generations 1 and 2; automatic
+restart and GPU-baseline guards; exactly two usage records; inner/outer cleanup confirmed,
+including independent terminal exit 137. Reservations are **$212.809999**, not billed spend.
+The second-stack check is complete. S3 remains active pending independent quickstart onboarding;
+S4 has not started. No new GPU authorization follows from this result. This supersedes older
+preparation/failure summaries below for the corrected probe's technical result only.
+
+**Latest S3 GPU attempt, 2026-11-08:** [Moshi run 1](../verification/s3-moshi-result-20261108.md)
+built on Modal and reached app readiness on one H100, then failed at the first probe with
+`AttributeError`; no completed session or duplex proof. Inner/outer cleanup confirmed (terminal
+exit 137). A real sphn API mismatch reproduces locally and is corrected; 11 focused CPU checks
+pass. No rerun. Attempt 2 needs fresh approval; stop/review scope if it fails. Reservations are
+**$202.809999**, not billed spend. S3 and outsider onboarding remain open. This result supersedes
+the preparation-only and old reservation summaries below.
+
+**Latest S3 preparation, 2026-11-08:** [Moshi Modal launcher and CPU rehearsal](../verification/s3-modal-launcher.md)
+are built. The shared job passed with real local Postgres, API deployment, contained agent,
+durable gateway, two echo sessions on fresh generations, two usage rows and cleanup. Provider
+lifecycle checks are fake-tested; no remote image build or GPU proof is claimed. Fresh approval
+and process-only test credentials remain required. Reservations remain **$192.809999**;
+S3 outsider onboarding and second-stack GPU proof are pending. This supersedes older preparation
+summaries below for the current task and reservation total.
+
+**Latest local build, 2026-11-08:** [B5 executable campaign preflight](../verification/app-launcher-preflight.md)
+implements the single-claim outer provider launcher and native voice job. Local
+WebSocket, fake-provider ownership/failure tests, actual pinned CPU-image entry,
+full Go race/vet and all 335 validation checks pass. The plan is implementation-
+ready; actual provider CPU/GPU checks and fresh run approval/credentials remain
+pending. Proposed additional compute reservation is $21.333333; no allowance or
+authorization was changed. Existing reservations remain **$150.143333**, not billed
+spend. No provider/GPU allocation occurred; MiniCPM-o remains paused.
+
+**Latest local preparation, 2026-11-08:** [container-entry proof and B5 plan](../verification/container-entry-preparation.md)
+passes inside an actual pinned CPU image: two admitted echo sessions, automatic
+fresh instances, inner app shutdown while the outer container remained alive,
+then confirmed outer removal. Receipt/spec binding, full Go race/vet and focused
+Python checks pass. The Qwen native 24 kHz/client-commit workload and a proposed
+$21.333333 compute envelope are pinned, but `launch_ready` is false: the outer
+provider launcher and voice-probe orchestration still need implementation/tests.
+No provider/GPU run or allowance/authorization change; reservations stay
+**$150.143333**, not billed spend. MiniCPM-o remains paused.
+
+**Latest local build, 2026-11-07:** [B4 warm pools/scaling](../verification/black-box-app-pool.md)
+passes an actual two-container CPU Docker gateway path: warm readiness, queued
+scale-up, bounded capacity, active-session pinning during surplus removal, usage
+and shutdown cleanup. Zero-warm and retained-failure paths pass locally. A shutdown
+cancellation failure was corrected with a bounded stop/no-relaunch regression;
+full Go race tests and vet pass. The authority remains single-process/in-memory.
+B5 real-model proof preparation is next; no GPU/cloud work or new spend occurred.
+Reservations remain **$150.143333**, not billed spend.
+
+**Latest local build, 2026-11-07:** [B3 admitted app gateway](../verification/black-box-app-gateway.md)
+passes the CPU command and actual Docker echo paths: declared capacity, connection
+pinning, opaque text/binary WebSocket proxying, timeouts, automatic drain/recycle
+and tenant/app session-minutes. `sema-app gateway` is runnable; full Go race and
+static checks pass. This is a single-process in-memory authority with a synced
+local usage journal, not durable multi-node ownership. B4 warm pools/scaling is
+next; other gateway transports and model/GPU proofs remain. No new cloud/GPU
+work; reservations remain **$150.143333**, not billed spend.
+
+**Latest local build, 2026-11-07:** [B2 replica execution](../verification/black-box-app-replica.md)
+is implemented. An actual digest-pinned CPU Docker echo app served text/binary
+WebSocket traffic, restarted into a fresh instance, shut down and was removed.
+`cmd/sema-app` runs an app spec with authenticated local management; the full Go
+race suite, vet and explicit Docker lifecycle checks pass. B3 admitted gateway
+sessions and automatic recycle are next; warm pools and GPU proof runs remain.
+No new GPU/cloud work or spend; reservations remain **$150.143333**, not billed
+spend. MiniCPM-o Gate A remains paused.
+
+**Current direction and local result, 2026-11-07:** [ADR-056](../adr/0056-black-box-realtime-app-contract.md)
+and [plan 11](../plan/11-black-box-app-platform.md) define the black-box base tier.
+The [app-spec validator and pinned Qwen example](../verification/black-box-app-spec.md)
+are implemented; `go test -race ./...` and `go vet ./...` pass locally. B2 replica
+execution, B3 pass-through gateway, B4 warm pools and B5 hardware proofs remain.
+MiniCPM-o Gate A is paused. Cumulative reservations remain **$150.143333**, not
+billed spend; no new hardware run or cloud resource. This supersedes the older
+same-date direction and stop summaries below for local base-tier engineering.
+
+**Latest checkpoint, 2026-11-07:** [v0.52 mandatory-release H100 gate](../verification/resident-session-release.md) failed at stage-2 `finished_output_ledger`; serving/capture/productive resident continuation passed. Native release and the continuous hour remain unproved. Both containers terminated and the engine stopped; reservations **$126.143333** (not billed spend). User requested recording and stopping, with no fixes or new runs. Wave 2 remains targeted at `RESIDENT_ONLY`; exact restore is parked. See the [continuation state](CONTINUATION_STATE.json).
+
+**Latest local work, 2026-11-06:** [worker readiness diagnostics](../verification/worker-readiness-diagnostics-20261106.md)
+adds experimental v0.29 / patch 30. The unchanged H100 failure remains unresolved: future native
+refusals now carry individual read-only predicates and settlement phase into failed validation
+reports. A CPU case proves a possible pending-turn-latch sequencing conflict, not the H100 cause.
+All 1,122 engine CPU, 194 validation and 20 handover tests pass. No new GPU work or spending
+authorization; full recovery and qualification remain open.
+
+**Cross-chat / Claude continuation:** read the concise
+[current task state](CONTINUATION_STATE.json) and [agent harness](../agent-harness.md).
+Native compaction hooks save portable Codex/Claude packets and arrange one successor writer;
+automatic activation requires the user's one-time hook trust review. Root `CLAUDE.md` is the
+alternate-agent entry point. The specific latest H100 result below supersedes older same-date
+summaries, including statements that the binding correction has not had a hardware retest.
+Local continuation verification: **20 handover tests pass**, alongside all **167 validation tests**;
+lint, formatting and diff checks pass. These are local checks, not a live automatic-compaction proof.
+
+**Latest completed hardware result, 2026-11-06:** [unchanged-profile v0.28 H100 check](../verification/settlement-binding-retest-20261106.md)
+failed safely at the initial worker readiness guard (`stage0_capture_model_work_pending`). Corrected
+native row binding passed the exact-image CPU canary, but loaded-model settlement/capture/resume was
+not reached. The grouped guard does not identify the exact pending condition. Both containers
+terminated; same GPU returned to 4 MiB. No workaround or retry. Reservations **$57.409995** under
+**$57.443328**; 167 local harness tests pass. Full Wave 2 and all-stage recovery remain open.
+
+**Latest hardware and local correction, 2026-11-06:** [settlement result](../verification/settlement-hardware-result-20261106.md).
+The v0.27 H100 attempt failed before capture/resume on an incorrect append-identity binding.
+Its raw failed report is preserved; both containers terminated and device memory returned to 4 MiB.
+The exact whole native row builder reproduces the wrong media-vs-outer-metadata check; **v0.28 / patch
+29** fixes it without weakening stale/alias/fence checks. **1,105 engine CPU tests** and **164 harness
+tests** pass. This correction and the latest exact-image row-binding canary have not been retested
+on cloud/GPU. No retry is admitted by the consumed attempt. Reservations are **$56.143328** under
+**$56.176661**, not verified billing. All-stage recovery and full Wave-2 qualification remain open.
+
+**Latest local implementation, 2026-11-06:** [explicit deferred host-sample settlement](../adr/0054-deferred-host-sample-settlement.md)
+is implemented in experimental **v0.27 / patch 28**, through the private frontend → core → worker
+route. **23 focused CPU checks** pass, including native host/RNG semantics, capture afterward and
+sticky uncertainty across timeout/partial failure/late success. The earlier v0.26 H100 resident
+comparison below remains valid for its original pins only; this changed candidate has no new GPU
+qualification. All-stage restore/application/activation and Wave-2 closeout remain open. No cloud
+work or budget change occurred in this local implementation.
+The complete current engine CPU suite passes **1,100 tests**; all **147 validation-harness tests**
+pass separately. Source/profile verification and complete patch reproduction pass.
+
 **Latest completed result, 2026-11-06:** [final bounded resident comparison](../verification/final-resident-comparison-20261106.md)
 **passed** actual-image CPU playback serialization and both H100 control/keep-pause-resume arms.
 Fresh completed audio, confirmed simulated playback and native input/output advancement passed in

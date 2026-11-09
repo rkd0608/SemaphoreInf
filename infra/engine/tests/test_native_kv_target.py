@@ -179,7 +179,7 @@ def target(source, vllm_source, kv, native_allocator, monkeypatch):
     c.core.scheduler.kv_cache_manager = manager
     params = SimpleNamespace(max_tokens=64, extra_args=None, skip_reading_prefix_cache=False)
     request = native_allocator.request.Request(
-        "resident-request",
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0",
         list(range(8)),
         params,
         None,

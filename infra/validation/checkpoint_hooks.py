@@ -126,6 +126,20 @@ def binding_transport_canary() -> dict:
     }
 
 
+SETTLING_SCENARIOS = ("settlement_capture", "settlement_resume")
+# Pinned MiniCPM-o 4.5 tts_config (revision eb4141de): hidden 768, 6,562 audio tokens and 4,096
+# positions; the codec slot and penalty windows are the engine's 16-code defaults.
+TALKER_MODEL = {
+    "hidden_size": 768,
+    "num_audio_tokens": 6562,
+    "codec_window": 16,
+    "penalty_window": 16,
+    "max_condition_rows": 4096,
+}
+STAGE_COMPONENT_TIMEOUT_S = 12
+CLOSING_SCENARIOS = (*SETTLING_SCENARIOS, "closure_resume")
+
+
 async def capture_components(orchestrator, request_ids: list[str]) -> dict:
     """Call implemented native utilities under their real keep-pause, returning metadata only."""
     session_id = orchestrator.session_manager._state_barrier_session
@@ -149,8 +163,34 @@ async def capture_components(orchestrator, request_ids: list[str]) -> dict:
     if type(binding_results) is not list or len(binding_results) != 1:
         raise RuntimeError("checkpoint_binding_ack_missing")
     binding = binding_results[0]
+    settlement = None
+    scenario = os.environ.get("SEMA_CHECKPOINT_SCENARIO")
+    utility = pool.clients[0].call_utility_async
+    evidence = {}
+    if scenario in CLOSING_SCENARIOS:
+        # Read-only boundary record in every closing arm, so passing and failing arms compare.
+        readiness = await utility("omni_stage0_settlement_readiness", request_ids, binding)
+        evidence["before"] = readiness.get("evidence")
+        if not readiness.get("ready"):
+            raise RuntimeError(readiness.get("refusal") or "checkpoint_boundary_not_ready")
+    if scenario == "closure_resume":
+        # Control arm: identical turn closure and pause, never settled or captured.
+        orchestrator._require_exclusive_state_control(session_id)
+        return {
+            "components": {},
+            "host_settlement": None,
+            "boundary_evidence": evidence,
+            "all_stage_checkpoint": False,
+            "target_restore_exercised": False,
+        }
+    if scenario in SETTLING_SCENARIOS:
+        settlement = await orchestrator.settle_dedicated_session(session_id, request_ids, binding)
+        after = await utility("omni_stage0_settlement_readiness", request_ids, binding)
+        evidence["after_settlement"] = after.get("evidence")
     reports = {}
-    for name in ("stage0", "ar_kv", "ar_request"):
+    # The settle-only A/B arm isolates settlement from capture; it never claims capture.
+    names = () if scenario == "settlement_resume" else ("stage0", "ar_kv", "ar_request")
+    for name in names:
         # Capture refusal is a failed check, never a successful empty checkpoint.
         try:
             result = await asyncio.wait_for(
@@ -181,8 +221,117 @@ async def capture_components(orchestrator, request_ids: list[str]) -> dict:
             if isinstance(exc, TimeoutError):
                 raise
             break
+    extra = {}
+    if scenario == "settlement_capture":
+        extra = await stage_components(orchestrator, request_ids, binding)
     orchestrator._require_exclusive_state_control(session_id)
-    return {"components": reports, "all_stage_checkpoint": False, "target_restore_exercised": False}
+    return {
+        "components": reports,
+        "host_settlement": settlement,
+        "boundary_evidence": evidence,
+        "all_stage_checkpoint": False,
+        "target_restore_exercised": False,
+        **extra,
+    }
+
+
+async def stage_components(orchestrator, request_ids: list[str], binding: dict) -> dict:
+    """Talker state, KV and request, Code2Wav evidence and request at one settled boundary.
+
+    Value-free request shapes are recorded too.
+
+    Each call is recorded with its outcome and never stops the others; the probe fails the run at
+    the end when any did not pass. A timed-out call may still be running, so it stops dispatch.
+    """
+    pools = {pool.stage_id: pool for pool in orchestrator.stage_pools}
+    talker = {
+        "session_id": binding.get("session_id"),
+        "profile_sha256": binding.get("profile_sha256"),
+        "model_revision": binding.get("model_revision"),
+        **TALKER_MODEL,
+    }
+    code2wav = {
+        "session_id": binding.get("session_id"),
+        "profile_sha256": binding.get("profile_sha256"),
+        "model_revision": binding.get("model_revision"),
+        "num_audio_tokens": TALKER_MODEL["num_audio_tokens"],
+    }
+    calls = (
+        ("talker_state", 1, "omni_capture_talker_component", (request_ids, talker)),
+        ("talker_kv", 1, "omni_capture_talker_kv_component", (request_ids, talker)),
+        ("talker_request", 1, "omni_capture_talker_request_component", (request_ids, talker)),
+        ("code2wav", 2, "omni_code2wav_boundary", (request_ids, binding.get("model_revision"))),
+        (
+            "code2wav_request",
+            2,
+            "omni_capture_code2wav_request_component",
+            (request_ids, code2wav),
+        ),
+    )
+    components, shapes = {}, {}
+    for key, stage, method, args in calls:
+        try:
+            result = await asyncio.wait_for(
+                pools[stage].clients[0].call_utility_async(method, *args),
+                timeout=STAGE_COMPONENT_TIMEOUT_S,
+            )
+            components[key] = _stage_receipt(key, result)
+        except Exception as exc:
+            components[key] = {
+                "status": "fail",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:1024],
+            }
+            if isinstance(exc, TimeoutError):
+                raise
+    for stage in (1, 2):
+        try:
+            shapes[str(stage)] = await asyncio.wait_for(
+                pools[stage]
+                .clients[0]
+                .call_utility_async("omni_describe_native_requests", request_ids),
+                timeout=STAGE_COMPONENT_TIMEOUT_S,
+            )
+        except Exception as exc:
+            shapes[str(stage)] = {
+                "status": "fail",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:1024],
+            }
+            if isinstance(exc, TimeoutError):
+                raise
+    return {"stage_components": components, "native_request_shapes": shapes}
+
+
+def _stage_receipt(key: str, result: dict) -> dict:
+    """Metadata only: digest-checked byte counts, never component bytes; evidence for Code2Wav."""
+    if key == "code2wav":
+        evidence = result.get("evidence") if type(result) is dict else None
+        ok = (
+            type(evidence) is dict
+            and evidence.get("request_state_absent") is True
+            and evidence.get("prefetch_absent") is True
+        )
+        return {
+            "status": "pass" if ok else "fail",
+            "request_state_absent": (evidence or {}).get("request_state_absent"),
+            "prefetch_absent": (evidence or {}).get("prefetch_absent"),
+            "prompt_key_present": isinstance((evidence or {}).get("prompt_key"), str),
+        }
+    data = result.get("component") if type(result) is dict else None
+    if not isinstance(data, bytes) or hashlib.sha256(data).hexdigest() != result.get("sha256"):
+        raise RuntimeError("checkpoint_component_commitment_mismatch")
+    if any(
+        result.get(k) is not False
+        for k in ("checkpoint_supported", "admission_eligible", "target_installed")
+    ):
+        raise RuntimeError("checkpoint_component_capability_claim")
+    return {
+        "status": "pass",
+        "bytes": len(data),
+        "sha256": result["sha256"],
+        "scope": result["scope"],
+    }
 
 
 def install(cls) -> None:
@@ -190,14 +339,65 @@ def install(cls) -> None:
     original = cls.inspect_session_state
 
     async def inspect(self, request_ids):
-        inventory = await original(self, request_ids)
         session_id = self.session_manager._state_barrier_session
-        if (
+        capture = bool(
             session_id
             and self.session_manager.runners[session_id].state_barrier.phase == "paused"
             and os.environ.get("SEMA_CHECKPOINT_SCENARIO") != "resident_baseline"
-        ):
+        )
+        settling = os.environ.get("SEMA_CHECKPOINT_SCENARIO") in SETTLING_SCENARIOS
+        try:
+            inventory = await original(self, request_ids)
+            inventory_error = None
+        except Exception as exc:
+            # Sweep mode: a read-only diagnostic's own size limit must not hide independent
+            # capture/resume evidence. The report keeps the failure and the probe fails the run.
+            if not (capture and settling) or "state_inventory_" not in str(exc):
+                raise
+            inventory_error = str(exc)[:1024]
+            inventory = {"stages": [], "native_inventory_error": inventory_error}
+        if capture:
+            if settling and inventory_error is None:
+                require_pending_samples(inventory, pending=True)
             inventory["validation_capture"] = await capture_components(self, request_ids)
+            if settling and inventory_error is None:
+                after = await original(self, request_ids)
+                require_pending_samples(after, pending=False)
+                inventory["validation_capture"]["real_cuda_pending_owner_before"] = True
+                inventory["validation_capture"]["pending_owner_drained_after"] = True
+            elif settling:
+                inventory["validation_capture"]["real_cuda_pending_owner_before"] = "unverified"
+                inventory["validation_capture"]["pending_owner_drained_after"] = "unverified"
         return inventory
 
     cls.inspect_session_state = inspect
+
+
+def require_pending_samples(inventory: dict, *, pending: bool) -> None:
+    """Require actual loaded-model CUDA work, then its absence under the same native pause."""
+    stages = [stage for stage in inventory.get("stages", []) if stage.get("stage_id") == 0]
+    if len(stages) != 1:
+        raise RuntimeError("checkpoint_settlement_stage0_inventory_missing")
+    stage = stages[0]
+    roots = [
+        root for root in stage.get("roots", []) if root.get("owner") == "stage0.pending_samples"
+    ]
+    if len(roots) != 1:
+        raise RuntimeError("checkpoint_settlement_pending_root_missing")
+    nodes = stage["nodes"]
+    node = nodes[roots[0]["node"]]
+    if not pending:
+        if node.get("kind") != "NoneType":
+            raise RuntimeError("checkpoint_settlement_pending_owner_not_drained")
+        return
+    if node.get("kind") != "owner" or node.get("schema") != "_MiniCPMO45PendingSamples":
+        raise RuntimeError("checkpoint_settlement_requires_real_pending_owner")
+    event = nodes[node["fields"]["event"]]
+    host = nodes[node["fields"]["host"]]
+    if (
+        event.get("schema") != "torch.cuda.streams.Event"
+        or host.get("kind") != "tensor"
+        or host.get("dtype") != "torch.int64"
+        or host.get("shape") != [1, 3]
+    ):
+        raise RuntimeError("checkpoint_settlement_requires_real_cuda_event_and_host_samples")

@@ -1,0 +1,1954 @@
+{
+  "bundle_sha256": "4b5a025d764a7d0d06a6c9296ab962f2761ce2e97a52a00d8ed339c8720b3f73",
+  "file_count": 103,
+  "manifest_sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.56-experimental",
+  "scope": "gate_a_continuous_native_session_not_qualification",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 2100,
+  "additional_compute_envelope_usd": 4.183333,
+  "prior_reserved_usd": 137.043333,
+  "cumulative_reserved_usd": 141.226666,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "installed release, census, source-identity and continuous-session canaries",
+    "one native session with the same identity for the requested duration",
+    "paced input gap <= 2.5 s, recurring output gap <= 90 s",
+    "device memory samples <= 10 s apart, <= 2 GiB growth after 300 s warmup, host RAM below 95 percent",
+    "mandatory native release at close (independent all-stage and frontend census)",
+    "separate slot-reuse verdict: a second session with real audio and its own release",
+    "duplex window reanchor count from the engine log"
+  ],
+  "unqualified": [
+    "production control plane and gateway integration",
+    "persistent private context or durable recovery",
+    "per-session allocator profile, density or latency SLO"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "require_native_release": true,
+  "scenario": "continuous_fail_fast",
+  "authorization_key": "campaign_v056_gate_a_fail_fast_3_authorization",
+  "requested_session_s": 900,
+  "reservation_id": "1f3240a8766d4530b598b71e070cfc57",
+  "phases": [
+    {
+      "run_id": "de971c9a3e0c44d1b414e3a0c2b39894",
+      "phase": "prepare",
+      "status": "pass",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 53,
+        "dependency_files": 39,
+        "bundle_inventory_sha256": "a5cf93d8de199fd2b0269539d1cabf9490fa86793e3ec92416e6c09b5bb444c3",
+        "validation_instrumentation_sha256": "2ef41f86cd248922fbfd4034b17f9838c57cf376f57acd29c277cdd4efa1db44",
+        "validation_worker_instrumentation_sha256": "b48fb0f1998bc6839f452f8c3c4824dfcdaee1f7bc0eda572dae61c5d38808a6",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "instrumentation_canary": {
+        "installed_orchestrator_manager_instrumentation_imported": true,
+        "native_session_append_counter_canary": true,
+        "native_serialized_playback_confirmation_canary": true,
+        "native_request_list_shape_canary": true,
+        "native_settlement_canary": false,
+        "native_ordered_close_handoff_canary": true,
+        "native_release_census_report_canary": true,
+        "native_release_source_identity_canary": true,
+        "continuous_session_canary": true,
+        "elapsed_s": 31.001,
+        "slow_import_trace_emitted": true
+      },
+      "bridge_canary": {
+        "scope": "CPU HTTP bridge with native error class and collaborator engine",
+        "query_success": true,
+        "positive_generation_refusal": true,
+        "unauthorized_refused": true
+      },
+      "binding_transport_canary": {
+        "scope": "CPU native MessagePack and WorkerWrapperBase with collaborator worker",
+        "named_rpc_roundtrip": true,
+        "insecure_serialization_enabled": false
+      },
+      "followup_stimulus": {
+        "source": "https://raw.githubusercontent.com/vllm-project/vllm-omni/5917730a4b02aedb44d374173cdc1b10484ccd52/tests/assets/minicpmo_4_5/soft_interrupt_16k.wav",
+        "wave_sha256": "cadae6d0ddc510310f16f8775d6379f30a5195369ccb54ff10a8e3f9a1f4a2ea",
+        "pcm_sha256": "72bbcd1d4787c937c7b7bd88830b61af261e361058145ec8bcc179e0195d326b",
+        "start_s": 0,
+        "end_s": 7,
+        "bytes": 224000
+      },
+      "versions": {
+        "vllm": "0.32.0",
+        "vllm-omni": "0.32.0",
+        "torch": "2.13.0+cu130",
+        "transformers": "5.19.0",
+        "HyperPyYAML": "1.2.2",
+        "ruamel.yaml": "0.18.16",
+        "stepaudio2-minicpmo": "0.1.1"
+      },
+      "decoder_symbols": [
+        "cosyvoice2.flow.decoder_dit.DiT",
+        "cosyvoice2.flow.flow.CausalMaskedDiffWithXvec",
+        "cosyvoice2.flow.flow_matching.CausalConditionalCFM",
+        "cosyvoice2.transformer.upsample_encoder_v2.UpsampleConformerEncoderV2"
+      ],
+      "download_bytes": 19991465261,
+      "sandbox_id": "sb-01M6WDCNWNNP07PS4BAPRDA4SR",
+      "pre_cleanup_exit_code": null,
+      "sandbox_terminated": true
+    },
+    {
+      "run_id": "de971c9a3e0c44d1b414e3a0c2b39894",
+      "phase": "gpu",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 53,
+        "dependency_files": 39,
+        "bundle_inventory_sha256": "a5cf93d8de199fd2b0269539d1cabf9490fa86793e3ec92416e6c09b5bb444c3",
+        "validation_instrumentation_sha256": "2ef41f86cd248922fbfd4034b17f9838c57cf376f57acd29c277cdd4efa1db44",
+        "validation_worker_instrumentation_sha256": "b48fb0f1998bc6839f452f8c3c4824dfcdaee1f7bc0eda572dae61c5d38808a6",
+        "production_image_qualified": false
+      },
+      "hardware_before": [
+        {
+          "name": "NVIDIA H100 80GB HBM3",
+          "uuid": "GPU-b6879b8e-9a23-400d-afa2-cec5d77a43f8",
+          "memory_total_mib": 81559,
+          "memory_used_mib": 4,
+          "gpu_utilization_pct": 0,
+          "cuda_name": "NVIDIA H100 80GB HBM3",
+          "cuda_total_memory_mib": 81071,
+          "cuda_uuid_verified": true
+        }
+      ],
+      "engine_stopped": true,
+      "startup_s": 211.248,
+      "probe": {
+        "status": "fail",
+        "gate": "A",
+        "scenario": "continuous_fail_fast",
+        "requested_s": 900,
+        "soak": {
+          "pass": false,
+          "engine_session_id": "duplex-a8655ef89e7240dbb0aaf8a0650be295",
+          "elapsed_s": 482.817,
+          "requested_s": 900,
+          "input_chunks": 477,
+          "audio_chunks": 141,
+          "max_input_gap_s": 7.449,
+          "max_output_gap_s": 25.893,
+          "errors": [
+            "input_cadence_gap"
+          ],
+          "memory_samples": [
+            {
+              "elapsed_s": 0.0,
+              "used_mib": 54073
+            },
+            {
+              "elapsed_s": 5.051,
+              "used_mib": 54073
+            },
+            {
+              "elapsed_s": 10.114,
+              "used_mib": 56679
+            },
+            {
+              "elapsed_s": 15.179,
+              "used_mib": 58761
+            },
+            {
+              "elapsed_s": 20.261,
+              "used_mib": 58761
+            },
+            {
+              "elapsed_s": 25.348,
+              "used_mib": 58761
+            },
+            {
+              "elapsed_s": 30.442,
+              "used_mib": 58761
+            },
+            {
+              "elapsed_s": 35.493,
+              "used_mib": 58761
+            },
+            {
+              "elapsed_s": 40.673,
+              "used_mib": 58763
+            },
+            {
+              "elapsed_s": 45.787,
+              "used_mib": 58763
+            },
+            {
+              "elapsed_s": 50.892,
+              "used_mib": 58765
+            },
+            {
+              "elapsed_s": 56.01,
+              "used_mib": 58765
+            },
+            {
+              "elapsed_s": 61.072,
+              "used_mib": 58765
+            },
+            {
+              "elapsed_s": 66.121,
+              "used_mib": 58765
+            },
+            {
+              "elapsed_s": 71.31,
+              "used_mib": 58767
+            },
+            {
+              "elapsed_s": 76.437,
+              "used_mib": 58767
+            },
+            {
+              "elapsed_s": 81.565,
+              "used_mib": 58767
+            },
+            {
+              "elapsed_s": 86.676,
+              "used_mib": 58769
+            },
+            {
+              "elapsed_s": 91.718,
+              "used_mib": 58769
+            },
+            {
+              "elapsed_s": 96.748,
+              "used_mib": 58769
+            },
+            {
+              "elapsed_s": 101.87,
+              "used_mib": 59271
+            },
+            {
+              "elapsed_s": 106.985,
+              "used_mib": 59271
+            },
+            {
+              "elapsed_s": 112.128,
+              "used_mib": 59271
+            },
+            {
+              "elapsed_s": 117.254,
+              "used_mib": 59273
+            },
+            {
+              "elapsed_s": 122.369,
+              "used_mib": 59273
+            },
+            {
+              "elapsed_s": 127.527,
+              "used_mib": 59273
+            },
+            {
+              "elapsed_s": 132.59,
+              "used_mib": 59275
+            },
+            {
+              "elapsed_s": 137.628,
+              "used_mib": 59275
+            },
+            {
+              "elapsed_s": 142.726,
+              "used_mib": 59275
+            },
+            {
+              "elapsed_s": 147.903,
+              "used_mib": 59275
+            },
+            {
+              "elapsed_s": 152.987,
+              "used_mib": 59277
+            },
+            {
+              "elapsed_s": 158.172,
+              "used_mib": 59277
+            },
+            {
+              "elapsed_s": 163.173,
+              "used_mib": 59279
+            },
+            {
+              "elapsed_s": 168.317,
+              "used_mib": 59279
+            },
+            {
+              "elapsed_s": 173.438,
+              "used_mib": 59279
+            },
+            {
+              "elapsed_s": 178.547,
+              "used_mib": 59279
+            },
+            {
+              "elapsed_s": 183.676,
+              "used_mib": 59281
+            },
+            {
+              "elapsed_s": 188.851,
+              "used_mib": 59845
+            },
+            {
+              "elapsed_s": 193.944,
+              "used_mib": 59845
+            },
+            {
+              "elapsed_s": 199.056,
+              "used_mib": 59847
+            },
+            {
+              "elapsed_s": 204.147,
+              "used_mib": 59847
+            },
+            {
+              "elapsed_s": 209.276,
+              "used_mib": 59847
+            },
+            {
+              "elapsed_s": 214.431,
+              "used_mib": 59849
+            },
+            {
+              "elapsed_s": 219.569,
+              "used_mib": 59849
+            },
+            {
+              "elapsed_s": 224.629,
+              "used_mib": 59849
+            },
+            {
+              "elapsed_s": 229.784,
+              "used_mib": 59851
+            },
+            {
+              "elapsed_s": 234.94,
+              "used_mib": 59851
+            },
+            {
+              "elapsed_s": 240.066,
+              "used_mib": 59851
+            },
+            {
+              "elapsed_s": 245.188,
+              "used_mib": 59851
+            },
+            {
+              "elapsed_s": 250.355,
+              "used_mib": 59853
+            },
+            {
+              "elapsed_s": 255.451,
+              "used_mib": 59853
+            },
+            {
+              "elapsed_s": 260.573,
+              "used_mib": 59855
+            },
+            {
+              "elapsed_s": 265.688,
+              "used_mib": 59855
+            },
+            {
+              "elapsed_s": 270.813,
+              "used_mib": 59855
+            },
+            {
+              "elapsed_s": 275.916,
+              "used_mib": 59855
+            },
+            {
+              "elapsed_s": 280.93,
+              "used_mib": 59857
+            },
+            {
+              "elapsed_s": 286.117,
+              "used_mib": 59857
+            },
+            {
+              "elapsed_s": 291.312,
+              "used_mib": 59859
+            },
+            {
+              "elapsed_s": 296.433,
+              "used_mib": 59859
+            },
+            {
+              "elapsed_s": 301.557,
+              "used_mib": 59859
+            },
+            {
+              "elapsed_s": 306.669,
+              "used_mib": 59859
+            },
+            {
+              "elapsed_s": 311.84,
+              "used_mib": 59861
+            },
+            {
+              "elapsed_s": 317.036,
+              "used_mib": 59861
+            },
+            {
+              "elapsed_s": 322.112,
+              "used_mib": 59863
+            },
+            {
+              "elapsed_s": 327.268,
+              "used_mib": 59863
+            },
+            {
+              "elapsed_s": 332.429,
+              "used_mib": 59863
+            },
+            {
+              "elapsed_s": 337.597,
+              "used_mib": 59863
+            },
+            {
+              "elapsed_s": 342.686,
+              "used_mib": 59865
+            },
+            {
+              "elapsed_s": 347.721,
+              "used_mib": 59865
+            },
+            {
+              "elapsed_s": 352.844,
+              "used_mib": 59865
+            },
+            {
+              "elapsed_s": 357.987,
+              "used_mib": 59867
+            },
+            {
+              "elapsed_s": 363.146,
+              "used_mib": 59867
+            },
+            {
+              "elapsed_s": 368.151,
+              "used_mib": 59867
+            },
+            {
+              "elapsed_s": 373.17,
+              "used_mib": 59869
+            },
+            {
+              "elapsed_s": 378.335,
+              "used_mib": 59869
+            },
+            {
+              "elapsed_s": 383.482,
+              "used_mib": 59869
+            },
+            {
+              "elapsed_s": 388.625,
+              "used_mib": 59871
+            },
+            {
+              "elapsed_s": 393.82,
+              "used_mib": 59871
+            },
+            {
+              "elapsed_s": 399.003,
+              "used_mib": 59871
+            },
+            {
+              "elapsed_s": 404.122,
+              "used_mib": 59873
+            },
+            {
+              "elapsed_s": 409.317,
+              "used_mib": 59873
+            },
+            {
+              "elapsed_s": 414.46,
+              "used_mib": 59873
+            },
+            {
+              "elapsed_s": 419.594,
+              "used_mib": 59875
+            },
+            {
+              "elapsed_s": 424.727,
+              "used_mib": 59875
+            },
+            {
+              "elapsed_s": 429.743,
+              "used_mib": 59875
+            },
+            {
+              "elapsed_s": 434.785,
+              "used_mib": 59877
+            },
+            {
+              "elapsed_s": 439.802,
+              "used_mib": 59877
+            },
+            {
+              "elapsed_s": 444.993,
+              "used_mib": 59877
+            },
+            {
+              "elapsed_s": 450.046,
+              "used_mib": 59879
+            },
+            {
+              "elapsed_s": 455.194,
+              "used_mib": 59879
+            },
+            {
+              "elapsed_s": 460.363,
+              "used_mib": 59879
+            },
+            {
+              "elapsed_s": 465.468,
+              "used_mib": 59881
+            },
+            {
+              "elapsed_s": 470.584,
+              "used_mib": 59881
+            },
+            {
+              "elapsed_s": 475.727,
+              "used_mib": 59881
+            },
+            {
+              "elapsed_s": 482.521,
+              "used_mib": 59881
+            }
+          ],
+          "memory_sample_coverage_sufficient": true,
+          "observed_device_used_bytes_p50": 62758322176,
+          "observed_device_used_bytes_p95": 62787682304,
+          "observed_device_used_bytes_max": 62789779456,
+          "host_memory_samples": [
+            {
+              "elapsed_s": 0.0,
+              "used_bytes": 16272695296,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 5.051,
+              "used_bytes": 16275984384,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 10.114,
+              "used_bytes": 16290652160,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 15.179,
+              "used_bytes": 16296849408,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 20.261,
+              "used_bytes": 16301793280,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 25.348,
+              "used_bytes": 16305958912,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 30.442,
+              "used_bytes": 16308289536,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 35.493,
+              "used_bytes": 16308342784,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 40.673,
+              "used_bytes": 16311222272,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 45.787,
+              "used_bytes": 16311455744,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 50.892,
+              "used_bytes": 16311484416,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 56.01,
+              "used_bytes": 16311517184,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 61.072,
+              "used_bytes": 16311541760,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 66.121,
+              "used_bytes": 16312217600,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 71.31,
+              "used_bytes": 16323391488,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 76.437,
+              "used_bytes": 16323411968,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 81.565,
+              "used_bytes": 16323444736,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 86.676,
+              "used_bytes": 16323727360,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 91.718,
+              "used_bytes": 16324595712,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 96.748,
+              "used_bytes": 16335138816,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 101.87,
+              "used_bytes": 16346288128,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 106.985,
+              "used_bytes": 16346308608,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 112.128,
+              "used_bytes": 16346648576,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 117.254,
+              "used_bytes": 16346673152,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 122.369,
+              "used_bytes": 16346722304,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 127.527,
+              "used_bytes": 16364924928,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 132.59,
+              "used_bytes": 16378609664,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 137.628,
+              "used_bytes": 16378630144,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 142.726,
+              "used_bytes": 16378650624,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 147.903,
+              "used_bytes": 16378671104,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 152.987,
+              "used_bytes": 16378695680,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 158.172,
+              "used_bytes": 16393809920,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 163.173,
+              "used_bytes": 16406114304,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 168.317,
+              "used_bytes": 16406134784,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 173.438,
+              "used_bytes": 16406155264,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 178.547,
+              "used_bytes": 16406175744,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 183.676,
+              "used_bytes": 16406196224,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 188.851,
+              "used_bytes": 16429318144,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 193.944,
+              "used_bytes": 16437768192,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 199.056,
+              "used_bytes": 16437792768,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 204.147,
+              "used_bytes": 16437813248,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 209.276,
+              "used_bytes": 16437833728,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 214.431,
+              "used_bytes": 16437854208,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 219.569,
+              "used_bytes": 16492122112,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 224.629,
+              "used_bytes": 16471334912,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 229.784,
+              "used_bytes": 16471355392,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 234.94,
+              "used_bytes": 16471375872,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 240.066,
+              "used_bytes": 16471400448,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 245.188,
+              "used_bytes": 16471416832,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 250.355,
+              "used_bytes": 16524177408,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 255.451,
+              "used_bytes": 16530014208,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 260.573,
+              "used_bytes": 16530034688,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 265.688,
+              "used_bytes": 16530055168,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 270.813,
+              "used_bytes": 16530079744,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 275.916,
+              "used_bytes": 16539246592,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 280.93,
+              "used_bytes": 16611991552,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 286.117,
+              "used_bytes": 16569135104,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 291.312,
+              "used_bytes": 16569155584,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 296.433,
+              "used_bytes": 16569176064,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 301.557,
+              "used_bytes": 16569200640,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 306.669,
+              "used_bytes": 16587567104,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 311.84,
+              "used_bytes": 16857391104,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 317.036,
+              "used_bytes": 16656265216,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 322.112,
+              "used_bytes": 16656285696,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 327.268,
+              "used_bytes": 16656306176,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 332.429,
+              "used_bytes": 16656326656,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 337.597,
+              "used_bytes": 16644501504,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 342.686,
+              "used_bytes": 16800649216,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 347.721,
+              "used_bytes": 16727064576,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 352.844,
+              "used_bytes": 16727085056,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 357.987,
+              "used_bytes": 16727105536,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 363.146,
+              "used_bytes": 16727134208,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 368.151,
+              "used_bytes": 16860229632,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 373.17,
+              "used_bytes": 16990240768,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 378.335,
+              "used_bytes": 16832188416,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 383.482,
+              "used_bytes": 16832208896,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 388.625,
+              "used_bytes": 16832229376,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 393.82,
+              "used_bytes": 16832253952,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 399.003,
+              "used_bytes": 17159790592,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 404.122,
+              "used_bytes": 17093222400,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 409.317,
+              "used_bytes": 16838193152,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 414.46,
+              "used_bytes": 16890990592,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 419.594,
+              "used_bytes": 16838238208,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 424.727,
+              "used_bytes": 16892100608,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 429.743,
+              "used_bytes": 16972144640,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 434.785,
+              "used_bytes": 17305944064,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 439.802,
+              "used_bytes": 17082650624,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 444.993,
+              "used_bytes": 17139339264,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 450.046,
+              "used_bytes": 17082736640,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 455.194,
+              "used_bytes": 17140609024,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 460.363,
+              "used_bytes": 17507770368,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 465.468,
+              "used_bytes": 17653571584,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 470.584,
+              "used_bytes": 17220780032,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 475.727,
+              "used_bytes": 17160458240,
+              "limit_bytes": 34359738368
+            },
+            {
+              "elapsed_s": 482.521,
+              "used_bytes": 17221447680,
+              "limit_bytes": 34359738368
+            }
+          ],
+          "host_memory_peak_bytes": 17653571584,
+          "measurement_scope": "whole_device_single_session_including_engine_preallocation",
+          "per_session_allocator_reservation_verified": false,
+          "packable": false,
+          "native_release_confirmed": true
+        },
+        "native_release_status": "pass",
+        "slot_reuse": {
+          "status": "pass",
+          "audio_bytes": 134400,
+          "native_release_confirmed": true,
+          "errors": []
+        },
+        "qualification_complete": false,
+        "scope": "one continuous native session, local test authority, simulated playback clock; whole-device memory, not a per-session allocator profile",
+        "hardware": [
+          {
+            "name": "NVIDIA H100 80GB HBM3",
+            "uuid": "GPU-b6879b8e-9a23-400d-afa2-cec5d77a43f8",
+            "memory_total_mib": 81559,
+            "memory_used_mib": 59883,
+            "gpu_utilization_pct": 45,
+            "cuda_name": "NVIDIA H100 80GB HBM3",
+            "cuda_total_memory_mib": 81071,
+            "cuda_uuid_verified": true
+          }
+        ]
+      },
+      "duplex_window_reanchors": 0,
+      "last_progress": {
+        "pass": false,
+        "engine_session_id": "duplex-a8655ef89e7240dbb0aaf8a0650be295",
+        "elapsed_s": 482.521,
+        "requested_s": 900,
+        "input_chunks": 477,
+        "audio_chunks": 141,
+        "max_input_gap_s": 7.449,
+        "max_output_gap_s": 25.893,
+        "errors": [
+          "input_cadence_gap"
+        ],
+        "memory_samples": [
+          {
+            "elapsed_s": 0.0,
+            "used_mib": 54073
+          },
+          {
+            "elapsed_s": 5.051,
+            "used_mib": 54073
+          },
+          {
+            "elapsed_s": 10.114,
+            "used_mib": 56679
+          },
+          {
+            "elapsed_s": 15.179,
+            "used_mib": 58761
+          },
+          {
+            "elapsed_s": 20.261,
+            "used_mib": 58761
+          },
+          {
+            "elapsed_s": 25.348,
+            "used_mib": 58761
+          },
+          {
+            "elapsed_s": 30.442,
+            "used_mib": 58761
+          },
+          {
+            "elapsed_s": 35.493,
+            "used_mib": 58761
+          },
+          {
+            "elapsed_s": 40.673,
+            "used_mib": 58763
+          },
+          {
+            "elapsed_s": 45.787,
+            "used_mib": 58763
+          },
+          {
+            "elapsed_s": 50.892,
+            "used_mib": 58765
+          },
+          {
+            "elapsed_s": 56.01,
+            "used_mib": 58765
+          },
+          {
+            "elapsed_s": 61.072,
+            "used_mib": 58765
+          },
+          {
+            "elapsed_s": 66.121,
+            "used_mib": 58765
+          },
+          {
+            "elapsed_s": 71.31,
+            "used_mib": 58767
+          },
+          {
+            "elapsed_s": 76.437,
+            "used_mib": 58767
+          },
+          {
+            "elapsed_s": 81.565,
+            "used_mib": 58767
+          },
+          {
+            "elapsed_s": 86.676,
+            "used_mib": 58769
+          },
+          {
+            "elapsed_s": 91.718,
+            "used_mib": 58769
+          },
+          {
+            "elapsed_s": 96.748,
+            "used_mib": 58769
+          },
+          {
+            "elapsed_s": 101.87,
+            "used_mib": 59271
+          },
+          {
+            "elapsed_s": 106.985,
+            "used_mib": 59271
+          },
+          {
+            "elapsed_s": 112.128,
+            "used_mib": 59271
+          },
+          {
+            "elapsed_s": 117.254,
+            "used_mib": 59273
+          },
+          {
+            "elapsed_s": 122.369,
+            "used_mib": 59273
+          },
+          {
+            "elapsed_s": 127.527,
+            "used_mib": 59273
+          },
+          {
+            "elapsed_s": 132.59,
+            "used_mib": 59275
+          },
+          {
+            "elapsed_s": 137.628,
+            "used_mib": 59275
+          },
+          {
+            "elapsed_s": 142.726,
+            "used_mib": 59275
+          },
+          {
+            "elapsed_s": 147.903,
+            "used_mib": 59275
+          },
+          {
+            "elapsed_s": 152.987,
+            "used_mib": 59277
+          },
+          {
+            "elapsed_s": 158.172,
+            "used_mib": 59277
+          },
+          {
+            "elapsed_s": 163.173,
+            "used_mib": 59279
+          },
+          {
+            "elapsed_s": 168.317,
+            "used_mib": 59279
+          },
+          {
+            "elapsed_s": 173.438,
+            "used_mib": 59279
+          },
+          {
+            "elapsed_s": 178.547,
+            "used_mib": 59279
+          },
+          {
+            "elapsed_s": 183.676,
+            "used_mib": 59281
+          },
+          {
+            "elapsed_s": 188.851,
+            "used_mib": 59845
+          },
+          {
+            "elapsed_s": 193.944,
+            "used_mib": 59845
+          },
+          {
+            "elapsed_s": 199.056,
+            "used_mib": 59847
+          },
+          {
+            "elapsed_s": 204.147,
+            "used_mib": 59847
+          },
+          {
+            "elapsed_s": 209.276,
+            "used_mib": 59847
+          },
+          {
+            "elapsed_s": 214.431,
+            "used_mib": 59849
+          },
+          {
+            "elapsed_s": 219.569,
+            "used_mib": 59849
+          },
+          {
+            "elapsed_s": 224.629,
+            "used_mib": 59849
+          },
+          {
+            "elapsed_s": 229.784,
+            "used_mib": 59851
+          },
+          {
+            "elapsed_s": 234.94,
+            "used_mib": 59851
+          },
+          {
+            "elapsed_s": 240.066,
+            "used_mib": 59851
+          },
+          {
+            "elapsed_s": 245.188,
+            "used_mib": 59851
+          },
+          {
+            "elapsed_s": 250.355,
+            "used_mib": 59853
+          },
+          {
+            "elapsed_s": 255.451,
+            "used_mib": 59853
+          },
+          {
+            "elapsed_s": 260.573,
+            "used_mib": 59855
+          },
+          {
+            "elapsed_s": 265.688,
+            "used_mib": 59855
+          },
+          {
+            "elapsed_s": 270.813,
+            "used_mib": 59855
+          },
+          {
+            "elapsed_s": 275.916,
+            "used_mib": 59855
+          },
+          {
+            "elapsed_s": 280.93,
+            "used_mib": 59857
+          },
+          {
+            "elapsed_s": 286.117,
+            "used_mib": 59857
+          },
+          {
+            "elapsed_s": 291.312,
+            "used_mib": 59859
+          },
+          {
+            "elapsed_s": 296.433,
+            "used_mib": 59859
+          },
+          {
+            "elapsed_s": 301.557,
+            "used_mib": 59859
+          },
+          {
+            "elapsed_s": 306.669,
+            "used_mib": 59859
+          },
+          {
+            "elapsed_s": 311.84,
+            "used_mib": 59861
+          },
+          {
+            "elapsed_s": 317.036,
+            "used_mib": 59861
+          },
+          {
+            "elapsed_s": 322.112,
+            "used_mib": 59863
+          },
+          {
+            "elapsed_s": 327.268,
+            "used_mib": 59863
+          },
+          {
+            "elapsed_s": 332.429,
+            "used_mib": 59863
+          },
+          {
+            "elapsed_s": 337.597,
+            "used_mib": 59863
+          },
+          {
+            "elapsed_s": 342.686,
+            "used_mib": 59865
+          },
+          {
+            "elapsed_s": 347.721,
+            "used_mib": 59865
+          },
+          {
+            "elapsed_s": 352.844,
+            "used_mib": 59865
+          },
+          {
+            "elapsed_s": 357.987,
+            "used_mib": 59867
+          },
+          {
+            "elapsed_s": 363.146,
+            "used_mib": 59867
+          },
+          {
+            "elapsed_s": 368.151,
+            "used_mib": 59867
+          },
+          {
+            "elapsed_s": 373.17,
+            "used_mib": 59869
+          },
+          {
+            "elapsed_s": 378.335,
+            "used_mib": 59869
+          },
+          {
+            "elapsed_s": 383.482,
+            "used_mib": 59869
+          },
+          {
+            "elapsed_s": 388.625,
+            "used_mib": 59871
+          },
+          {
+            "elapsed_s": 393.82,
+            "used_mib": 59871
+          },
+          {
+            "elapsed_s": 399.003,
+            "used_mib": 59871
+          },
+          {
+            "elapsed_s": 404.122,
+            "used_mib": 59873
+          },
+          {
+            "elapsed_s": 409.317,
+            "used_mib": 59873
+          },
+          {
+            "elapsed_s": 414.46,
+            "used_mib": 59873
+          },
+          {
+            "elapsed_s": 419.594,
+            "used_mib": 59875
+          },
+          {
+            "elapsed_s": 424.727,
+            "used_mib": 59875
+          },
+          {
+            "elapsed_s": 429.743,
+            "used_mib": 59875
+          },
+          {
+            "elapsed_s": 434.785,
+            "used_mib": 59877
+          },
+          {
+            "elapsed_s": 439.802,
+            "used_mib": 59877
+          },
+          {
+            "elapsed_s": 444.993,
+            "used_mib": 59877
+          },
+          {
+            "elapsed_s": 450.046,
+            "used_mib": 59879
+          },
+          {
+            "elapsed_s": 455.194,
+            "used_mib": 59879
+          },
+          {
+            "elapsed_s": 460.363,
+            "used_mib": 59879
+          },
+          {
+            "elapsed_s": 465.468,
+            "used_mib": 59881
+          },
+          {
+            "elapsed_s": 470.584,
+            "used_mib": 59881
+          },
+          {
+            "elapsed_s": 475.727,
+            "used_mib": 59881
+          },
+          {
+            "elapsed_s": 482.521,
+            "used_mib": 59881
+          }
+        ],
+        "memory_sample_coverage_sufficient": true,
+        "observed_device_used_bytes_p50": 62758322176,
+        "observed_device_used_bytes_p95": 62787682304,
+        "observed_device_used_bytes_max": 62789779456,
+        "host_memory_samples": [
+          {
+            "elapsed_s": 0.0,
+            "used_bytes": 16272695296,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 5.051,
+            "used_bytes": 16275984384,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 10.114,
+            "used_bytes": 16290652160,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 15.179,
+            "used_bytes": 16296849408,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 20.261,
+            "used_bytes": 16301793280,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 25.348,
+            "used_bytes": 16305958912,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 30.442,
+            "used_bytes": 16308289536,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 35.493,
+            "used_bytes": 16308342784,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 40.673,
+            "used_bytes": 16311222272,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 45.787,
+            "used_bytes": 16311455744,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 50.892,
+            "used_bytes": 16311484416,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 56.01,
+            "used_bytes": 16311517184,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 61.072,
+            "used_bytes": 16311541760,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 66.121,
+            "used_bytes": 16312217600,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 71.31,
+            "used_bytes": 16323391488,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 76.437,
+            "used_bytes": 16323411968,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 81.565,
+            "used_bytes": 16323444736,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 86.676,
+            "used_bytes": 16323727360,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 91.718,
+            "used_bytes": 16324595712,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 96.748,
+            "used_bytes": 16335138816,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 101.87,
+            "used_bytes": 16346288128,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 106.985,
+            "used_bytes": 16346308608,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 112.128,
+            "used_bytes": 16346648576,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 117.254,
+            "used_bytes": 16346673152,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 122.369,
+            "used_bytes": 16346722304,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 127.527,
+            "used_bytes": 16364924928,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 132.59,
+            "used_bytes": 16378609664,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 137.628,
+            "used_bytes": 16378630144,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 142.726,
+            "used_bytes": 16378650624,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 147.903,
+            "used_bytes": 16378671104,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 152.987,
+            "used_bytes": 16378695680,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 158.172,
+            "used_bytes": 16393809920,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 163.173,
+            "used_bytes": 16406114304,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 168.317,
+            "used_bytes": 16406134784,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 173.438,
+            "used_bytes": 16406155264,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 178.547,
+            "used_bytes": 16406175744,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 183.676,
+            "used_bytes": 16406196224,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 188.851,
+            "used_bytes": 16429318144,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 193.944,
+            "used_bytes": 16437768192,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 199.056,
+            "used_bytes": 16437792768,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 204.147,
+            "used_bytes": 16437813248,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 209.276,
+            "used_bytes": 16437833728,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 214.431,
+            "used_bytes": 16437854208,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 219.569,
+            "used_bytes": 16492122112,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 224.629,
+            "used_bytes": 16471334912,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 229.784,
+            "used_bytes": 16471355392,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 234.94,
+            "used_bytes": 16471375872,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 240.066,
+            "used_bytes": 16471400448,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 245.188,
+            "used_bytes": 16471416832,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 250.355,
+            "used_bytes": 16524177408,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 255.451,
+            "used_bytes": 16530014208,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 260.573,
+            "used_bytes": 16530034688,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 265.688,
+            "used_bytes": 16530055168,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 270.813,
+            "used_bytes": 16530079744,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 275.916,
+            "used_bytes": 16539246592,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 280.93,
+            "used_bytes": 16611991552,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 286.117,
+            "used_bytes": 16569135104,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 291.312,
+            "used_bytes": 16569155584,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 296.433,
+            "used_bytes": 16569176064,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 301.557,
+            "used_bytes": 16569200640,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 306.669,
+            "used_bytes": 16587567104,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 311.84,
+            "used_bytes": 16857391104,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 317.036,
+            "used_bytes": 16656265216,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 322.112,
+            "used_bytes": 16656285696,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 327.268,
+            "used_bytes": 16656306176,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 332.429,
+            "used_bytes": 16656326656,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 337.597,
+            "used_bytes": 16644501504,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 342.686,
+            "used_bytes": 16800649216,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 347.721,
+            "used_bytes": 16727064576,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 352.844,
+            "used_bytes": 16727085056,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 357.987,
+            "used_bytes": 16727105536,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 363.146,
+            "used_bytes": 16727134208,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 368.151,
+            "used_bytes": 16860229632,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 373.17,
+            "used_bytes": 16990240768,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 378.335,
+            "used_bytes": 16832188416,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 383.482,
+            "used_bytes": 16832208896,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 388.625,
+            "used_bytes": 16832229376,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 393.82,
+            "used_bytes": 16832253952,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 399.003,
+            "used_bytes": 17159790592,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 404.122,
+            "used_bytes": 17093222400,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 409.317,
+            "used_bytes": 16838193152,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 414.46,
+            "used_bytes": 16890990592,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 419.594,
+            "used_bytes": 16838238208,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 424.727,
+            "used_bytes": 16892100608,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 429.743,
+            "used_bytes": 16972144640,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 434.785,
+            "used_bytes": 17305944064,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 439.802,
+            "used_bytes": 17082650624,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 444.993,
+            "used_bytes": 17139339264,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 450.046,
+            "used_bytes": 17082736640,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 455.194,
+            "used_bytes": 17140609024,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 460.363,
+            "used_bytes": 17507770368,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 465.468,
+            "used_bytes": 17653571584,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 470.584,
+            "used_bytes": 17220780032,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 475.727,
+            "used_bytes": 17160458240,
+            "limit_bytes": 34359738368
+          },
+          {
+            "elapsed_s": 482.521,
+            "used_bytes": 17221447680,
+            "limit_bytes": 34359738368
+          }
+        ],
+        "host_memory_peak_bytes": 17653571584,
+        "measurement_scope": "whole_device_single_session_including_engine_preallocation",
+        "per_session_allocator_reservation_verified": false,
+        "packable": false,
+        "progress_write_failures": 0
+      },
+      "engine_log_tail": "\u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/speech/batch, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/generate, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/audio/voices/{name}, Methods: DELETE\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/step, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/reset, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/close, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/realtime/sessions/{session_id}/status, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /health, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/models, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/images/generations, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/images/edits, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/sync, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}, Methods: DELETE\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/videos/{video_id}/content, Methods: GET\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/omni/sleep, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:195]\u001b[0m Route: /v1/omni/wakeup, Methods: POST\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/audio/speech/stream, Endpoint: streaming_speech\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/video/chat/stream, Endpoint: streaming_video_chat\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime/video, Endpoint: streaming_video_output\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime, Endpoint: realtime_websocket\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/duplex, Endpoint: duplex_websocket\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:26\u001b[0m \u001b[90m[launcher.py:206]\u001b[0m Route: /v1/realtime/robot/openpi, Endpoint: realtime_robot_openpi\nINFO:     Started server process [13]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     127.0.0.1:42865 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     127.0.0.1:62391 - \"WebSocket /v1/realtime?duplex=1\" [accepted]\nINFO:     connection open\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[33mWARNING\u001b[0m \u001b[90m11-08 01:51:35\u001b[0m \u001b[90m[minicpmo_4_5_code2wav.py:233]\u001b[0m Reference audio is 6.02s, truncating to the 6.00s window (set ``ref_audio_max_seconds`` to keep more).\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:51:41\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-4c9252e8 total=3.36s engine=3.36s stages=[0:2.26s,1:2.51s,2:12.46s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:52:09\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-1c054c3f total=5.82s engine=5.82s stages=[0:2.21s,1:2.52s,2:40.89s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:52:40\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-d367ae6f total=4.92s engine=4.92s stages=[0:2.42s,1:3.18s,2:71.03s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:53:10\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-e63f7bd2 total=6.52s engine=6.52s stages=[0:2.58s,1:2.95s,2:101.64s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:53:40\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-8215d2e5 total=6.60s engine=6.60s stages=[0:2.65s,1:3.44s,2:131.71s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:54:10\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-cba99b56 total=6.56s engine=6.56s stages=[0:2.48s,1:3.07s,2:161.69s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:54:40\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-e433d83d total=6.64s engine=6.64s stages=[0:2.45s,1:3.36s,2:191.81s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:55:09\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-af83b4d9 total=5.91s engine=5.91s stages=[0:2.70s,1:2.79s,2:220.99s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:55:41\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-c38c948f total=7.29s engine=7.29s stages=[0:2.87s,1:4.89s,2:252.46s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:56:11\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-600b0f78 total=7.23s engine=7.23s stages=[0:2.88s,1:3.66s,2:282.32s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:56:42\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-378fed7e total=7.47s engine=7.47s stages=[0:3.50s,1:6.64s,2:313.64s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:57:12\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-2e99370e total=7.48s engine=7.48s stages=[0:3.12s,1:7.27s,2:343.47s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:57:43\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-9d41915c total=8.23s engine=8.23s stages=[0:3.32s,1:8.12s,2:374.29s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:58:13\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-e57992cf total=7.87s engine=7.87s stages=[0:3.81s,1:8.63s,2:405.02s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:58:45\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-25901adf total=10.24s engine=10.24s stages=[0:3.76s,1:12.21s,2:436.39s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:16\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-a8655ef89e7240dbb0aaf8a0650be295-0-4f9df273 total=9.46s engine=9.46s stages=[0:3.89s,1:15.02s,2:467.58s] transfers=[0->1=0.00ms,1->2=0.00ms]\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:31\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:32\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:32\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:32\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\nINFO:     127.0.0.1:48139 - \"WebSocket /v1/realtime?duplex=1\" [accepted]\nINFO:     connection open\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[33mWARNING\u001b[0m \u001b[90m11-08 01:59:32\u001b[0m \u001b[90m[minicpmo_4_5_code2wav.py:233]\u001b[0m Reference audio is 6.02s, truncating to the 6.00s window (set ``ref_audio_max_seconds`` to keep more).\nINFO:     127.0.0.1:46808 - \"WebSocket /v1/realtime?duplex=1&autostart=0\" [accepted]\nINFO:     connection open\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[stats.py:947]\u001b[0m [OmniTiming] req=resp-duplex-d7bc8adf1dc74b6093a8a03722996e68-0-6e988215 total=1.69s engine=1.69s stages=[0:0.80s,1:1.04s] transfers=[0->1=0.00ms]\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_NEW\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to PAUSED_ALL\n\u001b[0;36m(StageEngineCoreProc_stage2_replica0 pid=266)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\n\u001b[0;36m(StageEngineCoreProc_stage1_replica0 pid=156)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\n\u001b[0;36m(StageEngineCoreProc_stage0_replica0 pid=48)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:34\u001b[0m \u001b[90m[scheduler.py:2756]\u001b[0m setting pause state to UNPAUSED\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[launcher.py:254]\u001b[0m [shutdown] API server: shutdown triggered\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[launcher.py:270]\u001b[0m [shutdown] API server: stopping engine client mode=abort timeout=0s\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[omni_base.py:800]\u001b[0m [DuplexOmni] Shutting down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[omni_engine_base.py:928]\u001b[0m [OmniEngine] Shutting down Orchestrator\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[orchestrator.py:588]\u001b[0m [Orchestrator] Received shutdown signal\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[orchestrator.py:3421]\u001b[0m [Orchestrator] Shutting down all 3 client(s)\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:772]\u001b[0m [shutdown] MPClient: stopping engine manager\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage0_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:774]\u001b[0m [shutdown] MPClient: engine manager stopped\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:775]\u001b[0m [shutdown] MPClient: cleaning up background resources\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:777]\u001b[0m [shutdown] MPClient: complete\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 0 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage1_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 1 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[core_client.py:770]\u001b[0m [shutdown] MPClient: start timeout=default\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:35\u001b[0m \u001b[90m[utils.py:628]\u001b[0m [shutdown] Process manager: send sigterm to process StageEngineCoreProc_stage2_replica0\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:36\u001b[0m \u001b[90m[stage_pool.py:1583]\u001b[0m [StagePool] Stage 2 replica 0 shut down\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:36\u001b[0m \u001b[90m[launcher.py:279]\u001b[0m [shutdown] API server: engine client stopped\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:36\u001b[0m \u001b[90m[launcher.py:282]\u001b[0m [shutdown] API server: signalling HTTP server shutdown\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:36\u001b[0m \u001b[90m[launcher.py:304]\u001b[0m [shutdown] API server: shutting down FastAPI HTTP server\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\n\u001b[0;36m(APIServer pid=13)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 01:59:36\u001b[0m \u001b[90m[omni_base.py:800]\u001b[0m [DuplexOmni] Shutting down\n/usr/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 3 leaked semaphore objects to clean up at shutdown\n  warnings.warn('resource_tracker: There appear to be %d '\n",
+      "hardware_after": [
+        {
+          "name": "NVIDIA H100 80GB HBM3",
+          "uuid": "GPU-b6879b8e-9a23-400d-afa2-cec5d77a43f8",
+          "memory_total_mib": 81559,
+          "memory_used_mib": 4,
+          "gpu_utilization_pct": 0,
+          "cuda_name": "NVIDIA H100 80GB HBM3",
+          "cuda_total_memory_mib": 81071,
+          "cuda_uuid_verified": true
+        }
+      ],
+      "sandbox_id": "sb-X12PDJUD63JDrUockkgT96",
+      "pre_cleanup_exit_code": null,
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cloud_contact_attempted": true
+}

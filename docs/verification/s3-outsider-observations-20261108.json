@@ -1,0 +1,45 @@
+{
+  "status": "partial_observations_not_independent_acceptance",
+  "tester": "user volunteered; implementation independence not yet confirmed by tester",
+  "user_report": "User reported exiting the onboarding shell during handoff preparation.",
+  "resource_id": "app-proof-s3-outsider-76773620bd74-local-cpu-onboarding",
+  "quickstart_sha256": "8d44f302c0908e377846286ff2dbf6944993a7aafebe5393b66a23e525f857cc",
+  "cleanup_issue": "Read-only check after reported exit found all three registered sema-app processes, isolated Postgres and one exact-labelled Docker container still running. No independent test-step transcript or unaided declaration supplied.",
+  "database_observations": {
+    "apps": [
+      {
+        "app": "echo",
+        "state": "active",
+        "version": 1
+      }
+    ],
+    "sessions": [
+      {
+        "session_id": "136b309e398f24413d8da130bb4b802b",
+        "app": "echo",
+        "generation": 1,
+        "state": "ended",
+        "end_reason": "closed"
+      }
+    ],
+    "usage": [
+      {
+        "session_id": "136b309e398f24413d8da130bb4b802b",
+        "app": "echo",
+        "session_minutes": 3.931666666666667e-05
+      }
+    ]
+  },
+  "registered_process_observation": [
+    "13645 13571 13645 /private/tmp/sema-s3-native",
+    "13647 13571 13647 /private/tmp/sema-s3-native",
+    "13648 13571 13648 /private/tmp/sema-s3-native"
+  ],
+  "cleanup_observations": {
+    "method": "Exact wrapper child shell PID13661 still existed after user-reported exit; ignored SIGTERM, closed by SIGHUP. Wrapper then performed normal cleanup. No unrelated processes/containers touched.",
+    "registered_processes_and_wrapper_gone": true,
+    "exact_labelled_containers_remaining": 0,
+    "isolated_postgres_directory_removed": true,
+    "resource_registry_resolved": true
+  }
+}

@@ -503,7 +503,7 @@
     {
       "path": "vllm_omni/engine/duplex/session/runner.py",
       "class": "DuplexSessionRunner",
-      "source_sha256": "1579672254a22002c6133e66dc1bef5468e17bfed35d31a52ee656c15778822b",
+      "source_sha256": "b0628d95d68c205598be4f6e8b3bd5848edeee2f1a14fe83df45219c598c81fd",
       "base_classes": [],
       "fields": {
         "_applied_tool_call_settlements": {
@@ -819,7 +819,7 @@
     {
       "path": "vllm_omni/engine/duplex/session/quiesce.py",
       "class": "DedicatedTurnBarrier",
-      "source_sha256": "47400cfa0c9390f8a8845d8f058a5703714c2d38da20d689791784a4acee7259",
+      "source_sha256": "65f6e37ea5f6c1ed52eae8973c7ec6a6f479cc3ab55b084d101d005274c051b9",
       "base_classes": [],
       "fields": {
         "_lock": {
@@ -873,6 +873,14 @@
         "watermark": {
           "disposition": "recreate",
           "reason": "Rebind the trusted runtime collaborator on the destination; preserve any separately inventoried owned state."
+        },
+        "settlement_uncertain": {
+          "disposition": "settle_before_barrier",
+          "reason": "Host-settlement receipt/retained owner; uncertainty blocks inference, capture, resume and close reuse until process retirement. Not portable checkpoint state."
+        },
+        "settlement_receipt": {
+          "disposition": "settle_before_barrier",
+          "reason": "Host-settlement receipt/retained owner; uncertainty blocks inference, capture, resume and close reuse until process retirement. Not portable checkpoint state."
         }
       }
     },
@@ -1795,7 +1803,7 @@
     {
       "path": "vllm_omni/engine/duplex/session/manager.py",
       "class": "DuplexSessionManager",
-      "source_sha256": "0ed3ebc74afb7890fedb31caa4ee8e9f7362382545573248d827bd3dbbb4506a",
+      "source_sha256": "8c30d16f0a287acddbdb22bd7b04dd7706067e1b1030fedf2b01a7c2295e3efa",
       "base_classes": [],
       "fields": {
         "_abandoned_opens": {
@@ -1915,7 +1923,7 @@
     {
       "path": "vllm_omni/engine/duplex/session/manager.py",
       "class": "_PendingSessionCleanup",
-      "source_sha256": "0ed3ebc74afb7890fedb31caa4ee8e9f7362382545573248d827bd3dbbb4506a",
+      "source_sha256": "8c30d16f0a287acddbdb22bd7b04dd7706067e1b1030fedf2b01a7c2295e3efa",
       "base_classes": [],
       "fields": {
         "kind": {
@@ -1955,7 +1963,7 @@
     {
       "path": "vllm_omni/engine/duplex/session/manager.py",
       "class": "_PendingRequestCleanup",
-      "source_sha256": "0ed3ebc74afb7890fedb31caa4ee8e9f7362382545573248d827bd3dbbb4506a",
+      "source_sha256": "8c30d16f0a287acddbdb22bd7b04dd7706067e1b1030fedf2b01a7c2295e3efa",
       "base_classes": [],
       "fields": {
         "abort": {
@@ -2783,7 +2791,7 @@
     {
       "path": "vllm_omni/worker/base.py",
       "class": "OmniGPUWorkerBase",
-      "source_sha256": "b0d3b5af2898f2cbdaeeb82d55699adcc7e9095cd8d7fff7efea76afcbc31d56",
+      "source_sha256": "50c955124c7929d4497409080a87ad0d6107281a54550765fdd72937d155ec5d",
       "base_classes": [
         "GPUWorker"
       ],
@@ -2815,6 +2823,10 @@
         "total_consumed": {
           "disposition": "unresolved",
           "reason": "Preserve and reconcile output/copy/builder ownership before a complete barrier. Worker-boundary consumption is not proof of executor/delivery absence or device reclamation; errors and abandoned results remain uncertain."
+        },
+        "_deferred_settlement": {
+          "disposition": "settle_before_barrier",
+          "reason": "Host-settlement receipt/retained owner; uncertainty blocks inference, capture, resume and close reuse until process retirement. Not portable checkpoint state."
         }
       }
     },
@@ -4051,7 +4063,7 @@
       "path": "vllm_omni/engine/output_prefix.py",
       "class": "OutputPrefix",
       "base_classes": [],
-      "source_sha256": "54b1d9db124a300b87a4e2ecee81d66b2d97ae9b1ff3cc92c7c71e35862bed17",
+      "source_sha256": "8c39139af967275bddeec9cf7201d9f1fd208301c77963540deec74f4ce6c1b6",
       "fields": {
         "owner": {
           "disposition": "unresolved",
@@ -4071,7 +4083,7 @@
       "path": "vllm_omni/engine/output_prefix.py",
       "class": "PendingOutput",
       "base_classes": [],
-      "source_sha256": "54b1d9db124a300b87a4e2ecee81d66b2d97ae9b1ff3cc92c7c71e35862bed17",
+      "source_sha256": "8c39139af967275bddeec9cf7201d9f1fd208301c77963540deec74f4ce6c1b6",
       "fields": {
         "buffer": {
           "disposition": "unresolved",
@@ -4099,7 +4111,7 @@
       "path": "vllm_omni/engine/output_prefix.py",
       "class": "OutputPrefixTransport",
       "base_classes": [],
-      "source_sha256": "54b1d9db124a300b87a4e2ecee81d66b2d97ae9b1ff3cc92c7c71e35862bed17",
+      "source_sha256": "8c39139af967275bddeec9cf7201d9f1fd208301c77963540deec74f4ce6c1b6",
       "fields": {
         "_active_item": {
           "disposition": "unresolved",
@@ -4153,11 +4165,15 @@
       "base_classes": [
         "EngineCoreProc"
       ],
-      "source_sha256": "2f79788f0953ccf12795c967a779a8b9ba725ee48bac4d165a9c62318f5f8fc4",
+      "source_sha256": "40672e888415f8f4cb2dbcb2da487b1133ebc0e12a996f0692b5f280f328c892",
       "fields": {
         "_output_prefix_transport": {
           "disposition": "unresolved",
           "reason": "Declared local output-prefix transport state, including partial/failed frame owners and metadata-only confirmations. Prefix completion is not executor/callback/queue-tail absence or complete portable state."
+        },
+        "_deferred_settlement": {
+          "disposition": "settle_before_barrier",
+          "reason": "Host-settlement receipt/retained owner; uncertainty blocks inference, capture, resume and close reuse until process retirement. Not portable checkpoint state."
         }
       }
     },
@@ -4165,7 +4181,7 @@
       "path": "vllm_omni/engine/executor_ownership.py",
       "class": "ExecutionFutureRecord",
       "base_classes": [],
-      "source_sha256": "75da956487c2bea40f9bc0f94416ce1e5f96ec7615aac932d68b9dc445075b7d",
+      "source_sha256": "4d068312aab014e616771e5c70aa7d25faf64d24532f27d5e1efe6563e454635",
       "fields": {
         "collected": {
           "disposition": "unresolved",
@@ -4189,7 +4205,7 @@
       "path": "vllm_omni/engine/executor_ownership.py",
       "class": "ExecutionFutureRegistry",
       "base_classes": [],
-      "source_sha256": "75da956487c2bea40f9bc0f94416ce1e5f96ec7615aac932d68b9dc445075b7d",
+      "source_sha256": "4d068312aab014e616771e5c70aa7d25faf64d24532f27d5e1efe6563e454635",
       "fields": {
         "_entries": {
           "disposition": "unresolved",
@@ -4213,7 +4229,7 @@
       "path": "vllm_omni/engine/executor_ownership.py",
       "class": "ExecutorOwnershipMixin",
       "base_classes": [],
-      "source_sha256": "75da956487c2bea40f9bc0f94416ce1e5f96ec7615aac932d68b9dc445075b7d",
+      "source_sha256": "4d068312aab014e616771e5c70aa7d25faf64d24532f27d5e1efe6563e454635",
       "fields": {
         "_execution_future_registry": {
           "disposition": "unresolved",
@@ -4224,7 +4240,7 @@
     {
       "path": "vllm_omni/worker/kv_restore_target.py",
       "class": "NativeKVRestoreTarget",
-      "source_sha256": "86913c6198002dd24dd9386ce9c7d2601ea810ab001b14b55698f0e47990a373",
+      "source_sha256": "d327a7120eee7b78dd0e6921c0c77a07766faa90a92af55dbc4ce574c900a982",
       "base_classes": [],
       "fields": {
         "binding": {
@@ -4362,6 +4378,138 @@
         "worker": {
           "disposition": "settle_before_barrier",
           "reason": "Local quarantined AR installation owns registered request/cache/queue references and native page handoff. Verify owners and quarantine before detach; uncertainty retains capacity. Never portable checkpoint state or activation authority."
+        }
+      }
+    },
+    {
+      "path": "vllm_omni/engine/orchestrator.py",
+      "class": "OrchestratorBase",
+      "source_sha256": "4f8e2e0b2b65d78a091feb2e2bdff06178037144934a73de2e888ef7e2ee0b79",
+      "base_classes": [],
+      "fields": {
+        "_cfg_tracker": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_engines_waiting_counter": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_event_driven_orch": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_interaction_queue": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_membership": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_orch_monitor": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_pd_bootstrap_addr": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_pd_kv_params": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_pd_pair": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_pd_prefill_engine_id": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_prom_metrics": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_prompt_processing_lock": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_release_output_state": {
+          "disposition": "settle_before_barrier",
+          "reason": "Metadata-only queue/reader/dispatcher/get-task observation; source loop retires payload frames before idle; missing or active observation refuses native release."
+        },
+        "_running_counter": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_shutdown_event": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stage_input_processors": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stage_input_submission_locks": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stage_replica_to_engine_idx": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stage_replica_waiting": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stages_shutdown": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_stat_logger": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "_transfer_emitter": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "async_chunk": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "collect_stage_metrics": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "log_stats": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "num_stages": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "output_async_queue": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "request_async_queue": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "request_states": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "rpc_async_queue": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
+        },
+        "stage_pools": {
+          "disposition": "unresolved",
+          "reason": "Existing orchestration owner is not a portable checkpoint; the selected release path separately verifies its native session maps and output frames."
         }
       }
     }

@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "scope": "experimental source: typed Stage0/AR KV/request capture, RNG staging, isolated native KV target copy and quarantined parked AR registration/detach; not all-stage apply/activation, process RNG activation, complete resource absence or GPU qualification",
+  "scope": "experimental source: frozen-profile resident state capture/pause and independent per-stage native release verification; exact all-stage restore parked; no production image or current-candidate GPU qualification",
   "upstream_repository": "https://github.com/vllm-project/vllm-omni.git",
   "base_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
-  "extension_version": "semaphore-session-state-v0.26-experimental",
+  "extension_version": "semaphore-session-state-v0.56-experimental",
   "candidate_image": null,
   "patches": [
     {
@@ -113,6 +113,126 @@
     {
       "path": "patches/0027-bounded-scalar-inventory.patch",
       "sha256": "f86942240a2bfc6c84c90ff3511c5126b931c1a79ca10b53c143a265a1c72428"
+    },
+    {
+      "path": "patches/0028-deferred-host-sample-settlement.patch",
+      "sha256": "24d89ef3c4be0257f57605076ef90c5b89fc638d053e357d4ae3ad0f61fe3fcf"
+    },
+    {
+      "path": "patches/0029-native-sampling-append-binding.patch",
+      "sha256": "34b856f8b8b932270ecdf9fb5e6b90def810a0743652a16798806fca2da2eb74"
+    },
+    {
+      "path": "patches/0030-worker-readiness-diagnostics.patch",
+      "sha256": "52b4d4ae7caa57e04aa21876cddb42d27e837b83fe63d595c099da5ca4d9c995"
+    },
+    {
+      "path": "patches/0031-turn-latch-readiness-evidence.patch",
+      "sha256": "7311bcb9618cbdd5b1e6c41c66b4a6db77360b975dbd38f36036b9e679ec7643"
+    },
+    {
+      "path": "patches/0032-profile-bounded-component-transport.patch",
+      "sha256": "c4ef0dbbcb2568397ef53e2d28f5cd19b9de1ef2d9d5a2ba16b9953fcd2c98e7"
+    },
+    {
+      "path": "patches/0033-settlement-boundary-readiness-precheck.patch",
+      "sha256": "c1d09572bccfce0c82e212c576052d774a1c06fba49c43efc4ed26fa9c3e5a7a"
+    },
+    {
+      "path": "patches/0034-bounded-tensor-sequence-inventory.patch",
+      "sha256": "933a3c3b7426b583d5122f62632ec70d44528c01911f435d1480ba83d465f072"
+    },
+    {
+      "path": "patches/0035-uniform-full-attention-kv-group.patch",
+      "sha256": "23832d8b7ac976848f0f1b6ecdaa9cb8f3a474a0505804edc95d585ff798e96b"
+    },
+    {
+      "path": "patches/0036-duplex-window-kv-layout.patch",
+      "sha256": "8ac641a5ec56bb4cd9fdb12037398494af5f3bb5d4a2342015535c1cd13d4c0e"
+    },
+    {
+      "path": "patches/0037-structural-scan-limit-diagnostic.patch",
+      "sha256": "aea2238bf6cecd44bed8336fa2cace27202d441b379d62282b9fd81094ded64c"
+    },
+    {
+      "path": "patches/0038-omni-request-window-fields-and-inventory-path.patch",
+      "sha256": "9b86b7a8ac5dbb61d8145bd04da5d84921b20a813af26db1696700a970993557"
+    },
+    {
+      "path": "patches/0039-canonical-request-identity.patch",
+      "sha256": "c16525fc960aac2c14ea85d49b7b5831ae148490e4969b132891887c2e14ae1d"
+    },
+    {
+      "path": "patches/0040-request-scalar-bound-from-audio-limit.patch",
+      "sha256": "6084851ce129c37f9ad492300f1e05d9c2248a1e840ce737a1491de33b924a84"
+    },
+    {
+      "path": "patches/0041-idle-listening-capture-boundary.patch",
+      "sha256": "7784696977cfed606ca346833b51b627c08623c45d20606f93d9ccd38ca8f94b"
+    },
+    {
+      "path": "patches/0042-talker-request-inventory-scan-bound.patch",
+      "sha256": "415ef423732855aedfded0552536711f3443e9dddb3ebf5d1e00727749101841"
+    },
+    {
+      "path": "patches/0043-readiness-boundary-evidence.patch",
+      "sha256": "9dd827bcc4350bed5087f4bc4b5c3063b82111c0ca748e719b7b83d689223c06"
+    },
+    {
+      "path": "patches/0044-talker-model-state-component.patch",
+      "sha256": "19c26f790954230846b583fd7a0a90d84b051c8f5199196f507f9e2cb6eee23d"
+    },
+    {
+      "path": "patches/0045-talker-kv-component.patch",
+      "sha256": "8969d2602982e4913a815d06b638f41306bd10b6d353f984b6183643a82dbdd2"
+    },
+    {
+      "path": "patches/0046-pipeline-request-identity-and-request-shape.patch",
+      "sha256": "61e23dca92a6d661ddb65797bc671027e1c75df9ab6b35ec1563e97c794153dc"
+    },
+    {
+      "path": "patches/0047-per-stage-capture-policy.patch",
+      "sha256": "ad03d9d8cdfefd62d3c22e49f8cebacf0af092b7fe28a89aac6f34394de581c0"
+    },
+    {
+      "path": "patches/0048-stage12-request-components.patch",
+      "sha256": "081294ce8b5b2268e8c82b9d4550a55c9256adaacc1729b9c068b02c966e93ad"
+    },
+    {
+      "path": "patches/0049-code2wav-worker-prompt-length.patch",
+      "sha256": "94f03f203fd265acaf31a271b669f92c17192db15f7e1744172894c224e42423"
+    },
+    {
+      "path": "patches/0050-independent-resident-session-release.patch",
+      "sha256": "5403c81331442f928ce48cdb230bdad38180244e1410661f7fd56dfc29be6102"
+    },
+    {
+      "path": "patches/0051-close-request-identity-union.patch",
+      "sha256": "563f4913537bfa9e7b50fe9f6f8e59951600ccbab8a584f58a8d122d66ff9366"
+    },
+    {
+      "path": "patches/0052-private-request-list-shape-diagnostics.patch",
+      "sha256": "346a79449a66113c64306752366a3beab3dbf40198c140782fd00e06b6a5a9d1"
+    },
+    {
+      "path": "patches/0053-ordered-close-snapshot-before-teardown.patch",
+      "sha256": "7e848513ffa685e8240478f1068d7ce98365517edea405aa6b130f2194e641ef"
+    },
+    {
+      "path": "patches/0054-per-stage-finished-output-ledger.patch",
+      "sha256": "f61284007c821f06f0e8f87d75287332e3df989dc4e4c9d7145170ced0b58648"
+    },
+    {
+      "path": "patches/0055-exhaustive-release-census-report.patch",
+      "sha256": "46de50eaae18cfbba1e9602bf0504070d93587040c97a6f16fb73fd077bb96c7"
+    },
+    {
+      "path": "patches/0056-release-census-source-identities.patch",
+      "sha256": "eb4528a48e726c25ce0bdfcf232bdd2879ef5473247466b704d067f10eae9445"
+    },
+    {
+      "path": "patches/0057-duplex-window-reanchor-log.patch",
+      "sha256": "f540482d90d336a5defd6844e5402f8fbc8d99cda3c15d87c56f40f945c2fb77"
     }
   ],
   "files": [
@@ -172,6 +292,11 @@
       "patched_sha256": "00a26a11ff4f1a5c3a1182ba84afcad71efd0361084c0272e73d30f2355bb2ad"
     },
     {
+      "path": "vllm_omni/core/sched/request_shape.py",
+      "base_sha256": null,
+      "patched_sha256": "d1f86d73c50980e79ac5ee6e5d3cf0e90c117ed33fa844e469bb08670ff4eafb"
+    },
+    {
       "path": "vllm_omni/core/sched/session_inventory.py",
       "base_sha256": null,
       "patched_sha256": "f86a40ae0bcb87ec65b0f96002c6f701003f694638aae3c955f52f1d9e7f03c1"
@@ -229,17 +354,17 @@
     {
       "path": "vllm_omni/engine/duplex/session/manager.py",
       "base_sha256": "cf21c4a6666e8e8caf0b8419df8e7fbfaf98d94f3044a49d25bb396521bea7ce",
-      "patched_sha256": "0ed3ebc74afb7890fedb31caa4ee8e9f7362382545573248d827bd3dbbb4506a"
+      "patched_sha256": "8c30d16f0a287acddbdb22bd7b04dd7706067e1b1030fedf2b01a7c2295e3efa"
     },
     {
       "path": "vllm_omni/engine/duplex/session/quiesce.py",
       "base_sha256": null,
-      "patched_sha256": "47400cfa0c9390f8a8845d8f058a5703714c2d38da20d689791784a4acee7259"
+      "patched_sha256": "65f6e37ea5f6c1ed52eae8973c7ec6a6f479cc3ab55b084d101d005274c051b9"
     },
     {
       "path": "vllm_omni/engine/duplex/session/runner.py",
       "base_sha256": "b23fb6ff6537697e1425b348df9f7b2d3cc4b47735c649938266949eb8cd3542",
-      "patched_sha256": "1579672254a22002c6133e66dc1bef5468e17bfed35d31a52ee656c15778822b"
+      "patched_sha256": "b0628d95d68c205598be4f6e8b3bd5848edeee2f1a14fe83df45219c598c81fd"
     },
     {
       "path": "vllm_omni/engine/duplex_omni_engine.py",
@@ -249,27 +374,32 @@
     {
       "path": "vllm_omni/engine/duplex_orchestrator.py",
       "base_sha256": "066c1a89fdc38020c962e3b35d8691c0058c953081590d4611b5c63b9ebd952d",
-      "patched_sha256": "f1edb8249931ff09cc3b2be13365db690372e1a397300b526cded702f31472cb"
+      "patched_sha256": "ea3823843bb2c7afef561522454aa8d3892c97aa6ff6ed01545886835a31c179"
     },
     {
       "path": "vllm_omni/engine/executor_ownership.py",
       "base_sha256": null,
-      "patched_sha256": "75da956487c2bea40f9bc0f94416ce1e5f96ec7615aac932d68b9dc445075b7d"
+      "patched_sha256": "4d068312aab014e616771e5c70aa7d25faf64d24532f27d5e1efe6563e454635"
     },
     {
       "path": "vllm_omni/engine/output_prefix.py",
       "base_sha256": null,
-      "patched_sha256": "54b1d9db124a300b87a4e2ecee81d66b2d97ae9b1ff3cc92c7c71e35862bed17"
+      "patched_sha256": "8c39139af967275bddeec9cf7201d9f1fd208301c77963540deec74f4ce6c1b6"
     },
     {
       "path": "vllm_omni/engine/stage_engine_core_proc.py",
       "base_sha256": "cd6656864558141a04a298f00e3c65ef4766836b6ffe50d55f127a80d00f629c",
-      "patched_sha256": "2f79788f0953ccf12795c967a779a8b9ba725ee48bac4d165a9c62318f5f8fc4"
+      "patched_sha256": "40672e888415f8f4cb2dbcb2da487b1133ebc0e12a996f0692b5f280f328c892"
     },
     {
       "path": "vllm_omni/engine/stage_phase_lock.py",
       "base_sha256": "397fa55f9069ec8f19e2bf1c8016a7e69b884848d42a55f606b6fc2d44ac6423",
       "patched_sha256": "397fa55f9069ec8f19e2bf1c8016a7e69b884848d42a55f606b6fc2d44ac6423"
+    },
+    {
+      "path": "vllm_omni/model_executor/duplex_sampling.py",
+      "base_sha256": "170c8193dd85bf36031d17be1e66d04d1af0658cf0be207af8524dd6747a552f",
+      "patched_sha256": "170c8193dd85bf36031d17be1e66d04d1af0658cf0be207af8524dd6747a552f"
     },
     {
       "path": "vllm_omni/model_executor/models/minicpmo_4_5/batched_token2wav.py",
@@ -284,7 +414,7 @@
     {
       "path": "vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py",
       "base_sha256": null,
-      "patched_sha256": "70e1f9b25559b042a079a048946ac35504842019d7aa11023935324800d5f736"
+      "patched_sha256": "2f032538fdf48d4a25e81a09039ad8702dad65f69b501760dcb7e62480569687"
     },
     {
       "path": "vllm_omni/model_executor/models/minicpmo_4_5/encoder_graph.py",
@@ -322,9 +452,14 @@
       "patched_sha256": "f0f13113510733665eb091ac412b3361baadd9ba35082829796993c6b1b0ed3d"
     },
     {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/talker_state_codec.py",
+      "base_sha256": null,
+      "patched_sha256": "24985f90a9ecad5f126261843383da84b505b3d1c9df65e795bc1d49b41607d4"
+    },
+    {
       "path": "vllm_omni/model_executor/state_inventory.py",
       "base_sha256": null,
-      "patched_sha256": "987e5ddf9fa692bae6e62431f6f26d18921562e283a66b6a68cac9cf10607fc6"
+      "patched_sha256": "1a5ca7b5e9129bd05cbee7f62a05c5192b9c5e05768ff64785ae672e43ea46d0"
     },
     {
       "path": "vllm_omni/protocol/duplex/events.py",
@@ -334,7 +469,7 @@
     {
       "path": "vllm_omni/worker/ar_kv_codec.py",
       "base_sha256": null,
-      "patched_sha256": "d3eb30b20400e5e84a20fdd03d19608f40ef1a927cc4eea28a19bfc8870943a6"
+      "patched_sha256": "477d937c4ccd1239700a048e02992b82dfc7a40c80be46205ad2c26efc80fd1a"
     },
     {
       "path": "vllm_omni/worker/ar_restore_install.py",
@@ -349,7 +484,12 @@
     {
       "path": "vllm_omni/worker/base.py",
       "base_sha256": "2fbcd67903f322ad22605b8a2d6c8de1700d2a187f0180abae0d5d6b1142ad60",
-      "patched_sha256": "b0d3b5af2898f2cbdaeeb82d55699adcc7e9095cd8d7fff7efea76afcbc31d56"
+      "patched_sha256": "50c955124c7929d4497409080a87ad0d6107281a54550765fdd72937d155ec5d"
+    },
+    {
+      "path": "vllm_omni/worker/deferred_settlement.py",
+      "base_sha256": null,
+      "patched_sha256": "d28501d5808fa70ea2e8592fcc39da8d8e90e9ddd37934d34b0f725d42039726"
     },
     {
       "path": "vllm_omni/worker/idle_feedback.py",
@@ -364,27 +504,57 @@
     {
       "path": "vllm_omni/worker/kv_restore_target.py",
       "base_sha256": null,
-      "patched_sha256": "86913c6198002dd24dd9386ce9c7d2601ea810ab001b14b55698f0e47990a373"
+      "patched_sha256": "d327a7120eee7b78dd0e6921c0c77a07766faa90a92af55dbc4ce574c900a982"
+    },
+    {
+      "path": "vllm_omni/worker/request_buffer.py",
+      "base_sha256": null,
+      "patched_sha256": "bee3a0d6621c16002a2960ffa86c4a98efc10e4dfceda64ead52972632369167"
     },
     {
       "path": "vllm_omni/worker/request_state.py",
       "base_sha256": null,
-      "patched_sha256": "4b365d68932ae8254805e93acf646a3ccee4ecb7baed53db4d197427a618e7ef"
+      "patched_sha256": "c38385545c282c0a1a2ec1ab02bdd660805c2b9761a79e3540761678199725af"
     },
     {
       "path": "vllm_omni/worker/stage0_capture.py",
       "base_sha256": null,
-      "patched_sha256": "9e55bb0ae151cf374946a7438fcb7c96fb338eeb6e4fdc45e9eb3b12366e89eb"
+      "patched_sha256": "fbea6e558227f31f450c70b228fd1e2b9f379eaf3fbd0c79aa0ce04386a64731"
     },
     {
       "path": "vllm_omni/worker/state_inventory.py",
       "base_sha256": null,
-      "patched_sha256": "734522d7466ca8b1b07d297e44795d60d79e37cc27f6b8edb08dcc894f59a3a1"
+      "patched_sha256": "f947dd82c41e45cd2456e5aeda2bac81b6a62b287910b7ccb2ab00982136e72d"
+    },
+    {
+      "path": "vllm_omni/worker/talker_capture.py",
+      "base_sha256": null,
+      "patched_sha256": "19e8f6a9ae2200b702f61ac11175cdb74826565c353ff47179849f28d22aaea5"
     },
     {
       "path": "vllm_omni/worker/transfer_inventory.py",
       "base_sha256": null,
       "patched_sha256": "edd68fb362c4c317a60e18edabc891aa30a034a1d48de06d03ebb463927a6302"
+    },
+    {
+      "path": "vllm_omni/engine/session_release.py",
+      "base_sha256": null,
+      "patched_sha256": "7050398797679c55d269f12e23cf08cc5baa885db31b573b913eb42491f6b135"
+    },
+    {
+      "path": "vllm_omni/worker/session_release.py",
+      "base_sha256": null,
+      "patched_sha256": "4248e11a63ebf3958a2bf2cf6ab6ce0010560b773eb0def578ac5c7996b9b7b6"
+    },
+    {
+      "path": "vllm_omni/engine/orchestrator.py",
+      "base_sha256": "b69672edadcc88963efc87ca04a46c6d493552316e3c3a1e34e91effbd17d7c6",
+      "patched_sha256": "4f8e2e0b2b65d78a091feb2e2bdff06178037144934a73de2e888ef7e2ee0b79"
+    },
+    {
+      "path": "vllm_omni/model_executor/models/minicpmo_4_5/duplex/window_kv.py",
+      "base_sha256": "deee7bc1d10162cec2a67946e2a31fe881d6c9222a784aa985ce2d79c2bccb68",
+      "patched_sha256": "99efbb7c04bc6d794a97f1d030ecdaaed6f767429e3fa4fd223fcc04e4207eb2"
     }
   ],
   "full_upstream_runtime_tests_run": false,
@@ -394,7 +564,7 @@
   "model_state_inventory_implemented": true,
   "dedicated_idle_turn_barrier_implemented": true,
   "streaming_or_shared_session_pause_implemented": false,
-  "native_worker_transfer_absence_verifier_implemented": false,
+  "native_worker_transfer_absence_verifier_implemented": true,
   "supported_cpu_test_runtime": {
     "python": "3.12.6",
     "torch": "2.13.0",
@@ -441,7 +611,10 @@
       "vllm/sampling_params.py": "88fb3ac6ac3a456be62f5ac2afa7262cec5e00e82c6b425bdefa121cb525cd8a",
       "vllm/v1/core/sched/request_queue.py": "db8d25daf9580d581f18c6b631a6576dfaa7d1474398cd8dc4db1d29745c214d",
       "vllm/v1/core/sched/interface.py": "ae946f9beb96941498bb1003893615d8b2203e60fa83fb29ce128fb747d84a25",
-      "vllm/v1/worker/block_table.py": "4068aea7336627f809def92f45401659d7c7c592d4da5dace6a11c90e7850c4a"
+      "vllm/v1/worker/block_table.py": "4068aea7336627f809def92f45401659d7c7c592d4da5dace6a11c90e7850c4a",
+      "vllm/v1/engine/core_client.py": "386b528a69029507f80a2df4d6df2a4fa6ba2ba811501dc3449ceea58b5cd90a",
+      "vllm/v1/engine/output_processor.py": "e78c5af6b0db10c93f19af359d4cb003a82f7ddfde1ae2c58084a53a56d0adb4",
+      "vllm/v1/core/encoder_cache_manager.py": "7ac571f00af4fb2ac7f0ef1206ca5c380043676adefd0cff242dd7142806dbc3"
     }
   },
   "worker_request_inventory_implemented": true,
@@ -544,5 +717,35 @@
     "process_rng_activation_implemented": false,
     "all_stage_apply_activation_implemented": false,
     "cuda_registration_and_continuation_qualified": false
+  },
+  "deferred_host_settlement_scope": {
+    "dedicated_stage0_native_worker_route_implemented": true,
+    "sticky_worker_core_frontend_uncertainty": true,
+    "read_only_capture_revalidation": true,
+    "cuda_settlement_qualified": false,
+    "all_stage_restore_implemented": false,
+    "public_capture_publication_integrated": false,
+    "native_outer_metadata_append_binding": true,
+    "media_payload_alias_verified": true,
+    "actual_native_sampling_rows_cpu_verified": true
+  },
+  "talker_model_state_component_scope": "Private stage-1 Talker model-owned session component (audio state, committed condition, CodecState slot row) with read-only capture under the paused local core, strict staging, all-or-nothing CPU install/discard into a Talker with no state for the request, and read-only stage-2 Code2Wav boundary evidence (no per-request work, prompt identity only). CPU-tested only. Talker KV pages, Talker/Code2Wav native request metadata, process RNG, device restore routing and activation are not implemented; no GPU result is claimed.",
+  "talker_ar_kv_component_scope": "Private stage-1 Talker committed KV capture through the reviewed AR KV codec with a Talker binding kind (Stage0 components unchanged byte for byte), routed from a paused local stage-1 core with canonical stage1 request identity, an idle owner thread (settled output work, no execute state, unchanged request/slot maps) and a scheduler-frontier recheck. CPU-tested only; Talker/Code2Wav request metadata, process RNG, restore routing and activation remain open.",
+  "native_request_shape_diagnostic_scope": "Read-only, value-free description of selected native scheduler requests under a paused local core (field names, kinds, extents, dtypes/shapes, lifecycle counters and flags, token-vocabulary bounds); used to review stage-1/2 requests before a codec exists. Talker routes require the session's canonical pipeline request id (role stage0), which vLLM-Omni carries through every stage. CPU-tested only. Stage routes check the frozen per-stage scheduler policy (stage 2 leaves async scheduling to the engine default) and accept an empty async batch queue; every policy refusal names its predicate.",
+  "stage12_request_component_scope": "Private stage-1 Talker and stage-2 Code2Wav native/worker request components through the reviewed request codec under per-stage profiles (Stage0 bytes unchanged). Every intermediate-buffer key is classified from source: session state, turn residue (captured; merge-based buffers keep it) with a settled-boundary predicate, runner stamps, identity keys, derived session configuration and the shared reference voice (both excluded behind SHA-256 commitments that restore must meet). The Talker RANDOM_SEED request generator and process RNG are captured; Code2Wav's process-local connector endpoint is validated, never copied and rebound on staging. Routed from paused stage-1/2 cores through the in-process executor with the pipeline request id. Strict staging builds detached OmniRequest/CachedRequestState only. Code2Wav's worker prompt length, which the generation runner never recomputes per chunk, is captured and restored exactly (patch 49, from the v0.47 H100 refusal). Talker request capture passed on H100 (v0.47); the Code2Wav request is CPU-tested only; worker registration, all-stage restore, process RNG activation and the stage-1 sender stream record are not implemented; no GPU result is claimed.",
+  "resident_release_scope": {
+    "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+    "implementation": "post-finish retirement followed by independent two-pass all-stage census and frontend output-frame/queue verification; ambiguity retains native capacity",
+    "gpu_verified": false,
+    "exact_restore_implemented": false,
+    "persistent_allocations": "weights, pinned default reference assets, KV backing pool and unbound fixed scratch remain resident; not device allocator free or memory sanitization",
+    "frontend_observation_owner": "OrchestratorBase._release_output_state (queue/readers/dispatching/pending_get; no added audio buffer)",
+    "close_identity_union": "Manager forms a stable unique union of submitted and reserved native resource IDs before the verifier; per-stage cleanup actions and strict utility duplicate rejection are unchanged (v0.49 H100 refusal reproduced on native resource methods).",
+    "request_list_diagnostic": "Value-free invalid request-list reason: container kind, count, duplicate count or invalid item ordinal/length. Same strict bounds and rejection behavior. v0.50 hardware cause remains unknown until this diagnostic is observed; no claim that duplicate union fixed hardware.",
+    "ordered_wire_close": "Wire CloseSession marks closing/stops further mailbox work and delegates teardown to manager before runner cancellation can prune resource IDs. Manager snapshots real IDs first, retaining strict validation and identical per-stage absence requirements. CPU reproduces previous count=0 through the actual ordered handler and manager control/finalization methods.",
+    "finished_output_ledger": "Per-stage expectation from the pinned constructors: vLLM leaves finished_req_ids_dict None without include_finished_set (never passed by EngineCoreProc on DP1); OmniARScheduler (stages 0/1) installs a ledger that must exist with all sets empty; OmniGenerationScheduler (stage 2) keeps none and must be exactly None (any dict refuses). v0.52 H100 refused stage 2 on None; reproduced on CPU. Later stage-2 census checks not yet observed on H100.",
+    "census_report": "A failed release reports every refusing owner in one run: scheduler, core, worker and frontend censuses run independent probes (each stops at its own first refusal, so guards still protect dependent checks) and the orchestrator retires and observes all three stages twice before refusing. Identity/binding, idle control, pause/resume acks and ownership changes stay fatal immediately; cancellation is never recorded. Any refusal still fails, holds the gate and retains capacity. Reasons are value-free (code constants and declared owner names; other text reduces to the exception type), deduplicated, bounded at 32 plus a count, and logged as one session_release_census_refused line that validation reports as native_release_refusals. A single refusal keeps its historical message. CPU only.",
+    "source_identities": "Census accepts only source-derived identities (from the v0.54 H100 refusals): the sender check imports the pinned stage_input_processors.minicpmo_4_5_omni module (the earlier minicpmo_4_5 import raised ImportError on every stage); stage 1's payload runtime must hold exactly the configured async-chunk sender tts2code2wav_async_chunk with no batch peer and every other stage none (its per-request state lives in maps the payload census observes); the vocoder caches may hold only the model's configured default voice pair or its memoized normalized default pair, matched on (id, WAV), so startup precapture passes and any other voice identity still refuses. CPU only.",
+    "window_observability": "Patch 0057 logs one value-free INFO line per applied Stage-0 duplex window compaction (count and delta only); the Gate A job counts them from the engine log. No behaviour change."
   }
 }

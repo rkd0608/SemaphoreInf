@@ -1,0 +1,98 @@
+{
+  "scope": "base_tier_app_container_serving_restart_reuse_not_qualification",
+  "app_spec": "apps/examples/qwen3_omni.json",
+  "app_spec_file_sha256": "4767af8755a322412cce32399674b540e0fd3e9e388adc5f3efd6c63bd940848",
+  "spec_sha256": "359e19df4e83f87751a0fc17f7a184b4b2f18f590f8d520a76a238434011b92a",
+  "image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+  "probe": "apps/probes/qwen3_omni_voice.json",
+  "probe_sha256": "90eaaf6b55d7fb3c01897e0747f735a3b53a25f2d75baa5e1a3e3ce21d3f1230",
+  "model_cache": {
+    "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+    "cache_subdir": "hf",
+    "reason": "Serve the pinned local snapshot: vLLM-Omni re-fetches a repo id without --revision, which offline resolves 'main' (B5 run 1).",
+    "snapshot_path": "/cache/hf/models--Qwen--Qwen3-Omni-30B-A3B-Instruct/snapshots/26291f793822fb6be9555850f06dfe95f2d7e695"
+  },
+  "binary_sha256": "8df3d215dd653cacf8eddbd838bb448cde9d5029017a36985958f4a3c3eca78c",
+  "binary_target": "linux/amd64",
+  "sources": {
+    "go.mod": "5431cbea1012ebd54d3686e3ab618af9c988f8bc12172b83856d4944be4b626a",
+    "go.sum": "10af1f0671865e4b08c290cb84b6a78dc8db2630ef0ff027c8e6406e60a889a8",
+    "cmd/sema-app/main.go": "23b1f001e60192a79571ddc5d74ab5c92db93fbde391fcf03a61f1436988e4d1",
+    "pkg/appspec/appspec.go": "8001f64c79548f30d07b3becd282bc65ddab3536462f847eba1f4e5f329ed902",
+    "pkg/agent/app_replica.go": "b468b671510e460bb393a398a78bebbdf6c1bb1c197f06b1a254ca864ffd7e01",
+    "pkg/agent/container_entry.go": "daffa480082242731e5fa46424d1a49dc1f1d2e5280f83fb62520a7d89c757d5",
+    "pkg/agent/engine_restart.go": "3dcab00d4fbd04661798485c689601f533e06f25677e86959ce5baf859183811",
+    "pkg/appcontrol/control.go": "afe8bc9bf212f71821dbd6621177b7e14f2b986e2b53480c9e69b3cc7262804b",
+    "pkg/appcontrol/pool.go": "fc78549e919a06f30cb2753ece2181f6e3879943759ec365c99e7be8736908b8",
+    "pkg/appcontrol/usage.go": "8e547ad4d4b38a85a4fe331459dcf3f6e5635db917afa6fcbe1671ef0cf60b6b",
+    "pkg/gateway/app_proxy.go": "a8cbff007f1dc3d77b2efd6c57100497f4fb99abfc3a13530766075bf88c50c3",
+    "infra/validation/app_plan.py": "e401357ba7a593ba20e06db132defd4de036765754878248e86be9effd655f13",
+    "infra/validation/app_run.py": "6764a6cbecec432593624f892a620fdbe239900ea05e5e1743f130f1b7b68fff",
+    "infra/validation/app_job.py": "dff5578114bdbbe407503ca14294fcef689697c4cdf7ab541aa7fef789b9ae33",
+    "infra/validation/native_voice.py": "2dfe686c7e732b9007a9ad99e4abe02f6df2884aafc43c9aed6d7614ce762efd"
+  },
+  "local_cpu_proof": {
+    "path": "docs/verification/cpu-container-entry-20261108d.json",
+    "sha256": "532f9d3a9086ffe0fe297e2d714f6b8c2e5158074fb43d1c00e00940ab139d86",
+    "architecture": "arm64"
+  },
+  "provider_contract": {
+    "runtime": "gvisor",
+    "gpu": "H100!:2",
+    "image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "nested_docker": false,
+    "container_receipt_owner": "outer launcher",
+    "process_restart_gpu_baseline_owner": "in-container agent",
+    "outer_termination_owner": "outer launcher",
+    "sdk_version_inspected": "1.6.3"
+  },
+  "cpu_timeout_s": 1800,
+  "gpu_timeout_s": 4200,
+  "gpu_time_bounds": {
+    "first_startup_s": 1800,
+    "first_session_s": 90,
+    "automatic_restart_startup_s": 1800,
+    "second_session_s": 60,
+    "cleanup_and_margin_s": 450
+  },
+  "budget": {
+    "prior_reserved_usd": 171.476666,
+    "additional_proposed_compute_envelope_usd": 21.333333,
+    "proposed_cumulative_reserved_usd": 192.809999,
+    "recorded_allowance_usd": 171.476666,
+    "cpu_memory_envelope_usd_per_hour": 3.0,
+    "gpu_envelope_usd_per_hour_each": 7.0,
+    "includes_cpu_memory_in_gpu_phase": true,
+    "rates_checked_date": "2026-11-08",
+    "rates_source": "https://modal.com/pricing",
+    "not_billed_spend": true,
+    "within_current_allowance": false,
+    "allowance_raised": false,
+    "authorization_claimed": false
+  },
+  "pre_gpu_requirements": [
+    "Local tests must pass; --run requires matching fresh authorization.",
+    "CPU canary in exact image: binary, receipt, bundled config and command flags.",
+    "CPU: fetch pinned model/WAV; prepare and hash native-contract 24 kHz PCM.",
+    "User approval, pinned single-use authorization, allowance and resource registry.",
+    "Fresh test credentials only in the launcher process environment."
+  ],
+  "required_result": [
+    "Exact two H100 devices with stable UUIDs; no fallback.",
+    "Two fresh completed nonsilent voice responses through the admitted gateway.",
+    "First close: automatic recycle, GPU idle baseline, restart before second admission.",
+    "Two tenant/app usage records; no interpreted payloads in platform code.",
+    "Process shutdown and same-device GPU baseline before outer termination."
+  ],
+  "runtime_docs": [
+    "https://modal.com/docs/guide/sandboxes",
+    "https://modal.com/docs/sdk/py/latest/Sandbox",
+    "https://modal.com/docs/guide/existing-images"
+  ],
+  "no_retries": true,
+  "implementation_ready": true,
+  "launch_ready": false,
+  "cloud_contacted": false,
+  "qualification_complete": false
+}

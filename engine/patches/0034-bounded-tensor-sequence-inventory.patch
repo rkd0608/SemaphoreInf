@@ -1,0 +1,90 @@
+--- a/vllm_omni/model_executor/state_inventory.py
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -102,6 +102,67 @@
+             self._storage_refs.append(value)
+         return self._storage_ids[key]
+ 
++    def _tensor_sequence(self, value, length: int) -> dict[str, object] | None:
++        """Summarize a homogeneous sequence of independently owned plain tensors exactly.
++
++        Context and window owners keep one tensor per token, so per-item nodes would make this
++        diagnostic grow with conversation length. Compaction applies only when every item is an
++        unseen strided tensor with the same dtype/device/rank and its own unseen storage; anything
++        else (aliases, views, mixed kinds) keeps the per-item walk. Each item's identity and
++        storage stay registered, so later references resolve to this sequence's node and group.
++        """
++        items = list(value)
++        if len(items) != length or len(value) != length:
++            raise InventoryLimitError("state_inventory_container_changed")
++        first = items[0]
++        if type(first) is not torch.Tensor:
++            return None
++        keys, sizes = [], []
++        for item in items:
++            if (
++                type(item) is not torch.Tensor
++                or item.layout != torch.strided
++                or item.is_quantized
++                or item.device.type == "meta"
++                or item.dtype != first.dtype
++                or item.device != first.device
++                or item.ndim != first.ndim
++                or id(item) in self._seen
++            ):
++                return None
++            storage = item.untyped_storage()
++            key = ("torch", storage._cdata)
++            if key in self._storage_ids:
++                return None
++            keys.append(key)
++            sizes.append(storage.nbytes())
++        if len(set(keys)) != length:
++            return None
++        node_id = len(self.nodes) - 1
++        device = str(first.device)
++        self._charge(len(device) + 96 + 32 * first.ndim)
++        group = len(self.storages)
++        total = sum(sizes)
++        self.storages.append({"bytes": total, "device": device, "count": length})
++        self._referenced_storage_bytes += total
++        for item, key in zip(items, keys, strict=True):
++            self._storage_ids[key] = group
++            self._storage_refs.append(item.untyped_storage())
++            self._seen[id(item)] = node_id
++            self._references.append(item)
++        bounds = [
++            [min(item.shape[d] for item in items), max(item.shape[d] for item in items)] for d in range(first.ndim)
++        ]
++        return {
++            "dtype": str(first.dtype),
++            "device": device,
++            "ndim": first.ndim,
++            "shape_bounds": bounds,
++            "storage": group,
++            "storage_count": length,
++            "storage_bytes": total,
++        }
++
+     def _walk(self, value: object, depth: int) -> int:
+         if depth > self.max_depth or len(self.nodes) >= self.max_nodes:
+             raise InventoryLimitError("state_inventory_graph_limit")
+@@ -165,7 +226,7 @@
+             if work > self.max_items - self._scanned_items:
+                 raise InventoryLimitError("state_inventory_scan_limit")
+             self._scanned_items += work
+-            if type(value) is not dict and length >= 32:
++            if type(value) is not dict and length >= 2:
+                 counts: dict[str, int] = {}
+                 scanned = 0
+                 for item in value:
+@@ -184,6 +245,10 @@
+                     node["scalar_counts"] = counts
+                     self._charge(48 + 24 * len(counts))
+                     return node_id
++                sequence = self._tensor_sequence(value, length)
++                if sequence is not None:
++                    node["tensor_sequence"] = sequence
++                    return node_id
+             if length > self.max_nodes - len(self.nodes):
+                 raise InventoryLimitError("state_inventory_container_limit")
+             # Never expose keys, which can contain user content. Their structure

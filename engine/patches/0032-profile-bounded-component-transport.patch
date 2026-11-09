@@ -1,0 +1,85 @@
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/state_codec.py
+@@ -113,7 +113,7 @@
+ class CodecLimits:
+     """Serialized/per-allocation bounds; peak host use includes copies, not GPU admission."""
+ 
+-    max_bytes: int = 512 * 1024 * 1024
++    max_bytes: int = 1024 * 1024 * 1024  # inline transport ceiling shared with Stage0 capture
+     max_metadata_bytes: int = 2 * 1024 * 1024
+     max_tensors: int = 4096
+     max_nodes: int = 100_000
+@@ -385,8 +385,9 @@
+             )
+         else:
+             _require(cache.length == 0, "audio_cache_storage")
++        element = cache._buffer.element_size() if cache._buffer is not None else 0
+         _require(
+-            cache.length * cache.num_layers * 2 * cache.embed_dim * 4 <= limits.max_bytes,
++            cache.length * cache.num_layers * 2 * cache.embed_dim * element <= limits.max_bytes,
+             "audio_cache_byte_budget",
+         )
+         values["audio_past_key_values"] = {
+--- a/vllm_omni/worker/ar_kv_codec.py
++++ b/vllm_omni/worker/ar_kv_codec.py
+@@ -20,7 +20,8 @@
+ import torch
+ 
+ MAGIC = b"SEMAARKV\x01"
+-MAX_BYTES = 64 * 1024 * 1024
++# Same inline ceiling as stage0_capture.INLINE_COMPONENT_CEILING; full-context KV needs chunked transport.
++MAX_BYTES = 1024 * 1024 * 1024
+ MAX_METADATA = 65536
+ DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
+ 
+@@ -285,7 +286,7 @@
+     names, spec, count = plan["layer_names"], plan["spec"], plan["computed_tokens"]
+     dtype = DTYPES[spec["dtype"]]
+     per_layer = spec["num_heads"] * count * spec["head_size"] * 2 * torch.empty((), dtype=dtype).element_size()
+-    _require(per_layer * len(names) + MAX_METADATA + 64 <= MAX_BYTES, "kv_codec_byte_budget")
++    _require(per_layer * len(names) + MAX_METADATA + 64 <= MAX_BYTES, "kv_codec_requires_chunked_transport")
+     require_idle()
+     layers = _runner_views(runner, plan)
+     original = tuple(layers.values())
+@@ -325,7 +326,7 @@
+     metadata = msgspec.json.encode(header)
+     _require(len(metadata) <= MAX_METADATA, "kv_codec_metadata_budget")
+     body = MAGIC + struct.pack(">I", len(metadata)) + metadata + b"".join(payloads)
+-    _require(len(body) + 32 <= MAX_BYTES, "kv_codec_byte_budget")
++    _require(len(body) + 32 <= MAX_BYTES, "kv_codec_requires_chunked_transport")
+     return body + hashlib.sha256(body).digest()
+ 
+ 
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -13,7 +13,10 @@
+ import json
+ from contextlib import nullcontext
+ 
+-MAX_COMPONENT_BYTES = 64 * 1024 * 1024
++# Inline transport ceiling for one private component crossing the in-process worker -> core -> frontend
++# utility channel. Components are priced exactly (actual element sizes); structural bounds derive from
++# the frozen profile. Anything larger needs chunked transport to storage and refuses distinctly here.
++INLINE_COMPONENT_CEILING = 1024 * 1024 * 1024
+ 
+ 
+ def _require(condition: bool, reason: str) -> None:
+@@ -230,7 +233,8 @@
+         "stage0_capture_false_claim",
+     )
+     data = result["component"]
+-    _require(type(data) is bytes and 0 < len(data) <= MAX_COMPONENT_BYTES, "stage0_capture_component_budget")
++    _require(type(data) is bytes and len(data) > 0, "stage0_capture_component_budget")
++    _require(len(data) <= INLINE_COMPONENT_CEILING, "stage0_capture_requires_chunked_transport")
+     _require(hashlib.sha256(data).hexdigest() == result["sha256"], "stage0_capture_component_digest")
+     return result
+ 
+@@ -373,7 +377,7 @@
+         data = export_stage0_state(
+             state,
+             binding=identity,
+-            limits=CodecLimits(max_bytes=MAX_COMPONENT_BYTES),
++            limits=CodecLimits(max_bytes=INLINE_COMPONENT_CEILING),
+             copy_to_host=lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False),
+         )
+         scope = "stage0_host_component_only"

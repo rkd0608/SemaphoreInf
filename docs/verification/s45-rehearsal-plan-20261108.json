@@ -1,0 +1,82 @@
+{
+  "scope": "S4.5 fleet proof CPU rehearsal",
+  "spec": "apps/examples/echo.json",
+  "spec_file_sha256": "ba7e43bcac0ae75fb578700458db3876a27d0ed959ee1c4474861cc04a5803a4",
+  "image": {
+    "ref": "python@sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8"
+  },
+  "binary_sha256": "f333481bafc8195e43b931c464fe74be8ad9fb675bcf626e0b63993bf086237a",
+  "host_cli_sha256": "02fbed557810cf3c0a964c4cefcf5c51b84056c8c7ee325c9ace83a75900c216",
+  "fixture": null,
+  "sources": {
+    "infra/validation/fleet_run.py": "50909adb974b5a7244230d9893d7a6930c89f8fed5d844c1b87097d7e381d4ec",
+    "infra/validation/modal_provider.py": "678a3abc3101dd640f68c38bb644d2a5b15d534068775495670a85d548bd4658",
+    "pkg/directory/appdir/scaler.go": "c3795eb032167f4a54df2d0e2b4b8ad76dae37aab712a215895ab1a338aaeffc",
+    "pkg/directory/appdir/allocator.go": "c9f3fcb707ad51c06bd5b8b5b4ece448e88eceefa18403495058604d2c94dd43",
+    "pkg/provider/execprov/provider.go": "8d716e5c6734a40cda42028f9bb863bf6a0a7c6b0444c54a1d0de71729f80b01",
+    "pkg/loadtest/run.go": "a13f926d05c931b33573fd4c9a1711391cc102bc68a58e81543784649b2a070e",
+    "infra/migrations/0009_allocation_endpoint.sql": "99d3ceec6d45025b6d99caba0686a60e7eb4400127a5660d2ecf0894a41eaa13"
+  },
+  "provider": {
+    "name": "modal",
+    "region": "us-east",
+    "gpu": {
+      "type": "",
+      "count": 0
+    }
+  },
+  "scaling": {
+    "min_warm": 1,
+    "max_replicas": 2,
+    "cluster_cap": 2,
+    "idle_after_s": 120
+  },
+  "gateway_queue_timeout_s": 600,
+  "phases": [
+    {
+      "name": "warm_floor",
+      "wait_ready": 1,
+      "timeout_s": 600
+    },
+    {
+      "name": "scale_up",
+      "sessions": 2,
+      "seconds": 12.0,
+      "expect_peak": 2
+    },
+    {
+      "name": "max_replicas",
+      "sessions": 3,
+      "seconds": 6.0,
+      "expect_peak": 2
+    },
+    {
+      "name": "scale_down",
+      "wait_allocations": 1,
+      "timeout_s": 600
+    },
+    {
+      "name": "sustained",
+      "sessions": 1,
+      "seconds": 60.0,
+      "max_gap_ms": 2000
+    },
+    {
+      "name": "delete",
+      "release_all": true,
+      "timeout_s": 900
+    }
+  ],
+  "budget": {
+    "rates_usd_per_hour": {
+      "gpu_hour": 7.0,
+      "cpu_hour": 3.0
+    },
+    "prior_reserved_usd": 212.809999,
+    "additional_proposed_compute_envelope_usd": 1.5,
+    "proposed_cumulative_reserved_usd": 214.309999,
+    "basis": "conservative reservation, not billing; image builds unverified"
+  },
+  "launch_ready": false,
+  "plan_sha256": "e5f5a578e4acf27e8c7a6e00309704a2ab3556c606c7682ef204979ec05d140b"
+}

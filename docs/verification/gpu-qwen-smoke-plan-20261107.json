@@ -1,0 +1,26 @@
+{
+  "scope": "generic_package_serving_not_qualification",
+  "package": "adapters/packages/qwen3_omni.json",
+  "package_sha256": "f40d5d2909bb61f9960135718e60ac58c333f9ee11949ea3f843965ba9570735",
+  "package_name": "qwen3-omni-30b-a3b-instruct",
+  "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+  "model_revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+  "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+  "gpu": "H100!:2",
+  "gpus": 2,
+  "scenario": "smoke",
+  "cpu_timeout_s": 1800,
+  "gpu_timeout_s": 2100,
+  "additional_compute_envelope_usd": 8.916667,
+  "prior_reserved_usd": 141.226666,
+  "cumulative_reserved_usd": 150.143333,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_usd_per_hour_each": 7.0
+  },
+  "no_retries": true,
+  "cloud_contacted": false,
+  "qualification_complete": false
+}

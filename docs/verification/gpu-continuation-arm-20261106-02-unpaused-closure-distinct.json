@@ -1,0 +1,75 @@
+{
+  "bundle_sha256": "2b3df42dfb67925ee70ce2d73e94f5508782bae57f46d837f1a9fd6c9dbec9a3",
+  "file_count": 93,
+  "manifest_sha256": "170a2b099f3d578e63ebcf674fb99a4f862f8462b2615563e819379f2af18ea1",
+  "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+  "extension": "semaphore-session-state-v0.42-experimental",
+  "scope": "diagnostic_continuation_arm_not_qualification",
+  "gpu": "H100",
+  "cpu_timeout_s": 240,
+  "gpu_timeout_s": 900,
+  "additional_compute_envelope_usd": 1.85,
+  "prior_reserved_usd": 102.476664,
+  "cumulative_reserved_usd": 104.326664,
+  "within_recorded_approval": true,
+  "within_requested_ceiling": true,
+  "no_retries": true,
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "checks": [
+    "base/dependency source hashes before GPU",
+    "pinned weights and decoder",
+    "real audio through runner and WebSocket",
+    "playback ACK and reconnect/history",
+    "native stale-lease refusal, idle-turn pause/query/inventory/component capture",
+    "resident resume and subsequent audio",
+    "honest close and container cleanup"
+  ],
+  "unqualified": [
+    "all-stage restore/activation",
+    "private next-input heard context",
+    "whole-session release verifier",
+    "measured admission profiles",
+    "continuous hour and production capacity/scale"
+  ],
+  "rates": {
+    "cpu_container_usd_per_hour": 1.5,
+    "gpu_container_usd_per_hour": 7,
+    "checked_on": "2026-11-06",
+    "source": "https://modal.com/pricing"
+  },
+  "scenario": "continuation_arm",
+  "authorization_key": "campaign_v042_parallel_arm_02_authorization",
+  "arms": [
+    "unpaused_closure+distinct"
+  ],
+  "fresh_engine_process_per_arm": true,
+  "reservation_id": "5e45b860c6254d1084b91396fa605594",
+  "phases": [
+    {
+      "run_id": "cf86f52d73614d16af1ece62cfd313e2",
+      "phase": "prepare",
+      "status": "fail",
+      "qualification_complete": false,
+      "attestation": {
+        "manifest_sha256": "170a2b099f3d578e63ebcf674fb99a4f862f8462b2615563e819379f2af18ea1",
+        "profile_sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+        "runtime_files": 45,
+        "dependency_files": 36,
+        "bundle_inventory_sha256": "f7072e904a21d8d67a18cdf6f42cb4673e8e5c29c52f4334f6b88b883b8eb82c",
+        "validation_instrumentation_sha256": "67bbe3302d6dd3bcaccb6d624af41717e82a14dbfce3bca8db60a29ce620a3de",
+        "validation_worker_instrumentation_sha256": "4dc766dde827d35dcea0dfabf7c490756ddee53ec618a3836216a6abaa549d0d",
+        "production_image_qualified": false
+      },
+      "harness_canary": {
+        "fresh_process_job_probe_protocol_imports": true
+      },
+      "error_type": "RuntimeError",
+      "error": "checkpoint_exact_image_settlement_canary_required:RuntimeError:checkpoint_native_instrumentation_import_failed:Timeout (0:00:25)!\nThread 0x00002aee53142300 (most recent call first):\n  File \"/usr/lib/python3.12/pathlib.py\", line 378 in __init__\n  File \"<shim>\", line ??? in <interpreter trampoline>\n  File ",
+      "sandbox_id": "sb-01M6SYRXE889XY4QCJ5Q88S6Z1",
+      "sandbox_terminated": true
+    }
+  ],
+  "status": "fail",
+  "cloud_contact_attempted": true
+}

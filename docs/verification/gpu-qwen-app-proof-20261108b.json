@@ -1,0 +1,190 @@
+{
+  "run_id": "750ce276745746c8be35761c59cf66fd",
+  "plan_sha256": "420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3",
+  "reservation_id": "4560323854cc48cb886d504c27706f23",
+  "phases": [
+    {
+      "run_id": "750ce276745746c8be35761c59cf66fd",
+      "phase": "prepare",
+      "status": "pass",
+      "owned_containers": [
+        {
+          "container_id": "sb-01M6XVB6614KGKK9KYK6S5VEYQ",
+          "pre_cleanup_exit_code": null,
+          "terminal_exit_code": 137,
+          "terminated": true
+        }
+      ],
+      "plan_sha256": "420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3",
+      "prepared": {
+        "run_id": "750ce276745746c8be35761c59cf66fd",
+        "plan_sha256": "420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3",
+        "pcm_sha256": "f0bcd9e6fbb7de6159082409561f3516166e8efde396e6f2dc54829c82cc9859",
+        "pcm_bytes": 262522,
+        "sample_rate_hz": 24000,
+        "config_sha256": "75def35dbb839162f69c82172a4b658ccee2027767920d43454cc3a3f7750301",
+        "resampler": "dc_normalized_blackman_sinc_32tap",
+        "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "revision": "26291f793822fb6be9555850f06dfe95f2d7e695"
+      },
+      "canaries": {
+        "binary": true,
+        "spec_receipt": true,
+        "command_help": true,
+        "bundled_config": true,
+        "native_voice_import": true
+      },
+      "creation_ambiguous": false,
+      "cleanup_confirmed": true,
+      "registry_reconciled": true
+    },
+    {
+      "run_id": "750ce276745746c8be35761c59cf66fd",
+      "phase": "gpu",
+      "status": "pass",
+      "owned_containers": [
+        {
+          "container_id": "sb-xkt4VeezumHe1NRnnwZr6D",
+          "pre_cleanup_exit_code": null,
+          "terminal_exit_code": 137,
+          "terminated": true
+        }
+      ],
+      "plan_sha256": "420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3",
+      "hardware_before": [
+        {
+          "uuid": "GPU-b513b66e-4cb3-543d-5f5e-599431a0ee46",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        },
+        {
+          "uuid": "GPU-e4fc232b-4b0f-e48f-c331-58b95ea55ff6",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        }
+      ],
+      "sessions": [
+        {
+          "status": "pass",
+          "gateway_session_id": "1372c5b261be8597bacfa31ffa2ab223",
+          "native_session_id": "sess_288da0515a5645e3a99f0881",
+          "response_id": "resp_bc115fd1e20e4cb28ac10fb2",
+          "audio_bytes": 4814250,
+          "audio_sha256": "4cd673abefccdf8b837d2d608946a2863bca96b38c2a7ffb5bda1d9d6d0bdc53",
+          "audio_peak_pcm16": 19583,
+          "audio_done": true,
+          "response_completed": true,
+          "events": {
+            "session.created": 1,
+            "session.updated": 1,
+            "input_audio_buffer.committed": 1,
+            "conversation.item.added": 2,
+            "conversation.item.done": 2,
+            "response.created": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_audio_transcript.delta": 339,
+            "response.output_audio.delta": 51,
+            "response.output_audio.done": 1,
+            "response.output_audio_transcript.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.done": 1
+          }
+        },
+        {
+          "status": "pass",
+          "gateway_session_id": "67a6d88535df966b7a5a988090e566b0",
+          "native_session_id": "sess_357bfe4721714d3d804b139e",
+          "response_id": "resp_dac7c33cd0d24859ab4f12f4",
+          "audio_bytes": 4814250,
+          "audio_sha256": "4cd673abefccdf8b837d2d608946a2863bca96b38c2a7ffb5bda1d9d6d0bdc53",
+          "audio_peak_pcm16": 19583,
+          "audio_done": true,
+          "response_completed": true,
+          "events": {
+            "session.created": 1,
+            "session.updated": 1,
+            "input_audio_buffer.committed": 1,
+            "conversation.item.added": 2,
+            "conversation.item.done": 2,
+            "response.created": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_audio_transcript.delta": 339,
+            "response.output_audio.delta": 51,
+            "response.output_audio.done": 1,
+            "response.output_audio_transcript.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.done": 1
+          }
+        }
+      ],
+      "initial_execution": {
+        "contained": true,
+        "idle_baseline_mib": {
+          "GPU-b513b66e-4cb3-543d-5f5e-599431a0ee46": 4,
+          "GPU-e4fc232b-4b0f-e48f-c331-58b95ea55ff6": 4
+        },
+        "restarts": 0
+      },
+      "restart_execution": {
+        "contained": true,
+        "idle_baseline_mib": {
+          "GPU-b513b66e-4cb3-543d-5f5e-599431a0ee46": 4,
+          "GPU-e4fc232b-4b0f-e48f-c331-58b95ea55ff6": 4
+        },
+        "restarts": 1
+      },
+      "entry_exit_code": 0,
+      "hardware_after": [
+        {
+          "uuid": "GPU-b513b66e-4cb3-543d-5f5e-599431a0ee46",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        },
+        {
+          "uuid": "GPU-e4fc232b-4b0f-e48f-c331-58b95ea55ff6",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        }
+      ],
+      "gpu_idle_baseline_confirmed": true,
+      "usage": [
+        {
+          "session_id": "1372c5b261be8597bacfa31ffa2ab223",
+          "tenant_id": "b5-proof",
+          "app": "qwen3-omni",
+          "replica_id": "0:0",
+          "started_at": "2026-11-08T15:17:21.37505568Z",
+          "ended_at": "2026-11-08T15:17:37.0416735Z",
+          "session_minutes": 0.2611102967666667,
+          "reason": "closed"
+        },
+        {
+          "session_id": "67a6d88535df966b7a5a988090e566b0",
+          "tenant_id": "b5-proof",
+          "app": "qwen3-omni",
+          "replica_id": "0:1",
+          "started_at": "2026-11-08T15:21:20.724914543Z",
+          "ended_at": "2026-11-08T15:21:36.239828728Z",
+          "session_minutes": 0.25858190305,
+          "reason": "gateway_shutdown"
+        }
+      ],
+      "creation_ambiguous": false,
+      "cleanup_confirmed": true,
+      "registry_reconciled": true
+    }
+  ],
+  "status": "pass",
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "cloud_contact_attempted": true,
+  "cleanup_uncertain": false
+}

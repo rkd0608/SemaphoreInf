@@ -24,7 +24,11 @@ def capture(source, vllm_source, codec, execution, output_ownership, monkeypatch
     model_module = ast_module(
         source,
         MODEL + "minicpmo_4_5_omni.py",
-        {"MiniCPMO45OmniForConditionalGeneration"},
+        {
+            "MiniCPMO45OmniForConditionalGeneration",
+            "_MiniCPMO45PendingSamples",
+            "_generator_rewind",
+        },
         "vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_omni",
         monkeypatch,
         scope={
@@ -92,8 +96,16 @@ def capture(source, vllm_source, codec, execution, output_ownership, monkeypatch
         _duplex_audio_kv_page_positions=lambda: 8,
     )
     model._minicpmo45_duplex_data_plane_helper = helper
-    model._minicpmo45_duplex_request_sessions = {"resident-request": codec.binding.session_id}
+    model._minicpmo45_duplex_request_sessions = {
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": codec.binding.session_id
+    }
     model._minicpmo45_duplex_pending_samples = None
+    # A settled duplex idle point: the turn is closed and the latest unit ended with `listen`.
+    listen = 8
+    model._minicpmo45_native_duplex_token_ids_cache = {"listen_token_id": listen}
+    idle = helper.sessions[codec.binding.session_id]
+    idle.current_turn_ended = True
+    idle.pending_terminator_token = idle.last_terminator_token = listen
     config = SimpleNamespace(
         model_config=SimpleNamespace(
             stage_id=0,
@@ -112,8 +124,10 @@ def capture(source, vllm_source, codec, execution, output_ownership, monkeypatch
     worker.vllm_config, worker.rank = config, 0
     worker.model_runner = SimpleNamespace(
         model=model,
-        requests={"resident-request": object()},
-        input_batch=SimpleNamespace(req_id_to_index={"resident-request": 0}),
+        requests={"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": object()},
+        input_batch=SimpleNamespace(
+            req_id_to_index={"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": 0}
+        ),
         execute_model_state=None,
     )
     worker._async_output_registry = output_ownership.OutputWorkRegistry()
@@ -122,7 +136,8 @@ def capture(source, vllm_source, codec, execution, output_ownership, monkeypatch
     core.vllm_config, core.model_executor = config, execution.executor
     execution.executor.driver_worker = worker
     core.scheduler = SimpleNamespace(
-        requests={"resident-request": object()}, pause_state=pause.PauseState.PAUSED_ALL
+        requests={"duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": object()},
+        pause_state=pause.PauseState.PAUSED_ALL,
     )
     core.batch_queue, core.batch_queue_size = None, 1
     core.is_scheduler_paused = lambda: core.scheduler.pause_state != pause.PauseState.UNPAUSED
@@ -144,7 +159,9 @@ def capture(source, vllm_source, codec, execution, output_ownership, monkeypatch
 
 
 def run(c):
-    return c.core.omni_capture_stage0_component(["resident-request"], c.binding)
+    return c.core.omni_capture_stage0_component(
+        ["duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"], c.binding
+    )
 
 
 def test_capture_uses_actual_native_uniproc_worker_codec_and_preserves_resident_state(capture):
@@ -158,7 +175,9 @@ def test_capture_uses_actual_native_uniproc_worker_codec_and_preserves_resident_
     assert c.helper.sessions[c.codec.binding.session_id] is source_state
     assert c.core.scheduler.requests == scheduler_requests
     assert c.worker.model_runner.requests == worker_requests
-    assert c.worker.model_runner.input_batch.req_id_to_index == {"resident-request": 0}
+    assert c.worker.model_runner.input_batch.req_id_to_index == {
+        "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0": 0
+    }
     assert all(
         result[key] is False
         for key in ("checkpoint_supported", "target_installed", "admission_eligible")
@@ -220,7 +239,9 @@ def test_worker_refuses_unsettled_or_wrong_owner_without_mutating_source(capture
     elif fault == "session":
         c.helper.sessions["other"] = object()
     elif fault == "request_map":
-        c.model._minicpmo45_duplex_request_sessions["resident-request"] = "other"
+        c.model._minicpmo45_duplex_request_sessions[
+            "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"
+        ] = "other"
     elif fault == "audio":
         c.helper.thinker.apm.config.d_model = 16
     elif fault == "rank":
@@ -244,9 +265,13 @@ def test_owner_change_at_device_fence_refuses(capture, fault):
         if fault == "state":
             c.helper.sessions[c.codec.binding.session_id] = state(c.codec)
         elif fault == "slots":
-            c.worker.model_runner.input_batch.req_id_to_index["resident-request"] = 1
+            c.worker.model_runner.input_batch.req_id_to_index[
+                "duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"
+            ] = 1
         elif fault == "requests":
-            c.worker.model_runner.requests["resident-request"] = object()
+            c.worker.model_runner.requests["duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"] = (
+                object()
+            )
         elif fault == "helper":
             c.model._minicpmo45_duplex_data_plane_helper = object()
         elif fault == "config":

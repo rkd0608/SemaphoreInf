@@ -1,8 +1,128 @@
 """Loopback-only, token-protected control bridge for one disposable validation server."""
 
 import hmac
+import json
 import os
 import sys
+
+_FLAGS = ("true", "false", "other")
+_TOKEN_CLASSES = (
+    "none",
+    "other",
+    "unclassified",
+    "listen",
+    "chunk_eos",
+    "chunk_tts_eos",
+    "turn_eos",
+    "tts_bos",
+    "text",
+    "negative",
+)
+_LATCH_STATE = {
+    "current_turn_ended": _FLAGS,
+    "pending_speech_response_open": _FLAGS,
+    "pending_speech_context": _FLAGS,
+    "pending_terminator": _TOKEN_CLASSES,
+    "last_terminator": _TOKEN_CLASSES,
+}
+
+_READABLE_SAMPLE_FIELDS = {
+    "event",
+    "readable",
+    "final",
+    "raw",
+    "hit",
+    "stage2",
+    "force_listen",
+    "speech",
+    "turn_ended_after_commit",
+}
+
+
+def _valid_pending_sample(sample) -> bool:
+    """Accept only the declared non-blocking sample classification, never raw ids or payloads."""
+    if sample is None:
+        return True
+    events = ("absent", "complete", "incomplete", "unavailable")
+    if type(sample) is not dict or sample.get("event") not in events:
+        return False
+    if sample.get("readable") is False:
+        return set(sample) == {"event", "readable"}
+    return (
+        sample.get("readable") is True
+        and sample["event"] in ("absent", "complete")
+        and set(sample) == _READABLE_SAMPLE_FIELDS
+        and sample["final"] in _TOKEN_CLASSES
+        and sample["raw"] in _TOKEN_CLASSES
+        and all(type(sample[key]) is bool for key in ("hit", "stage2", "force_listen"))
+        and sample["turn_ended_after_commit"] in (*_FLAGS, "unavailable")
+        and sample["speech"] in _FLAGS
+    )
+
+
+def _valid_latch(latch) -> bool:
+    return (
+        type(latch) is dict
+        and set(latch) == {*_LATCH_STATE, "pending_sample"}
+        and all(
+            type(latch[key]) is str and latch[key] in allowed
+            for key, allowed in _LATCH_STATE.items()
+        )
+        and _valid_pending_sample(latch["pending_sample"])
+    )
+
+
+def worker_readiness_failure(message: str | None) -> dict | None:
+    """Decode only the bounded primitive diagnostic carried by native utility failures."""
+    marker = "stage0_capture_model_work_pending:"
+    if not isinstance(message, str) or marker not in message:
+        return None
+    payload = message.split(marker, 1)[1]
+    if len(payload) > 1024:
+        return None
+    try:
+        report = json.loads(payload)
+    except ValueError:
+        return None
+    fields = {
+        "execute_model_idle",
+        "turn_ended",
+        "staged_prefill_absent",
+        "pending_samples_allowed_or_absent",
+        "prefetch_empty_declared_dict",
+        "idle_listening",
+    }
+    if (
+        type(report) is not dict
+        or set(report) not in ({"phase", "readiness"}, {"phase", "readiness", "latch"})
+        or report["phase"]
+        not in (
+            "capture_check",
+            "settlement_precheck",
+            "settlement_initial",
+            "settlement_fenced",
+            "settlement_committed",
+        )
+        or type(report["readiness"]) is not dict
+        or set(report["readiness"]) != fields
+        or any(type(value) is not bool for value in report["readiness"].values())
+        or all(report["readiness"].values())
+        or ("latch" in report)
+        != (
+            report["readiness"]["turn_ended"] is False
+            or report["readiness"]["idle_listening"] is False
+        )
+        or ("latch" in report and not _valid_latch(report["latch"]))
+    ):
+        return None
+    decoded = {
+        "phase": report["phase"],
+        "readiness": report["readiness"],
+        "reasons": sorted(key for key, ready in report["readiness"].items() if not ready),
+    }
+    if "latch" in report:
+        decoded["latch"] = report["latch"]
+    return decoded
 
 
 async def describe_control(operation, rejection_type: type[Exception]) -> dict:
@@ -10,20 +130,26 @@ async def describe_control(operation, rejection_type: type[Exception]) -> dict:
     try:
         result = await operation
     except rejection_type as exc:
-        return {
+        report = {
             "ok": False,
             "error_code": exc.code,
             "error_message": str(exc),
             "barrier": None,
             "inventory": None,
         }
-    return {
-        "ok": result.ok,
-        "error_code": result.error_code,
-        "error_message": result.error_message,
-        "barrier": result.state_barrier,
-        "inventory": result.state_inventory,
-    }
+    else:
+        report = {
+            "ok": result.ok,
+            "error_code": result.error_code,
+            "error_message": result.error_message,
+            "barrier": result.state_barrier,
+            "inventory": result.state_inventory,
+        }
+    if report["ok"] is False:
+        diagnostic = worker_readiness_failure(report["error_message"])
+        if diagnostic is not None:
+            report["worker_readiness_failure"] = diagnostic
+    return report
 
 
 async def bridge_canary() -> dict:

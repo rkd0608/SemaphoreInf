@@ -1,0 +1,34 @@
+{
+  "name": "echo",
+  "image": "python@sha256:cce12316475d7d56d605f76e1d811d0dc4e7227f2d4afd29951521264f504ff8",
+  "command": [
+    "python",
+    "-u",
+    "-c",
+    "\"\"\"Weights-free echo fixture. Uses only Python's standard library; not a model adapter.\"\"\"\nimport base64\nimport hashlib\nimport os\nimport struct\nimport uuid\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n\nINSTANCE = uuid.uuid4().hex\nLIMIT = 1024 * 1024\n\n\nclass Echo(BaseHTTPRequestHandler):\n    protocol_version = \"HTTP/1.1\"\n\n    def log_message(self, *args):\n        pass\n\n    def reply(self, code, body):\n        self.send_response(code)\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.send_header(\"X-Echo-Instance\", INSTANCE)\n        self.end_headers()\n        self.wfile.write(body)\n        self.wfile.flush()\n\n    def do_GET(self):\n        if self.path in (\"/health\", \"/instance\"):\n            return self.reply(200, INSTANCE.encode())\n        if self.path != \"/echo\" or self.headers.get(\"Upgrade\", \"\").lower() != \"websocket\":\n            return self.reply(404, b\"not found\")\n        key = self.headers.get(\"Sec-WebSocket-Key\", \"\")\n        accept = base64.b64encode(hashlib.sha1((key + \"258EAFA5-E914-47DA-95CA-C5AB0DC85B11\").encode()).digest()).decode()\n        self.send_response(101)\n        self.send_header(\"Upgrade\", \"websocket\")\n        self.send_header(\"Connection\", \"Upgrade\")\n        self.send_header(\"Sec-WebSocket-Accept\", accept)\n        self.end_headers()\n        self.close_connection = True\n        # Echo application bytes without assigning any semantics to their content.\n        fragments = bytearray()\n        kind = None\n        try:\n            while True:\n                first, second = self.read_exact(2)\n                final, opcode = bool(first & 128), first & 15\n                length = second & 127\n                if not second & 128 or first & 112:\n                    break\n                if length == 126:\n                    length = struct.unpack(\"!H\", self.read_exact(2))[0]\n                elif length == 127:\n                    length = struct.unpack(\"!Q\", self.read_exact(8))[0]\n                if length > LIMIT or (opcode >= 8 and (not final or length > 125)):\n                    break\n                mask = self.read_exact(4)\n                data = self.read_exact(length)\n                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))\n                if opcode == 8:\n                    self.frame(8, data)\n                    break\n                if opcode == 9:\n                    self.frame(10, data)\n                    continue\n                if opcode == 10:\n                    continue\n                if opcode in (1, 2) and kind is None:\n                    kind = opcode\n                elif opcode != 0 or kind is None:\n                    break\n                fragments.extend(data)\n                if len(fragments) > LIMIT:\n                    break\n                if final:\n                    self.frame(kind, bytes(fragments))\n                    fragments.clear()\n                    kind = None\n        except (EOFError, OSError):\n            pass\n\n    def read_exact(self, size):\n        data = self.rfile.read(size)\n        if len(data) != size:\n            raise EOFError()\n        return data\n\n    def frame(self, opcode, data):\n        length = len(data)\n        header = bytes([128 | opcode])\n        if length < 126:\n            header += bytes([length])\n        elif length <= 65535:\n            header += bytes([126]) + struct.pack(\"!H\", length)\n        else:\n            header += bytes([127]) + struct.pack(\"!Q\", length)\n        self.wfile.write(header + data)\n        self.wfile.flush()\n\n    def do_POST(self):\n        length = int(self.headers.get(\"Content-Length\", \"0\"))\n        if self.path != \"/echo\" or length < 0 or length > LIMIT:\n            return self.reply(400, b\"invalid echo request\")\n        self.reply(200, self.rfile.read(length))\n\n\nif __name__ == \"__main__\":\n    ThreadingHTTPServer((\"0.0.0.0\", int(os.environ.get(\"PORT\", \"8765\"))), Echo).serve_forever()\n"
+  ],
+  "port": 8765,
+  "path": "/echo",
+  "protocol": "websocket",
+  "health": {
+    "path": "/health",
+    "startup_timeout_s": 30
+  },
+  "gpu": {
+    "type": "",
+    "count": 0
+  },
+  "sessions_per_replica": 1,
+  "session": {
+    "idle_timeout_s": 30,
+    "max_duration_s": 3600
+  },
+  "recycle": "restart_after_session",
+  "scaling": {
+    "min_warm": 1,
+    "max_replicas": 2
+  },
+  "env": [
+    "PORT=8765"
+  ]
+}

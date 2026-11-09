@@ -1,0 +1,1479 @@
+--- a/vllm_omni/engine/stage_engine_core_proc.py
++++ b/vllm_omni/engine/stage_engine_core_proc.py
+@@ -334,7 +334,19 @@
+         from vllm_omni.worker.talker_capture import capture_talker_kv_core
+ 
+         return capture_talker_kv_core(self, request_ids, binding)
++
++    def omni_capture_talker_request_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private stage-1 native request metadata and seeded generator; restore is separate."""
++        from vllm_omni.worker.talker_capture import capture_talker_request_core
++
++        return capture_talker_request_core(self, request_ids, binding)
++
++    def omni_capture_code2wav_request_component(self, request_ids: list[str], binding: dict) -> dict:
++        """Private stage-2 native request metadata; the connector endpoint is rebound on restore."""
++        from vllm_omni.worker.talker_capture import capture_code2wav_request_core
+ 
++        return capture_code2wav_request_core(self, request_ids, binding)
++
+     def omni_describe_native_requests(self, request_ids: list[str]) -> dict:
+         """Value-free shape of selected native requests under the paused local core (diagnostic)."""
+         from vllm_omni.core.sched.request_shape import describe_native_requests
+--- a/vllm_omni/worker/base.py
++++ b/vllm_omni/worker/base.py
+@@ -87,7 +87,19 @@
+         from vllm_omni.worker.talker_capture import capture_talker_kv_worker
+ 
+         return capture_talker_kv_worker(self, plan, binding)
++
++    def capture_talker_request_component(self, request, plan: dict, binding: dict) -> dict:
++        """Local UniProc-only Talker request reference; emit portable metadata, never the native object."""
++        from vllm_omni.worker.talker_capture import capture_talker_request_worker
++
++        return capture_talker_request_worker(self, request, plan, binding)
++
++    def capture_code2wav_request_component(self, request, binding: dict) -> dict:
++        """Local UniProc-only Code2Wav request reference; the connector endpoint is never copied."""
++        from vllm_omni.worker.talker_capture import capture_code2wav_request_worker
+ 
++        return capture_code2wav_request_worker(self, request, binding)
++
+     def code2wav_boundary(self, request_ids: list[str], model_revision: str) -> dict:
+         """Read-only stage-2 evidence: no per-request vocoder work, prompt identity only."""
+         from vllm_omni.worker.talker_capture import code2wav_boundary_worker
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -4,14 +4,23 @@
+ 
+ Caller holds the same settled native/device barrier as the KV capture. No pickle, native page IDs,
+ process routing references or runtime-selected constructors are portable. CUDA code is unqualified.
++
++One codec serves three stage profiles (ADR-055). ``stage0`` is the reviewed Thinker request and is
++the default; its bytes are unchanged. ``talker`` (stage 1) and ``code2wav`` (stage 2) have their own
++magic, binding, native request type, waiting status and frontier rule, and classify every
++intermediate-buffer key (``request_buffer``): derived session configuration and the shared reference
++voice are replaced by SHA-256 commitments, Code2Wav's process-local connector endpoint is never
++copied, and long homogeneous scalar lists are packed exactly.
+ """
+ 
+ from __future__ import annotations
+ 
+ import hashlib
+ import math
+-from collections.abc import Callable
++import re
++from collections.abc import Callable, Sequence
+ from dataclasses import dataclass
++from typing import NamedTuple
+ 
+ import msgspec
+ import torch
+@@ -48,6 +57,48 @@
+ _minicpmo45_reanchor_count _minicpmo45_window_units _minicpmo45_window_open_start
+ """.split()
+ )
++# Stage-1/2 OmniRequest fields: no Stage0 duplex-window bookkeeping.
++STAGE12_FIELDS = OMNI_FIELDS - {
++    "_minicpmo45_reanchor_count",
++    "_minicpmo45_window_units",
++    "_minicpmo45_window_open_start",
++}
++# Compact (stage-1/2) images pack homogeneous float/int lists of at least PACK_MIN items as one exact
++# float64/int64 vector; the reference voice can reach the Stage0 audio limit.
++PACK_MIN = 8
++MAX_PACKED = MAX_AUDIO_SAMPLES
++SHARED_TAG = b"SEMAREQ-shared\x01"
++HEX40, HEX64 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
++CODE2WAV_BINDING_FIELDS = frozenset({"session_id", "profile_sha256", "model_revision", "num_audio_tokens"})
++
++
++@dataclass(frozen=True)
++class RequestProfile:
++    """Per-stage request rules. ``stage0`` is the reviewed Thinker request, unchanged."""
++
++    name: str
++    stage_id: int
++    magic: bytes
++    omni_fields: frozenset
++    waiting_status: str
++    frontier: str  # "ar": prompt, then computed output; "chunk": the current chunk is the prompt
++    kv_groups: int
++    endpoint: bool  # a process-local connector endpoint that restore must rebind
++    compact: bool  # classified buffers, shared-value commitments and packed scalar lists
++
++
++STAGE0 = RequestProfile("stage0", 0, MAGIC, OMNI_FIELDS, "WAITING_FOR_STREAMING_REQ", "ar", 1, False, False)
++TALKER = RequestProfile("talker", 1, b"SEMARQ1\x01", STAGE12_FIELDS, "WAITING_FOR_STREAMING_REQ", "ar", 1, False, True)
++CODE2WAV = RequestProfile("code2wav", 2, b"SEMARQ2\x01", STAGE12_FIELDS, "WAITING_FOR_CHUNK", "chunk", 0, True, True)
++PROFILES = {profile.name: profile for profile in (STAGE0, TALKER, CODE2WAV)}
++
++
++class _Identity(NamedTuple):
++    session_id: str
++    vocab_size: int
++    hidden_size: int
++
++
+ # Duplex window bookkeeping the Stage0 scheduler keeps on the native session request; it decides
+ # future trims, so it is session state, not a cache.
+ MAX_WINDOW_UNITS = 4096
+@@ -130,21 +181,69 @@
+     tensors: list[TensorImage]
+ 
+ 
++class SharedImage(msgspec.Struct, forbid_unknown_fields=True):
++    """Canonical encoding of one derived or shared value; only its digest enters a component."""
++
++    state: Node
++    tensors: list[TensorImage]
++
++
++def _packed_kind(value) -> str | None:
++    if type(value) is not list or len(value) < PACK_MIN:
++        return None
++    head = type(value[0])
++    if head is float and all(type(item) is float for item in value):
++        return "floats"
++    if head is int and all(type(item) is int for item in value):
++        return "ints"
++    return None
++
++
+ class _Writer:
+-    def __init__(self, copy_to_host):
++    def __init__(self, copy_to_host, *, compact: bool = False, commitments: bool = False):
+         self.copy_to_host = copy_to_host
+         self.tensors = []
+         self.memo = {}
+         self.storages = set()
+         self.nbytes = 0
+         self.nodes = 0
++        self.compact = compact
++        self.commitment = None
++        if commitments:
++            from vllm_omni.worker.request_buffer import Commitment
+ 
++            self.commitment = Commitment
++
++    def _compact(self, value):
++        """Stage-1/2 only: a commitment node or one exact packed vector for a long scalar list."""
++        if self.commitment is not None and type(value) is self.commitment:
++            return Node("commitment", scalar=value.cls + ":" + value.sha256)
++        kind = _packed_kind(value)
++        if kind is None:
++            return None
++        _require(len(value) <= MAX_PACKED, "request_sequence_budget")
++        if kind == "floats":
++            _require(all(math.isfinite(item) for item in value), "request_scalar_finite")
++        else:
++            _require(all(-(2**63) <= item < 2**63 for item in value), "request_scalar_range")
++        dtype = torch.float64 if kind == "floats" else torch.int64
++        data = torch.tensor(value, dtype=dtype).view(torch.uint8).numpy().tobytes()
++        _require(self.nbytes + len(data) <= MAX_BYTES and len(self.tensors) < 1024, "request_tensor_budget")
++        index = len(self.tensors)
++        self.tensors.append(TensorImage(str(dtype).removeprefix("torch."), [len(value)], data))
++        self.nbytes += len(data)
++        return Node(kind, index=index)
++
+     def node(self, value, depth=0):
+         self.nodes += 1
+         # Bound metadata while building it, not only after allocating the encoded body.
+         self.nbytes += 128
+         _require(self.nbytes <= MAX_BYTES, "request_metadata_byte_budget")
+         _require(depth < 24 and self.nodes <= 200000, "request_metadata_budget")
++        if self.compact:
++            special = self._compact(value)
++            if special is not None:
++                return special
+         if value is None or type(value) in (bool, int, float, str):
+             _require(type(value) is not float or math.isfinite(value), "request_scalar_finite")
+             _require(type(value) is not int or -(2**63) <= value < 2**63, "request_scalar_range")
+@@ -192,6 +291,133 @@
+         return Node("tensor", index=index)
+ 
+ 
++def _profile(name) -> RequestProfile:
++    _require(type(name) is str and name in PROFILES, "request_profile")
++    return PROFILES[name]
++
++
++def code2wav_request_binding(binding: dict):
++    """Exact Code2Wav request binding; the portable form names the component kind."""
++    _require(type(binding) is dict and set(binding) == CODE2WAV_BINDING_FIELDS, "code2wav_request_binding_fields")
++    session_id, profile, revision, vocab = (
++        binding["session_id"],
++        binding["profile_sha256"],
++        binding["model_revision"],
++        binding["num_audio_tokens"],
++    )
++    _require(
++        type(session_id) is str
++        and 0 < len(session_id) <= 256
++        and type(profile) is str
++        and HEX64.fullmatch(profile) is not None
++        and type(revision) is str
++        and HEX40.fullmatch(revision) is not None
++        and type(vocab) is int
++        and 1 < vocab < 2**31,
++        "code2wav_request_binding",
++    )
++    portable = {"component": "code2wav_request", **{key: binding[key] for key in sorted(CODE2WAV_BINDING_FIELDS)}}
++    return _Identity(session_id, vocab, 0), portable
++
++
++def _profile_binding(profile: RequestProfile, binding: dict):
++    """(identity used by the checks, portable binding recorded in the image) for one profile."""
++    if profile.stage_id == 0:
++        return _capture_binding(binding)
++    if profile.stage_id == 1:
++        from vllm_omni.worker.talker_capture import talker_binding
++
++        value = talker_binding(binding)
++        identity = _Identity(value.session_id, value.num_audio_tokens, value.hidden_size)
++        return identity, {"component": "talker_request", **value.identity()}
++    return code2wav_request_binding(binding)
++
++
++def _shared_encoding(value, copy_to_host=None) -> bytes:
++    """Type-preserving canonical bytes of one derived/shared value (never nests commitments)."""
++    writer = _Writer(copy_to_host, compact=True)
++    state = writer.node(value)
++    return msgspec.msgpack.encode(SharedImage(state, writer.tensors))
++
++
++def _shared_digest(cls: str, encoded: bytes) -> str:
++    return hashlib.sha256(SHARED_TAG + cls.encode() + b"\x00" + encoded).hexdigest()
++
++
++def _shared_value(encoded: bytes):
++    """Fresh objects for one supplied value, read back through the same bounded graph reader."""
++    try:
++        image = msgspec.msgpack.decode(encoded, type=SharedImage)
++    except (msgspec.DecodeError, RecursionError):
++        raise RequestStateError("request_shared_value_schema") from None
++    return _read_graph(image.state, image.tensors, compact=True, commitments=False)
++
++
++def _bind_shared(values: dict, shared) -> dict:
++    """Replace every commitment with the matching caller-supplied value; each value must be used."""
++    from vllm_omni.worker.request_buffer import SHARED_CLASSES, Commitment, has_commitment
++
++    _require(type(shared) in (list, tuple) and len(shared) <= 64, "request_shared_values")
++    supplied, used = {}, set()
++    for index, value in enumerate(shared):
++        encoded = _shared_encoding(value)
++        for cls in SHARED_CLASSES:
++            supplied[(cls, _shared_digest(cls, encoded))] = (index, encoded)
++
++    def bind(node):
++        if type(node) is Commitment:
++            entry = supplied.get((node.cls, node.sha256))
++            _require(entry is not None, "request_shared_value_missing:" + node.cls)
++            used.add(entry[0])
++            return _shared_value(entry[1])
++        if not has_commitment(node):
++            return node
++        if type(node) is dict:
++            return {key: bind(item) for key, item in node.items()}
++        return type(node)(bind(item) for item in node)
++
++    bound = bind(values)
++    _require(used == set(range(len(shared))), "request_shared_value_unused")
++    return bound
++
++
++def _buffer_spec(profile: RequestProfile) -> dict:
++    from vllm_omni.worker.request_buffer import CODE2WAV_BUFFER, TALKER_BUFFER
++
++    return TALKER_BUFFER if profile.stage_id == 1 else CODE2WAV_BUFFER
++
++
++def _validate_buffers(values: dict, binding, profile: RequestProfile) -> None:
++    """Every buffer key classified and checked, then the stage's settled-boundary predicate."""
++    from vllm_omni.worker.request_buffer import check_buffer, code2wav_settled, has_commitment, talker_settled
++
++    spec = _buffer_spec(profile)
++    n, w = values["native"], values["worker"]
++    extras = n["extras"]
++    # Commitments belong only at classified buffer paths (checked below), never in sampling, RNG
++    # or other native fields; refuse before any supplied value could be materialized for them.
++    outside = {
++        "native": {
++            **n,
++            "extras": {
++                k: v for k, v in extras.items() if k not in ("model_intermediate_buffer", "additional_information")
++            },
++        },
++        "worker": {**w, "intermediate": None},
++        "rng": values["rng"],
++    }
++    _require(not has_commitment(outside), "request_commitment_outside_buffer")
++    ids = frozenset(value for value in (n["request_id"], extras.get("external_req_id")) if type(value) is str)
++    for key in ("model_intermediate_buffer", "additional_information"):
++        if extras.get(key) is not None:
++            check_buffer(spec, extras[key], request_ids=ids, session_id=binding.session_id)
++    if w["intermediate"] is not None:
++        check_buffer(spec, w["intermediate"], request_ids=ids, session_id=binding.session_id)
++    buffers = [buffer for buffer in (extras.get("model_intermediate_buffer"), w["intermediate"]) if buffer is not None]
++    settled = talker_settled if profile.stage_id == 1 else code2wav_settled
++    settled(buffers)
++
++
+ def _sampling_values(params):
+     from vllm.sampling_params import SamplingParams
+ 
+@@ -348,7 +574,28 @@
+     _require(mask is None or embeds is not None, "request_prompt_mask_without_embeds")
+ 
+ 
+-def _validate_portable(values, binding):
++def _ar_frontier(n, w) -> bool:
++    return (
++        0 < n["num_prompt_tokens"] <= n["num_computed_tokens"] <= len(n["all_ids"])
++        and n["num_prompt_tokens"] == len(n["prompt_token_ids"])
++        and n["all_ids"][: n["num_prompt_tokens"]] == _effective_prompt(n["prompt_token_ids"], n["prompt_is_token_ids"])
++        and (not n["output_ids"] or n["all_ids"][-len(n["output_ids"]) :] == n["output_ids"])
++    )
++
++
++def _chunk_frontier(n, w) -> bool:
++    """Code2Wav: each chunk replaces the prompt and is computed whole; the pre-warm ids stay.
++
++    The chunk adapter assigns ``prompt_token_ids`` per chunk and resets ``num_computed_tokens``, but
++    never touches ``_all_token_ids``: it keeps the async-chunk pre-warm placeholder (H100: one id
++    for a 27-id chunk). ``all_ids`` is therefore only token-bounded and is restored exactly as
++    captured; it is not tied to the prompt length.
++    """
++    return 0 < n["num_computed_tokens"] == n["num_prompt_tokens"] == len(n["prompt_token_ids"]) and not n["output_ids"]
++
++
++def _validate_portable(values, binding, profile=None):
++    profile = STAGE0 if profile is None else profile
+     _require(type(values) is dict and set(values) == {"native", "worker", "rng"}, "request_root_fields")
+     n, w, rng = values["native"], values["worker"], values["rng"]
+     native_keys = set(
+@@ -374,6 +621,13 @@
+     _require(n["session_id"] is None or n["session_id"] == binding.session_id, "request_native_session_id")
+     _validate_tokens_and_embeds(n["prompt_token_ids"], n["prompt_embeds"], n["prompt_is_token_ids"], binding)
+     _validate_tokens_and_embeds(w["prompt_token_ids"], w["prompt_embeds"], w["prompt_is_token_ids"], binding)
++    if profile.compact:
++        # Stage-1/2 prompts are dummy or codec ids; their embeddings are built by the model.
++        _require(
++            n["prompt_embeds"] is n["prompt_is_token_ids"] is None
++            and w["prompt_embeds"] is w["prompt_is_token_ids"] is w["prompt_embeds_cpu"] is None,
++            "request_prompt_embeds_unsupported",
++        )
+     _tokens(n["all_ids"], binding.vocab_size)
+     _tokens(n["output_ids"], binding.vocab_size)
+     _tokens(w["output_token_ids"], binding.vocab_size)
+@@ -398,10 +652,7 @@
+     _require(
+         type(n["request_id"]) is str
+         and 0 < len(n["request_id"]) <= 256
+-        and 0 < n["num_prompt_tokens"] <= n["num_computed_tokens"] <= len(n["all_ids"])
+-        and n["num_prompt_tokens"] == len(n["prompt_token_ids"])
+-        and n["all_ids"][: n["num_prompt_tokens"]] == _effective_prompt(n["prompt_token_ids"], n["prompt_is_token_ids"])
+-        and (not n["output_ids"] or n["all_ids"][-len(n["output_ids"]) :] == n["output_ids"])
++        and (_ar_frontier(n, w) if profile.frontier == "ar" else _chunk_frontier(n, w))
+         and type(w["num_computed_tokens"]) is int
+         and 0
+         <= w["num_computed_tokens"]
+@@ -436,7 +687,7 @@
+     )
+     _require(
+         type(n["extras"]) is dict
+-        and set(n["extras"]) <= OMNI_FIELDS
++        and set(n["extras"]) <= profile.omni_fields
+         and n["extras"].get("payload_sender_info") is None
+         and n["extras"].get("async_tokens_to_discard", 0) == 0,
+         "request_routing_reference",
+@@ -462,13 +713,28 @@
+         ),
+         "request_worker_embeds_cpu",
+     )
++    if profile.compact:
++        _validate_buffers(values, binding, profile)
+ 
+ 
+-def _source_values(request, cached, runner, binding):
+-    from vllm.v1.request import Request, RequestStatus
++def _native_request_class(profile: RequestProfile):
++    if profile.stage_id == 0:
++        from vllm.v1.request import Request
++
++        return Request
++    from vllm_omni.request import OmniRequest
++
++    return OmniRequest
++
++
++def _source_values(request, cached, runner, binding, profile=None, copy_to_host=None):
++    from vllm.v1.request import RequestStatus
+     from vllm.v1.worker.gpu_input_batch import CachedRequestState
+ 
+-    if not (type(request) is Request and REQUEST_FIELDS <= set(vars(request)) <= REQUEST_FIELDS | OMNI_FIELDS):
++    profile = STAGE0 if profile is None else profile
++    omni_fields = profile.omni_fields
++    native_type = _native_request_class(profile)
++    if not (type(request) is native_type and REQUEST_FIELDS <= set(vars(request)) <= REQUEST_FIELDS | omni_fields):
+         import json
+ 
+         names = set(vars(request))
+@@ -477,7 +743,7 @@
+             + json.dumps(
+                 {
+                     "type": type(request).__name__[:64],
+-                    "unexpected": sorted(n[:64] for n in names - REQUEST_FIELDS - OMNI_FIELDS)[:16],
++                    "unexpected": sorted(n[:64] for n in names - REQUEST_FIELDS - omni_fields)[:16],
+                     "missing": sorted(REQUEST_FIELDS - names)[:16],
+                 },
+                 sort_keys=True,
+@@ -521,7 +787,7 @@
+             "request_native_identity:" + json.dumps(identity, sort_keys=True, separators=(",", ":"))
+         )
+     _require(
+-        request.resumable is True and request.status == RequestStatus.WAITING_FOR_STREAMING_REQ,
++        request.resumable is True and request.status == getattr(RequestStatus, profile.waiting_status),
+         "request_not_waiting_for_input",
+     )
+     _require(
+@@ -546,9 +812,14 @@
+         and request.replay_start == 0
+         and request.shared_prefix_boundary == 0
+         and not request.is_prefill_chunk
+-        and getattr(request, "payload_sender_info", None) is None,
++        and (profile.endpoint or getattr(request, "payload_sender_info", None) is None),
+         "request_unsupported_native_state",
+     )
++    if profile.endpoint:
++        from vllm_omni.worker.request_buffer import endpoint
++
++        # Validated, never copied: a restore target supplies its own connector endpoint.
++        endpoint(getattr(request, "payload_sender_info", None))
+     _require(
+         cached.pooling_params is cached.pooling_states is cached.lora_request is None
+         and not cached.mm_features
+@@ -557,11 +828,18 @@
+         and cached.prev_num_draft_len == 0,
+         "request_unsupported_worker_state",
+     )
+-    _require(
+-        0 <= cached.num_computed_tokens <= request.num_computed_tokens <= request.num_tokens
+-        and request.num_computed_tokens > 0,
+-        "request_computed_frontier",
+-    )
++    if profile.frontier == "ar":
++        _require(
++            0 <= cached.num_computed_tokens <= request.num_computed_tokens <= request.num_tokens
++            and request.num_computed_tokens > 0,
++            "request_computed_frontier",
++        )
++    else:
++        _require(
++            0 <= cached.num_computed_tokens <= request.num_computed_tokens
++            and request.num_computed_tokens == request.num_prompt_tokens > 0,
++            "request_computed_frontier",
++        )
+     _tokens(request.prompt_token_ids, binding.vocab_size)
+     _tokens(request._all_token_ids, binding.vocab_size)
+     _tokens(request._output_token_ids, binding.vocab_size)
+@@ -569,8 +847,12 @@
+         list(request.all_token_ids) == request._all_token_ids
+         and list(request.output_token_ids) == request._output_token_ids
+         and request.num_prompt_tokens == len(request.prompt_token_ids)
+-        and request._all_token_ids[: request.num_prompt_tokens]
+-        == _effective_prompt(request.prompt_token_ids, request.prompt_is_token_ids),
++        and (
++            request._all_token_ids[: request.num_prompt_tokens]
++            == _effective_prompt(request.prompt_token_ids, request.prompt_is_token_ids)
++            if profile.frontier == "ar"
++            else not request._output_token_ids
++        ),
+         "request_native_token_views",
+     )
+     _tokens(cached.prompt_token_ids, binding.vocab_size)
+@@ -597,7 +879,9 @@
+         "cpu": torch.get_rng_state(),
+         "device": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
+     }
+-    extras = {k: getattr(request, k) for k in sorted(OMNI_FIELDS) if hasattr(request, k)}
++    extras = {k: getattr(request, k) for k in sorted(omni_fields) if hasattr(request, k)}
++    if profile.endpoint:
++        extras.pop("payload_sender_info", None)
+     for key in ("additional_information", "model_intermediate_buffer"):
+         if key in extras:
+             extras[key] = _payload(extras[key])
+@@ -637,6 +921,8 @@
+         not hasattr(cached, "additional_information_cpu") or cached.additional_information_cpu is info,
+         "request_intermediate_alias",
+     )
++    if profile.compact:
++        info = _portable_buffers(extras, info, profile, copy_to_host)
+     worker.update(
+         sampling=worker_params,
+         intermediate=info,
+@@ -645,56 +931,129 @@
+         has_additional_information_cpu=hasattr(cached, "additional_information_cpu"),
+     )
+     values = {"native": native, "worker": worker, "rng": rng}
+-    _validate_portable(values, binding)
++    _validate_portable(values, binding, profile)
+     return values
+ 
+ 
++def _portable_buffers(extras: dict, info, profile: RequestProfile, copy_to_host):
++    """New native/worker buffers with derived and shared values replaced by their commitments."""
++    from vllm_omni.worker.request_buffer import portable_buffer
++
++    spec, memo = _buffer_spec(profile), {}
++
++    def digest(cls, value):
++        # The live objects stay referenced by the buffers for this call, so ids are stable.
++        key = (cls, id(value))
++        if key not in memo:
++            memo[key] = _shared_digest(cls, _shared_encoding(value, copy_to_host))
++        return memo[key]
++
++    for key in ("model_intermediate_buffer", "additional_information"):
++        if type(extras.get(key)) is dict:
++            extras[key] = portable_buffer(spec, extras[key], digest)
++    return portable_buffer(spec, info, digest) if type(info) is dict else info
++
++
+ def export_request_state(
+-    request, cached, runner, *, binding: dict, require_idle: Callable[[], None], copy_to_host: Callable | None = None
++    request,
++    cached,
++    runner,
++    *,
++    binding: dict,
++    require_idle: Callable[[], None],
++    copy_to_host: Callable | None = None,
++    profile: str = "stage0",
+ ) -> bytes:
+     """Capture request and worker owners under the caller's settled/device-fenced barrier."""
+-    identity, portable = _capture_binding(binding)
++    spec = _profile(profile)
++    identity, portable = _profile_binding(spec, binding)
+     require_idle()
+     requests, intermediate = runner.requests, runner.model_intermediate_buffer
+-    values = _source_values(request, cached, runner, identity)
+-    writer = _Writer(copy_to_host)
++    values = _source_values(request, cached, runner, identity, spec, copy_to_host)
++    writer = _Writer(copy_to_host, compact=spec.compact, commitments=spec.compact)
+     image = RequestImage(1, portable, writer.node(values), writer.tensors)
+-    body = MAGIC + msgspec.msgpack.encode(image)
++    body = spec.magic + msgspec.msgpack.encode(image)
+     _require(len(body) + 32 <= MAX_BYTES, "request_component_budget")
+     require_idle()
+     _require(
+         runner.requests is requests
+         and runner.model_intermediate_buffer is intermediate
+-        and _capture_binding(binding)[1] == portable,
++        and _profile_binding(spec, binding)[1] == portable,
+         "request_capture_owner_changed",
+     )
+     # A second bounded encoding catches changes across host copies, including RNG/frontier mutation.
+-    check = _Writer(copy_to_host)
+-    again = RequestImage(1, portable, check.node(_source_values(request, cached, runner, identity)), check.tensors)
+-    _require(msgspec.msgpack.encode(again) == body[len(MAGIC) :], "request_changed_during_capture")
++    check = _Writer(copy_to_host, compact=spec.compact, commitments=spec.compact)
++    again = RequestImage(
++        1, portable, check.node(_source_values(request, cached, runner, identity, spec, copy_to_host)), check.tensors
++    )
++    _require(msgspec.msgpack.encode(again) == body[len(spec.magic) :], "request_changed_during_capture")
+     return body + hashlib.sha256(body).digest()
+ 
+ 
+-def _decode(data, binding):
+-    _require(type(data) is bytes and len(MAGIC) + 32 < len(data) <= MAX_BYTES, "request_component_size")
+-    _require(data.startswith(MAGIC) and hashlib.sha256(data[:-32]).digest() == data[-32:], "request_component_digest")
++def _decode(data, binding, profile=None):
++    profile = STAGE0 if profile is None else profile
++    magic = profile.magic
++    _require(type(data) is bytes and len(magic) + 32 < len(data) <= MAX_BYTES, "request_component_size")
++    _require(data.startswith(magic) and hashlib.sha256(data[:-32]).digest() == data[-32:], "request_component_digest")
+     try:
+-        image = msgspec.msgpack.decode(data[len(MAGIC) : -32], type=RequestImage)
++        image = msgspec.msgpack.decode(data[len(magic) : -32], type=RequestImage)
+     except (msgspec.DecodeError, RecursionError):
+         raise RequestStateError("request_component_schema") from None
+     _require(image.schema == 1 and image.binding == binding, "request_component_binding")
+-    _require(msgspec.msgpack.encode(image) == data[len(MAGIC) : -32], "request_noncanonical_image")
+-    _require(len(image.tensors) <= 1024, "request_tensor_count")
+-    for t in image.tensors:
++    _require(msgspec.msgpack.encode(image) == data[len(magic) : -32], "request_noncanonical_image")
++    return _read_graph(image.state, image.tensors, compact=profile.compact, commitments=profile.compact)
++
++
++def _read_graph(state, images, *, compact: bool = False, commitments: bool = False):
++    """Validate a node graph and its tensor table completely, then materialize fresh objects.
++
++    Stage0 graphs hold scalars, containers and tensors. Compact (stage-1/2) graphs may also hold
++    commitment nodes and exact packed float64/int64 scalar lists, in canonical form only.
++    """
++    dtypes = {**DTYPES, "float64": torch.float64} if compact else DTYPES
++    limit = MAX_PACKED if compact else MAX_TOKENS
++    _require(len(images) <= 1024, "request_tensor_count")
++    for t in images:
+         _require(
+-            t.dtype in DTYPES and len(t.shape) <= 4 and all(type(n) is int and 0 <= n <= MAX_TOKENS for n in t.shape),
++            t.dtype in dtypes and len(t.shape) <= 4 and all(type(n) is int and 0 <= n <= limit for n in t.shape),
+             "request_tensor_descriptor",
+         )
+-        size = math.prod(t.shape) * DTYPES[t.dtype].itemsize
++        size = math.prod(t.shape) * dtypes[t.dtype].itemsize
+         _require(size == len(t.data), "request_tensor_extent")
+     # Validate the entire node graph before allocating any tensor.
+-    count, used = 0, set()
++    count, used, packed = 0, set(), set()
+ 
++    def special(n, tensors):
++        """Compact-only node kinds; None when ``n`` is an ordinary node."""
++        if n.kind == "commitment":
++            from vllm_omni.worker.request_buffer import SHARED_CLASSES, Commitment
++
++            cls, _, digest = n.scalar.partition(":") if type(n.scalar) is str else ("", "", "")
++            _require(
++                commitments
++                and n.items is n.keys is n.index is None
++                and cls in SHARED_CLASSES
++                and HEX64.fullmatch(digest) is not None,
++                "request_commitment_node",
++            )
++            return Commitment(cls, digest)
++        if n.kind in ("floats", "ints"):
++            _require(n.scalar is n.items is n.keys is None and type(n.index) is int, "request_packed_node")
++            _require(0 <= n.index < len(images), "request_packed_node")
++            t = images[n.index]
++            _require(
++                t.dtype == ("float64" if n.kind == "floats" else "int64")
++                and len(t.shape) == 1
++                and PACK_MIN <= t.shape[0] <= MAX_PACKED,
++                "request_packed_node",
++            )
++            if tensors is None:
++                _require(n.index not in packed and n.index not in used, "request_packed_reference")
++                packed.add(n.index)
++                return []
++            return tensors[n.index].tolist()
++        return None
++
+     def walk(n, tensors=None, depth=0):
+         nonlocal count
+         count += 1
+@@ -706,12 +1065,22 @@
+             _require(type(v) is not int or -(2**63) <= v < 2**63, "request_scalar_range")
+             _require(type(v) not in (str, bytes) or len(v) <= MAX_SCALAR_CHARS, "request_scalar_size")
+             return v
++        if compact:
++            value = special(n, tensors)
++            if value is not None:
++                return value
+         _require(n.scalar is None, "request_node_fields")
+         if n.kind == "tensor":
+             _require(
+-                n.items is n.keys is None and n.index is not None and 0 <= n.index < len(image.tensors),
++                n.items is n.keys is None and n.index is not None and 0 <= n.index < len(images),
+                 "request_tensor_node",
+             )
++            if compact:
++                t = images[n.index]
++                _require(
++                    n.index not in packed and t.dtype in DTYPES and all(d <= MAX_TOKENS for d in t.shape),
++                    "request_tensor_node",
++                )
+             used.add(n.index)
+             return tensors[n.index] if tensors is not None else None
+         _require(
+@@ -721,6 +1090,10 @@
+             and n.index is None,
+             "request_container_node",
+         )
++        if compact and n.kind == "list" and len(n.items) >= PACK_MIN:
++            # The writer packs every homogeneous float or int list; any other form is not canonical.
++            kinds = {type(c.scalar) if c.kind == "scalar" else None for c in n.items}
++            _require(kinds not in ({float}, {int}), "request_noncanonical_list")
+         items = [walk(c, tensors, depth + 1) for c in n.items]
+         if n.kind == "dict":
+             _require(
+@@ -734,17 +1107,17 @@
+         _require(n.keys is None, "request_sequence_node")
+         return tuple(items) if n.kind == "tuple" else items
+ 
+-    walk(image.state)
+-    _require(used == set(range(len(image.tensors))), "request_unused_tensor")
++    walk(state)
++    _require(used | packed == set(range(len(images))), "request_unused_tensor")
+     tensors = [
+-        torch.frombuffer(bytearray(t.data), dtype=DTYPES[t.dtype]).reshape(t.shape)
++        torch.frombuffer(bytearray(t.data), dtype=dtypes[t.dtype]).reshape(t.shape)
+         if t.data
+-        else torch.empty(t.shape, dtype=DTYPES[t.dtype])
+-        for t in image.tensors
++        else torch.empty(t.shape, dtype=dtypes[t.dtype])
++        for t in images
+     ]
+     _require(all(not t.is_floating_point() or bool(torch.isfinite(t).all()) for t in tensors), "request_tensor_finite")
+     count = 0
+-    return walk(image.state, tensors)
++    return walk(state, tensors)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -759,34 +1132,62 @@
+     device_rng: torch.Tensor | None
+     device_type: str
+     state_sha256: str
++    profile: str = "stage0"
++    endpoint: dict | None = None  # Code2Wav: the restore target's own connector endpoint
+ 
+ 
+ def stage_request_restore(
+-    data: bytes, *, binding: dict, block_ids: tuple[list[int], ...], device: torch.device = torch.device("cpu")
++    data: bytes,
++    *,
++    binding: dict,
++    block_ids: tuple[list[int], ...],
++    device: torch.device = torch.device("cpu"),
++    profile: str = "stage0",
++    shared: Sequence = (),
++    endpoint: dict | None = None,
+ ) -> StagedRequestState:
+     """Validate then construct detached native Request/CachedRequestState and a private generator.
+ 
+     Request KV frontier stays zero until NativeKVRestoreTarget verifies native page installation.
+     Waiting status, scheduler queues and process RNG are applied only by a future guarded coordinator.
++    Stage-1/2 profiles also require every committed derived/shared value in ``shared`` (matched by
++    digest, each used) and, for Code2Wav, the restore target's own connector ``endpoint``.
+     """
+-    from vllm.v1.request import Request
+     from vllm.v1.worker.gpu_input_batch import CachedRequestState
+ 
+-    identity, portable = _capture_binding(binding)
+-    values = _decode(data, portable)
++    spec = _profile(profile)
++    identity, portable = _profile_binding(spec, binding)
++    values = _decode(data, portable, spec)
+     _require(type(values) is dict and set(values) == {"native", "worker", "rng"}, "request_root_fields")
+-    _validate_portable(values, identity)
++    _validate_portable(values, identity, spec)
++    # Native sampling is validated and rebuilt before any supplied shared value is materialized.
++    params, worker_params = (
++        _sampling_restore(values["native"]["sampling"]),
++        _sampling_restore(values["worker"]["sampling"]),
++    )
++    if spec.compact:
++        values = _bind_shared(values, shared)
++    else:
++        _require(type(shared) in (list, tuple) and not shared, "request_shared_values")
++    if spec.endpoint:
++        from vllm_omni.worker.request_buffer import endpoint as connector_endpoint
++
++        endpoint = connector_endpoint(endpoint)
++    else:
++        _require(endpoint is None, "request_connector_endpoint")
+     n, w, rng = values["native"], values["worker"], values["rng"]
+-    params, worker_params = _sampling_restore(n["sampling"]), _sampling_restore(w["sampling"])
++    if spec.kv_groups == 1:
++        _require(
++            type(block_ids) is tuple
++            and len(block_ids) == 1
++            and type(block_ids[0]) is list
++            and all(type(i) is int and i > 0 for i in block_ids[0])
++            and len(set(block_ids[0])) == len(block_ids[0]),
++            "request_target_block_ids",
++        )
++    else:
++        _require(type(block_ids) is tuple and not block_ids, "request_target_block_ids")
+     _require(
+-        type(block_ids) is tuple
+-        and len(block_ids) == 1
+-        and type(block_ids[0]) is list
+-        and all(type(i) is int and i > 0 for i in block_ids[0])
+-        and len(set(block_ids[0])) == len(block_ids[0]),
+-        "request_target_block_ids",
+-    )
+-    _require(
+         rng["device_type"] == device.type and rng["torch_version"] == torch.__version__, "request_rng_compatibility"
+     )
+ 
+@@ -820,7 +1221,7 @@
+             generator.set_state(rng["request"])
+         except RuntimeError:
+             raise RequestStateError("request_rng_invalid") from None
+-    request = Request(
++    request = _native_request_class(spec)(
+         n["request_id"],
+         n["prompt_token_ids"],
+         params,
+@@ -850,10 +1251,13 @@
+     ):
+         setattr(request, key, n[key])
+     _require(
+-        set(n["extras"]) <= OMNI_FIELDS and not n["extras"].get("payload_sender_info"), "request_routing_reference"
++        set(n["extras"]) <= spec.omni_fields and not n["extras"].get("payload_sender_info"),
++        "request_routing_reference",
+     )
+     for key, value in n["extras"].items():
+         setattr(request, key, value)
++    if spec.endpoint:
++        request.payload_sender_info = endpoint
+     cached = CachedRequestState(
+         request.request_id,
+         w["prompt_token_ids"],
+@@ -879,6 +1283,8 @@
+         rng["device"],
+         device.type,
+         data[-32:].hex(),
++        spec.name,
++        dict(endpoint) if spec.endpoint else None,
+     )
+ 
+ 
+@@ -913,13 +1319,25 @@
+     """Revalidate mutable detached/parked owners against the original verified component bytes."""
+     from types import SimpleNamespace
+ 
+-    from vllm.v1.request import Request, RequestStatus
++    from vllm.v1.request import RequestStatus
+ 
+-    identity, portable = _capture_binding(binding)
+-    _require(type(metadata) is StagedRequestState and type(metadata.request) is Request, "request_staged_owner_type")
+-    shadow = Request.__new__(Request)
++    _require(type(metadata) is StagedRequestState, "request_staged_owner_type")
++    spec = _profile(metadata.profile)
++    identity, portable = _profile_binding(spec, binding)
++    native_type = _native_request_class(spec)
++    _require(type(metadata.request) is native_type, "request_staged_owner_type")
++    if spec.endpoint:
++        # Excluded from the image, so compared with the endpoint supplied at staging.
++        _require(
++            type(metadata.endpoint) is dict
++            and getattr(metadata.request, "payload_sender_info", None) == metadata.endpoint,
++            "request_staged_endpoint_changed",
++        )
++    else:
++        _require(metadata.endpoint is None, "request_staged_endpoint_changed")
++    shadow = native_type.__new__(native_type)
+     vars(shadow).update(vars(metadata.request))
+-    shadow.status = RequestStatus.WAITING_FOR_STREAMING_REQ
++    shadow.status = getattr(RequestStatus, spec.waiting_status)
+     shadow.num_computed_tokens = metadata.computed_tokens
+     info = {} if metadata.intermediate is None else {shadow.request_id: metadata.intermediate}
+     values = _source_values(
+@@ -927,10 +1345,35 @@
+         metadata.cached,
+         SimpleNamespace(requests={shadow.request_id: metadata.cached}, model_intermediate_buffer=info, device=device),
+         identity,
++        spec,
+     )
+     values["rng"]["cpu"], values["rng"]["device"] = metadata.cpu_rng, metadata.device_rng
+     _require(values["rng"]["device_type"] == metadata.device_type, "request_staged_device_changed")
+-    writer = _Writer(lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False))
++    writer = _Writer(
++        lambda tensor: tensor.detach().to(device="cpu", copy=True, non_blocking=False),
++        compact=spec.compact,
++        commitments=spec.compact,
++    )
+     image = RequestImage(1, portable, writer.node(values), writer.tensors)
+-    digest = hashlib.sha256(MAGIC + msgspec.msgpack.encode(image)).hexdigest()
++    digest = hashlib.sha256(spec.magic + msgspec.msgpack.encode(image)).hexdigest()
+     _require(digest == metadata.state_sha256, "request_staged_component_changed")
++
++
++def describe_request_component(data: bytes, *, binding: dict, profile: str) -> dict:
++    """Value-free plan for a restore: the shared commitments to supply and whether to rebind."""
++    from vllm_omni.worker.request_buffer import commitments
++
++    spec = _profile(profile)
++    identity, portable = _profile_binding(spec, binding)
++    values = _decode(data, portable, spec)
++    _require(type(values) is dict and set(values) == {"native", "worker", "rng"}, "request_root_fields")
++    _validate_portable(values, identity, spec)
++    shared = sorted({(item.cls, item.sha256) for item in commitments(values)})
++    return {
++        "schema_version": 1,
++        "profile": spec.name,
++        "stage_id": spec.stage_id,
++        "shared": [{"class": cls, "sha256": digest} for cls, digest in shared],
++        "endpoint_rebind": spec.endpoint,
++        "sha256": data[-32:].hex(),
++    }
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -495,6 +495,34 @@
+         },
+         binding_snapshot,
+         scope=scope,
++    )
++
++
++def require_local_executor(executor, prefix: str) -> None:
++    """The in-process UniProc executor (optionally ownership-wrapped or phase-locked).
++
++    Only this executor hands a worker RPC the scheduler's own native ``Request`` object; any other
++    would serialize it, and a capture would then read a copy instead of the resident owner.
++    """
++    from vllm.v1.executor.uniproc_executor import UniProcExecutor
++
++    from vllm_omni.engine.executor_ownership import ExecutorOwnershipMixin
++
++    base = type(executor)
++    if isinstance(executor, ExecutorOwnershipMixin):
++        _require(len(base.__bases__) == 2 and base.__bases__[0] is ExecutorOwnershipMixin, prefix + "_executor_wrapper")
++        base = base.__bases__[1]
++    phase_locked = base.__module__ == "vllm_omni.engine.stage_phase_lock" and base.__bases__ == (UniProcExecutor,)
++    expected_rpc = (
++        ExecutorOwnershipMixin.collective_rpc
++        if isinstance(executor, ExecutorOwnershipMixin)
++        else UniProcExecutor.collective_rpc
++    )
++    _require(
++        (base is UniProcExecutor or phase_locked)
++        and base.collective_rpc is UniProcExecutor.collective_rpc
++        and type(executor).collective_rpc is expected_rpc,
++        prefix + "_executor",
+     )
+ 
+ 
+@@ -510,7 +538,6 @@
+ ) -> dict:
+     """Route synchronously only from a paused local native core; preserve resident scheduler state."""
+     from vllm.v1.core.sched.interface import PauseState
+-    from vllm.v1.executor.uniproc_executor import UniProcExecutor
+ 
+     from vllm_omni.engine.executor_ownership import ExecutionFutureRegistry, ExecutorOwnershipMixin
+     from vllm_omni.model_executor.state_inventory import validate_request_ids
+@@ -527,24 +554,7 @@
+     _identity, binding_snapshot = _capture_binding(binding)
+     config, scheduler, executor = core.vllm_config, core.scheduler, core.model_executor
+     _selected_config(config, binding)
+-    base = type(executor)
+-    if isinstance(executor, ExecutorOwnershipMixin):
+-        _require(
+-            len(base.__bases__) == 2 and base.__bases__[0] is ExecutorOwnershipMixin, "stage0_capture_executor_wrapper"
+-        )
+-        base = base.__bases__[1]
+-    phase_locked = base.__module__ == "vllm_omni.engine.stage_phase_lock" and base.__bases__ == (UniProcExecutor,)
+-    expected_rpc = (
+-        ExecutorOwnershipMixin.collective_rpc
+-        if isinstance(executor, ExecutorOwnershipMixin)
+-        else UniProcExecutor.collective_rpc
+-    )
+-    _require(
+-        (base is UniProcExecutor or phase_locked)
+-        and base.collective_rpc is UniProcExecutor.collective_rpc
+-        and type(executor).collective_rpc is expected_rpc,
+-        "stage0_capture_executor",
+-    )
++    require_local_executor(executor, "stage0_capture")
+     requests = scheduler.requests
+     resident = _resident_requests(requests, request_ids)
+     registry = getattr(executor, "_execution_future_registry", None)
+--- a/vllm_omni/worker/talker_capture.py
++++ b/vllm_omni/worker/talker_capture.py
+@@ -1,10 +1,11 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+-"""Private stage-1 Talker capture and stage-2 Code2Wav boundary evidence (ADR-055).
++"""Private stage-1 Talker and stage-2 Code2Wav captures and boundary evidence (ADR-055).
+ 
+ Routing mirrors the Stage0 component: only a paused local core with no queued work dispatches one
+-named worker RPC, and the worker reads its owners read-only after a device fence. Talker KV pages,
+-native request metadata, publication, restore and activation are separate and not performed here.
++named worker RPC, and the worker reads its owners read-only after a device fence. The request
++routes hand the worker the scheduler's own native request, so they also require the in-process
++executor. Publication, restore and activation are separate and not performed here.
+ """
+ 
+ from __future__ import annotations
+@@ -16,8 +17,17 @@
+ TALKER_SCOPE = "talker_model_state_component"
+ TALKER_KV_SCOPE = "talker_ar_kv_component"
+ CODE2WAV_SCOPE = "code2wav_boundary_evidence"
+-# Per-scope inline transport ceilings; full-context KV beyond 1 GiB needs chunked transport.
+-CEILINGS = {TALKER_SCOPE: 64 * 1024 * 1024, TALKER_KV_SCOPE: 1024 * 1024 * 1024}
++TALKER_REQUEST_SCOPE = "talker_request_metadata_component"
++CODE2WAV_REQUEST_SCOPE = "code2wav_request_metadata_component"
++# Per-scope inline transport ceilings; full-context KV beyond 1 GiB needs chunked transport. Request
++# components are bounded by the request codec's own 64 MiB budget.
++CEILINGS = {
++    TALKER_SCOPE: 64 * 1024 * 1024,
++    TALKER_KV_SCOPE: 1024 * 1024 * 1024,
++    TALKER_REQUEST_SCOPE: 64 * 1024 * 1024,
++    CODE2WAV_REQUEST_SCOPE: 64 * 1024 * 1024,
++}
++SCOPE_STAGES = {TALKER_SCOPE: 1, TALKER_KV_SCOPE: 1, TALKER_REQUEST_SCOPE: 1, CODE2WAV_REQUEST_SCOPE: 2}
+ TALKER_BINDING_FIELDS = frozenset(
+     {
+         "session_id",
+@@ -164,11 +174,15 @@
+     return identity, snapshot, runner, talker, check
+ 
+ 
++def _to_host(tensor):
++    return tensor.detach().to(device="cpu", copy=True, non_blocking=False)
++
++
+ def _result(scope: str, snapshot: dict, data: bytes) -> dict:
+     return {
+         "schema_version": 1,
+         "scope": scope,
+-        "stage_id": 1,
++        "stage_id": SCOPE_STAGES[scope],
+         "worker_rank": 0,
+         "binding": snapshot,
+         "component": data,
+@@ -208,6 +222,123 @@
+     return _result(TALKER_KV_SCOPE, snapshot, data)
+ 
+ 
++def _require_condition_settled(talker, request, runner) -> None:
++    """Both request buffers name the Talker's committed condition: the last handoff was consumed."""
++    request_id = request.request_id
++    states = getattr(talker, "_request_condition_states", None)
++    condition = states.get(request_id) if type(states) is dict else None
++    committed = condition.get("condition_seq") if type(condition) is dict else None
++    # A duplex Talker request exists only after its first condition, so none is not settled.
++    _require(type(committed) is int, "talker_request_condition_unsettled")
++    for buffer in (
++        getattr(request, "model_intermediate_buffer", None),
++        runner.model_intermediate_buffer.get(request_id),
++    ):
++        meta = buffer.get("meta") if type(buffer) is dict else None
++        seq = meta.get("streaming_condition_seq") if type(meta) is dict else None
++        _require(type(seq) is int and seq == committed, "talker_request_condition_unsettled")
++
++
++def capture_talker_request_worker(worker, request, plan: dict, binding: dict) -> dict:
++    """Owner-thread export of the Talker's native request, worker request and seeded generator."""
++    from vllm_omni.worker.ar_kv_codec import _runner_views
++    from vllm_omni.worker.request_state import export_request_state
++
++    _require(
++        type(plan) is dict
++        and type(plan.get("request_id")) is str
++        and getattr(request, "request_id", None) == plan["request_id"],
++        "talker_request_plan",
++    )
++    _identity, snapshot, runner, talker, check = _talker_boundary(worker, [plan["request_id"]], binding)
++    check()
++    worker.synchronize_device()
++    check()
++    _runner_views(runner, plan)
++    _require_condition_settled(talker, request, runner)
++    data = export_request_state(
++        request,
++        runner.requests.get(plan["request_id"]),
++        runner,
++        binding=snapshot,
++        require_idle=check,
++        copy_to_host=_to_host,
++        profile="talker",
++    )
++    _runner_views(runner, plan)
++    _require_condition_settled(talker, request, runner)
++    check()
++    return _result(TALKER_REQUEST_SCOPE, snapshot, data)
++
++
++def capture_code2wav_request_worker(worker, request, binding: dict) -> dict:
++    """Owner-thread export of Code2Wav's native and worker request; the endpoint is never copied."""
++    from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
++    from vllm_omni.model_executor.models.minicpmo_4_5.talker_state_codec import (
++        code2wav_boundary_evidence,
++        require_code2wav_boundary,
++    )
++    from vllm_omni.model_executor.state_inventory import validate_request_ids
++    from vllm_omni.worker.async_output_ownership import OutputWorkRegistry
++    from vllm_omni.worker.request_state import code2wav_request_binding, export_request_state
++
++    snapshot = dict(binding) if type(binding) is dict else binding
++    identity, _portable = code2wav_request_binding(binding)
++    request_id = getattr(request, "request_id", None)
++    _require(type(request_id) is str, "code2wav_request_identity")
++    validate_request_ids([request_id])
++    _pipeline_request(request_id, identity.session_id)
++    config = worker.vllm_config
++    _stage_config(config, 2, snapshot["model_revision"])
++    _require(type(worker.rank) is int and worker.rank == 0, "code2wav_request_rank")
++    runner = worker.model_runner
++    model = runner.model
++    _require(type(model) is MiniCPMO45Code2Wav, "code2wav_request_model_type")
++    registry = getattr(worker, "_async_output_registry", None)
++    _require(type(registry) is OutputWorkRegistry, "code2wav_request_output_registry")
++    requests, slots = runner.requests, runner.input_batch.req_id_to_index
++    _require(
++        type(requests) is dict and set(requests) <= {request_id} and type(slots) is dict and set(slots) <= {request_id},
++        "code2wav_request_unrelated_requests",
++    )
++    resident = tuple((key, id(value)) for key, value in requests.items())
++    slot_snapshot = slots.copy()
++
++    def check() -> None:
++        _require(binding == snapshot, "code2wav_request_input_changed")
++        _stage_config(config, 2, snapshot["model_revision"])
++        registry.require_idle()
++        _require(
++            worker.vllm_config is config
++            and worker.model_runner is runner
++            and runner.model is model
++            and worker._async_output_registry is registry
++            and runner.requests is requests
++            and runner.input_batch.req_id_to_index is slots
++            and slots == slot_snapshot
++            and tuple((key, id(value)) for key, value in requests.items()) == resident
++            and getattr(runner, "execute_model_state", None) is None,
++            "code2wav_request_worker_owner_changed",
++        )
++        # No per-request vocoder work: the last chunk closed its stream state.
++        require_code2wav_boundary(code2wav_boundary_evidence(model, request_id))
++
++    check()
++    worker.synchronize_device()
++    check()
++    data = export_request_state(
++        request,
++        requests.get(request_id),
++        runner,
++        binding=snapshot,
++        require_idle=check,
++        copy_to_host=_to_host,
++        profile="code2wav",
++    )
++    check()
++    return _result(CODE2WAV_REQUEST_SCOPE, snapshot, data)
++
++
+ def code2wav_boundary_worker(worker, request_ids: list[str], model_revision: str) -> dict:
+     """Owner-thread, read-only vocoder evidence: no per-request work, prompt identity only."""
+     from vllm_omni.model_executor.models.minicpmo_4_5.minicpmo_4_5_code2wav import MiniCPMO45Code2Wav
+@@ -237,7 +368,7 @@
+     _require(
+         result["schema_version"] == 1
+         and result["scope"] == scope
+-        and result["stage_id"] == 1
++        and result["stage_id"] == SCOPE_STAGES[scope]
+         and result["worker_rank"] == 0
+         and result["binding"] == binding,
+         "talker_capture_result_identity",
+@@ -309,6 +440,48 @@
+     return validate_talker_result(result, snapshot, scope=TALKER_KV_SCOPE)
+ 
+ 
++def _resident_request(core, request_id: str):
++    requests = core.scheduler.requests
++    request = requests.get(request_id) if type(requests) is dict else None
++    _require(request is not None, "stage_capture_request_absent")
++    return request
++
++
++def capture_talker_request_core(core, request_ids: list[str], binding: dict) -> dict:
++    """Core route for the Talker request component: the scheduler's own request, one worker call."""
++    from vllm_omni.worker.ar_kv_codec import make_capture_plan
++    from vllm_omni.worker.stage0_capture import require_local_executor
++
++    snapshot = dict(binding) if type(binding) is dict else binding
++    identity = talker_binding(binding)
++    _stage_config(core.vllm_config, 1, identity.model_revision)
++    _require(type(request_ids) is list and len(request_ids) == 1, "talker_capture_single_request")
++    _pipeline_request(request_ids[0], identity.session_id)
++    # A native Request reference may cross only the verified in-process UniProc call.
++    require_local_executor(core.model_executor, "talker_request")
++    request = _resident_request(core, request_ids[0])
++    plan, recheck = make_capture_plan(core.scheduler, request_ids[0])
++    result = _paused_dispatch(core, request_ids, "capture_talker_request_component", (request, plan, binding))
++    recheck()
++    return validate_talker_result(result, snapshot, scope=TALKER_REQUEST_SCOPE)
++
++
++def capture_code2wav_request_core(core, request_ids: list[str], binding: dict) -> dict:
++    """Core route for the Code2Wav request component (no KV; the endpoint is rebound on restore)."""
++    from vllm_omni.worker.request_state import code2wav_request_binding
++    from vllm_omni.worker.stage0_capture import require_local_executor
++
++    snapshot = dict(binding) if type(binding) is dict else binding
++    identity, _portable = code2wav_request_binding(binding)
++    _stage_config(core.vllm_config, 2, snapshot["model_revision"])
++    _require(type(request_ids) is list and len(request_ids) == 1, "code2wav_request_single_request")
++    _pipeline_request(request_ids[0], identity.session_id)
++    require_local_executor(core.model_executor, "code2wav_request")
++    request = _resident_request(core, request_ids[0])
++    result = _paused_dispatch(core, request_ids, "capture_code2wav_request_component", (request, binding))
++    return validate_talker_result(result, snapshot, scope=CODE2WAV_REQUEST_SCOPE)
++
++
+ def code2wav_boundary_core(core, request_ids: list[str], model_revision: str) -> dict:
+     """Core route for read-only Code2Wav boundary evidence."""
+     _stage_config(core.vllm_config, 2, model_revision)
+--- /dev/null
++++ b/vllm_omni/worker/request_buffer.py
+@@ -0,0 +1,266 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
++"""Classified intermediate buffers of the Talker (stage 1) and Code2Wav (stage 2) requests (ADR-055).
++
++vLLM-Omni keeps a ``model_intermediate_buffer`` on the native request and another per request on the
++worker. Every key either request can hold at an idle boundary is classified from the source that
++writes and reads it; an unknown key refuses by name.
++
++* ``state``: read by a later turn (condition sequence, condition length, stream flags). Captured.
++* ``turn``: residue of the last condition or chunk. The Talker worker merges each new payload key by
++  key (``_update_intermediate_buffer``), so a key the next payload omits keeps its old value and the
++  next condition can read it (``ids.streaming_prompt_previous_codes``; llm2tts rewrites
++  ``meta.turn_end`` for this reason). Residue is captured, and the stage predicate requires it settled.
++* ``step``: runner stamps rewritten before every model read (``request_id``, ``duplex_*``,
++  ``_omni_*``, ``generated_len``) and resume bookkeeping (``meta.num_processed_tokens``,
++  ``meta.resumable``). Captured.
++* ``identity``: must name this request or session. Captured and checked.
++* ``derived``: ``duplex.session_config`` and ``duplex.runtime_config``, rebuilt from the session's own
++  configuration. Never in the bytes; a SHA-256 commitment that restore must meet replaces them.
++* ``asset``: the shared reference voice (``codes.ref`` waveform and ``meta.ref_audio_sr``). Never in
++  the bytes; bound by a content commitment.
++
++Code2Wav's ``payload_sender_info`` is a process-local connector endpoint: it is validated, never
++copied, and a restore target must supply its own.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++import torch
++
++from vllm_omni.worker.request_state import RequestStateError
++
++STATE, TURN, STEP, IDENTITY, DERIVED, ASSET = "state", "turn", "step", "identity", "derived", "asset"
++SHARED_CLASSES = (DERIVED, ASSET)
++MAX_NAME = 64
++
++# Native duplex Talker handoff metadata (llm2tts, set_ref_audio, construct_next_stage_streaming_input_prompt)
++# plus the runner's resume bookkeeping. The scheduler reads streaming_condition_seq and
++# next_stage_prompt_len of the previous condition when the next one arrives.
++TALKER_META = {
++    "native_duplex_segment_text": TURN,
++    "override_keys": TURN,
++    "turn_eos_token_id": TURN,
++    "turn_start": TURN,
++    "segment_end": TURN,
++    "turn_end": TURN,
++    "turn_text_ends_sentence": TURN,
++    "next_stage_prompt_len": STATE,
++    "next_stage_generation_tokens": TURN,
++    "streaming_condition_seq": STATE,
++    "streaming_prompt_recompute": TURN,
++    "replace_streaming_prompt": TURN,
++    "ref_audio_sr": ASSET,
++    "num_processed_tokens": STEP,
++    "resumable": STEP,
++}
++# The Talker preprocess result the runner merges: a copy of the condition's audio state. The model's
++# own store wins on read and is captured by the Talker model-state component. ``_gpu_slot`` is a
++# process-local slot index and is not allowed here.
++TALKER_AUDIO_STATE = dict.fromkeys(
++    ("finished", "step", "max_tokens", "min_tokens", "turn_end_drain", "recent_codes", "last_code"), STATE
++)
++TALKER_BUFFER = {
++    "global_request_id": IDENTITY,
++    "ids": {"prompt": TURN, "output": TURN, "tts": TURN, "streaming_prompt_previous_codes": TURN},
++    "prompt_token_ids": TURN,
++    "llm_output_token_ids": TURN,
++    "llm_output_text": TURN,
++    "stream_output": STATE,
++    "native_duplex": STATE,
++    "meta": TALKER_META,
++    "duplex": {
++        "data_plane": STATE,
++        "session_id": IDENTITY,
++        "epoch": STATE,
++        "turn_id": STATE,
++        "session_config": DERIVED,
++        "runtime_config": DERIVED,
++    },
++    "codes": {"ref": ASSET, "audio": TURN},
++    "hidden_states": {"tts": TURN},
++    # Worker only: OmniGPUModelRunner stamps and the merged Talker preprocess result.
++    "request_id": IDENTITY,
++    "duplex_token_offset": STEP,
++    "duplex_prompt_len": STEP,
++    "_omni_prompt_len": STEP,
++    "_omni_num_computed_tokens": STEP,
++    "_omni_is_prefill": STEP,
++    "_omni_max_tokens": STEP,
++    "_omni_seed": STEP,
++    "generated_len": STEP,
++    "audio_state": TALKER_AUDIO_STATE,
++}
++# tts2code2wav_async_chunk payload metadata. Code2Wav replaces its buffer with every chunk
++# (``replace_runtime_additional_information``), carrying only the resume bookkeeping.
++CODE2WAV_META = {
++    "is_segment_finished": TURN,
++    "stream_finished": TURN,
++    "finished": TURN,
++    "request_id": IDENTITY,
++    "req_id": IDENTITY,
++    "chunk_seq": TURN,
++    "cache_epoch": TURN,
++    "last_chunk": TURN,
++    "left_context_size": TURN,
++    "replace_runtime_additional_information": TURN,
++    "codec_chunk_frames": TURN,
++    "codec_left_context_frames": TURN,
++    "code_flat_numel": TURN,
++    "llm_output_text_utf8": TURN,
++    "duplex_turn_id": TURN,
++    "duplex_epoch": TURN,
++    "turn_end": TURN,
++    "tts_is_last_chunk": TURN,
++    "segment_end": TURN,
++    "ref_audio_sr": ASSET,
++    "num_processed_tokens": STEP,
++    "resumable": STEP,
++}
++CODE2WAV_BUFFER = {
++    "meta": CODE2WAV_META,
++    "request_id": IDENTITY,
++    "req_id": IDENTITY,
++    "generated_len": STEP,
++    "codes": {"ref": ASSET, "audio": TURN},
++}
++
++
++def _require(condition: bool, reason: str) -> None:
++    if not condition:
++        raise RequestStateError(reason)
++
++
++def _name(path: str, key) -> str:
++    text = key if type(key) is str else type(key).__name__
++    return (f"{path}.{text}" if path else text)[:MAX_NAME]
++
++
++@dataclass(frozen=True, slots=True)
++class Commitment:
++    """An excluded derived or shared value, named only by its class and content digest."""
++
++    cls: str
++    sha256: str
++
++
++def portable_buffer(spec: dict, value, digest):
++    """A new buffer with every derived/asset value replaced by its commitment; nothing is mutated."""
++    if type(value) is not dict:
++        return value
++    out = {}
++    for key, item in value.items():
++        rule = spec.get(key) if type(key) is str else None
++        if type(rule) is dict:
++            out[key] = portable_buffer(rule, item, digest)
++        elif rule in SHARED_CLASSES:
++            out[key] = Commitment(rule, digest(rule, item))
++        else:
++            out[key] = item
++    return out
++
++
++def has_commitment(value, depth: int = 0) -> bool:
++    _require(depth < 32, "request_buffer_depth")
++    if type(value) is Commitment:
++        return True
++    if type(value) is dict:
++        return any(has_commitment(item, depth + 1) for item in value.values())
++    if type(value) in (list, tuple):
++        return any(has_commitment(item, depth + 1) for item in value)
++    return False
++
++
++def commitments(value, depth: int = 0):
++    """Every commitment in a decoded component, for a value-free restore plan."""
++    _require(depth < 32, "request_buffer_depth")
++    if type(value) is Commitment:
++        yield value
++    elif type(value) is dict:
++        for item in value.values():
++            yield from commitments(item, depth + 1)
++    elif type(value) in (list, tuple):
++        for item in value:
++            yield from commitments(item, depth + 1)
++
++
++def _identity(name: str, key: str, value, request_ids: frozenset, session_id: str) -> None:
++    if key == "session_id":
++        ok = type(value) is str and value == session_id
++    elif type(value) is list:
++        ok = len(value) == 1 and type(value[0]) is str and value[0] in request_ids
++    else:
++        ok = type(value) is str and value in request_ids
++    _require(ok, "request_buffer_identity:" + name)
++
++
++def check_buffer(spec: dict, value, *, request_ids: frozenset, session_id: str, path: str = "") -> None:
++    """Every key classified; shared values only as commitments, and commitments only there."""
++    _require(type(value) is dict, "request_buffer_type:" + (path or "root"))
++    for key, item in value.items():
++        name = _name(path, key)
++        rule = spec.get(key) if type(key) is str else None
++        _require(rule is not None, "request_buffer_key:" + name)
++        if type(rule) is dict:
++            check_buffer(rule, item, request_ids=request_ids, session_id=session_id, path=name)
++        elif rule in SHARED_CLASSES:
++            _require(type(item) is Commitment and item.cls == rule, "request_buffer_shared:" + name)
++        else:
++            _require(not has_commitment(item), "request_buffer_commitment:" + name)
++            if rule == IDENTITY:
++                _identity(name, key, item, request_ids, session_id)
++            elif rule == STEP:
++                _require(item is None or type(item) in (bool, int), "request_buffer_step:" + name)
++
++
++def _meta(buffer):
++    return buffer.get("meta") if type(buffer) is dict else None
++
++
++def talker_settled(buffers: list) -> None:
++    """Native and worker buffers name the same last condition (the route also checks the model)."""
++    seqs = []
++    for buffer in buffers:
++        meta = _meta(buffer)
++        present = type(meta) is dict and "streaming_condition_seq" in meta
++        value = meta["streaming_condition_seq"] if present else None
++        _require(not present or type(value) is int, "request_buffer_unsettled:meta.streaming_condition_seq")
++        seqs.append((present, value))
++    _require(all(seq == seqs[0] for seq in seqs), "request_buffer_unsettled:meta.streaming_condition_seq")
++
++
++def _true(value) -> bool:
++    if type(value) is bool:
++        return value
++    return (
++        type(value) is torch.Tensor and value.dtype == torch.bool and value.numel() == 1 and bool(value.reshape(-1)[0])
++    )
++
++
++def code2wav_settled(buffers: list) -> None:
++    """The last chunk closed its segment; Code2Wav drops its stream state exactly then."""
++    _require(len(buffers) == 2, "request_buffer_unsettled:missing")
++    for buffer in buffers:
++        meta = _meta(buffer)
++        _require(
++            type(meta) is dict and _true(meta.get("is_segment_finished")),
++            "request_buffer_unsettled:meta.is_segment_finished",
++        )
++        for key in ("last_chunk", "stream_finished", "tts_is_last_chunk"):
++            _require(key not in meta or _true(meta[key]), "request_buffer_unsettled:meta." + key)
++
++
++def endpoint(value) -> dict:
++    """A connector endpoint's shape; the address itself is never part of a component."""
++    _require(
++        type(value) is dict
++        and set(value) == {"host", "zmq_port"}
++        and type(value["host"]) is str
++        and 0 < len(value["host"]) <= 255
++        and type(value["zmq_port"]) is int
++        and 0 < value["zmq_port"] < 65536,
++        "request_connector_endpoint",
++    )
++    return {"host": value["host"], "zmq_port": value["zmq_port"]}

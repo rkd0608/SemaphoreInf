@@ -1,6 +1,6 @@
 {
   "engine_commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
-  "engine_manifest_sha256": "5e8f8984ef4cd6be7452b9487c4d8f7e5f598748def1130e7f846772b5c6dc9a",
+  "engine_manifest_sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
   "gpu_qualified": false,
   "model": "openbmb/MiniCPM-o-4_5",
   "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",

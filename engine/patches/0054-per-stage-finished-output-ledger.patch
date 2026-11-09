@@ -1,0 +1,28 @@
+--- a/vllm_omni/engine/session_release.py
++++ b/vllm_omni/engine/session_release.py
+@@ -182,11 +182,20 @@
+         empty(scheduler, "_chunk_started", (set,))
+         empty(scheduler, "_stream_audio")
+     require(getattr(scheduler, "_latest_omni_connector_output", None) is None, "scheduler_last_connector_output")
+-    finished = getattr(scheduler, "finished_req_ids_dict", None)
+-    require(
+-        type(finished) in (dict, defaultdict) and all(type(v) is set and not v for v in finished.values()),
+-        "finished_output_ledger",
+-    )
++    # vLLM keeps this per-client ledger only with include_finished_set, which
++    # EngineCoreProc never passes, so on the DP1 profile it starts as None.
++    # OmniARScheduler (stages 0/1) always installs one that must be drained;
++    # OmniGenerationScheduler (stage 2) keeps none, and any ledger there is an
++    # undeclared owner.
++    require(hasattr(scheduler, "finished_req_ids_dict"), "finished_output_ledger")
++    finished = scheduler.finished_req_ids_dict
++    if core.vllm_config.model_config.stage_id in (0, 1):
++        require(
++            type(finished) in (dict, defaultdict) and all(type(v) is set and not v for v in finished.values()),
++            "finished_output_ledger",
++        )
++    else:
++        require(finished is None, "finished_output_ledger")
+ 
+ 
+ def inspect_core(core, request_ids: list[str], binding: dict) -> dict:

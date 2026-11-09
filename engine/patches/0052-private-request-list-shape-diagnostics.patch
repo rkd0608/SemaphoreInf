@@ -1,0 +1,32 @@
+--- a/vllm_omni/model_executor/state_inventory.py
++++ b/vllm_omni/model_executor/state_inventory.py
+@@ -24,13 +24,22 @@
+ 
+ def validate_request_ids(request_ids: list[str]) -> None:
+     """Bound trusted internal requests before inspecting worker-owned state."""
+-    if (
+-        type(request_ids) is not list
+-        or not 0 < len(request_ids) <= 128
+-        or any(type(item) is not str or not 0 < len(item) <= 256 for item in request_ids)
+-        or len(set(request_ids)) != len(request_ids)
+-    ):
+-        raise ValueError("invalid_state_inventory_request_ids")
++    # Keep the exact admission bounds, but distinguish malformed private RPC
++    # input without disclosing a request ID, transcript or arbitrary value.
++    prefix = "invalid_state_inventory_request_ids:"
++    if type(request_ids) is not list:
++        raise ValueError(prefix + "container_type=" + type(request_ids).__name__)
++    count = len(request_ids)
++    if not 0 < count <= 128:
++        raise ValueError(prefix + "count=" + str(count))
++    for index, item in enumerate(request_ids):
++        if type(item) is not str:
++            raise ValueError(prefix + "item_type:index=" + str(index))
++        if not 0 < len(item) <= 256:
++            raise ValueError(prefix + "item_length:index=" + str(index) + ",length=" + str(len(item)))
++    unique = len(set(request_ids))
++    if unique != count:
++        raise ValueError(prefix + "duplicates:count=" + str(count) + ",unique=" + str(unique))
+ 
+ 
+ def _key_digest(key: object) -> str:

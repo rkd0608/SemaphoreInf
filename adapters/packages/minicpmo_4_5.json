@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "name": "minicpm-o-4-5",
+  "description": "MiniCPM-o 4.5 full-duplex omni model on the frozen single-session H100 profile with the experimental session-state patches.",
+  "model": {
+    "id": "openbmb/MiniCPM-o-4_5",
+    "revision": "eb4141de24550a3a1a4082f718be58f46b761728"
+  },
+  "engine": {
+    "image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "commit": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "deploy_config": {
+      "path": "infra/engine/qualification/single-session-v1.resolved.json",
+      "sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e"
+    },
+    "patch_manifest": "engine/manifest.json",
+    "gpus": 1,
+    "gpu_type": "H100"
+  },
+  "session": {
+    "template": {
+      "model": "openbmb/MiniCPM-o-4_5",
+      "modalities": [
+        "audio",
+        "text"
+      ],
+      "input_audio_format": "pcm16",
+      "output_audio_format": "pcm16",
+      "turn_detection": null,
+      "playback_commit_policy": "ack_only",
+      "idle_timeout_s": 120,
+      "extra_body": {
+        "auto_response": true,
+        "force_listen_count": 0
+      }
+    },
+    "turn_policy": "model_native",
+    "reference_voice": true
+  },
+  "capabilities": {
+    "model_native_turn_policy": true,
+    "barge_in": true,
+    "playback_ack": true,
+    "session_resume": true,
+    "audio_truncate": true
+  },
+  "continuity": "resident_only",
+  "release": {
+    "mode": "native_verified",
+    "verifier": "vllm_omni.engine.session_release"
+  }
+}

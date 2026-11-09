@@ -28,3 +28,4 @@ coverage*
 coverage.out
 dist/
 node_modules/
+.agent-harness/

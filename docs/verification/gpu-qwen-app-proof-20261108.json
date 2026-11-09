@@ -1,0 +1,99 @@
+{
+  "run_id": "0f1f723b62cd4713b81b811baee26b92",
+  "plan_sha256": "d51341fca6d7a1c6b6a5449c55791e528d5159e5c548341f12b55be386af2aa7",
+  "reservation_id": "f35066f424eb4e7c990a039cf43ad2cd",
+  "phases": [
+    {
+      "run_id": "0f1f723b62cd4713b81b811baee26b92",
+      "phase": "prepare",
+      "status": "pass",
+      "owned_containers": [
+        {
+          "container_id": "sb-01M6XTK1BFA9Q7Y6B806EPYM0Y",
+          "pre_cleanup_exit_code": null,
+          "terminal_exit_code": 137,
+          "terminated": true
+        }
+      ],
+      "plan_sha256": "d51341fca6d7a1c6b6a5449c55791e528d5159e5c548341f12b55be386af2aa7",
+      "prepared": {
+        "run_id": "0f1f723b62cd4713b81b811baee26b92",
+        "plan_sha256": "d51341fca6d7a1c6b6a5449c55791e528d5159e5c548341f12b55be386af2aa7",
+        "pcm_sha256": "f0bcd9e6fbb7de6159082409561f3516166e8efde396e6f2dc54829c82cc9859",
+        "pcm_bytes": 262522,
+        "sample_rate_hz": 24000,
+        "config_sha256": "75def35dbb839162f69c82172a4b658ccee2027767920d43454cc3a3f7750301",
+        "resampler": "dc_normalized_blackman_sinc_32tap",
+        "model": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "revision": "26291f793822fb6be9555850f06dfe95f2d7e695"
+      },
+      "canaries": {
+        "binary": true,
+        "spec_receipt": true,
+        "command_help": true,
+        "bundled_config": true,
+        "native_voice_import": true
+      },
+      "creation_ambiguous": false,
+      "cleanup_confirmed": true,
+      "registry_reconciled": true
+    },
+    {
+      "run_id": "0f1f723b62cd4713b81b811baee26b92",
+      "phase": "gpu",
+      "status": "fail",
+      "owned_containers": [
+        {
+          "container_id": "sb-fUSIcMi1dNBzm8ldLWdUXf",
+          "pre_cleanup_exit_code": null,
+          "terminal_exit_code": 137,
+          "terminated": true
+        }
+      ],
+      "plan_sha256": "d51341fca6d7a1c6b6a5449c55791e528d5159e5c548341f12b55be386af2aa7",
+      "error_type": "RuntimeError",
+      "failure_code": "entry_exited_before_ready",
+      "hardware_before": [
+        {
+          "uuid": "GPU-f75ab342-2d85-6017-cc27-dcc3021660c4",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        },
+        {
+          "uuid": "GPU-7aff7871-589f-c459-09d2-92e2a4d45b78",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        }
+      ],
+      "sessions": [],
+      "cleanup_error_type": "RuntimeError",
+      "hardware_after": [
+        {
+          "uuid": "GPU-f75ab342-2d85-6017-cc27-dcc3021660c4",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        },
+        {
+          "uuid": "GPU-7aff7871-589f-c459-09d2-92e2a4d45b78",
+          "name": "NVIDIA H100 80GB HBM3",
+          "total_mib": 81559,
+          "used_mib": 4
+        }
+      ],
+      "entry_log_tail": "/usr/local/lib/python3.12/dist-packages/huggingface_hub/utils/_validators.py:206: UserWarning: The `local_dir_use_symlinks` argument is deprecated and ignored in `hf_hub_download`. Downloading to a local directory does not use symlinks anymore.\n  warnings.warn(\n\u001b[0;36m(MainProcess pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[logo.py:52]\u001b[0m        \u001b[97m\u2588     \u2588     \u2588\u2584   \u2584\u2588\u001b[0m    \u001b[34m   \u2584\u2580\u2580\u001b[38;5;208m\u2580\u2580\u2584 \u001b[0m\u001b[97m\u2588\u2584   \u2584\u2588 \u2588\u2584    \u2588 \u2580\u2588\u2580 \u001b[0m\n\u001b[0;36m(MainProcess pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[logo.py:52]\u001b[0m  \u001b[38;5;208m\u2584\u2584\u001b[0m \u001b[34m\u2584\u2588\u001b[0m \u001b[97m\u2588     \u2588     \u2588 \u2580\u2584\u2580 \u2588\u001b[0m\u001b[97m  \u2584\u2584\u2584 \u001b[0m\u001b[34m \u2588    \u001b[38;5;208m\u2588 \u001b[0m\u001b[97m\u2588 \u2580\u2584\u2580 \u2588 \u2588 \u2580\u2584  \u2588  \u2588  \u001b[0m\n\u001b[0;36m(MainProcess pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[logo.py:52]\u001b[0m   \u001b[38;5;208m\u2588\u001b[0m\u001b[34m\u2584\u2588\u2580\u001b[0m \u001b[97m\u2588     \u2588     \u2588     \u2588\u001b[0m\u001b[97m      \u001b[0m\u001b[34m \u2588    \u001b[38;5;208m\u2588 \u001b[0m\u001b[97m\u2588     \u2588 \u2588   \u2580\u2584\u2588  \u2588  \u001b[0m\n\u001b[0;36m(MainProcess pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[logo.py:52]\u001b[0m    \u001b[34m\u2580\u2580\u001b[0m  \u001b[97m\u2580\u2580\u2580\u2580\u2580 \u2580\u2580\u2580\u2580\u2580 \u2580     \u2580\u001b[0m      \u001b[35m  \u2580\u2580\u2580\u2580  \u001b[0m\u001b[97m\u2580     \u2580 \u2580     \u2580 \u2580\u2580\u2580 \u001b[0m\n\u001b[0;36m(MainProcess pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[logo.py:52]\u001b[0m \n\u001b[0;36m(APIServer pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[api_utils.py:347]\u001b[0m vLLM server version 0.32.0, serving model Qwen/Qwen3-Omni-30B-A3B-Instruct\n\u001b[0;36m(APIServer pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[api_utils.py:286]\u001b[0m non-default args: {'model_tag': 'Qwen/Qwen3-Omni-30B-A3B-Instruct', 'host': '0.0.0.0', 'model': 'Qwen/Qwen3-Omni-30B-A3B-Instruct', 'trust_remote_code': True, 'revision': '26291f793822fb6be9555850f06dfe95f2d7e695'}\n\u001b[0;36m(APIServer pid=26)\u001b[0;0m \u001b[32mINFO\u001b[0m \u001b[90m11-08 14:57:52\u001b[0m \u001b[90m[weight_utils.py:58]\u001b[0m Using model weights format ['*']\nTraceback (most recent call last):\n  File \"/usr/local/bin/vllm\", line 10, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py\", line 40, in main\n    if maybe_run_omni():\n       ^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py\", line 34, in maybe_run_omni\n    omni_main()\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/cli/main.py\", line 77, in main\n    args.dispatch_function(args)\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/cli/serve.py\", line 178, in cmd\n    uvloop.run(omni_run_server(args))\n  File \"/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py\", line 96, in run\n    return __asyncio.run(\n           ^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.12/asyncio/runners.py\", line 194, in run\n    return runner.run(main)\n           ^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.12/asyncio/runners.py\", line 118, in run\n    return self._loop.run_until_complete(task)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"uvloop/loop.pyx\", line 1515, in uvloop.loop.Loop.run_until_complete\n  File \"/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py\", line 48, in wrapper\n    return await main\n           ^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py\", line 256, in omni_run_server\n    await omni_run_server_worker(listen_address, sock, args, **uvicorn_kwargs)\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py\", line 382, in omni_run_server_worker\n    async with build_async_omni(\n  File \"/usr/lib/python3.12/contextlib.py\", line 210, in __aenter__\n    return await anext(self.gen)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py\", line 590, in build_async_omni\n    async with build_async_omni_from_stage_config(\n  File \"/usr/lib/python3.12/contextlib.py\", line 210, in __aenter__\n    return await anext(self.gen)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/openai/api_server.py\", line 700, in build_async_omni_from_stage_config\n    async_omni = AsyncOmni(model=model, **kwargs)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/async_omni.py\", line 100, in __init__\n    AsyncOmniBase.__init__(self, *args, model=model, **kwargs)\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/async_omni_base.py\", line 109, in __init__\n    OmniBase.__init__(self, model=model, **kwargs)\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/omni_base.py\", line 199, in __init__\n    model = omni_snapshot_download(model)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/entrypoints/omni_base.py\", line 112, in omni_snapshot_download\n    download_weights_from_hf_specific(\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/model_loader/weight_utils.py\", line 64, in download_weights_from_hf_specific\n    hf_folder = snapshot_download(\n                ^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/vllm_omni/model_executor/model_loader/weight_utils.py\", line 19, in snapshot_download\n    return hf_api().snapshot_download(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/huggingface_hub/utils/_validators.py\", line 89, in _inner_fn\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/huggingface_hub/hf_api.py\", line 6850, in snapshot_download\n    return snapshot_download(\n           ^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/huggingface_hub/utils/_validators.py\", line 89, in _inner_fn\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/huggingface_hub/utils/_http.py\", line 266, in _inner\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/dist-packages/huggingface_hub/_snapshot_download.py\", line 363, in snapshot_download\n    raise LocalEntryNotFoundError(\nhuggingface_hub.errors.LocalEntryNotFoundError: Cannot find an appropriate cached snapshot folder for the specified revision on the local disk and outgoing traffic has been disabled. To enable repo look-ups and downloads online, pass 'local_files_only=False' as input.\n2026/11/08 14:57:55 ERROR app replica stopped error=\"engine supervisor: engine exited during startup\"\n",
+      "gpu_idle_baseline_confirmed": false,
+      "usage": [],
+      "creation_ambiguous": false,
+      "cleanup_confirmed": true,
+      "registry_reconciled": true
+    }
+  ],
+  "status": "fail",
+  "cloud_contacted": true,
+  "qualification_complete": false,
+  "cloud_contact_attempted": true,
+  "cleanup_uncertain": false
+}

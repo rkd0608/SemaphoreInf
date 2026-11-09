@@ -1,0 +1,89 @@
+{
+  "scope": "S4.5 fleet proof",
+  "spec": "apps/examples/moshi.json",
+  "spec_file_sha256": "a6c9ff9fdaa07f68f5d4aab1d682b3e9abcebcda03c3c5a6f242d7cb977b66ea",
+  "image": {
+    "ref": "modal-dockerfile/kyutai-labs/moshi@sha256:6fc179efae1044036e3bd67705cd43b172e4d7d588751c6f02ea93acc603af44",
+    "repo": "/private/tmp/claude-501/-Users-rakshitdwivedi-SemaphoreInf/10ac97ff-9f81-4ed1-88c3-322d12553d34/scratchpad/s45/moshi-src",
+    "commit": "e6a55d2722a65870ef52a6c9f6ecfc0e90f38362",
+    "subdir": "moshi",
+    "workdir": "/app"
+  },
+  "binary_sha256": "f333481bafc8195e43b931c464fe74be8ad9fb675bcf626e0b63993bf086237a",
+  "host_cli_sha256": "02fbed557810cf3c0a964c4cefcf5c51b84056c8c7ee325c9ace83a75900c216",
+  "fixture": {
+    "path": "infra/validation/fixtures/moshi_input_600s.json",
+    "sha256": "0dd8f9d865c5c0ea0f5babb9003501bf6824ad7c15b2c468664b870ec6b9832d"
+  },
+  "sources": {
+    "infra/validation/fleet_run.py": "4d41885ec15053b73eef3183036d76d95d3c3a7e2b354caa5290702fc815bd3a",
+    "infra/validation/modal_provider.py": "678a3abc3101dd640f68c38bb644d2a5b15d534068775495670a85d548bd4658",
+    "pkg/directory/appdir/scaler.go": "c3795eb032167f4a54df2d0e2b4b8ad76dae37aab712a215895ab1a338aaeffc",
+    "pkg/directory/appdir/allocator.go": "c9f3fcb707ad51c06bd5b8b5b4ece448e88eceefa18403495058604d2c94dd43",
+    "pkg/provider/execprov/provider.go": "8d716e5c6734a40cda42028f9bb863bf6a0a7c6b0444c54a1d0de71729f80b01",
+    "pkg/loadtest/run.go": "a13f926d05c931b33573fd4c9a1711391cc102bc68a58e81543784649b2a070e",
+    "infra/migrations/0009_allocation_endpoint.sql": "99d3ceec6d45025b6d99caba0686a60e7eb4400127a5660d2ecf0894a41eaa13"
+  },
+  "provider": {
+    "name": "modal",
+    "region": "us-east",
+    "gpu": {
+      "type": "H100",
+      "count": 1
+    }
+  },
+  "scaling": {
+    "min_warm": 1,
+    "max_replicas": 2,
+    "cluster_cap": 2,
+    "idle_after_s": 120
+  },
+  "gateway_queue_timeout_s": 1200,
+  "phases": [
+    {
+      "name": "warm_floor",
+      "wait_ready": 1,
+      "timeout_s": 1800
+    },
+    {
+      "name": "scale_up",
+      "sessions": 2,
+      "seconds": 120.0,
+      "expect_peak": 2
+    },
+    {
+      "name": "max_replicas",
+      "sessions": 3,
+      "seconds": 60.0,
+      "expect_peak": 2
+    },
+    {
+      "name": "scale_down",
+      "wait_allocations": 1,
+      "timeout_s": 600
+    },
+    {
+      "name": "sustained",
+      "sessions": 1,
+      "seconds": 600.0,
+      "max_gap_ms": 2000
+    },
+    {
+      "name": "delete",
+      "release_all": true,
+      "timeout_s": 900
+    }
+  ],
+  "budget": {
+    "rates_usd_per_hour": {
+      "gpu_hour": 7.0,
+      "cpu_hour": 3.0
+    },
+    "prior_reserved_usd": 214.309999,
+    "additional_proposed_compute_envelope_usd": 18.5,
+    "proposed_cumulative_reserved_usd": 232.809999,
+    "basis": "conservative reservation, not billing; image builds unverified"
+  },
+  "launch_ready": false,
+  "plan_sha256": "2555f85db7b92041876e82f674122459a0d2728e53536ed348061ee4c87fcee5"
+}

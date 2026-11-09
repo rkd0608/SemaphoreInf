@@ -1,0 +1,28 @@
+{
+  "status": "fail",
+  "run_id": "1f81a8b9807a40c699e505ed96451cd6",
+  "reservation_id": "28c896e6baf54301bde8cf241007996d",
+  "plan_sha256": "53884a5bb79ac01c8cba3726adcd2caab6bbd5e2fe1d869714b3ed8a9267cf16",
+  "owned_containers": [
+    {
+      "container_id": "sb-45NHfIGr1K14N9sJT5Karw",
+      "terminated": true,
+      "pre_cleanup_exit_code": null
+    }
+  ],
+  "cleanup_uncertain": false,
+  "cloud_contacted": true,
+  "job": {
+    "status": "fail",
+    "run_id": "1f81a8b9807a40c699e505ed96451cd6",
+    "container_id": "sb-45NHfIGr1K14N9sJT5Karw",
+    "cpu_only": false,
+    "spec_sha256": "4ed343a0421dd9f260a96eec1144b1f6e6b7be99defea2c8751b6d5748c3bec9",
+    "sessions": [],
+    "stage": "session_1",
+    "error_type": "AttributeError",
+    "inner_cleanup_confirmed": true
+  },
+  "error_type": "RuntimeError",
+  "creation_ambiguous": false
+}

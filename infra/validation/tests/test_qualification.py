@@ -318,3 +318,29 @@ def test_host_ram_guard_stops_before_a_cgroup_limit_kill():
     evidence.sample(5, 55000, {"used_bytes": 95, "limit_bytes": 100})
     assert "host_memory_near_limit" in evidence.errors
     assert evidence.report(5)["host_memory_peak_bytes"] == 95
+
+
+def test_continuous_soak_opens_a_package_template_exactly_as_declared(monkeypatch):
+    clock = Clock()
+    wire = StreamingWire(clock)
+    monkeypatch.setattr(probe, "Sidecar", lambda *a, **kw: wire)
+    monkeypatch.setattr(probe, "gpu_sample", lambda: [{"memory_used_mib": 54000}])
+    template = {
+        "model": "org/model",
+        "modalities": ["audio", "text"],
+        "turn_detection": None,
+        "playback_commit_policy": "ack_only",
+    }
+    result = asyncio.run(
+        probe.continuous_soak(
+            "ws://local",
+            {"engine_commit": "pin", "model": "test"},
+            b"",
+            bytes(32000),
+            5,
+            clock=clock,
+            config=template,
+        )
+    )
+    assert result["pass"] and wire.config == template and wire.config is not template
+    assert "ref_audio" not in wire.config and "extra_body" not in wire.config

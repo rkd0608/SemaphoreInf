@@ -1,0 +1,259 @@
+{
+  "run_id": "ed5b55cb655c42b98f1d14ce947589bf",
+  "plan_sha256": "e5f5a578e4acf27e8c7a6e00309704a2ab3556c606c7682ef204979ec05d140b",
+  "cluster": "s45-ed5b55cb",
+  "phases": [
+    {
+      "name": "warm_floor",
+      "wait_ready": 1,
+      "timeout_s": 600,
+      "ok": true,
+      "seconds": 5.6,
+      "cold_start_s": 5.6
+    },
+    {
+      "name": "scale_up",
+      "sessions": 2,
+      "seconds": 12.0,
+      "expect_peak": 2,
+      "report": {
+        "workload_sha256": "c303fecc9a249c9334ff11932e2d01d6bc8ca17e8095d11bfc2ddf7c8cb02444",
+        "started_at": "2026-11-08T17:23:40.445908-05:00",
+        "ended_at": "2026-11-08T17:23:55.715834-05:00",
+        "summary": {
+          "Total": 2,
+          "OK": 2,
+          "failures": {},
+          "success_rate": 1,
+          "queue_wait_p50_ms": 823.377,
+          "queue_wait_p95_ms": 3191.856,
+          "first_media_p50_ms": 352.532,
+          "first_media_p95_ms": 354.212,
+          "max_receive_gap_p95_ms": 231.507
+        },
+        "usage": {
+          "matched": 2,
+          "missing": null,
+          "duplicate": null,
+          "unattributed": null,
+          "clean": true
+        },
+        "cost": {
+          "basis": "estimate from declared prices and the allocation ledger; not billing",
+          "window_hours": 0.004241631701388889,
+          "replica_hours": 0.008132837534722222,
+          "estimated_usd": 0.06965475784722222,
+          "successful_session_minutes": 0.40363981666666665,
+          "usd_per_successful_session_minute": 0.17256661749191218,
+          "warm_idle_usd_per_hour": 7
+        },
+        "sessions": [
+          {
+            "index": 0,
+            "session_id": "57a53823f72d6a6c046295c477252cf4",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:23:40.445974-05:00",
+            "upgraded_at": "2026-11-08T17:23:43.63784-05:00",
+            "first_media_at": "2026-11-08T17:23:43.990374-05:00",
+            "ended_at": "2026-11-08T17:23:55.715797-05:00",
+            "queue_wait_ms": 3191.856,
+            "first_media_ms": 352.532,
+            "sent": 60,
+            "received": 59,
+            "max_gap_ms": 225.795
+          },
+          {
+            "index": 1,
+            "session_id": "7a079d75567aea7560687a231ad847c3",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:23:40.445968-05:00",
+            "upgraded_at": "2026-11-08T17:23:41.269348-05:00",
+            "first_media_at": "2026-11-08T17:23:41.623562-05:00",
+            "ended_at": "2026-11-08T17:23:53.348535-05:00",
+            "queue_wait_ms": 823.377,
+            "first_media_ms": 354.212,
+            "sent": 60,
+            "received": 59,
+            "max_gap_ms": 231.507
+          }
+        ]
+      },
+      "peak_allocations": 2,
+      "cli_tail": "sessions=2 ok=2 failures=map[] success_rate=1.000 queue_wait_p95_ms=3192 first_media_p95_ms=354 usage_clean=true\nestimated_usd=0.0697 replica_hours=0.0081 usd_per_successful_session_minute=0.1726 (estimate, not billing)\n"
+    },
+    {
+      "name": "max_replicas",
+      "sessions": 3,
+      "seconds": 6.0,
+      "expect_peak": 2,
+      "report": {
+        "workload_sha256": "1dd278eb4fb431fd4ff81c6b3cdc15395f58e08d2c2210dd1e6237e24c54be29",
+        "started_at": "2026-11-08T17:23:56.11687-05:00",
+        "ended_at": "2026-11-08T17:24:11.048001-05:00",
+        "summary": {
+          "Total": 3,
+          "OK": 3,
+          "failures": {},
+          "success_rate": 1,
+          "queue_wait_p50_ms": 2444.755,
+          "queue_wait_p95_ms": 8852.623,
+          "first_media_p50_ms": 344.986,
+          "first_media_p95_ms": 349.229,
+          "max_receive_gap_p95_ms": 213.578
+        },
+        "usage": {
+          "matched": 3,
+          "missing": null,
+          "duplicate": null,
+          "unattributed": null,
+          "clean": true
+        },
+        "cost": {
+          "basis": "estimate from declared prices and the allocation ledger; not billing",
+          "window_hours": 0.004147522384444445,
+          "replica_hours": 0.00829504476888889,
+          "estimated_usd": 0.07050788053555557,
+          "successful_session_minutes": 0.30407856666666666,
+          "usd_per_successful_session_minute": 0.23187389137112996,
+          "warm_idle_usd_per_hour": 7
+        },
+        "sessions": [
+          {
+            "index": 0,
+            "session_id": "82d3b1ecf98970c806081ae88ae40e1b",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:23:56.117351-05:00",
+            "upgraded_at": "2026-11-08T17:23:58.562115-05:00",
+            "first_media_at": "2026-11-08T17:23:58.907102-05:00",
+            "ended_at": "2026-11-08T17:24:04.642695-05:00",
+            "queue_wait_ms": 2444.755,
+            "first_media_ms": 344.986,
+            "sent": 30,
+            "received": 29,
+            "max_gap_ms": 209.18
+          },
+          {
+            "index": 1,
+            "session_id": "d31cdc20c046c51c37019c22dd13b36e",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:23:56.117439-05:00",
+            "upgraded_at": "2026-11-08T17:23:56.614683-05:00",
+            "first_media_at": "2026-11-08T17:23:56.959643-05:00",
+            "ended_at": "2026-11-08T17:24:02.69643-05:00",
+            "queue_wait_ms": 497.242,
+            "first_media_ms": 344.958,
+            "sent": 30,
+            "received": 29,
+            "max_gap_ms": 209.996
+          },
+          {
+            "index": 2,
+            "session_id": "6f092881b0e8738b08ad765e42e5b823",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:23:56.11725-05:00",
+            "upgraded_at": "2026-11-08T17:24:04.969903-05:00",
+            "first_media_at": "2026-11-08T17:24:05.319134-05:00",
+            "ended_at": "2026-11-08T17:24:11.047976-05:00",
+            "queue_wait_ms": 8852.623,
+            "first_media_ms": 349.229,
+            "sent": 30,
+            "received": 29,
+            "max_gap_ms": 213.578
+          }
+        ]
+      },
+      "peak_allocations": 2,
+      "cli_tail": "sessions=3 ok=3 failures=map[] success_rate=1.000 queue_wait_p95_ms=8853 first_media_p95_ms=349 usage_clean=true\nestimated_usd=0.0705 replica_hours=0.0083 usd_per_successful_session_minute=0.2319 (estimate, not billing)\n"
+    },
+    {
+      "name": "scale_down",
+      "wait_allocations": 1,
+      "timeout_s": 600,
+      "ok": true,
+      "seconds": 121.9,
+      "cold_start_s": null
+    },
+    {
+      "name": "sustained",
+      "sessions": 1,
+      "seconds": 60.0,
+      "max_gap_ms": 2000,
+      "report": {
+        "workload_sha256": "e6cf493da4cdffc873d3c5a5c89862809732edcd1fb8fc783695b421d6521742",
+        "started_at": "2026-11-08T17:26:13.413027-05:00",
+        "ended_at": "2026-11-08T17:27:14.131143-05:00",
+        "summary": {
+          "Total": 1,
+          "OK": 1,
+          "failures": {},
+          "success_rate": 1,
+          "queue_wait_p50_ms": 631.449,
+          "queue_wait_p95_ms": 631.449,
+          "first_media_p50_ms": 347.049,
+          "first_media_p95_ms": 347.049,
+          "max_receive_gap_p95_ms": 276.96
+        },
+        "usage": {
+          "matched": 1,
+          "missing": null,
+          "duplicate": null,
+          "unattributed": null,
+          "clean": true
+        },
+        "cost": {
+          "basis": "estimate from declared prices and the allocation ledger; not billing",
+          "window_hours": 0.016866086238333335,
+          "replica_hours": 0.016866086238333335,
+          "estimated_usd": 0.16866086238333336,
+          "successful_session_minutes": 1.00145645,
+          "usd_per_successful_session_minute": 0.16841557352127828,
+          "warm_idle_usd_per_hour": 7
+        },
+        "sessions": [
+          {
+            "index": 0,
+            "session_id": "91496383792f4ffb863f4620ef4a2ba0",
+            "outcome": "ok",
+            "requested_at": "2026-11-08T17:26:13.413707-05:00",
+            "upgraded_at": "2026-11-08T17:26:14.045158-05:00",
+            "first_media_at": "2026-11-08T17:26:14.392209-05:00",
+            "ended_at": "2026-11-08T17:27:14.131107-05:00",
+            "queue_wait_ms": 631.449,
+            "first_media_ms": 347.049,
+            "sent": 300,
+            "received": 299,
+            "max_gap_ms": 276.96
+          }
+        ]
+      },
+      "peak_allocations": 1,
+      "cli_tail": "sessions=1 ok=1 failures=map[] success_rate=1.000 queue_wait_p95_ms=631 first_media_p95_ms=347 usage_clean=true\nestimated_usd=0.1687 replica_hours=0.0169 usd_per_successful_session_minute=0.1684 (estimate, not billing)\n"
+    },
+    {
+      "name": "delete",
+      "release_all": true,
+      "timeout_s": 900,
+      "ok": true,
+      "seconds": 11.2,
+      "cold_start_s": null
+    }
+  ],
+  "control_plane": {
+    "sandbox": "sb-01M6YM4B0P0CM2VW7PZYSNE0XZ"
+  },
+  "remaining_tagged_after_sweep": 0,
+  "control_plane_terminated": true,
+  "cleanup_confirmed": true,
+  "evaluation": {
+    "checks": {
+      "warm_floor": true,
+      "scale_up": true,
+      "max_replicas": true,
+      "scale_down": true,
+      "sustained": true,
+      "delete": true,
+      "cleanup": true
+    },
+    "pass": true
+  }
+}

@@ -1,0 +1,15 @@
+--- a/vllm_omni/worker/state_inventory.py
++++ b/vllm_omni/worker/state_inventory.py
+@@ -59,7 +59,11 @@
+         raise NotImplementedError("worker_batch_schema_unavailable")
+     if type(intermediate) is not dict:
+         raise NotImplementedError("worker_intermediate_owner_unavailable")
+-    inventory = StateInventory(max_bytes=32768)
++    # The Talker request carries its pinned reference-voice waveform (codes.ref: 96,256 samples on
++    # H100, 2 scan units each) plus prompt/output tokens bounded by the stage max_model_len. That is
++    # ~300k units, above the generic 262,144 default; the documented constructor maximum keeps the
++    # scan bounded, and a larger asset still refuses with the structural scan diagnostic.
++    inventory = StateInventory(max_bytes=32768, max_items=1_048_576)
+     presence = []
+     for index, request_id in enumerate(request_ids):
+         state = requests.get(request_id)

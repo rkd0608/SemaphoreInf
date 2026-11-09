@@ -1,0 +1,23 @@
+--- a/vllm_omni/engine/duplex/session/runner.py
++++ b/vllm_omni/engine/duplex/session/runner.py
+@@ -908,14 +908,13 @@
+                 self.ctx.history_calibration.request_ready()
+ 
+     async def _on_close_command(self, reason: str) -> None:
+-        # A close requested through the ordered command stream (the client's
+-        # ``session.close``) tears the runner down here; the manager then
+-        # aborts the stage requests, frees the admission slot and emits
+-        # ``session.closed`` exactly like a close through the control RPC.
+-        # Mark the session closing before the first await so a concurrent
+-        # resume / touch / command is refused instead of racing the teardown.
++        # The manager must snapshot native resource IDs before cancellation can
++        # prune them. Its separate control task owns teardown and the terminal
++        # acknowledgement, just as for a direct close RPC.
+         self._begin_close(reason)
+-        await self.close(reason, emit_closed=False)
++        # Finish this mailbox item without accepting another; manager teardown
++        # will reap the worker and its background tasks from its own task.
++        self._worker_stopped = True
+         self.manager.close_from_runner(self, reason)
+ 
+     def _on_heartbeat(self, command: Heartbeat) -> None:

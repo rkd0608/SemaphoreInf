@@ -26,6 +26,9 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 07 | [open-questions](./07-open-questions-week0.md) | Assumption registry, risk register, remaining open decisions, week-0 actionable checklist, interview script |
 | 08 | [agent-workforce](./08-agent-workforce.md) | Agent roster (waves), coordination rules, tech-hygiene rulebook, PR gates, spawn-brief template |
 | 09 | [engine and platform scale](./09-engine-and-platform-scale.md) | Engine-extension ownership, barrier/state design, durability/privacy limits, measured density and staged fleet qualification |
+| 10 | [general platform (Qwen)](./10-general-platform-qwen.md) | Superseded model-specific direction; M1–M3 pieces reused by plan 11 |
+| 11 | [black-box app platform](./11-black-box-app-platform.md) | Base tier (ADR-056): app spec, replicas, gateway, pools, B5 GPU proof |
+| 12 | [scoped roadmap](./12-scoped-roadmap.md) | Current: S1–S5 task cards (build / prove / out of scope / budget / stop rule) and anti-drift rules |
 
 ## Original planning status (historical, 2026-11-03)
 

@@ -1,0 +1,81 @@
+--- a/vllm_omni/worker/stage0_capture.py
++++ b/vllm_omni/worker/stage0_capture.py
+@@ -10,6 +10,7 @@
+ from __future__ import annotations
+ 
+ import hashlib
++import json
+ from contextlib import nullcontext
+ 
+ MAX_COMPONENT_BYTES = 64 * 1024 * 1024
+@@ -176,7 +177,7 @@
+     )
+     _require(identity.audio_kv_dimensions == dims, "stage0_capture_audio_config")
+ 
+-    def check() -> None:
++    def check(phase: str = "capture_check") -> None:
+         _require(binding == binding_snapshot and request_ids == selected_ids, "stage0_capture_input_changed")
+         _selected_config(config, binding)
+         _require(
+@@ -197,15 +198,23 @@
+             and _resident_requests(requests, request_ids) == resident,
+             "stage0_capture_worker_owner_changed",
+         )
+-        _require(
+-            getattr(runner, "execute_model_state", None) is None
+-            and state.current_turn_ended is True
+-            and state.staged_prefill is None
+-            and (allow_pending or getattr(model, "_minicpmo45_duplex_pending_samples", None) is None)
+-            and type(helper._prefetched_vision) is dict
+-            and not helper._prefetched_vision,
+-            "stage0_capture_model_work_pending",
+-        )
++        readiness = {
++            "execute_model_idle": getattr(runner, "execute_model_state", None) is None,
++            "turn_ended": state.current_turn_ended is True,
++            "staged_prefill_absent": state.staged_prefill is None,
++            "pending_samples_allowed_or_absent": allow_pending
++            or getattr(model, "_minicpmo45_duplex_pending_samples", None) is None,
++            "prefetch_empty_declared_dict": type(helper._prefetched_vision) is dict and not helper._prefetched_vision,
++        }
++        if not all(readiness.values()):
++            _require(
++                phase in {"capture_check", "settlement_initial", "settlement_fenced", "settlement_committed"},
++                "stage0_capture_diagnostic_phase",
++            )
++            raise RuntimeError(
++                "stage0_capture_model_work_pending:"
++                + json.dumps({"phase": phase, "readiness": readiness}, sort_keys=True, separators=(",", ":"))
++            )
+         registry.require_idle()
+         if not allow_pending:
+             from vllm_omni.worker.deferred_settlement import require_settled
+--- a/vllm_omni/worker/deferred_settlement.py
++++ b/vllm_omni/worker/deferred_settlement.py
+@@ -89,7 +89,7 @@
+     validate_operation(operation)
+     require_settled(worker)
+     state, identity, _, check = worker_boundary(worker, request_ids, binding, allow_pending=True)
+-    check()
++    check("settlement_initial")
+     model = worker.model_runner.model
+     pending = getattr(model, "_minicpmo45_duplex_pending_samples", None)
+     previous = getattr(worker, "_deferred_settlement", None)
+@@ -177,7 +177,7 @@
+     worker._deferred_settlement = record
+     try:
+         worker.synchronize_device()
+-        check()
++        check("settlement_fenced")
+         _require(
+             getattr(model, "_minicpmo45_duplex_pending_samples", None) is pending
+             and state.prepared_append_identity == append
+@@ -238,7 +238,7 @@
+             and state.prepared_append_identity == append,
+             "deferred_settlement_not_drained",
+         )
+-        check()
++        check("settlement_committed")
+         receipt = validate_receipt(
+             {
+                 **operation,

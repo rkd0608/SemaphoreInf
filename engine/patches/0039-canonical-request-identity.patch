@@ -1,0 +1,71 @@
+--- a/vllm_omni/worker/request_state.py
++++ b/vllm_omni/worker/request_state.py
+@@ -351,7 +351,8 @@
+         """request_id client_index priority arrival_time prompt_token_ids prompt_embeds
+     prompt_is_token_ids num_computed_tokens num_prompt_tokens max_tokens cache_salt trace_headers
+     drop_stale_output num_preemptions num_nans_in_logits stop_reason kv_cache_report_mode
+-    skip_reading_prefix_cache next_decode_eligible_step last_sched_seq all_ids output_ids extras sampling""".split()
++    skip_reading_prefix_cache next_decode_eligible_step last_sched_seq session_id all_ids output_ids extras
++    sampling""".split()
+     )
+     worker_keys = set(
+         """prompt_token_ids prompt_embeds prompt_is_token_ids num_computed_tokens output_token_ids
+@@ -366,6 +367,7 @@
+         and set(rng) == {"device_type", "torch_version", "request", "cpu", "device"},
+         "request_portable_fields",
+     )
++    _require(n["session_id"] is None or n["session_id"] == binding.session_id, "request_native_session_id")
+     _validate_tokens_and_embeds(n["prompt_token_ids"], n["prompt_embeds"], n["prompt_is_token_ids"], binding)
+     _validate_tokens_and_embeds(w["prompt_token_ids"], w["prompt_embeds"], w["prompt_is_token_ids"], binding)
+     _tokens(n["all_ids"], binding.vocab_size)
+@@ -490,9 +492,30 @@
+         and set(runner.model_intermediate_buffer) <= {request.request_id},
+         "request_worker_map_binding",
+     )
+-    _require(
+-        request.session_id == binding.session_id and request.request_id == cached.req_id, "request_native_identity"
+-    )
++    from vllm_omni.engine.duplex.contracts import _duplex_resource_request_fields, duplex_session_id_from_request_id
++
++    # The canonical duplex request id binds the session and stage role; vLLM's own streaming
++    # ``Request.session_id`` is separate and is captured as-is (absent or this session only).
++    fields = _duplex_resource_request_fields(request.request_id)
++    identity = {
++        "request_id_session": duplex_session_id_from_request_id(request.request_id) == binding.session_id,
++        "request_id_role_stage0": fields is not None and fields[2] == "stage0",
++        "native_session_id": "none"
++        if request.session_id is None
++        else ("binding" if request.session_id == binding.session_id else "other"),
++        "worker_request_match": request.request_id == cached.req_id,
++    }
++    if not (
++        identity["request_id_session"]
++        and identity["request_id_role_stage0"]
++        and identity["native_session_id"] != "other"
++        and identity["worker_request_match"]
++    ):
++        import json
++
++        raise RequestStateError(
++            "request_native_identity:" + json.dumps(identity, sort_keys=True, separators=(",", ":"))
++        )
+     _require(
+         request.resumable is True and request.status == RequestStatus.WAITING_FOR_STREAMING_REQ,
+         "request_not_waiting_for_input",
+@@ -597,6 +620,7 @@
+             "skip_reading_prefix_cache",
+             "next_decode_eligible_step",
+             "last_sched_seq",
++            "session_id",
+         )
+     }
+     native.update(all_ids=request._all_token_ids, output_ids=request._output_token_ids, extras=extras, sampling=params)
+@@ -805,7 +829,7 @@
+         priority=n["priority"],
+         trace_headers=n["trace_headers"],
+         resumable=True,
+-        session_id=identity.session_id,
++        session_id=n["session_id"],
+     )
+     request._all_token_ids[:] = n["all_ids"]
+     request._output_token_ids[:] = n["output_ids"]
