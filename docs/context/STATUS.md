@@ -1,5 +1,19 @@
 # Implementation and evidence snapshot
 
+**Opaque WebSocket hardening (CORE-03a), 2026-11-13:** the session endpoint now validates the
+upgrade, the single credential carrier (bearer header or one `sema-grant.` subprotocol element),
+the origin (own or `--allowed-origins`) and the query before any grant is redeemed or slot
+reserved. The whole `sema-` subprotocol namespace is reserved in any case. The app sees only its
+own offer and query. Close codes and reasons cross the relay in both directions, and platform
+endings send 1008, 1001, 1014 or 1011 with the reason. A 15-second deadline bounds the handshake.
+Chromium, Python `websockets` and Node clients passed against the production proxy. The browser
+exposed one real defect, now fixed: Chromium rejects a handshake whose answer selects no
+subprotocol.
+[Verification](../verification/local-websocket-transport.md)
+
+**Checkpoint commit, 2026-11-13:** `3e1af21` on `checkpoint/2026-11-08-black-box-platform` holds
+the CORE-02 dedicated-worker path, worker ingress and the hosted-run tooling. It was not pushed.
+
 **Hosted run orchestrator (P5), 2026-11-13:** `infra/validation/ec2_run.py` drives the hosted run in
 nine stages, then tears down by tag and verifies empty listings on every outcome. Secrets stay on
 the control instance; the OIDC secret travels only on stdin. 21 tests and a CLI dry run against a

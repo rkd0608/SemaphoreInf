@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CORE-03a browser client</title></head>
+<body><pre id="out">running</pre>
+<script>
+const GW = "ws://127.0.0.1:GATEWAY_PORT";
+const results = {origin: location.origin, userAgent: navigator.userAgent, tests: {}};
+const grant = async () => (await fetch("/grant", {cache: "no-store"})).text();
+
+function open(path, protocols) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(GW + path, protocols);
+    ws.binaryType = "arraybuffer";
+    const inbox = [];
+    let waiter = null;
+    const closed = new Promise((done) => ws.addEventListener("close", (e) => done({code: e.code, reason: e.reason, wasClean: e.wasClean})));
+    ws.addEventListener("message", (e) => { inbox.push(e.data); if (waiter) { waiter(); waiter = null; } });
+    let ended = false;
+    closed.then(() => { ended = true; if (waiter) { waiter(); waiter = null; } });
+    const next = () => new Promise((r, reject) => {
+      const take = () => inbox.length ? r(inbox.shift()) : reject(new Error("closed before message"));
+      if (inbox.length || ended) take(); else waiter = take;
+    });
+    ws.addEventListener("open", () => resolve({ws, opened: true, next, closed}));
+    ws.addEventListener("error", () => resolve({ws, opened: false, next, closed}));
+  });
+}
+
+async function run() {
+  const t = results.tests;
+  if (location.hostname === "127.0.0.1") {
+    // This page origin is neither the gateway's nor allowed.
+    const c = await open("/v1/apps/echo/sessions", ["sema-grant." + await grant(), "chat.v2"]);
+    t.foreign_origin = {opened: c.opened, close: await c.closed};
+    return;
+  }
+  // 1. Echo through the browser carrier, app subprotocol negotiated, opaque text and binary.
+  const g1 = await grant();
+  let c = await open("/v1/apps/echo/sessions?room=1", ["sema-grant." + g1, "chat.v2"]);
+  const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 255);
+  c.ws.send("hello é\u{1F600} text");
+  c.ws.send(bytes);
+  const e1 = await c.next(), e2 = new Uint8Array(await c.next());
+  c.ws.send("close:4003:app-bye");
+  t.echo_and_app_close = {opened: c.opened, protocol: c.ws.protocol, text_ok: e1 === "hello é\u{1F600} text",
+    binary_ok: e2.length === bytes.length && e2.every((v, i) => v === bytes[i]), close: await c.closed};
+  // 2. Replay of a redeemed grant.
+  c = await open("/v1/apps/echo/sessions", ["sema-grant." + g1, "chat.v2"]);
+  t.replayed_grant = {opened: c.opened, close: await c.closed};
+  // 3. Client-initiated close with an app-range code.
+  c = await open("/v1/apps/echo/sessions", ["sema-grant." + await grant(), "chat.v2"]);
+  c.ws.send("ping");
+  await c.next();
+  c.ws.close(4001, "client-bye");
+  t.client_close = {opened: c.opened, close: await c.closed};
+  // 4. Only the grant element offered: no app subprotocol is selected, frames still flow.
+  c = await open("/v1/apps/echo/sessions", ["sema-grant." + await grant()]);
+  c.ws.send("bare");
+  t.no_app_subprotocol = {opened: c.opened, protocol: c.ws.protocol, echo_ok: (await c.next()) === "bare"};
+  c.ws.close(1000, "done");
+  await c.closed;
+  // 5. App lost without a close frame.
+  c = await open("/v1/apps/echo/sessions", ["sema-grant." + await grant(), "chat.v2"]);
+  c.ws.send("drop");
+  t.app_lost = {opened: c.opened, close: await c.closed};
+  // 6. Idle bound.
+  c = await open("/v1/apps/idle/sessions", ["sema-grant." + await grant(), "chat.v2"]);
+  t.idle_timeout = {opened: c.opened, close: await c.closed};
+  // 7. Case-folded reserved element is refused before admission.
+  c = await open("/v1/apps/echo/sessions", ["Sema-Grant." + await grant(), "chat.v2"]);
+  t.case_folded_carrier = {opened: c.opened, close: await c.closed};
+}
+run().catch((e) => { results.error = String(e); }).finally(() => {
+  results.done = true;
+  document.getElementById("out").textContent = JSON.stringify(results, null, 2);
+});
+</script></body></html>

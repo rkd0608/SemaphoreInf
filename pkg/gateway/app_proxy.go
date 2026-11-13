@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -52,8 +51,6 @@ type AppGrantAuthority interface {
 	AcquireGrant(context.Context, string, string) (appcontrol.Lease, error)
 }
 
-const grantSubprotocolPrefix = "sema-grant."
-
 type AppPolicy struct {
 	TenantID, Token string
 	Apps            []string
@@ -73,15 +70,24 @@ type AppProxyConfig struct {
 	GrantAuthority  AppGrantAuthority
 	MaxMessageBytes int64
 	CleanupTimeout  time.Duration
-	Logger          *slog.Logger
+	// AllowedOrigins lists browser origins ("https://app.example.com") permitted besides the
+	// gateway's own. Origins are checked before admission for every credential carrier.
+	AllowedOrigins []string
+	// HandshakeTimeout bounds admission, the upstream dial and the connected receipt.
+	HandshakeTimeout time.Duration
+	// CloseHandshakeTimeout bounds waiting for a peer to answer a relayed close frame.
+	CloseHandshakeTimeout time.Duration
+	Logger                *slog.Logger
 }
 type AppProxy struct {
-	cfg    AppProxyConfig
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	closed bool
-	wg     sync.WaitGroup
+	cfg            AppProxyConfig
+	allowed        map[string]bool
+	originPatterns []string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	closed         bool
+	wg             sync.WaitGroup
 }
 
 func NewAppProxy(cfg AppProxyConfig) (*AppProxy, error) {
@@ -100,6 +106,23 @@ func NewAppProxy(cfg AppProxyConfig) (*AppProxy, error) {
 	if cfg.CleanupTimeout < time.Second {
 		return nil, errors.New("app proxy: invalid cleanup timeout")
 	}
+	if cfg.HandshakeTimeout == 0 {
+		cfg.HandshakeTimeout = 15 * time.Second
+	}
+	if cfg.HandshakeTimeout < time.Second || cfg.HandshakeTimeout > time.Minute {
+		return nil, errors.New("app proxy: handshake timeout must be 1s-60s")
+	}
+	if cfg.CloseHandshakeTimeout == 0 {
+		cfg.CloseHandshakeTimeout = time.Second
+	}
+	if cfg.CloseHandshakeTimeout < 10*time.Millisecond || cfg.CloseHandshakeTimeout > 10*time.Second {
+		return nil, errors.New("app proxy: close handshake timeout must be 10ms-10s")
+	}
+	allowed, originPatterns, err := parseOriginList(cfg.AllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	cfg.AllowedOrigins = append([]string(nil), cfg.AllowedOrigins...)
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -115,7 +138,7 @@ func NewAppProxy(cfg AppProxyConfig) (*AppProxy, error) {
 	}
 	cfg.Policies = policies
 	ctx, cancel := context.WithCancel(context.Background())
-	return &AppProxy{cfg: cfg, ctx: ctx, cancel: cancel}, nil
+	return &AppProxy{cfg: cfg, allowed: allowed, originPatterns: originPatterns, ctx: ctx, cancel: cancel}, nil
 }
 
 func (p *AppProxy) Close(ctx context.Context) error {
@@ -152,30 +175,29 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	grant, offered, code := websocketGrant(r)
-	if code != 0 {
-		http.Error(w, http.StatusText(code), code)
+	handshake, refused := parseAppHandshake(r, p.allowed)
+	if refused != nil {
+		http.Error(w, refused.reason, refused.status)
 		return
 	}
+	// One deadline covers admission, the upstream dial and the connected receipt.
+	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
+	defer admitDone()
 	var lease appcontrol.Lease
 	var err error
-	if grant != "" {
+	if handshake.grant != "" {
 		if p.cfg.GrantAuthority == nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		lease, err = p.cfg.GrantAuthority.AcquireGrant(ctx, grant, app)
+		lease, err = p.cfg.GrantAuthority.AcquireGrant(admit, handshake.grant, app)
 	} else {
-		tenant := p.legacyTenant(ctx, r.Header.Get("Authorization"), app)
+		tenant := p.legacyTenant(admit, handshake.key, app)
 		if tenant == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Sec-WebSocket-Version") != "13" || r.Header.Get("Sec-WebSocket-Key") == "" {
-			http.Error(w, "WebSocket upgrade required", http.StatusBadRequest)
-			return
-		}
-		lease, err = p.cfg.Authority.Acquire(ctx, tenant, app)
+		lease, err = p.cfg.Authority.Acquire(admit, tenant, app)
 	}
 	if err != nil {
 		code := http.StatusServiceUnavailable
@@ -222,7 +244,8 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		upstreamURL.Scheme = "wss"
 	}
 	upstreamURL.RawQuery = r.URL.RawQuery
-	dialOptions := &websocket.DialOptions{Subprotocols: offered}
+	// Only the app's own offer travels upstream: no Authorization, cookie or reserved element.
+	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered}
 	if lease.Ingress != nil {
 		// Never fall back to plaintext or to an unverified worker for a bound replica.
 		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
@@ -238,7 +261,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	const dialTimeout = 10 * time.Second
-	dialCtx, dialCancel := context.WithTimeout(ctx, dialTimeout)
+	dialCtx, dialCancel := context.WithTimeout(admit, dialTimeout)
 	defer dialCancel()
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
 		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
@@ -258,27 +281,30 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = upstream.CloseNow() }()
 	var selected []string
-	if subprotocol := upstream.Subprotocol(); subprotocol != "" {
+	switch subprotocol := upstream.Subprotocol(); {
+	case subprotocol != "":
 		selected = []string{subprotocol}
+	case handshake.browser:
+		// Browsers fail a handshake that offered subprotocols but selected none. With no app
+		// selection, answer with the reserved element: the grant is already redeemed and
+		// single-use, and the page already holds it. It is never offered to the app.
+		selected = []string{grantSubprotocolPrefix + handshake.grant}
 	}
 	w.Header().Set("X-Semaphore-Session-ID", lease.SessionID)
-	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: selected})
+	// The origin was already checked above; Accept repeats it as defense in depth.
+	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: selected, OriginPatterns: p.originPatterns})
 	if err != nil {
 		return
 	}
 	defer func() { _ = client.CloseNow() }()
-	if err := p.cfg.Authority.Connected(ctx, lease); err != nil {
+	if err := p.cfg.Authority.Connected(admit, lease); err != nil {
 		_ = client.Close(websocket.StatusInternalError, "session authority unavailable")
 		return
 	}
 	reason = p.relay(ctx, client, upstream, lease)
 }
 
-func (p *AppProxy) legacyTenant(ctx context.Context, authorization, app string) string {
-	key, ok := strings.CutPrefix(authorization, "Bearer ")
-	if !ok {
-		return ""
-	}
+func (p *AppProxy) legacyTenant(ctx context.Context, key, app string) string {
 	if p.cfg.Authenticator != nil {
 		tenant, err := p.cfg.Authenticator.Authenticate(ctx, key)
 		if err == nil {
@@ -300,99 +326,14 @@ func (p *AppProxy) legacyTenant(ctx context.Context, authorization, app string) 
 	return ""
 }
 
-// websocketGrant validates grant handshakes before they can consume credentials.
-// Browser grants currently require a same-origin page, matching websocket.Accept.
-func websocketGrant(r *http.Request) (string, []string, int) {
-	var browserGrant string
-	var offered []string
-	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for _, value := range strings.Split(line, ",") {
-			value = strings.TrimSpace(value)
-			if token, ok := strings.CutPrefix(value, grantSubprotocolPrefix); ok {
-				if browserGrant != "" || !strings.HasPrefix(token, appcontrol.SessionGrantPrefix) {
-					return "", nil, http.StatusBadRequest
-				}
-				browserGrant = token
-			} else if value != "" {
-				offered = append(offered, value)
-			}
-		}
-	}
-	headers := r.Header.Values("Authorization")
-	grant := browserGrant
-	for _, header := range headers {
-		if token, ok := strings.CutPrefix(header, "Bearer "); ok && strings.HasPrefix(token, appcontrol.SessionGrantPrefix) {
-			grant = token
-		}
-	}
-	if grant == "" {
-		return "", offered, 0
-	}
-	if (browserGrant != "" && len(headers) != 0) || len(headers) > 1 {
-		return "", nil, http.StatusBadRequest
-	}
-	origins := r.Header.Values("Origin")
-	if len(origins) > 1 || (browserGrant != "" && len(origins) == 0) {
-		return "", nil, http.StatusForbidden
-	}
-	if len(origins) == 1 {
-		origin, err := url.Parse(origins[0])
-		if err != nil || origin.User != nil || origin.RawQuery != "" || origin.ForceQuery ||
-			(origin.Scheme != "https" && origin.Scheme != "http") ||
-			!strings.EqualFold(origin.Host, r.Host) || origin.Path != "" || origin.Fragment != "" {
-			return "", nil, http.StatusForbidden
-		}
-	}
-	keys := r.Header.Values("Sec-WebSocket-Key")
-	versions := r.Header.Values("Sec-WebSocket-Version")
-	if !r.ProtoAtLeast(1, 1) || !headerHasToken(r.Header.Values("Connection"), "upgrade") ||
-		!headerHasToken(r.Header.Values("Upgrade"), "websocket") ||
-		len(versions) != 1 || versions[0] != "13" || len(keys) != 1 {
-		return "", nil, http.StatusBadRequest
-	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keys[0]))
-	if err != nil || len(key) != 16 {
-		return "", nil, http.StatusBadRequest
-	}
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return "", nil, http.StatusBadRequest
-	}
-	for name, values := range query {
-		if strings.Contains(name, grant) || strings.EqualFold(name, "session_grant") {
-			return "", nil, http.StatusBadRequest
-		}
-		for _, value := range values {
-			if strings.Contains(value, grant) {
-				return "", nil, http.StatusBadRequest
-			}
-		}
-	}
-	for _, protocol := range offered {
-		if strings.Contains(protocol, grant) || strings.IndexFunc(protocol, func(c rune) bool {
-			return c <= ' ' || c >= 127 || strings.ContainsRune("()<>@,;:\\\"/[]?={}", c)
-		}) >= 0 {
-			return "", nil, http.StatusBadRequest
-		}
-	}
-	return grant, offered, 0
+// relayEnd reports the connection that ended a relay direction: the source on a read error,
+// the destination on a write error.
+type relayEnd struct {
+	side  string
+	err   error
+	write bool
 }
 
-func headerHasToken(lines []string, want string) bool {
-	for _, line := range lines {
-		for _, part := range strings.Split(line, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), want) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-type appRelayResult struct {
-	side string
-	err  error
-}
 type activityWriter struct {
 	writer io.Writer
 	touch  func()
@@ -406,9 +347,18 @@ func (w activityWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
+// statusUpstreamUnavailable is RFC 6455 registry code 1014 (Bad Gateway).
+const statusUpstreamUnavailable = websocket.StatusBadGateway
+
+// relay copies opaque messages both ways until one side closes or a platform bound ends the
+// session. Memory per session is bounded by the read limit and one copy buffer per direction;
+// a slow reader applies backpressure instead of growing a queue. A peer's close frame (code
+// and reason) is forwarded to the other side; platform endings send a close with the reason.
 func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease) string {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+	// Cancelling a read context drops a coder/websocket connection without a close frame, so
+	// the copiers run on their own context and stop only after the close handshakes.
+	copyCtx, stopCopy := context.WithCancel(context.WithoutCancel(parent))
+	defer stopCopy()
 	client.SetReadLimit(p.cfg.MaxMessageBytes)
 	upstream.SetReadLimit(p.cfg.MaxMessageBytes)
 	var last atomic.Int64
@@ -421,47 +371,103 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 		default:
 		}
 	}
-	done := make(chan appRelayResult, 2)
-	copyMessages := func(side string, source, dest *websocket.Conn) {
+	// Each copier reports its first failure once. After a write failure it keeps draining its
+	// source on copyCtx, so a later close handshake on that source is answered and can be
+	// forced by cancelling copyCtx.
+	done := make(chan relayEnd, 2)
+	var copiers sync.WaitGroup
+	copyMessages := func(side string, source *websocket.Conn, destSide string, dest *websocket.Conn) {
+		defer copiers.Done()
 		buffer := make([]byte, 32*1024)
+		failed := false
+		report := func(end relayEnd) {
+			if !failed {
+				failed = true
+				done <- end
+			}
+		}
 		for {
-			kind, reader, err := source.Reader(ctx)
+			kind, reader, err := source.Reader(copyCtx)
 			if err != nil {
-				done <- appRelayResult{side, err}
+				report(relayEnd{side: side, err: err})
 				return
+			}
+			if failed {
+				if _, err := io.CopyBuffer(io.Discard, reader, buffer); err != nil {
+					return
+				}
+				continue
 			}
 			touch()
-			writer, err := dest.Writer(ctx, kind)
-			if err == nil {
-				_, err = io.CopyBuffer(activityWriter{writer, touch}, reader, buffer)
-				closeErr := writer.Close()
-				if err == nil {
-					err = closeErr
-				}
-			}
+			writer, err := dest.Writer(copyCtx, kind)
 			if err != nil {
-				done <- appRelayResult{side, err}
+				report(relayEnd{side: destSide, err: err, write: true})
+				continue
+			}
+			_, err = io.CopyBuffer(activityWriter{writer, touch}, reader, buffer)
+			closeErr := writer.Close()
+			if err != nil {
+				// io.CopyBuffer cannot say which side failed; a read limit or source loss
+				// surfaces again on the next Reader call, so attribute it to the source.
+				report(relayEnd{side: side, err: err})
 				return
+			}
+			if closeErr != nil {
+				report(relayEnd{side: destSide, err: closeErr, write: true})
 			}
 		}
 	}
-	go copyMessages("client", client, upstream)
-	go copyMessages("upstream", upstream, client)
+	copiers.Add(2)
+	go copyMessages("client", client, "upstream", upstream)
+	go copyMessages("upstream", upstream, "client", client)
+	reason, end := p.awaitRelayEnd(parent, done, activity, &last, started, lease)
+	if end != nil {
+		if end.write {
+			// A failed write usually means the destination's own reader just saw its close
+			// frame; prefer that report so the code and reason are forwarded faithfully.
+			select {
+			case second := <-done:
+				if websocket.CloseStatus(second.err) != -1 || websocket.CloseStatus(end.err) == -1 {
+					end = &second
+				}
+			case <-time.After(p.cfg.CloseHandshakeTimeout):
+			}
+		}
+		var code websocket.StatusCode
+		var text string
+		reason, code, text = peerClose(*end)
+		peer := upstream
+		if end.side == "upstream" {
+			peer = client
+		}
+		p.closeWithin(stopCopy, closeFrame{peer, code, text})
+	} else {
+		code := websocket.StatusInternalError
+		switch reason {
+		case "idle_timeout", "max_duration":
+			code = websocket.StatusPolicyViolation
+		case "gateway_shutdown":
+			code = websocket.StatusGoingAway
+		}
+		p.closeWithin(stopCopy, closeFrame{client, code, reason}, closeFrame{upstream, websocket.StatusGoingAway, reason})
+	}
+	stopCopy()
+	_ = client.CloseNow()
+	_ = upstream.CloseNow()
+	copiers.Wait()
+	return reason
+}
+
+// awaitRelayEnd returns the first direction to end, or the platform reason that ended it.
+func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, activity <-chan struct{}, last *atomic.Int64, started time.Time, lease appcontrol.Lease) (string, *relayEnd) {
 	idle := time.NewTimer(lease.IdleTimeout)
 	defer idle.Stop()
 	maximum := time.NewTimer(lease.MaxDuration)
 	defer maximum.Stop()
-	reason := "closed"
-	received := 0
-loop:
 	for {
 		select {
-		case result := <-done:
-			received++
-			if websocket.CloseStatus(result.err) != websocket.StatusNormalClosure && websocket.CloseStatus(result.err) != websocket.StatusGoingAway {
-				reason = result.side + "_disconnected"
-			}
-			break loop
+		case end := <-done:
+			return "", &end
 		case <-activity:
 			if !idle.Stop() {
 				select {
@@ -474,28 +480,69 @@ loop:
 			remaining := lease.IdleTimeout - (time.Since(started) - time.Duration(last.Load()))
 			if remaining > 0 {
 				idle.Reset(remaining)
-			} else {
-				reason = "idle_timeout"
-				break loop
+				continue
 			}
+			return "idle_timeout", nil
 		case <-maximum.C:
-			reason = "max_duration"
-			break loop
+			return "max_duration", nil
 		case <-ctx.Done():
-			reason = "gateway_shutdown"
 			var ended appcontrol.SessionEnded
 			if errors.As(context.Cause(ctx), &ended) {
-				reason = ended.Reason
+				return ended.Reason, nil
 			}
-			break loop
+			return "gateway_shutdown", nil
 		}
 	}
-	cancel()
-	_ = client.CloseNow()
-	_ = upstream.CloseNow()
-	for received < 2 {
-		<-done
-		received++
+}
+
+// peerClose maps the ending side to the release reason and the close frame for the other
+// side: the peer's own code and reason when it sent a close frame, otherwise 1001 to the app
+// for a lost client or 1014 to the client for a lost app.
+func peerClose(end relayEnd) (string, websocket.StatusCode, string) {
+	code, text := websocket.StatusGoingAway, "client_disconnected"
+	if end.side == "upstream" {
+		code, text = statusUpstreamUnavailable, "upstream_disconnected"
 	}
-	return reason
+	status := websocket.CloseStatus(end.err)
+	var closeErr websocket.CloseError
+	if status != -1 && errors.As(end.err, &closeErr) {
+		code, text = closeErr.Code, closeErr.Reason
+	}
+	if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+		return "closed", code, text
+	}
+	return end.side + "_disconnected", code, text
+}
+
+type closeFrame struct {
+	conn   *websocket.Conn
+	code   websocket.StatusCode
+	reason string
+}
+
+// closeWithin sends each close frame and waits a bounded time for the peers to answer. When
+// the bound passes, force cancels the copiers' read context, which drops the sockets.
+func (p *AppProxy) closeWithin(force context.CancelFunc, frames ...closeFrame) {
+	var wg sync.WaitGroup
+	for _, frame := range frames {
+		reason := frame.reason
+		if len(reason) > 123 {
+			reason = reason[:123]
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = frame.conn.Close(frame.code, reason)
+		}()
+	}
+	closed := make(chan struct{})
+	go func() { wg.Wait(); close(closed) }()
+	timer := time.NewTimer(p.cfg.CloseHandshakeTimeout)
+	defer timer.Stop()
+	select {
+	case <-closed:
+	case <-timer.C:
+		force()
+		<-closed
+	}
 }

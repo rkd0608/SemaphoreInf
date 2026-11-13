@@ -167,6 +167,38 @@ Open a WebSocket to `wss://<gateway>/v1/apps/my-model/sessions` with the header
 - From then on, bytes flow both ways untouched. We never read or change your protocol.
 - The response header `X-Semaphore-Session-ID` identifies the session.
 
+**From a browser**, which cannot set headers on a WebSocket, have your backend mint a one-use
+session grant and pass it as a subprotocol element:
+
+```js
+new WebSocket(url, ["sema-grant." + grant, "your-protocol.v1"]);
+```
+
+- Your server sees only `your-protocol.v1`. It never sees the grant, your key or the browser's
+  Origin. Subprotocols starting with `sema-` are reserved, in any letter case.
+- If your server selects no subprotocol, the gateway selects the `sema-grant.` element, because
+  browsers reject an answer with none. Treat that value as "no app protocol".
+- The page must be served from the gateway's own origin or one listed with
+  `--allowed-origins https://app.example.com` on the gateway.
+- Use exactly one credential. A request with both a bearer header and a grant element, a
+  credential in the query string, or a `session_grant`, `sema_grant` or `access_token` query
+  parameter is refused before any replica is reserved.
+
+**Closing.** A close code and reason sent by either side reach the other side unchanged.
+When the platform ends a session, the client receives a close frame with the reason:
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| 1008 | `idle_timeout`, `max_duration` | A session limit was reached. |
+| 1001 | `gateway_shutdown` | The gateway is restarting. Reconnect. |
+| 1014 | `upstream_disconnected` | Your server's connection was lost without a close frame. |
+| 1011 | other reasons | The session authority ended the session. |
+
+Your server receives 1001 with the same reason when the platform ends a session, or 1001
+`client_disconnected` if the client vanishes without a close frame. A message larger than
+16 MiB is refused with 1009. Admission, the dial to your server and the connected receipt must
+finish within 15 seconds.
+
 **If no replica is free**, the gateway waits briefly. It then refuses with HTTP 503 and
 `Retry-After`. It never puts two sessions into one slot.
 

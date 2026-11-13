@@ -19,6 +19,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
@@ -51,6 +52,7 @@ func runDurable(command string, args []string) error {
 	ttl := flags.Duration("ttl", 10*time.Second, "member lease")
 	listen := flags.String("listen", "127.0.0.1:8080", "listen address")
 	sessionGrants := flags.Bool("session-grants", false, "enable app-scoped WebSocket session grants on the durable gateway")
+	allowedOrigins := flags.String("allowed-origins", "", "gateway: comma-separated browser origins (https://app.example.com) allowed besides the gateway's own")
 	localOrganizations := flags.Bool("local-organizations", false, "enable the loopback-only organization API for local test identities")
 	hostedOrganizations := flags.Bool("hosted-organizations", false, "enable OIDC organization sign-in behind a local HTTPS proxy")
 	localRolloutApp := flags.String("local-rollout-app", "", "run the two-slot local CPU rollout worker for this organization app")
@@ -146,7 +148,7 @@ func runDurable(command string, args []string) error {
 		}
 		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations)
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins))
 }
 
 type slotPlan struct {
@@ -205,7 +207,8 @@ type remoteRuntimeSecrets interface {
 // address gateways dial instead, such as a prepared worker's mutual TLS ingress.
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, basePort, claimPort int, isolateEgress bool,
-	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore) error {
+	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore,
+) error {
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
 		return errors.New("agent: --base-port range out of bounds")
 	}
@@ -547,7 +550,7 @@ func hostedArtifactStore(bucket string) (*appartifact.ObjectStore, error) {
 	region := os.Getenv("SEMA_ARTIFACT_S3_REGION")
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery ||
-		u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) ||
+		u.Fragment != "" || (u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback())) ||
 		region == "" {
 		return nil, errors.New("artifact storage requires SEMA_ARTIFACT_S3_REGION and an HTTPS or numeric loopback SEMA_ARTIFACT_S3_ENDPOINT")
 	}
@@ -564,7 +567,21 @@ func isLoopbackListen(listen string) bool {
 	return err == nil && net.ParseIP(host).IsLoopback()
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool) (result error) {
+// splitOrigins parses --allowed-origins; the proxy validates each origin's exact form.
+func splitOrigins(value string) []string {
+	var origins []string
+	for _, origin := range strings.Split(value, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
+}
+
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string) (result error) {
+	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
+		return err
+	}
 	ingressClient, err := gatewayIngressClient()
 	if err != nil {
 		return err
@@ -579,7 +596,10 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		return err
 	}
 	cleanupTimeout := 30 * time.Second
-	proxyConfig := gateway.AppProxyConfig{Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout, Logger: slog.Default()}
+	proxyConfig := gateway.AppProxyConfig{
+		Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
+		AllowedOrigins: allowedOrigins, Logger: slog.Default(),
+	}
 	if ingressClient != nil {
 		proxyConfig.Ingress = ingressClient
 	}

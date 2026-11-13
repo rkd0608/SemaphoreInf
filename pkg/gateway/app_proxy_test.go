@@ -199,12 +199,9 @@ func TestAppProxyRejectsUnauthenticatedAndOrdinaryHTTPWithoutAdmission(t *testin
 			t.Fatal(e)
 		}
 		_ = response.Body.Close()
-		want := http.StatusUnauthorized
-		if token != "" {
-			want = http.StatusBadRequest
-		}
-		if response.StatusCode != want {
-			t.Fatalf("status %d want %d", response.StatusCode, want)
+		// The upgrade is validated before any credential is looked at.
+		if response.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status %d want 400", response.StatusCode)
 		}
 	}
 	if a.acquires != 0 {
@@ -222,8 +219,8 @@ func TestAppProxyShutdownClosesActiveHijackedConnections(t *testing.T) {
 	if e := proxy.Close(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e := c.Read(ctx); e == nil {
-		t.Fatal("connection survived gateway shutdown")
+	if _, _, e := c.Read(ctx); websocket.CloseStatus(e) != websocket.StatusGoingAway {
+		t.Fatalf("client did not receive a going-away close on shutdown: %v", e)
 	}
 	if reason := waitAppRelease(t, a); reason != "gateway_shutdown" {
 		t.Fatal(reason)

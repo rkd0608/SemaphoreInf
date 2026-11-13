@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-13: worker AMI recipe and hosted relay channel passed local and simulated checks; nothing was built or launched and no AWS call was made. Boot user data now opens the relay FIFOs read-write, fixing a deadlock where the agent blocked before any relay attached. This was verified on macOS and in the pinned Linux image. ec2prov.SSMRelay reads the worker key line and writes the base64-encoded challenge through SSM Run Command on exactly one instance. A hostile challenge arrived byte for byte and nothing executed. `sema-app worker-relay --ssm-instance` reuses the checked relay, delivers only a challenge naming that instance, and uses process-only SEMA_SSM_* credentials. infra/worker-ami/provision.sh (Amazon Linux 2023) verifies the agent SHA-256, installs Docker and the SSM agent, pre-pulls the pinned helper (tested equal to the agent pin) and removes keys and credentials. The README lists the network, endpoint and IAM requirements. The full Docker chain, the full Go race suite (without Docker), vet and module verification passed; the job was settled. Same-day CORE-02 evidence remains in force. Hosted CPU run packet drafted 2026-11-13: P1 Terraform validates and passes offline tests, P4 instance-role credentials are done, P5 orchestrator is built with 21 tests and a dry run; P2 and P3 decided. No budget reserved; nothing in AWS. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
+  "status": "2026-11-13: checkpoint commit 3e1af21 on checkpoint/2026-11-08-black-box-platform (not pushed) holds all CORE-02 and hosted-run packet work. CORE-03a opaque WebSocket hardening is done and verified locally in the working tree on top of it. Handshake validation (pkg/gateway/app_handshake.go) now runs before any credential redemption or slot reservation for every carrier: exactly one credential (Authorization bearer for server clients, one sema-grant.<grant> subprotocol element for browsers); the whole sema- subprotocol namespace reserved case-insensitively; origin must be the gateway's own or in --allowed-origins (validated before the gateway registers); full upgrade checks; reserved query names and credential-bearing query or subprotocols refused. The app sees only its own offer and query. When a browser-carrier client gets no app selection, the gateway selects the reserved element because Chromium fails a handshake with none; this was found with the real browser. The relay forwards peer close codes and reasons (including no-status), reports a lost side as 1001 to the app or 1014 to the client, and closes platform endings with 1008 idle_timeout/max_duration, 1001 gateway_shutdown or 1011 authority endings. A 15 s handshake deadline covers admission, dial and connected receipt, and close answers are bounded with forced socket drop. Real clients: Chromium 156, Python websockets 16.1.1 and Node 25.4.0 against the production proxy (tools/wsproof); full PostgreSQL/MinIO/Docker suite passed; both local jobs settled. Earlier same-day CORE-02 and hosted-packet evidence remains in force. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
   "blocker": "No active blocker for local work. Backlog: the hosted CPU run (user setting up a Route 53 domain and a PKCE-S256 OIDC client; then pins, freeze, dry run and explicit approval with fresh process-only credentials). Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
   "next_steps": [
-    "Awaiting the user's choice of next local platform work. Recommended order: (1) a checkpoint commit of the 199-path working tree, only with the user's explicit OK; (2) CORE-03a opaque WebSocket transport hardening; (3) CORE-05 local fleet and rollout qualification with two or more real CPU workers, including prepared-scaler demand above min_warm, idle retirement and two-replica peer isolation; (4) formally closing CORE-01a/c/d; (5) test-suite hygiene: split the 60 s Docker integration test and add a CI lane for PostgreSQL, MinIO and Docker. Backlog: the hosted CPU run (docs/verification/ec2-cpu-worker-run-draft-20261113.md).",
+    "Awaiting the user's choice of next local platform work. CORE-03a is done but uncommitted; commit it only with the user's OK. Recommended next: (1) CORE-05 local fleet and rollout qualification with two or more real CPU workers, including prepared-scaler demand above min_warm, idle retirement and two-replica peer isolation; (2) CORE-03b WebRTC signaling contract; (3) formally closing CORE-01a/c/d; (4) test-suite hygiene: 175 pre-existing golangci-lint findings and 117 ruff findings in older files, split the 60 s Docker integration test, and add a CI lane for PostgreSQL, MinIO and Docker. Backlog: the hosted CPU run (docs/verification/ec2-cpu-worker-run-draft-20261113.md).",
     "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
     "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
     "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
@@ -1136,11 +1136,6 @@
       "claim": "Replica ingress identity and gateway-path probe columns."
     },
     {
-      "path": "pkg/gateway/app_proxy.go",
-      "sha256": "8803a7322ae058d15a2cd6dc59ef15ece048e67cf810773114e94b93ed6de160",
-      "claim": "Gateway proxy dials ingress-bound leases only over mutual TLS with replica and generation binding."
-    },
-    {
       "path": "pkg/directory/appdir/worker_lifecycle.go",
       "sha256": "cccdbb3426fc6225a2becc9a34074a4f1a4c81cc6c1651b663aaf8b431212870",
       "claim": "Prepared-worker startup reports with safe codes, confirmed-stop retirement and reap, and operator lifecycle status."
@@ -1324,6 +1319,26 @@
       "path": "infra/terraform/hosted-cpu-run/outputs.tf",
       "sha256": "f44075455a664a9e6a7648c9e332243bbeba5141a868afd4b7b10f39c923b4c5",
       "claim": "Non-secret run outputs incl. control subnet, group and role for the AMI build."
+    },
+    {
+      "path": "docs/verification/local-websocket-transport.md",
+      "sha256": "0d0bbd5be74ee2adeeed8830417e005aa26da98b647082ba08ed702b5bd826b7",
+      "claim": "CORE-03a opaque WebSocket hardening: handshake, carriers, origin, stripping, close forwarding and bounds, verified with Chromium, Python and Node clients and the PostgreSQL suite on 2026-11-13."
+    },
+    {
+      "path": "pkg/gateway/app_handshake.go",
+      "sha256": "0c75c77205fbd24555dd290c95c1d6134ba689f3f94cf5e408aaaeaed00571ad",
+      "claim": "CORE-03a pre-admission handshake validation for the session endpoint."
+    },
+    {
+      "path": "pkg/gateway/app_proxy.go",
+      "sha256": "b9edd9398a35fdf560b6eb84885882a0d955c189d6d27e3835ddf13b2529d3f3",
+      "claim": "CORE-03a relay with close forwarding, handshake deadline and bounded close answers."
+    },
+    {
+      "path": "tools/wsproof/main.go",
+      "sha256": "f5ce62e11e33c4bdd6abec8f71086d4ddc261cae5a93e13724388699685fd44a",
+      "claim": "Real-client fixture running the production AppProxy for CORE-03a."
     }
   ]
 }
