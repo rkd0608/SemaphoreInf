@@ -1,5 +1,6 @@
 """S4.5 launcher checks on fakes: offline pinned plan, criteria, and cleanup on every exit path."""
 
+import io
 import json
 import subprocess
 import sys
@@ -155,3 +156,105 @@ def test_run_refuses_before_claim_without_owner_or_credentials(tmp_path, monkeyp
         cwd=fleet_run.ROOT, capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert result.returncode != 0 and "nothing claimed" in result.stderr
+    report = json.loads((tmp_path / "r.json").read_text())
+    assert report["status"] == "fail"
+    assert report["failure"] == {"step": "preflight", "error_type": "ValueError"}
+
+
+@pytest.mark.parametrize(
+    ("failed_step", "delete_fails"), [("prewarm", False), ("cache_check", False), ("prewarm", True)]
+)
+def test_run_persists_failed_cache_step_output_and_cleanup(
+    inputs, tmp_path, monkeypatch, failed_step, delete_fails
+):
+    monkeypatch.setenv("MODAL_TOKEN_ID", "test-modal-id")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", "test-modal-secret")
+    monkeypatch.setattr(fleet_run.time, "sleep", lambda _seconds: None)
+
+    def unauthorized(url, **_kwargs):
+        raise fleet_run.urllib.error.HTTPError(url, 401, "unauthorized", {}, None)
+
+    monkeypatch.setattr(fleet_run.urllib.request, "urlopen", unauthorized)
+    monkeypatch.setattr(fleet_run, "http", lambda *_a, **_k: {"key": "test-tenant-key"})
+    monkeypatch.setattr(app_run, "claim", lambda *_a: "reservation-id")
+
+    fake = FakeModal([])
+    boxes, deleted = [], []
+
+    def create(*_command, tags, **kwargs):
+        tag, cluster = next(iter(tags.items()))
+        name = tag.rsplit(".", 1)[-1]
+        assert "gpu" not in kwargs
+        box = SimpleNamespace(
+            object_id=f"box-{name}",
+            tags={tag: cluster},
+            returncode=None,
+            stdout=io.StringIO(f"stdout for {name}"),
+            stderr=io.StringIO(f"stderr for {name}: test-modal-secret test-tenant-key"),
+            tunnels=lambda: {p: SimpleNamespace(url=f"http://localhost:{p}") for p in (8090, 8080)},
+        )
+        box.wait = lambda **_kw: setattr(box, "returncode", int(name == failed_step))
+        box.poll = lambda: box.returncode
+        box.terminate = lambda **_kw: setattr(box, "returncode", 137)
+        boxes.append(box)
+        return box
+
+    fake.Sandbox = SimpleNamespace(
+        create=create,
+        list=lambda app_id, tags: [box for box in boxes if box.tags == tags],
+    )
+    fake.Image.from_registry = lambda *_a: fake.Image.debian_slim()
+
+    def delete_volume(name):
+        if delete_fails:
+            raise OSError("volume delete failed")
+        deleted.append(name)
+
+    fake.Volume = SimpleNamespace(
+        from_name=lambda *_a, **_kw: object(),
+        objects=SimpleNamespace(delete=delete_volume),
+    )
+    monkeypatch.setitem(sys.modules, "modal", fake)
+    proposal = fleet_run.plan(inputs)
+    proposal["cache"] = fleet_run.CACHE_PLAN
+    proposal["plan_sha256"] = app_run.plan_digest(proposal)
+    args = SimpleNamespace(
+        **vars(inputs),
+        owner="test-owner",
+        output=str(tmp_path / "result.json"),
+        authorization="test",
+        budget_usd=1.5,
+        workdir_local=str(tmp_path),
+        plan=str(write(tmp_path / "plan.json", proposal)),
+        registry=str(
+            write(tmp_path / "state.json", {"active_resources": [], "safe_to_handoff": True})
+        ),
+    )
+    with pytest.raises(RuntimeError, match=f"{failed_step} failed with exit 1"):
+        fleet_run.run(args)
+    raw = (tmp_path / "result.json").read_text()
+    report = json.loads(raw)
+    assert "test-modal-secret" not in raw and "test-tenant-key" not in raw
+    assert report["failure"]["step"] == failed_step and report["status"] == "fail"
+    assert report[failed_step]["exit"] == 1
+    assert report[failed_step]["stdout"] == f"stdout for {failed_step}"
+    assert report[failed_step]["stderr"] == f"stderr for {failed_step}: [REDACTED] [REDACTED]"
+    assert report["cleanup_confirmed"] is not delete_fails
+    assert report["cache_volume_deleted"] is not delete_fails
+    assert bool(deleted) is not delete_fails
+    assert report["phases"] == [] and "start_controller" not in report["steps"]
+    active = json.loads((tmp_path / "state.json").read_text())["active_resources"]
+    assert bool(active) is delete_fails
+    if delete_fails:
+        assert report["cleanup_errors"]["cache_volume"] == "OSError"
+
+
+def test_local_step_retains_partial_stdout_and_stderr_on_timeout(monkeypatch):
+    def timeout(command, **_kwargs):
+        raise subprocess.TimeoutExpired(command, 2, output=b"started", stderr=b"still waiting")
+
+    monkeypatch.setattr(fleet_run.subprocess, "run", timeout)
+    record = {}
+    with pytest.raises(subprocess.TimeoutExpired):
+        fleet_run.run_local(["sema-app"], record, [], env={}, timeout=2)
+    assert record == {"stdout": "started", "stderr": "still waiting"}

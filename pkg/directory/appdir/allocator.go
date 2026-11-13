@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 // KindController is the single fenced member that owns provider allocations (ADR-059).
@@ -36,6 +38,9 @@ const (
 type CreateRequest struct {
 	AllocationID, Cluster, App, SpecSHA256 string
 	Spec                                   json.RawMessage
+	Organization, Revision, ArtifactSHA256 string
+	ResolvedImage                          *appspec.ResolvedImage
+	SecretVersions                         []string
 	// AgentToken authorizes only this allocation's agent ID (ADR-061); never log it.
 	AgentToken string
 }
@@ -57,6 +62,12 @@ type Provider interface {
 	Create(ctx context.Context, req CreateRequest) (CreateResult, error)
 	List(ctx context.Context, cluster string) ([]ProviderResource, error)
 	Terminate(ctx context.Context, ref string) error
+}
+
+// PreparedRevisionProvider consumes the immutable organization release binding.
+type PreparedRevisionProvider interface {
+	Provider
+	CreatePreparedRevision(context.Context, CreateRequest) (CreateResult, error)
 }
 
 // Allocation is one ledger row.
@@ -115,12 +126,69 @@ func (a *Allocator) call(ctx context.Context) (context.Context, context.CancelFu
 // Allocate records intent, calls Create exactly once and settles the result. Unknown
 // allocations count against maxReplicas, so an ambiguous create can never cause over-allocation.
 func (a *Allocator) Allocate(ctx context.Context, rec AppRecord, maxReplicas int) (Allocation, error) {
+	if strings.HasPrefix(rec.TenantID, "org_") {
+		return Allocation{}, ErrArtifactUnprepared
+	}
+	return a.allocate(ctx, rec, "", maxReplicas)
+}
+
+// AllocatePreparedRevision is the explicit organization allocation entry point. The
+// generic scaler still handles legacy apps; the provider must support revision-bound workers.
+func (a *Allocator) AllocatePreparedRevision(ctx context.Context, org, app, revision string, maxReplicas int) (Allocation, error) {
+	if org == "" || app == "" || revision == "" {
+		return Allocation{}, ErrArtifactUnprepared
+	}
+	if _, ok := a.cfg.Provider.(PreparedRevisionProvider); !ok {
+		return Allocation{}, errors.New("appdir: provider does not support prepared organization revisions")
+	}
+	return a.allocate(ctx, AppRecord{App: app, TenantID: org}, revision, maxReplicas)
+}
+
+func (a *Allocator) allocate(ctx context.Context, rec AppRecord, revision string, maxReplicas int) (Allocation, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return Allocation{}, err
 	}
 	alloc := Allocation{ID: a.cfg.Cluster + "-" + hex.EncodeToString(raw[:]), App: rec.App, SpecSHA256: rec.SpecSHA256, State: AllocIntent}
+	request := CreateRequest{AllocationID: alloc.ID, Cluster: a.cfg.Cluster, App: rec.App, SpecSHA256: rec.SpecSHA256, Spec: rec.Spec}
 	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		if revision == "" {
+			var tenant string
+			err := tx.QueryRow(ctx, `SELECT tenant_id FROM app_registry WHERE app=$1 FOR SHARE`, rec.App).Scan(&tenant)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if strings.HasPrefix(tenant, "org_") {
+				return ErrArtifactUnprepared
+			}
+		} else {
+			v, err := artifactRevision(ctx, tx, rec.TenantID, rec.App, revision)
+			if err != nil {
+				return err
+			}
+			var prepared bool
+			err = tx.QueryRow(ctx, `
+SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app=$2 AND revision_id=$3
+ AND spec_sha256=$4 AND artifact_sha256=$5 AND prepared_at IS NOT NULL)`,
+				rec.TenantID, rec.App, revision, v.SpecSHA256, v.ArtifactSHA256).Scan(&prepared)
+			if err != nil {
+				return err
+			}
+			if !prepared {
+				return ErrArtifactUnprepared
+			}
+			if err := validateRevisionSecrets(ctx, tx, rec.TenantID, rec.App, v.SecretVersions); err != nil {
+				return err
+			}
+			// Serialize capacity checks for concurrent callers under the same controller epoch.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, a.cfg.Cluster+"/"+rec.App); err != nil {
+				return err
+			}
+			alloc.SpecSHA256 = v.SpecSHA256
+			request.Organization, request.Revision, request.ArtifactSHA256 = rec.TenantID, revision, v.ArtifactSHA256
+			request.Spec, request.SpecSHA256 = v.Spec, v.SpecSHA256
+			request.ResolvedImage, request.SecretVersions = v.Image, v.SecretVersions
+		}
 		var open int
 		if err := tx.QueryRow(ctx, `
 SELECT count(*)::int FROM app_allocations
@@ -130,6 +198,13 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 		if open >= maxReplicas {
 			return ErrNoCapacity
 		}
+		if revision != "" {
+			_, err := tx.Exec(ctx, `
+INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
+				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256)
+			return err
+		}
 		_, err := tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch)
 VALUES ($1,$2,$3,$4,'intent',$5,$6)`, alloc.ID, a.cfg.Cluster, rec.App, rec.SpecSHA256, a.member.ID, a.member.Epoch)
@@ -138,14 +213,20 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6)`, alloc.ID, a.cfg.Cluster, rec.App, rec.Spec
 	if err != nil {
 		return Allocation{}, err
 	}
-	token, err := a.cfg.Store.CreateAgentToken(ctx, alloc.ID)
-	if err != nil {
-		// Nothing was created; record it so the intent row does not linger.
-		_ = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocFailed, "", "agent token: "+err.Error())
-		return Allocation{}, err
+	create := a.cfg.Provider.Create
+	if revision != "" {
+		create = a.cfg.Provider.(PreparedRevisionProvider).CreatePreparedRevision
+	} else {
+		token, err := a.cfg.Store.CreateAgentToken(ctx, alloc.ID)
+		if err != nil {
+			// Nothing was created; record it so the intent row does not linger.
+			_ = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocFailed, "", "agent token: "+err.Error())
+			return Allocation{}, err
+		}
+		request.AgentToken = token
 	}
 	call, cancel := a.call(ctx)
-	created, createErr := a.cfg.Provider.Create(call, CreateRequest{AllocationID: alloc.ID, Cluster: a.cfg.Cluster, App: rec.App, SpecSHA256: rec.SpecSHA256, Spec: rec.Spec, AgentToken: token})
+	created, createErr := create(call, request)
 	cancel()
 	switch {
 	case createErr == nil:

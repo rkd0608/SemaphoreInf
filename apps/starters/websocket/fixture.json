@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "send": {"text": "hello from SemaphoreInf"},
+      "expect": {"text": "hello from SemaphoreInf"}
+    },
+    {
+      "send": {"base64": "AAH/gA=="},
+      "expect": {"base64": "AAH/gA=="}
+    }
+  ]
+}

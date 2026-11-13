@@ -2,26 +2,34 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
+	"github.com/semaphoreinf/platform/pkg/ingress"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
+	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provider/execprov"
 )
 
@@ -29,9 +37,11 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql"
+
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
-	migrations := flags.String("migrations", "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql", "directory schema files")
+	migrations := flags.String("migrations", defaultAppMigrations, "directory schema files")
 	id := flags.String("id", "", "stable member id for this agent or gateway")
 	advertise := flags.String("advertise-host", "127.0.0.1", "host gateways use to reach this agent's replicas")
 	basePort := flags.Int("base-port", 0, "first published replica port on this agent")
@@ -40,6 +50,11 @@ func runDurable(command string, args []string) error {
 	gpuType := flags.String("gpu-type", "", "GPU type of this agent's slots, as apps request it (e.g. H100)")
 	ttl := flags.Duration("ttl", 10*time.Second, "member lease")
 	listen := flags.String("listen", "127.0.0.1:8080", "listen address")
+	sessionGrants := flags.Bool("session-grants", false, "enable app-scoped WebSocket session grants on the durable gateway")
+	localOrganizations := flags.Bool("local-organizations", false, "enable the loopback-only organization API for local test identities")
+	hostedOrganizations := flags.Bool("hosted-organizations", false, "enable OIDC organization sign-in behind a local HTTPS proxy")
+	localRolloutApp := flags.String("local-rollout-app", "", "run the two-slot local CPU rollout worker for this organization app")
+	artifactRoot := flags.String("artifact-root", "", "operator-owned artifact store for the local API or Docker rollout worker")
 	queue := flags.Duration("queue-timeout", 2*time.Second, "admission wait before refusing")
 	receiptPath := flags.String("container-receipt", "", "contained mode: provider receipt binding this container to one image and spec")
 	cluster := flags.String("cluster", "", "controller: cluster name tagged on every provider allocation")
@@ -48,12 +63,30 @@ func runDurable(command string, args []string) error {
 	workDir := flags.String("work-dir", "", "controller: per-allocation receipt directory")
 	agentTTL := flags.Duration("agent-ttl", 10*time.Second, "controller: lease of allocated agents")
 	idleAfter := flags.Duration("idle-after", time.Minute, "controller: ready-and-empty time before a replica may be scaled away")
-	providerKind := flags.String("provider", "docker", "controller: docker | exec")
+	providerKind := flags.String("provider", "docker", "controller: docker | exec | ec2 (prepared organization revisions)")
 	providerCommand := flags.String("provider-command", "", "controller: exec provider program and args, space separated (no secrets)")
 	maxAllocations := flags.Int("max-allocations", 4, "controller: cluster-wide allocation cap (budget bound)")
 	controlURL := flags.String("control-url", "", "remote agent: control-plane API URL (token from SEMA_AGENT_TOKEN; no database access)")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *hostedOrganizations && (command != "api" || *localOrganizations || !isLoopbackListen(*listen)) {
+		return errors.New("hosted organizations require api, a numeric loopback listener behind HTTPS, and local organizations disabled")
+	}
+	if *localRolloutApp != "" && (command != "agent" || *controlURL != "" || *receiptPath != "" ||
+		*slotGPUs != "" || *gpuType != "" || *slots != 2 || !net.ParseIP(*advertise).IsLoopback()) {
+		return errors.New("local rollout requires a local Docker agent with two CPU slots and a loopback address")
+	}
+	var artifacts *appartifact.LocalStore
+	if *artifactRoot != "" {
+		if *localRolloutApp == "" && (command != "api" || !*localOrganizations) {
+			return errors.New("--artifact-root requires a local organization API or --local-rollout-app")
+		}
+		var err error
+		artifacts, err = appartifact.OpenLocal(*artifactRoot)
+		if err != nil {
+			return err
+		}
 	}
 	if command == "agent" && *controlURL != "" {
 		// ADR-060: a remote agent holds only its own agent token, never a database credential.
@@ -61,7 +94,7 @@ func runDurable(command string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl)
+		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
 	}
 	dsn := os.Getenv("SEMA_APP_DSN")
 	if dsn == "" {
@@ -84,10 +117,14 @@ func runDurable(command string, args []string) error {
 	case "migrate":
 		return store.Migrate(ctx, strings.Split(*migrations, ",")...)
 	case "api":
-		return runAPI(ctx, store, *listen, secret)
+		return runAPI(ctx, store, *listen, secret, *localOrganizations, *hostedOrganizations, artifacts)
 	}
 	if command == "agent" {
-		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl)
+		if *localRolloutApp != "" {
+			dir := appdir.LocalRolloutDirectory{Store: store, App: *localRolloutApp}
+			return runAgentCommand(dir, nil, "local-rollout-"+*localRolloutApp, *advertise, "", *basePort, *slots, "", "", *ttl, artifacts)
+		}
+		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
 	}
 	if *id == "" || *ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
@@ -99,15 +136,17 @@ func runDurable(command string, args []string) error {
 			provider, err = dockerprov.New(dockerprov.Config{Network: *network, ControlURL: *controlURL, AgentBinary: *agentBinary, WorkDir: *workDir, AgentTTL: *agentTTL})
 		case "exec":
 			provider, err = execprov.New(strings.Fields(*providerCommand))
+		case "ec2":
+			provider, err = ec2Launcher()
 		default:
-			err = errors.New("--provider must be docker or exec")
+			err = errors.New("--provider must be docker, exec or ec2")
 		}
 		if err != nil {
 			return err
 		}
 		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations)
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants)
 }
 
 type slotPlan struct {
@@ -142,7 +181,7 @@ func slotLayout(cpu int, gpus, gpuType string) ([]slotPlan, error) {
 }
 
 // runAgentCommand runs a local (database) or remote (agent API) agent with the same loop.
-func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, slots int, slotGPUs, gpuType string, ttl time.Duration) error {
+func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, slots int, slotGPUs, gpuType string, ttl time.Duration, artifacts *appartifact.LocalStore) error {
 	if id == "" || ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
 	}
@@ -155,10 +194,18 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if receiptPath != "" {
 		return runContainedAgent(ctx, dir, id, advertise, receiptPath, layout, ttl)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, basePort, layout, ttl)
+	return runAgent(ctx, dir, secret, id, advertise, basePort, 0, false, layout, ttl, artifacts)
 }
 
-func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, basePort int, layout []slotPlan, ttl time.Duration) error {
+type remoteRuntimeSecrets interface {
+	RuntimeSecrets(context.Context, appdir.Member, string) ([]appsecret.RuntimeSecret, error)
+}
+
+// runAgent publishes replica slots from basePort. claimPort, when nonzero, is the single
+// address gateways dial instead, such as a prepared worker's mutual TLS ingress.
+// isolateEgress confines each exact replica to its own internal network (prepared workers).
+func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, basePort, claimPort int, isolateEgress bool,
+	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore) error {
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
 		return errors.New("agent: --base-port range out of bounds")
 	}
@@ -169,7 +216,12 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 	labels := map[string]string{"semaphore.agent": id}
 	cfg := appdir.AgentConfig{
 		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots,
-		SlotPort: func(slot int) int { return basePort + slot },
+		SlotPort: func(slot int) int {
+			if claimPort != 0 {
+				return claimPort
+			}
+			return basePort + slot
+		},
 		Pull: func(ctx context.Context, rec appdir.AppRecord, spec appspec.Spec) error {
 			if len(rec.RegistryAuth) == 0 {
 				return nil
@@ -181,10 +233,17 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			if err != nil {
 				return err
 			}
-			return agent.PullWithAuth(ctx, "docker", spec.Image, auth)
+			image := spec.Image
+			if rec.ResolvedImage != nil {
+				image = rec.ResolvedImage.Reference
+			}
+			return agent.PullWithAuth(ctx, "docker", image, auth)
 		},
 		NewReplica: func(_ context.Context, slot int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
 			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60})
+		},
+		NewExactReplica: func(_ context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error) {
+			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress})
 		},
 		Reap: func(ctx context.Context) (int, error) {
 			return agent.ReapLabelled(ctx, "docker", "semaphore.agent", id)
@@ -198,9 +257,54 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			return "", errors.New("replica has no logs")
 		},
 	}
+	if local, ok := dir.(appdir.LocalRolloutDirectory); ok {
+		reapContainers := cfg.Reap
+		cfg.Reap = func(ctx context.Context) (int, error) {
+			count, err := reapContainers(ctx)
+			if err == nil {
+				err = agent.ReapSecretVolumes(ctx, "docker", "semaphore.agent", id)
+			}
+			return count, err
+		}
+		if raw := os.Getenv("SEMA_APP_LOCAL_ORG_SECRET_KEY"); raw != "" {
+			key, err := appsecret.Key(raw)
+			if err != nil {
+				return err
+			}
+			defer clear(key)
+			cfg.LoadRuntimeSecrets = func(ctx context.Context, member appdir.Member, replica string) ([]appsecret.RuntimeSecret, error) {
+				return local.LoadReplicaRuntimeSecrets(ctx, member, replica, key)
+			}
+		}
+	}
+	if source, ok := dir.(remoteRuntimeSecrets); ok {
+		// A prepared worker receives pinned versions from the control plane per start.
+		reapContainers := cfg.Reap
+		cfg.Reap = func(ctx context.Context) (int, error) {
+			count, err := reapContainers(ctx)
+			if err == nil {
+				err = agent.ReapSecretVolumes(ctx, "docker", "semaphore.agent", id)
+			}
+			return count, err
+		}
+		cfg.LoadRuntimeSecrets = source.RuntimeSecrets
+	}
+	if isolateEgress {
+		// Networks are removed only after their labelled containers are gone.
+		reapContainers := cfg.Reap
+		cfg.Reap = func(ctx context.Context) (int, error) {
+			count, err := reapContainers(ctx)
+			if err == nil {
+				err = agent.ReapEgressNetworks(ctx, "docker", "semaphore.agent", id)
+			}
+			return count, err
+		}
+	}
 	for {
 		err := appdir.RunAgent(ctx, cfg)
-		if ctx.Err() != nil || (!errors.Is(err, appdir.ErrFenced) && !errors.Is(err, appdir.ErrUnavailable)) {
+		// A refused enrollment credential needs a fresh enrollment, not another join.
+		if ctx.Err() != nil || errors.Is(err, appdir.ErrUnauthorized) ||
+			(!errors.Is(err, appdir.ErrFenced) && !errors.Is(err, appdir.ErrUnavailable)) {
 			return err
 		}
 		slog.Warn("agent fenced or directory unavailable; rejoining with a new epoch", "agent", id, "error", err)
@@ -269,22 +373,220 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 	}
 }
 
-func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []byte) error {
+func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []byte, localOrganizations, hostedOrganizations bool, artifacts *appartifact.LocalStore) error {
 	server, err := appapi.New(store, os.Getenv("SEMA_APP_ADMIN_TOKEN"), secret, slog.Default())
 	if err != nil {
 		return err
+	}
+	if localOrganizations {
+		if !isLoopbackListen(listen) {
+			return errors.New("local organizations require a numeric loopback listen address")
+		}
+		key, err := appsecret.Key(os.Getenv("SEMA_APP_LOCAL_ORG_SECRET_KEY"))
+		if err != nil {
+			return errors.New("SEMA_APP_LOCAL_ORG_SECRET_KEY must contain a separate 32-byte hex key")
+		}
+		if err := server.EnableLocalOrganizations(key); err != nil {
+			return err
+		}
+	}
+	if hostedOrganizations {
+		key, err := appsecret.Key(os.Getenv("SEMA_APP_ORG_SECRET_KEY"))
+		if err != nil {
+			return errors.New("SEMA_APP_ORG_SECRET_KEY must contain a separate 32-byte hex key")
+		}
+		cfg := appapi.OIDCConfig{
+			Issuer: os.Getenv("SEMA_OIDC_ISSUER"), ClientID: os.Getenv("SEMA_OIDC_CLIENT_ID"),
+			ClientSecret: os.Getenv("SEMA_OIDC_CLIENT_SECRET"), Origin: os.Getenv("SEMA_PUBLIC_ORIGIN"),
+		}
+		if raw := os.Getenv("SEMA_OIDC_PILOT_SUBJECTS"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &cfg.PilotSubjects); err != nil || cfg.PilotSubjects == nil {
+				return errors.New("SEMA_OIDC_PILOT_SUBJECTS must be a JSON array of provider subjects")
+			}
+		}
+		if err := server.EnableHostedOrganizations(ctx, cfg, key); err != nil {
+			return err
+		}
+		if bucket := os.Getenv("SEMA_ARTIFACT_S3_BUCKET"); bucket != "" {
+			objects, err := hostedArtifactStore(bucket)
+			if err != nil {
+				return err
+			}
+			if err := server.EnableHostedArtifactUploads(objects); err != nil {
+				return err
+			}
+			if region := os.Getenv("SEMA_WORKER_EC2_REGION"); region != "" {
+				verifier, err := ec2WorkerVerifier(region)
+				if err != nil {
+					return err
+				}
+				authority, err := workerIngressAuthority()
+				if err != nil {
+					return err
+				}
+				if err := server.EnableWorkerIngress(authority); err != nil {
+					return err
+				}
+				if err := server.EnableWorkerEnrollment(verifier); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if artifacts != nil {
+		if err := server.EnableLocalArtifactUploads(artifacts); err != nil {
+			return err
+		}
 	}
 	go server.RunSweeper(ctx, 2*time.Second)
 	return serveHTTP(ctx, listen, server.Handler(), "deploy api ready")
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration) (result error) {
-	authority, err := appdir.NewGateway(ctx, appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: queue})
+// workerIngressAuthority loads the ingress CA from operator-owned PEM files.
+func workerIngressAuthority() (*ingress.Authority, error) {
+	certPath, keyPath := os.Getenv("SEMA_WORKER_INGRESS_CA_CERT"), os.Getenv("SEMA_WORKER_INGRESS_CA_KEY")
+	if certPath == "" || keyPath == "" {
+		return nil, errors.New("worker enrollment requires SEMA_WORKER_INGRESS_CA_CERT and SEMA_WORKER_INGRESS_CA_KEY")
+	}
+	cert, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, err
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	return ingress.NewAuthority(cert, key)
+}
+
+// gatewayIngressClient loads the optional gateway client credential for worker ingress.
+func gatewayIngressClient() (*ingress.GatewayClient, error) {
+	caPath, certPath, keyPath := os.Getenv("SEMA_GATEWAY_INGRESS_CA"), os.Getenv("SEMA_GATEWAY_INGRESS_CERT"), os.Getenv("SEMA_GATEWAY_INGRESS_KEY")
+	if caPath == "" && certPath == "" && keyPath == "" {
+		return nil, nil
+	}
+	var files [3][]byte
+	for i, path := range []string{caPath, certPath, keyPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, errors.New("gateway ingress requires SEMA_GATEWAY_INGRESS_CA, _CERT and _KEY files")
+		}
+		files[i] = data
+	}
+	defer clear(files[2])
+	return ingress.NewGatewayClient(files[0], files[1], files[2])
+}
+
+// ec2WorkerProfile is the pinned worker launch profile shared by the identity verifier (API)
+// and the launcher (controller), so both enforce the same placement.
+func ec2WorkerProfile(region string) ec2prov.Profile {
+	return ec2prov.Profile{
+		Region: region, Account: os.Getenv("SEMA_WORKER_EC2_ACCOUNT"), Image: os.Getenv("SEMA_WORKER_EC2_AMI"),
+		InstanceType: os.Getenv("SEMA_WORKER_EC2_TYPE"), Subnet: os.Getenv("SEMA_WORKER_EC2_SUBNET"),
+		VPC: os.Getenv("SEMA_WORKER_EC2_VPC"), InstanceProfile: os.Getenv("SEMA_WORKER_EC2_INSTANCE_PROFILE"),
+		SecurityGroup: os.Getenv("SEMA_WORKER_EC2_SECURITY_GROUP"),
+	}
+}
+
+// ec2Launcher builds the controller's EC2 provider from the shared profile, bootstrap inputs
+// and process-only launcher credentials (never the observer's, never from files).
+func ec2Launcher() (*ec2prov.Launcher, error) {
+	region := os.Getenv("SEMA_WORKER_EC2_REGION")
+	appPort, appErr := strconv.Atoi(os.Getenv("SEMA_EC2_APP_PORT"))
+	ingressPort, ingressErr := strconv.Atoi(os.Getenv("SEMA_EC2_INGRESS_PORT"))
+	if region == "" || appErr != nil || ingressErr != nil {
+		return nil, errors.New("EC2 controller requires SEMA_WORKER_EC2_REGION, SEMA_EC2_APP_PORT and SEMA_EC2_INGRESS_PORT")
+	}
+	credentials, explicit, err := awsCredentials("SEMA_EC2_LAUNCHER")
+	if err != nil {
+		return nil, err
+	}
+	if explicit && os.Getenv("SEMA_EC2_LAUNCHER_ACCESS_KEY") == os.Getenv("SEMA_WORKER_EC2_ACCESS_KEY") {
+		return nil, errors.New("EC2 controller requires launcher keys distinct from the observer's")
+	}
+	return ec2prov.NewLauncher(ec2prov.LaunchProfile{
+		Profile: ec2WorkerProfile(region), ControlURL: os.Getenv("SEMA_EC2_CONTROL_URL"),
+		AgentPath: os.Getenv("SEMA_EC2_AGENT_PATH"), AgentSHA256: os.Getenv("SEMA_EC2_AGENT_SHA256"),
+		AppPort: appPort, IngressPort: ingressPort,
+	}, credentials)
+}
+
+// awsCredentials returns process-only keys from <prefix>_ACCESS_KEY, _SECRET_KEY and
+// _SESSION_TOKEN, or the EC2 instance role when <prefix>_CREDENTIALS=instance-role, so a
+// control plane on EC2 never needs a key copied to the instance.
+func awsCredentials(prefix string) (aws.CredentialsProvider, bool, error) {
+	switch os.Getenv(prefix + "_CREDENTIALS") {
+	case "instance-role":
+		return ec2prov.InstanceRoleCredentials(), false, nil
+	case "", "keys":
+	default:
+		return nil, false, fmt.Errorf("%s_CREDENTIALS must be keys or instance-role", prefix)
+	}
+	credentials := aws.Credentials{
+		AccessKeyID: os.Getenv(prefix + "_ACCESS_KEY"), SecretAccessKey: os.Getenv(prefix + "_SECRET_KEY"),
+		SessionToken: os.Getenv(prefix + "_SESSION_TOKEN"),
+	}
+	if credentials.AccessKeyID == "" || credentials.SecretAccessKey == "" {
+		return nil, false, fmt.Errorf("%s requires process-only keys or %s_CREDENTIALS=instance-role", prefix, prefix)
+	}
+	return aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return credentials, nil }), true, nil
+}
+
+func ec2WorkerVerifier(region string) (*ec2prov.IdentityVerifier, error) {
+	profile := ec2WorkerProfile(region)
+	credentials, _, err := awsCredentials("SEMA_WORKER_EC2")
+	if err != nil {
+		return nil, err
+	}
+	return ec2prov.NewIdentityVerifier(profile, credentials)
+}
+
+func hostedArtifactStore(bucket string) (*appartifact.ObjectStore, error) {
+	endpoint := os.Getenv("SEMA_ARTIFACT_S3_ENDPOINT")
+	region := os.Getenv("SEMA_ARTIFACT_S3_REGION")
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery ||
+		u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) ||
+		region == "" {
+		return nil, errors.New("artifact storage requires SEMA_ARTIFACT_S3_REGION and an HTTPS or numeric loopback SEMA_ARTIFACT_S3_ENDPOINT")
+	}
+	credentials, _, err := awsCredentials("SEMA_ARTIFACT_S3")
+	if err != nil {
+		return nil, err
+	}
+	client := s3.New(s3.Options{Region: region, BaseEndpoint: &endpoint, UsePathStyle: true, Credentials: credentials})
+	return appartifact.NewObjectStore(client, bucket)
+}
+
+func isLoopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	return err == nil && net.ParseIP(host).IsLoopback()
+}
+
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool) (result error) {
+	ingressClient, err := gatewayIngressClient()
+	if err != nil {
+		return err
+	}
+	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: queue, SessionGrants: sessionGrants}
+	if ingressClient != nil {
+		// The same credential probes prepared replicas through their ingress and dials them.
+		cfg.Ingress = ingressClient
+	}
+	authority, err := appdir.NewGateway(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	cleanupTimeout := 30 * time.Second
-	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout, Logger: slog.Default()})
+	proxyConfig := gateway.AppProxyConfig{Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout, Logger: slog.Default()}
+	if ingressClient != nil {
+		proxyConfig.Ingress = ingressClient
+	}
+	if sessionGrants {
+		proxyConfig.GrantAuthority = authority
+	}
+	proxy, err := gateway.NewAppProxy(proxyConfig)
 	if err != nil {
 		return err
 	}

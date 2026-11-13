@@ -1,0 +1,268 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appauth"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
+)
+
+// runPreparedWorker is the trusted guest bootstrap for one prepared allocation. It holds only
+// the control-plane URL (SEMA_API_URL) and the allocation's enrollment credential, never a
+// database or generic agent credential. With --enroll-stdio it enrolls itself through the
+// trusted operator relay; otherwise it reads an already redeemed SEMA_WORKER_ARTIFACT_TOKEN.
+// Every join starts a new epoch, verifies the exact bundle for that epoch, and only then lets
+// the agent loop claim and start the one exact CPU replica.
+func runPreparedWorker(args []string) error {
+	flags := flag.NewFlagSet("sema-app prepared-worker", flag.ContinueOnError)
+	allocation := flags.String("allocation", "", "enrolled worker allocation ID")
+	root := flags.String("artifact-root", "", "existing private worker artifact store")
+	advertise := flags.String("advertise-host", "127.0.0.1", "host gateways use to reach the replica")
+	basePort := flags.Int("base-port", 0, "loopback-published port of the replica slot")
+	ingressPort := flags.Int("ingress-port", 0, "mutual TLS ingress port gateways dial on --advertise-host")
+	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
+	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout")
+	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2 or local-test (numeric loopback API only)")
+	providerRef := flags.String("provider-ref", "", "local-test identity: the provider reference this worker runs as")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	if *allocation == "" || base == "" {
+		return errors.New("prepared-worker requires --allocation and SEMA_API_URL")
+	}
+	if *ttl < time.Second || *ttl > 5*time.Minute {
+		return errors.New("prepared-worker lease must be between 1s and 5m")
+	}
+	if *advertise == "" || *basePort < 1 || *basePort > 65535 || *ingressPort < 1 || *ingressPort > 65535 || *ingressPort == *basePort {
+		return errors.New("prepared-worker requires --advertise-host, and distinct valid --base-port and --ingress-port")
+	}
+	client, err := preparedWorkerHTTPClient(base)
+	if err != nil {
+		return err
+	}
+	store, err := appartifact.OpenLocal(*root)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	token := os.Getenv("SEMA_WORKER_ARTIFACT_TOKEN")
+	if *enroll {
+		if token != "" {
+			return errors.New("--enroll-stdio creates its own credential; unset SEMA_WORKER_ARTIFACT_TOKEN")
+		}
+		prover, err := workerIdentityProver(*identity, *providerRef, base)
+		if err != nil {
+			return err
+		}
+		enrollCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		token, err = enrollWorkerOverRelay(enrollCtx, client, base, *allocation, prover, os.Stdin, os.Stdout)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("worker enrollment: %w", err)
+		}
+	} else if token == "" || *identity != "ec2" || *providerRef != "" {
+		return errors.New("prepared-worker needs SEMA_WORKER_ARTIFACT_TOKEN, or --enroll-stdio with an identity proof")
+	}
+	var directory *appapi.PreparedWorkerClient
+	front, err := ingress.NewWorker(*basePort, func(ctx context.Context, replica string, generation int64) error {
+		return directory.Serving(ctx, replica, generation)
+	})
+	if err != nil {
+		return err
+	}
+	directory, err = appapi.NewPreparedWorkerClientWith(base, *allocation, token, appapi.PreparedWorkerOptions{
+		HTTP: client, Ingress: front,
+		AfterJoin: func(ctx context.Context, _ appdir.Member) error {
+			// Downloads only when the local bundle is absent; otherwise rechecks every file.
+			_, err := prepareWorkerArtifact(ctx, store, *allocation, token)
+			return err
+		},
+	})
+	if err != nil {
+		return err
+	}
+	stopIngress, err := serveWorkerIngress(net.JoinHostPort(*advertise, strconv.Itoa(*ingressPort)), front)
+	if err != nil {
+		return err
+	}
+	defer stopIngress()
+	return runAgent(ctx, directory, nil, *allocation, *advertise, *basePort, *ingressPort, true, []slotPlan{{}}, *ttl, store)
+}
+
+// serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an
+// epoch certificate, every handshake fails.
+func serveWorkerIngress(address string, front *ingress.Worker) (func(), error) {
+	listener, err := tls.Listen("tcp", address, front.TLSConfig())
+	if err != nil {
+		return nil, err
+	}
+	server := &http.Server{Handler: front, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	go func() { _ = server.Serve(listener) }()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	}, nil
+}
+
+func preparedWorkerHTTPClient(base string) (*http.Client, error) {
+	if appauth.HTTPSOrigin(base) {
+		return hostedHTTPClient(), nil
+	}
+	client, err := localOrganizationHTTPClient(base)
+	if err != nil {
+		return nil, errors.New("prepared-worker requires HTTPS or numeric loopback SEMA_API_URL")
+	}
+	client.Timeout = 30 * time.Second
+	return client, nil
+}
+
+// workerProver signs the provider half of an enrollment challenge. It must refuse a challenge
+// that names another provider resource than the one it runs as.
+type workerProver interface {
+	Prove(context.Context, appdir.WorkerChallenge) (string, error)
+}
+
+func workerIdentityProver(kind, ref, base string) (workerProver, error) {
+	switch kind {
+	case "ec2":
+		if ref != "" {
+			return nil, errors.New("--provider-ref applies only to the local-test identity")
+		}
+		return ec2prov.NewInstanceIdentity(), nil
+	case "local-test":
+		if _, err := localOrganizationHTTPClient(base); err != nil || ref == "" {
+			return nil, errors.New("the local-test identity requires --provider-ref and a numeric loopback SEMA_API_URL")
+		}
+		return localTestProver(ref), nil
+	}
+	return nil, errors.New("--identity must be ec2 or local-test")
+}
+
+// localTestProver matches the control plane's local fixture verifier. It carries no
+// authority: a hosted control plane verifies the provider's own identity instead.
+type localTestProver string
+
+func (p localTestProver) Prove(_ context.Context, q appdir.WorkerChallenge) (string, error) {
+	if q.ProviderRef != string(p) {
+		return "", errors.New("worker challenge names another provider resource")
+	}
+	return string(p), nil
+}
+
+type workerRelayRequest struct {
+	Allocation string `json:"allocation_id"`
+	PublicKey  string `json:"public_key"`
+}
+
+// enrollWorkerOverRelay generates the worker key in memory and writes only its public half
+// for the trusted operator, which creates the challenge and relays it back. The worker checks
+// that the challenge names its own allocation and key, signs it, adds the provider proof and
+// redeems the one-use challenge. The private key and credential never leave this process.
+func enrollWorkerOverRelay(ctx context.Context, client *http.Client, base, allocation string, prover workerProver,
+	in io.Reader, out io.Writer,
+) (string, error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	defer clear(private)
+	encoded := base64.RawURLEncoding.EncodeToString(public)
+	if err := json.NewEncoder(out).Encode(workerRelayRequest{Allocation: allocation, PublicKey: encoded}); err != nil {
+		return "", err
+	}
+	q, err := readRelayedChallenge(ctx, in)
+	if err != nil {
+		return "", err
+	}
+	if q.Allocation != allocation || q.PublicKey != encoded || !strings.HasPrefix(q.Nonce, "wn_") || q.ProviderRef == "" ||
+		!time.Now().Before(q.ExpiresAt) {
+		return "", errors.New("relayed challenge does not bind this allocation and worker key")
+	}
+	proof, err := prover.Prove(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(map[string]string{
+		"nonce": q.Nonce, "signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, q.Binding())), "provider_proof": proof,
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/worker-enrollment/"+url.PathEscape(allocation)+"/redeem", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var env struct {
+		OK   bool                    `json:"ok"`
+		Data appdir.WorkerCredential `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil || !env.OK ||
+		!strings.HasPrefix(env.Data.Token, "aw_") {
+		return "", fmt.Errorf("redeem refused: %s", resp.Status)
+	}
+	return env.Data.Token, nil
+}
+
+// readRelayedChallenge reads one bounded JSON line, giving up when ctx ends.
+func readRelayedChallenge(ctx context.Context, in io.Reader) (appdir.WorkerChallenge, error) {
+	type result struct {
+		line []byte
+		err  error
+	}
+	read := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReaderSize(io.LimitReader(in, 16<<10), 16<<10).ReadBytes('\n')
+		read <- result{line, err}
+	}()
+	var q appdir.WorkerChallenge
+	select {
+	case <-ctx.Done():
+		return q, errors.New("timed out waiting for the relayed challenge")
+	case r := <-read:
+		// A final line without a newline is accepted; any other read error is not.
+		if r.err != nil && (!errors.Is(r.err, io.EOF) || len(r.line) == 0) {
+			return q, errors.New("relay closed before sending a challenge")
+		}
+		if err := json.Unmarshal(r.line, &q); err != nil {
+			return q, errors.New("relayed challenge is not valid JSON")
+		}
+		return q, nil
+	}
+}

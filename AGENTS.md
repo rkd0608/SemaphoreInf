@@ -28,6 +28,9 @@ Read `docs/context/CONTINUATION_STATE.json` and `docs/agent-harness.md` for the 
 and handover protocol. Keep that curated state current after meaningful decisions, failures,
 verification or resource changes; update evidence hashes when their referenced files change.
 Register active jobs before starting them, and mark `safe_to_handoff` false until they are resolved.
+Local test wrappers can call `settle-local` after confirming cleanup. When the user asks to
+continue an interrupted Codex chat, use the native status and `recover-current` protocol in the
+[harness runbook](docs/agent-harness.md) before editing the checkout.
 
 The user authorizes automatic fresh Codex chats at native automatic compaction, using the same local
 checkout and default model. Trusted project hooks prepare immutable credential-free Codex/Claude

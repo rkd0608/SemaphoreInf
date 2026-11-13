@@ -1,0 +1,34 @@
+{
+  "status": "pass",
+  "cpu_only": true,
+  "cloud_contacted": false,
+  "inner_cleanup_confirmed": true,
+  "job_sha256": "5bf007e4c968eb113cea08a9511871862740556e8be828a04ae58a076b17a3eb",
+  "workload_sha256": "547ae61c734342d0007c0a1647538d0e4b730eeb34d92aee73e23144d3405a7e",
+  "test_sha256": "9ad4b97e20c637fa7a1ee3555c2797c4ec1c651ca0d870ab9ea8925d05338456",
+  "fixture_sha256": "1d86424bb70e761900a246063d9a3475a82ae6a8e823574292911df48b5413f2",
+  "fixture": {
+    "source": "Locally synthesized Samantha voice, nominal setting 85 words per minute, with a silent tail",
+    "sample_rate_hz": 24000,
+    "pcm_bytes": 2880000,
+    "input_seconds": 60
+  },
+  "local_process_path": {
+    "postgresql_major": 17,
+    "upstream": "Opus echo server using the Moshi wire envelope",
+    "input_seconds_per_session": 4,
+    "sequential_attempts": 1,
+    "saturation_attempts": 1,
+    "result": "Durable gateway forwarded decoded-audible Opus during input, refused overflow, matched both session IDs to usage, verified generations 1 and 2, and retired the app."
+  },
+  "full_fixture_real_codec_roundtrip": "Passed with sphn 0.2.1",
+  "fixed_schedule_check": "Simulated all 20 sequential attempts plus saturation, enforced 19 successes, reconciled usage and checked generation progression.",
+  "legacy_s3_echo": {
+    "status": "pass",
+    "session_generations": "1,2",
+    "retired": true,
+    "inner_cleanup_confirmed": true
+  },
+  "focused_tests_passed": 19,
+  "qualification_complete": false
+}

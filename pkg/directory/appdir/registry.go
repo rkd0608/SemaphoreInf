@@ -7,9 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 var (
@@ -26,6 +30,10 @@ type AppRecord struct {
 	Version                          int64
 	UpdatedAt                        time.Time
 	RegistryAuth                     []byte
+	ResolvedImage                    *appspec.ResolvedImage `json:",omitempty"`
+	// RuntimeSecrets tells a remote agent that the revision cannot start without its pinned
+	// secret versions, so it must load them through its directory instead of starting without.
+	RuntimeSecrets bool `json:",omitempty"`
 }
 
 func hashKey(key string) string {
@@ -87,34 +95,34 @@ func (s *Store) Deploy(ctx context.Context, tenant, app string, spec json.RawMes
 		return AppRecord{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var owner string
-	err = tx.QueryRow(ctx, `SELECT tenant_id FROM app_registry WHERE app=$1 FOR UPDATE`, app).Scan(&owner)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		_, err = tx.Exec(ctx, `
-INSERT INTO app_registry (app, tenant_id, spec, spec_sha256, version, state, registry_auth)
-VALUES ($1,$2,$3,$4,1,'active',$5)`, app, tenant, spec, digest, registryAuth)
-	case err != nil:
-		return AppRecord{}, err
-	case owner != tenant:
-		return AppRecord{}, ErrForbidden
-	default:
-		_, err = tx.Exec(ctx, `
-UPDATE app_registry
-SET version = version + CASE WHEN spec_sha256 <> $3 THEN 1 ELSE 0 END,
-    spec=$2, spec_sha256=$3, state='active', registry_auth=$4, updated_at=now()
-WHERE app=$1`, app, spec, digest, registryAuth)
-	}
+	rec, err := deployAppTx(ctx, tx, tenant, app, spec, digest, registryAuth)
 	if err != nil {
 		return AppRecord{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppRecord{}, err
 	}
-	return s.App(ctx, app)
+	return rec, nil
 }
 
 const appColumns = `app, tenant_id, spec, spec_sha256, state, version, updated_at, registry_auth`
+
+// deployAppTx guards name ownership even when two tenants race to create a new app.
+func deployAppTx(ctx context.Context, tx pgx.Tx, tenant, app string, spec json.RawMessage, digest string, registryAuth []byte) (AppRecord, error) {
+	rec, err := scanApp(tx.QueryRow(ctx, `
+INSERT INTO app_registry (app, tenant_id, spec, spec_sha256, version, state, registry_auth)
+VALUES ($1,$2,$3,$4,1,'active',$5)
+ON CONFLICT (app) DO UPDATE
+SET version=app_registry.version + CASE WHEN app_registry.spec_sha256 <> EXCLUDED.spec_sha256 THEN 1 ELSE 0 END,
+    spec=EXCLUDED.spec, spec_sha256=EXCLUDED.spec_sha256, state='active',
+    registry_auth=EXCLUDED.registry_auth, updated_at=now()
+WHERE app_registry.tenant_id=EXCLUDED.tenant_id
+RETURNING `+appColumns, app, tenant, spec, digest, registryAuth))
+	if errors.Is(err, ErrNotFound) {
+		return AppRecord{}, ErrForbidden
+	}
+	return rec, err
+}
 
 func scanApp(row pgx.Row) (AppRecord, error) {
 	var r AppRecord
@@ -218,17 +226,25 @@ SELECT app, count(*)::int, sum(session_minutes) FROM app_usage WHERE tenant_id=$
 
 // PutLogs stores a bounded output tail for one of the agent's own replicas.
 func (s *Store) PutLogs(ctx context.Context, m Member, replicaID, tail string) error {
-	const limit = 64 * 1024
-	if len(tail) > limit {
-		tail = tail[len(tail)-limit:]
-	}
+	tail = boundedReplicaLog(tail)
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 INSERT INTO app_replica_logs (replica_id, tail, updated_at)
-SELECT replica_id, $3, now() FROM app_replicas WHERE replica_id=$1 AND agent_id=$2
-ON CONFLICT (replica_id) DO UPDATE SET tail=EXCLUDED.tail, updated_at=now()`, replicaID, m.ID, tail)
+SELECT replica_id, $4, now() FROM app_replicas WHERE replica_id=$1 AND agent_id=$2 AND agent_epoch=$3
+ON CONFLICT (replica_id) DO UPDATE SET tail=EXCLUDED.tail, updated_at=now()`, replicaID, m.ID, m.Epoch, tail)
 		return err
 	})
+}
+
+func boundedReplicaLog(tail string) string {
+	if len(tail) > appcontrol.MaxReplicaLogBytes {
+		tail = tail[len(tail)-appcontrol.MaxReplicaLogBytes:]
+	}
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	// PostgreSQL text rejects invalid UTF-8 and NUL bytes.
+	return strings.ReplaceAll(strings.ToValidUTF8(tail, "?"), "\x00", "?")
 }
 
 // ReplicaLog is one replica's latest output tail.

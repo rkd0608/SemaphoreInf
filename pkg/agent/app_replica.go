@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -23,26 +27,37 @@ type AppReplicaOptions struct {
 	GPUs     []string
 	Sample   GPUSampler
 	Docker   string
+	// ResolvedImage is the operator-verified platform and Docker image identity.
+	ResolvedImage *appspec.ResolvedImage
+	ArtifactStore *appartifact.LocalStore
+	Organization  string
+	LoadSecrets   appsecret.RuntimeSecretLoader
 	// DevCommand executes the spec command directly, for CPU development only.
 	DevCommand bool
 	// Labels mark container ownership so a restarted agent can reap its own orphans.
 	Labels               map[string]string
 	BaselineToleranceMiB int
 	BaselineWaitS        int
+	// IsolateEgress confines the app to its own internal network behind a loopback forwarder.
+	IsolateEgress bool
 }
 
 // AppReplica owns exactly one container (or an explicit development process).
 // Session admission must stop before Recycle; shared replicas must drain first.
 type AppReplica struct {
-	mu         sync.Mutex
-	spec       appspec.Spec
-	opts       AppReplicaOptions
-	supervisor *EngineSupervisor
-	name       string
-	container  string
-	closed     bool
-	ready      bool
-	contained  bool
+	mu           sync.Mutex
+	spec         appspec.Spec
+	opts         AppReplicaOptions
+	supervisor   *EngineSupervisor
+	name         string
+	container    string
+	closed       bool
+	ready        bool
+	contained    bool
+	secretVolume string
+	network      string
+	forwarder    string
+	secretHelper string
 }
 
 func NewAppReplica(spec appspec.Spec, opts AppReplicaOptions) (*AppReplica, error) {
@@ -86,6 +101,30 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	if opts.Docker == "" {
 		opts.Docker = "docker"
 	}
+	if opts.ResolvedImage != nil {
+		if opts.DevCommand || contained {
+			return nil, errors.New("app replica: exact image verification requires the Docker launch path")
+		}
+		image := *opts.ResolvedImage
+		if err := image.ValidateFor(spec.Image); err != nil {
+			return nil, err
+		}
+		opts.ResolvedImage = &image
+	}
+	if opts.LoadSecrets != nil && (opts.ResolvedImage == nil || spec.GPU.Count != 0) {
+		return nil, errors.New("app replica: runtime secrets require an exact local Docker CPU revision")
+	}
+	if spec.Artifacts != nil {
+		if opts.ArtifactStore == nil || opts.Organization == "" || opts.ResolvedImage == nil || spec.GPU.Count != 0 {
+			return nil, errors.New("app replica: artifacts require an exact local Docker CPU revision and an operator store")
+		}
+		manifest := *spec.Artifacts
+		manifest.Files = append([]appspec.ArtifactFile(nil), manifest.Files...)
+		spec.Artifacts = &manifest
+	}
+	if opts.IsolateEgress && (opts.DevCommand || contained) {
+		return nil, errors.New("app replica: egress isolation requires a Docker replica")
+	}
 	if (opts.DevCommand || contained) && opts.HostPort != spec.Port {
 		return nil, errors.New("app replica: development host port must equal spec port")
 	}
@@ -102,19 +141,63 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	r.supervisor = &EngineSupervisor{Launch: EngineLaunch{Argv: spec.Command, Env: spec.Env, HealthURL: u.String(), GPUs: opts.GPUs, CPUOnly: spec.GPU.Count == 0, StartupTimeoutS: spec.Health.StartupTimeoutS, BaselineToleranceMiB: opts.BaselineToleranceMiB, BaselineWaitS: opts.BaselineWaitS, ReleaseMode: "process_restart"}, Sample: opts.Sample, Poll: 50 * time.Millisecond}
 	if !opts.DevCommand && !contained {
 		r.supervisor.AfterStop = r.stopContainer
+		r.supervisor.Environment = dockerCommandEnvironment
 	}
 	return r, nil
 }
 
 // Start creates a stopped container, records the idle GPU baseline, then starts it.
 func (r *AppReplica) Start(ctx context.Context) error {
+	return r.StartObserved(ctx, nil)
+}
+
+// StartObserved checkpoints each local Docker phase before it can change the runtime.
+func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.StartupObserver) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed || r.ready || r.container != "" {
 		return errors.New("app replica: already started or closed")
 	}
+	if observe == nil {
+		observe = func(context.Context, appcontrol.StartupPhase) error { return nil }
+	}
 	if !r.opts.DevCommand && !r.contained {
-		args := []string{"create", "--name", r.name, "--label", "semaphore.replica=" + r.name, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port)}
+		args := []string{"create", "--name", r.name, "--label", "semaphore.replica=" + r.name}
+		if r.opts.IsolateEgress {
+			network, err := r.createEgressNetwork(ctx)
+			if err != nil {
+				return err
+			}
+			args = append(args, network...)
+		} else {
+			args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
+		}
+		image := r.spec.Image
+		if r.opts.ResolvedImage != nil {
+			image = r.opts.ResolvedImage.Reference
+			args = append(args, "--platform", r.opts.ResolvedImage.Platform)
+		}
+		var artifactSource string
+		if r.spec.Artifacts != nil {
+			if err := observe(ctx, appcontrol.StartupArtifacts); err != nil {
+				return err
+			}
+			source, err := r.opts.ArtifactStore.Verify(ctx, r.opts.Organization, r.spec)
+			if err != nil {
+				return fmt.Errorf("app replica: verify artifact bundle: %w", err)
+			}
+			artifactSource = source
+			args = append(args, "--mount", "type=bind,source="+source+",target="+r.spec.Artifacts.MountPath+",readonly,bind-recursive=disabled")
+		}
+		if r.opts.LoadSecrets != nil {
+			if err := observe(ctx, appcontrol.StartupSecrets); err != nil {
+				return err
+			}
+			if err := r.createSecretHelper(ctx); err != nil {
+				return err
+			}
+			args = append(args, "--log-driver", "none", "--mount", r.secretMount(true))
+		}
 		for key, value := range r.opts.Labels {
 			args = append(args, "--label", key+"="+value)
 		}
@@ -124,8 +207,11 @@ func (r *AppReplica) Start(ctx context.Context) error {
 		for _, env := range r.spec.Env {
 			args = append(args, "--env", env)
 		}
-		args = append(args, "--entrypoint", r.spec.Command[0], r.spec.Image)
+		args = append(args, "--entrypoint", r.spec.Command[0], image)
 		args = append(args, r.spec.Command[1:]...)
+		if err := observe(ctx, appcontrol.StartupCreate); err != nil {
+			return err
+		}
 		out, err := r.docker(ctx, args...)
 		if err != nil {
 			// Create can succeed at the daemon even if the client loses its reply.
@@ -134,18 +220,102 @@ func (r *AppReplica) Start(ctx context.Context) error {
 			return fmt.Errorf("app replica: create: %w", err)
 		}
 		r.container = strings.TrimSpace(out)
-		if len(r.container) != 64 || strings.Trim(r.container, "0123456789abcdef") != "" {
+		if !dockerContainerID(r.container) {
 			r.container = r.name
 			return errors.New("app replica: invalid create receipt; cleanup required")
+		}
+		if expected := r.opts.ResolvedImage; expected != nil {
+			if err := observe(ctx, appcontrol.StartupImage); err != nil {
+				return err
+			}
+			actual, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", r.container)
+			if err != nil {
+				return fmt.Errorf("app replica: inspect image identity: %w", err)
+			}
+			// Docker image stores can identify the container by its child manifest or its config.
+			// Both are bound to the verified image, and create always requests the child digest.
+			_, manifestDigest, _ := strings.Cut(expected.Reference, "@")
+			if actual := strings.TrimSpace(actual); actual != expected.ConfigDigest && actual != manifestDigest {
+				return errors.New("app replica: container image differs from the verified manifest and config digests")
+			}
+		}
+		if artifactSource != "" {
+			if err := observe(ctx, appcontrol.StartupMount); err != nil {
+				return err
+			}
+			if err := r.inspectMount(ctx, r.container, "bind", artifactSource, r.spec.Artifacts.MountPath, true); err != nil {
+				return err
+			}
+		}
+		if r.opts.LoadSecrets != nil {
+			if err := observe(ctx, appcontrol.StartupMount); err != nil {
+				return err
+			}
+			if err := r.inspectMount(ctx, r.container, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
+				return err
+			}
+		}
+		if r.opts.IsolateEgress {
+			if err := r.startEgressForwarder(ctx); err != nil {
+				return err
+			}
 		}
 		r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
 		// Env entries belong inside the container, not on the Docker client.
 		r.supervisor.Launch.Env = nil
 	}
+	if r.opts.LoadSecrets != nil {
+		if err := observe(ctx, appcontrol.StartupSecrets); err != nil {
+			return err
+		}
+		if err := r.seedRuntimeSecrets(ctx); err != nil {
+			return err
+		}
+	}
+	if err := observe(ctx, appcontrol.StartupApplication); err != nil {
+		return err
+	}
 	if err := r.supervisor.Start(ctx); err != nil {
 		return err
 	}
+	if err := r.stopSecretHelper(ctx); err != nil {
+		return err
+	}
 	r.ready = true
+	return nil
+}
+
+func (r *AppReplica) inspectMount(ctx context.Context, container, kind, source, target string, readonly bool) error {
+	out, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{json .Mounts}}", container)
+	if err != nil {
+		return fmt.Errorf("app replica: inspect prepared mount: %w", err)
+	}
+	var mounts []struct {
+		Type, Name, Source, Destination string
+		RW                              *bool
+	}
+	if err := json.Unmarshal([]byte(out), &mounts); err != nil {
+		return errors.New("app replica: invalid prepared mount receipt")
+	}
+	count := 0
+	for _, mount := range mounts {
+		if strings.HasPrefix(mount.Destination, target+"/") {
+			return errors.New("app replica: another mount overlaps the prepared files")
+		}
+		if mount.Destination == target {
+			actual := mount.Source
+			if kind == "volume" {
+				actual = mount.Name
+			}
+			if mount.Type != kind || actual != source || mount.RW == nil || *mount.RW == readonly {
+				return errors.New("app replica: mount differs from the prepared source or access mode")
+			}
+			count++
+		}
+	}
+	if count != 1 {
+		return errors.New("app replica: expected one verified prepared mount")
+	}
 	return nil
 }
 
@@ -171,15 +341,32 @@ func (r *AppReplica) ExecutionStatus() map[string]any {
 }
 
 func (r *AppReplica) Recycle(ctx context.Context) error {
+	return r.recycle(ctx, r.spec.RestartAfterSession())
+}
+
+// Restart replaces the process even when the app normally permits reuse.
+func (r *AppReplica) Restart(ctx context.Context) error {
+	return r.recycle(ctx, true)
+}
+
+func (r *AppReplica) recycle(ctx context.Context, restart bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed || !r.ready {
 		return errors.New("app replica: not ready")
 	}
 	r.ready = false
+	if r.spec.Artifacts != nil {
+		if _, err := r.opts.ArtifactStore.Verify(ctx, r.opts.Organization, r.spec); err != nil {
+			return fmt.Errorf("app replica: verify artifact bundle before recycle: %w", err)
+		}
+	}
 	var err error
-	if r.spec.RestartAfterSession() {
-		err = r.supervisor.Restart(ctx)
+	if restart {
+		err = r.supervisor.restart(ctx, r.seedRuntimeSecrets)
+		if err == nil {
+			err = r.stopSecretHelper(ctx)
+		}
 	} else {
 		if !r.supervisor.Running() {
 			return errors.New("app replica: process exited")
@@ -215,7 +402,7 @@ func (r *AppReplica) Close(ctx context.Context) error {
 			return err
 		}
 		container := strings.TrimSpace(out)
-		if container != "" && (len(container) != 64 || strings.Trim(container, "0123456789abcdef") != "") {
+		if container != "" && !dockerContainerID(container) {
 			return errors.New("app replica: ambiguous cleanup receipt")
 		}
 		r.container = container
@@ -233,6 +420,12 @@ func (r *AppReplica) Close(ctx context.Context) error {
 			return fmt.Errorf("app replica: remove: %w", err)
 		}
 		r.container = ""
+	}
+	if err := r.removeRuntimeSecrets(ctx); err != nil {
+		return err
+	}
+	if err := r.removeEgress(ctx); err != nil {
+		return err
 	}
 	r.closed = true
 	return nil
@@ -257,13 +450,23 @@ func (r *AppReplica) stopContainer(ctx context.Context) error {
 
 func (r *AppReplica) docker(ctx context.Context, args ...string) (string, error) {
 	// Bound runtime RPCs even if the caller supplies an unbounded context.
+	create := len(args) > 0 && args[0] == "create"
 	limit := 30 * time.Second
-	if len(args) > 0 && args[0] == "create" {
+	if create {
 		limit = time.Duration(r.spec.Health.StartupTimeoutS) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, r.opts.Docker, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, r.opts.Docker, args...)
+	cmd.Env = dockerCommandEnvironment()
+	var out []byte
+	var err error
+	if create {
+		// Cold pulls can emit progress on stderr while stdout contains the container ID.
+		out, err = cmd.Output()
+	} else {
+		out, err = cmd.CombinedOutput()
+	}
 	if err != nil {
 		return "", fmt.Errorf("container runtime operation failed: %w", err)
 	}
@@ -277,9 +480,40 @@ func (r *AppReplica) Logs(ctx context.Context) (string, error) {
 		return "", errors.New("app replica: busy")
 	}
 	container := r.container
+	secretBearing := r.opts.LoadSecrets != nil
 	r.mu.Unlock()
+	if secretBearing {
+		return "", errors.New("app replica: log capture is disabled for local secret-bearing containers")
+	}
 	if container == "" {
 		return "", errors.New("app replica: no container")
 	}
-	return r.docker(ctx, "logs", "--tail", "200", container)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.opts.Docker, "logs", "--tail", "200", container)
+	cmd.Env = dockerCommandEnvironment()
+	cmd.WaitDelay = time.Second
+	output := replicaLogTail(make([]byte, 0, appcontrol.MaxReplicaLogBytes))
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("container log operation failed: %w", err)
+	}
+	return string(output), nil
+}
+
+// Keep the most recent bytes even when a single container log line exceeds the limit.
+type replicaLogTail []byte
+
+func (b *replicaLogTail) Write(p []byte) (int, error) {
+	n := len(p)
+	limit := cap(*b)
+	if n >= limit {
+		*b = append((*b)[:0], p[n-limit:]...)
+		return n, nil
+	}
+	if excess := len(*b) + n - limit; excess > 0 {
+		*b = (*b)[:copy(*b, (*b)[excess:])]
+	}
+	*b = append(*b, p...)
+	return n, nil
 }

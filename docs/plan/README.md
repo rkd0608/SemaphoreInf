@@ -29,6 +29,12 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 10 | [general platform (Qwen)](./10-general-platform-qwen.md) | Superseded model-specific direction; M1–M3 pieces reused by plan 11 |
 | 11 | [black-box app platform](./11-black-box-app-platform.md) | Base tier (ADR-056): app spec, replicas, gateway, pools, B5 GPU proof |
 | 12 | [scoped roadmap](./12-scoped-roadmap.md) | Current: S1–S5 task cards (build / prove / out of scope / budget / stop rule) and anti-drift rules |
+| 13 | [execution cards](./13-execution-handover-20261108.md) | Detailed S3 onboarding, S4 fleet, and S5 pilot acceptance cards |
+| 14 | [pilot readiness](./14-s5-pilot-readiness.md) | Internal rehearsal, local evidence, and external pilot inputs |
+| 15 | [web console and live logs](./15-web-console-and-live-logs.md) | Proposed local console, durable log streaming, usage statements, and hosted access |
+| 16 | [production backend](./16-production-backend.md) | Organization access, secrets, deployment and operations, multi-tenant scale, and GPU provisioning |
+| 17 | [owned GPU workers](./17-owned-gpu-workers.md) | Proposed isolated worker lifecycle, hosted session grants, exact release readiness, qualification gates, and Reactor gap review |
+| 18 | [master platform blueprint](./18-platform-blueprint.md) | Canonical build and verification checklist for the CLI, control plane, GPU workers, transports, continuity, and release |
 
 ## Original planning status (historical, 2026-11-03)
 

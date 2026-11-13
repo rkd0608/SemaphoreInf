@@ -141,8 +141,12 @@ func TestMalformedAndBoundaryRefusals(t *testing.T) {
 		field string
 		value any
 	}{
-		{"path", "//other/route"}, {"path", "/%2e%2e/route"}, {"path", "/x?q=y"},
-		{"path", "/x#fragment"}, {"path", "/x%00"}, {"path", "/x%5cy"},
+		{"path", "//other/route"},
+		{"path", "/%2e%2e/route"},
+		{"path", "/x?q=y"},
+		{"path", "/x#fragment"},
+		{"path", "/x%00"},
+		{"path", "/x%5cy"},
 		{"health", map[string]any{"path": "/health", "startup_timeout_s": 3601}},
 		{"gpu", map[string]any{"type": "", "count": 1}},
 		{"gpu", map[string]any{"type": "H100", "count": -1}},
@@ -150,10 +154,15 @@ func TestMalformedAndBoundaryRefusals(t *testing.T) {
 		{"scaling", map[string]any{"min_warm": 0, "max_replicas": 65}},
 		{"session", map[string]any{"idle_timeout_s": 4, "max_duration_s": 60}},
 		{"session", map[string]any{"idle_timeout_s": 120, "max_duration_s": 86401}},
-		{"sessions_per_replica", 257}, {"sessions_per_replica", nil},
-		{"recycle", nil}, {"command", []string{" "}}, {"command", []string{"serve", "x\x00y"}},
-		{"env", []string{"TOKEN=value"}}, {"env", []string{"PRIVATE_KEY=value"}},
-		{"env", []string{"LOG=info", "LOG=debug"}}, {"env", []string{"INVALID"}},
+		{"sessions_per_replica", 257},
+		{"sessions_per_replica", nil},
+		{"recycle", nil},
+		{"command", []string{" "}},
+		{"command", []string{"serve", "x\x00y"}},
+		{"env", []string{"TOKEN=value"}},
+		{"env", []string{"PRIVATE_KEY=value"}},
+		{"env", []string{"LOG=info", "LOG=debug"}},
+		{"env", []string{"INVALID"}},
 		{"health", map[string]any{"path": "/health", "startup_timeout_s": 1, "extra": true}},
 	}
 	for _, c := range cases {
@@ -186,7 +195,7 @@ func TestLoadRefusesOversizeAndMissingFiles(t *testing.T) {
 	if _, err := Load(p); err == nil {
 		t.Fatal("missing file accepted")
 	}
-	if err := os.WriteFile(p, []byte(strings.Repeat(" ", 64*1024+1)), 0600); err != nil {
+	if err := os.WriteFile(p, []byte(strings.Repeat(" ", 64*1024+1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "too large") {

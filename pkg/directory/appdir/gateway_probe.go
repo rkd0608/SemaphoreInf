@@ -1,0 +1,197 @@
+package appdir
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+)
+
+// IngressDialer supplies the mutual TLS client configuration for one worker identity.
+type IngressDialer interface {
+	TLSConfig(identity string) *tls.Config
+}
+
+const gatewayProbeTimeout = 5 * time.Second
+
+type ingressProbeTarget struct {
+	replica, endpoint, identity string
+	spec                        appspec.Spec
+	generation, epoch           int64
+}
+
+// probeIngress checks each ready replica that has no passing probe at its generation. The
+// request carries the exact identity, replica and generation, through the same route a
+// session uses, to the app's declared health path.
+func (g *Gateway) probeIngress(ctx context.Context, m Member) {
+	targets, err := g.cfg.Store.pendingIngressProbes(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			g.cfg.Logger.Warn("gateway path probe query failed", "error", err)
+		}
+		return
+	}
+	for _, target := range targets {
+		reason := g.probeOne(ctx, target)
+		native := false
+		if reason == "" && target.spec.Probe != nil {
+			reason = g.probeNative(ctx, target)
+			native = reason == ""
+		}
+		write, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := g.cfg.Store.recordGatewayPath(write, m, target, reason, native)
+		cancel()
+		if err != nil && !errors.Is(err, ErrFenced) && ctx.Err() == nil {
+			g.cfg.Logger.Warn("gateway path probe result not recorded", "replica", target.replica, "error", err)
+		}
+	}
+}
+
+// probeOne returns "" on success or a fixed failure code.
+func (g *Gateway) probeOne(ctx context.Context, target ingressProbeTarget) string {
+	u, err := url.Parse(target.endpoint)
+	if err != nil || u.Scheme != "https" {
+		return "invalid_target"
+	}
+	u.Path, u.RawQuery = target.spec.Health.Path, ""
+	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(target.identity)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport, Timeout: gatewayProbeTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "invalid_target"
+	}
+	for name, value := range target.headers() {
+		req.Header[name] = value
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		var timeout interface{ Timeout() bool }
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return "timeout"
+		}
+		return "unreachable"
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return "unhealthy_status"
+	}
+	return ""
+}
+
+func (t ingressProbeTarget) headers() http.Header {
+	return http.Header{
+		ingress.ReplicaHeader:    {t.replica},
+		ingress.GenerationHeader: {strconv.FormatInt(t.generation, 10)},
+	}
+}
+
+// probeNative sends the spec's declared message over the app's WebSocket path through the
+// same mutual TLS route and requires a reply starting with the declared bytes.
+func (g *Gateway) probeNative(ctx context.Context, target ingressProbeTarget) string {
+	probe := *target.spec.Probe
+	u, err := url.Parse(target.endpoint)
+	if err != nil || u.Scheme != "https" {
+		return "invalid_target"
+	}
+	u.Scheme, u.Path, u.RawQuery = "wss", target.spec.Path, ""
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutS)*time.Second)
+	defer cancel()
+	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(target.identity)}
+	defer transport.CloseIdleConnections()
+	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: transport}, HTTPHeader: target.headers(),
+	})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return "native_probe_timeout"
+		}
+		return "native_probe_unreachable"
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(appspec.MaxNativeProbeBytes * 16)
+	kind := websocket.MessageBinary
+	if probe.Text {
+		kind = websocket.MessageText
+	}
+	if err := conn.Write(ctx, kind, probe.Send); err != nil {
+		return "native_probe_unreachable"
+	}
+	got, data, err := conn.Read(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "native_probe_timeout"
+		}
+		return "native_probe_unreachable"
+	}
+	if got != kind || !bytes.HasPrefix(data, probe.Expect) {
+		return "native_probe_mismatch"
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	return ""
+}
+
+// pendingIngressProbes lists ready replicas of live agents without a probe at their
+// generation, retrying a failed probe at most once per second.
+func (s *Store) pendingIngressProbes(ctx context.Context) ([]ingressProbeTarget, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT r.replica_id,r.endpoint,r.ingress_identity,v.spec,r.generation,r.agent_epoch
+FROM app_replicas r
+JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
+JOIN app_members ag ON ag.member_id=r.agent_id AND ag.epoch=r.agent_epoch AND ag.expires_at>clock_timestamp()
+WHERE r.state='ready' AND r.ingress_identity IS NOT NULL
+  AND r.gateway_path_generation IS DISTINCT FROM r.generation
+  AND (r.gateway_path_checked_at IS NULL OR r.gateway_path_checked_at<clock_timestamp()-interval '1 second')
+ORDER BY r.updated_at,r.replica_id LIMIT 8`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ingressProbeTarget
+	for rows.Next() {
+		var t ingressProbeTarget
+		var raw []byte
+		if err := rows.Scan(&t.replica, &t.endpoint, &t.identity, &raw, &t.generation, &t.epoch); err != nil {
+			return nil, err
+		}
+		if t.spec, err = appspec.Parse(raw); err != nil {
+			continue // an unparseable revision is never probed into admission
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// recordGatewayPath stores the result only for the exact replica generation, epoch and
+// identity that was probed, and only while this gateway's lease is live.
+// A declared native probe must pass for admission; its own generation is recorded separately.
+func (s *Store) recordGatewayPath(ctx context.Context, m Member, t ingressProbeTarget, reason string, native bool) error {
+	return s.inTx(ctx, m, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+UPDATE app_replicas SET gateway_path_checked_at=clock_timestamp(),
+ gateway_path_generation=CASE WHEN $5='' THEN generation ELSE gateway_path_generation END,
+ native_probe_generation=CASE WHEN $6 THEN generation ELSE native_probe_generation END,
+ gateway_path_failure=NULLIF($5,'')
+WHERE replica_id=$1 AND generation=$2 AND agent_epoch=$3 AND ingress_identity=$4 AND state='ready'`,
+			t.replica, t.generation, t.epoch, t.identity, reason, native)
+		return err
+	})
+}

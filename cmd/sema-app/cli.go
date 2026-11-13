@@ -1,0 +1,162 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+// cliVersion is set by tools/build_cli_release.py for packaged builds.
+var cliVersion = "dev"
+
+type cliCommand struct {
+	name    string
+	summary string
+	actions string
+}
+
+var cliCommands = []cliCommand{
+	{name: "auth", summary: "Sign in or out of a hosted origin", actions: "login logout"},
+	{name: "whoami", summary: "Show the current hosted identity"},
+	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs usage pause resume suspend delete"},
+	{name: "init", summary: "Scaffold a realtime app project"},
+	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
+	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status"},
+	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
+	{name: "session", summary: "Manage session access", actions: "grant"},
+	{name: "org", summary: "Manage organizations and membership", actions: "create list members rename member-role member-remove transfer-ownership audit archive archive-status"},
+	{name: "invite", summary: "Manage organization invitations", actions: "create redeem"},
+	{name: "org-key", summary: "Manage organization service keys", actions: "create list revoke"},
+	{name: "org-secret", summary: "Manage app secret versions", actions: "create disable"},
+	{name: "validate", summary: "Validate an app spec offline"},
+	{name: "doctor", summary: "Check the CLI, local runtime, and hosted API"},
+	{name: "version", summary: "Print the binary version and platform"},
+	{name: "completion", summary: "Generate shell completions", actions: "bash zsh fish"},
+	{name: "help", summary: "Show command or action help"},
+	{name: "serve", summary: "Run a local app replica"},
+	{name: "gateway", summary: "Run a local WebSocket gateway"},
+	{name: "prepare-artifacts", summary: "Prepare a local app artifact bundle"},
+	{name: "load", summary: "Run a workload and reconcile usage"},
+	{name: "migrate", summary: "Apply directory schema migrations"},
+	{name: "api", summary: "Run the deployment API"},
+	{name: "agent", summary: "Run a replica agent"},
+	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
+	{name: "worker-relay", summary: "Relay one worker enrollment challenge as the operator"},
+	{name: "ingress-ca", summary: "Manage the worker ingress CA and gateway credentials", actions: "init gateway-cert"},
+	{name: "agent-token", summary: "Issue an agent credential", actions: "create"},
+	{name: "controller", summary: "Run the replica allocation controller"},
+	{name: "durable-gateway", summary: "Run the PostgreSQL-backed gateway"},
+	{name: "contained-gateway", summary: "Run a gateway inside an allocated app container"},
+	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create"},
+	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue"},
+}
+
+func run(args []string) error {
+	if len(args) == 0 || (len(args) == 1 && helpFlag(args[0])) {
+		return printCLIHelp(os.Stdout)
+	}
+	name := args[0]
+	if name == "--version" || name == "-version" {
+		name = "version"
+	}
+	command := lookupCLICommand(name)
+	if command == nil {
+		return fmt.Errorf("unknown command %q. Run sema-app help", name)
+	}
+	options := args[1:]
+	if name == "help" {
+		if len(options) > 0 {
+			target := lookupCLICommand(options[0])
+			if target != nil && target.name != "help" && len(options) <= 2 {
+				if len(options) == 1 || slices.Contains(strings.Fields(target.actions), options[1]) {
+					return run(append(slices.Clone(options), "--help"))
+				}
+			}
+			if len(options) != 1 || (!helpFlag(options[0]) && options[0] != "help") {
+				return errors.New("usage: sema-app help [command [action]]")
+			}
+		}
+		return printCLIHelp(os.Stdout)
+	}
+	if command.actions != "" {
+		if len(options) == 0 || (len(options) == 1 && helpFlag(options[0])) {
+			_, err := fmt.Fprintf(os.Stdout, "Usage: sema-app %s <%s>\n\n%s\n", name,
+				strings.Join(strings.Fields(command.actions), "|"), command.summary)
+			return err
+		}
+		if !slices.Contains(strings.Fields(command.actions), options[0]) {
+			return fmt.Errorf("unknown action %q. Run sema-app help %s", options[0], name)
+		}
+	}
+	var err error
+	switch name {
+	case "version":
+		err = printCLIVersion(options, os.Stdout)
+	case "completion":
+		if len(options) == 2 && helpFlag(options[1]) {
+			_, err = fmt.Fprintf(os.Stdout, "Usage: sema-app completion %s\n", options[0])
+			break
+		}
+		if len(options) != 1 {
+			return errors.New("usage: sema-app completion bash|zsh|fish")
+		}
+		err = writeCLICompletion(os.Stdout, options[0])
+	case "doctor":
+		err = runDoctor(options, os.Stdout)
+	case "init":
+		err = runAppInit(options, os.Stdout)
+	case "image":
+		err = runImage(options[0], options[1:], os.Stdout)
+	case "artifact":
+		err = runArtifact(options[0], options[1:], os.Stdout)
+	default:
+		err = runCommand(args)
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
+}
+
+func helpFlag(value string) bool {
+	return value == "--help" || value == "-help" || value == "-h"
+}
+
+func lookupCLICommand(name string) *cliCommand {
+	for i := range cliCommands {
+		if cliCommands[i].name == name {
+			return &cliCommands[i]
+		}
+	}
+	return nil
+}
+
+func printCLIHelp(out io.Writer) error {
+	var help strings.Builder
+	fmt.Fprint(&help, "Usage: sema-app <command> [options]\n\n")
+	for _, command := range cliCommands {
+		fmt.Fprintf(&help, "  %-19s %s\n", command.name, command.summary)
+	}
+	fmt.Fprint(&help, "\nRun sema-app help <command> for details.\n")
+	_, err := io.WriteString(out, help.String())
+	return err
+}
+
+func cliPlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
+
+func printCLIVersion(args []string, out io.Writer) error {
+	if len(args) == 1 && helpFlag(args[0]) {
+		_, err := fmt.Fprintln(out, "Usage: sema-app version")
+		return err
+	}
+	if len(args) != 0 {
+		return errors.New("usage: sema-app version")
+	}
+	_, err := fmt.Fprintf(out, "sema-app %s %s\n", cliVersion, cliPlatform())
+	return err
+}

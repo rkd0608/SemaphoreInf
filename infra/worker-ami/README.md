@@ -1,0 +1,48 @@
+# Prepared-worker AMI and network requirements
+
+This directory defines the dedicated-worker image used by `sema-app controller --provider ec2`.
+It has not been built or launched. Building it needs an approved run packet and process-only AWS
+credentials.
+
+## Image
+
+`provision.sh` runs as root on a temporary Amazon Linux 2023 x86_64 build instance. It performs
+these steps:
+
+- Verifies the uploaded `sema-app` linux/amd64 binary against `AGENT_SHA256` and installs it at
+  `/opt/semaphore/sema-app`. The boot user data verifies the same digest again at every start.
+- Installs and enables Docker, and enables the SSM agent, which carries the enrollment relay.
+- Pre-pulls the pinned helper image used for secret seeding and the egress forwarder. A test
+  keeps it equal to the agent's pin (`pkg/agent/worker_ami_test.go`).
+- Removes SSH authorized keys, build-host credentials and cloud-init state.
+
+It writes no credential, token, key or secret. Register the result as the `SEMA_WORKER_EC2_AMI`
+the launch profile pins. Record the AMI ID and the agent digest in the run packet.
+
+## Network
+
+The worker runs in a private subnet with no public address. It carries exactly the worker
+security group (`SEMA_WORKER_EC2_SECURITY_GROUP`).
+
+- **Inbound:** the ingress port from the gateways' security group only.
+- **Outbound:** HTTPS to the control-plane API, the artifact store (an S3 gateway endpoint), and
+  the `ssm`, `ssmmessages` and `ec2messages` interface endpoints. Nothing else.
+- **Pulls:** the app image must be pullable through an allowed registry path or pre-baked into
+  the image. Hosted private registry pulls remain open.
+
+Instance metadata requires IMDSv2 with a hop limit of 1, which the launcher sets and the identity
+verifier checks. The instance profile needs the EC2 instance identity role and
+`AmazonSSMManagedInstanceCore`, and nothing that can read other workers' data.
+
+## Enrollment relay
+
+User data opens `/run/semaphore/relay/to-worker` and `/run/semaphore/relay/from-worker`
+read-write and starts `prepared-worker --enroll-stdio --identity ec2`. The operator then runs:
+
+```sh
+SEMA_API_URL=... SEMA_APP_ADMIN_TOKEN=... SEMA_SSM_ACCESS_KEY=... SEMA_SSM_SECRET_KEY=... \
+  sema-app worker-relay --allocation "$allocation" --ssm-instance "$instance"
+```
+
+Both relay payloads, the worker public key and the challenge, are non-secret by design.
+Systems Manager may therefore retain them in command history.

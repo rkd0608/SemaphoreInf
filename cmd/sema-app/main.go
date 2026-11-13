@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,14 +26,26 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		slog.Error("app replica stopped", "error", err)
+		fmt.Fprintln(os.Stderr, "sema-app:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: sema-app validate|serve|gateway|contained-gateway|migrate|api|agent|durable-gateway|app|tenant")
+func runCommand(args []string) error {
+	if args[0] == "auth" || args[0] == "whoami" {
+		return runCLIAuth(args)
+	}
+	if args[0] == "prepare-artifacts" {
+		return prepareArtifacts(args[1:])
+	}
+	if args[0] == "prepared-worker" {
+		return runPreparedWorker(args[1:])
+	}
+	if args[0] == "ingress-ca" {
+		return runIngressCA(args[1:])
+	}
+	if args[0] == "worker-relay" {
+		return runWorkerRelay(args[1:])
 	}
 	if durableCommands[args[0]] {
 		return runDurable(args[0], args[1:])
@@ -43,7 +56,7 @@ func run(args []string) error {
 	if args[0] == "load" {
 		return runLoad(args[1:])
 	}
-	flags := flag.NewFlagSet("sema-app", flag.ContinueOnError)
+	flags := flag.NewFlagSet("sema-app "+args[0], flag.ContinueOnError)
 	sessionAddress := flags.String("listen", "127.0.0.1:8080", "local admitted app gateway")
 	receiptPath := flags.String("container-receipt", "", "outer-launcher receipt for contained-gateway")
 	tenant := flags.String("tenant", "", "operator-owned tenant for the local app gateway")
@@ -81,9 +94,6 @@ func run(args []string) error {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"valid": true, "spec_sha256": digest, "image": spec.Image})
 		return nil
 	}
-	if args[0] != "serve" && args[0] != "gateway" && args[0] != "contained-gateway" {
-		return errors.New("unknown command")
-	}
 	if *port == 0 {
 		*port = spec.Port
 	}
@@ -115,7 +125,7 @@ func run(args []string) error {
 			*usagePath = filepath.Join(os.TempDir(), "semaphore-"+spec.Name+"-usage.jsonl")
 		}
 		if !*dev {
-			factory, err := replicaFactory(spec, *port, ids)
+			factory, err := replicaFactory(spec, *port, ids, agent.AppReplicaOptions{})
 			if err != nil {
 				return err
 			}
@@ -225,7 +235,7 @@ func (r managedReplica) Ready() bool {
 	return state.Draining == 0 && state.Failed == 0 && r.replicaControl.Ready()
 }
 
-func serveGateway(ctx context.Context, replica replicaControl, spec appspec.Spec, controlAddress, sessionAddress, tenant, controlToken, sessionToken, usagePath string, poolOptions ...gatewayPoolOptions) (result error) {
+func serveGateway(ctx context.Context, replica appcontrol.ManagedReplica, spec appspec.Spec, controlAddress, sessionAddress, tenant, controlToken, sessionToken, usagePath string, poolOptions ...gatewayPoolOptions) (result error) {
 	if tenant == "" || len(controlToken) < 32 || len(sessionToken) < 32 || controlToken == sessionToken {
 		return errors.New("gateway requires a tenant and distinct control/session tokens of at least 32 characters")
 	}
@@ -256,8 +266,9 @@ func serveGateway(ctx context.Context, replica replicaControl, spec appspec.Spec
 	if err != nil {
 		return err
 	}
+	var controlReplica replicaControl = replica
 	if len(poolOptions) > 0 {
-		replica = poolControl{controller: controller, endpoint: "ws://" + sessionAddress + "/v1/apps/" + spec.Name + "/sessions"}
+		controlReplica = poolControl{controller: controller, endpoint: "ws://" + sessionAddress + "/v1/apps/" + spec.Name + "/sessions"}
 	}
 	cleanupTimeout := time.Duration(spec.Health.StartupTimeoutS+90) * time.Second
 	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: controller, Policies: []gateway.AppPolicy{{TenantID: tenant, Token: sessionToken, Apps: []string{spec.Name}}}, CleanupTimeout: cleanupTimeout, Logger: slog.Default()})
@@ -269,7 +280,7 @@ func serveGateway(ctx context.Context, replica replicaControl, spec appspec.Spec
 		defer done()
 		cancel()
 		result = errors.Join(result, proxy.Close(cleanup))
-		result = errors.Join(result, replica.Close(cleanup))
+		result = errors.Join(result, controlReplica.Close(cleanup))
 	}()
 	sessionListener, err := net.Listen("tcp", sessionAddress)
 	if err != nil {
@@ -282,10 +293,10 @@ func serveGateway(ctx context.Context, replica replicaControl, spec appspec.Spec
 	}
 	defer func() { _ = controlListener.Close() }()
 
-	if err := replica.Start(ctx); err != nil {
+	if err := controlReplica.Start(ctx); err != nil {
 		return err
 	}
-	managed := managedReplica{replicaControl: replica, controller: controller}
+	managed := managedReplica{replicaControl: controlReplica, controller: controller}
 	controlMux := http.NewServeMux()
 	controlMux.Handle("/", controlHandler(managed, controlToken))
 	controlMux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +342,7 @@ func (p poolControl) Endpoint() string                  { return p.endpoint }
 func (p poolControl) Recycle(ctx context.Context) error { return p.controller.RecycleIdle(ctx) }
 
 // Resources are preallocated by the operator; scaling never invents GPUs or overlaps them.
-func replicaFactory(spec appspec.Spec, basePort int, gpus []string) (appcontrol.ReplicaFactory, error) {
+func replicaFactory(spec appspec.Spec, basePort int, gpus []string, opts agent.AppReplicaOptions) (appcontrol.ReplicaFactory, error) {
 	if basePort < 1 || basePort > 65535 || basePort+spec.Scaling.MaxReplicas-1 > 65535 {
 		return nil, errors.New("app pool: published port range exceeds bounds")
 	}
@@ -350,7 +361,10 @@ func replicaFactory(spec appspec.Spec, basePort int, gpus []string) (appcontrol.
 		if index < 0 || index >= spec.Scaling.MaxReplicas {
 			return nil, errors.New("app pool: invalid allocation index")
 		}
-		ids := gpus[index*spec.GPU.Count : (index+1)*spec.GPU.Count]
-		return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + index, GPUs: ids, BaselineWaitS: 60})
+		allocation := opts
+		allocation.HostPort = basePort + index
+		allocation.GPUs = gpus[index*spec.GPU.Count : (index+1)*spec.GPU.Count]
+		allocation.BaselineWaitS = 60
+		return agent.NewAppReplica(spec, allocation)
 	}, nil
 }

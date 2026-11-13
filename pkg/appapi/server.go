@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
 // Store is the subset of the directory the API uses.
@@ -32,14 +34,22 @@ type Store interface {
 }
 
 const maxBody = 256 << 10
+const maxOrgDeployBody = 600 << 10
 
 // Server serves the deploy API.
 type Server struct {
-	store      Store
-	agents     AgentStore
-	adminToken string
-	secretKey  []byte
-	log        *slog.Logger
+	store          Store
+	agents         AgentStore
+	orgs           organizationStore
+	orgKey         []byte
+	artifacts      *appartifact.LocalStore
+	objects        *appartifact.ObjectStore
+	workerIdentity WorkerIdentityVerifier
+	workerIngress  *ingress.Authority
+	hosted         *hostedIdentity
+	adminToken     string
+	secretKey      []byte
+	log            *slog.Logger
 }
 
 // New requires an admin token of at least 32 characters. secretKey may be nil, in which case
@@ -104,10 +114,51 @@ func (s *Server) Handler() http.Handler {
 	if s.agents != nil {
 		s.agentRoutes(mux)
 	}
+	if s.objects != nil {
+		s.artifactPreparationRoutes(mux, s.store.(artifactPreparationStore))
+	}
+	if s.workerIdentity != nil {
+		s.workerEnrollmentRoutes(mux, s.store.(workerEnrollmentStore))
+	}
 	if rs, ok := s.store.(ReportStore); ok {
 		s.reportRoutes(mux, rs)
 	}
-	return http.MaxBytesHandler(mux, maxBody)
+	if s.orgs != nil {
+		orgMux := http.NewServeMux()
+		s.organizationRoutes(orgMux)
+		organizations := withOrgRequestID(s.organizationAuth(orgMux))
+		mux.Handle("/v1/orgs", organizations)
+		mux.Handle("/v1/orgs/", organizations)
+		mux.Handle("PUT /v1/operator/orgs/{org}/session-limits", withOrgRequestID(http.HandlerFunc(s.setOrgSessionLimit)))
+		if s.hosted == nil {
+			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
+		} else {
+			s.hostedIdentityRoutes(mux)
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := int64(maxBody)
+		// Exact image staging can carry three separately bounded base64 OCI documents.
+		path := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(path) >= 5 && path[0] == "v1" && path[1] == "orgs" && path[3] == "apps" &&
+			((r.Method == http.MethodPut && len(path) == 5) || (r.Method == http.MethodPost && len(path) == 6 && path[5] == "deployments")) {
+			limit = maxOrgDeployBody
+		}
+		if s.artifacts != nil && r.Method == http.MethodPut && len(path) == 9 && path[0] == "v1" &&
+			path[1] == "orgs" && path[3] == "apps" && path[5] == "artifacts" && path[7] == "files" {
+			limit = appartifact.ChunkBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func withOrgRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, id := appdir.WithOrgAuditRequest(r.Context())
+		w.Header().Set("X-Request-ID", id)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func bearer(r *http.Request) string {
@@ -187,6 +238,10 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request, tenant string) {
 	}
 	if spec.Name != r.PathValue("app") {
 		reply(w, http.StatusBadRequest, nil, "spec name must match the URL app name")
+		return
+	}
+	if spec.Artifacts != nil {
+		reply(w, http.StatusBadRequest, nil, "artifact manifests require an organization deployment with an exact image proof")
 		return
 	}
 	digest, err := spec.Digest()

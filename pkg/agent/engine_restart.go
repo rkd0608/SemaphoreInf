@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
 // EngineLaunch is the package-derived plan for one dedicated engine process (plan 10, M2).
@@ -147,6 +149,10 @@ func (s *EngineSupervisor) Start(ctx context.Context) error {
 // Restart releases a finished session: stop the group, require the idle baseline, relaunch.
 // Any failure leaves the engine stopped and returns an error, so capacity stays held.
 func (s *EngineSupervisor) Restart(ctx context.Context) error {
+	return s.restart(ctx, nil)
+}
+
+func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cmd == nil {
@@ -165,6 +171,11 @@ func (s *EngineSupervisor) Restart(ctx context.Context) error {
 	}
 	if err := s.awaitBaseline(ctx); err != nil {
 		return err
+	}
+	if prepare != nil {
+		if err := prepare(ctx); err != nil {
+			return err
+		}
 	}
 	if err := s.launch(ctx); err != nil {
 		return err
@@ -262,7 +273,7 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := s.stop(cleanup)
 			cancel()
-			return errors.Join(errors.New("engine supervisor: engine exited during startup"), err)
+			return errors.Join(appcontrol.ErrStartupProcessExited, err)
 		default:
 		}
 		if healthy(ctx, s.Launch.HealthURL) == nil {
@@ -270,7 +281,10 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			_ = s.stop(context.Background())
-			return errors.New("engine supervisor: engine not healthy before startup deadline")
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err()
+			}
+			return appcontrol.ErrStartupHealthTimeout
 		}
 		time.Sleep(s.poll())
 	}

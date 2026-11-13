@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
@@ -35,6 +37,10 @@ type agentRequest struct {
 	From      string           `json:"from"`
 	To        string           `json:"to"`
 	Tail      string           `json:"tail"`
+	// Prepared-worker startup reports and stop confirmation.
+	Phase  appcontrol.StartupPhase     `json:"phase,omitempty"`
+	Report *appdir.StartupFailureWrite `json:"report,omitempty"`
+	IDs    []string                    `json:"ids,omitempty"`
 }
 
 type claimResponse struct {
@@ -47,6 +53,11 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agent-tokens", s.createAgentToken)
 	call := func(path string, fn func(context.Context, agentRequest) (any, error)) {
 		mux.HandleFunc("POST /v1/agent/"+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if prepared, ok := s.agents.(preparedWorkerStore); ok && strings.HasPrefix(bearer(r), preparedAgentTokenPrefix) {
+				s.preparedAgentCall(w, r, prepared, path)
+				return
+			}
 			agentID, err := s.agents.AgentForToken(r.Context(), bearer(r))
 			if err != nil {
 				reply(w, http.StatusUnauthorized, nil, "valid agent token required")
@@ -69,16 +80,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 				return
 			}
 			data, err := fn(r.Context(), req)
-			switch {
-			case err == nil:
-				reply(w, http.StatusOK, data, "")
-			case errors.Is(err, appdir.ErrFenced):
-				reply(w, http.StatusConflict, nil, codeFenced)
-			case errors.Is(err, appdir.ErrStateConflict):
-				reply(w, http.StatusConflict, nil, codeStateConflict)
-			default:
-				s.fail(w, err)
-			}
+			s.agentReply(w, data, err)
 		})
 	}
 	a := s.agents
@@ -102,6 +104,24 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	call("logs", func(ctx context.Context, q agentRequest) (any, error) {
 		return nil, a.PutLogs(ctx, q.Member, q.ReplicaID, q.Tail)
 	})
+	// Only a prepared worker's epoch credential receives hosted runtime secrets or reports
+	// startup and stop confirmation through the agent API.
+	for _, path := range []string{"secrets", "startup_phase", "startup_failure", "retire", "stopped", "reaped"} {
+		call(path, func(context.Context, agentRequest) (any, error) { return nil, appdir.ErrStateConflict })
+	}
+}
+
+func (s *Server) agentReply(w http.ResponseWriter, data any, err error) {
+	switch {
+	case err == nil:
+		reply(w, http.StatusOK, data, "")
+	case errors.Is(err, appdir.ErrFenced):
+		reply(w, http.StatusConflict, nil, codeFenced)
+	case errors.Is(err, appdir.ErrStateConflict):
+		reply(w, http.StatusConflict, nil, codeStateConflict)
+	default:
+		s.fail(w, err)
+	}
 }
 
 func (s *Server) createAgentToken(w http.ResponseWriter, r *http.Request) {
@@ -124,8 +144,8 @@ func (s *Server) createAgentToken(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusCreated, map[string]string{"agent_id": body.AgentID, "token": token, "note": "store this token now; it is not shown again"}, "")
 }
 
-// RunSweeper settles lapsed members' leftovers on the control plane, so remote agents never
-// need sweep permission (ADR-060).
+// RunSweeper settles lapsed members and completes drained organization archives on the control plane.
+// Remote agents never need sweep permission (ADR-060).
 func (s *Server) RunSweeper(ctx context.Context, every time.Duration) {
 	if s.agents == nil {
 		return
@@ -139,6 +159,11 @@ func (s *Server) RunSweeper(ctx context.Context, every time.Duration) {
 		case <-ticker.C:
 			if _, err := s.agents.Sweep(ctx); err != nil && ctx.Err() == nil {
 				s.log.Warn("control-plane sweep failed", "error", err)
+			}
+			if s.orgs != nil {
+				if err := s.orgs.ReconcileOrgArchives(ctx); err != nil && ctx.Err() == nil {
+					s.log.Warn("organization archive reconciliation failed", "error", err)
+				}
 			}
 		}
 	}

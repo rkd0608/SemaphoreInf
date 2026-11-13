@@ -54,7 +54,9 @@ func ReapLabelled(ctx context.Context, docker, label, value string) (int, error)
 func runDocker(ctx context.Context, docker string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, docker, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, docker, args...)
+	cmd.Env = dockerCommandEnvironment()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("container runtime operation failed: %w", err)
 	}

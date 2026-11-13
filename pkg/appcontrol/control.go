@@ -14,22 +14,39 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
+const SessionGrantPrefix = "sg_"
+
 var (
 	ErrCapacity            = errors.New("app capacity unavailable")
 	ErrQueueFull           = errors.New("app admission queue full")
 	ErrUnknownApp          = errors.New("unknown app")
+	ErrAppPaused           = errors.New("app admissions paused")
+	ErrAppSuspended        = errors.New("app suspended")
 	ErrClosed              = errors.New("app authority closed")
 	ErrUnsupportedProtocol = errors.New("app transport not implemented by this gateway")
+	ErrSessionGrant        = errors.New("invalid or unavailable session grant")
+	ErrSessionQuota        = errors.New("session quota reached")
 )
 
 type Replica interface {
 	Ready() bool
 	Endpoint() string
 	Recycle(context.Context) error
+	Restart(context.Context) error
 }
 type Lease struct {
 	SessionID, TenantID, App, ReplicaID, Endpoint string
 	IdleTimeout, MaxDuration                      time.Duration
+	// Ingress, when set, requires a mutual TLS dial to exactly this worker incarnation.
+	Ingress *IngressTarget
+}
+
+// IngressTarget binds the gateway-to-worker hop to the admitted allocation epoch and replica
+// generation. The worker's trusted ingress confirms the replica generation before forwarding.
+type IngressTarget struct {
+	Identity   string
+	Replica    string
+	Generation int64
 }
 type Usage struct {
 	SessionID      string    `json:"session_id"`
@@ -230,8 +247,8 @@ func (c *Controller) Connected(_ context.Context, lease Lease) error {
 	return nil
 }
 
-// Release closes an admission exactly once. A touched upstream requires recycle
-// even if the client upgrade failed; no payload interpretation is involved.
+// Release closes an admission exactly once. Incomplete setup after possible upstream contact
+// requires a restart even for apps that normally reuse a replica.
 func (c *Controller) Release(ctx context.Context, lease Lease, reason string, touched bool) error {
 	c.mu.Lock()
 	s, ok := c.sessions[lease.SessionID]
@@ -246,7 +263,7 @@ func (c *Controller) Release(ctx context.Context, lease Lease, reason string, to
 	s.releasing = true
 	s.touched = s.touched || touched
 	entry := &c.slots[s.slot]
-	if s.touched && c.cfg.Spec.RestartAfterSession() {
+	if s.touched && (c.cfg.Spec.RestartAfterSession() || s.started.IsZero()) {
 		entry.draining = true
 	}
 	if s.ended == nil {
@@ -286,12 +303,12 @@ func (c *Controller) Release(ctx context.Context, lease Lease, reason string, to
 	c.notify()
 	c.mu.Unlock()
 	if recycle {
-		return c.recycle(ctx, s.slot)
+		return c.recycle(ctx, s.slot, true)
 	}
 	return nil
 }
 
-func (c *Controller) recycle(ctx context.Context, index int) error {
+func (c *Controller) recycle(ctx context.Context, index int, restart bool) error {
 	defer c.ops.Done()
 	c.mu.Lock()
 	replica := c.slots[index].replica
@@ -300,7 +317,11 @@ func (c *Controller) recycle(ctx context.Context, index int) error {
 	defer cancel()
 	stop := context.AfterFunc(c.cfg.Lifetime, cancel)
 	defer stop()
-	err := replica.Recycle(ctx)
+	operation := replica.Recycle
+	if restart {
+		operation = replica.Restart
+	}
+	err := operation(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry := &c.slots[index]
@@ -346,7 +367,7 @@ func (c *Controller) RecycleIdle(ctx context.Context) error {
 	c.mu.Unlock()
 	var result error
 	for _, i := range indices {
-		result = errors.Join(result, c.recycle(ctx, i))
+		result = errors.Join(result, c.recycle(ctx, i, false))
 	}
 	return result
 }

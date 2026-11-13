@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -25,6 +26,19 @@ type AgentDirectory interface {
 	ClaimSlot(ctx context.Context, m Member, claim SlotClaim) (AppRecord, Replica, bool, error)
 	Transition(ctx context.Context, m Member, replicaID, from, to string) error
 	PutLogs(ctx context.Context, m Member, replicaID, tail string) error
+}
+
+// RetirementDirectory keeps a slot reserved until process stop is confirmed.
+type RetirementDirectory interface {
+	BeginRetirement(context.Context, Member, string) error
+	ConfirmStopped(context.Context, Member, []string) error
+	ConfirmReaped(context.Context, Member) error
+}
+
+// StartupReporter persists startup phases and terminal reports for an owned starting replica.
+type StartupReporter interface {
+	RecordStartupPhase(context.Context, Member, string, appcontrol.StartupPhase) error
+	RecordStartupFailure(context.Context, Member, string, StartupFailureWrite) error
 }
 
 // SlotClaim asks for one replica on a slot. The directory builds the row from the registry spec:
@@ -79,6 +93,10 @@ type AgentConfig struct {
 	Pull func(ctx context.Context, rec AppRecord, spec appspec.Spec) error
 	// NewReplica builds an unstarted, ownership-labelled replica of spec on slot.
 	NewReplica func(ctx context.Context, slot int, spec appspec.Spec) (appcontrol.ManagedReplica, error)
+	// NewExactReplica builds replicas that verify the resolved image before start.
+	NewExactReplica func(ctx context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error)
+	// LoadRuntimeSecrets is installed only by the trusted local rollout worker.
+	LoadRuntimeSecrets func(context.Context, Member, string) ([]appsecret.RuntimeSecret, error)
 	// Reap removes every allocation an earlier incarnation of this agent may have left.
 	Reap func(ctx context.Context) (int, error)
 	// Logs returns a replica's recent output; nil disables log shipping.
@@ -87,18 +105,21 @@ type AgentConfig struct {
 }
 
 type agentSlot struct {
-	id      string
-	replica appcontrol.ManagedReplica
-	busy    bool
+	id             string
+	replica        appcontrol.ManagedReplica
+	startupFailure *StartupFailureWrite
+	busy           bool
 }
 
 type agentRun struct {
-	cfg    AgentConfig
-	member Member
-	mu     sync.Mutex
-	slots  []agentSlot
-	serial int
-	ops    sync.WaitGroup
+	cfg        AgentConfig
+	member     Member
+	retirement RetirementDirectory
+	startup    StartupReporter
+	mu         sync.Mutex
+	slots      []agentSlot
+	serial     int
+	ops        sync.WaitGroup
 }
 
 // RunAgent joins with a new epoch (fencing the previous incarnation's rows), reaps orphans,
@@ -122,8 +143,15 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 	if err != nil {
 		return fmt.Errorf("%w: orphan reap must succeed before allocation: %w", ErrUnavailable, err)
 	}
+	retirement, _ := cfg.Directory.(RetirementDirectory)
+	if retirement != nil {
+		if err := retirement.ConfirmReaped(ctx, member); err != nil {
+			return fmt.Errorf("confirm local orphan cleanup: %w", err)
+		}
+	}
 	cfg.Logger.Info("agent joined", "agent", cfg.ID, "epoch", member.Epoch, "orphans_reaped", reaped)
-	run := &agentRun{cfg: cfg, member: member, slots: make([]agentSlot, len(cfg.Slots))}
+	startup, _ := cfg.Directory.(StartupReporter)
+	run := &agentRun{cfg: cfg, member: member, retirement: retirement, startup: startup, slots: make([]agentSlot, len(cfg.Slots))}
 	inner, fence := context.WithCancelCause(ctx)
 	defer fence(nil)
 	go keepLease(inner, cfg.Directory, member, fence, cfg.Logger)
@@ -202,6 +230,12 @@ func (a *agentRun) reconcile(ctx context.Context) {
 			op = a.fillSlot
 		case !known:
 			continue
+		case row.State == StateStarting && s.startupFailure != nil:
+			op = a.persistStartupFailure
+		case a.retirement != nil && (row.State == StateRetiring || row.State == StateFailed || row.State == StateLost || row.State == StateRemoved):
+			op = a.finishLocalRetirement
+		case a.retirement != nil && !row.Current && row.Held == 0:
+			op = a.retireSlot
 		case row.State == StateFailed || row.State == StateLost:
 			op = a.clearSlot
 		case !row.Current && row.Held == 0 && (row.State == StateReady || row.State == StateDraining):
@@ -234,30 +268,63 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		}
 		return
 	}
-	spec, err := appspec.Parse(rec.Spec)
-	if err != nil {
-		_ = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateFailed)
-		a.mu.Lock()
-		a.slots[i].id = row.ID
-		a.mu.Unlock()
-		return
-	}
 	a.mu.Lock()
 	a.slots[i].id = row.ID
 	a.mu.Unlock()
+	phase := appcontrol.StartupSpec
+	checkpointFailed := false
+	checkpoint := func(ctx context.Context, next appcontrol.StartupPhase) error {
+		phase = next
+		if a.startup == nil {
+			return nil
+		}
+		err := a.startup.RecordStartupPhase(ctx, a.member, row.ID, next)
+		checkpointFailed = err != nil
+		return err
+	}
+	spec, err := appspec.Parse(rec.Spec)
 	var replica appcontrol.ManagedReplica
-	if a.cfg.Pull != nil {
-		err = a.cfg.Pull(ctx, rec, spec)
+	if err == nil && rec.ResolvedImage != nil && a.cfg.NewExactReplica == nil {
+		phase = appcontrol.StartupConfigure
+		err = errors.New("agent: exact image verification is unavailable")
+	}
+	if err == nil && a.cfg.Pull != nil {
+		if err = checkpoint(ctx, appcontrol.StartupPull); err == nil {
+			err = a.cfg.Pull(ctx, rec, spec)
+		}
 	}
 	if err == nil {
-		replica, err = a.cfg.NewReplica(ctx, i, spec)
+		err = checkpoint(ctx, appcontrol.StartupConfigure)
+	}
+	if err == nil {
+		if rec.ResolvedImage != nil {
+			var secrets appsecret.RuntimeSecretLoader
+			if rec.RuntimeSecrets && a.cfg.LoadRuntimeSecrets == nil {
+				err = errors.New("agent: local runtime secret delivery is unavailable")
+			} else {
+				if rec.RuntimeSecrets {
+					secrets = func(ctx context.Context) ([]appsecret.RuntimeSecret, error) {
+						return a.cfg.LoadRuntimeSecrets(ctx, a.member, row.ID)
+					}
+				}
+				replica, err = a.cfg.NewExactReplica(ctx, i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
+			}
+		} else {
+			replica, err = a.cfg.NewReplica(ctx, i, spec)
+		}
 	}
 	a.mu.Lock()
 	a.slots[i].replica = replica
 	a.mu.Unlock()
 	if err == nil {
 		start, cancel := context.WithTimeout(ctx, time.Duration(spec.Health.StartupTimeoutS)*time.Second)
-		err = replica.Start(start)
+		if observed, ok := replica.(interface {
+			StartObserved(context.Context, appcontrol.StartupObserver) error
+		}); ok && a.startup != nil {
+			err = observed.StartObserved(start, checkpoint)
+		} else if err = checkpoint(start, appcontrol.StartupApplication); err == nil {
+			err = replica.Start(start)
+		}
 		cancel()
 		if err == nil && !replica.Ready() {
 			err = errors.New("start returned without readiness")
@@ -265,10 +332,53 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	}
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateReady)
+	} else if a.startup != nil {
+		report := StartupFailureWrite{Phase: phase, Reason: startupFailureReason(err, checkpointFailed)}
+		if phase == appcontrol.StartupApplication && replica != nil && a.cfg.Logs != nil {
+			call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if tail, logErr := a.cfg.Logs(call, replica); logErr == nil {
+				report.Tail = boundedReplicaLog(tail)
+			}
+			cancel()
+		}
+		a.mu.Lock()
+		a.slots[i].startupFailure = &report
+		a.mu.Unlock()
+		a.persistStartupFailure(ctx, i, row)
 	} else {
 		_ = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateFailed)
 	}
 	a.cfg.Logger.Info("replica started", "replica", row.ID, "app", rec.App, "version", rec.Version, "endpoint", row.Endpoint, "error", err)
+}
+
+func startupFailureReason(err error, checkpointFailed bool) string {
+	switch {
+	case checkpointFailed:
+		return "checkpoint_failed"
+	case errors.Is(err, appcontrol.ErrStartupProcessExited):
+		return "process_exited"
+	case errors.Is(err, appcontrol.ErrStartupHealthTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "startup_timeout"
+	case errors.Is(err, context.Canceled):
+		return "startup_cancelled"
+	default:
+		return "phase_failed"
+	}
+}
+
+func (a *agentRun) persistStartupFailure(ctx context.Context, i int, row Replica) {
+	a.mu.Lock()
+	report := *a.slots[i].startupFailure
+	a.mu.Unlock()
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := a.startup.RecordStartupFailure(call, a.member, row.ID, report); err != nil {
+		a.cfg.Logger.Warn("startup report write failed", "replica", row.ID, "error", err)
+		return
+	}
+	a.mu.Lock()
+	a.slots[i].startupFailure = nil
+	a.mu.Unlock()
 }
 
 func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
@@ -278,7 +388,7 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 	if err := a.cfg.Directory.Transition(ctx, a.member, id, StateDraining, StateRecycling); err != nil {
 		return
 	}
-	err := replica.Recycle(ctx)
+	err := replica.Restart(ctx)
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateReady)
 	} else {
@@ -289,11 +399,29 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 
 // retireSlot removes an empty replica whose app was deleted or redeployed.
 func (a *agentRun) retireSlot(ctx context.Context, i int, row Replica) {
+	if a.retirement != nil {
+		if err := a.retirement.BeginRetirement(ctx, a.member, row.ID); err == nil {
+			a.finishLocalRetirement(ctx, i, row)
+		}
+		return
+	}
 	if err := a.cfg.Directory.Transition(ctx, a.member, row.ID, row.State, StateRemoved); err != nil {
 		return
 	}
 	a.cfg.Logger.Info("replica retired", "replica", row.ID, "app", row.App)
 	a.release(ctx, i)
+}
+
+func (a *agentRun) finishLocalRetirement(ctx context.Context, i int, row Replica) {
+	if !a.closeSlot(ctx, i) {
+		return
+	}
+	if err := a.retirement.ConfirmStopped(ctx, a.member, []string{row.ID}); err != nil {
+		a.cfg.Logger.Error("replica stop receipt unconfirmed; slot held", "replica", row.ID, "error", err)
+		return
+	}
+	a.freeSlot(i)
+	a.cfg.Logger.Info("replica retired", "replica", row.ID, "app", row.App)
 }
 
 // clearSlot frees a failed or lost replica's slot for a fresh claim.
@@ -308,6 +436,14 @@ func (a *agentRun) clearSlot(ctx context.Context, i int, row Replica) {
 
 // release closes the slot's container; on uncertain cleanup the slot stays held.
 func (a *agentRun) release(ctx context.Context, i int) bool {
+	if !a.closeSlot(ctx, i) {
+		return false
+	}
+	a.freeSlot(i)
+	return true
+}
+
+func (a *agentRun) closeSlot(ctx context.Context, i int) bool {
 	a.mu.Lock()
 	id, replica := a.slots[i].id, a.slots[i].replica
 	a.mu.Unlock()
@@ -317,10 +453,13 @@ func (a *agentRun) release(ctx context.Context, i int) bool {
 			return false
 		}
 	}
-	a.mu.Lock()
-	a.slots[i].id, a.slots[i].replica = "", nil
-	a.mu.Unlock()
 	return true
+}
+
+func (a *agentRun) freeSlot(i int) {
+	a.mu.Lock()
+	a.slots[i].id, a.slots[i].replica, a.slots[i].startupFailure = "", nil, nil
+	a.mu.Unlock()
 }
 
 func (a *agentRun) shipLogs(ctx context.Context) {
@@ -352,12 +491,23 @@ func (a *agentRun) shutdown(parent context.Context, cause error) error {
 	cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var result error
+	var stopped []string
 	for i := range a.slots {
-		if r := a.slots[i].replica; r != nil {
-			result = errors.Join(result, r.Close(cleanup))
+		slot := &a.slots[i]
+		if slot.replica != nil {
+			if err := slot.replica.Close(cleanup); err != nil {
+				result = errors.Join(result, err)
+				continue
+			}
+		}
+		if slot.id != "" {
+			stopped = append(stopped, slot.id)
 		}
 	}
 	if !errors.Is(cause, ErrFenced) {
+		if a.retirement != nil && len(stopped) > 0 {
+			result = errors.Join(result, a.retirement.ConfirmStopped(cleanup, a.member, stopped))
+		}
 		result = errors.Join(result, a.cfg.Directory.Leave(cleanup, a.member))
 	}
 	if parent.Err() != nil && !errors.Is(cause, ErrFenced) {

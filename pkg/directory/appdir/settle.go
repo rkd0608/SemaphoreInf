@@ -8,23 +8,24 @@ import (
 
 // settleGatewaySessions ends open sessions owned by gateways matched by where (alias s for the
 // session, m for its gateway member). Usage is billed to the gateway's last confirmed renewal,
-// and a touched restart-after-session replica is drained. One statement keeps it atomic.
-func settleGatewaySessions(ctx context.Context, tx pgx.Tx, where string, args ...any) (int, error) {
+// and a replica that may have been touched is drained. One statement keeps it atomic.
+func settleGatewaySessions(ctx context.Context, tx pgx.Tx, reason, where string, args ...any) (int, error) {
+	args = append([]any{reason}, args...)
 	var n int
 	err := tx.QueryRow(ctx, `
 WITH ended AS (
   UPDATE app_sessions s
-  SET state='ended', end_reason='gateway_lost',
+  SET state='ended', end_reason=$1,
       ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at), LEAST(now(), m.renewed_at))
   FROM app_members m
   WHERE m.member_id = s.gateway_id AND s.state <> 'ended' AND (`+where+`)
-  RETURNING s.session_id, s.tenant_id, s.app, s.replica_id, s.started_at, s.ended_at, s.end_reason
+  RETURNING s.session_id, s.tenant_id, s.app, s.replica_id, s.started_at, s.ended_at, s.end_reason, s.upstream_touched
 ), per_replica AS (
-  SELECT replica_id, count(*)::int AS n FROM ended GROUP BY replica_id
+  SELECT replica_id, count(*)::int AS n, bool_or(upstream_touched) AS touched FROM ended GROUP BY replica_id
 ), replicas AS (
   UPDATE app_replicas r
   SET held = r.held - p.n,
-      state = CASE WHEN r.restart_after_session AND r.state = 'ready' THEN 'draining' ELSE r.state END,
+      state = CASE WHEN p.touched AND r.state = 'ready' THEN 'draining' ELSE r.state END,
       updated_at = now()
   FROM per_replica p
   WHERE r.replica_id = p.replica_id AND r.state NOT IN ('lost','removed')
@@ -89,7 +90,7 @@ func (s *Store) Sweep(ctx context.Context) (SweepResult, error) {
 	if err != nil {
 		return SweepResult{}, err
 	}
-	result.GatewayLost, err = settleGatewaySessions(ctx, tx,
+	result.GatewayLost, err = settleGatewaySessions(ctx, tx, "gateway_lost",
 		`s.gateway_epoch <> m.epoch OR m.expires_at <= now()`)
 	if err != nil {
 		return SweepResult{}, err

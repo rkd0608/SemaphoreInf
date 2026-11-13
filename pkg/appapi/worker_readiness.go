@@ -1,0 +1,345 @@
+package appapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appsecret"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+)
+
+const preparedAgentTokenPrefix = "ae_"
+
+// The remote prepared worker records startup phases and confirms stops like a local worker.
+var (
+	_ appdir.StartupReporter     = (*PreparedWorkerClient)(nil)
+	_ appdir.RetirementDirectory = (*PreparedWorkerClient)(nil)
+	_ appdir.StartupReporter     = appdir.PreparedWorkerDirectory{}
+	_ appdir.RetirementDirectory = appdir.PreparedWorkerDirectory{}
+)
+
+// preparedWorkerStore backs the agent API for prepared allocations. Their epoch credential
+// names one allocation incarnation and dispatches only to that allocation's directory.
+type preparedWorkerStore interface {
+	PreparedWorkerForToken(context.Context, string) (appdir.Member, error)
+	PreparedWorkers() appdir.PreparedWorkerDirectory
+}
+
+func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store preparedWorkerStore, path string) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	m, err := store.PreparedWorkerForToken(ctx, bearer(r))
+	if err != nil {
+		reply(w, http.StatusUnauthorized, nil, "valid prepared worker credential required")
+		return
+	}
+	if path == "join" {
+		reply(w, http.StatusForbidden, nil, "prepared workers join through worker enrollment")
+		return
+	}
+	var req agentRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		reply(w, http.StatusBadRequest, nil, "invalid agent request")
+		return
+	}
+	// The credential speaks only for its own allocation and only at the epoch that received it.
+	if req.Member.ID != m.ID || req.Member.Kind != appdir.KindAgent || req.Member.Epoch != m.Epoch {
+		reply(w, http.StatusForbidden, nil, "credential does not authorize this agent epoch")
+		return
+	}
+	if req.Member.TTL < time.Second || req.Member.TTL > 5*time.Minute {
+		reply(w, http.StatusBadRequest, nil, "agent lease must be between 1s and 5m")
+		return
+	}
+	m.TTL = req.Member.TTL
+	d := store.PreparedWorkers()
+	var data any
+	switch path {
+	case "renew":
+		err = d.Renew(ctx, m)
+	case "leave":
+		err = d.Leave(ctx, m)
+	case "replicas":
+		data, err = d.Replicas(ctx, m)
+	case "claim":
+		rec, rep, ok, claimErr := d.ClaimSlot(ctx, m, req.Claim)
+		data, err = claimResponse{Record: rec, Replica: rep, Claimed: ok}, claimErr
+	case "transition":
+		err = d.Transition(ctx, m, req.ReplicaID, req.From, req.To)
+	case "logs":
+		err = d.PutLogs(ctx, m, req.ReplicaID, req.Tail)
+	case "startup_phase":
+		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
+	case "startup_failure":
+		if req.Report == nil {
+			reply(w, http.StatusBadRequest, nil, "startup report required")
+			return
+		}
+		err = d.RecordStartupFailure(ctx, m, req.ReplicaID, *req.Report)
+	case "retire":
+		err = d.BeginRetirement(ctx, m, req.ReplicaID)
+	case "stopped":
+		if len(req.IDs) == 0 || len(req.IDs) > 16 {
+			reply(w, http.StatusBadRequest, nil, "between 1 and 16 stopped replica IDs required")
+			return
+		}
+		err = d.ConfirmStopped(ctx, m, req.IDs)
+	case "reaped":
+		err = d.ConfirmReaped(ctx, m)
+	case "secrets":
+		// The organization secret key stands in for a KMS decrypt in this control plane.
+		if len(s.orgKey) != 32 {
+			reply(w, http.StatusServiceUnavailable, nil, "runtime secret delivery is not configured")
+			return
+		}
+		values, secretErr := d.ReplicaRuntimeSecrets(ctx, m, req.ReplicaID, s.orgKey)
+		defer appsecret.ClearRuntimeSecrets(values)
+		if errors.Is(secretErr, appdir.ErrRevisionSecretsUnavailable) {
+			secretErr = appdir.ErrStateConflict
+		}
+		data, err = values, secretErr
+	default:
+		reply(w, http.StatusNotFound, nil, "unknown agent operation")
+		return
+	}
+	if errors.Is(err, appdir.ErrNotFound) {
+		err = appdir.ErrFenced // the allocation stopped running under this incarnation
+	}
+	s.agentReply(w, data, err)
+}
+
+// PreparedWorkerClient is a prepared allocation's directory over the control-plane API. Join
+// redeems the enrollment credential for an epoch credential, which every later call uses.
+type PreparedWorkerClient struct {
+	base, allocation, worker string
+	http                     *http.Client
+	afterJoin                func(context.Context, appdir.Member) error
+	ingress                  WorkerIngress
+	mu                       sync.Mutex
+	agent                    *AgentClient
+	member                   appdir.Member
+}
+
+// WorkerIngress is the worker's mutual TLS ingress identity. Each join sends a new key request
+// and installs the certificate the control plane issued for the new epoch.
+type WorkerIngress interface {
+	NewCSR() ([]byte, error)
+	Install(identity string, certDER, caDER []byte) error
+}
+
+// PreparedWorkerOptions configures the trusted bootstrap. AfterJoin runs inside every Join,
+// before the agent loop can claim, so each new epoch verifies its bundle before it serves.
+type PreparedWorkerOptions struct {
+	HTTP      *http.Client
+	AfterJoin func(context.Context, appdir.Member) error
+	// Ingress is required: the control plane issues each epoch's ingress certificate at join.
+	Ingress WorkerIngress
+}
+
+func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts PreparedWorkerOptions) (*PreparedWorkerClient, error) {
+	if base == "" || allocation == "" || !strings.HasPrefix(workerToken, "aw_") || opts.Ingress == nil {
+		return nil, errors.New("prepared worker client: control URL, allocation, enrollment credential and ingress identity required")
+	}
+	client := opts.HTTP
+	if client == nil {
+		client = &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return &PreparedWorkerClient{
+		base: strings.TrimRight(base, "/"), allocation: allocation, worker: workerToken,
+		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress,
+	}, nil
+}
+
+func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address string, ttl time.Duration) (appdir.Member, error) {
+	if kind != appdir.KindAgent || id != c.allocation {
+		return appdir.Member{}, errors.New("prepared worker client: joins only as its allocation's agent")
+	}
+	csr, err := c.ingress.NewCSR()
+	if err != nil {
+		return appdir.Member{}, err
+	}
+	body, err := json.Marshal(map[string]any{"address": address, "ttl_ms": ttl.Milliseconds(), "ingress_csr": csr})
+	if err != nil {
+		return appdir.Member{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.base+"/v1/worker-enrollment/"+url.PathEscape(c.allocation)+"/join", bytes.NewReader(body))
+	if err != nil {
+		return appdir.Member{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.worker)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return appdir.Member{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var env struct {
+		OK   bool               `json:"ok"`
+		Data PreparedWorkerJoin `json:"data"`
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
+		// An expired enrollment credential or a released allocation needs a fresh enrollment.
+		return appdir.Member{}, fmt.Errorf("prepared worker join: %s: %w", resp.Status, appdir.ErrUnauthorized)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil || !env.OK {
+		return appdir.Member{}, fmt.Errorf("prepared worker join: %s", resp.Status)
+	}
+	agent, err := NewAgentClient(c.base, env.Data.AgentToken)
+	if err != nil {
+		return appdir.Member{}, err
+	}
+	agent.http = c.http
+	member := env.Data.Member
+	if err := c.ingress.Install(ingress.WorkerIdentity(c.allocation, member.Epoch), env.Data.IngressCertificate, env.Data.IngressCA); err != nil {
+		return appdir.Member{}, fmt.Errorf("prepared worker epoch %d ingress: %w", member.Epoch, err)
+	}
+	c.mu.Lock()
+	c.agent, c.member = agent, member
+	c.mu.Unlock()
+	if c.afterJoin != nil {
+		if err := c.afterJoin(ctx, env.Data.Member); err != nil {
+			return appdir.Member{}, fmt.Errorf("prepared worker epoch %d: %w", env.Data.Member.Epoch, err)
+		}
+	}
+	return env.Data.Member, nil
+}
+
+// Serving confirms that the current epoch has this replica ready at this generation. The
+// worker's ingress calls it for every gateway connection before forwarding.
+func (c *PreparedWorkerClient) Serving(ctx context.Context, replica string, generation int64) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	member := c.member
+	c.mu.Unlock()
+	rows, err := a.Replicas(ctx, member)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID == replica && row.State == appdir.StateReady && row.Generation == generation {
+			return nil
+		}
+	}
+	return errors.New("prepared worker: replica generation is not serving")
+}
+
+// RecordStartupPhase and RecordStartupFailure make the client an appdir.StartupReporter, so
+// the agent loop persists each startup phase and a safe terminal reason.
+func (c *PreparedWorkerClient) RecordStartupPhase(ctx context.Context, m appdir.Member, replica string, phase appcontrol.StartupPhase) error {
+	return c.call(ctx, "startup_phase", agentRequest{Member: m, ReplicaID: replica, Phase: phase})
+}
+
+func (c *PreparedWorkerClient) RecordStartupFailure(ctx context.Context, m appdir.Member, replica string, report appdir.StartupFailureWrite) error {
+	return c.call(ctx, "startup_failure", agentRequest{Member: m, ReplicaID: replica, Report: &report})
+}
+
+// BeginRetirement, ConfirmStopped and ConfirmReaped make the client an
+// appdir.RetirementDirectory: a replica is removed only after its stop is confirmed.
+func (c *PreparedWorkerClient) BeginRetirement(ctx context.Context, m appdir.Member, replica string) error {
+	return c.call(ctx, "retire", agentRequest{Member: m, ReplicaID: replica})
+}
+
+func (c *PreparedWorkerClient) ConfirmStopped(ctx context.Context, m appdir.Member, ids []string) error {
+	return c.call(ctx, "stopped", agentRequest{Member: m, IDs: ids})
+}
+
+func (c *PreparedWorkerClient) ConfirmReaped(ctx context.Context, m appdir.Member) error {
+	return c.call(ctx, "reaped", agentRequest{Member: m})
+}
+
+func (c *PreparedWorkerClient) call(ctx context.Context, path string, req agentRequest) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	return a.do(ctx, path, req, nil)
+}
+
+// RuntimeSecrets loads the pinned secret versions for this epoch's starting or recycling
+// replica. The values stay in memory; the caller clears them after materialization.
+func (c *PreparedWorkerClient) RuntimeSecrets(ctx context.Context, m appdir.Member, replica string) ([]appsecret.RuntimeSecret, error) {
+	a, err := c.current()
+	if err != nil {
+		return nil, err
+	}
+	var values []appsecret.RuntimeSecret
+	if err := a.do(ctx, "secrets", agentRequest{Member: m, ReplicaID: replica}, &values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func (c *PreparedWorkerClient) current() (*AgentClient, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.agent == nil {
+		return nil, appdir.ErrFenced
+	}
+	return c.agent, nil
+}
+
+func (c *PreparedWorkerClient) Renew(ctx context.Context, m appdir.Member) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	return a.Renew(ctx, m)
+}
+
+func (c *PreparedWorkerClient) Leave(ctx context.Context, m appdir.Member) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	return a.Leave(ctx, m)
+}
+
+func (c *PreparedWorkerClient) Replicas(ctx context.Context, m appdir.Member) ([]appdir.Replica, error) {
+	a, err := c.current()
+	if err != nil {
+		return nil, err
+	}
+	return a.Replicas(ctx, m)
+}
+
+func (c *PreparedWorkerClient) ClaimSlot(ctx context.Context, m appdir.Member, claim appdir.SlotClaim) (appdir.AppRecord, appdir.Replica, bool, error) {
+	a, err := c.current()
+	if err != nil {
+		return appdir.AppRecord{}, appdir.Replica{}, false, err
+	}
+	return a.ClaimSlot(ctx, m, claim)
+}
+
+func (c *PreparedWorkerClient) Transition(ctx context.Context, m appdir.Member, replicaID, from, to string) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	return a.Transition(ctx, m, replicaID, from, to)
+}
+
+func (c *PreparedWorkerClient) PutLogs(ctx context.Context, m appdir.Member, replicaID, tail string) error {
+	a, err := c.current()
+	if err != nil {
+		return err
+	}
+	return a.PutLogs(ctx, m, replicaID, tail)
+}

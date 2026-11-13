@@ -26,6 +26,9 @@ type ScalerConfig struct {
 // ScaleReport counts one pass's decisions.
 type ScaleReport struct {
 	Allocated, Retired, ReleasedDead, ReleasedStale int
+	// Unallocatable counts prepared revisions skipped this pass because their artifacts
+	// are unprepared or their pinned secrets are unavailable. It is not logged per pass.
+	Unallocatable int
 }
 
 // RunScaler renews the controller lease, reconciles the provider and scales every app, until
@@ -63,7 +66,7 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if report, err := ScaleOnce(ctx, cfg); err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report != (ScaleReport{}) {
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale > 0 {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead, "released_stale", report.ReleasedStale)
 			}
 		}
@@ -144,6 +147,9 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 			}
 		}
 	}
+	if err := a.scalePrepared(ctx, cfg, &clusterOpen, &report); err != nil {
+		result = errors.Join(result, err)
+	}
 	return report, result
 }
 
@@ -157,7 +163,7 @@ SELECT `+appColumns+`,
   (SELECT count(*)::int FROM app_allocations x
      WHERE x.cluster=$1 AND x.app=g.app AND x.spec_sha256=g.spec_sha256
        AND x.state IN ('intent','running','unknown'))
-FROM app_registry g WHERE g.state='active' ORDER BY g.app`, a.cfg.Cluster)
+FROM app_registry g WHERE g.state='active' AND left(g.tenant_id,4)<>'org_' ORDER BY g.app`, a.cfg.Cluster)
 	if err != nil {
 		return nil, err
 	}

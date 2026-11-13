@@ -5,13 +5,29 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+)
+
+var (
+	errAppUnavailable  = errors.New("appdir: serving app unavailable")
+	errRevisionChanged = errors.New("appdir: serving revision changed")
 )
 
 // Admit pins a new session to a live, ready replica of exactly this spec with a free slot.
 // The pick, the held increment and the session row commit together or not at all.
 func (s *Store) Admit(ctx context.Context, m Member, tenant, app, specSHA256 string) (Admission, error) {
+	return s.admit(ctx, m, tenant, app, specSHA256, false, nil)
+}
+
+func (s *Store) admitCurrent(ctx context.Context, m Member, tenant, app, specSHA256 string) (Admission, error) {
+	return s.admit(ctx, m, tenant, app, specSHA256, true, nil)
+}
+
+func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 string, checkRegistry bool, claim *grantClaim) (Admission, error) {
 	if m.Kind != KindGateway || tenant == "" || app == "" || specSHA256 == "" {
 		return Admission{}, errors.New("appdir: invalid admission")
 	}
@@ -20,16 +36,92 @@ func (s *Store) Admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 		return Admission{}, err
 	}
 	a := Admission{SessionID: hex.EncodeToString(id[:]), TenantID: tenant, App: app}
+	var waiting, wroteClaim bool
 	err := s.inTx(ctx, m, func(tx pgx.Tx) error {
+		revisionFilter := ""
+		var revision string
+		args := []any{app, specSHA256}
+		orgApp := strings.HasPrefix(tenant, "org_")
+		if claim != nil {
+			// Serialize session policy updates and issuer revocation with grant admission.
+			var id string
+			err := tx.QueryRow(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR SHARE", tenant).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return appcontrol.ErrSessionGrant
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if checkRegistry || orgApp {
+			var digest string
+			err := tx.QueryRow(ctx, `
+SELECT spec_sha256 FROM app_registry WHERE app=$1 AND tenant_id=$2 AND state='active' FOR SHARE`,
+				app, tenant).Scan(&digest)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errAppUnavailable
+			}
+			if err != nil {
+				return err
+			}
+			if orgApp {
+				var mode string
+				err := tx.QueryRow(ctx, `
+SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_id=$1 AND app=$2`,
+					tenant, app).Scan(&revision, &mode)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errAppUnavailable
+				}
+				if err != nil {
+					return err
+				}
+				switch mode {
+				case "paused":
+					return appcontrol.ErrAppPaused
+				case "suspended":
+					return appcontrol.ErrAppSuspended
+				}
+				// A replica behind a mutual TLS ingress is admittable only after a gateway has
+				// probed its health path through that route at the current generation.
+				revisionFilter = " AND r.org_revision_id=$3 AND (r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
+				args = append(args, revision)
+			}
+			if digest != specSHA256 {
+				return errRevisionChanged
+			}
+		}
+		if claim != nil {
+			if err := lockGrant(ctx, tx, claim, tenant, app); err != nil {
+				return err
+			}
+			if err := applyGrantPolicy(ctx, tx, claim, tenant, app); err != nil {
+				return err
+			}
+		}
+		replicaLock := "FOR UPDATE OF r SKIP LOCKED"
+		if claim != nil {
+			// Lock both while granting the session. SKIP LOCKED avoids waiting on an
+			// agent rejoin that holds its member lock and is settling old replicas.
+			replicaLock += " FOR SHARE OF ag SKIP LOCKED"
+		}
+		// Organization replicas may carry a mutual TLS ingress identity (migration 0030).
+		ingressColumn := "''"
+		if orgApp {
+			ingressColumn = "COALESCE(r.ingress_identity,'')"
+		}
 		err := tx.QueryRow(ctx, `
-SELECT r.replica_id, r.endpoint, r.generation
+SELECT r.replica_id, r.endpoint, r.generation, `+ingressColumn+`
 FROM app_replicas r
-JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AND ag.expires_at > now()
-WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity
+JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AND ag.expires_at > clock_timestamp()
+WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity`+revisionFilter+`
 ORDER BY r.held, r.replica_id
 LIMIT 1
-FOR UPDATE OF r SKIP LOCKED`, app, specSHA256).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation)
+`+replicaLock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if claim != nil {
+				waiting = true
+				return queueGrant(ctx, tx, claim, m, app)
+			}
 			return ErrNoCapacity
 		}
 		if err != nil {
@@ -39,23 +131,63 @@ FOR UPDATE OF r SKIP LOCKED`, app, specSHA256).Scan(&a.ReplicaID, &a.Endpoint, &
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now())`,
+INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at, upstream_touched)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false)`,
 			a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch)
+		if err == nil && claim != nil {
+			err = consumeGrant(ctx, tx, m, claim, a, revision)
+			wroteClaim = err == nil
+		}
 		return err
 	})
 	if err != nil {
-		return Admission{}, err
+		if !wroteClaim || errors.Is(err, pgx.ErrTxCommitRollback) || ctx.Err() != nil {
+			return Admission{}, err
+		}
+		recovery, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if !s.committedGrantClaim(recovery, m, claim, a) {
+			return Admission{}, err
+		}
+	}
+	if waiting {
+		return Admission{}, ErrNoCapacity
 	}
 	return a, nil
 }
 
 // Connected starts the usage clock once both client and upstream handshakes succeeded.
 func (s *Store) Connected(ctx context.Context, m Member, sessionID string) error {
+	return s.connected(ctx, m, sessionID, false)
+}
+
+// beginUpstream records possible contact before the gateway sends anything to the replica.
+// A grant must have time left for the entire dial before the abandonment sweep can recycle it.
+func (s *Store) beginUpstream(ctx context.Context, m Member, sessionID string, granted bool, dialTimeout time.Duration) error {
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-UPDATE app_sessions SET state='connected', started_at=now()
-WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`, sessionID, m.ID, m.Epoch)
+UPDATE app_sessions SET upstream_touched=true
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'
+  AND (NOT $4 OR admitted_at+make_interval(secs => $5)>clock_timestamp())`,
+			sessionID, m.ID, m.Epoch, granted, (grantHandshakeTimeout - dialTimeout).Seconds())
+		if err == nil && tag.RowsAffected() != 1 {
+			return ErrFenced
+		}
+		return err
+	})
+}
+
+func (s *Store) connected(ctx context.Context, m Member, sessionID string, granted bool) error {
+	query := `
+UPDATE app_sessions SET state='connected', started_at=now(), upstream_touched=true
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`
+	args := []any{sessionID, m.ID, m.Epoch}
+	if granted {
+		query += " AND admitted_at+make_interval(secs => $4)>clock_timestamp()"
+		args = append(args, grantHandshakeTimeout.Seconds())
+	}
+	return s.inTx(ctx, m, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -66,18 +198,18 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`
 	})
 }
 
-// Release ends a session exactly once: usage row, held decrement and, when the upstream was
-// touched and the app restarts after each session, draining the replica. A session already
-// ended by a sweep returns nil without a second usage row.
+// Release ends a session exactly once. After possible upstream contact, incomplete setup
+// requires a restart even under reuse. A completed setup follows the app's recycle policy.
 func (s *Store) Release(ctx context.Context, m Member, sessionID, reason string, touched bool) error {
 	if reason == "" {
 		return errors.New("appdir: release reason required")
 	}
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		var state, replica string
+		var recordedTouch bool
 		err := tx.QueryRow(ctx, `
-SELECT state, replica_id FROM app_sessions
-WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 FOR UPDATE`, sessionID, m.ID, m.Epoch).Scan(&state, &replica)
+SELECT state, replica_id, upstream_touched FROM app_sessions
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 FOR UPDATE`, sessionID, m.ID, m.Epoch).Scan(&state, &replica, &recordedTouch)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrFenced
 		}
@@ -100,8 +232,8 @@ ON CONFLICT (session_id) DO NOTHING`, sessionID); err != nil {
 		_, err = tx.Exec(ctx, `
 UPDATE app_replicas
 SET held = held - 1, updated_at = now(),
-    state = CASE WHEN $2 AND restart_after_session AND state='ready' THEN 'draining' ELSE state END
-WHERE replica_id=$1 AND state NOT IN ('lost','removed')`, replica, touched)
+    state = CASE WHEN $2 AND (restart_after_session OR $3) AND state='ready' THEN 'draining' ELSE state END
+WHERE replica_id=$1 AND state NOT IN ('lost','removed')`, replica, touched || recordedTouch, state == "admitted" || reason == "handshake_failed")
 		return err
 	})
 }

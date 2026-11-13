@@ -39,8 +39,26 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def run(binary, spec_path, migrations, *, cpu, container_id, run_id, workdir, pg_bin):
-    """Deploy via API, serve twice, verify generations/usage, retire and stop all children."""
+def run(
+    binary,
+    spec_path,
+    migrations,
+    *,
+    cpu,
+    container_id,
+    run_id,
+    workdir,
+    pg_bin,
+    pilot_fixture=None,
+    pilot_fixture_sha256=None,
+):
+    """Deploy through the API, verify sessions and usage, and settle owned resources."""
+    if (pilot_fixture is None) != (pilot_fixture_sha256 is None):
+        raise ValueError("s5_fixture_and_digest_required")
+    if pilot_fixture is not None:
+        from infra.validation import s5_moshi
+
+        pilot_pcm = s5_moshi.read_fixture(pilot_fixture, pilot_fixture_sha256)
     spec = json.loads(spec_path.read_text())
     binary = str(binary.resolve())
     validation = json.loads(subprocess.check_output([binary, "validate", "--spec", str(spec_path)]))
@@ -113,6 +131,18 @@ def run(binary, spec_path, migrations, *, cpu, container_id, run_id, workdir, pg
                 query,
             ).strip()
 
+        def retire():
+            api("DELETE", "/v1/apps/" + spec["name"], key)
+            wait(lambda: sql("SELECT count(*) FROM app_replicas WHERE state <> 'removed'") == "0")
+            if sql("SELECT count(*) FROM app_sessions WHERE state <> 'ended'") != "0":
+                raise ValueError("open_sessions_after_retirement")
+            try:
+                with socket.create_connection(("127.0.0.1", spec["port"]), timeout=1):
+                    raise ValueError("model_listener_survived_retirement")
+            except OSError:
+                pass
+            report.update(retired=True, model_listener_stopped=True)
+
         try:
             pg("initdb", "-D", str(pgdata), "-U", "postgres", "-A", "trust", "--no-locale")
             pg(
@@ -159,9 +189,10 @@ def run(binary, spec_path, migrations, *, cpu, container_id, run_id, workdir, pg
             if not cpu:
                 agent += ["--slot-gpus", "0", "--gpu-type", "H100"]
             spawn("agent", agent)
-            spawn(
-                "gateway", ["durable-gateway", "--id", "s3-gateway", "--listen", "127.0.0.1:8080"]
-            )
+            gateway = ["durable-gateway", "--id", "s3-gateway", "--listen", "127.0.0.1:8080"]
+            if pilot_fixture is not None:
+                gateway += ["--queue-timeout", f"{s5_moshi.QUEUE_SECONDS}s"]
+            spawn("gateway", gateway)
 
             def ready(generation):
                 return (
@@ -173,6 +204,45 @@ def run(binary, spec_path, migrations, *, cpu, container_id, run_id, workdir, pg
                 )
 
             timeout = spec["health"]["startup_timeout_s"] + 90
+            if pilot_fixture is not None:
+                report.update(app=spec["name"], fixture_sha256=pilot_fixture_sha256)
+
+                def run_session(*, saturation):
+                    return asyncio.run(
+                        s5_moshi.session(
+                            "ws://127.0.0.1:8080" + deployed["session_path"],
+                            {"Authorization": "Bearer " + key},
+                            moshi_probe.SphnCodec(),
+                            pilot_pcm,
+                            saturation=saturation,
+                        )
+                    )
+
+                try:
+                    report["stage"] = "initial_model_readiness"
+                    wait(lambda: ready(1), s5_moshi.STARTUP_SECONDS)
+                    s5_moshi.run_rehearsal(
+                        report,
+                        run_session,
+                        ready,
+                        wait,
+                        sql,
+                        lambda: api("GET", "/v1/usage/sessions", key),
+                    )
+                finally:
+                    try:
+                        retire()
+                    except Exception as exc:
+                        report["retirement_error_type"] = type(exc).__name__
+                if not report.get("retired"):
+                    raise ValueError("s5_retirement_unconfirmed")
+                report.update(
+                    status="pass",
+                    restart_after_each_session=True,
+                    gpu_baseline_checked_by_agent=not cpu,
+                )
+                return report
+
             report["stage"] = "initial_model_readiness"
             wait(lambda: ready(1), timeout)
             for generation in (1, 2):
@@ -218,24 +288,20 @@ def run(binary, spec_path, migrations, *, cpu, container_id, run_id, workdir, pg
             )
             if report["session_generations"] != "1,2":
                 raise ValueError("session_generation_mismatch")
-            api("DELETE", "/v1/apps/" + spec["name"], key)
-            wait(lambda: sql("SELECT count(*) FROM app_replicas WHERE state <> 'removed'") == "0")
-            if sql("SELECT count(*) FROM app_sessions WHERE state <> 'ended'") != "0":
-                raise ValueError("open_sessions_after_retirement")
-            try:
-                with socket.create_connection(("127.0.0.1", spec["port"]), timeout=1):
-                    raise ValueError("model_listener_survived_retirement")
-            except OSError:
-                pass
-            report["model_listener_stopped"] = True
+            retire()
             report.update(
                 status="pass",
                 restart_after_each_session=True,
-                retired=True,
                 gpu_baseline_checked_by_agent=not cpu,
             )
         except Exception as exc:
             report["error_type"] = type(exc).__name__
+            if (
+                pilot_fixture is not None
+                and isinstance(exc, ValueError)
+                and str(exc).startswith("s5_")
+            ):
+                report["failure"] = str(exc)
         finally:
             cleanup = True
             for child in reversed(children):
@@ -269,7 +335,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--spec", type=Path, required=True)
-    parser.add_argument("--migrations", type=Path, nargs=2, required=True)
+    parser.add_argument("--migrations", type=Path, nargs="+", required=True)
+    parser.add_argument("--pilot-fixture", type=Path)
+    parser.add_argument("--pilot-fixture-sha256")
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--container-id", required=True)
     parser.add_argument("--run-id", required=True)

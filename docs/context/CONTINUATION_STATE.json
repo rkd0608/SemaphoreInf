@@ -1,1118 +1,1329 @@
 {
- "schema_version": 1,
- "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
- "status": "2026-11-08: S4.1\u2013S4.4 DONE (CPU). S4.5: Modal CPU rehearsal PASSED; GPU attempt 1 FAIL (Kyutai image downloads ~4 GB deps + weights at start; not ready in 1800 s); attempt 2 FAIL in CPU prewarm (exit 1, no GPU used, output not captured). Both S4.5 attempts consumed \u2192 STOPPED for user scope review. All resources cleaned (no sandboxes, cache volume deleted). Reservations $254.309999, not billing. S3 open (attempt 2 + S3.3 decision).",
- "blocker": "User scope decision for S4.5: (a) exception for a 3rd attempt after adding step-output capture and proving prewarm alone on Modal CPU; (b) close S4.5 on rehearsal + attempt-1 allocation evidence; (c) different build-time-installed model image. No run authorized. S3 open.",
- "next_steps": [
-  "Await user decision on S4.5 scope (docs/verification/s45-fleet-result-20261108b.md). Launcher fixes needed regardless: capture each step's stdout/stderr into the report; always write the JSON report on failure. Credentials never transfer; ask fresh for any approved run. S3.1 attempt 2 and S3.3 remain with the user.",
-  "S3.2: diagnose only observed user onboarding blockers, including reported exit vs still-live child shell; resource cleanup is already complete. Preserve original observations and any assistance. Re-run only the bounded needed CPU checks and ask the user to complete/repeat independent steps as appropriate. S3.3: explicitly reconcile literal independent echo + GPU acceptance with consumed two-attempt cap; no waiver, third GPU run or S4 start implied.",
-  "After S3 acceptance/decision, follow conditional S4.1\u20135 (allocator, reachable shared authority, demand scaling/drain, load/cost/stability harness, separately approved two-replica GPU proof), then S5.1\u20133 (named pilot requirements, required controls, week of evidence). Density, continuity, additional transports/regions and MiniCPM-o work remain parked/gated."
- ],
- "constraints": [
-  "User resumed engineering on 2026-11-07 by requesting takeover and continuation of handover 5466081ccdb31198a700ea64. Local ADR-056 base-tier implementation is authorized; MiniCPM-o fixes and further GPU/cloud runs remain paused.",
-  "Keep the same local checkout, including all modified and untracked files. Do not create a worktree, broadly revert/stage/commit, change branches or push unless the user separately requests it.",
-  "The user explicitly prohibited workarounds. Keep the frozen one-session V1 TP1/PP1/DP1 BF16 eager H100 profile. No L4 substitution, quantization, offload, reduced context, weaker pass criteria, hidden owners, forced flags or blind retries.",
-  "Actual confirmed playback, fresh naturally completed audio and advancing native input/output counters in the same identity/epoch are required for a productive continuation claim. Native release is distinct from process/container termination.",
-  "No GPU or cloud job remains owned by completed tests. Register any new long-running command, test container or remote job in active_resources BEFORE starting it; record its ID, owner, deadline and cleanup mechanism. Disable safe_to_handoff until resolved.",
-  "All earlier GPU failures/reservations retained. Current cumulative reserved compute $212.809999 (envelopes, not billed spend); both S3 Moshi authorizations claimed/consumed, second PASS with cleanup. No new GPU/cloud run is authorized. Historical standing Wave-2 instructions do not replace fresh per-run user approval. Each run requires an immutable reviewed plan, single-claim authorization, allowance raise, pre-launch resource registration and settled result; report cumulative reservations and unverified build charges honestly.",
-  "Credentials are used only as process environment for the launcher. Never copy transcripts, credentials, environment values, auth files or tokens into files or handovers. Modal test credentials are not available to a new session: ask the user to provide them for process environment use when a hardware run is due. User correction on 2026-11-07: do not remind the user to revoke the test tokens; they know they are test-only.",
-  "User authorized automatic fresh Codex chats on excessive context, and portable Claude/other-agent handovers. Use the native create_thread tool only after an atomic dispatch claim; preserve default model and existing local project. Confirm successor registration before relinquishing ownership. Never start duplicate writers or bypass automatic review/hook trust.",
-  "User correction on 2026-11-06: do not rerun agent_harness tests for routine messages or unrelated engine/product changes. Run tests relevant to changed behavior; run handover tests only when harness behavior changes or a concrete harness failure warrants them. Do not substitute test counts or handover maintenance for completing Wave 2.",
-  "Engine patch workflow: next patch is 0058 (extension v0.56 today); edit the external candidate at /tmp/semaphore-engine-v032-review; build a scratch tree from base 5917730a plus patches 0001..N with git apply; write the next engine/patches/00NN-*.patch as a/ b/ unified diffs (new files as /dev/null diffs); re-apply it in the scratch tree and cmp every file; append it to engine/manifest.json with per-file patched_sha256 and bump extension_version; refresh engine/state-owners.json source_sha256 for owner classes whose files changed without field changes; regenerate the profile lock with /tmp/semaphore-engine-cpu312-venv/bin/python tools/freeze_wave2_profile.py --write (resolved profile 9ac5b4db... must stay unchanged); verify with tools/prepare_engine_checkout.py and tools/check_engine_inventory.py.",
-  "Engine facts established on H100: vLLM-Omni carries one pipeline request id (role stage0) through all three stages; the stage-1 Talker uses full attention (89 tokens/6 pages at the boundary) and keeps its request in WAITING_FOR_STREAMING_REQ with seeded sampling; stage 2 waits in WAITING_FOR_CHUNK with no KV and a process-local connector endpoint; the frozen profile leaves stage-2 async scheduling to the engine default. The continuation probe follows up with a distinct pinned utterance by default (+same keeps the repeated-question diagnostic); a byte-identical repeat of an unanswered question goes unanswered even unpaused, so never use it as a lifecycle check. The stage-1 Talker request and stage-2 Code2Wav request are captured at the settled boundary (v0.48); Code2Wav's generation runner never recomputes the cached prompt length per chunk, so its worker num_prompt_tokens is stale engine state captured as-is.",
-  "Test commands: engine CPU suite SEMA_ENGINE_SOURCE=/tmp/semaphore-engine-v032-review SEMA_VLLM_SOURCE=/tmp/semaphore-vllm-v032-review SEMA_PROCESSOR_SOURCE=/tmp/semaphore-pinned-processing_minicpmo.py /tmp/semaphore-engine-cpu312-venv/bin/python -m pytest infra/engine/tests -q (1,517 pass; split into halves to keep each run under 10 minutes); validation infra/validation/.venv/bin/python -m pytest infra/validation/tests -q (271); adapters runner/.venv/bin/python -m pytest -c adapters/pyproject.toml adapters/tests (69); lint runner/.venv/bin/ruff. Some pre-existing engine test files show newer ruff RUF043/RUF059 findings that predate this work.",
-  "User direction 2026-11-07 (ADR-056): base tier is black-box containers; never require a particular engine, architecture or protocol; no model names in base-tier platform code; deeper integration is opt-in, never a gate.",
-  "User instruction 2026-11-07: when the 5-hour usage limit reaches ~90%, prepare a fresh handoff and stop work.",
-  "Latest user instruction 2026-11-08: scope all remaining tasks and prepare a fresh Claude Code manual handoff; release writer ownership after immutable packet preparation and stop. Claude must claim using a distinct stable session ID before editing in the same checkout. No GPU approval, acceptance waiver, automatic Claude launch or S4 start is implied. All active resources resolved after preserving partial human-test observations."
- ],
- "evidence": [
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261106b.json",
-   "sha256": "0a011f62be413e20fbce7acc22874dfbe11b4c9fd93560545ee93c0e3861419d",
-   "claim": "Latest H100 run failed at initial worker readiness; exact-image CPU passed; all owned cleanup confirmed. No..."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261106.json",
-   "sha256": "21d5e4a6556f5d210b0e610f1f744331964dc09669fee07f95ef4aac1df0d460",
-   "claim": "Earlier v0.27 H100 failure at the incorrect media-field append binding, reproduced locally and corrected in..."
-  },
-  {
-   "path": "infra/engine/qualification/single-session-v1.resolved.json",
-   "sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
-   "claim": "Frozen unchanged single-session H100 development profile; not a measured production admission profile."
-  },
-  {
-   "path": "docs/verification/worker-readiness-diagnostics-20261106.md",
-   "sha256": "a6504f1e6134bec5be2f98c83723afe712d4a60946b562ca5813225b7bf4b85e",
-   "claim": "Read-only reason/phase propagation, pinned source/conditional sequencing evidence, 1122 engine CPU / 194 va..."
-  },
-  {
-   "path": "engine/patches/0031-turn-latch-readiness-evidence.patch",
-   "sha256": "7311bcb9618cbdd5b1e6c41c66b4a6db77360b975dbd38f36036b9e679ec7643",
-   "claim": "Bounded non-blocking turn-latch evidence on readiness refusal; no semantic change."
-  },
-  {
-   "path": "docs/verification/turn-latch-readiness-evidence-20261106.md",
-   "sha256": "7ec02293e020108ef5c48c517b64bcd1fb0822cc250fb8aed335214ffff921be",
-   "claim": "Static elimination analysis of the retained H100 inventory, v0.30 change, verification and the unauthorized..."
-  },
-  {
-   "path": "infra/engine/qualification/single-session-v1.lock.json",
-   "sha256": "9e53b121b996797ec188206fb4878d89e2f9f59ad7c2d4ad019555b0c02fb666",
-   "claim": "v0.56 profile lock with frozen resolved profile 9ac5b4db... unchanged."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261106c.json",
-   "sha256": "23efede9cf03d14df4dabac4b7852925f585344644dda632194b760889c45f03",
-   "claim": "v0.30 H100: readiness held, Stage0 host settlement passed with validated receipt, export refused audio_cach..."
-  },
-  {
-   "path": "docs/verification/settlement-capture-h100-result-20261106c.md",
-   "sha256": "b7e7cc4821b876b7602d68e68748c80730c4d2cdb774d13a0a8be60101a8c337",
-   "claim": "Result analysis, sizing root cause, correction specification and budget state."
-  },
-  {
-   "path": "docs/verification/wave2-campaign-20261106.md",
-   "sha256": "fee0531d77b26f166ded4bace55c7c778a0e776944be25cdfffd96caa0f85b46",
-   "claim": "Campaign through v0.55: native release passes on exact H100 after patches 0054-0056; cumulative reserved $1..."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261106m.json",
-   "sha256": "d229ec557fd7c11cddb376bf9381f1548251db9e9bd106bf13b7612f2ae47c41",
-   "claim": "Gate 9: all three components captured and resident resume on exact H100; post-resume model listened (no fre..."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261106j.json",
-   "sha256": "7ad91248f0e6b4e5c9b1e3a10e4fea9ed405947e144ab4bff5f4c670877723c7",
-   "claim": "Gate 6b: first duplex-window AR KV capture on H100; sweep-mode inventory location."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-ab-20261106b.json",
-   "sha256": "e8ed255b025e40c5615595deb81bff1eb512ea6f2d208dba0bcd3f1c4b9a9120",
-   "claim": "Continuation A/B: failure isolated to settlement at an already-closed model turn; capture excluded."
-  },
-  {
-   "path": "docs/adr/0055-model-neutral-state-provider-contract.md",
-   "sha256": "ac1ce1e65410206f8b45324fd1a8b9d18a2b626ac5013adffe27ec8a9acdb54d",
-   "claim": "Proposed model-neutral state-provider contract, tiers, conformance kit and the MiniCPM-o mapping (stage-1/2..."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-control-20261106.json",
-   "sha256": "ff4c18646e0904c37d93840dd0999cab30b355d4564e7f953df5804e17b1376c",
-   "claim": "Closure-only control fails like settlement (1/3 each); identical boundary evidence; settlement exonerated."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-control-20261106b.json",
-   "sha256": "6e49ca19e9f604d80077fb71a3fa59e381e57950761a93bec020785ee6ad5b5a",
-   "claim": "Trailing silence did not restore answers (1/3 each arm type); starvation refuted; workload-linked non-respo..."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-00-unpaused-closure.json",
-   "sha256": "311534bb646bd7599fe1cc0fc48529d6797ba58eef1daee2cb653a743b8dc3e6",
-   "claim": "Parallel single-arm H100 run: unpaused_closure (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-01-closure-resume-distinct.json",
-   "sha256": "efdb9ffd127d5598e3c0a42ad58596eb8cbb52b76a69ac79f652c603d7615c75",
-   "claim": "Parallel single-arm H100 run: closure_resume+distinct (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-02-unpaused-closure-distinct.json",
-   "sha256": "5eca968a0e54409f15f47f9e5d0afc5ed940fc21322c4d2ec33171be9af65489",
-   "claim": "Parallel single-arm H100 run: unpaused_closure+distinct (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-03-unpaused-closure.json",
-   "sha256": "59432f3e7fcdae7516b17378fab5d693731ebb032dbd4fc9c613cd1ca01c6ece",
-   "claim": "Parallel single-arm H100 run: unpaused_closure (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-04-closure-resume-distinct.json",
-   "sha256": "f5f7050c7e674bba2a6dd6184d67c22b64692ee00b1eb9e6d6e1d307b475d980",
-   "claim": "Parallel single-arm H100 run: closure_resume+distinct (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-05-unpaused-closure-distinct.json",
-   "sha256": "3a57f158ea586be3bd801465685818f322f2bf1a7eec30077051bf61d3e44099",
-   "claim": "Parallel single-arm H100 run: unpaused_closure+distinct (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-06-unpaused-closure.json",
-   "sha256": "72b3802f0e97544ca165cfc087bd05bc24b2c8e68a427ecd8cfae5ba6a4d61eb",
-   "claim": "Parallel single-arm H100 run: unpaused_closure (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-07-closure-resume-distinct.json",
-   "sha256": "df3e8b2e6b0838e7caf57e9f0d176d96dff5bcd4c77ddf789c3a58f72b6d47ca",
-   "claim": "Parallel single-arm H100 run: closure_resume+distinct (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-08-unpaused-closure.json",
-   "sha256": "c5816526dc0682e90743c36332cf51b6bce7a45ed0feec112ef990f62cd4dcc7",
-   "claim": "Parallel single-arm H100 run: unpaused_closure (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "docs/verification/gpu-continuation-arm-20261106-09-closure-resume.json",
-   "sha256": "03e8349a19beef82bd363f577076bb6e13736af9bd7aadb03395e8f7c4d1366e",
-   "claim": "Parallel single-arm H100 run: closure_resume (see wave2-campaign-20261106.md, 'Resolved' section)."
-  },
-  {
-   "path": "engine/patches/0044-talker-model-state-component.patch",
-   "sha256": "19c26f790954230846b583fd7a0a90d84b051c8f5199196f507f9e2cb6eee23d",
-   "claim": "Talker model-state component, Code2Wav boundary evidence and paused-core routing (CPU-tested)."
-  },
-  {
-   "path": "docs/verification/talker-model-state-component.md",
-   "sha256": "8fc2dd8fc4fe0a9890da77b8e403bdb2f08ca35729b6aef9ee319dec559906b5",
-   "claim": "Scope, evidence and gaps of patches 44-45 (Talker model state, Talker KV, Code2Wav evidence)."
-  },
-  {
-   "path": "adapters/src/semaphore_adapters/minicpmo_state.py",
-   "sha256": "91a4086f8a809025f1bd03dd6654b1a110b57e44eaa4860a5c714aa4d9a37a21",
-   "claim": "ADR-055 MiniCPM-o model package: 10 components, Stage0 x3, Talker state/KV/request and Code2Wav request cap..."
-  },
-  {
-   "path": "engine/patches/0045-talker-kv-component.patch",
-   "sha256": "8969d2602982e4913a815d06b638f41306bd10b6d353f984b6183643a82dbdd2",
-   "claim": "Talker KV component via the AR KV codec with a Talker binding kind; stage-1 worker boundary (CPU-tested)."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261107a.json",
-   "sha256": "c7dacfec8f4b0ff8d950222778e7408f6661a14804e50d3f277e29f5db153e03",
-   "claim": "H100 v0.45: Talker model state and Talker KV captured at the settled boundary; request shapes recorded; Cod..."
-  },
-  {
-   "path": "engine/patches/0046-pipeline-request-identity-and-request-shape.patch",
-   "sha256": "61e23dca92a6d661ddb65797bc671027e1c75df9ab6b35ec1563e97c794153dc",
-   "claim": "Pipeline request identity for stage routes; value-free native request shape diagnostic."
-  },
-  {
-   "path": "engine/patches/0047-per-stage-capture-policy.patch",
-   "sha256": "ad03d9d8cdfefd62d3c22e49f8cebacf0af092b7fe28a89aac6f34394de581c0",
-   "claim": "Per-stage scheduler policy for capture routes (CPU-tested)."
-  },
-  {
-   "path": "engine/manifest.json",
-   "sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
-   "claim": "v0.56 manifest: 57 patches / 64 files reproduce; patch 0057 window-reanchor log line (no behaviour change)...."
-  },
-  {
-   "path": "engine/patches/0048-stage12-request-components.patch",
-   "sha256": "081294ce8b5b2268e8c82b9d4550a55c9256adaacc1729b9c068b02c966e93ad",
-   "claim": "Talker and Code2Wav request components: per-stage request codec profiles (Stage0 bytes unchanged), classifi..."
-  },
-  {
-   "path": "docs/verification/stage12-request-components.md",
-   "sha256": "ea047739d52bef8bd40d5b736f8a361d287a05611581c42029288f1f9ea3c512",
-   "claim": "Scope, buffer classification with source evidence, review fixes, H100 results (v0.47, v0.48) and gaps of pa..."
-  },
-  {
-   "path": "engine/patches/0049-code2wav-worker-prompt-length.patch",
-   "sha256": "94f03f203fd265acaf31a271b669f92c17192db15f7e1744172894c224e42423",
-   "claim": "Code2Wav profile captures and restores the generation runner's stale cached num_prompt_tokens exactly (from..."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261107b.json",
-   "sha256": "04c2610becf1b67b914b4315aaa9caf0ecc3147363b17cd52a5b3c328ccdfc55",
-   "claim": "H100 v0.47: Talker request captured (218,750 B), Code2Wav evidence passed (patch 47 confirmed), resume + di..."
-  },
-  {
-   "path": "docs/verification/gpu-settlement-capture-20261107c.json",
-   "sha256": "9c7d0e0c4e97d158675c5e81db7412cf873e27518b3c206ea650861f40f81971",
-   "claim": "H100 v0.48 PASS: Stage0 + all five stage-1/2 components (incl. Talker request 218,654 B and Code2Wav reques..."
-  },
-  {
-   "path": "docs/verification/restore-spike-design.md",
-   "sha256": "26922980e3d0c792d7c43557d54daacc91b2148f8347659bea0bfc8757e8de8f",
-   "claim": "Parked design of the exact all-stage engine-state restore spike (in-process replacement), with per-stage ga..."
-  },
-  {
-   "path": "docs/verification/wave2-scope-control.md",
-   "sha256": "a2849c1e38b0026f3b54e0a622d4363dc28bbb44780869cfefbdb987e9fb1284",
-   "claim": "Scope control; decisions through 2026-11-07 evening: pause MiniCPM Gate A, build the general platform and o..."
-  },
-  {
-   "path": "docs/context/STATUS.md",
-   "sha256": "a2197f46e32b01e0a36b12230c9416bcc2205021b0c58dde89ed45f0955a03d3",
-   "claim": "Implementation-ready local B5 path and proposed reservation; no real provider/GPU qualification or spend cl..."
-  },
-  {
-   "path": "docs/verification/resident-session-release.md",
-   "sha256": "b499fd7a0aa0a3be23c190c42e755d2a875a165fb6e920de92f3ac36e4f646e3",
-   "claim": "Release design, H100 gates through v0.55 (first native release PASS), diagnoses and patches 0054-0056."
-  },
-  {
-   "path": "engine/patches/0050-independent-resident-session-release.patch",
-   "sha256": "5403c81331442f928ce48cdb230bdad38180244e1410661f7fd56dfc29be6102",
-   "claim": "Reproducible post-finish retirement and independent per-stage plus frontend release observation on unchange..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107.json",
-   "sha256": "c5f25a39e1c34ad131daca3f5d9b406c467a0faca786d6d20a3ee9f61a915af7",
-   "claim": "Offline v0.49 exact-H100 plan with mandatory native release and one $1.266667 envelope; no cloud contacted..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107.json",
-   "sha256": "e7738fa2934af56c7929d869779a65f7ab52f8be71c10e422da268c3a49a7b2e",
-   "claim": "Exact H100 v0.49: serving/history, settled capture and resident distinct follow-up pass; required native re..."
-  },
-  {
-   "path": "engine/patches/0051-close-request-identity-union.patch",
-   "sha256": "563f4913537bfa9e7b50fe9f6f8e59951600ccbab8a584f58a8d122d66ff9366",
-   "claim": "Canonical manager request-ID union; strict utility duplicate validation and per-stage cleanup remain unchan..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107b.json",
-   "sha256": "3901c78a294e5a8a26fefeb9df5627f9fe54cce634995368955660bd837418ff",
-   "claim": "Offline v0.50 mandatory-release exact-H100 plan; single $1.266667 envelope; no cloud contact by plan."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107b.json",
-   "sha256": "25c55676d892dde01ff57e593a4d70b38aeec66ea7fd27250e39f6bbc6320225",
-   "claim": "Exact H100 v0.50 still fails native close-list validation after manager union correction; serving/capture/p..."
-  },
-  {
-   "path": "engine/patches/0052-private-request-list-shape-diagnostics.patch",
-   "sha256": "346a79449a66113c64306752366a3beab3dbf40198c140782fd00e06b6a5a9d1",
-   "claim": "No denial or accepted-bound changes; invalid list failures report only kind/count/duplicate count or invali..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107c.json",
-   "sha256": "32e6e0cbf13bb047171f5d163bd59dbb9fafe80079f8a4aaff6646c5650a268d",
-   "claim": "Offline v0.51 single-claim close-shape diagnostic; exact-image CPU diagnostic canary required before H100...."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107c.json",
-   "sha256": "bca1e9f569066fce0756c98613f513e64a05ce6736ab4997b0940d9457206ae7",
-   "claim": "Exact H100 v0.51 precise close failure is count=0. Serving/capture/productive resident continuation pass; n..."
-  },
-  {
-   "path": "engine/patches/0053-ordered-close-snapshot-before-teardown.patch",
-   "sha256": "7e848513ffa685e8240478f1068d7ce98365517edea405aa6b130f2194e641ef",
-   "claim": "Actual ordered close delegates manager teardown before resource IDs are pruned; mailbox stops after close,..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107d.json",
-   "sha256": "adfc4ffc1671c2e20a6335c2a04250736a7d60700c8330328564e6c31434d7f6",
-   "claim": "Offline exact-H100 v0.52 mandatory-release plan with request-shape and ordered-close-handoff CPU canaries;..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107d.json",
-   "sha256": "58c0840ee94a5b41963fd094688371773805954400483b7b13c054dcea439e26",
-   "claim": "Exact H100 v0.52 FAIL at stage-2 finished_output_ledger after ordered close reaches census; serving/capture..."
-  },
-  {
-   "path": "engine/patches/0054-per-stage-finished-output-ledger.patch",
-   "sha256": "f61284007c821f06f0e8f87d75287332e3df989dc4e4c9d7145170ced0b58648",
-   "claim": "Per-stage finished-output ledger census: stages 0/1 require an existing empty ledger, stage 2 exactly None..."
-  },
-  {
-   "path": "engine/patches/0055-exhaustive-release-census-report.patch",
-   "sha256": "46de50eaae18cfbba1e9602bf0504070d93587040c97a6f16fb73fd077bb96c7",
-   "claim": "A failed release census reports every refusing owner across stages and frontend in one run; unchanged fail-..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107e.json",
-   "sha256": "7b13dee12078ff520cce1b32128448cfae27dfc7707c474cf420728a2c9b0e35",
-   "claim": "Offline exact-H100 v0.54 mandatory-release plan with request-shape, ordered-handoff and census-report CPU c..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107e.json",
-   "sha256": "6c084d83f03b6da8d07ec14aef92357a1333a97b0976a95af9fa4d0db0fc2d30",
-   "claim": "Exact H100 v0.54 FAIL: canaries, serving/history, capture and productive resident continuation pass; census..."
-  },
-  {
-   "path": "engine/patches/0056-release-census-source-identities.patch",
-   "sha256": "eb4528a48e726c25ce0bdfcf232bdd2879ef5473247466b704d067f10eae9445",
-   "claim": "Census accepts only source-derived identities: pinned sender module, stage-1 configured async-chunk sender,..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-plan-20261107f.json",
-   "sha256": "ee9225222be9d72a4e11a64ffb149d26acdac4026d6e5779d89bb1643640449d",
-   "claim": "Offline exact-H100 v0.55 mandatory-release plan with four installed CPU canaries; one $1.266667 envelope; n..."
-  },
-  {
-   "path": "docs/verification/gpu-native-release-20261107f.json",
-   "sha256": "59b4fd38cc9bb7fbddfd9b12e99495509c3fba1d1cd5a186210948b59fefabdd",
-   "claim": "Exact H100 v0.55 PASS: canaries, serving/history, capture, productive resident continuation and mandatory n..."
-  },
-  {
-   "path": "docs/verification/gate-a-plan.md",
-   "sha256": "0653182d946559a662b419b9bf56c9b6237dc152e91817098ce293a931035e90",
-   "claim": "Gate A plan, tooling, review, and R1 result: fail at 483 s on input cadence with per-session Talker slowdow..."
-  },
-  {
-   "path": "engine/patches/0057-duplex-window-reanchor-log.patch",
-   "sha256": "f540482d90d336a5defd6844e5402f8fbc8d99cda3c15d87c56f40f945c2fb77",
-   "claim": "One value-free INFO line per applied Stage-0 duplex window compaction (count, delta) for Gate A observabili..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-plan-20261107-r1.json",
-   "sha256": "46d3d36b35cf4969b1b2b1a17a3b147857dba08914a79b4b2775623a9b250056",
-   "claim": "Offline exact-H100 v0.56 Gate A R1 plan: 900 s continuous session, mandatory release, slot reuse, five in-i..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-plan-20261107-r1b.json",
-   "sha256": "28d8ee1f571966f97ae72477ad0a7137279739706846dfa4107bd7c7beac5326",
-   "claim": "Offline Gate A R1 relaunch plan after the HARNESS fix (bundle 103 files); $4.183333 envelope; no cloud cont..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-20261107-r1.json",
-   "sha256": "d9bf10c0a3d37886d5c9e008d5603297e2e677a36d4eabb38a756580d9138dac",
-   "claim": "Gate A R1 first claim FAIL before GPU: CPU prepare wrote no report because checkpoint_continuous.py was not..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-20261107-r1b.json",
-   "sha256": "e69ac4e33bc1f3ead2bbb88fa5cce5ab1f90934c15a745c32de1a61a2ca9c346",
-   "claim": "Gate A R1 relaunch FAIL before GPU: installed CPU canary exited non-zero (cause hidden by truncated stderr..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-plan-20261107-r1c.json",
-   "sha256": "a68d3eb431ec824d55d80bdb6798f64d02fa7c1d3d3847c301a5aa9928560420",
-   "claim": "Offline Gate A R1 plan after the correctness review (bundle 103 files); $4.183333 envelope; no cloud contac..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-20261107-r1c.json",
-   "sha256": "a27abd83554693fece9c2b729ac351a6a8d060d3b62aee7fc327ee7ea338839c",
-   "claim": "Exact H100 v0.56 Gate A R1 FAIL at 482.8 s: input_cadence_gap; native release and slot reuse pass; Talker p..."
-  },
-  {
-   "path": "docs/verification/gpu-gate-a-20261107-r1c-engine.log",
-   "sha256": "536d15a7462247931106ec4833d6c8eea3aaf15a9d11dad17f9a615a01ae27c7",
-   "claim": "Full R1 engine log (338 lines) read from the cache volume: per-turn OmniTiming only; no warnings or errors..."
-  },
-  {
-   "path": "docs/plan/10-general-platform-qwen.md",
-   "sha256": "7048404be31e8be279d972bad0e47b6104e077a8eede848a86d6f22e256b41ec",
-   "claim": "Plan 10 (M1-M3 done, superseded in direction by plan 11; pieces reused)."
-  },
-  {
-   "path": "adapters/src/semaphore_adapters/model_package.py",
-   "sha256": "d39fa87d3fcfb2b2208e57b25f4257cac9f5656b0da2fccb74457ab2c6ae6970",
-   "claim": "Model package format, validator, engine_config and serve_command (M1)."
-  },
-  {
-   "path": "adapters/packages/qwen3_omni.json",
-   "sha256": "f40d5d2909bb61f9960135718e60ac58c333f9ee11949ea3f843965ba9570735",
-   "claim": "Qwen3-Omni package: pinned model/engine, 2x H100, client-commit turns, process-restart release."
-  },
-  {
-   "path": "adapters/packages/minicpmo_4_5.json",
-   "sha256": "9a0368ed7cce6b233ff6d5d79a54a7f05b5530e1af8fe2486cadc1115ce37149",
-   "claim": "MiniCPM-o package: frozen profile by digest, patched engine, native-verified release."
-  },
-  {
-   "path": "pkg/agent/engine_restart.go",
-   "sha256": "3dcab00d4fbd04661798485c689601f533e06f25677e86959ce5baf859183811",
-   "claim": "Existing restart/baseline supervisor with bounded cancellation-safe stop, optional output and parent enviro..."
-  },
-  {
-   "path": "cmd/sema-enginectl/main.go",
-   "sha256": "ac34b51b60074d0ff72d111c1813c412eff738b4e4e157b9bd16e10fd1ef0e53",
-   "claim": "M3: supervisor CLI with token-protected loopback restart/status."
-  },
-  {
-   "path": "infra/validation/package_job.py",
-   "sha256": "11af7c951f5802e7055285f73a93ad2afe9b9c82fbafa6b2d9b0c26373f36f72",
-   "claim": "M3: in-container package job (prepare, GPU serve, restart release, slot reuse)."
-  },
-  {
-   "path": "infra/validation/package_run.py",
-   "sha256": "48865fa690fcf312ef3518f1b811be8552b2bfe16b45508f245df18b587a4ac5",
-   "claim": "M3: package launcher (offline plan, package-pinned single-use claim, exact GPUs, status before cleanup)."
-  },
-  {
-   "path": "docs/verification/gpu-qwen-smoke-plan-20261107.json",
-   "sha256": "d43121659609ff037d2a452cc1861358376b2f195eb0db4fdedf752dcfc44541",
-   "claim": "Offline Qwen3-Omni smoke plan: H100!:2, $8.916667 envelope; no cloud contacted by this plan."
-  },
-  {
-   "path": "docs/verification/gpu-qwen-smoke-20261107.json",
-   "sha256": "f8de96236c9967b26bfb84de4d901fc82df57748560e0ccbb9bd9f9852f115c7",
-   "claim": "Qwen smoke attempt 1 FAIL in GPU phase before engine start (supervisor exec bit); CPU prepare passed; sandb..."
-  },
-  {
-   "path": "docs/context/PRODUCT_VISION.md",
-   "sha256": "37619e4926807a322435ac201aa2e315cd70b8bdbc734a0e832a0d8ff5d9fe37",
-   "claim": "Product vision updated 2026-11-07: any realtime model as a container (black-box base tier, ADR-056) plus op..."
-  },
-  {
-   "path": "docs/adr/0056-black-box-realtime-app-contract.md",
-   "sha256": "4d856981a00d816c1cf16b8376d0f1b86df47ec08fad50bfeb1177899cb7f87d",
-   "claim": "ADR-056: black-box realtime app contract (base tier), accepted 2026-11-07."
-  },
-  {
-   "path": "docs/plan/11-black-box-app-platform.md",
-   "sha256": "b2300f4bccc0a459ae3b3f9fedb0862e09ff4158ec529a13b79bdebdc02b6049",
-   "claim": "B2-B4 CPU proofs and B5 executable preflight complete locally; real run approval/canaries/GPUs remain. Upda..."
-  },
-  {
-   "path": "pkg/appspec/appspec_test.go",
-   "sha256": "801ba57893938335bfd06d5403703cda09a7f6a38f52dca04b1fe4751d32584c",
-   "claim": "Parser/refusal/default/example tests and digest default/command identity checks pass under the full race su..."
-  },
-  {
-   "path": "pkg/appspec/appspec.go",
-   "sha256": "8001f64c79548f30d07b3becd282bc65ddab3536462f847eba1f4e5f329ed902",
-   "claim": "Engine-independent bounded app validator plus canonical defaulted spec digest for operator receipt binding."
-  },
-  {
-   "path": "apps/examples/qwen3_omni.json",
-   "sha256": "4767af8755a322412cce32399674b540e0fd3e9e388adc5f3efd6c63bd940848",
-   "claim": "Qwen app spec serving the pinned local snapshot path with --served-model-name."
-  },
-  {
-   "path": "apps/examples/README.md",
-   "sha256": "6f4106904e8d7a2112862eba5f3d3ef95c0b3c5ce37fdc32e07af29270aefb14",
-   "claim": "Validated app specs with defaults, Qwen limits and actual CPU echo proof links."
-  },
-  {
-   "path": "docs/verification/black-box-app-spec.md",
-   "sha256": "088ac4b3e918b5f61dfda86737d046f8afbc90134f3f2e46cf33bec64e49e690",
-   "claim": "Local B1 implementation, passing full Go race suite and vet; B2-B5 limits and next path."
-  },
-  {
-   "path": "docs/context/README.md",
-   "sha256": "427264db6948521d08ed2b33660a60774b66642c5b8dfa5b8e4d687e766a8852",
-   "claim": "Latest executable B5 launcher/probe local preflight and pending approval/credentials ahead of historical en..."
-  },
-  {
-   "path": "apps/examples/echo.json",
-   "sha256": "ba7e43bcac0ae75fb578700458db3876a27d0ed959ee1c4474861cc04a5803a4",
-   "claim": "Pinned CPU echo app spec, embedded fixture source and no model/engine contract."
-  },
-  {
-   "path": "apps/echo/server.py",
-   "sha256": "52f24445fe93efcfb443c052ead50e33a99f74c5cc57fbc49fe2058585ebd7b5",
-   "claim": "Weights-free Python stdlib HTTP/WebSocket echo fixture; source matches embedded command."
-  },
-  {
-   "path": "apps/echo/README.md",
-   "sha256": "e30529c80c82a9a3e6f82de4ea1414be49690198ea293829ab99ded3ccd33fa6",
-   "claim": "Docker-pool and contained-entry instructions; separate outer-container/process ownership and CPU proof limits."
-  },
-  {
-   "path": "pkg/agent/engine_restart_test.go",
-   "sha256": "fffc75ca2a4d633be35d353c77def4339895eddb45ce86832da2b2626a29bfc7",
-   "claim": "Local supervisor tests plus cancelled-restart regression ensure confirmed stop without relaunch; full Go ra..."
-  },
-  {
-   "path": "pkg/agent/app_replica.go",
-   "sha256": "271db15ff91b4a9fde5171423d5585e6bafd561af71f7a1abb413d43d95a9861",
-   "claim": "Engine-independent Docker/dev/contained replicas plus nonblocking operator restart/baseline evidence. Updat..."
-  },
-  {
-   "path": "pkg/agent/app_replica_test.go",
-   "sha256": "dfe59ccd76f964979c2479c63f5542092158d475715ba75021be74f55573d7cb",
-   "claim": "Actual CPU Docker echo/restart/reap passed; CPU restart/reuse and uncertain cleanup refusals covered."
-  },
-  {
-   "path": "cmd/sema-app/main.go",
-   "sha256": "be02eb3568518ccbd6f81d8149cb77571f1894ab1a7caf7bf05648b77c8b81a0",
-   "claim": "Offline spec/receipt validation and contained gateway operator execution status; normal Docker pool and sep..."
-  },
-  {
-   "path": "cmd/sema-app/main_test.go",
-   "sha256": "c5c252871102fd1ab5936046d7b2a35e37df876afc12ca50952d6c93dce4eb50",
-   "claim": "Pool-backed real CPU command composition passes; preallocated GPU/port validation tested without GPU launch."
-  },
-  {
-   "path": "docs/verification/black-box-app-replica.md",
-   "sha256": "7e4bd225b15d29361340e5f24802ac34f61476aa6bdf72d4ec1b8174236a4007",
-   "claim": "B2 implementation and observed real CPU Docker lifecycle, passing Go checks and remaining B3-B5 boundaries."
-  },
-  {
-   "path": "pkg/appcontrol/control.go",
-   "sha256": "c3c61efa76e9dc64aa2b8d4db2ca3e20f8838f1e375ebfe865b0defab90b5192",
-   "claim": "Declared-capacity admission with fixed allocation indices, atomic queued-demand removal, pool lifecycle sta..."
-  },
-  {
-   "path": "pkg/appcontrol/control_test.go",
-   "sha256": "823f0d8860a59ce4b5b17452140db5eddf1c93e0ab48e2d12693edbf7c645301",
-   "claim": "Concurrent capacity, shared drain/recycle gating, failed release/metering, duplicate release, cancellation..."
-  },
-  {
-   "path": "pkg/appcontrol/usage.go",
-   "sha256": "8e547ad4d4b38a85a4fe331459dcf3f6e5635db917afa6fcbe1671ef0cf60b6b",
-   "claim": "Exclusive single-writer synced local usage journal with idempotency, totals, conflicting duplicate and part..."
-  },
-  {
-   "path": "pkg/appcontrol/gateway_integration_test.go",
-   "sha256": "0622db22035546e7e90fb849192a5406f85b417e20c2eea533b1d4c4442d332c",
-   "claim": "CPU command and actual Docker admitted echo path passes capacity, uninterrupted live pinning, automatic fre..."
-  },
-  {
-   "path": "pkg/gateway/app_proxy.go",
-   "sha256": "aae094fa05eed20dad35335bc5c916625f3cb1b00355c9e0bf3e5e619841bcd7",
-   "claim": "B3 agent-independent WebSocket pass-through with auth/app grants, streaming opaque messages, subprotocols,..."
-  },
-  {
-   "path": "pkg/gateway/app_proxy_test.go",
-   "sha256": "ec74126aabc15350df72a7dd013c0ddd6037516b01195458a05d471ac384f6c2",
-   "claim": "Megabyte opaque text/binary forwarding, subprotocols, token nonforwarding, idle/max duration, authenticatio..."
-  },
-  {
-   "path": "docs/verification/black-box-app-gateway.md",
-   "sha256": "e2c4b333b7ec55ad37034b07d23f37022c3d7ab02c5f47c55ae342cfe65eacec",
-   "claim": "Historical B3 proof and limits with explicit link to subsequent B4 pool result."
-  },
-  {
-   "path": "pkg/appcontrol/pool.go",
-   "sha256": "fc78549e919a06f30cb2753ece2181f6e3879943759ec365c99e7be8736908b8",
-   "claim": "B4 warm startup, demand starts, safe idle removal, stable identity, retained failure ownership and joined p..."
-  },
-  {
-   "path": "pkg/appcontrol/pool_test.go",
-   "sha256": "cea1b4a360885c29d0a9568161315383037a278b22b23ccefcf50f3e75539b78",
-   "claim": "Warm gate, cold/zero floor, bounded demand scale-up, pinned active session during idle removal, failure ret..."
-  },
-  {
-   "path": "pkg/appcontrol/pool_integration_test.go",
-   "sha256": "7fdc79a120eb360aadeb4b26d72105b42f3d03e23e0e63222b01470ae3bf712d",
-   "claim": "Real two-container CPU Docker gateway proof passed twice; warm floor, queued scale-up, max bound, live pinn..."
-  },
-  {
-   "path": "docs/verification/black-box-app-pool.md",
-   "sha256": "5e062a9d71fa3ee757a3900eb172958b2cdc4355e1f80d3d92c97997618760ab",
-   "claim": "B4 behavior, intermediate cancellation failure/correction, final actual CPU Docker proof, passing checks an..."
-  },
-  {
-   "path": "pkg/agent/container_entry_test.go",
-   "sha256": "4582c6e6d83a5422dd0b1cd7aeb38b964268b5f950ed8961891749ebc06a90d4",
-   "claim": "Receipt/allocation refusals and real CPU process recycle, including private control/session environment exc..."
-  },
-  {
-   "path": "infra/validation/app_entry_local.py",
-   "sha256": "6e95e3b3a6e7888c7d2a648949f87ec2b9ddc4ae7acec6cac0016ef2b64db94d",
-   "claim": "Local actual-image proof builds/uploads entry, binds inspected image/spec receipt, checks gateway/recycle a..."
-  },
-  {
-   "path": "infra/validation/app_entry_probe.py",
-   "sha256": "17338c7b4b719a1e4606f121b2c7c041d73066193178023c2043f3b7d05fee56",
-   "claim": "Standard-library CPU native WebSocket echo client reassembles streamed fragments and checks exact text/bina..."
-  },
-  {
-   "path": "infra/validation/app_plan.py",
-   "sha256": "e401357ba7a593ba20e06db132defd4de036765754878248e86be9effd655f13",
-   "claim": "Plan builder with check_model_cache and model_cache.snapshot_path."
-  },
-  {
-   "path": "infra/validation/tests/test_app_entry.py",
-   "sha256": "856b9100499696eeec0cd7c815d5530f7598af53229ea5c15d563cd9729e58a0",
-   "claim": "Fragment reassembly regression and offline plan no-budget-mutation/refusal checks pass."
-  },
-  {
-   "path": "apps/probes/qwen3_omni_voice.json",
-   "sha256": "90eaaf6b55d7fb3c01897e0747f735a3b53a25f2d75baa5e1a3e3ce21d3f1230",
-   "claim": "Probe contract with model_cache pin (repo, revision, cache subdir)."
-  },
-  {
-   "path": "docs/verification/cpu-container-entry-20261108.json",
-   "sha256": "67d3456311e517d1faf4ca93e582bdf9aeab65bdabfbabaa75993c2c7a3efb82",
-   "claim": "CPU attempt 1 failed in probe without sufficient stderr; outer image verified, owned container removed, no..."
-  },
-  {
-   "path": "docs/verification/cpu-container-entry-20261108b.json",
-   "sha256": "70f2e822883d8e5d59880373992b40b28ac6adf7347e652929cad915868d6f8a",
-   "claim": "CPU diagnostic attempt failed on probe single-frame assumption; bounded stderr/log evidence retained, owned..."
-  },
-  {
-   "path": "docs/verification/cpu-container-entry-20261108c.json",
-   "sha256": "31b5ecb501124af299c59af004cc32d7e9d57de473d08c5eb11b661782db231e",
-   "claim": "Actual pinned CPU image PASS: two gateway sessions and fresh recycles, entry exit 0, app stopped while oute..."
-  },
-  {
-   "path": "docs/verification/qwen-app-proof-plan-20261108.json",
-   "sha256": "f877410e1818f3e229781de90cc5dbaf202e95eaabc8af1f16bafa032e0e8028",
-   "claim": "Current implementation-ready immutable proposal (digest d51341fc...), exact two H100, $21.333333 additional..."
-  },
-  {
-   "path": "docs/verification/container-entry-preparation.md",
-   "sha256": "4a86c0c0e6b53e271b461924c0b8dd263757c7d44f857487ce42b0d216a75503",
-   "claim": "Historical container-entry preparation with explicit pointer to completed executable preflight."
-  },
-  {
-   "path": "infra/validation/app_run.py",
-   "sha256": "6764a6cbecec432593624f892a620fdbe239900ea05e5e1743f130f1b7b68fff",
-   "claim": "Offline-default single-claim plan guard, allowlisted bundle, CPU-before-GPU allocation, pre-create registry..."
-  },
-  {
-   "path": "infra/validation/app_job.py",
-   "sha256": "dff5578114bdbbe407503ca14294fcef689697c4cdf7ab541aa7fef789b9ae33",
-   "claim": "In-container job: pinned-snapshot serving/completeness checks in prepare; GPU precheck before devices."
-  },
-  {
-   "path": "infra/validation/native_voice.py",
-   "sha256": "2dfe686c7e732b9007a9ad99e4abe02f6df2884aafc43c9aed6d7614ce762efd",
-   "claim": "Native 24 kHz client-commit workload with paced PCM, fresh IDs, nonsilent naturally completed audio checks..."
-  },
-  {
-   "path": "infra/validation/tests/test_app_campaign.py",
-   "sha256": "3bfcb159a7fd1e64a8039c5d010e139f3948958ff810e831b4c1a84de334b7b3",
-   "claim": "Regression tests for pinned-snapshot serving (B5 run 1)."
-  },
-  {
-   "path": "docs/verification/cpu-container-entry-20261108d.json",
-   "sha256": "532f9d3a9086ffe0fe297e2d714f6b8c2e5158074fb43d1c00e00940ab139d86",
-   "claim": "Updated actual pinned CPU-image entry PASS: two gateway sessions/fresh recycles, entry exit 0, inner app st..."
-  },
-  {
-   "path": "docs/verification/app-launcher-preflight.md",
-   "sha256": "3348f72b572e7e4426882d3359baff99d4d01156befa68aab4152617515b76be",
-   "claim": "Preflight incl. B5 run-1 failure, pinned-snapshot fix and rerun PASS with scope limits."
-  },
-  {
-   "path": "docs/verification/gpu-qwen-app-proof-20261108.json",
-   "sha256": "c67ba08092ce77229ef1ecaaa5459b7ba3c7fac6ae7e5873981fe3f44baf3d81",
-   "claim": "B5 FAIL before weights loaded (vLLM-Omni repo-id pre-download ignores --revision under offline HF); cleanup..."
-  },
-  {
-   "path": "docs/verification/qwen-app-proof-plan-20261108b.json",
-   "sha256": "1a8288dcf1bc0c1a5e57379bd6b0ab8b92059be695088eef8ff3f37f3b328d60",
-   "claim": "B5 rerun plan (offline-valid, plan_sha256 420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3)..."
-  },
-  {
-   "path": "docs/verification/gpu-qwen-app-proof-20261108b.json",
-   "sha256": "f670644f90385e7d5f1601b49ddacaff05cae2ea6ddcaa64085558055a61d4da",
-   "claim": "B5 rerun PASS: two native Qwen3-Omni voice sessions through the generic gateway on exact 2x H100, one resta..."
-  },
-  {
-   "path": "docs/verification/s2-durable-control-plane.md",
-   "sha256": "b6f10fd627ae5924fadc82059e9a2dfd580c94d50e9d5a9afdd6952896d96798",
-   "claim": "S2 PASS: durable app directory survives gateway/agent kills, DB pauses and zombie gateway with exactly-once..."
-  },
-  {
-   "path": "docs/adr/0057-durable-app-directory.md",
-   "sha256": "f24bb581acd76a16a7d1f1f5872adad0d693bb008f7a61e4c07c5a8441a4dd02",
-   "claim": "ADR-057 durable crash-safe app directory design."
-  },
-  {
-   "path": "infra/migrations/0004_app_directory.sql",
-   "sha256": "4fbeb7fca9f60488a36f9c5acfe0165f20a23fde0ec5c58db9d929e7ee773a69",
-   "claim": "App directory schema (members/replicas/sessions/usage)."
-  },
-  {
-   "path": "docs/verification/s3-customer-surface.md",
-   "sha256": "b71725ecf711416b4d60d1bc886cde16a7b0469192ef47e0372d073bd208cffc",
-   "claim": "S3 customer surface built; second-stack technical proof now PASS; independent outsider onboarding still pen..."
-  },
-  {
-   "path": "docs/adr/0058-app-registry-and-deploy-api.md",
-   "sha256": "2b78c3decdb07d0ac8583bb244621e2d63802bf5a42289db1dd7f44135d8cc16",
-   "claim": "ADR-058 app registry, tenant keys, deploy API, private registry pulls."
-  },
-  {
-   "path": "infra/migrations/0005_app_registry.sql",
-   "sha256": "f04b02331f42c1ed714005feb1e5e66563f2066415c08ee6a50b59afc03624ae",
-   "claim": "Registry/tenants/keys/log-tail schema."
-  },
-  {
-   "path": "docs/quickstart.md",
-   "sha256": "8d44f302c0908e377846286ff2dbf6944993a7aafebe5393b66a23e525f857cc",
-   "claim": "Customer quickstart now includes operator-supplied CLI/environment prerequisites and a runnable CPU echo cl..."
-  },
-  {
-   "path": "docs/plan/12-scoped-roadmap.md",
-   "sha256": "9a354cd08fa3880a77da4c087a1d7914c51412ca188f1570c27a39703dc1be09",
-   "claim": "Scoped roadmap: S2 done; S3 second-stack/duplex technical proof passes on Moshi, independent onboarding sti..."
-  },
-  {
-   "path": "apps/examples/moshi.json",
-   "sha256": "a6c9ff9fdaa07f68f5d4aab1d682b3e9abcebcda03c3c5a6f242d7cb977b66ea",
-   "claim": "Moshi black-box app spec (build-input pinned)."
-  },
-  {
-   "path": "docs/verification/s3-second-stack-prep.md",
-   "sha256": "f0cada2417af12a1cf7f0ead5e296989f5d873348f4d0eda1e74f2953f84d0e1",
-   "claim": "S3 second-stack prep artifact (Moshi duplex probe / prep doc)."
-  },
-  {
-   "path": "infra/validation/moshi_probe.py",
-   "sha256": "f8f954773f6e8ab852ff9cf3a8b85b1bfc9aa93a04526c9c857180efce3bcb25",
-   "claim": "S3 second-stack prep artifact (Moshi duplex probe / prep doc)."
-  },
-  {
-   "path": "infra/validation/tests/test_moshi_probe.py",
-   "sha256": "d5fc2076920e8ec35d357d230df4ebfe68b477690db80cf2490deb1e666b29e5",
-   "claim": "S3 second-stack prep artifact (Moshi duplex probe / prep doc)."
-  },
-  {
-   "path": "infra/validation/s3_run.py",
-   "sha256": "ec328a3803f484bce282a4d8ed88855d8f7c5e53425f9f6c819723bfdfd27bad",
-   "claim": "Offline-default, source/context-bound, single-claim Modal Moshi launcher; no provider execution yet."
-  },
-  {
-   "path": "infra/validation/s3_job.py",
-   "sha256": "881937f12ef42f79aad6ee0eed31eb049132baeb4b9c433149c0f8e0862e3c54",
-   "claim": "Shared in-container/local orchestration; actual local CPU echo rehearsal passes, no GPU claim."
-  },
-  {
-   "path": "infra/validation/tests/test_s3_run.py",
-   "sha256": "6e0a0ac8c168e95ccc9ec1559543060b9f55edf1835558beb72e550945de0a04",
-   "claim": "Seven launcher checks pass, including post-claim budget binding; fake-provider and local validation only."
-  },
-  {
-   "path": "docs/verification/s3-launcher-cpu-20261108.json",
-   "sha256": "e6ebd01b1d3367ffd9eb2a98446bca664c3b41c41c5a28a1e7c1997e9071d22b",
-   "claim": "Actual local CPU echo/API/Postgres proof: two fresh generations, two usage rows, retirement and cleanup."
-  },
-  {
-   "path": "docs/verification/s3-modal-launcher.md",
-   "sha256": "56d010e5a89b825b9c255ec4a89ec73ce938755b7af58d71a573edc654eaa568",
-   "claim": "Launcher implementation, local verification, scope limitations and unapproved GPU proposal."
-  },
-  {
-   "path": "docs/verification/s3-moshi-plan-20261108.json",
-   "sha256": "84a37232db7472597ae4f24905d0014acc77ae2c95a5aea403a21d3078110a3d",
-   "claim": "Historical original proposal consumed by failed S3 Moshi attempt 1; sources predate local correction."
-  },
-  {
-   "path": "docs/verification/gpu-s3-moshi-20261108.json",
-   "sha256": "7b975b3af1f049dfd1cda5fcb6d6ef0a68e57d77217315adbc110542ea8512e2",
-   "claim": "Original failed S3 attempt: first-session AttributeError, no completed sessions, inner/outer cleanup confir..."
-  },
-  {
-   "path": "docs/verification/s3-moshi-result-20261108.md",
-   "sha256": "07e3498d2f899ed082760409f6c5429fc4890b450febe2c18a155c4b29b9bc6a",
-   "claim": "Run-1 result, independent terminal exit 137, CPU codec correction, scope stop rule and budget."
-  },
-  {
-   "path": "docs/verification/s3-codec-cpu-20261108.json",
-   "sha256": "d10d1f5d506ea08115aa880393522ddb57217c5282c02ae8882f9a7357f81c55",
-   "claim": "CPU sphn 0.2.1 reproduces missing read_bytes/read_pcm APIs; corrected real roundtrip and 11 checks pass."
-  },
-  {
-   "path": "docs/verification/s3-moshi-plan-20261108b.json",
-   "sha256": "8f043e00b97726aca4fe5b90676e8c418a2c63bdb0901ca3ca3f66fe1ea113e1",
-   "claim": "Historical corrected attempt-2 proposal, now claimed and completed PASS. No additional attempt authorized."
-  },
-  {
-   "path": "docs/verification/gpu-s3-moshi-20261108b.json",
-   "sha256": "cfcc4b3c4852ed7a4946b3c0b057de1d31f3bab67b916f2a2c78f3e57b81f80f",
-   "claim": "Original PASS: two non-silent duplex Moshi sessions, fresh generations, two usage rows, restart/baseline gu..."
-  },
-  {
-   "path": "docs/verification/s3-moshi-result-20261108b.md",
-   "sha256": "45190e04a8f9238cbebfe613bd274180addc848aaf9881a701e400064627a2ec",
-   "claim": "Successful second-stack/full-duplex technical result and limits; independent terminal exit 137; S3 outsider..."
-  },
-  {
-   "path": "infra/validation/s3_echo_client.py",
-   "sha256": "a88b643f6e23552a2713edbf14b38e18b187bad9bb65fe0fb8c1f5cc6a4d1be0",
-   "claim": "Runnable customer echo client: exact text/binary exchange; direct CPU fixture passes, not an independent ga..."
-  },
-  {
-   "path": "docs/context/CORPUS_SYNTHESIS.md",
-   "sha256": "334b7524f19111de73e2a0e9894acf457209989f6fb668701026002ccf910eed",
-   "claim": "Research synthesis plus 2026-11-08 primary-source Modal docs check: Modal documents sticky sessions and ses..."
-  },
-  {
-   "path": "docs/verification/s3-outsider-observations-20261108.json",
-   "sha256": "21599dd7b5da9f8bd2b4796ed3fbae0df01e2c4d01739e28094063cea600eed8",
-   "claim": "Credential-free partial user CPU observations: one ended echo session/usage row, app not deleted at observa..."
-  },
-  {
-   "path": "docs/verification/s3-outsider-result-20261108-attempt1.md",
-   "sha256": "9e779d291b3915d7f635cdc7161929204590ac2d79846b3cd6c1720884db1187",
-   "claim": "S3.1 attempt 1 tester account + gap analysis; INCOMPLETE."
-  },
-  {
-   "path": "docs/verification/s3-outsider-onboarding.md",
-   "sha256": "732bc17e8767488c9765005f912d01ba0fb1eba44a6801eef3755bafa2c358e1",
-   "claim": "Tester pack incl. attempt-1 record and attempt-2 instructions."
-  },
-  {
-   "path": "infra/validation/s3_onboarding.py",
-   "sha256": "15c5b010a7637651cf62c73abecf2d9b6de823e4159a64c54fc94b3b0ca783d7",
-   "claim": "Operator onboarding wrapper; marked prompt and exit guidance (S3.2)."
-  },
-  {
-   "path": "infra/validation/tests/test_s3_onboarding.py",
-   "sha256": "1a5174f2a18814b7ead57419d344481d888da1fc2a643c3fdfe4cb54dbfaa13b",
-   "claim": "Focused check: marked customer shell, no operator secrets."
-  },
-  {
-   "path": "docs/verification/s4-1-allocator-reconciliation.md",
-   "sha256": "dc7cd65d4d69ce80acfc6eebf440b8e446f93f463d8c2454cdcf1d7b00eaa9d8",
-   "claim": "S4.1 PASS: allocator contract tests (fake provider) and regression."
-  },
-  {
-   "path": "docs/adr/0059-replica-allocator-ownership.md",
-   "sha256": "0baf99e8059f5f8b96dea2abe2008646aad14e28e4ee4c6f050a4a7690e6d9e9",
-   "claim": "ADR-059 allocator ownership ledger design."
-  },
-  {
-   "path": "infra/migrations/0006_app_allocations.sql",
-   "sha256": "98bad5729409877be3a18842e6b6d7dd84e89d17a55da67036dd0ab80fc19c1d",
-   "claim": "Allocation ledger schema + controller member kind."
-  },
-  {
-   "path": "pkg/directory/appdir/allocator_test.go",
-   "sha256": "130f16b0eb8ea9b6133261211b1bb77cd0dc749b38d719761f0101b7bfdc6503",
-   "claim": "S4.1 contract tests."
-  },
-  {
-   "path": "pkg/directory/appdir/store.go",
-   "sha256": "7c50ffaf58723fec44eaddb649e70cbd756b0b5e7f279cff3781b817262d7ddc",
-   "claim": "Directory store; Join accepts controller kind."
-  },
-  {
-   "path": "docs/verification/s4-2-shared-control-plane.md",
-   "sha256": "64fbc3de785928a9307ff2ca9a4262f531d11531bf3f615afd2eb3865a45681d",
-   "claim": "S4.2 PASS: shared control plane, token-scoped agents, 6-container topology test."
-  },
-  {
-   "path": "docs/adr/0060-shared-control-plane-agent-api.md",
-   "sha256": "87239da4cff33d38f12d4d684348270b165cd76b4bcb969db7292132d23b881c",
-   "claim": "ADR-060 shared control plane and agent API."
-  },
-  {
-   "path": "infra/migrations/0007_agent_tokens.sql",
-   "sha256": "554832438a2d746ca9065e96bf4e682f9694a194318aaf837c7061f09225e55b",
-   "claim": "Agent token schema."
-  },
-  {
-   "path": "pkg/appapi/agent.go",
-   "sha256": "51a19641eda1152e89bfd7d926808d8a6419ecfb3c575b8d5cf051559da6fb9c",
-   "claim": "Agent API server routes, token scope, sweeper."
-  },
-  {
-   "path": "pkg/appapi/agentclient.go",
-   "sha256": "de3a0011bbc8c653cc0f51ed5fc15f19e194a36b18a4e46f0a1eaf64e422188a",
-   "claim": "Remote agent directory client."
-  },
-  {
-   "path": "pkg/appapi/server.go",
-   "sha256": "80325e81bfadfee0eb578caed627ab21c4ebaf64a3d525fb126607fddc184fb8",
-   "claim": "Deploy API; agent routes when store supports them."
-  },
-  {
-   "path": "cmd/sema-app/client.go",
-   "sha256": "627a5a19471b62a69b3bb65c3975e12c04c25f982ac0efa642e5233a648c3ecf",
-   "claim": "Customer/operator CLI incl. agent-token create."
-  },
-  {
-   "path": "docs/verification/s4-3-demand-scaling.md",
-   "sha256": "9f85f601cd01d73f597b0831fdad9ff7f2d85d47e753dba7eb1dc8837388e2e9",
-   "claim": "S4.3 PASS: demand scaling real-container proof + full race regression."
-  },
-  {
-   "path": "docs/adr/0061-session-demand-scaling.md",
-   "sha256": "6841c68ef5894aff1e19f64957113e56927ed1016dead86c61b267f945b678da",
-   "claim": "ADR-061 session-demand scaling."
-  },
-  {
-   "path": "infra/migrations/0008_app_waiters.sql",
-   "sha256": "00ab02ea19687e9306a1e7d3f32b54bec4b0e96c13d415fa6eb2548c4d266fb9",
-   "claim": "Waiter (demand) schema."
-  },
-  {
-   "path": "pkg/directory/appdir/scaler.go",
-   "sha256": "c3795eb032167f4a54df2d0e2b4b8ad76dae37aab712a215895ab1a338aaeffc",
-   "claim": "Scaler: demand, scale up/down, dead/stale release."
-  },
-  {
-   "path": "pkg/directory/appdir/scaling_test.go",
-   "sha256": "bfd294fbf920342f5a41054ae2c236b1b4bb6131524768ffc207854fc795fdd8",
-   "claim": "S4.3 real-container scaling proof."
-  },
-  {
-   "path": "pkg/directory/appdir/replicas.go",
-   "sha256": "b18eafc61c5ec0083943f1329aa86aa55a30e3d3547052dbaa2865b09daf5133",
-   "claim": "Replica transitions and claims (allocated agents up to max_replicas)."
-  },
-  {
-   "path": "pkg/directory/appdir/gateway.go",
-   "sha256": "4dab431b9d79c18fa4c6195bc3792bbdcff8ca66a9dfd7d343aaee37d9953966",
-   "claim": "Gateway authority incl. waiters."
-  },
-  {
-   "path": "pkg/directory/appdir/topology_test.go",
-   "sha256": "fc0bd2b790e82b422dbf448153431d724be2fa7efca75db97d47ced202edb4e5",
-   "claim": "S4.2 topology + shared control-plane setup."
-  },
-  {
-   "path": "pkg/directory/appdir/store_test.go",
-   "sha256": "31d4ab692d6386f1a6e9b25e2ca3fcac62edb57e6ef70791b068ccfa8351f302",
-   "claim": "Store test setup incl. migrations 0004-0008."
-  },
-  {
-   "path": "pkg/provider/dockerprov/provider.go",
-   "sha256": "b4c4c4f3e75c2e14a1bda4244f64fa7f36be39cdb41ee093910c581e9532afa0",
-   "claim": "Docker provider for the allocator."
-  },
-  {
-   "path": "cmd/sema-app/durable.go",
-   "sha256": "b206bf42feb1829cd8d7ed706ef933528b7ad602e12ea98ad9ac8a8f827dbb7c",
-   "claim": "Durable commands incl. controller."
-  },
-  {
-   "path": "docs/verification/s4-4-load-harness.md",
-   "sha256": "3b866c1c6d93894adf90321b8510965de59aeb3e7c91f6a32f24ee4c906f8c43",
-   "claim": "S4.4 PASS: harness unit + real-fleet proof (2 runs)."
-  },
-  {
-   "path": "docs/adr/0062-load-reliability-cost-harness.md",
-   "sha256": "caafacf80d8325f1bf7c7f32434ec8d5902d4715f8c5dcc6001563628494544b",
-   "claim": "ADR-062 harness design."
-  },
-  {
-   "path": "pkg/loadtest/workload.go",
-   "sha256": "bb0a4a18f5620dca84a836f3f154f1a8885ad1ea8d08567dcd3c300eeeca754d",
-   "claim": "Harness workload/probe."
-  },
-  {
-   "path": "pkg/loadtest/run.go",
-   "sha256": "a13f926d05c931b33573fd4c9a1711391cc102bc68a58e81543784649b2a070e",
-   "claim": "Harness runner."
-  },
-  {
-   "path": "pkg/loadtest/report.go",
-   "sha256": "2c075f4fa4db040ca9712ff04c3378ff78e5a3a866be9656e945e7a346161752",
-   "claim": "Harness report/usage/cost."
-  },
-  {
-   "path": "pkg/loadtest/loadtest_test.go",
-   "sha256": "2aa03022abfa0f63ea58795130e53ee4988b0748406fbf25f6fc45cc26a14b78",
-   "claim": "Harness unit tests."
-  },
-  {
-   "path": "pkg/directory/appdir/load_test.go",
-   "sha256": "a921fc598cc78f8d6b8626c2a7e8b0c9332a55e766405c262c6d936169fcdbba",
-   "claim": "S4.4 real-fleet proof."
-  },
-  {
-   "path": "pkg/appapi/reports.go",
-   "sha256": "42f928d17833607371184b8b4c5fa3a2375f169aa80bf0ab9e7009e9ff857e5f",
-   "claim": "Usage-session and allocation endpoints."
-  },
-  {
-   "path": "cmd/sema-app/load.go",
-   "sha256": "14fd64ef7ddbe6729c973cc2409366e270f8b13ad1fabf7674c52eeceaea5760",
-   "claim": "sema-app load command."
-  },
-  {
-   "path": "pkg/directory/appdir/registry.go",
-   "sha256": "677efb6a08249f72976b236b9e815bb29bd444c1e2d50fa364e9512a8ddd169a",
-   "claim": "Registry incl. usage sessions and allocation timeline."
-  },
-  {
-   "path": "docs/verification/s4-5-campaign-proposal.md",
-   "sha256": "bba23438d441c8f494198420625b7c3a388579342401fe2c355f861e78e7d547",
-   "claim": "S4.5 proposal; blockers closed; plans; approval pending."
-  },
-  {
-   "path": "infra/validation/moshi_fixture.py",
-   "sha256": "a130c06f70fcb44f56dd2ceeea2abe6455546198a039079c28505623b864396b",
-   "claim": "Moshi Opus fixture builder."
-  },
-  {
-   "path": "infra/validation/fixtures/moshi_input_600s.json",
-   "sha256": "0dd8f9d865c5c0ea0f5babb9003501bf6824ad7c15b2c468664b870ec6b9832d",
-   "claim": "Pinned Moshi probe input."
-  },
-  {
-   "path": "pkg/provider/execprov/provider.go",
-   "sha256": "8d716e5c6734a40cda42028f9bb863bf6a0a7c6b0444c54a1d0de71729f80b01",
-   "claim": "Exec provider protocol."
-  },
-  {
-   "path": "infra/migrations/0009_allocation_endpoint.sql",
-   "sha256": "99d3ceec6d45025b6d99caba0686a60e7eb4400127a5660d2ecf0894a41eaa13",
-   "claim": "Allocation endpoint column."
-  },
-  {
-   "path": "pkg/directory/appdir/allocator.go",
-   "sha256": "c9f3fcb707ad51c06bd5b8b5b4ece448e88eceefa18403495058604d2c94dd43",
-   "claim": "Allocator with provider endpoints."
-  },
-  {
-   "path": "pkg/directory/appdir/agent.go",
-   "sha256": "27b8783ae64fd38e8bcdef3acc13282035b43b8fd9c805780fb4370184d2c8ea",
-   "claim": "Agent loop; claims use provider endpoint."
-  },
-  {
-   "path": "pkg/agent/container_entry.go",
-   "sha256": "02a9fe6658174362b4865790c4bc272566bf7bb5b5c6c7f455612520ed277e0b",
-   "claim": "Receipt via file or env."
-  },
-  {
-   "path": "docs/verification/s45-fleet-result-20261108.md",
-   "sha256": "6fc3c4b48cfddcfb4eee002e5d418cf7f63572f3b27c2d5fbe66088c360915b9",
-   "claim": "S4.5 GPU attempt 1 FAIL at warm floor; diagnosis; cleanup; proposed correction."
-  },
-  {
-   "path": "docs/verification/s45-fleet-20261108.json",
-   "sha256": "e26122930b7dff773bb1a1a3e392565fc14dbde830d4c23750c29ef2beae758c",
-   "claim": "S4.5 GPU attempt 1 launcher report."
-  },
-  {
-   "path": "docs/verification/s45-rehearsal-20261108.json",
-   "sha256": "311f2a6540a2dfb02cb99ff36094e8a71d302274294e114d5dab1a513834a116",
-   "claim": "S4.5 Modal CPU rehearsal report (PASS)."
-  },
-  {
-   "path": "docs/verification/s45-fleet-plan-20261108.json",
-   "sha256": "9da507e0f373df4e6ea8348beca9ae36d3abda0194147c59b44d1807cab98731",
-   "claim": "S4.5 GPU fleet plan (attempt 1, consumed)."
-  },
-  {
-   "path": "docs/verification/s45-rehearsal-plan-20261108.json",
-   "sha256": "a91858ddcd68b8217efe81f1abdda291e0ad1660e4519ab467f5db4b6ec8eeeb",
-   "claim": "S4.5 rehearsal plan (consumed)."
-  },
-  {
-   "path": "docs/verification/s45-fleet-result-20261108b.md",
-   "sha256": "b6687d33873c07fccfbc5100c033bac2e59dbcb99398477e892cdc670d66bd06",
-   "claim": "S4.5 attempt 2 FAIL in prewarm, no GPU; cleanup confirmed; scope review."
-  },
-  {
-   "path": "docs/verification/s45-fleet-plan-20261108b.json",
-   "sha256": "07d9987f620f09d781c24f346817f1f63d642c022e7e34c14c8e6b04a203df70",
-   "claim": "S4.5 attempt 2 plan (consumed)."
-  },
-  {
-   "path": "docs/verification/gpu-budget.json",
-   "sha256": "30f88ad6fc1b01a059e5676d222743cfd6934d475e98b4850b7c71b1d96de133",
-   "claim": "Ledger incl. all S4.5 runs; total 254.309999."
-  },
-  {
-   "path": "infra/validation/fleet_run.py",
-   "sha256": "6a1031f08d0ef3683d4d50418ded426f5c894000a226eb21c5a76f25af0d5c98",
-   "claim": "S4.5 launcher (cache volume, prewarm, waiting sweep)."
-  },
-  {
-   "path": "infra/validation/modal_provider.py",
-   "sha256": "eda63077f56f8cad69f16e3552c247274c4b8a492660466cb0582a0d0a9bdfac",
-   "claim": "Modal provider incl. cache volume."
-  },
-  {
-   "path": "docs/plan/13-execution-handover-20261108.md",
-   "sha256": "282078e2d6151392fc307749c551a3032793c62c96b3a36b935c8d3b28dd6559",
-   "claim": "Plan 13; S4.5 stopped for scope review."
-  },
-  {
-   "path": "TASKS.md",
-   "sha256": "929560a6f99b9e90d647c01d7ba07f5ea8f9dc80891fee8150f66072be97bebe",
-   "claim": "Task board incl. S4.5 status."
-  }
- ],
- "environment": {
-  "engine_source": "/tmp/semaphore-engine-v032-review",
-  "engine_base": "5917730a4b02aedb44d374173cdc1b10484ccd52",
-  "vllm_source": "/tmp/semaphore-vllm-v032-review",
-  "vllm_base": "5df63a7203cdb9328d824a27b682e77c7b9928be",
-  "engine_cpu_python": "/tmp/semaphore-engine-cpu312-venv/bin/python",
-  "processor_source": "/tmp/semaphore-pinned-processing_minicpmo.py",
-  "processor_sha256": "3a1f017339b92c2fa768d7737db76cc4689d2280b68a71866b06f7dedc8ac1c2",
-  "validation_python": "infra/validation/.venv/bin/python",
-  "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
-  "model": "openbmb/MiniCPM-o-4_5",
-  "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
-  "app_entry_linux_amd64_binary": "/tmp/sema-app-b5-amd64"
- },
- "active_resources": [],
- "safe_to_handoff": true,
- "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
- "automatic_codex_handoff": true
+  "schema_version": 1,
+  "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
+  "status": "2026-11-13: worker AMI recipe and hosted relay channel passed local and simulated checks; nothing was built or launched and no AWS call was made. Boot user data now opens the relay FIFOs read-write, fixing a deadlock where the agent blocked before any relay attached. This was verified on macOS and in the pinned Linux image. ec2prov.SSMRelay reads the worker key line and writes the base64-encoded challenge through SSM Run Command on exactly one instance. A hostile challenge arrived byte for byte and nothing executed. `sema-app worker-relay --ssm-instance` reuses the checked relay, delivers only a challenge naming that instance, and uses process-only SEMA_SSM_* credentials. infra/worker-ami/provision.sh (Amazon Linux 2023) verifies the agent SHA-256, installs Docker and the SSM agent, pre-pulls the pinned helper (tested equal to the agent pin) and removes keys and credentials. The README lists the network, endpoint and IAM requirements. The full Docker chain, the full Go race suite (without Docker), vet and module verification passed; the job was settled. Same-day CORE-02 evidence remains in force. Hosted CPU run packet drafted 2026-11-13: P1 Terraform validates and passes offline tests, P4 instance-role credentials are done, P5 orchestrator is built with 21 tests and a dry run; P2 and P3 decided. No budget reserved; nothing in AWS. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
+  "blocker": "No active blocker for local work. Backlog: the hosted CPU run (user setting up a Route 53 domain and a PKCE-S256 OIDC client; then pins, freeze, dry run and explicit approval with fresh process-only credentials). Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
+  "next_steps": [
+    "Awaiting the user's choice of next local platform work. Recommended order: (1) a checkpoint commit of the 199-path working tree, only with the user's explicit OK; (2) CORE-03a opaque WebSocket transport hardening; (3) CORE-05 local fleet and rollout qualification with two or more real CPU workers, including prepared-scaler demand above min_warm, idle retirement and two-replica peer isolation; (4) formally closing CORE-01a/c/d; (5) test-suite hygiene: split the 60 s Docker integration test and add a CI lane for PostgreSQL, MinIO and Docker. Backlog: the hosted CPU run (docs/verification/ec2-cpu-worker-run-draft-20261113.md).",
+    "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
+    "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
+    "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
+    "Backlog: resume the internal Moshi H100 rehearsal only when the user reopens it. Preserve docs/verification/s5-moshi-plan-20261111.json as historical. Rebuild and re-freeze against current sources, then obtain explicit plan-specific approval and process-only credentials. Reconcile the registered sandbox and settle the exact reservation. Stop and report on failure without retry.",
+    "S3 independent acceptance and the S4.5 scope decision remain open. Preserve both failed S4.5 attempts and reservations. No cloud or GPU run without fresh user approval and fresh process-only credentials. The user authorized starting local S5 preparation ahead of those pending decisions."
+  ],
+  "constraints": [
+    "User resumed engineering on 2026-11-07 by requesting takeover and continuation of handover 5466081ccdb31198a700ea64. Local ADR-056 base-tier implementation is authorized; MiniCPM-o fixes and further GPU/cloud runs remain paused.",
+    "Keep the same local checkout, including all modified and untracked files. Do not create a worktree, broadly revert/stage/commit, change branches or push unless the user separately requests it.",
+    "The user explicitly prohibited workarounds. Keep the frozen one-session V1 TP1/PP1/DP1 BF16 eager H100 profile. No L4 substitution, quantization, offload, reduced context, weaker pass criteria, hidden owners, forced flags or blind retries.",
+    "Actual confirmed playback, fresh naturally completed audio and advancing native input/output counters in the same identity/epoch are required for a productive continuation claim. Native release is distinct from process/container termination.",
+    "No GPU or cloud job remains owned by completed tests. Register any new long-running command, test container or remote job in active_resources BEFORE starting it; record its ID, owner, deadline and cleanup mechanism. Disable safe_to_handoff until resolved.",
+    "All earlier GPU failures and reservations retained. Current cumulative reserved compute $254.309999 (envelopes, not billed spend); both S3 Moshi authorizations were consumed, with the second passing and cleanup confirmed. Both S4.5 attempts were also consumed. No new GPU/cloud run is authorized. Historical standing Wave-2 instructions do not replace fresh per-run user approval. Each run requires an immutable reviewed plan, single-claim authorization, allowance raise, pre-launch resource registration and settled result; report cumulative reservations and unverified build charges honestly.",
+    "Credentials are used only as process environment for the launcher. Never copy transcripts, credentials, environment values, auth files or tokens into files or handovers. Modal test credentials are not available to a new session: ask the user to provide them for process environment use when a hardware run is due. User correction on 2026-11-07: do not remind the user to revoke the test tokens; they know they are test-only.",
+    "User authorized automatic fresh Codex chats on excessive context, and portable Claude/other-agent handovers. Use the native create_thread tool only after an atomic dispatch claim; preserve default model and existing local project. Confirm successor registration before relinquishing ownership. Never start duplicate writers or bypass automatic review/hook trust.",
+    "User correction on 2026-11-06: do not rerun agent_harness tests for routine messages or unrelated engine/product changes. Run tests relevant to changed behavior; run handover tests only when harness behavior changes or a concrete harness failure warrants them. Do not substitute test counts or handover maintenance for completing Wave 2.",
+    "Engine patch workflow: next patch is 0058 (extension v0.56 today); edit the external candidate at /tmp/semaphore-engine-v032-review; build a scratch tree from base 5917730a plus patches 0001..N with git apply; write the next engine/patches/00NN-*.patch as a/ b/ unified diffs (new files as /dev/null diffs); re-apply it in the scratch tree and cmp every file; append it to engine/manifest.json with per-file patched_sha256 and bump extension_version; refresh engine/state-owners.json source_sha256 for owner classes whose files changed without field changes; regenerate the profile lock with /tmp/semaphore-engine-cpu312-venv/bin/python tools/freeze_wave2_profile.py --write (resolved profile 9ac5b4db... must stay unchanged); verify with tools/prepare_engine_checkout.py and tools/check_engine_inventory.py.",
+    "For parked MiniCPM-o engine facts and test commands, see wave2-campaign-20261106.md and stage12-request-components.md. Immutable packets 19bc696f912bd37fad0c6ddf and de1effc6b8d7411593214221 retain the full historical evidence index and exact hashes. Use a distinct pinned follow-up for lifecycle evidence because identical repeats can fail even without pause. Preserve the stale Code2Wav cached prompt length as native state.",
+    "User direction 2026-11-07 (ADR-056): base tier is black-box containers; never require a particular engine, architecture or protocol; no model names in base-tier platform code; deeper integration is opt-in, never a gate.",
+    "User instruction 2026-11-07 (handoff and stop at ~90% of the 5-hour limit) was relaxed on 2026-11-13: work may continue past 90%. Keep the curated state current so an abrupt limit stop loses nothing. Never switch to paid credits after the limit is exhausted.",
+    "The 2026-11-08 Claude transfer and earlier 2026-11-11 Codex transfers are historical. Future manual Claude takeovers require a fresh packet, release, and a distinct claim. The predecessor of the planning handoff claimed packet 19bc696f912bd37fad0c6ddf.",
+    "Use the context index, dated verification reports and immutable historical handovers for older source inventories. Keep the live evidence list focused on the current task and retained qualification and budget records."
+  ],
+  "environment": {
+    "engine_source": "/tmp/semaphore-engine-v032-review",
+    "engine_base": "5917730a4b02aedb44d374173cdc1b10484ccd52",
+    "vllm_source": "/tmp/semaphore-vllm-v032-review",
+    "vllm_base": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+    "engine_cpu_python": "/tmp/semaphore-engine-cpu312-venv/bin/python",
+    "processor_source": "/tmp/semaphore-pinned-processing_minicpmo.py",
+    "processor_sha256": "3a1f017339b92c2fa768d7737db76cc4689d2280b68a71866b06f7dedc8ac1c2",
+    "validation_python": "infra/validation/.venv/bin/python",
+    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+    "app_entry_linux_amd64_binary": "/tmp/sema-app-b5-amd64",
+    "s5_linux_amd64_binary": "/tmp/sema-s5-moshi.oXXMKU/sema-app-linux-amd64",
+    "s5_moshi_source": "/tmp/sema-s3-moshi-source",
+    "terraform_data_dir": "/private/tmp/claude-501/-Users-rakshitdwivedi--claude-spares-spare-BB47m0/616bd076-d43a-44b9-b627-345011a61e7f/scratchpad/tfdata (scratch; re-run terraform init with TF_DATA_DIR outside the repo if missing)"
+  },
+  "active_resources": [],
+  "safe_to_handoff": true,
+  "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
+  "automatic_codex_handoff": true,
+  "evidence": [
+    {
+      "path": "infra/engine/qualification/single-session-v1.resolved.json",
+      "sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
+      "claim": "Frozen unchanged single-session H100 development profile; not a measured production admission profile."
+    },
+    {
+      "path": "infra/engine/qualification/single-session-v1.lock.json",
+      "sha256": "9e53b121b996797ec188206fb4878d89e2f9f59ad7c2d4ad019555b0c02fb666",
+      "claim": "v0.56 profile lock with frozen resolved profile 9ac5b4db... unchanged."
+    },
+    {
+      "path": "docs/verification/wave2-campaign-20261106.md",
+      "sha256": "fee0531d77b26f166ded4bace55c7c778a0e776944be25cdfffd96caa0f85b46",
+      "claim": "Campaign through v0.55: native release passes on exact H100 after patches 0054-0056; cumulative reserved $1..."
+    },
+    {
+      "path": "docs/adr/0055-model-neutral-state-provider-contract.md",
+      "sha256": "ac1ce1e65410206f8b45324fd1a8b9d18a2b626ac5013adffe27ec8a9acdb54d",
+      "claim": "Proposed model-neutral state-provider contract, tiers, conformance kit and the MiniCPM-o mapping (stage-1/2..."
+    },
+    {
+      "path": "engine/manifest.json",
+      "sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
+      "claim": "v0.56 manifest: 57 patches / 64 files reproduce; patch 0057 window-reanchor log line (no behaviour change)...."
+    },
+    {
+      "path": "docs/verification/stage12-request-components.md",
+      "sha256": "ea047739d52bef8bd40d5b736f8a361d287a05611581c42029288f1f9ea3c512",
+      "claim": "Scope, buffer classification with source evidence, review fixes, H100 results (v0.47, v0.48) and gaps of pa..."
+    },
+    {
+      "path": "docs/verification/gpu-settlement-capture-20261107c.json",
+      "sha256": "9c7d0e0c4e97d158675c5e81db7412cf873e27518b3c206ea650861f40f81971",
+      "claim": "H100 v0.48 PASS: Stage0 + all five stage-1/2 components (incl. Talker request 218,654 B and Code2Wav reques..."
+    },
+    {
+      "path": "docs/verification/restore-spike-design.md",
+      "sha256": "26922980e3d0c792d7c43557d54daacc91b2148f8347659bea0bfc8757e8de8f",
+      "claim": "Parked design of the exact all-stage engine-state restore spike (in-process replacement), with per-stage ga..."
+    },
+    {
+      "path": "docs/verification/wave2-scope-control.md",
+      "sha256": "a2849c1e38b0026f3b54e0a622d4363dc28bbb44780869cfefbdb987e9fb1284",
+      "claim": "Scope control; decisions through 2026-11-07 evening: pause MiniCPM Gate A, build the general platform and o..."
+    },
+    {
+      "path": "docs/context/STATUS.md",
+      "sha256": "9e518c44962230550c0a4b1b0788fb4f19425d4a082a94cc52125bab12b2bc5a",
+      "claim": "Latest prepared-worker bootstrap and readiness proofs and prior evidence."
+    },
+    {
+      "path": "docs/verification/resident-session-release.md",
+      "sha256": "b499fd7a0aa0a3be23c190c42e755d2a875a165fb6e920de92f3ac36e4f646e3",
+      "claim": "Release design, H100 gates through v0.55 (first native release PASS), diagnoses and patches 0054-0056."
+    },
+    {
+      "path": "docs/verification/gpu-native-release-20261107f.json",
+      "sha256": "59b4fd38cc9bb7fbddfd9b12e99495509c3fba1d1cd5a186210948b59fefabdd",
+      "claim": "Exact H100 v0.55 PASS: canaries, serving/history, capture, productive resident continuation and mandatory n..."
+    },
+    {
+      "path": "docs/verification/gate-a-plan.md",
+      "sha256": "0653182d946559a662b419b9bf56c9b6237dc152e91817098ce293a931035e90",
+      "claim": "Gate A plan, tooling, review, and R1 result: fail at 483 s on input cadence with per-session Talker slowdow..."
+    },
+    {
+      "path": "docs/verification/gpu-gate-a-20261107-r1c.json",
+      "sha256": "a27abd83554693fece9c2b729ac351a6a8d060d3b62aee7fc327ee7ea338839c",
+      "claim": "Exact H100 v0.56 Gate A R1 FAIL at 482.8 s: input_cadence_gap; native release and slot reuse pass; Talker p..."
+    },
+    {
+      "path": "docs/plan/10-general-platform-qwen.md",
+      "sha256": "7048404be31e8be279d972bad0e47b6104e077a8eede848a86d6f22e256b41ec",
+      "claim": "Plan 10 (M1-M3 done, superseded in direction by plan 11; pieces reused)."
+    },
+    {
+      "path": "docs/context/PRODUCT_VISION.md",
+      "sha256": "37619e4926807a322435ac201aa2e315cd70b8bdbc734a0e832a0d8ff5d9fe37",
+      "claim": "Product vision updated 2026-11-07: any realtime model as a container (black-box base tier, ADR-056) plus op..."
+    },
+    {
+      "path": "docs/adr/0056-black-box-realtime-app-contract.md",
+      "sha256": "4d856981a00d816c1cf16b8376d0f1b86df47ec08fad50bfeb1177899cb7f87d",
+      "claim": "ADR-056: black-box realtime app contract (base tier), accepted 2026-11-07."
+    },
+    {
+      "path": "docs/plan/11-black-box-app-platform.md",
+      "sha256": "b2300f4bccc0a459ae3b3f9fedb0862e09ff4158ec529a13b79bdebdc02b6049",
+      "claim": "B2-B4 CPU proofs and B5 executable preflight complete locally; real run approval/canaries/GPUs remain. Upda..."
+    },
+    {
+      "path": "pkg/appspec/appspec.go",
+      "sha256": "0bd84fa783dc494e9e05efa470a977768a50d6b1e6d239ebcd923e45ef7a3065",
+      "claim": "Canonical spec digest binds the optional artifact manifest and optional native probe, and preserves specs without them."
+    },
+    {
+      "path": "docs/verification/black-box-app-spec.md",
+      "sha256": "088ac4b3e918b5f61dfda86737d046f8afbc90134f3f2e46cf33bec64e49e690",
+      "claim": "Local B1 implementation, passing full Go race suite and vet; B2-B5 limits and next path."
+    },
+    {
+      "path": "docs/context/README.md",
+      "sha256": "e35b5a9879b234dd0bcacfd8b4759cb791afc639765e83baab1e763171101b73",
+      "claim": "Context index links the enrollment, delivery and epoch-bound readiness proof."
+    },
+    {
+      "path": "pkg/agent/app_replica.go",
+      "sha256": "3c66bc8c6f1edd61f33547724b6f257a7a11d1a3f30801552ea04fc68829d1fa",
+      "claim": "Exact worker verifies launch inputs, can restart under reuse, and optionally confines the app to an egress-denied internal network."
+    },
+    {
+      "path": "pkg/agent/app_replica_test.go",
+      "sha256": "9fc7ec257e638e32975b313ba98a38706edaac3a894d4d5e59de3f2c08e8ad5d",
+      "claim": "CPU lifecycle verifies reuse health checks preserve the process and forced restart replaces it. Prior Docker proof remains recorded."
+    },
+    {
+      "path": "docs/verification/black-box-app-replica.md",
+      "sha256": "7e4bd225b15d29361340e5f24802ac34f61476aa6bdf72d4ec1b8174236a4007",
+      "claim": "B2 implementation and observed real CPU Docker lifecycle, passing Go checks and remaining B3-B5 boundaries."
+    },
+    {
+      "path": "docs/verification/black-box-app-gateway.md",
+      "sha256": "e2c4b333b7ec55ad37034b07d23f37022c3d7ab02c5f47c55ae342cfe65eacec",
+      "claim": "Historical B3 proof and limits with explicit link to subsequent B4 pool result."
+    },
+    {
+      "path": "docs/verification/black-box-app-pool.md",
+      "sha256": "5e062a9d71fa3ee757a3900eb172958b2cdc4355e1f80d3d92c97997618760ab",
+      "claim": "B4 behavior, intermediate cancellation failure/correction, final actual CPU Docker proof, passing checks an..."
+    },
+    {
+      "path": "docs/verification/cpu-container-entry-20261108.json",
+      "sha256": "67d3456311e517d1faf4ca93e582bdf9aeab65bdabfbabaa75993c2c7a3efb82",
+      "claim": "CPU attempt 1 failed in probe without sufficient stderr; outer image verified, owned container removed, no..."
+    },
+    {
+      "path": "docs/verification/cpu-container-entry-20261108b.json",
+      "sha256": "70f2e822883d8e5d59880373992b40b28ac6adf7347e652929cad915868d6f8a",
+      "claim": "CPU diagnostic attempt failed on probe single-frame assumption; bounded stderr/log evidence retained, owned..."
+    },
+    {
+      "path": "docs/verification/cpu-container-entry-20261108c.json",
+      "sha256": "31b5ecb501124af299c59af004cc32d7e9d57de473d08c5eb11b661782db231e",
+      "claim": "Actual pinned CPU image PASS: two gateway sessions and fresh recycles, entry exit 0, app stopped while oute..."
+    },
+    {
+      "path": "docs/verification/qwen-app-proof-plan-20261108.json",
+      "sha256": "f877410e1818f3e229781de90cc5dbaf202e95eaabc8af1f16bafa032e0e8028",
+      "claim": "Current implementation-ready immutable proposal (digest d51341fc...), exact two H100, $21.333333 additional..."
+    },
+    {
+      "path": "docs/verification/container-entry-preparation.md",
+      "sha256": "4a86c0c0e6b53e271b461924c0b8dd263757c7d44f857487ce42b0d216a75503",
+      "claim": "Historical container-entry preparation with explicit pointer to completed executable preflight."
+    },
+    {
+      "path": "docs/verification/cpu-container-entry-20261108d.json",
+      "sha256": "532f9d3a9086ffe0fe297e2d714f6b8c2e5158074fb43d1c00e00940ab139d86",
+      "claim": "Updated actual pinned CPU-image entry PASS: two gateway sessions/fresh recycles, entry exit 0, inner app st..."
+    },
+    {
+      "path": "docs/verification/app-launcher-preflight.md",
+      "sha256": "3348f72b572e7e4426882d3359baff99d4d01156befa68aab4152617515b76be",
+      "claim": "Preflight incl. B5 run-1 failure, pinned-snapshot fix and rerun PASS with scope limits."
+    },
+    {
+      "path": "docs/verification/gpu-qwen-app-proof-20261108.json",
+      "sha256": "c67ba08092ce77229ef1ecaaa5459b7ba3c7fac6ae7e5873981fe3f44baf3d81",
+      "claim": "B5 FAIL before weights loaded (vLLM-Omni repo-id pre-download ignores --revision under offline HF); cleanup..."
+    },
+    {
+      "path": "docs/verification/qwen-app-proof-plan-20261108b.json",
+      "sha256": "1a8288dcf1bc0c1a5e57379bd6b0ab8b92059be695088eef8ff3f37f3b328d60",
+      "claim": "B5 rerun plan (offline-valid, plan_sha256 420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3)..."
+    },
+    {
+      "path": "docs/verification/gpu-qwen-app-proof-20261108b.json",
+      "sha256": "f670644f90385e7d5f1601b49ddacaff05cae2ea6ddcaa64085558055a61d4da",
+      "claim": "B5 rerun PASS: two native Qwen3-Omni voice sessions through the generic gateway on exact 2x H100, one resta..."
+    },
+    {
+      "path": "docs/verification/s2-durable-control-plane.md",
+      "sha256": "b6f10fd627ae5924fadc82059e9a2dfd580c94d50e9d5a9afdd6952896d96798",
+      "claim": "S2 PASS: durable app directory survives gateway/agent kills, DB pauses and zombie gateway with exactly-once..."
+    },
+    {
+      "path": "docs/adr/0057-durable-app-directory.md",
+      "sha256": "f24bb581acd76a16a7d1f1f5872adad0d693bb008f7a61e4c07c5a8441a4dd02",
+      "claim": "ADR-057 durable crash-safe app directory design."
+    },
+    {
+      "path": "docs/verification/s3-customer-surface.md",
+      "sha256": "b71725ecf711416b4d60d1bc886cde16a7b0469192ef47e0372d073bd208cffc",
+      "claim": "S3 customer surface built; second-stack technical proof now PASS; independent outsider onboarding still pen..."
+    },
+    {
+      "path": "docs/adr/0058-app-registry-and-deploy-api.md",
+      "sha256": "2b78c3decdb07d0ac8583bb244621e2d63802bf5a42289db1dd7f44135d8cc16",
+      "claim": "ADR-058 app registry, tenant keys, deploy API, private registry pulls."
+    },
+    {
+      "path": "docs/quickstart.md",
+      "sha256": "5494415772bce419bb467b763b4d817bc9517e91f6f6d373d71ab186494bcc18",
+      "claim": "Quickstart including the optional native probe spec field."
+    },
+    {
+      "path": "docs/plan/12-scoped-roadmap.md",
+      "sha256": "9a354cd08fa3880a77da4c087a1d7914c51412ca188f1570c27a39703dc1be09",
+      "claim": "Scoped roadmap: S2 done; S3 second-stack/duplex technical proof passes on Moshi, independent onboarding sti..."
+    },
+    {
+      "path": "docs/verification/s3-second-stack-prep.md",
+      "sha256": "f0cada2417af12a1cf7f0ead5e296989f5d873348f4d0eda1e74f2953f84d0e1",
+      "claim": "S3 second-stack prep artifact (Moshi duplex probe / prep doc)."
+    },
+    {
+      "path": "docs/verification/s3-launcher-cpu-20261108.json",
+      "sha256": "e6ebd01b1d3367ffd9eb2a98446bca664c3b41c41c5a28a1e7c1997e9071d22b",
+      "claim": "Actual local CPU echo/API/Postgres proof: two fresh generations, two usage rows, retirement and cleanup."
+    },
+    {
+      "path": "docs/verification/s3-modal-launcher.md",
+      "sha256": "56d010e5a89b825b9c255ec4a89ec73ce938755b7af58d71a573edc654eaa568",
+      "claim": "Launcher implementation, local verification, scope limitations and unapproved GPU proposal."
+    },
+    {
+      "path": "docs/verification/s3-moshi-plan-20261108.json",
+      "sha256": "84a37232db7472597ae4f24905d0014acc77ae2c95a5aea403a21d3078110a3d",
+      "claim": "Historical original proposal consumed by failed S3 Moshi attempt 1; sources predate local correction."
+    },
+    {
+      "path": "docs/verification/gpu-s3-moshi-20261108.json",
+      "sha256": "7b975b3af1f049dfd1cda5fcb6d6ef0a68e57d77217315adbc110542ea8512e2",
+      "claim": "Original failed S3 attempt: first-session AttributeError, no completed sessions, inner/outer cleanup confir..."
+    },
+    {
+      "path": "docs/verification/s3-moshi-result-20261108.md",
+      "sha256": "07e3498d2f899ed082760409f6c5429fc4890b450febe2c18a155c4b29b9bc6a",
+      "claim": "Run-1 result, independent terminal exit 137, CPU codec correction, scope stop rule and budget."
+    },
+    {
+      "path": "docs/verification/s3-codec-cpu-20261108.json",
+      "sha256": "d10d1f5d506ea08115aa880393522ddb57217c5282c02ae8882f9a7357f81c55",
+      "claim": "CPU sphn 0.2.1 reproduces missing read_bytes/read_pcm APIs; corrected real roundtrip and 11 checks pass."
+    },
+    {
+      "path": "docs/verification/s3-moshi-plan-20261108b.json",
+      "sha256": "8f043e00b97726aca4fe5b90676e8c418a2c63bdb0901ca3ca3f66fe1ea113e1",
+      "claim": "Historical corrected attempt-2 proposal, now claimed and completed PASS. No additional attempt authorized."
+    },
+    {
+      "path": "docs/verification/gpu-s3-moshi-20261108b.json",
+      "sha256": "cfcc4b3c4852ed7a4946b3c0b057de1d31f3bab67b916f2a2c78f3e57b81f80f",
+      "claim": "Original PASS: two non-silent duplex Moshi sessions, fresh generations, two usage rows, restart/baseline gu..."
+    },
+    {
+      "path": "docs/verification/s3-moshi-result-20261108b.md",
+      "sha256": "45190e04a8f9238cbebfe613bd274180addc848aaf9881a701e400064627a2ec",
+      "claim": "Successful second-stack/full-duplex technical result and limits; independent terminal exit 137; S3 outsider..."
+    },
+    {
+      "path": "docs/context/CORPUS_SYNTHESIS.md",
+      "sha256": "334b7524f19111de73e2a0e9894acf457209989f6fb668701026002ccf910eed",
+      "claim": "Research synthesis plus 2026-11-08 primary-source Modal docs check: Modal documents sticky sessions and ses..."
+    },
+    {
+      "path": "docs/verification/s3-outsider-observations-20261108.json",
+      "sha256": "21599dd7b5da9f8bd2b4796ed3fbae0df01e2c4d01739e28094063cea600eed8",
+      "claim": "Credential-free partial user CPU observations: one ended echo session/usage row, app not deleted at observa..."
+    },
+    {
+      "path": "docs/verification/s3-outsider-result-20261108-attempt1.md",
+      "sha256": "9e779d291b3915d7f635cdc7161929204590ac2d79846b3cd6c1720884db1187",
+      "claim": "S3.1 attempt 1 tester account + gap analysis; INCOMPLETE."
+    },
+    {
+      "path": "docs/verification/s3-outsider-onboarding.md",
+      "sha256": "732bc17e8767488c9765005f912d01ba0fb1eba44a6801eef3755bafa2c358e1",
+      "claim": "Tester pack incl. attempt-1 record and attempt-2 instructions."
+    },
+    {
+      "path": "docs/verification/s4-1-allocator-reconciliation.md",
+      "sha256": "dc7cd65d4d69ce80acfc6eebf440b8e446f93f463d8c2454cdcf1d7b00eaa9d8",
+      "claim": "S4.1 PASS: allocator contract tests (fake provider) and regression."
+    },
+    {
+      "path": "docs/adr/0059-replica-allocator-ownership.md",
+      "sha256": "0baf99e8059f5f8b96dea2abe2008646aad14e28e4ee4c6f050a4a7690e6d9e9",
+      "claim": "ADR-059 allocator ownership ledger design."
+    },
+    {
+      "path": "docs/verification/s4-2-shared-control-plane.md",
+      "sha256": "64fbc3de785928a9307ff2ca9a4262f531d11531bf3f615afd2eb3865a45681d",
+      "claim": "S4.2 PASS: shared control plane, token-scoped agents, 6-container topology test."
+    },
+    {
+      "path": "docs/adr/0060-shared-control-plane-agent-api.md",
+      "sha256": "87239da4cff33d38f12d4d684348270b165cd76b4bcb969db7292132d23b881c",
+      "claim": "ADR-060 shared control plane and agent API."
+    },
+    {
+      "path": "docs/verification/s4-3-demand-scaling.md",
+      "sha256": "9f85f601cd01d73f597b0831fdad9ff7f2d85d47e753dba7eb1dc8837388e2e9",
+      "claim": "S4.3 PASS: demand scaling real-container proof + full race regression."
+    },
+    {
+      "path": "docs/adr/0061-session-demand-scaling.md",
+      "sha256": "6841c68ef5894aff1e19f64957113e56927ed1016dead86c61b267f945b678da",
+      "claim": "ADR-061 session-demand scaling."
+    },
+    {
+      "path": "cmd/sema-app/durable.go",
+      "sha256": "5781833d2db755d3206bc98d2abca7a53cb89d6bf1239a2dfa336968293b2bc5",
+      "claim": "Default migrations through 0030, EC2 verifier, launcher and artifact credentials via process-only keys or instance role, controller providers."
+    },
+    {
+      "path": "docs/verification/s4-4-load-harness.md",
+      "sha256": "3b866c1c6d93894adf90321b8510965de59aeb3e7c91f6a32f24ee4c906f8c43",
+      "claim": "S4.4 PASS: harness unit + real-fleet proof (2 runs)."
+    },
+    {
+      "path": "docs/adr/0062-load-reliability-cost-harness.md",
+      "sha256": "caafacf80d8325f1bf7c7f32434ec8d5902d4715f8c5dcc6001563628494544b",
+      "claim": "ADR-062 harness design."
+    },
+    {
+      "path": "pkg/directory/appdir/registry.go",
+      "sha256": "a34c72341280f3142bf52b437b59d62836e188fdd5d38656c22300be963d3f84",
+      "claim": "Registry claims distinguish local runtime secret references without serializing values."
+    },
+    {
+      "path": "docs/verification/s4-5-campaign-proposal.md",
+      "sha256": "bba23438d441c8f494198420625b7c3a388579342401fe2c355f861e78e7d547",
+      "claim": "S4.5 proposal; blockers closed; plans; approval pending."
+    },
+    {
+      "path": "pkg/directory/appdir/agent.go",
+      "sha256": "3be76f85bdeaa258fbb337570c371049e50d4da13c1f467bb59197a6fe7e12de",
+      "claim": "The trusted agent waits for drained holds and performs a process restart before opening a fresh generation."
+    },
+    {
+      "path": "docs/verification/s45-fleet-result-20261108.md",
+      "sha256": "6fc3c4b48cfddcfb4eee002e5d418cf7f63572f3b27c2d5fbe66088c360915b9",
+      "claim": "S4.5 GPU attempt 1 FAIL at warm floor; diagnosis; cleanup; proposed correction."
+    },
+    {
+      "path": "docs/verification/s45-fleet-20261108.json",
+      "sha256": "e26122930b7dff773bb1a1a3e392565fc14dbde830d4c23750c29ef2beae758c",
+      "claim": "S4.5 GPU attempt 1 launcher report."
+    },
+    {
+      "path": "docs/verification/s45-rehearsal-20261108.json",
+      "sha256": "311f2a6540a2dfb02cb99ff36094e8a71d302274294e114d5dab1a513834a116",
+      "claim": "S4.5 Modal CPU rehearsal report (PASS)."
+    },
+    {
+      "path": "docs/verification/s45-fleet-plan-20261108.json",
+      "sha256": "9da507e0f373df4e6ea8348beca9ae36d3abda0194147c59b44d1807cab98731",
+      "claim": "S4.5 GPU fleet plan (attempt 1, consumed)."
+    },
+    {
+      "path": "docs/verification/s45-rehearsal-plan-20261108.json",
+      "sha256": "a91858ddcd68b8217efe81f1abdda291e0ad1660e4519ab467f5db4b6ec8eeeb",
+      "claim": "S4.5 rehearsal plan (consumed)."
+    },
+    {
+      "path": "docs/verification/s45-fleet-result-20261108b.md",
+      "sha256": "d8cc23c9eaf0f4610a5fc3ea6bdbec55ebadc26ee6fb9747afa988678e56097f",
+      "claim": "Retained attempt 2 failure and CPU-only launcher correction."
+    },
+    {
+      "path": "docs/verification/s45-fleet-plan-20261108b.json",
+      "sha256": "07d9987f620f09d781c24f346817f1f63d642c022e7e34c14c8e6b04a203df70",
+      "claim": "S4.5 attempt 2 plan (consumed)."
+    },
+    {
+      "path": "docs/verification/gpu-budget.json",
+      "sha256": "30f88ad6fc1b01a059e5676d222743cfd6934d475e98b4850b7c71b1d96de133",
+      "claim": "Ledger incl. all S4.5 runs; total 254.309999."
+    },
+    {
+      "path": "docs/plan/13-execution-handover-20261108.md",
+      "sha256": "282078e2d6151392fc307749c551a3032793c62c96b3a36b935c8d3b28dd6559",
+      "claim": "Plan 13; S4.5 stopped for scope review."
+    },
+    {
+      "path": "TASKS.md",
+      "sha256": "87a7fcf4eb08437cbfc601eea31960b7391918c460e2eb85c96c0948034b9f30",
+      "claim": "Task board records local allocation-bound worker enrollment and delivery."
+    },
+    {
+      "path": "tools/agent_harness.py",
+      "sha256": "11ed6a5faa3c78d86d9a659d2a5feb550338c4e912f74ee2e601f243154d7280",
+      "claim": "Short native launch prompt, session-bound claim, and locked recovery of dispatch before launch admission."
+    },
+    {
+      "path": "tools/tests/test_agent_harness.py",
+      "sha256": "8de11f9bc84bcc1be140cbbbf19618d9d8622491401182fd9cede0cc33ef6911",
+      "claim": "Simulated native hooks verify pre-launch recovery, immutable packets, and fencing of admitted and ambiguous launches."
+    },
+    {
+      "path": "docs/agent-harness.md",
+      "sha256": "ca0d8c80d2c035e9aed5c9bc81e55d3aa93fc4e2f57fc3707758b22efbccf97a",
+      "claim": "Native packet pointer, claim, and stopped pre-launch recovery runbook."
+    },
+    {
+      "path": "docs/plan/14-s5-pilot-readiness.md",
+      "sha256": "7b64eb8cbdc407c170e4d07f7c3129e7dd4fdd5c8b93d8af5818f07ff6c6739e",
+      "claim": "Selected internal Moshi rehearsal, hardware proposal, CPU evidence and open external acceptance."
+    },
+    {
+      "path": "pkg/appapi/pilot_test.go",
+      "sha256": "407889338dab5b8bbdf97a4c4c26e4a678264eb248b75d45dda6bac00c26ea71",
+      "claim": "PostgreSQL-backed check of tenant WebSocket admission, capacity refusal and tenant-scoped usage reports."
+    },
+    {
+      "path": "infra/validation/s5_moshi.py",
+      "sha256": "547ae61c734342d0007c0a1647538d0e4b730eeb34d92aee73e23144d3405a7e",
+      "claim": "Fixed native Opus workload, duplex and saturation measurements, exact usage reconciliation."
+    },
+    {
+      "path": "infra/validation/tests/test_s5_moshi.py",
+      "sha256": "9ad4b97e20c637fa7a1ee3555c2797c4ec1c651ca0d870ab9ea8925d05338456",
+      "claim": "CPU tests for full fixture codec roundtrip, reduced process path, and refusal and measurement behavior."
+    },
+    {
+      "path": "infra/validation/fixtures/s5_moshi_speech.pcm.gz",
+      "sha256": "1d86424bb70e761900a246063d9a3475a82ae6a8e823574292911df48b5413f2",
+      "claim": "Pinned 60-second synthetic speech and silence input, 24 kHz mono PCM16."
+    },
+    {
+      "path": "docs/verification/s5-moshi-cpu-20261111.json",
+      "sha256": "c641729b953e735c4de9c3bd3047d0452f8278c9b9ac8b4d3a44d9b88300092d",
+      "claim": "Passing local codec, PostgreSQL and Opus echo preflight and passing legacy S3 CPU path."
+    },
+    {
+      "path": "docs/verification/s5-moshi-plan-20261111.json",
+      "sha256": "9eb43c23e668f7bdea54c3f0742d50119124e06ad8a3d7410fcbba737eb6a863",
+      "claim": "Historical S5 proposal. Backlogged and stale after backend source changes."
+    },
+    {
+      "path": "docs/plan/15-web-console-and-live-logs.md",
+      "sha256": "0ae0a435acceb51e2344c7ef1c76d4c7e49d5de52e872bdc1992d066ff630a48",
+      "claim": "Console deferral, backend log design and verified organization usage reports."
+    },
+    {
+      "path": "docs/plan/16-production-backend.md",
+      "sha256": "6600689437f3053d06e64749daefc8da291df6f2e64b03e6a148bfea0e6a9223",
+      "claim": "Production backend plan and verified local operations and reporting checkpoint."
+    },
+    {
+      "path": "docs/adr/0063-organization-credentials-and-secret-references.md",
+      "sha256": "d8be8e1ae88ef2fef594d1cc3933bbbd17007f6405be12d01722effc842b964d",
+      "claim": "Organization credential, permission, ownership, OIDC and archive contracts."
+    },
+    {
+      "path": "docs/adr/0064-revision-promotion-and-admission.md",
+      "sha256": "c414eda6f733d754b3ec23fe1944ee8c0330ec1f652c76d4d332c04a832c9418",
+      "claim": "Bounded local rollout, rollback and traffic controls contract."
+    },
+    {
+      "path": "docs/verification/local-organization-onboarding.md",
+      "sha256": "0ded8b6ee6981f3243b9b2152c598ec1b09bd7df70129344ea0998ee4a0deb61",
+      "claim": "Local onboarding, governance, invitations, key rotation and scoped permissions verification."
+    },
+    {
+      "path": "infra/migrations/0010_app_organizations.sql",
+      "sha256": "066ef4d1944dde57d84debb3bc02dd8d3e671aa13bad18ec0170458b6680f946",
+      "claim": "Additive organization, credential, invitation, secret binding, and audit schema."
+    },
+    {
+      "path": "pkg/directory/appdir/organizations.go",
+      "sha256": "b655ed0f711d99c4231a3e00c18ae4fa5c001e71a358136f8acaea7573ef3c9b",
+      "claim": "Directory applies tenant authorization, app scopes and archive checks to artifact access."
+    },
+    {
+      "path": "pkg/appapi/organizations.go",
+      "sha256": "531e5208972ab5df2d443ade9c38bcf8c1b836d083a0d8cefaae09052a672ac8",
+      "claim": "Deployment checks exact completed artifact reuse in the hosted object mode."
+    },
+    {
+      "path": "pkg/appapi/organizations_test.go",
+      "sha256": "fdbf01f7728e6f7fdc95b749c057393361d8ab76d8a91d2b44e6a699060d2b64",
+      "claim": "PostgreSQL verifies organization onboarding and authorization, competing owner transfers, and audited membership changes."
+    },
+    {
+      "path": "cmd/sema-app/organizations.go",
+      "sha256": "38bc01e724df0e3d7cddc381270cc8e3a44130a8dc63b188e7a424a4b8032b93",
+      "claim": "Staged deploy sends an optional artifact ID and shares the configured organization API client."
+    },
+    {
+      "path": "docs/verification/local-deployment-staging.md",
+      "sha256": "b9ee7184a12c9e5695361c0f8d8e8992df878e2ce5c1723e66f172786fad0b66",
+      "claim": "Local rollout, rollback, pause, suspend and resume walkthrough and verification."
+    },
+    {
+      "path": "infra/migrations/0011_app_deployment_revisions.sql",
+      "sha256": "4305c043e94f68e8f13988806db52914e8b20ca15411236ceb5b456c85384a5d",
+      "claim": "Immutable revision and operation schema."
+    },
+    {
+      "path": "pkg/directory/appdir/deployments.go",
+      "sha256": "bd439f9f1556ed4f0220df9071198b12bf5d606e914d224924d06c11dae0afd9",
+      "claim": "Deployment and revision detail reads include safe startup failure metadata."
+    },
+    {
+      "path": "pkg/directory/appdir/sessions.go",
+      "sha256": "122f1019888bf53cfeb76de85a1d06b3db8f507e330c9bc7886e00185976f2fe",
+      "claim": "Atomic admission and metering, pre-dial fencing and contact recording, and drain on incomplete setup."
+    },
+    {
+      "path": "pkg/directory/appdir/deploy_admission_test.go",
+      "sha256": "20f91a7ff721701c07ec370e204f33d9249404bf66d2eea4748d72854c9ee0c3",
+      "claim": "Queued admission regression."
+    },
+    {
+      "path": "pkg/appapi/deployments.go",
+      "sha256": "4017eb8a1880bf76317c217db9a3e653c2b00c2e23f57fde7f40990075b0135a",
+      "claim": "Revision startup log route preserves app-log permission and disables caching."
+    },
+    {
+      "path": "pkg/appapi/deployments_test.go",
+      "sha256": "85235b8a0d01ac1f7f8cd2111c53c1d3c08582debb24ab184fc549d66274339b",
+      "claim": "Postgres deployment lifecycle regression."
+    },
+    {
+      "path": "infra/migrations/0012_local_rollout_workers.sql",
+      "sha256": "c6263f78239270d49430770d5995a5ebb6db478ced628a35eefbb61c97a2ba95",
+      "claim": "Revision-bound worker and rollout state migration."
+    },
+    {
+      "path": "pkg/directory/appdir/local_rollouts.go",
+      "sha256": "471c66e36b07d588aa0e45ec01f01832bb77140a64b9b54ecbca7e8fe0f2de08",
+      "claim": "Exact local revision claims carry the secret requirement alongside image and spec."
+    },
+    {
+      "path": "pkg/appapi/local_rollout_test.go",
+      "sha256": "6a2988214b962077e219a5d775213553c8b51a97eea9d4fc01b2d8f5a89a7cdf",
+      "claim": "Real local PostgreSQL and Docker prove image, artifact, pinned secrets, reports, fresh processes, and cleanup together."
+    },
+    {
+      "path": "pkg/appsecret/appsecret.go",
+      "sha256": "93dc0d4fae61f6924976e7d45d62e9f364a611d6b72e85374343168eb5d7bada",
+      "claim": "Authenticates local sealed values against organization, app, name, and version for a single launch."
+    },
+    {
+      "path": "infra/migrations/0013_local_rollback.sql",
+      "sha256": "10f6d9c6782ad9fb128a4076cab05e2f53421b2b9435709a6140a8ef95cee65e",
+      "claim": "Rollback source identity and secret version validity metadata."
+    },
+    {
+      "path": "pkg/directory/appdir/deployments_test.go",
+      "sha256": "cfab077eac7bd3b81bcb219c8a37c4ced4f6b735c1b8a51bb9e57e3fc01b8bb6",
+      "claim": "PostgreSQL evidence for rollback permission and disabled historical secret refusal."
+    },
+    {
+      "path": "cmd/sema-app/organizations_test.go",
+      "sha256": "85827de488d3caaedbe6e72531d5d73d6786354a81f29c46b714ad854a59229c",
+      "claim": "CLI verifies exact image proof on initial deploy and staging."
+    },
+    {
+      "path": "infra/migrations/0014_local_traffic_controls.sql",
+      "sha256": "58ba89f68f1a03dd7edc2a3931c0036ce057a35ad0b034125bc9e9ffd73f7e0f",
+      "claim": "Durable admission mode and local retiring replica state."
+    },
+    {
+      "path": "pkg/directory/appdir/traffic.go",
+      "sha256": "ba3f4ff7ade92ae801a7b4c7050465f0a4cf5227ababa094a1d1ba3943dc9515",
+      "claim": "Scoped, audited pause, suspend and resume under app authority lock."
+    },
+    {
+      "path": "pkg/directory/appdir/traffic_test.go",
+      "sha256": "9a14a656ced52754c24476403069bd50fac659c32dfb87f66076d1da959082ec",
+      "claim": "PostgreSQL evidence for queued pause and epoch-fenced suspension cleanup."
+    },
+    {
+      "path": "docs/verification/local-organization-operations.md",
+      "sha256": "4b1d2cd8e3f4b1ba01c0c28afdef40c672e03bc61f5fac3b995d6582d2f8db02",
+      "claim": "Local Gate C operations reads and bounded UTC-window JSON/CSV verification."
+    },
+    {
+      "path": "infra/migrations/0015_org_usage_index.sql",
+      "sha256": "0b5f9399b6f99ae8616c009872ea3254d2b51b6615e696582ec4fcc40d428d12",
+      "claim": "Tenant and app index for organization usage reconciliation."
+    },
+    {
+      "path": "pkg/directory/appdir/operations.go",
+      "sha256": "6bdaf3d5bea2070bafa7299e7f62577e4eb7af1783c977a655599295d72c6192",
+      "claim": "Tenant-scoped app status, log snapshots and usage query projections."
+    },
+    {
+      "path": "pkg/appapi/operations.go",
+      "sha256": "2e34f44bbc6119e2b60875e7a3232546d877662c14e63438d361b4c6f294d80f",
+      "claim": "Organization status, log snapshots, usage totals and usage report routes."
+    },
+    {
+      "path": "pkg/appapi/operations_test.go",
+      "sha256": "e773b1c18625763f0d75181baff3012448496a019338f8c36d09c880221f8afd",
+      "claim": "PostgreSQL verifies operations and reporting isolation, exact UTC boundaries, and ledger reconciliation."
+    },
+    {
+      "path": "infra/migrations/0016_org_usage_window.sql",
+      "sha256": "94dfb566b20fa7eefd6ee618d31a2b5a325a78f91b845834fc5be39fbd3ad27f",
+      "claim": "Tenant and end-time index for bounded usage reporting."
+    },
+    {
+      "path": "pkg/directory/appdir/usage_report.go",
+      "sha256": "34edaae9ac378c1755d83719ba30ea724ee715ffe6cedb4126c7fb210edd8fe3",
+      "claim": "Scoped, bounded half-open UTC usage report derived from settled rows."
+    },
+    {
+      "path": "pkg/directory/appdir/usage_report_test.go",
+      "sha256": "73b4da07e50644dd40c913bdef0c65e3eff4e93eda832181e7f6f61ac59beaae",
+      "claim": "PostgreSQL regression for stable ordering, whole-session attribution and exact row limit."
+    },
+    {
+      "path": "pkg/appapi/usage_report.go",
+      "sha256": "2390e9546403d072b34aced74e51e0bbe96f3261b54d660264859169731bea49",
+      "claim": "UTC window validation, JSON and CSV endpoints, and spreadsheet text escaping."
+    },
+    {
+      "path": "docs/plan/17-owned-gpu-workers.md",
+      "sha256": "2a3cd9279cce9a50e8387a56525b95f2f88e5197a3408c537ee9ddfe5485eeb9",
+      "claim": "Planning proposal for SemaphoreInf-owned GPU workers, qualified milestones, and coverage of Reactor's public documentation."
+    },
+    {
+      "path": "docs/plan/18-platform-blueprint.md",
+      "sha256": "188394f540bed585e1719682ff07135ecdc200e6a00e5f187055cb8fa4fec41f",
+      "claim": "Blueprint records verified local enrollment and open live provider qualification."
+    },
+    {
+      "path": "docs/verification/local-session-grants.md",
+      "sha256": "911e3a38ce98cacd94a1faea2dfb13234c89fc6f950bff6f3d170059520e6139",
+      "claim": "Real PostgreSQL lost replies, gateway races, operator duration, and CPU process replacement after a touched handshake under reuse."
+    },
+    {
+      "path": "pkg/appapi/session_grants_test.go",
+      "sha256": "8b9addac1cab9fdb7d6a8d40d391cbc9626712f0aa45ec1ee1328d3b1779d3ae",
+      "claim": "Two gateway subprocesses verify grant races, both handshake failures, capacity refusal during drain, and exact usage."
+    },
+    {
+      "path": "pkg/directory/appdir/session_grants_test.go",
+      "sha256": "8a8313544290ee7bde323003342b12705b402e2c6fb82ec844d8b21e25389f1b",
+      "claim": "Real PostgreSQL and WebSockets verify lost commit reply, dial intent, abandoned holds, fencing and fresh CPU process before readmission."
+    },
+    {
+      "path": "infra/migrations/0017_app_session_grants.sql",
+      "sha256": "ec8f1623ce01ed4c47816e14f68312a1c71e78ee3eb4aa6e320663925117de53",
+      "claim": "Schema for one-use session grants, waiter deduplication, and operator-held limits."
+    },
+    {
+      "path": "pkg/appapi/hosted_identity.go",
+      "claim": "Hosted OIDC callback shares verified identity across browser and CLI with separate credential domains and browser Origin checks.",
+      "sha256": "b2b5a1a2c3dc618e1a931767a719d1c3e85e88bb0f82a57c3194b9850d1d6b4d"
+    },
+    {
+      "path": "pkg/directory/appdir/hosted_identity.go",
+      "claim": "PostgreSQL binds CLI codes to verified internal identities and consumes them atomically with session creation.",
+      "sha256": "63ca0983a82adc20d1b950c60bae58fb43977362c31ad5027e8910e2ae494d52"
+    },
+    {
+      "path": "infra/migrations/0018_app_hosted_identity.sql",
+      "claim": "Additive issuer-subject identity, browser login state, and hosted session schema preserving local identities.",
+      "sha256": "ab519c61caee9e44494b067976a21a0b790e4552b937af944bf57e58b49925e3"
+    },
+    {
+      "path": "pkg/appapi/hosted_identity_test.go",
+      "claim": "PostgreSQL and TLS OIDC verify browser and CLI binding, denial, replay, current identity, organization permissions, and revocation.",
+      "sha256": "139d94fa24299f56d27ffb9b0a768c333f8b66f6e1bf9f863789980c15d3bdd4"
+    },
+    {
+      "path": "docs/verification/local-hosted-identity.md",
+      "claim": "Configuration and local OIDC browser and CLI proof, including PostgreSQL, macOS Keychain, and four architecture builds.",
+      "sha256": "28ca80562a39255b35a6670ecf91f9ef176604d13717bf233a91637b0ae4c630"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_archive.go",
+      "claim": "Durable organization archive request, drain status, resource checks and reconciliation.",
+      "sha256": "052cb4e2b4bb62ce3089e4516fd90c9915d49a1e811880c99d484dbf41c19d36"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_archive_test.go",
+      "claim": "PostgreSQL archive waits for confirmed local reap and terminal simulated allocation state.",
+      "sha256": "3f9e741f2612dc4edc880d3dbe91b3c65d5208f8b37800b5c2d3ee8818f1ad30"
+    },
+    {
+      "path": "infra/migrations/0019_app_organization_archive.sql",
+      "claim": "Additive organization archive timestamps and pending reconciliation index.",
+      "sha256": "31727c77a2963be51e1c7346e07a09b0f4853894fec80e9b8e3d8285da811d77"
+    },
+    {
+      "path": "docs/verification/local-organization-archive.md",
+      "claim": "Archive API and CLI workflow with local drain, worker stop, and ledger evidence.",
+      "sha256": "6b099b7b645187527687676cabd9d77739a2f3e927be27d2b877e130c2ab5faf"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_invites.go",
+      "claim": "Scoped invitation lifecycle, metadata listing, and serialization with redemption.",
+      "sha256": "e46d7ce3d81f3c15a027bfdb7ae40afb8875abd2c592a082a7a6d314bc886723"
+    },
+    {
+      "path": "pkg/appapi/invitations_test.go",
+      "claim": "PostgreSQL verifies migration compatibility, invitation replacement, cancel and redeem race, role boundaries, and redaction.",
+      "sha256": "ed8f996cab9e4fa589461f1c2d293ad017ba3a3008ddc7fc0cf4998f2708705e"
+    },
+    {
+      "path": "infra/migrations/0020_app_invitation_lifecycle.sql",
+      "claim": "Additive cancellation timestamp, replacement link and pagination index.",
+      "sha256": "2d1a9343c6068d1fe2dc4fdfa7fbb67c7c3b6ef32a9c1a7fe5657658d016e968"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_keys.go",
+      "claim": "Service-key rotation preserves app scope and legacy read access, with optional overlap and last-use metadata.",
+      "sha256": "f044b48802da61983734eb0b8148b1445c840a1505c220c934f560f35cc7d598"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_audit.go",
+      "claim": "Audit stores server-owned request IDs and results alongside actor, action and target.",
+      "sha256": "becd8d0819a5b3284e0ad8c761f8a8bb6c78286314bf220d1399705aa93b1352"
+    },
+    {
+      "path": "pkg/appapi/service_key_rotation_test.go",
+      "claim": "PostgreSQL verifies rotation concurrency, scope, overlap, grant refusal, and audit correlation.",
+      "sha256": "38f01716a0fafad41859275eb744fb4e6a7c44f3368b0a6ad20bedbcb30c6cbc"
+    },
+    {
+      "path": "infra/migrations/0021_app_service_key_rotation_audit.sql",
+      "claim": "Adds service-key successor metadata and audit result and request ID.",
+      "sha256": "cff721944cc6a5809b6b3c9b558cde1c1bd59e9bfb6144ae8935db1ba2d2aa52"
+    },
+    {
+      "path": "pkg/appapi/service_key_permissions_test.go",
+      "claim": "PostgreSQL verifies separate read scopes, app-bound JSON and CSV, migration replay, owner-only archive and last use.",
+      "sha256": "d398e2ee15fa34ebb24b34df6748841c1bfbaed00f8ebc907ec6737026e89107"
+    },
+    {
+      "path": "infra/migrations/0022_app_service_key_permissions.sql",
+      "claim": "Adds app-bound log and usage scopes and last-use metadata while retaining legacy read access across replays.",
+      "sha256": "41941c34f73838c6862e852a59176355e367ab35dbcb3d2c0f2aa6bf90ff77d4"
+    },
+    {
+      "path": "infra/migrations/0023_app_session_duration_policy.sql",
+      "claim": "Adds independent operator duration and held limits to the PostgreSQL policy table.",
+      "sha256": "b0349700aa6538f622c3a407bad3712393416e386e2e048e9f71686e926f5cf3"
+    },
+    {
+      "path": "pkg/directory/appdir/session_grants.go",
+      "claim": "Transactional grant checks, issuer fences, quota locks and operator duration policy.",
+      "sha256": "370f50ada5245bff0f50e964420075f97dca8c105be6883845e9e760840ca064"
+    },
+    {
+      "path": "AGENTS.md",
+      "claim": "Project guidance for native stopped-writer recovery and verified local cleanup settlement.",
+      "sha256": "25af36f33937358af3dc530b09c0f4b8ab207bb23b350a5ca2bf6e8358cecd45"
+    },
+    {
+      "path": ".codex/hooks.json",
+      "claim": "Project hook configuration includes the native wait result verifier for stopped-writer recovery.",
+      "sha256": "4101ed6501468ff5d7245e4d6754d25e293c30111a131b81e4865340103ca5ac"
+    },
+    {
+      "path": "infra/migrations/0024_app_revision_image_identity.sql",
+      "claim": "Stores the resolved image identity on immutable organization revisions.",
+      "sha256": "54c82cc7243d5ce9796219666b3a640d640630abc6543c23c0a4e6494259cc9a"
+    },
+    {
+      "path": "pkg/appapi/release_image_test.go",
+      "claim": "PostgreSQL verifies large valid indexed proofs and refuses invalid, foreign and disabled revisions.",
+      "sha256": "72a04cede763ba0b625697a9dce904370cde8946f1a73637ddbccb08fb6f2467"
+    },
+    {
+      "path": "docs/verification/local-exact-image.md",
+      "claim": "Pinned image proof and links to artifact, failure-report, and runtime secret evidence.",
+      "sha256": "09d4bd9fde1e8df2116da33fdada7bf9f1870a63da4283808bd9885171fb68c6"
+    },
+    {
+      "path": "docs/verification/local-artifact-bundles.md",
+      "claim": "Earlier exact Docker mount and rollback evidence, with link to the newer local upload path.",
+      "sha256": "05bf31d0d7de1aac59d5d9115c4572525c0dd118460426d815ce555965388e51"
+    },
+    {
+      "path": "pkg/appspec/artifacts.go",
+      "claim": "Canonical sorted manifest and bounded, validated file entries.",
+      "sha256": "80f1ded7bf19ceb4ae10b8fda49bc191d25fc2b5f231fa6f03b6c4640f4a0a28"
+    },
+    {
+      "path": "pkg/appspec/artifacts_test.go",
+      "claim": "Verifies canonical spec binding, mount path pinning and path rejection.",
+      "sha256": "5820113ec3bcf1d147fc3f5d452af46470799a0ee3b98f61468a70519fcc6e72"
+    },
+    {
+      "path": "pkg/appartifact/local.go",
+      "claim": "Offline preparation and signed object preparation share verification and atomic worker-store publication.",
+      "sha256": "d52c4f9fb59563bed876c7fa45967ab8c121c15c942d7331e0f5b0a1325deee5"
+    },
+    {
+      "path": "pkg/appartifact/local_test.go",
+      "claim": "Checks local artifact publication, incomplete and unlisted entries, symlinks, scope and concurrent publishers.",
+      "sha256": "c47d6913ef7d1a0a486de9247353385beef390cd8d5f4729689347d5555c884f"
+    },
+    {
+      "path": "cmd/sema-app/artifacts.go",
+      "claim": "CLI supports enrolled CPU jobs and allocation-bound worker artifact materialization.",
+      "sha256": "d35ab5742843cd00906fa1eb5207b7a7d9e081b835b7768acb9e58a4634629a2"
+    },
+    {
+      "path": "cmd/sema-app/main.go",
+      "claim": "Existing local gateway and replica factory share image and artifact options with app run.",
+      "sha256": "5dd476267d744e29664a94b97f3dbfe389012bb0e9e4cd0d2c183df2d064e0d5"
+    },
+    {
+      "path": "pkg/appapi/server.go",
+      "claim": "Registers worker enrollment routes when an independent verifier is configured.",
+      "sha256": "33c3bacf5144d69cbd082bf3e18403aa1fcc466bc378dfd8bfae8610d886fc08"
+    },
+    {
+      "path": "docs/verification/local-startup-reports.md",
+      "claim": "Durable phase and log proof and the later secret-bearing startup policy.",
+      "sha256": "fb537256d6cf8380793d97b503e326540e9cf27bec1190f249e88951392fcf2d"
+    },
+    {
+      "path": "infra/migrations/0025_local_startup_reports.sql",
+      "claim": "Additive phase and terminal report storage plus a loss trigger on fenced starting replicas.",
+      "sha256": "ca400d5f1e1e682880c0c6e6d8e07911ece6811c553798df8b35ddd687f1e143"
+    },
+    {
+      "path": "pkg/appcontrol/startup.go",
+      "claim": "Local startup phases include runtime secret delivery.",
+      "sha256": "98d10631a1b7bc230e0284d693ee68ec63bc02a3700bd0b5c521960a5701a797"
+    },
+    {
+      "path": "pkg/agent/engine_restart.go",
+      "claim": "Reauthorizes local pinned secrets after stopping the old process and before relaunch.",
+      "sha256": "125e781c2651d69d2c474bc888b9e76eaa8225a9b309e84d17175953ef8473c0"
+    },
+    {
+      "path": "pkg/directory/appdir/startup_reports.go",
+      "claim": "Fenced atomic startup report writes, revision metadata, and a logs-scoped read.",
+      "sha256": "f4e6d1b3237578df4b996a67a7a92b79a172f07e705a373757c1b06886dc0b02"
+    },
+    {
+      "path": "pkg/directory/appdir/startup_reports_test.go",
+      "claim": "PostgreSQL verifies interruption and epoch fencing retain the last startup phase after cleanup.",
+      "sha256": "b57bb10af29e26529ae34a3725cfba332f5d7869218795004b7e928ff686df8c"
+    },
+    {
+      "path": "docs/verification/local-runtime-secrets.md",
+      "claim": "Three real local rollouts, disabled and foreign version refusal, read-only tmpfs, reaping, and cleanup.",
+      "sha256": "d1fd74ef4e2fe6120867d4f4efe03068a3b5689c0b55a1f25682515426ea5e01"
+    },
+    {
+      "path": "pkg/appsecret/appsecret_test.go",
+      "claim": "Version-open regression refuses foreign and modified secret identities.",
+      "sha256": "12c267d1ce76ac0ab0a19ca8c473d8b313980c6aea6f05ac8b1a5c30c6ef4903"
+    },
+    {
+      "path": "pkg/agent/runtime_secrets.go",
+      "claim": "Pinned isolated helper seeds verified noswap tmpfs from stdin and cleans owned volumes.",
+      "sha256": "1ebc6001a4209facfa551b8ac8ccad94bd7bf93f7653b37a61c3b9ec16d3fc08"
+    },
+    {
+      "path": "pkg/agent/runtime_secrets_test.go",
+      "claim": "Real Docker orphan reaping preserves unrelated storage.",
+      "sha256": "731eab31212fa1edef9b01fb0c3f5e2fed32e31295da716d0caab798ec4abb22"
+    },
+    {
+      "path": "pkg/agent/reap.go",
+      "claim": "Docker orphan reaping with the local organization decryption key excluded from Docker subprocess environments.",
+      "sha256": "2f8bdd3da6a91dc4340e951fa9474721e8ca4ad5399e6fb4064598c70d35a9c7"
+    },
+    {
+      "path": "pkg/directory/appdir/runtime_secrets.go",
+      "claim": "Local and prepared-worker runtime secret delivery: exact starting or recycling replica, enabled pinned versions, identity-bound open.",
+      "sha256": "264cdf9c12b4aab28de95c90e06bd7015989eac86bc96c22c2b0a42fee2258b8"
+    },
+    {
+      "path": "cmd/sema-app/client.go",
+      "claim": "Initial organization deploy sends an optional verified artifact ID with the exact spec.",
+      "sha256": "e43600c72ca5ee212015996e6a1d4db17df7bc4e4300ea72c90fc22512d0146f"
+    },
+    {
+      "path": "infra/migrations/0004_app_directory.sql",
+      "claim": "Replayable dial-intent column conservatively marks rows created by gateways that did not record possible contact.",
+      "sha256": "dbb460d9935283025744729a911aab78c4375e5a232b91e8c830147c057bbfef"
+    },
+    {
+      "path": "pkg/directory/appdir/settle.go",
+      "claim": "Gateway loss and grant timeout settle holds atomically and drain any replica that may have been touched.",
+      "sha256": "520fcdd119eb5dfc772d0a8b5732826a60fd249d07719d449b3b7924ad4741a7"
+    },
+    {
+      "path": "pkg/appapi/cli_auth.go",
+      "claim": "Hosted CLI authorizes exact loopback redirect and redeems a short-lived code with S256 over HTTPS.",
+      "sha256": "c864997076078b7c69b2383bf2dd9024f334caedb8a559fe6b0594545b24376e"
+    },
+    {
+      "path": "infra/migrations/0026_app_cli_auth.sql",
+      "claim": "Replayable migration for CLI login metadata and single-use digest-stored exchange codes.",
+      "sha256": "da4668f95b507fd705a1d6a76301ba229e0e99059d862ae89e73b68471995987"
+    },
+    {
+      "path": "pkg/appauth/cli.go",
+      "claim": "Shared exact hosted origin, loopback callback and token contract.",
+      "sha256": "a05eab85e257bd4124d026281ca511c4f716f42b8a1f96305cfec8c089d580f4"
+    },
+    {
+      "path": "docs/verification/local-cli-release.md",
+      "claim": "CLI commands, reproducible package, doctor, and clean install and upgrade on all four targets.",
+      "sha256": "71f17ce06a8cf97099fe65b213c31da90cd74a23f7cea31e663b00ab0453b770"
+    },
+    {
+      "path": "docs/verification/local-websocket-starter.md",
+      "claim": "CLI-04 local Docker starter, fixture exchanges, exact image and prepared artifact verification.",
+      "sha256": "48e633ba2de90328f1f639f4bdfa3cbe6ef2490172409a56b1c826a6127ca4bc"
+    },
+    {
+      "path": "docs/verification/local-image-publication.md",
+      "claim": "Real local BuildKit, authenticated OCI push and digest import, and exact PostgreSQL staging.",
+      "sha256": "1eefd574fea2f30a6c6abb5e68ea74daea85af96100ef87b74b01612240d461e"
+    },
+    {
+      "path": "docs/verification/local-artifact-upload.md",
+      "sha256": "f8a5625bad8749fad098af5216648ff94f99671261af176a435d015fc2ac32b7",
+      "claim": "CLI-06 local resumable upload, integrity and tenant fencing, and exact PostgreSQL deployment binding."
+    },
+    {
+      "path": "cmd/sema-app/artifacts_test.go",
+      "sha256": "68fdebef40aeab82dec3d0a1e58126cc5c01dccab60827a50a1626965a10aca4",
+      "claim": "Real PostgreSQL CLI integration covers lost replies, stale offsets, corruption, tenant checks and exact revision binding."
+    },
+    {
+      "path": "pkg/appapi/artifacts.go",
+      "sha256": "c5cbb5eeb8413bc527f9e8ee6817c5b0535d5897df490d2242ba3e768d5ff99c",
+      "claim": "Hosted object artifact API setup and tenant-scoped upload routes."
+    },
+    {
+      "path": "pkg/appartifact/upload.go",
+      "sha256": "9904daf0bbe75c11d4a3103468c1977504df9af586fc1103001cd4f43a98c1c7",
+      "claim": "Local upload preserves the existing status format while advertising hosted chunk size when applicable."
+    },
+    {
+      "path": "docs/verification/local-minio-artifact-preparation.md",
+      "sha256": "b86d97b68b8273186121182bbbab7612d025c9de4b75a450715c45321538af9e",
+      "claim": "Pinned real MinIO proof for versioned completion, signed reads and the compiled CPU preparation command."
+    },
+    {
+      "path": "pkg/appartifact/objects.go",
+      "sha256": "e672aebdafee45d4b8a601f9d2e332e2c52dd471bad0a8e748068b341cdfbcba",
+      "claim": "Versioned read grants bounded by the job deadline and verified CPU materialization."
+    },
+    {
+      "path": "pkg/appartifact/objects_test.go",
+      "sha256": "1edcaa3162882281e14fe541123d1f16bb89da658b1eae4f50f23331afd53919",
+      "claim": "MinIO integration verifies exact versions, conditional publication, tampered signatures and worker bytes."
+    },
+    {
+      "path": "docs/verification/local-hosted-artifact-upload.md",
+      "sha256": "aed4ea6114670b07921dbe1a66ca0918050fc5d6b4afb48f9bb6b1e6b8330d0b",
+      "claim": "Prior hosted API rehearsal with local MinIO and PostgreSQL and link to the later gate."
+    },
+    {
+      "path": "pkg/appapi/object_artifacts_test.go",
+      "sha256": "2d764aa3c04cf7a991c2b6505a88e54ba062412c2bad16694d7dc010a1cce71e",
+      "claim": "Local MinIO/PostgreSQL verification covers preparation, allocation, enrollment and worker delivery."
+    },
+    {
+      "path": "pkg/appartifact/object_upload.go",
+      "sha256": "5306b06d4e98e5cd8ca4c1743a72bb4145d8de39808094ce598a1131b196f24b",
+      "claim": "MinIO upload grants, resumable object status and versioned chunk receipt."
+    },
+    {
+      "path": "docs/verification/local-artifact-preparation-gate.md",
+      "sha256": "258c35b42f2cab6020be77ad98440a8404703877361211e7b71149166c9d0bc4",
+      "claim": "Local MinIO, PostgreSQL, compiled CPU command and fake provider proof of job grants and allocation gating."
+    },
+    {
+      "path": "pkg/appapi/artifact_preparation.go",
+      "sha256": "c18be73058bf0d502bcf5210c986700c4ae41e8c353dd79baaebd33fd0bddff5",
+      "claim": "Trusted operator enrollment and job-scoped grant and result endpoints."
+    },
+    {
+      "path": "pkg/directory/appdir/artifact_preparation.go",
+      "sha256": "cf3e3cd7a69eaac0d8afc33e5448f439340ba623b595ac1169972d20aae44d7a",
+      "claim": "Hash-only enrollment, current release fencing, and exact CPU preparation settlement."
+    },
+    {
+      "path": "pkg/directory/appdir/allocator.go",
+      "sha256": "3f93024568ed1b98b69a07550fc2cec6a4cf1ad763d0007b6eb64b57f8daf5ba",
+      "claim": "Prepared allocations bind exact revisions and issue no legacy agent bearer."
+    },
+    {
+      "path": "infra/migrations/0027_app_artifact_preparation.sql",
+      "sha256": "6d44035424f7c9661698e50d98a15833192d70fdcad27b5eff10cb9893868f19",
+      "claim": "Revision-scoped preparation authority and allocation identity fields."
+    },
+    {
+      "path": "docs/verification/local-worker-enrollment.md",
+      "sha256": "0d9d6822b1f1233d2cb321d2e10667626a07e57862543618285d8dfc11f29adf",
+      "claim": "Enrollment through AMI recipe and SSM relay proofs of 2026-11-13, with runbook, findings and boundaries."
+    },
+    {
+      "path": "pkg/appapi/worker_enrollment.go",
+      "sha256": "a51ca7c49f0b70cef2669cefd30b9514f5be31eb1d914016003ee98dba517cd3",
+      "claim": "Operator challenge, key and provider proof redemption, and scoped artifact broker."
+    },
+    {
+      "path": "pkg/directory/appdir/worker_enrollment.go",
+      "sha256": "796d8b9fce4d33f6d8b7a4ae8f37296c32f8a25ef49b3accd0cd4041812d37b5",
+      "claim": "One-use allocation challenge, hashed artifact credential and durable exact verification."
+    },
+    {
+      "path": "infra/migrations/0028_app_worker_enrollment.sql",
+      "sha256": "e8543d26489254d9ef87c386f55677dcdbc975bb7359696d60c1fa0eb8f147cd",
+      "claim": "Worker challenge and delivery state bound to allocation."
+    },
+    {
+      "path": "pkg/provider/ec2prov/identity.go",
+      "sha256": "4609220bdbc567b59d6322843ae52382a79ed4d46c2cf8e5da0476582237694b",
+      "claim": "Nonce-bound EC2 identity proof and independent pinned launch profile incl. security group, IMDSv2 hop limit 1 and no public interface."
+    },
+    {
+      "path": "pkg/provider/ec2prov/identity_test.go",
+      "sha256": "fcebfe47ba480d8a3d038cb159f260e2cf2a85dfa4a5be6455b330dc8b1ba668",
+      "claim": "Simulated EC2 and STS identity verification, profile drift refusals and endpoint pinning."
+    },
+    {
+      "path": "infra/migrations/0029_app_worker_readiness.sql",
+      "sha256": "bb7c8f0706d1421de297d29462019d253c8bc8252b10d5cbe0e8b5dee3706c8f",
+      "claim": "Enrollment epoch columns and the readiness trigger: exact revision and spec, https with epoch ingress identity, and live, joined and verified epochs."
+    },
+    {
+      "path": "pkg/directory/appdir/worker_readiness.go",
+      "sha256": "3f3478bcee90d08a9cc4b148b214f6d8d6d3d4b477fe05c2239a32994a22e9a2",
+      "claim": "Epoch-bound prepared worker join, epoch credential resolution and exact-revision prepared directory."
+    },
+    {
+      "path": "pkg/appapi/worker_readiness.go",
+      "sha256": "3d86e11e1fff6c3a29449a43b1b0a6430d0801b3cc76bc15b3d9b560dba2e35c",
+      "claim": "Prepared worker agent API dispatch incl. epoch-bound secret delivery, and PreparedWorkerClient with ingress and secrets."
+    },
+    {
+      "path": "pkg/appapi/worker_readiness_test.go",
+      "sha256": "8fd806d5be09c756b1ea3f3dd0d784ae5768a5766cf651f27b6899b84a0f80cc",
+      "claim": "Readiness, ingress, secret and lifecycle refusals; relay-enrolled Docker bootstrap with gateway, recycle, corrupt and repair, suspension with confirmed stop, wipe and redownload, disabled-version block and cleanup."
+    },
+    {
+      "path": "cmd/sema-app/prepared_worker.go",
+      "sha256": "b231ac6b9a082666800ae9716471b92368f695fd00e2105a27c6ae4fcd1e7cdf",
+      "claim": "Prepared-worker bootstrap with stdio relay enrollment, per-epoch verification in Join and one exact CPU replica."
+    },
+    {
+      "path": "pkg/provider/ec2prov/worker.go",
+      "sha256": "8b6666383a4307148eb5b4bcbdba616879b1dc773caf9e85c4c9a1f323e4a0a0",
+      "claim": "Worker-side IMDSv2 instance identity: link-local only, own-instance check, instance role STS proof."
+    },
+    {
+      "path": "pkg/provider/ec2prov/worker_test.go",
+      "sha256": "a6cd076e6727e80b3685ea5915a27b0f7a85636e19c16ccce6f0c0a3d06bb423",
+      "claim": "Fake IMDSv2 proof accepted by the simulated verifier; foreign instance, expiring credentials and bad origins refused."
+    },
+    {
+      "path": "cmd/sema-app/prepared_worker_test.go",
+      "sha256": "a70071d689ff507b82d167d75c0eeceb36f0a379539279ad514afc45a37cfbe6",
+      "claim": "Stdio relay enrollment: signature round trip and refusals that never reach redeem."
+    },
+    {
+      "path": "pkg/ingress/ingress.go",
+      "sha256": "a74897c361bbebee78beb4826f3c665d803e3eb7cd888cf6fec309eb706165bf",
+      "claim": "Ingress CA, epoch-bound worker (24 h) and gateway (30 d) certificates, and gateway exact-identity TLS."
+    },
+    {
+      "path": "pkg/ingress/worker.go",
+      "sha256": "2c7b7c29fd23e039f9f54dd67147d07a44102bb98fa3e831d4e0eef4ea4af442",
+      "claim": "Worker mutual TLS ingress: per-epoch key and certificate, gateway-only clients, generation check, loopback-only forwarding."
+    },
+    {
+      "path": "pkg/ingress/ingress_test.go",
+      "sha256": "a54bae59f2de2138ad1c45947ddaf163c0063f64d7d373d818221f4bd6bbd7a5",
+      "claim": "Ingress refusal matrix, rotation and install checks, and authority request validation."
+    },
+    {
+      "path": "infra/migrations/0030_app_replica_ingress.sql",
+      "sha256": "6a758c929f571487d7805ba104fe8f30c9b70355d89c6f94539d1dee6a6556c6",
+      "claim": "Replica ingress identity and gateway-path probe columns."
+    },
+    {
+      "path": "pkg/gateway/app_proxy.go",
+      "sha256": "8803a7322ae058d15a2cd6dc59ef15ece048e67cf810773114e94b93ed6de160",
+      "claim": "Gateway proxy dials ingress-bound leases only over mutual TLS with replica and generation binding."
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "sha256": "cccdbb3426fc6225a2becc9a34074a4f1a4c81cc6c1651b663aaf8b431212870",
+      "claim": "Prepared-worker startup reports with safe codes, confirmed-stop retirement and reap, and operator lifecycle status."
+    },
+    {
+      "path": "pkg/directory/appdir/gateway_probe.go",
+      "sha256": "fc0008905c6e7644ff35a3a86739c70a336f584fdfbface49fe2537c0b8336b3",
+      "claim": "Gateway-path health and declared native probe through the mutual TLS route per generation, with fixed failure codes."
+    },
+    {
+      "path": "pkg/appspec/probe_test.go",
+      "sha256": "458aaa1cb1926e969ec68ac99541e883082280abbec98cbb8ba852388ada6a62",
+      "claim": "Native probe spec compatibility, digest binding and refusals."
+    },
+    {
+      "path": "pkg/directory/appdir/gateway_probe_test.go",
+      "sha256": "19e912a319007dc118bae6de4e0fb34f7e15f1b87707e8859fc1fbecb98bc5cf",
+      "claim": "Health and native probe outcomes behind a real worker ingress."
+    },
+    {
+      "path": "cmd/sema-app/ingress_ops.go",
+      "sha256": "806317f01cd3108c63c70f346fe3259002ac858b47eac2a7342b9cf3f1b324df",
+      "claim": "Operator commands: ingress CA, gateway certificates, and the stdio or SSM relay with keys or instance role."
+    },
+    {
+      "path": "cmd/sema-app/ingress_ops_test.go",
+      "sha256": "dac0a2e55e229b3d03f26c58cd0dd4eaaa86cdb0ddb976914856dfbee27d9154",
+      "claim": "Operator command file safety, lifetime bounds, loader compatibility and relay refusals."
+    },
+    {
+      "path": "pkg/agent/egress.go",
+      "sha256": "6f08298e2f16f6c867d1a95d05ce1e7bbe2ee24df7d88e96dd154d88008e771d",
+      "claim": "Per-replica internal network, loopback-only pinned forwarder, verified placement, removal and network reaping."
+    },
+    {
+      "path": "pkg/provider/ec2prov/launcher.go",
+      "sha256": "13b5e8a52fc5ae64f10f6d2ded30bb54215b99de7d2259783b6ad57fd2a4566c",
+      "claim": "EC2 prepared-worker launcher: pinned private RunInstances, credential-free user data with read-write relay FIFOs, outcome classes, tag listing and idempotent termination."
+    },
+    {
+      "path": "pkg/provider/ec2prov/launcher_test.go",
+      "sha256": "d94e27e845e38f7af4212d8df538cee53da77d33bb3ca100448d8d08a499ea53",
+      "claim": "Simulated EC2 launcher fields, signature, user data safety, refusals, outcome classes, listing and termination."
+    },
+    {
+      "path": "pkg/appapi/ec2_allocation_test.go",
+      "sha256": "3d08b5e1c2a137748974e6671fb79bdcbd418e232100e746fa8d64c28bfeb782",
+      "claim": "Allocator and scaler with the EC2 launcher on simulated EC2 against PostgreSQL."
+    },
+    {
+      "path": "pkg/directory/appdir/scaler_prepared.go",
+      "sha256": "cc1d491c778b9301306adc5859d0300006c604579d4e1b0a1d8b07e7de9b1f93",
+      "claim": "Scaler allocation of active prepared revisions for open organization apps with prepared-revision providers."
+    },
+    {
+      "path": "pkg/directory/appdir/scaler.go",
+      "sha256": "b226a715f4e617b73171c8987f7d2a2f1fd5ce6937f80919c9723775e04f8f35",
+      "claim": "Session-demand scaler incl. prepared-revision pass and unallocatable count."
+    },
+    {
+      "path": "cmd/sema-app/ec2_controller_test.go",
+      "sha256": "ed08d4120dc2a5a274cec2f601985cffa096d6e66cf1e247b4c1c728511bd366",
+      "claim": "EC2 controller environment: pinned profile, distinct launcher keys and the instance-role source."
+    },
+    {
+      "path": "pkg/provider/ec2prov/ssm_relay.go",
+      "sha256": "78770f5534debe7d9a6e74e5b136d58a6865d730e1eff29232bea224faf2f69d",
+      "claim": "SSM Run Command relay of the non-secret key line and base64 challenge to exactly one instance."
+    },
+    {
+      "path": "pkg/provider/ec2prov/ssm_relay_test.go",
+      "sha256": "d3715b7055f5667f38b3156b339ce9682fa4a1bb5356ccd634619b09198747b7",
+      "claim": "Simulated SSM relay with real-shell FIFO write, injection refusal and failure statuses."
+    },
+    {
+      "path": "infra/worker-ami/provision.sh",
+      "sha256": "886c50fe53665919fcb325527fe99da16afd3774f461d67d4d548e6a0ef8f8ed",
+      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image."
+    },
+    {
+      "path": "infra/worker-ami/README.md",
+      "sha256": "59c5a4e5d83ba2b42d1e06b71347e31fce008ed1c06df67cd28f2c66e5f96368",
+      "claim": "Worker AMI, network, endpoint, IMDS, IAM and SSM relay requirements."
+    },
+    {
+      "path": "pkg/agent/worker_ami_test.go",
+      "sha256": "e2a6f06f4977052d5c8b16a622417e06e4817c4358dc9b230e5a6a17dff4b852",
+      "claim": "AMI provisioning invariants and helper-image pin parity with the agent."
+    },
+    {
+      "path": "docs/verification/ec2-cpu-worker-run-draft-20261113.json",
+      "sha256": "fa9a14d8b2967d667f919a08863188f8850f62f3fe93088006619c525ea5fe0b",
+      "claim": "Draft hosted CPU run packet: decisions, prerequisite status, freeze requirements, resources, criteria, teardown and cost."
+    },
+    {
+      "path": "docs/verification/ec2-cpu-worker-run-draft-20261113.md",
+      "sha256": "4b92164ae3e57a69596f569730c10d146b6973b1c64c830eae8f6b36dcebe4f5",
+      "claim": "Readable draft run packet and why it is not yet executable."
+    },
+    {
+      "path": "pkg/provider/ec2prov/role_credentials.go",
+      "sha256": "1dc6582b9e8a0df1114ded7f056cb7f4ab89427df24ac8d2ddc69ae378905af0",
+      "claim": "IMDSv2 instance-role credentials with a cached five-minute refresh."
+    },
+    {
+      "path": "pkg/provider/ec2prov/role_credentials_test.go",
+      "sha256": "4c216ac1ee44d13432cb46b9e01be020f2718bc34f4088b5c97cb30e7b147dd3",
+      "claim": "Fake IMDS role credentials, cache, refresh and role-name validation."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/README.md",
+      "sha256": "b10e4ad11e2b5bb407c7f65010b8fa7be123b0f53b9789ab95a9734440c05e75",
+      "claim": "Hosted run infrastructure shape, user inputs, offline checks and state handling."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/main.tf",
+      "sha256": "e431a25ed1b023b28786f351b13df83a1b76048c1b4e0359d6689282da6f0004",
+      "claim": "Run VPC, subnets, NAT for control only, a worker route table without an internet route, and endpoints."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/security.tf",
+      "sha256": "cd11fb2a23c2d6a0379cbbcabf897af0e219722ed6248e96d1998447f3427370",
+      "claim": "Run security groups: operator-only public ALB, worker-only internal ALB, worker ingress and egress."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/iam.tf",
+      "sha256": "03df8b44365070792a71511519d0bcd5516e2b6da16117eebee3133f7b6ebde8",
+      "claim": "Worker SSM-only role; tag-scoped control role incl. relay and run-parameter access."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/edge.tf",
+      "sha256": "390de4d034ccc42fcac169f53850812e44d76a8bb76e4bbebb7617174f072e14",
+      "claim": "ACM certificate with statically keyed validation, and split-horizon public and internal load balancers on one name."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/control.tf",
+      "sha256": "5e96647217854ee535b1ffb1a19a1082927a6fc18a494abc8e738da0f049bc75",
+      "claim": "Versioned private artifact bucket and IMDSv2 hop-limit-1 control instance."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/.terraform.lock.hcl",
+      "sha256": "8cb613e78ea7130a0d8e1d53e73e0e7dbc2ff51122edaf942cbe29e3921f667d",
+      "claim": "Pinned hashicorp/aws v5.100.0 provider hashes."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/tests/offline.tftest.hcl",
+      "sha256": "06820d9c16d5131f6bbd0dfbb38ddd55720ea1c420cba98da9c2a1bba01c2500",
+      "claim": "Offline mocked-provider assertions for worker isolation, edges, the private control plane and storage, and tag-scoped IAM."
+    },
+    {
+      "path": "infra/validation/ec2_run.py",
+      "sha256": "d8852037768a08ca1200b62ab0daa3a5bb861dc7b2d57c143c179fe0a4553975",
+      "claim": "Hosted run orchestrator: plan validation, single-use claim, registration, nine stages, tag-scoped teardown and verification."
+    },
+    {
+      "path": "infra/validation/ec2_run_simulated.py",
+      "sha256": "7ce8d5723aedc4e6ed14fecb8c8e4e5ff24e70d9c235a618d21a2eadb2e58dbd",
+      "claim": "Simulated cloud for the orchestrator dry run and tests."
+    },
+    {
+      "path": "infra/validation/tests/test_ec2_run.py",
+      "sha256": "bfae259d9a572e02f374848d0ee4a5ea94d3800bebbe8fce6e6f4253de0ad668",
+      "claim": "Orchestrator tests: full pass, per-stage failures, guards, leak, wall clock, drift, claim and registry."
+    },
+    {
+      "path": "infra/hosted-run/control-boot.sh",
+      "sha256": "be555e38d5294d87af09ea3d4ab7e74b10f82607c332a66ef0dab77b411711c5",
+      "claim": "Control-plane boot: secrets generated on-instance in tmpfs, pinned images, services and the local TLS proxy."
+    },
+    {
+      "path": "infra/hosted-run/control-admin.sh",
+      "sha256": "149714f9d029ff7d730165d986282ce2fc1285e5124649ea4bb3f22b946c775e",
+      "claim": "On-instance admin steps (relay, artifact preparation) with the token on stdin."
+    },
+    {
+      "path": "infra/hosted-run/README.md",
+      "sha256": "d118dc555a3ebc53de513a82e0785ba2df58be29d248154c017e0dd2d9eaf0be",
+      "claim": "Orchestration modes, stages, teardown, verification and limits."
+    },
+    {
+      "path": "infra/terraform/hosted-cpu-run/outputs.tf",
+      "sha256": "f44075455a664a9e6a7648c9e332243bbeba5141a868afd4b7b10f39c923b4c5",
+      "claim": "Non-secret run outputs incl. control subnet, group and role for the AMI build."
+    }
+  ]
 }

@@ -3,6 +3,7 @@
 package appsecret
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -73,6 +74,64 @@ func Open(key, sealed []byte) (RegistryAuth, error) {
 		return RegistryAuth{}, err
 	}
 	return auth, auth.Validate()
+}
+
+// SealVersion seals a local organization secret with its immutable resource identity.
+// A separate key is required from the legacy registry credential key.
+func SealVersion(key []byte, organization, app, name, version, value string) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("organization secret key must be 32 bytes")
+	}
+	aead, err := gcm(key)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := json.Marshal([4]string{organization, app, name, version})
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return aead.Seal(nonce, nonce, []byte(value), identity), nil
+}
+
+// OpenVersion authenticates the encrypted value against its exact revision-bound resource identity.
+func OpenVersion(key []byte, organization, app, name, version string, sealed []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("organization secret key must be 32 bytes")
+	}
+	aead, err := gcm(key)
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < aead.NonceSize() {
+		return nil, errors.New("sealed organization secret is truncated")
+	}
+	identity, err := json.Marshal([4]string{organization, app, name, version})
+	if err != nil {
+		return nil, err
+	}
+	plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], identity)
+	if err != nil {
+		return nil, errors.New("sealed organization secret could not be authenticated")
+	}
+	return plain, nil
+}
+
+// RuntimeSecret is one plaintext value owned by the caller for a single launch.
+type RuntimeSecret struct {
+	Name  string
+	Value []byte
+}
+
+type RuntimeSecretLoader func(context.Context) ([]RuntimeSecret, error)
+
+func ClearRuntimeSecrets(values []RuntimeSecret) {
+	for _, value := range values {
+		clear(value.Value)
+	}
 }
 
 func gcm(key []byte) (cipher.AEAD, error) {

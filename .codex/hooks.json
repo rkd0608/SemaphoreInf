@@ -28,6 +28,15 @@
         "timeout": 10,
         "statusMessage": "Checking handover writer ownership"
       }]
+    }],
+    "PostToolUse": [{
+      "matcher": "^mcp__codex_app__wait_threads$",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 \"$(git rev-parse --show-toplevel)/tools/agent_harness.py\" hook",
+        "timeout": 10,
+        "statusMessage": "Verifying interrupted writer status"
+      }]
     }]
   }
 }

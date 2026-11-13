@@ -14,6 +14,7 @@ const (
 	StateDraining  = "draining"
 	StateRecycling = "recycling"
 	StateFailed    = "failed"
+	StateRetiring  = "retiring"
 	StateLost      = "lost"
 	StateRemoved   = "removed"
 )
@@ -76,6 +77,10 @@ SELECT r.replica_id, r.app, r.spec_sha256, r.endpoint, r.state, r.capacity, r.he
        COALESCE(g.state = 'active' AND g.spec_sha256 = r.spec_sha256, false)
 FROM app_replicas r LEFT JOIN app_registry g ON g.app = r.app
 WHERE r.agent_id=$1 AND r.agent_epoch=$2 ORDER BY r.replica_id`, m.ID, m.Epoch)
+	return collectReplicas(rows, err)
+}
+
+func collectReplicas(rows pgx.Rows, err error) ([]Replica, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +117,7 @@ func (s *Store) ClaimReplica(ctx context.Context, m Member, slot Slot, build fun
 		rec, err = scanApp(tx.QueryRow(ctx, `
 SELECT `+appColumns+` FROM app_registry g
 WHERE g.state='active'
+  AND left(g.tenant_id,4)<>'org_'
   AND COALESCE((g.spec->'gpu'->>'count')::int, 0) = $1
   AND ($1 = 0 OR g.spec->'gpu'->>'type' = $2)
   AND ($3 = '' OR g.spec_sha256 = $3)

@@ -35,6 +35,8 @@ func (r *fakeReplica) Recycle(ctx context.Context) error {
 	}
 	return nil
 }
+
+func (r *fakeReplica) Restart(ctx context.Context) error { return r.Recycle(ctx) }
 func specForTest(t *testing.T, capacity int) appspec.Spec {
 	t.Helper()
 	s, e := appspec.Load("../../apps/examples/echo.json")

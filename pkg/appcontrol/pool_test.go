@@ -32,9 +32,10 @@ func (r *poolReplica) Start(ctx context.Context) error {
 	r.ready.Store(true)
 	return nil
 }
-func (r *poolReplica) Ready() bool                   { return r.ready.Load() }
-func (r *poolReplica) Endpoint() string              { return r.endpoint }
-func (r *poolReplica) Recycle(context.Context) error { r.restarts.Add(1); return nil }
+func (r *poolReplica) Ready() bool                       { return r.ready.Load() }
+func (r *poolReplica) Endpoint() string                  { return r.endpoint }
+func (r *poolReplica) Recycle(context.Context) error     { r.restarts.Add(1); return nil }
+func (r *poolReplica) Restart(ctx context.Context) error { return r.Recycle(ctx) }
 func (r *poolReplica) Close(context.Context) error {
 	r.closes.Add(1)
 	if r.failClose {

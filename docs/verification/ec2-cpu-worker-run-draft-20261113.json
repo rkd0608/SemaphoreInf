@@ -1,0 +1,179 @@
+{
+  "kind": "ec2-cpu-prepared-worker",
+  "status": "backlog (2026-11-13, user request): draft, not executable, not approved, not frozen; resumes when the user has a Route 53 domain and a PKCE-S256 OIDC client",
+  "created": "2026-11-13",
+  "objective": "First hosted proof of the dedicated-worker path on one private CPU EC2 instance: launch from the pinned AMI, SSM relay enrollment with EC2 instance identity, epoch-bound artifact and secret delivery, egress-confined exact replica, mutual TLS gateway-path and native probes, one granted echo session with recycle, and verified teardown.",
+  "qualification_claims": "Hosted CPU path only. Not GPU, not multi-replica, not production storage policy, not an external pilot.",
+  "baseline": {
+    "git_head": "52f8f0b3618931b77918c1a6c862ae183ab30139",
+    "working_tree": "dirty checkout; digests below bind the reviewed files",
+    "go": "go1.25.0",
+    "agent_build": "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false ./cmd/sema-app",
+    "agent_sha256_draft": "1158cd55a88ddb779b2167f524792a0712cc81f647ca19cf6e013369c6f4e92c",
+    "agent_reproduced": true,
+    "sources_sha256": {
+      "cmd/sema-app/prepared_worker.go": "b231ac6b9a082666800ae9716471b92368f695fd00e2105a27c6ae4fcd1e7cdf",
+      "cmd/sema-app/ingress_ops.go": "acce33a66f0f1ad3ff701a31bb0e552ccbc9786cb63d35750f91d17896037139",
+      "cmd/sema-app/durable.go": "4969febcfcec0cb1c086384d70969b57cce8471d62048e3e55925b72b4f755c2",
+      "cmd/sema-app/artifacts.go": "d35ab5742843cd00906fa1eb5207b7a7d9e081b835b7768acb9e58a4634629a2",
+      "pkg/provider/ec2prov/launcher.go": "13b5e8a52fc5ae64f10f6d2ded30bb54215b99de7d2259783b6ad57fd2a4566c",
+      "pkg/provider/ec2prov/identity.go": "4609220bdbc567b59d6322843ae52382a79ed4d46c2cf8e5da0476582237694b",
+      "pkg/provider/ec2prov/worker.go": "8b6666383a4307148eb5b4bcbdba616879b1dc773caf9e85c4c9a1f323e4a0a0",
+      "pkg/provider/ec2prov/ssm_relay.go": "78770f5534debe7d9a6e74e5b136d58a6865d730e1eff29232bea224faf2f69d",
+      "pkg/ingress/ingress.go": "a74897c361bbebee78beb4826f3c665d803e3eb7cd888cf6fec309eb706165bf",
+      "pkg/ingress/worker.go": "2c7b7c29fd23e039f9f54dd67147d07a44102bb98fa3e831d4e0eef4ea4af442",
+      "pkg/agent/egress.go": "6f08298e2f16f6c867d1a95d05ce1e7bbe2ee24df7d88e96dd154d88008e771d",
+      "pkg/agent/app_replica.go": "3c66bc8c6f1edd61f33547724b6f257a7a11d1a3f30801552ea04fc68829d1fa",
+      "pkg/agent/runtime_secrets.go": "1ebc6001a4209facfa551b8ac8ccad94bd7bf93f7653b37a61c3b9ec16d3fc08",
+      "pkg/appapi/worker_enrollment.go": "a51ca7c49f0b70cef2669cefd30b9514f5be31eb1d914016003ee98dba517cd3",
+      "pkg/appapi/worker_readiness.go": "3d86e11e1fff6c3a29449a43b1b0a6430d0801b3cc76bc15b3d9b560dba2e35c",
+      "pkg/directory/appdir/worker_enrollment.go": "796d8b9fce4d33f6d8b7a4ae8f37296c32f8a25ef49b3accd0cd4041812d37b5",
+      "pkg/directory/appdir/worker_readiness.go": "3f3478bcee90d08a9cc4b148b214f6d8d6d3d4b477fe05c2239a32994a22e9a2",
+      "pkg/directory/appdir/worker_lifecycle.go": "cccdbb3426fc6225a2becc9a34074a4f1a4c81cc6c1651b663aaf8b431212870",
+      "pkg/directory/appdir/gateway_probe.go": "fc0008905c6e7644ff35a3a86739c70a336f584fdfbface49fe2537c0b8336b3",
+      "pkg/directory/appdir/scaler_prepared.go": "cc1d491c778b9301306adc5859d0300006c604579d4e1b0a1d8b07e7de9b1f93",
+      "pkg/directory/appdir/runtime_secrets.go": "264cdf9c12b4aab28de95c90e06bd7015989eac86bc96c22c2b0a42fee2258b8",
+      "infra/migrations/0028_app_worker_enrollment.sql": "e8543d26489254d9ef87c386f55677dcdbc975bb7359696d60c1fa0eb8f147cd",
+      "infra/migrations/0029_app_worker_readiness.sql": "bb7c8f0706d1421de297d29462019d253c8bc8252b10d5cbe0e8b5dee3706c8f",
+      "infra/migrations/0030_app_replica_ingress.sql": "6a758c929f571487d7805ba104fe8f30c9b70355d89c6f94539d1dee6a6556c6",
+      "infra/worker-ami/provision.sh": "886c50fe53665919fcb325527fe99da16afd3774f461d67d4d548e6a0ef8f8ed",
+      "apps/examples/echo.json": "ba7e43bcac0ae75fb578700458db3876a27d0ed959ee1c4474861cc04a5803a4"
+    },
+    "agent_note": "Re-pinned after the P5 changes; it changes again at freeze if sources change."
+  },
+  "blocking_prerequisites": [
+    {
+      "id": "P1",
+      "item": "AWS infrastructure definition: VPC, one private subnet, ssm/ssmmessages/ec2messages interface endpoints, S3 gateway endpoint, worker and control security groups, worker instance profile (instance identity plus AmazonSSMManagedInstanceCore), versioned artifact bucket, all tagged semaphore:run=<run id>.",
+      "verify_locally": "terraform validate and plan against a stub provider; no apply",
+      "status": "done offline: infra/terraform/hosted-cpu-run validates with hashicorp/aws v5.100.0 (lock file pinned), and 5 terraform test runs with a mocked provider pass, covering worker isolation, edges, the private control plane and storage, and tag-scoped IAM. A worker-route mutation was caught. Never planned against AWS or applied."
+    },
+    {
+      "id": "P2",
+      "item": "Hosted control-plane bootstrap without a public OIDC provider, or a user-chosen OIDC provider. Worker enrollment routes currently exist only in hosted-organization mode, which needs OIDC.",
+      "status": "decided; needs the user's OIDC client (issuer, client ID, secret as process-only settings)"
+    },
+    {
+      "id": "P3",
+      "item": "TLS for the control URL that the worker trusts: a run-scoped private CA certificate baked into the AMI trust store, or a public certificate on a user domain.",
+      "status": "decided; needs the user's domain and its Route 53 public hosted zone"
+    },
+    {
+      "id": "P4",
+      "item": "Credentials on the control instance: support the EC2 instance role (default credential chain) for launcher, observer and artifact access, so no access key is copied to an instance. Code currently accepts only explicit process-environment keys.",
+      "verify_locally": "unit tests with a fake IMDS",
+      "status": "done: <PREFIX>_CREDENTIALS=instance-role for the launcher, observer and artifact store, from IMDSv2 with a cached five-minute refresh; fake-IMDS and controller tests pass"
+    },
+    {
+      "id": "P5",
+      "item": "Run orchestrator: one script that provisions, builds the AMI, starts the control plane, drives the controller and SSM relay, runs the session and egress checks, writes the report, and tears down by tag on success, failure or timeout.",
+      "verify_locally": "dry run against simulated AWS endpoints",
+      "status": "built and dry-run: infra/validation/ec2_run.py with ec2_run_simulated.py, control-boot.sh and control-admin.sh. 21 orchestrator tests and a 9-stage CLI dry run pass with verified teardown and no cloud contact. Never run on AWS."
+    }
+  ],
+  "aws_resources": {
+    "region": "user choice (estimate uses us-east-1)",
+    "instances": [
+      {
+        "role": "ami-build",
+        "type": "t3.small",
+        "max_hours": 0.75
+      },
+      {
+        "role": "control-plane",
+        "type": "t3.medium",
+        "max_hours": 3
+      },
+      {
+        "role": "prepared-worker",
+        "type": "t3.small",
+        "max_hours": 2,
+        "launched_by": "sema-app controller --provider ec2"
+      }
+    ],
+    "other": [
+      "one AMI and its EBS snapshot (deregistered at teardown)",
+      "NAT gateway and Elastic IP (control-plane egress only)",
+      "public and internal application load balancers",
+      "ACM certificate, Route 53 validation and alias records, and a private hosted zone",
+      "three SSM interface endpoints in one AZ and an S3 gateway endpoint",
+      "one versioned, encrypted, non-public S3 bucket (force-destroyed)",
+      "security groups, subnets, route tables, VPC, IAM roles and instance profiles (deleted)"
+    ],
+    "public_ips": 0,
+    "nat_gateway": "control plane only; the worker route table has no default route",
+    "internet_gateway": "none for the worker; the control instance reaches AWS only through endpoints"
+  },
+  "workload": {
+    "app": "apps/examples/echo.json with a small artifact manifest, one pinned secret version and a native probe",
+    "image": "python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3 (pre-pulled in the AMI)",
+    "sessions": 1,
+    "recycle": "restart_after_session"
+  },
+  "success_criteria": [
+    "AMI built; boot verifies the agent digest",
+    "scaler launches exactly one worker for min_warm=1",
+    "EC2 identity verification passes with the pinned profile (one security group, IMDSv2 hop limit 1, no public address)",
+    "SSM relay enrollment succeeds and the credential never appears in SSM history or logs",
+    "artifacts download from S3 and verify at the joined epoch; the secret mounts read-only",
+    "gateway-path health and native probes pass over mutual TLS",
+    "one granted echo session succeeds and the replica recycles to the next generation",
+    "from the app container, instance metadata, the internet and the control instance's database port are unreachable",
+    "teardown leaves no resource tagged with the run id"
+  ],
+  "stop_conditions": [
+    "any success criterion fails: stop, collect the bounded report, tear down, no retry",
+    "wall clock exceeds 4 hours: tear down",
+    "any resource without the run tag appears in a describe call scoped to the run's VPC: stop and report",
+    "cost meter or AWS console shows charges beyond the reserved envelope: tear down"
+  ],
+  "teardown_verification": [
+    "terminate instances by run tag and wait for terminated",
+    "delete VPC endpoints, security groups, subnet, VPC",
+    "deregister AMI and delete its snapshot",
+    "empty all object versions and delete the bucket",
+    "delete IAM role and instance profile",
+    "describe each resource type filtered by the run tag and require zero results; record the listing in the report"
+  ],
+  "credentials": {
+    "handling": "process environment only; never written to files, user data, tags, SSM parameters or logs",
+    "least_privilege_sets": [
+      "provision and teardown (operator)",
+      "launcher: RunInstances, DescribeInstances, TerminateInstances on run-tagged resources",
+      "observer: DescribeInstances",
+      "SSM relay: SendCommand and GetCommandInvocation on run-tagged instances"
+    ],
+    "fresh_credentials_required": true
+  },
+  "cost_estimate_usd": {
+    "basis": "on-demand list prices remembered for us-east-1; NOT verified against current AWS pricing",
+    "ami_build": 0.02,
+    "control_plane_3h": 0.13,
+    "worker_2h": 0.05,
+    "nat_gateway_3h_plus_data": 0.16,
+    "two_load_balancers_3h": 0.15,
+    "interface_endpoints_3h": 0.09,
+    "route53_storage_requests": 0.05,
+    "total": 0.65,
+    "note": "Route 53 does not charge a hosted zone deleted within 12 hours of creation; ACM public certificates are free."
+  },
+  "budget": {
+    "prior_reserved_usd": 254.309999,
+    "proposed_envelope_usd": 5.0,
+    "note": "conservative envelope covering a full 4-hour wall clock, price uncertainty and teardown; reserve only after approval of the frozen packet"
+  },
+  "no_retries": true,
+  "approval": "none. Freeze after the user inputs and pins above; then request explicit approval of the frozen plan_sha256 and fresh process-only AWS credentials.",
+  "decisions": {
+    "P2_identity": "Production-shaped: the user's own OIDC provider through the existing hosted sign-in, with no new code. The provider's discovery document must advertise PKCE S256 (for example Google or Okta). Amazon Cognito is excluded because its discovery document omits code_challenge_methods_supported (AWS re:Post, 2026) and the API refuses it at startup by design.",
+    "P3_tls": "Production-shaped: a public ACM certificate on the user's domain, with split-horizon DNS. A public load balancer serves users from operator_cidr; a private hosted zone resolves the same name to an internal load balancer for workers. No private CA and no change to trust stores.",
+    "rationale": "Both choices use code paths that already exist and match production, so nothing built for this run needs to be replaced later. The alternative (an operator bootstrap mode and a private CA) would be throwaway work."
+  },
+  "freeze_requirements": [
+    "user inputs: api_domain, public_zone_id, operator_cidr, OIDC issuer and client ID (secret via process environment only)",
+    "pinned postgres and proxy image digests and the base AL2023 AMI ID",
+    "exact sema-app release and session commands (org, artifact, secret version, deploy, session grant, echo client)",
+    "source and agent digests at freeze, and plan_sha256",
+    "a budget authorization record campaign_ec2_cpu_worker_authorization with plan_sha256, maximum_attempts 1, no_retries, user_instruction and the $5 cap, approved explicitly by the user"
+  ]
+}

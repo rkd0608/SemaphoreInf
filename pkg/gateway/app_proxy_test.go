@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
@@ -29,12 +30,14 @@ func (a *testAppAuthority) Acquire(context.Context, string, string) (appcontrol.
 	a.acquires++
 	return appcontrol.Lease{SessionID: "test-session", TenantID: "tenant", App: "echo", Endpoint: a.endpoint, IdleTimeout: a.idle, MaxDuration: a.max}, nil
 }
+
 func (a *testAppAuthority) Connected(context.Context, appcontrol.Lease) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.connected++
 	return nil
 }
+
 func (a *testAppAuthority) Release(_ context.Context, _ appcontrol.Lease, reason string, touched bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -43,6 +46,7 @@ func (a *testAppAuthority) Release(_ context.Context, _ appcontrol.Lease, reason
 	a.touched = touched
 	return nil
 }
+
 func appBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +57,7 @@ func appBackend(t *testing.T) *httptest.Server {
 		if e != nil {
 			return
 		}
-		defer c.CloseNow()
+		defer func() { _ = c.CloseNow() }()
 		c.SetReadLimit(4 << 20)
 		for {
 			kind, data, e := c.Read(r.Context())
@@ -68,6 +72,7 @@ func appBackend(t *testing.T) *httptest.Server {
 	t.Cleanup(backend.Close)
 	return backend
 }
+
 func testAppProxy(t *testing.T, a *testAppAuthority) (*AppProxy, *httptest.Server) {
 	t.Helper()
 	proxy, e := NewAppProxy(AppProxyConfig{Authority: a, Policies: []AppPolicy{{TenantID: "tenant", Token: strings.Repeat("s", 32), Apps: []string{"echo"}}}, MaxMessageBytes: 4 << 20})
@@ -85,6 +90,7 @@ func testAppProxy(t *testing.T, a *testAppAuthority) (*AppProxy, *httptest.Serve
 	})
 	return proxy, server
 }
+
 func dialApp(t *testing.T, server *httptest.Server) *websocket.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -97,6 +103,7 @@ func dialApp(t *testing.T, server *httptest.Server) *websocket.Conn {
 	c.SetReadLimit(4 << 20)
 	return c
 }
+
 func waitAppRelease(t *testing.T, a *testAppAuthority) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxSpecBytes = 64 * 1024
@@ -20,6 +21,10 @@ const maxSpecBytes = 64 * 1024
 func (s Spec) Digest() (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
+	}
+	if s.Artifacts != nil {
+		manifest := s.Artifacts.Canonical()
+		s.Artifacts = &manifest
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -49,19 +54,51 @@ type Scaling struct {
 }
 
 type Spec struct {
-	Name               string   `json:"name"`
-	Image              string   `json:"image"`
-	Command            []string `json:"command"`
-	Port               int      `json:"port"`
-	Path               string   `json:"path"`
-	Protocol           string   `json:"protocol"`
-	Health             Health   `json:"health"`
-	GPU                GPU      `json:"gpu"`
-	SessionsPerReplica int      `json:"sessions_per_replica"`
-	Session            Session  `json:"session"`
-	Recycle            string   `json:"recycle"`
-	Scaling            Scaling  `json:"scaling"`
-	Env                []string `json:"env,omitempty"`
+	Name               string            `json:"name"`
+	Image              string            `json:"image"`
+	Command            []string          `json:"command"`
+	Port               int               `json:"port"`
+	Path               string            `json:"path"`
+	Protocol           string            `json:"protocol"`
+	Health             Health            `json:"health"`
+	GPU                GPU               `json:"gpu"`
+	SessionsPerReplica int               `json:"sessions_per_replica"`
+	Session            Session           `json:"session"`
+	Recycle            string            `json:"recycle"`
+	Scaling            Scaling           `json:"scaling"`
+	Env                []string          `json:"env,omitempty"`
+	Artifacts          *ArtifactManifest `json:"artifacts,omitempty"`
+	// Probe is optional; specs without it keep their canonical digest.
+	Probe *NativeProbe `json:"probe,omitempty"`
+}
+
+// NativeProbe is a customer-declared exchange that proves useful serving, separately from the
+// health path. The platform sends Send as one WebSocket message on the app's path and requires
+// a reply that starts with Expect. It assigns no meaning to either; both are opaque bytes.
+type NativeProbe struct {
+	Send     []byte `json:"send"`
+	Expect   []byte `json:"expect"`
+	Text     bool   `json:"text,omitempty"`
+	TimeoutS int    `json:"timeout_s"`
+}
+
+// MaxNativeProbeBytes bounds each probe message.
+const MaxNativeProbeBytes = 4096
+
+func (p NativeProbe) validate(protocol string) error {
+	if protocol != "websocket" {
+		return errors.New("app spec: probe is supported only for websocket apps")
+	}
+	if len(p.Send) == 0 || len(p.Send) > MaxNativeProbeBytes || len(p.Expect) == 0 || len(p.Expect) > MaxNativeProbeBytes {
+		return fmt.Errorf("app spec: probe send and expect must be 1-%d bytes", MaxNativeProbeBytes)
+	}
+	if p.Text && (!utf8.Valid(p.Send) || !utf8.Valid(p.Expect)) {
+		return errors.New("app spec: text probe messages must be valid UTF-8")
+	}
+	if p.TimeoutS < 1 || p.TimeoutS > 60 {
+		return errors.New("app spec: probe timeout_s must be 1-60")
+	}
+	return nil
 }
 
 var (
@@ -128,7 +165,7 @@ func Load(path string) (Spec, error) {
 	if err != nil {
 		return Spec{}, fmt.Errorf("app spec: read: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxSpecBytes+1))
 	if err != nil {
 		return Spec{}, fmt.Errorf("app spec: read: %w", err)
@@ -138,7 +175,7 @@ func Load(path string) (Spec, error) {
 
 // Validate also checks specs constructed directly by a caller.
 func (s Spec) Validate() error {
-	if !appName.MatchString(s.Name) {
+	if !ValidName(s.Name) {
 		return errors.New("app spec: name must be 1-63 lowercase letters, digits or internal hyphens")
 	}
 	if !imageRef.MatchString(s.Image) {
@@ -194,8 +231,19 @@ func (s Spec) Validate() error {
 			}
 		}
 	}
+	if s.Probe != nil {
+		if err := s.Probe.validate(s.Protocol); err != nil {
+			return err
+		}
+	}
+	if s.Artifacts != nil {
+		return s.Artifacts.Validate()
+	}
 	return nil
 }
+
+// ValidName checks the application name used in specs and artifact store paths.
+func ValidName(name string) bool { return appName.MatchString(name) }
 
 func validPath(path string) bool {
 	u, err := url.ParseRequestURI(path)

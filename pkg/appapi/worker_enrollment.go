@@ -1,0 +1,198 @@
+package appapi
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/subtle"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+)
+
+type WorkerIdentityVerifier interface {
+	VerifyWorker(context.Context, appdir.WorkerChallenge, string) error
+}
+
+type workerEnrollmentStore interface {
+	NewWorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
+	WorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
+	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge) (appdir.WorkerCredential, error)
+	WorkerArtifactAccess(context.Context, string, string) (appdir.WorkerArtifactInput, error)
+	MarkWorkerArtifactGrantsIssued(context.Context, string, string) error
+	RecordWorkerArtifactVerification(context.Context, string, string, appdir.ArtifactPreparationResult) error
+	JoinPreparedWorker(context.Context, string, string, string, time.Duration) (appdir.PreparedWorker, error)
+	PreparedWorkerStatus(context.Context, string) (appdir.PreparedWorkerStatus, error)
+}
+
+type WorkerArtifactDelivery struct {
+	appdir.WorkerArtifactInput
+	Grants []appartifact.ObjectGrant `json:"grants"`
+}
+
+// workerIngressLifetime bounds one epoch certificate; renewal within an epoch is not built yet.
+const workerIngressLifetime = 12 * time.Hour
+
+// PreparedWorkerJoin is the join response: the epoch credential and its ingress certificate.
+type PreparedWorkerJoin struct {
+	appdir.PreparedWorker
+	IngressCertificate []byte `json:"ingress_certificate"`
+	IngressCA          []byte `json:"ingress_ca"`
+}
+
+// EnableWorkerIngress installs the ingress CA that signs each worker epoch's certificate.
+func (s *Server) EnableWorkerIngress(authority *ingress.Authority) error {
+	if authority == nil {
+		return errors.New("appapi: worker ingress requires an authority")
+	}
+	s.workerIngress = authority
+	return nil
+}
+
+func (s *Server) EnableWorkerEnrollment(verifier WorkerIdentityVerifier) error {
+	if _, ok := s.store.(workerEnrollmentStore); !ok || s.objects == nil || verifier == nil {
+		return errors.New("appapi: worker enrollment requires hosted object storage and an identity verifier")
+	}
+	s.workerIdentity = verifier
+	return nil
+}
+
+func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollmentStore) {
+	const root = "/v1/worker-enrollment/{allocation}"
+	mux.HandleFunc("POST "+root+"/challenge", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+			reply(w, http.StatusUnauthorized, nil, "operator credential required")
+			return
+		}
+		var body struct {
+			PublicKey string `json:"public_key"`
+		}
+		if !decodeOrgBody(r, &body) || len(workerKey(body.PublicKey)) != ed25519.PublicKeySize {
+			reply(w, http.StatusBadRequest, nil, "valid worker public key required")
+			return
+		}
+		q, err := store.NewWorkerChallenge(r.Context(), r.PathValue("allocation"), body.PublicKey)
+		s.preparationReply(w, http.StatusCreated, q, err)
+	})
+	// The operator reads one allocation's lifecycle: states, timestamps, deadlines and codes.
+	mux.HandleFunc("GET "+root+"/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+			reply(w, http.StatusUnauthorized, nil, "operator credential required")
+			return
+		}
+		status, err := store.PreparedWorkerStatus(r.Context(), r.PathValue("allocation"))
+		s.preparationReply(w, http.StatusOK, status, err)
+	})
+	mux.HandleFunc("POST "+root+"/redeem", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var body struct {
+			Nonce     string `json:"nonce"`
+			Signature string `json:"signature"`
+			Proof     string `json:"provider_proof"`
+		}
+		if !decodeOrgBody(r, &body) || !opaqueOrgID(body.Nonce, "wn_") || len(body.Proof) == 0 || len(body.Proof) > 16<<10 {
+			reply(w, http.StatusBadRequest, nil, "valid worker proof required")
+			return
+		}
+		ctx := r.Context()
+		q, err := store.WorkerChallenge(ctx, r.PathValue("allocation"), body.Nonce)
+		if err != nil {
+			s.preparationReply(w, 0, nil, err)
+			return
+		}
+		public := workerKey(q.PublicKey)
+		sig, err := base64.RawURLEncoding.Strict().DecodeString(body.Signature)
+		if err != nil || len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, q.Binding(), sig) ||
+			s.workerIdentity.VerifyWorker(ctx, q, body.Proof) != nil {
+			reply(w, http.StatusUnauthorized, nil, "worker proof rejected")
+			return
+		}
+		credential, err := store.RedeemWorkerChallenge(ctx, q)
+		s.preparationReply(w, http.StatusOK, credential, err)
+	})
+	// The enrollment credential starts each agent epoch; the epoch credential drives the agent API.
+	// Each epoch gets a fresh ingress certificate bound to it, so the join needs the ingress CA.
+	mux.HandleFunc("POST "+root+"/join", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var body struct {
+			Address   string `json:"address"`
+			TTLMillis int64  `json:"ttl_ms"`
+			CSR       []byte `json:"ingress_csr"`
+		}
+		if !decodeOrgBody(r, &body) || body.Address == "" || len(body.Address) > 253 {
+			reply(w, http.StatusBadRequest, nil, "worker address and lease required")
+			return
+		}
+		ttl := time.Duration(body.TTLMillis) * time.Millisecond
+		if ttl < time.Second || ttl > 5*time.Minute {
+			reply(w, http.StatusBadRequest, nil, "worker lease must be between 1s and 5m")
+			return
+		}
+		if s.workerIngress == nil {
+			reply(w, http.StatusServiceUnavailable, nil, "worker ingress authority is not configured")
+			return
+		}
+		// Check key possession before starting an epoch the worker could not serve.
+		if csr, err := x509.ParseCertificateRequest(body.CSR); err != nil || csr.CheckSignature() != nil {
+			reply(w, http.StatusBadRequest, nil, "valid worker ingress key request required")
+			return
+		}
+		ctx := r.Context()
+		allocation := r.PathValue("allocation")
+		worker, err := store.JoinPreparedWorker(ctx, allocation, bearer(r), body.Address, ttl)
+		if err != nil {
+			s.preparationReply(w, 0, nil, err)
+			return
+		}
+		cert, err := s.workerIngress.IssueWorker(body.CSR, ingress.WorkerIdentity(allocation, worker.Member.Epoch), workerIngressLifetime)
+		s.preparationReply(w, http.StatusOK, PreparedWorkerJoin{PreparedWorker: worker, IngressCertificate: cert, IngressCA: s.workerIngress.CA()}, err)
+	})
+	mux.HandleFunc("POST "+root+"/artifacts", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx := r.Context()
+		input, err := store.WorkerArtifactAccess(ctx, r.PathValue("allocation"), bearer(r))
+		if err != nil {
+			s.preparationReply(w, 0, nil, err)
+			return
+		}
+		spec, err := appspec.Parse(input.Spec)
+		if err != nil || spec.Artifacts == nil {
+			s.preparationReply(w, 0, nil, appdir.ErrArtifactUnprepared)
+			return
+		}
+		grants, err := s.objects.DownloadGrantsUntil(ctx, input.Organization, input.App, *spec.Artifacts, input.ExpiresAt)
+		if err == nil {
+			err = store.MarkWorkerArtifactGrantsIssued(ctx, input.Allocation, bearer(r))
+		}
+		s.preparationReply(w, http.StatusOK, WorkerArtifactDelivery{WorkerArtifactInput: input, Grants: grants}, err)
+	})
+	mux.HandleFunc("POST "+root+"/artifacts/verified", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var result appdir.ArtifactPreparationResult
+		if !decodeOrgBody(r, &result) {
+			reply(w, http.StatusBadRequest, nil, "valid artifact verification result required")
+			return
+		}
+		err := store.RecordWorkerArtifactVerification(r.Context(), r.PathValue("allocation"), bearer(r), result)
+		s.preparationReply(w, http.StatusOK, nil, err)
+	})
+}
+
+func workerKey(encoded string) ed25519.PublicKey {
+	if len(encoded) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return nil
+	}
+	return raw
+}

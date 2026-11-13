@@ -57,3 +57,14 @@ Candidate causes that a capture would distinguish, none confirmed:
 - (b) Close S4.5 on the CPU-rehearsal evidence plus attempt 1's allocation evidence, and take the
   cache work into the pilot (S5).
 - (c) Choose a model image that installs at build time, for the fleet proof.
+
+## CPU launcher correction, 2026-11-11
+
+The launcher now records bounded stdout and stderr for command steps, including both cache
+steps, and publishes JSON when a run exits through an exception. The report identifies the
+failed step, retains available output, and records cleanup errors separately. A failed evaluation
+or unconfirmed cleanup produces a nonzero exit. Known launch credentials are redacted from
+captured output. Local tests injected prewarm and cache-check failures, a local command timeout,
+and a cache-volume cleanup failure. They verified the report and the resource registry behavior
+using fakes. The original prewarm cause remains unknown. S4.5 remains stopped for user scope
+review. The prior plans and reservations are unchanged.

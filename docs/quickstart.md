@@ -15,6 +15,14 @@ project checkout if you use the example specs and Python example client below. T
 onboarding shell supplies the executable and connection variables for you; it needs no GPU or
 Modal credentials.
 
+For a local build, follow the [CLI install and diagnostics instructions](verification/local-cli-release.md).
+
+To create and run a new WebSocket project on your own Docker daemon, use
+[the local WebSocket starter](verification/local-websocket-starter.md).
+
+If your operator gave you a hosted organization, use [CLI browser sign-in](verification/local-hosted-identity.md#cli-browser-sign-in-2026-11-12)
+for organization commands. The CPU example below uses the tenant key supplied by your operator.
+
 ## 1. Get a key
 
 If your operator already configured `SEMA_API_URL`, `SEMA_API_KEY` and `SEMA_GATEWAY_URL` in your
@@ -114,6 +122,7 @@ Create `my-model.json`:
 | `session.max_duration_s` | A session ends after this however active it is. |
 | `recycle` | `restart_after_session` restarts your server after each session, so no state leaks between users. The GPU is checked back at idle before reuse. |
 | `scaling.min_warm` | Replicas kept loaded and waiting. |
+| `probe` (optional) | One WebSocket message (`send`, base64 in JSON) and the reply it must start with (`expect`), plus `timeout_s` of 1–60 and optional `"text": true`. On dedicated workers, a replica takes sessions only after this exchange succeeds. It runs once per server process, so pick a message that is safe to send before your first user. Leaving it out changes nothing. |
 
 `apps/examples/echo.json` (CPU) and `apps/examples/qwen3_omni.json` (2×H100) are working
 examples.

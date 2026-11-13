@@ -1,0 +1,157 @@
+package ingress
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Headers the gateway sets on the worker hop. The ingress consumes and removes them.
+const (
+	ReplicaHeader    = "X-Semaphore-Replica"
+	GenerationHeader = "X-Semaphore-Generation"
+)
+
+// ServingCheck reports whether this worker's current epoch serves the replica generation.
+type ServingCheck func(ctx context.Context, replica string, generation int64) error
+
+// Worker is the trusted ingress of one prepared worker. Each join generates a new key, and
+// Install activates the certificate the control plane issued for that epoch.
+type Worker struct {
+	upstream *url.URL
+	serving  ServingCheck
+	proxy    *httputil.ReverseProxy
+
+	mu       sync.RWMutex
+	pending  *ecdsa.PrivateKey
+	cert     *tls.Certificate
+	roots    *x509.CertPool
+	identity string
+}
+
+// NewWorker forwards only to the app's published loopback port.
+func NewWorker(appPort int, serving ServingCheck) (*Worker, error) {
+	if appPort < 1 || appPort > 65535 || serving == nil {
+		return nil, errors.New("ingress: app port and serving check required")
+	}
+	upstream := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(appPort))}
+	w := &Worker{upstream: upstream, serving: serving}
+	w.proxy = &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(upstream)
+			r.Out.Host = upstream.Host
+		},
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(rw, "app unavailable", http.StatusBadGateway)
+		},
+	}
+	return w, nil
+}
+
+// NewCSR creates the key for the next epoch and returns a request proving its possession.
+func (w *Worker) NewCSR() ([]byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "semaphore worker"}}, key)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	w.pending = key
+	w.mu.Unlock()
+	return csr, nil
+}
+
+// Install activates the issued certificate. It must match the pending key, chain to the CA
+// and carry the exact epoch identity. The previous epoch's certificate stops being served.
+func (w *Worker) Install(identity string, certDER, caDER []byte) error {
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil || !ca.IsCA {
+		return errors.New("ingress: invalid CA certificate")
+	}
+	leaf, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return errors.New("ingress: invalid worker certificate")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil ||
+		len(leaf.URIs) != 1 || leaf.URIs[0].String() != identity {
+		return errors.New("ingress: worker certificate does not bind this epoch")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pending == nil || !w.pending.PublicKey.Equal(leaf.PublicKey) {
+		return errors.New("ingress: worker certificate does not match the epoch key")
+	}
+	w.cert = &tls.Certificate{Certificate: [][]byte{certDER}, PrivateKey: w.pending, Leaf: leaf}
+	w.roots, w.identity, w.pending = roots, identity, nil
+	return nil
+}
+
+// Identity is the epoch identity currently served, or empty before the first Install.
+func (w *Worker) Identity() string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.identity
+}
+
+// TLSConfig requires TLS 1.3 and a gateway client certificate from the same CA.
+func (w *Worker) TLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ClientAuth: tls.RequireAnyClientCert,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			w.mu.RLock()
+			defer w.mu.RUnlock()
+			if w.cert == nil {
+				return nil, errors.New("ingress: no epoch certificate installed")
+			}
+			return w.cert, nil
+		},
+		VerifyConnection: func(state tls.ConnectionState) error {
+			w.mu.RLock()
+			roots := w.roots
+			w.mu.RUnlock()
+			if roots == nil {
+				return errors.New("ingress: no CA installed")
+			}
+			return verifyPeer(state, roots, x509.ExtKeyUsageClientAuth, GatewayIdentity)
+		},
+	}
+}
+
+// ServeHTTP forwards one gateway request after the named replica generation is confirmed as
+// this epoch's serving replica. Platform headers never reach the app.
+func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	replica := r.Header.Get(ReplicaHeader)
+	generation, err := strconv.ParseInt(r.Header.Get(GenerationHeader), 10, 64)
+	if r.TLS == nil || replica == "" || err != nil || generation < 0 {
+		http.Error(rw, "replica binding required", http.StatusBadRequest)
+		return
+	}
+	if err := w.serving(r.Context(), replica, generation); err != nil {
+		http.Error(rw, "replica generation is not serving here", http.StatusConflict)
+		return
+	}
+	for name := range r.Header {
+		if strings.HasPrefix(strings.ToLower(name), "x-semaphore-") {
+			r.Header.Del(name)
+		}
+	}
+	w.proxy.ServeHTTP(rw, r)
+}

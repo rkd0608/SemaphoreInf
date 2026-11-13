@@ -52,6 +52,8 @@ type Replica struct {
 type Admission struct {
 	SessionID, TenantID, App, ReplicaID, Endpoint string
 	Generation                                    int64
+	// IngressIdentity, when set, is the only worker identity the gateway may dial.
+	IngressIdentity string
 }
 
 // Usage is one exactly-once metered session.
@@ -83,8 +85,8 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 // Close releases the pool.
 func (s *Store) Close() { s.pool.Close() }
 
-// Migrate applies the ADR-057 schema file. Statements are DDL only, terminated by ';' at
-// line end, and never contain ';' or '--' inside literals (migration policy).
+// Migrate applies checked-in schema and idempotent backfill statements. Statements end
+// with ';' at line end and never contain ';' or '--' inside literals.
 func (s *Store) Migrate(ctx context.Context, paths ...string) error {
 	for _, path := range paths {
 		if err := s.migrateOne(ctx, path); err != nil {
@@ -135,8 +137,20 @@ func (s *Store) Join(ctx context.Context, kind, id, address string, ttl time.Dur
 		return Member{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	m, err := joinTx(ctx, tx, kind, id, address, ttl)
+	if err != nil {
+		return Member{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Member{}, err
+	}
+	return m, nil
+}
+
+// joinTx starts the new incarnation inside the caller's transaction, after its own checks.
+func joinTx(ctx context.Context, tx pgx.Tx, kind, id, address string, ttl time.Duration) (Member, error) {
 	var oldKind string
-	err = tx.QueryRow(ctx, `SELECT kind FROM app_members WHERE member_id=$1 FOR UPDATE`, id).Scan(&oldKind)
+	err := tx.QueryRow(ctx, `SELECT kind FROM app_members WHERE member_id=$1 FOR UPDATE`, id).Scan(&oldKind)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -144,7 +158,7 @@ func (s *Store) Join(ctx context.Context, kind, id, address string, ttl time.Dur
 	case oldKind != kind:
 		return Member{}, errors.New("appdir: member id registered with another kind")
 	case kind == KindGateway:
-		if _, err := settleGatewaySessions(ctx, tx, `s.gateway_id=$1`, id); err != nil {
+		if _, err := settleGatewaySessions(ctx, tx, "gateway_lost", `s.gateway_id=$2`, id); err != nil {
 			return Member{}, err
 		}
 	case kind == KindAgent:
@@ -163,9 +177,6 @@ SET epoch = app_members.epoch + 1, address = EXCLUDED.address,
     renewed_at = now(), expires_at = now() + make_interval(secs => $4::float8)
 RETURNING epoch`, id, kind, address, secs(ttl)).Scan(&epoch)
 	if err != nil {
-		return Member{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return Member{}, err
 	}
 	return Member{ID: id, Kind: kind, Epoch: epoch, TTL: ttl}, nil

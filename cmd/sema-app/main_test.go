@@ -33,9 +33,11 @@ func (r *fakeReplica) Recycle(context.Context) error {
 	}
 	return nil
 }
-func (r *fakeReplica) Close(context.Context) error { r.closes++; return nil }
-func (r *fakeReplica) Ready() bool                 { return !r.failure }
-func (r *fakeReplica) Endpoint() string            { return "http://127.0.0.1:8765/echo" }
+
+func (r *fakeReplica) Restart(ctx context.Context) error { return r.Recycle(ctx) }
+func (r *fakeReplica) Close(context.Context) error       { r.closes++; return nil }
+func (r *fakeReplica) Ready() bool                       { return !r.failure }
+func (r *fakeReplica) Endpoint() string                  { return "http://127.0.0.1:8765/echo" }
 
 func TestControlRequiresAuthenticationAndSurfacesReleaseFailure(t *testing.T) {
 	replica := &fakeReplica{}
@@ -199,15 +201,15 @@ func TestPoolFactoryRequiresDistinctPreallocatedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.GPU = appspec.GPU{Type: "allocated-device", Count: 2}
-	if _, err := replicaFactory(spec, 65535, []string{"0", "1", "2", "3"}); err == nil {
+	if _, err := replicaFactory(spec, 65535, []string{"0", "1", "2", "3"}, agent.AppReplicaOptions{}); err == nil {
 		t.Fatal("out-of-range port pool accepted")
 	}
 	for _, ids := range [][]string{{"0", "1"}, {"0", "1", "1", "2"}, {"0", "1", "2", "bad\x00id"}} {
-		if _, err := replicaFactory(spec, 8765, ids); err == nil {
+		if _, err := replicaFactory(spec, 8765, ids, agent.AppReplicaOptions{}); err == nil {
 			t.Fatalf("invalid pool allocation accepted: %q", ids)
 		}
 	}
-	factory, err := replicaFactory(spec, 8765, []string{"0", "1", "2", "3"})
+	factory, err := replicaFactory(spec, 8765, []string{"0", "1", "2", "3"}, agent.AppReplicaOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,454 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appauth"
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+)
+
+func runArtifact(action string, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
+	org := flags.String("org", "", "organization ID")
+	var specPath, source, app, id string
+	var restart bool
+	if action == "upload" {
+		flags.StringVar(&specPath, "spec", "", "app spec containing the exact artifact manifest")
+		flags.StringVar(&source, "source", "", "directory containing the declared files")
+		flags.BoolVar(&restart, "restart", false, "resend all hosted chunks after correcting an integrity failure")
+	} else {
+		flags.StringVar(&app, "app", "", "app name")
+		flags.StringVar(&id, "artifact", "", "artifact ID")
+	}
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *org == "" {
+		return errors.New("--org is required and positional arguments are unsupported")
+	}
+	var spec appspec.Spec
+	if action == "upload" {
+		if source == "" || specPath == "" {
+			return errors.New("artifact upload requires --spec and --source")
+		}
+		var err error
+		spec, err = appspec.Load(specPath)
+		if err != nil {
+			return err
+		}
+		if spec.Artifacts == nil {
+			return errors.New("artifact upload requires an artifact manifest in the app spec")
+		}
+		app = spec.Name
+	} else if !appspec.ValidName(app) || id == "" {
+		return errors.New("artifact status requires --app and --artifact")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	client, token, err := organizationAPIClient(ctx, base, os.Getenv("SEMA_API_KEY"), osCLICredentials{})
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	// Each operation has its own deadline, including full-bundle completion.
+	client.Timeout = 0
+	api := artifactClient{client, base + "/v1/orgs/" + url.PathEscape(*org) + "/apps/" + url.PathEscape(app) + "/artifacts", token}
+	var status appartifact.UploadStatus
+	if action == "upload" {
+		status, err = api.upload(ctx, *spec.Artifacts, source, restart)
+	} else {
+		err = api.request(ctx, http.MethodGet, "/"+url.PathEscape(id), nil, -1, &status)
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(status)
+}
+
+type artifactClient struct {
+	http  *http.Client
+	base  string
+	token string
+}
+
+func (api artifactClient) request(ctx context.Context, method, path string, body []byte, offset int64, result any) error {
+	timeout := time.Minute
+	if strings.HasSuffix(path, "/complete") {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, api.base+path, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("invalid artifact API URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+api.token)
+	if offset >= 0 {
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("Upload-Offset", strconv.FormatInt(offset, 10))
+	} else if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := api.http.Do(req)
+	if err != nil {
+		return errors.New("artifact API request failed; rerun upload to resume")
+	}
+	defer resp.Body.Close()
+	if result == nil && resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	const maxReply = 256 << 10
+	limit := int64(maxReply)
+	if path == "/input" || path == "/artifacts" {
+		limit = 4 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var envelope struct {
+		OK    bool            `json:"ok"`
+		Data  json.RawMessage `json:"data"`
+		Error string          `json:"error"`
+	}
+	if err != nil || int64(len(raw)) > limit || json.Unmarshal(raw, &envelope) != nil {
+		return fmt.Errorf("invalid artifact API response (HTTP %d)", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK || !envelope.OK {
+		return fmt.Errorf("artifact API HTTP %d: %q", resp.StatusCode, envelope.Error)
+	}
+	if result != nil && json.Unmarshal(envelope.Data, result) != nil {
+		return errors.New("invalid artifact API response data")
+	}
+	return nil
+}
+
+func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactManifest, source string, restart bool) (appartifact.UploadStatus, error) {
+	var status appartifact.UploadStatus
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return status, err
+	}
+	defer root.Close()
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return status, err
+	}
+	if err := api.request(ctx, http.MethodPost, "", raw, -1, &status); err != nil {
+		return status, err
+	}
+	id, err := manifest.Digest()
+	if err != nil || status.ID != id || len(status.Files) != len(manifest.Files) {
+		return status, errors.New("artifact API returned a different manifest")
+	}
+	files := make(map[string]appspec.ArtifactFile, len(manifest.Files))
+	for _, file := range manifest.Files {
+		files[file.Path] = file
+	}
+	for i, entry := range status.Files {
+		if file, ok := files[entry.Path]; !ok || file != entry.ArtifactFile || entry.Offset < 0 ||
+			entry.Offset > entry.Size || (i > 0 && status.Files[i-1].Path >= entry.Path) {
+			return status, errors.New("artifact API returned invalid upload progress")
+		}
+	}
+	if status.Complete {
+		return status, nil
+	}
+	chunkBytes := appartifact.ChunkBytes
+	if status.ChunkBytes != 0 {
+		if status.ChunkBytes != appartifact.ObjectChunkBytes {
+			return status, errors.New("unsupported object upload chunk size")
+		}
+		chunkBytes = status.ChunkBytes
+	} else if restart {
+		return status, errors.New("--restart is available for hosted object uploads")
+	}
+	buffer := make([]byte, chunkBytes)
+	var objectClient *http.Client
+	if status.ChunkBytes != 0 {
+		transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
+		defer transport.CloseIdleConnections()
+		objectClient = &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+	}
+	for i, entry := range status.Files {
+		if restart {
+			entry.Offset = 0
+		}
+		if entry.Size > 0 && entry.Offset == entry.Size {
+			continue
+		}
+		path := "/" + id + "/files/" + strconv.Itoa(i)
+		if err := api.uploadFile(ctx, root, path, entry, buffer, objectClient); err != nil {
+			return status, fmt.Errorf("upload %s: %w", entry.Path, err)
+		}
+	}
+	err = api.request(ctx, http.MethodPost, "/"+id+"/complete", nil, -1, &status)
+	if err == nil && (!status.Complete || status.ID != id) {
+		err = errors.New("artifact API did not confirm the verified bundle")
+	}
+	return status, err
+}
+
+func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path string, entry appartifact.UploadFile, buffer []byte, objectClient *http.Client) error {
+	for dir := filepath.Dir(entry.Path); dir != "."; dir = filepath.Dir(dir) {
+		if info, err := root.Lstat(dir); err != nil || !info.IsDir() {
+			return errors.New("artifact parent must be a real directory")
+		}
+	}
+	file, err := root.OpenFile(entry.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.Size {
+		return errors.New("artifact must be a regular file with the declared size")
+	}
+	if _, err := file.Seek(entry.Offset, io.SeekStart); err != nil {
+		return err
+	}
+	if entry.Size == 0 {
+		return api.putChunk(ctx, path, nil, 0, objectClient)
+	}
+	for offset := entry.Offset; offset < entry.Size; {
+		chunk := buffer[:min(int64(len(buffer)), entry.Size-offset)]
+		if _, err := io.ReadFull(file, chunk); err != nil {
+			return err
+		}
+		if err := api.putChunk(ctx, path, chunk, offset, objectClient); err != nil {
+			return err
+		}
+		offset += int64(len(chunk))
+	}
+	return nil
+}
+
+func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byte, offset int64, objectClient *http.Client) error {
+	if objectClient == nil {
+		return api.request(ctx, http.MethodPut, path, chunk, offset, nil)
+	}
+	digest := sha256.Sum256(chunk)
+	checksum := base64.StdEncoding.EncodeToString(digest[:])
+	body, err := json.Marshal(struct {
+		Offset   int64  `json:"offset"`
+		Checksum string `json:"checksum_sha256"`
+	}{offset, checksum})
+	if err != nil {
+		return err
+	}
+	var grant appartifact.UploadGrant
+	if err := api.request(ctx, http.MethodPost, path+"/grant", body, -1, &grant); err != nil {
+		return err
+	}
+	u, err := url.Parse(grant.URL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) ||
+		u.Query().Get("X-Amz-Signature") == "" {
+		return errors.New("invalid artifact upload grant")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, grant.URL, bytes.NewReader(chunk))
+	if err != nil {
+		return errors.New("invalid object upload request")
+	}
+	req.Header = grant.Headers.Clone()
+	resp, err := objectClient.Do(req)
+	if err != nil {
+		return errors.New("object upload failed; rerun upload to resume")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("object upload returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+func prepareArtifacts(args []string) error {
+	flags := flag.NewFlagSet("sema-app prepare-artifacts", flag.ContinueOnError)
+	path := flags.String("spec", "", "app spec with the artifact manifest")
+	org := flags.String("org", "", "organization ID that owns the bundle")
+	source := flags.String("source", "", "directory containing the declared input files")
+	grantsStdin := flags.Bool("object-grants-stdin", false, "read short-lived object download grants from stdin")
+	job := flags.String("job", "", "enrolled CPU artifact preparation job ID")
+	allocation := flags.String("allocation", "", "enrolled worker allocation ID")
+	root := flags.String("artifact-root", "", "existing private operator store")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	if *job != "" || *allocation != "" {
+		if *path != "" || *org != "" || *source != "" || *grantsStdin {
+			return errors.New("--job and --allocation load the exact spec and grants from the API")
+		}
+		if *job != "" && *allocation != "" {
+			return errors.New("choose either --job or --allocation")
+		}
+		store, err := appartifact.OpenLocal(*root)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var digest string
+		if *job != "" {
+			digest, err = prepareArtifactJob(ctx, store, *job)
+		} else {
+			digest, err = prepareWorkerArtifact(ctx, store, *allocation, os.Getenv("SEMA_WORKER_ARTIFACT_TOKEN"))
+		}
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"artifact_manifest_sha256": digest})
+	}
+	if *grantsStdin == (*source != "") {
+		return errors.New("prepare-artifacts requires exactly one of --source or --object-grants-stdin")
+	}
+	spec, err := appspec.Load(*path)
+	if err != nil {
+		return err
+	}
+	if !*grantsStdin && (spec.GPU.Count != 0 || spec.Protocol != "websocket" || spec.Scaling.MinWarm > 1) {
+		return errors.New("prepare-artifacts requires a local CPU rollout spec")
+	}
+	store, err := appartifact.OpenLocal(*root)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var digest string
+	if *grantsStdin {
+		grants, readErr := readObjectGrants(os.Stdin)
+		if readErr != nil {
+			return readErr
+		}
+		digest, err = store.PrepareFromObjects(ctx, *org, spec, grants)
+	} else {
+		digest, err = store.Prepare(ctx, *org, spec, *source)
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"artifact_manifest_sha256": digest})
+}
+
+func prepareArtifactJob(ctx context.Context, store *appartifact.LocalStore, id string) (string, error) {
+	token := os.Getenv("SEMA_ARTIFACT_JOB_TOKEN")
+	if token == "" {
+		return "", errors.New("SEMA_ARTIFACT_JOB_TOKEN is required")
+	}
+	api, err := artifactPreparationClient("/v1/artifact-preparation/jobs/"+url.PathEscape(id), token)
+	if err != nil {
+		return "", err
+	}
+	defer api.http.CloseIdleConnections()
+	var input appapi.ArtifactPreparationInput
+	if err := api.request(ctx, http.MethodPost, "/input", nil, -1, &input); err != nil {
+		return "", err
+	}
+	if input.Job.ID != id {
+		return "", errors.New("invalid artifact preparation input")
+	}
+	expected := appdir.ArtifactPreparationResult{SpecSHA256: input.Job.SpecSHA256, ArtifactSHA256: input.Job.ArtifactSHA256}
+	return api.materialize(ctx, store, input.Job.Organization, input.Job.App, input.Spec, input.Grants, expected, input.Job.ExpiresAt, "/complete")
+}
+
+func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, id, token string) (string, error) {
+	if token == "" {
+		return "", errors.New("SEMA_WORKER_ARTIFACT_TOKEN is required")
+	}
+	api, err := artifactPreparationClient("/v1/worker-enrollment/"+url.PathEscape(id), token)
+	if err != nil {
+		return "", err
+	}
+	defer api.http.CloseIdleConnections()
+	var input appapi.WorkerArtifactDelivery
+	if err := api.request(ctx, http.MethodPost, "/artifacts", nil, -1, &input); err != nil {
+		return "", err
+	}
+	if input.Allocation != id {
+		return "", errors.New("invalid worker artifact input")
+	}
+	expected := appdir.ArtifactPreparationResult{SpecSHA256: input.SpecSHA256, ArtifactSHA256: input.ArtifactSHA256}
+	return api.materialize(ctx, store, input.Organization, input.App, input.Spec, input.Grants, expected, input.ExpiresAt, "/artifacts/verified")
+}
+
+func artifactPreparationClient(path, token string) (artifactClient, error) {
+	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	client := hostedHTTPClient()
+	if !appauth.HTTPSOrigin(base) {
+		var err error
+		client, err = localOrganizationHTTPClient(base)
+		if err != nil {
+			return artifactClient{}, errors.New("artifact preparation requires HTTPS or numeric loopback")
+		}
+	}
+	return artifactClient{http: client, base: base + path, token: token}, nil
+}
+
+func (api artifactClient) materialize(ctx context.Context, store *appartifact.LocalStore, org, app string,
+	raw json.RawMessage, grants []appartifact.ObjectGrant, expected appdir.ArtifactPreparationResult,
+	expires time.Time, resultPath string) (string, error) {
+	spec, err := appspec.Parse(raw)
+	if err != nil || spec.Artifacts == nil || spec.Name != app {
+		return "", errors.New("invalid artifact preparation spec")
+	}
+	specDigest, err := spec.Digest()
+	if err != nil || specDigest != expected.SpecSHA256 {
+		return "", errors.New("artifact preparation spec identity does not match")
+	}
+	artifactDigest, err := spec.Artifacts.Digest()
+	if err != nil || artifactDigest != expected.ArtifactSHA256 {
+		return "", errors.New("artifact preparation manifest identity does not match")
+	}
+	jobCtx, cancel := context.WithDeadline(ctx, expires)
+	defer cancel()
+	digest, err := store.PrepareFromObjects(jobCtx, org, spec, grants)
+	if err != nil {
+		return "", err
+	}
+	if digest != artifactDigest {
+		return "", errors.New("prepared artifact digest does not match")
+	}
+	body, err := json.Marshal(expected)
+	if err != nil {
+		return "", err
+	}
+	if err := api.request(jobCtx, http.MethodPost, resultPath, body, -1, nil); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+func readObjectGrants(input io.Reader) ([]appartifact.ObjectGrant, error) {
+	const limit = 2 << 20
+	raw, err := io.ReadAll(io.LimitReader(input, limit+1))
+	var grants []appartifact.ObjectGrant
+	if err != nil || len(raw) > limit || json.Unmarshal(raw, &grants) != nil {
+		return nil, errors.New("read an artifact grant array of up to 2 MiB from stdin")
+	}
+	return grants, nil
+}

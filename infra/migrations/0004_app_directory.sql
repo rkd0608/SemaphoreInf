@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS app_sessions (
 );
 CREATE INDEX IF NOT EXISTS app_sessions_open_idx ON app_sessions (state) WHERE state <> 'ended';
 
+-- Older gateways may have dialed without recording it. Only new admissions can assert false.
+ALTER TABLE app_sessions ADD COLUMN IF NOT EXISTS upstream_touched BOOLEAN NOT NULL DEFAULT TRUE;
+
 -- Exactly-once usage: the primary key is the session. Rows are only ever inserted.
 CREATE TABLE IF NOT EXISTS app_usage (
     session_id      TEXT PRIMARY KEY REFERENCES app_sessions(session_id),

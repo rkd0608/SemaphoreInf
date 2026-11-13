@@ -24,6 +24,16 @@ JOBS = (
 )
 MIGRATIONS = ("infra/migrations/0004_app_directory.sql", "infra/migrations/0005_app_registry.sql")
 CPU_EVIDENCE = "docs/verification/s3-launcher-cpu-20261108.json"
+PILOT_EVIDENCE = "docs/verification/s5-moshi-cpu-20261111.json"
+PILOT_FIXTURE = "infra/validation/fixtures/s5_moshi_speech.pcm.gz"
+PILOT_JOB = "infra/validation/s5_moshi.py"
+PILOT_MIGRATIONS = (
+    *MIGRATIONS,
+    "infra/migrations/0006_app_allocations.sql",
+    "infra/migrations/0007_agent_tokens.sql",
+    "infra/migrations/0008_app_waiters.sql",
+    "infra/migrations/0009_allocation_endpoint.sql",
+)
 CODEC_EVIDENCE = "docs/verification/s3-codec-cpu-20261108.json"
 TIMEOUT = 3600
 
@@ -43,7 +53,7 @@ def archive_context(repo):
     return raw
 
 
-def sources():
+def sources(pilot=False):
     """Bind executable source, module locks, specs, harness and local proof."""
     paths = [
         SPEC,
@@ -55,26 +65,43 @@ def sources():
         "go.mod",
         "go.sum",
         CPU_EVIDENCE,
+        PILOT_EVIDENCE,
         CODEC_EVIDENCE,
         "infra/validation/tests/test_moshi_probe.py",
     ]
+    if pilot:
+        paths += [
+            *PILOT_MIGRATIONS,
+            PILOT_JOB,
+            PILOT_FIXTURE,
+            "infra/validation/fixtures/s5_moshi_speech.txt",
+            "infra/validation/tests/test_s5_moshi.py",
+        ]
     for folder in ("pkg", "cmd/sema-app"):
         paths += [str(p.relative_to(ROOT)) for p in (ROOT / folder).rglob("*.go")]
     return {name: sha(ROOT / name) for name in sorted(paths)}
 
 
-def plan(binary):
+def plan(binary, pilot=False):
     """Prepare a credential-free proposal; never import or call the provider here."""
     header = binary.read_bytes()[:20]
     if header[:5] != b"\x7fELF\x02" or header[18:20] != b"\x3e\x00":
         raise ValueError("linux_amd64_binary_required")
-    evidence = json.loads((ROOT / CPU_EVIDENCE).read_text())
+    from infra.validation import s5_moshi
+
+    evidence = json.loads((ROOT / PILOT_EVIDENCE).read_text())
     if (
         evidence.get("status") != "pass"
         or not evidence.get("inner_cleanup_confirmed")
         or evidence.get("job_sha256") != sha(ROOT / "infra/validation/s3_job.py")
     ):
         raise ValueError("passing_cpu_rehearsal_required")
+    if pilot and (
+        evidence.get("workload_sha256") != sha(ROOT / PILOT_JOB)
+        or evidence.get("fixture_sha256") != sha(ROOT / PILOT_FIXTURE)
+        or evidence.get("test_sha256") != sha(ROOT / "infra/validation/tests/test_s5_moshi.py")
+    ):
+        raise ValueError("matching_s5_cpu_proof_required")
     codec = json.loads((ROOT / CODEC_EVIDENCE).read_text())
     if (
         codec.get("status") != "pass"
@@ -92,9 +119,11 @@ def plan(binary):
         raise ValueError("pinned_moshi_spec_changed")
     ledger = json.loads((ROOT / "docs/verification/gpu-budget.json").read_text())
     prior = round(sum(e["reserved_usd"] for e in ledger["entries"]), 6)
-    return {
-        "kind": "s3-moshi",
-        "sources": sources(),
+    timeout = s5_moshi.SANDBOX_SECONDS if pilot else TIMEOUT
+    cost = round(10.0 * timeout / 3600, 6)
+    proposal = {
+        "kind": "s5-moshi" if pilot else "s3-moshi",
+        "sources": sources(pilot),
         "binary_sha256": sha(binary),
         "spec_sha256": validation["spec_sha256"],
         "image": validation["image"],
@@ -103,16 +132,31 @@ def plan(binary):
         "gpu": "H100!:1",
         "runtime": "gvisor",
         "workdir": "/app",
-        "timeout_s": TIMEOUT,
+        "timeout_s": timeout,
         "no_retries": True,
-        "budget": {"prior_reserved_usd": prior, "additional_proposed_compute_envelope_usd": 10.0},
+        "budget": {"prior_reserved_usd": prior, "additional_proposed_compute_envelope_usd": cost},
         "qualification_complete": False,
     }
+    if pilot:
+        proposal["workload"] = {
+            "speech_sha256": sha(ROOT / PILOT_FIXTURE),
+            "input_seconds": s5_moshi.SECONDS,
+            "sequential_attempts": s5_moshi.SEQUENTIAL_ATTEMPTS,
+            "minimum_successful": s5_moshi.MIN_SUCCESSFUL,
+            "saturation_attempts": 1,
+            "queue_seconds": s5_moshi.QUEUE_SECONDS,
+            "refusal_seconds": s5_moshi.REFUSAL_SECONDS,
+            "startup_seconds": s5_moshi.STARTUP_SECONDS,
+            "recycle_seconds": s5_moshi.RECYCLE_SECONDS,
+        }
+        proposal["plan_sha256"] = app_run.plan_digest(proposal)
+    return proposal
 
 
 def validate(proposal, binary, reservation=None):
     """Bind inputs and prior budget, excluding only this exact claimed reservation."""
-    current = plan(binary)
+    pilot = proposal.get("kind") == "s5-moshi"
+    current = plan(binary, pilot=True) if pilot else plan(binary)
     if reservation is not None:
         ledger = json.loads((ROOT / "docs/verification/gpu-budget.json").read_text())
         matches = [row for row in ledger["entries"] if row["id"] == reservation]
@@ -126,30 +170,34 @@ def validate(proposal, binary, reservation=None):
         current["budget"]["prior_reserved_usd"] = round(
             current["budget"]["prior_reserved_usd"] - matches[0]["reserved_usd"], 6
         )
+        if pilot:
+            current["plan_sha256"] = app_run.plan_digest(current)
     if proposal != current:
         raise ValueError("stale_or_changed_s3_plan")
 
 
-def image(sdk, context, binary):
+def image(sdk, context, binary, pilot=False):
     """Use the unmodified customer Dockerfile, then add separate harness layers."""
-    return (
+    built = (
         sdk.Image.from_dockerfile(context / "Dockerfile", context_dir=context)
         .entrypoint([])  # provider starts sleep; contained agent owns the exact model command
         .apt_install("postgresql", "postgresql-client")
         .add_local_file(str(binary), "/work/semaphore/bin/sema-app", copy=True)
-        .add_local_file(str(ROOT / SPEC), "/work/semaphore/" + SPEC, copy=True)
-        .add_local_file(str(ROOT / MIGRATIONS[0]), "/work/semaphore/" + MIGRATIONS[0], copy=True)
-        .add_local_file(str(ROOT / MIGRATIONS[1]), "/work/semaphore/" + MIGRATIONS[1], copy=True)
-        .add_local_file(str(ROOT / JOBS[0]), "/work/semaphore/" + JOBS[0], copy=True)
-        .add_local_file(str(ROOT / JOBS[1]), "/work/semaphore/" + JOBS[1], copy=True)
-        .add_local_file(str(ROOT / JOBS[2]), "/work/semaphore/" + JOBS[2], copy=True)
-        .run_commands("chmod 755 /work/semaphore/bin/sema-app")
     )
+    inputs = (SPEC, *JOBS, *(PILOT_MIGRATIONS if pilot else MIGRATIONS))
+    if pilot:
+        inputs += (PILOT_JOB, PILOT_FIXTURE)
+    for path in inputs:
+        built = built.add_local_file(str(ROOT / path), "/work/semaphore/" + path, copy=True)
+    return built.run_commands("chmod 755 /work/semaphore/bin/sema-app")
 
 
 def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=None):
     """Create at most once; retain ambiguous creates until manually reconciled."""
     run_id = uuid4().hex
+    pilot = proposal.get("kind") == "s5-moshi"
+    phase = "s5" if pilot else "s3"
+    timeout = proposal.get("timeout_s", TIMEOUT)
     report = {
         "status": "fail",
         "run_id": run_id,
@@ -166,7 +214,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
     try:
         validate(proposal, binary, reservation)
         raw = archive_context(repo)
-        app_run.registry_update(registry, run_id, "s3", owner, TIMEOUT + 1800)
+        app_run.registry_update(registry, run_id, phase, owner, timeout + 1800)
         registered = True
         with tempfile.TemporaryDirectory(prefix="sema-moshi-context-") as temporary:
             with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
@@ -180,8 +228,8 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
             app = sdk.App.lookup(
                 "semaphoreinf-gpu-validation", create_if_missing=True, client=client
             )
-            built = image(sdk, Path(temporary) / "moshi", binary)
-            tags = {"sema_run_id": run_id, "sema_phase": "s3"}
+            built = image(sdk, Path(temporary) / "moshi", binary, pilot)
+            tags = {"sema_run_id": run_id, "sema_phase": phase}
             validate(proposal, binary, reservation)
             try:
                 creation_attempted = True
@@ -197,7 +245,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                     gpu="H100!:1",
                     cpu=(8, 8),
                     memory=(65536, 65536),
-                    timeout=TIMEOUT,
+                    timeout=timeout,
                 )
                 owned.append(sandbox)
             except Exception:
@@ -205,7 +253,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                 owned = list(sdk.Sandbox.list(app_id=app.app_id, tags=tags, client=client))
                 raise
             app_run.registry_update(
-                registry, run_id, "s3", owner, TIMEOUT, ids=[s.object_id for s in owned]
+                registry, run_id, phase, owner, timeout, ids=[s.object_id for s in owned]
             )
             # uv resolves the customer's environment at /app. Use it for the codec too.
             command = [
@@ -223,7 +271,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                 "--spec",
                 "/work/semaphore/" + SPEC,
                 "--migrations",
-                *["/work/semaphore/" + p for p in MIGRATIONS],
+                *["/work/semaphore/" + p for p in (PILOT_MIGRATIONS if pilot else MIGRATIONS)],
                 "--container-id",
                 sandbox.object_id,
                 "--run-id",
@@ -235,6 +283,13 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                 "--output",
                 "/tmp/s3-result.json",
             ]
+            if pilot:
+                command += [
+                    "--pilot-fixture",
+                    "/work/semaphore/" + PILOT_FIXTURE,
+                    "--pilot-fixture-sha256",
+                    proposal["workload"]["speech_sha256"],
+                ]
             # Debian's Postgres version is unpinned; discover its packaged binary path.
             shell = 'export PYTHONPATH=/work/semaphore; exec "$@"'
             discovery = (
@@ -248,7 +303,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
             if setup.wait() != 0:
                 raise RuntimeError("postgres_binary_discovery_failed")
             process = sandbox.exec(
-                "sh", "-c", shell, "s3-job", *command, timeout=TIMEOUT - 120, workdir="/app"
+                "sh", "-c", shell, "moshi-job", *command, timeout=timeout - 120, workdir="/app"
             )
             code = process.wait()
             read = sandbox.exec("cat", "/tmp/s3-result.json", timeout=20)
@@ -260,6 +315,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                 or result.get("run_id") != run_id
                 or result.get("container_id") != sandbox.object_id
                 or result.get("spec_sha256") != proposal["spec_sha256"]
+                or (pilot and result.get("fixture_sha256") != proposal["workload"]["speech_sha256"])
             ):
                 raise RuntimeError("s3_job_failed_or_receipt_mismatch")
             if result.get("status") == "pass" and result.get("inner_cleanup_confirmed"):
@@ -273,9 +329,9 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
                 app_run.registry_update(
                     registry,
                     run_id,
-                    "s3",
+                    phase,
                     owner,
-                    TIMEOUT,
+                    timeout,
                     ids=[sandbox.object_id for sandbox in owned],
                 )
             except Exception as exc:
@@ -297,7 +353,7 @@ def launch(proposal, binary, repo, registry, owner, reservation, output, *, sdk=
         report["cleanup_uncertain"] = not confirmed or ambiguous
         if confirmed and not ambiguous and registered:
             try:
-                app_run.registry_update(registry, run_id, "s3", owner, TIMEOUT, resolved=True)
+                app_run.registry_update(registry, run_id, phase, owner, timeout, resolved=True)
             except Exception as exc:
                 report["registry_error_type"] = type(exc).__name__
                 report["cleanup_uncertain"] = True
@@ -320,13 +376,18 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--pilot", action="store_true", help="Prepare the internal S5 rehearsal")
     parser.add_argument("--authorization", default="")
     parser.add_argument("--budget-usd", type=float, default=0)
     args = parser.parse_args()
     archive_context(args.source_repo)
     if not args.run:
-        args.output.write_text(json.dumps(plan(args.binary.resolve()), indent=2) + "\n")
+        proposal = plan(args.binary.resolve(), pilot=args.pilot)
+        with args.output.open("x") as output:
+            output.write(json.dumps(proposal, indent=2) + "\n")
         return
+    if args.pilot:
+        parser.error("--pilot selects a new offline plan. For --run, pass that plan with --plan.")
     if (
         not args.plan
         or not os.environ.get("CODEX_THREAD_ID")

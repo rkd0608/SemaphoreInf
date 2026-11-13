@@ -1,11 +1,63 @@
 # Shared project memory
 
+The [master platform blueprint](../plan/18-platform-blueprint.md) is the active build and proof
+checklist. Earlier plans retain their design context and evidence.
+
+**Current worker enrollment proof, 2026-11-13:** [allocation-bound enrollment, artifact delivery and epoch-bound readiness](../verification/local-worker-enrollment.md)
+passed locally with MinIO and PostgreSQL. Readiness requires the current worker epoch, its own
+verification record and the exact prepared revision. The `prepared-worker` bootstrap ran one exact
+CPU replica on real Docker and served a granted session through the durable gateway. It enrolls
+itself over a stdio operator relay, and gateways reach it only over epoch-bound mutual TLS. Pinned secret versions reach it only
+through its epoch credential. Its lifecycle status, startup reports and confirmed-stop retirement are
+recorded through the same credential. It is admittable only after a gateway-path health probe. The EC2 verifier used simulated provider
+responses.
+
+**Current CPU artifact gate, 2026-11-12:** [revision-bound preparation](../verification/local-artifact-preparation-gate.md)
+passed locally with MinIO, PostgreSQL, the compiled CPU command, and a fake provider.
+
+**Current hosted artifact rehearsal, 2026-11-12:** [the hosted API with local MinIO and PostgreSQL](../verification/local-hosted-artifact-upload.md)
+verified tenant-scoped upload grants, resume, completion, and deployment reuse. Production storage
+policy remains open.
+
+**Current artifact preparation proof, 2026-11-12:** [versioned MinIO preparation](../verification/local-minio-artifact-preparation.md)
+passed locally with signed reads and the CPU preparation command. Worker integration remains open.
+
+**Current artifact upload proof, 2026-11-12:** the [local CLI and PostgreSQL path](../verification/local-artifact-upload.md)
+resumed from a committed offset and staged the verified bundle.
+
+**Current image publication proof, 2026-11-12:** [local BuildKit, OCI publication and staging](../verification/local-image-publication.md)
+passed with an authenticated TLS registry and PostgreSQL. Hosted private worker pulls remain open.
+
+**Current WebSocket starter proof, 2026-11-12:** [local scaffold, run, and fixture test](../verification/local-websocket-starter.md)
+passed with real Docker, an exact image, fresh processes, and a read-only prepared artifact.
+
+**Current CLI package proof, 2026-11-12:** [local CLI packaging and diagnostics](../verification/local-cli-release.md)
+produced reproducible checksums and verified install and upgrade on all four target platforms.
+
+**Current exact release proof, 2026-11-12:** the [pinned Docker rollout](../verification/local-exact-image.md)
+passed with PostgreSQL, live WebSockets, and fresh worker processes. [Local prepared artifacts](../verification/local-artifact-bundles.md)
+were mounted read-only and restored on rollback. [Startup reports](../verification/local-startup-reports.md)
+survived cleanup and agent epoch loss. [Pinned runtime secrets](../verification/local-runtime-secrets.md)
+completed the local CORE-02 exact-worker gate. Hosted KMS and worker qualification remain open.
+
+**Current identity proof, 2026-11-12:** [OIDC browser sign-in and pilot eligibility](../verification/local-hosted-identity.md)
+passed with PostgreSQL and a local TLS identity provider. [CLI browser sign-in](../verification/local-hosted-identity.md#cli-browser-sign-in-2026-11-12)
+passed local code redemption and revocation checks and a live macOS Keychain round trip.
+[Organization archive](../verification/local-organization-archive.md) passed with real local
+WebSocket drain and worker shutdown.
+
+**Current local proof, 2026-11-12:** the [PostgreSQL session grant tests](../verification/local-session-grants.md)
+passed, including a lost commit reply, a queued grant during promotion, and a fresh worker
+process after a failed handshake under `reuse`. The
+[organization lifecycle test](../verification/local-organization-onboarding.md#organization-lifecycle-2026-11-12)
+also passed, including competing owner transfers.
+
 **Scoped continuation, 2026-11-08:** [execution cards and Claude handover scope](../plan/13-execution-handover-20261108.md)
 cover remaining S3 onboarding, conditional S4 GPU fleet work and conditional S5 pilot work.
 S3 stays active; the user volunteered for the independent CPU test but has not returned results.
 Independent GPU acceptance vs the consumed two-attempt cap still needs an explicit user decision.
-No new compute approval or product pivot. Writer ownership is transferred only by the fresh packet's
-claim/release protocol; consult the coordinator, not this summary, for its current state.
+No new compute approval or product pivot. See the [coordinator runbook](../agent-harness.md) for
+writer ownership, transfer and stopped-owner recovery.
 
 **Independent S3 onboarding preparation, 2026-11-08:** the user volunteered to test. The
 [CPU tester pack](../verification/s3-outsider-onboarding.md), disposable operator setup and runnable

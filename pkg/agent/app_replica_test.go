@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -128,6 +129,15 @@ func exerciseReplica(t *testing.T, dev bool, recycle string) {
 	if (first != second) != (recycle == "restart_after_session") {
 		t.Fatalf("recycle policy %s: %s -> %s", recycle, first, second)
 	}
+	if recycle == "reuse" {
+		if err := replica.Restart(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if third := echoInstance(t, replica.Endpoint()); third == second {
+			t.Fatalf("forced restart kept instance %s", third)
+		}
+		assertEcho(t, replica.Endpoint())
+	}
 	if err := replica.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +177,92 @@ func TestAppReplicaDockerLifecycle(t *testing.T) {
 		t.Skip("set SEMA_TEST_DOCKER=1 for actual CPU container lifecycle")
 	}
 	exerciseReplica(t, false, "restart_after_session")
+}
+
+func TestAppReplicaDockerExactImage(t *testing.T) {
+	proofPath := os.Getenv("SEMA_TEST_EXACT_IMAGE_PROOF")
+	if proofPath == "" {
+		t.Skip("set SEMA_TEST_EXACT_IMAGE_PROOF to the exact echo image documents")
+	}
+	raw, err := os.ReadFile(proofPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof appspec.ImageProof
+	if err := json.Unmarshal(raw, &proof); err != nil {
+		t.Fatal(err)
+	}
+	spec := echoSpec(t)
+	resolved, err := proof.Resolve(spec.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	replica, err := NewAppReplica(spec, AppReplicaOptions{HostPort: port, ResolvedImage: &resolved,
+		Labels: map[string]string{"semaphore.verification": "core02a-image-20261112"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := replica.Close(ctx); err != nil {
+			t.Errorf("close exact image fixture: %v", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	if err := replica.Start(ctx); err != nil || !replica.Ready() {
+		t.Fatalf("exact image failed to become ready: %v", err)
+	}
+	endpoint := "ws" + strings.TrimPrefix(replica.Endpoint(), "http")
+	ws, _, err := websocket.Dial(ctx, endpoint, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := ws.Write(ctx, websocket.MessageText, []byte("exact-image")); err != nil {
+		t.Fatal(err)
+	}
+	if _, data, err := ws.Read(ctx); err != nil || string(data) != "exact-image" {
+		t.Fatalf("exact-image echo: %q %v", data, err)
+	}
+}
+
+func TestAppReplicaRefusesExactImageMismatchBeforeStart(t *testing.T) {
+	spec := echoSpec(t)
+	image := appspec.ResolvedImage{
+		Reference: "python@sha256:" + strings.Repeat("b", 64), ConfigDigest: "sha256:" + strings.Repeat("c", 64),
+		Platform: appspec.ExactImagePlatform,
+	}
+	docker := t.TempDir() + "/docker"
+	script := `#!/bin/sh
+case "$1" in
+    create)
+        case " $* " in
+			*" --platform linux/amd64 "*" ` + image.Reference + ` "*) ;;
+            *) exit 1 ;;
+        esac
+        echo 'pulling child layers' >&2
+        printf '%064d\n' 1
+        ;;
+    inspect) printf 'sha256:%064d\n' 2 ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replica, err := NewAppReplica(spec, AppReplicaOptions{HostPort: freePort(t), Docker: docker, ResolvedImage: &image})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replica.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "differs from the verified manifest and config digests") {
+		t.Fatalf("image mismatch was not refused: %v", err)
+	}
+	if replica.Ready() || replica.supervisor.Running() || replica.container != strings.Repeat("0", 63)+"1" {
+		t.Fatal("mismatched image started or its cleanup identity was lost")
+	}
 }
 
 func TestAppReplicaRefusesUnsafeAllocations(t *testing.T) {

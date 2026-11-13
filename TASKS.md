@@ -1,5 +1,8 @@
 # TASKS.md — agent board (waves per docs/plan/08-agent-workforce.md)
 
+Use the [master platform blueprint](docs/plan/18-platform-blueprint.md) for current build order
+and acceptance evidence. This board retains historical task and campaign records.
+
 Rule: single-writer per package; cross-package needs get filed here, never edited directly.
 Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 
@@ -13,6 +16,100 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
 
 ## Black-box base tier — ADR-056 (2026-11-07)
 
+- [ ] **Backlog (2026-11-13): CORE-02 hosted CPU run.** Moved to the backlog at the user's
+  request while they set up a Route 53 domain and an OIDC client that advertises PKCE S256.
+  Infrastructure (P1), instance-role credentials (P4) and the orchestrator (P5) are built and
+  verified offline. On resume, collect the inputs, pin the image digests, base AMI and release
+  commands, freeze, dry-run, and request explicit approval.
+  [Draft](docs/verification/ec2-cpu-worker-run-draft-20261113.md)
+- [x] **CORE-02b worker AMI recipe and SSM relay channel, 2026-11-13.** The SSM relay, a FIFO
+  deadlock fix and a pinned, credential-free AMI recipe passed simulated and local tests. Not built or launched.
+  [Verification](docs/verification/local-worker-enrollment.md#worker-ami-recipe-and-hosted-relay-channel-2026-11-13)
+- [x] **CORE-02 scaler-driven prepared allocation and EC2 controller, 2026-11-13.** The scaler
+  allocates active prepared revisions for open organization apps, and `controller --provider ec2`
+  is wired. Simulated EC2 only.
+  [Verification](docs/verification/local-worker-enrollment.md#scaler-driven-prepared-allocation-and-ec2-controller-2026-11-13)
+- [x] **CORE-02b EC2 prepared-worker launcher (simulated), 2026-11-13.** Pinned RunInstances with
+  credential-free user data, outcome classes, tag-scoped listing and idempotent termination, with
+  an allocator test on PostgreSQL. No AWS call was made.
+  [Verification](docs/verification/local-worker-enrollment.md#ec2-prepared-worker-launcher-simulated-2026-11-13)
+- [x] **CORE-02d local worker network profile and default-deny egress, 2026-11-13.** Pinned EC2
+  security group and IMDSv2 hop limit, and internal-network app confinement with denied-path tests on Docker.
+  [Verification](docs/verification/local-worker-enrollment.md#worker-network-profile-and-default-deny-egress-2026-11-13-core-02d-local)
+- [x] **CORE-02 operator tooling, 2026-11-13.** `ingress-ca init`, `ingress-ca gateway-cert` and
+  `worker-relay` passed unit tests and the Docker enrollment chain.
+  [Verification](docs/verification/local-worker-enrollment.md#operator-tooling-2026-11-13)
+- [x] **CORE-02f local workload-native probe, 2026-11-13.** An optional opaque spec exchange must pass
+  through the mutual TLS route per generation before admission, recorded separately.
+  [Verification](docs/verification/local-worker-enrollment.md#workload-native-probe-2026-11-13-core-02f-local)
+- [x] **CORE-02f local gateway-path health before admission, 2026-11-13.** Gateways probe the
+  declared health path through the mutual TLS route per generation, and admission requires it.
+  [Verification](docs/verification/local-worker-enrollment.md#gateway-path-health-before-admission-2026-11-13-core-02f-local)
+- [x] **CORE-02f local prepared-worker lifecycle checks, 2026-11-13.** Startup reports, confirmed-stop
+  retirement and an operator lifecycle status passed PostgreSQL and Docker tests. The tests covered
+  corrupt-bundle refusal, suspension with confirmed stop and wiped-scratch redownload.
+  [Verification](docs/verification/local-worker-enrollment.md#prepared-worker-lifecycle-and-adversarial-checks-2026-11-13-core-02f-local)
+- [x] **CORE-02e local hosted secret delivery, 2026-11-13.** Epoch-bound delivery of pinned
+  versions to a prepared worker's starting or recycling replica passed PostgreSQL and Docker tests,
+  including the disabled-version block. KMS custody remains open.
+  [Verification](docs/verification/local-worker-enrollment.md#hosted-runtime-secret-delivery-2026-11-13-core-02e-local)
+- [x] **CORE-02d local gateway-to-worker mutual TLS, 2026-11-13.** Epoch-bound worker certificates,
+  a gateway-only worker ingress with generation checks, and gateway dials that refuse plaintext
+  passed unit, PostgreSQL and Docker tests. Private subnets and egress policy remain open.
+  [Verification](docs/verification/local-worker-enrollment.md#gateway-to-worker-mutual-tls-2026-11-13-core-02d-local)
+- [x] **CORE-02b local worker-side challenge relay, 2026-11-13.** The bootstrap enrolls itself over
+  a stdio operator relay with an in-memory key and an EC2 IMDSv2 or loopback-only test proof.
+  [Verification](docs/verification/local-worker-enrollment.md#worker-side-challenge-relay-2026-11-13)
+- [x] **CORE-02f local prepared-worker gateway path, 2026-11-13.** A granted WebSocket session
+  through a durable gateway reached the prepared Docker replica and recycled it back through the
+  readiness gate. [Verification](docs/verification/local-worker-enrollment.md#gateway-path-2026-11-13)
+- [x] **CORE-02b local prepared-worker bootstrap, 2026-11-13.** `sema-app prepared-worker`
+  verifies each epoch's bundle before claiming and ran one exact CPU replica on real Docker,
+  including fenced rejoin and clean stop.
+  [Verification](docs/verification/local-worker-enrollment.md#trusted-guest-bootstrap-2026-11-13)
+- [x] **CORE-02b/02f local epoch-bound readiness, 2026-11-13.** The worker join rotates an
+  epoch credential, verification is recorded for that epoch, and a PostgreSQL trigger requires
+  the current epoch and exact prepared revision for `ready`. Guest bootstrap remains open.
+  [Verification](docs/verification/local-worker-enrollment.md#epoch-bound-readiness-2026-11-13)
+- [x] **CORE-02b local enrollment broker and artifact delivery, 2026-11-12.** One-use enrollment
+  and allocation-bound delivery passed locally. EC2 identity and launch-profile checks used
+  simulated provider responses. [Verification](docs/verification/local-worker-enrollment.md)
+- [x] **CLI-06 CPU artifact preparation gate, 2026-11-12.** Scoped job grants, the CPU command,
+  and exact revision allocation checks passed locally with MinIO, PostgreSQL, and a fake provider.
+  [Verification](docs/verification/local-artifact-preparation-gate.md)
+- [x] **CLI-06 hosted upload API rehearsal, 2026-11-12.** The hosted handler used MinIO for
+  tenant-authorized direct upload, resume, verification, and deployment reuse.
+  [Verification](docs/verification/local-hosted-artifact-upload.md)
+- [x] **CLI-06 local MinIO preparation, 2026-11-12.** Version-pinned download grants and CPU
+  materialization passed against a real MinIO server.
+  [Verification](docs/verification/local-minio-artifact-preparation.md)
+- [x] **CLI-06 local artifact upload, status, and reuse, 2026-11-12.** The CLI resumed after a lost
+  chunk reply, verified the bytes, and staged the exact artifact manifest in PostgreSQL.
+  [Verification](docs/verification/local-artifact-upload.md)
+- [x] **CLI-05 local image build and publication, 2026-11-12.** BuildKit, authenticated TLS
+  registry push and digest import, and exact PostgreSQL staging passed.
+  [Verification](docs/verification/local-image-publication.md)
+- [x] **CLI-04 local WebSocket starter, 2026-11-12.** `init`, offline validation, `app run`, and
+  `app test` passed with real Docker, an exact image, a read-only artifact, and fresh processes.
+  [Verification](docs/verification/local-websocket-starter.md)
+- [x] **CLI-03 local packaging and diagnostics, 2026-11-12.** Version, help, completions and
+  `doctor` are implemented. The four versioned executables and checksums passed reproducibility
+  and install and upgrade checks on macOS and in offline Linux containers.
+  [Verification](docs/verification/local-cli-release.md)
+- [x] **CLI-03 local authentication, 2026-11-12.** Browser login with PKCE, `whoami`, organization
+  requests, and logout passed local TLS and PostgreSQL checks. macOS Keychain was verified live.
+  [Verification](docs/verification/local-hosted-identity.md#cli-browser-sign-in-2026-11-12)
+- [x] **CORE-01e local settlement, 2026-11-12.** PostgreSQL and CPU WebSockets verified grant
+  settlement after lost replies, abandoned holds, and failed handshakes. The running agent
+  replaced a potentially touched process before readmission under `reuse`.
+  [Verification](docs/verification/local-session-grants.md#cleanup-after-possible-upstream-contact-2026-11-12)
+- [x] **CORE-02 local exact-worker gate, 2026-11-12.** Real PostgreSQL and Docker verified the
+  pinned image, prepared artifact, runtime dummy secret, fresh process generations, startup failure
+  evidence, and container and volume cleanup. [Verification](docs/verification/local-runtime-secrets.md)
+- [ ] **Remaining CORE-02 release work.** Workload-specific preparation, hosted worker enrollment,
+  restrictions and private routes, KMS-backed delivery, and hosted readiness and adversarial checks.
+  [Blueprint](docs/plan/18-platform-blueprint.md#core-02--exact-releases-worker-isolation-and-readiness)
+
 - [x] B1 app spec: validator, CPU echo, pinned Qwen and build-context-pinned Moshi examples implemented. [Local evidence](docs/verification/black-box-app-spec.md), [Moshi result](docs/verification/s3-moshi-result-20261108b.md).
 - [x] B2 agent replica execution: CPU command and actual Docker echo run, serve, recycle and reap. [Local evidence](docs/verification/black-box-app-replica.md).
 - [x] B3 local admitted WebSocket gateway, pinned sessions, lifecycle and metering. [CPU command + Docker evidence](docs/verification/black-box-app-gateway.md). Distributed authority and other transports remain outside this local proof.
@@ -21,7 +118,15 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
 - **Scoped next tasks: [plan 12](docs/plan/12-scoped-roadmap.md).** One ACTIVE task at a time: S2 durable control plane → S3 customer surface (includes S1 second-stack duplex) → S4 GPU fleet → S5 pilot. Out-of-scope findings are logged here, not fixed.
   - [Detailed execution cards / Claude continuation](docs/plan/13-execution-handover-20261108.md): S3.1–3 independent proof/scope decision; conditional S4.1–5 allocator/shared authority/scaling/measurement/GPU proof; conditional S5.1–3 named pilot/required controls/week of evidence. No new GPU approval.
 - [x] S4.4 load, reliability and cost harness (ADR-062): `sema-app load` with a data-driven probe, outcome attribution, exactly-once usage reconciliation, and cost per successful session-minute. The real-fleet proof passes twice. [Evidence](docs/verification/s4-4-load-harness.md).
+- [~] S5.1 pilot readiness, 2026-11-11: selected an internal Moshi duplex-voice rehearsal with 60-second sessions and a one-slot capacity check. Local PostgreSQL and CPU echo verified tenant boundaries, capacity refusal and usage. External team acceptance, S3 and the S4.5 scope decision remain open. [Pilot brief and evidence](docs/plan/14-s5-pilot-readiness.md).
+  - [ ] **Backlog: run the internal Moshi H100 rehearsal.** Local preflight passed with real Opus and a shortened process test. [Frozen plan](docs/verification/s5-moshi-plan-20261111.json): 20 one-minute attempts and one saturation check, one H100 for up to two hours, proposed $20 compute reservation. Reopen when the user is ready to approve the plan and supply fresh process-only Modal test credentials.
+- [~] **Production backend foundation.** Gate A started locally with organization authorization, invitations, scoped service keys, secret references and a tenant-isolated echo deployment. The API, directory and CLI share the [Gate A contract](docs/adr/0063-organization-credentials-and-secret-references.md). [Backend plan](docs/plan/16-production-backend.md).
+  - [x] Gate A local slice: organization and invite flow, scoped service keys, app-bound encrypted secret references, audit, and CPU echo registry deployment. [CLI walkthrough and PostgreSQL evidence](docs/verification/local-organization-onboarding.md).
+  - [x] Gate B local slice: staging, promotion, rollback, pause, suspend and resume passed with real CPU sessions. Queued admission was fenced and suspension waited for worker stop confirmation. [Local evidence](docs/verification/local-deployment-staging.md) and [admission contract](docs/adr/0064-revision-promotion-and-admission.md).
+  - [~] Gate C: organization-scoped app status, log snapshots, usage totals and UTC-window JSON/CSV passed local isolation and ledger reconciliation. Next backend work is live log capture and replay. [Local evidence](docs/verification/local-organization-operations.md).
+- [ ] **Deferred: local read-only web console.** The user prioritized backend implementation and hardening on 2026-11-11. [Console and live logs plan](docs/plan/15-web-console-and-live-logs.md).
 - [ ] S4.5 STOPPED for user scope review. Modal CPU rehearsal PASSED. GPU attempt 1 failed (image downloads at start-up; 30 min, not ready). Attempt 2 failed in the CPU prewarm with no GPU used (cause uncaptured, a launcher defect). Both attempts consumed; reservations total $254.31. [Attempt 1](docs/verification/s45-fleet-result-20261108.md), [attempt 2](docs/verification/s45-fleet-result-20261108b.md). Earlier proposal: [frozen proposal](docs/verification/s4-5-campaign-proposal.md), about $18.50, NOT approved. CPU blockers first: Modal provider adapter, advertised URL behind a tunnel, Opus input fixture, CPU rehearsal.
+  - 2026-11-11: launcher step-output capture and JSON failure reporting implemented and verified with local CPU fakes. The original prewarm cause is unknown. Scope review and any future run authorization remain pending.
 - [x] S4.3 demand scaling (ADR-061): waiters, a scaler under the controller lease, Docker provider, `sema-app controller`. The real-container proof shows a queued session admitted in 0.8 s, max_replicas held with refusal at the 20 s queue timeout, safe idle scale-down, controller kill and restart, and delete. Full race regression passes. [Evidence](docs/verification/s4-3-demand-scaling.md).
 - [x] S4.2 shared control plane (ADR-060): token-scoped agent API, so agents hold no database credential. The six-container topology test passes twice: cross-agent pinning, agent and gateway kills, database pause, API outage fencing and recovery, delete. [Evidence](docs/verification/s4-2-shared-control-plane.md).
 - [x] S4.1 replica allocator and ownership ledger (ADR-059): intent-first create, ambiguous results never retried, orphan adoption, fenced controller. 7 contract tests on real Postgres with a fake provider. S4 was started by user decision; S3 stays open. [Evidence](docs/verification/s4-1-allocator-reconciliation.md).
