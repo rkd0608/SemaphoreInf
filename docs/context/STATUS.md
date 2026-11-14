@@ -10,7 +10,7 @@ configured hourly price, and releases record a reason. Idle retirement waits for
 after the app's last create or idle release.
 
 The PostgreSQL, table and API tests pass, three mutations are caught, and the full race suite
-passes. Not committed.
+passes. Committed as `34e1533`, not pushed.
 [Verification](../verification/local-org-fleet-quotas.md)
 
 **Confirmed recycle and observed teardown (CORE-05d, part 1), 2026-11-14:** two gaps were
@@ -26,7 +26,7 @@ closed.
    allocation records `inner_cleanup` as `confirmed` or `unobserved`.
 
 A Docker test and the real-worker fleet test prove both changes, and reverting either change
-fails them. The full race suite passes. Not committed.
+fails them. The full race suite passes. Committed as `34e1533`, not pushed.
 [Verification](../verification/local-recycle-and-teardown.md)
 
 **Owned children, reservations and placement (CORE-05a part 2 and CORE-05d inventory),
@@ -42,7 +42,7 @@ operator teardown now also deletes and verifies cluster-tagged worker volumes an
 before this, a leaked one would have passed as verified empty.
 
 New tests pass with `-race`, as do Terraform (5 of 5) and the orchestrator (23 of 23). Two more
-mutations are caught, and the full race suite passes. Not committed.
+mutations are caught, and the full race suite passes. Committed as `34e1533`, not pushed.
 [Verification](../verification/local-allocator-reconciliation.md#part-2-reservations-children-and-placement)
 
 **Allocator reconciliation hardening (CORE-05a, part 1), 2026-11-13:** the ledger now records
