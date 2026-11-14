@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,28 @@ type ProviderResource struct {
 	Phase string
 	// Profile identifies the launch profile the resource was created from, when observable.
 	Profile string
+	// Placement is the observed account, region and subnet or zone, in the same form as
+	// ProfiledProvider's placement, when observable.
+	Placement string
+}
+
+// ChildResource is a provider resource an allocation owns besides its main one, such as a
+// disk, a network interface or an address, found by the allocation's tag.
+type ChildResource struct {
+	Kind, Ref, State string
+	// Gone means the provider reports it deleted. Deletable means it is detached and the
+	// allocator may delete it now.
+	Gone, Deletable bool
+}
+
+// ChildInventory reports and cleans an allocation's owned children. With it, a release is
+// confirmed only once the main resource is terminal and no child remains (CORE-05d).
+type ChildInventory interface {
+	// ExpectedChildren lists the child kinds every create makes, recorded with the intent.
+	ExpectedChildren() []string
+	InspectChildren(ctx context.Context, cluster, allocationID string) ([]ChildResource, error)
+	// DeleteChild is idempotent: a child that no longer exists is already deleted.
+	DeleteChild(ctx context.Context, child ChildResource) error
 }
 
 // Provider observation phases. Only PhaseTerminal means the resource and everything it owns
@@ -127,19 +150,45 @@ type Allocation struct {
 	// ObservedPhase is the last reconciliation observation; QuarantineReason is set on a
 	// quarantined resource's row.
 	ObservedPhase, QuarantineReason string
+	// Reservation is the canonical JSON of the units held; ExpectedChildren the owned child kinds.
+	Reservation, ExpectedChildren string
+	// InnerCleanup is confirmed or unobserved once a prepared allocation's termination is settled.
+	InnerCleanup string
 }
 
 // allocationIntent is recorded with the intent row before any create call.
 type allocationIntent struct {
-	request, token, profile, placement string
+	request, token, profile, placement, reservation, children string
+}
+
+// reservationFor is the canonical JSON of the units one allocation holds against capacity and
+// cost: one dedicated resource, the spec's accelerators and their hourly price. An unparsable
+// spec reserves the resource alone.
+func (a *Allocator) reservationFor(req CreateRequest) (string, reservationUnits, error) {
+	units := reservationUnits{Instances: 1}
+	if spec, err := appspec.Parse(req.Spec); err == nil {
+		units.GPUCount, units.GPUType = spec.GPU.Count, spec.GPU.Type
+	}
+	units.HourlyCostMicros = a.cfg.Pricing.InstanceMicrosPerHour + int64(units.GPUCount)*a.cfg.Pricing.GPUMicrosPerHour
+	raw, err := json.Marshal(units)
+	return string(raw), units, err
 }
 
 // intentFor hashes the exact create request (never the agent token) with the provider's
 // launch profile and placement. The allocation ID is the provider's idempotency token.
 func (a *Allocator) intentFor(req CreateRequest) (allocationIntent, error) {
-	var profile, placement string
+	var profile, placement, children string
 	if p, ok := a.cfg.Provider.(ProfiledProvider); ok {
 		profile, placement = p.LaunchProfile()
+	}
+	if inv, ok := a.cfg.Provider.(ChildInventory); ok {
+		kinds := slices.Clone(inv.ExpectedChildren())
+		slices.Sort(kinds)
+		children = strings.Join(kinds, ",")
+	}
+	reservation, _, err := a.reservationFor(req)
+	if err != nil {
+		return allocationIntent{}, err
 	}
 	specSum := sha256.Sum256(req.Spec)
 	canonical, err := json.Marshal(struct {
@@ -155,15 +204,20 @@ func (a *Allocator) intentFor(req CreateRequest) (allocationIntent, error) {
 		SecretVersions []string               `json:"secret_versions"`
 		Profile        string                 `json:"profile"`
 		Placement      string                 `json:"placement"`
+		Reservation    string                 `json:"reservation"`
+		Children       string                 `json:"expected_children"`
 	}{
 		req.AllocationID, req.Cluster, req.App, req.SpecSHA256, hex.EncodeToString(specSum[:]), req.Organization, req.Revision,
-		req.ArtifactSHA256, req.ResolvedImage, req.SecretVersions, profile, placement,
+		req.ArtifactSHA256, req.ResolvedImage, req.SecretVersions, profile, placement, reservation, children,
 	})
 	if err != nil {
 		return allocationIntent{}, err
 	}
 	sum := sha256.Sum256(canonical)
-	return allocationIntent{request: hex.EncodeToString(sum[:]), token: req.AllocationID, profile: profile, placement: placement}, nil
+	return allocationIntent{
+		request: hex.EncodeToString(sum[:]), token: req.AllocationID, profile: profile, placement: placement,
+		reservation: reservation, children: children,
+	}, nil
 }
 
 // AllocatorConfig configures the single controller for one cluster.
@@ -177,6 +231,14 @@ type AllocatorConfig struct {
 	// before it is concluded that nothing was created (covers list eventual consistency).
 	AbsentGrace time.Duration
 	Logger      *slog.Logger
+	// Pricing is the operator's hourly price for this cluster's resources, recorded in each
+	// reservation so organization cost limits can be enforced. Zero records no cost.
+	Pricing Pricing
+}
+
+// Pricing is an hourly price in micro-units of the operator's currency.
+type Pricing struct {
+	InstanceMicrosPerHour, GPUMicrosPerHour int64
 }
 
 // Allocator creates, reconciles and releases provider allocations under a fenced lease.
@@ -300,7 +362,11 @@ SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app
 			if err := validateRevisionSecrets(ctx, tx, rec.TenantID, rec.App, v.SecretVersions); err != nil {
 				return err
 			}
-			// Serialize capacity checks for concurrent callers under the same controller epoch.
+			// Serialize capacity checks for concurrent callers: the organization's quota across
+			// clusters first, then this app's bounds in this cluster (always in that order).
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "org-fleet/"+rec.TenantID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, a.cfg.Cluster+"/"+rec.App); err != nil {
 				return err
 			}
@@ -331,6 +397,19 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 		if open >= limits.app {
 			return ErrNoCapacity
 		}
+		if revision != "" {
+			_, units, err := a.reservationFor(request)
+			if err != nil {
+				return err
+			}
+			fleet, err := orgFleet(ctx, tx, rec.TenantID)
+			if err != nil {
+				return err
+			}
+			if reason := quotaRefusal(fleet.Limits, fleet.Usage, units); reason != "" {
+				return fmt.Errorf("%w: %s", ErrOrgQuota, reason)
+			}
+		}
 		intent, err := a.intentFor(request)
 		if err != nil {
 			return err
@@ -338,17 +417,17 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 		if revision != "" {
 			_, err := tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256,
-  request_sha256,provider_token,profile_id,placement)
-VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
+  request_sha256,provider_token,profile_id,placement,reservation,expected_children)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
 				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256,
-				intent.request, intent.token, intent.profile, intent.placement)
+				intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
 			return err
 		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch,
-  request_sha256, provider_token, profile_id, placement)
-VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10)`, alloc.ID, a.cfg.Cluster, rec.App, rec.SpecSHA256, a.member.ID, a.member.Epoch,
-			intent.request, intent.token, intent.profile, intent.placement)
+  request_sha256, provider_token, profile_id, placement, reservation, expected_children)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Cluster, rec.App, rec.SpecSHA256, a.member.ID, a.member.Epoch,
+			intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
 		return err
 	})
 	if err != nil {
@@ -440,13 +519,38 @@ func (a *Allocator) terminate(ctx context.Context, id, ref string) error {
 	return nil
 }
 
-// Release terminates a running allocation. A failed termination stays visible and retried.
+// Release reasons recorded on the ledger.
+const (
+	ReleaseOperator = "operator"
+	ReleaseStale    = "stale"
+	ReleaseDead     = "dead"
+	ReleaseIdle     = "idle"
+)
+
+// Release terminates a running allocation at the operator's request. A failed termination
+// stays visible and retried.
 func (a *Allocator) Release(ctx context.Context, id string) error {
+	return a.release(ctx, id, ReleaseOperator)
+}
+
+// release records why and when (first reason wins), then terminates the allocation.
+func (a *Allocator) release(ctx context.Context, id, reason string) error {
 	var ref string
 	if err := a.cfg.Store.pool.QueryRow(ctx, `SELECT COALESCE(provider_ref,'') FROM app_allocations WHERE allocation_id=$1 AND cluster=$2`, id, a.cfg.Cluster).Scan(&ref); err != nil {
 		return err
 	}
-	if err := a.set(ctx, id, []string{AllocRunning, AllocTerminating}, AllocTerminating, "", "release requested"); err != nil {
+	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+UPDATE app_allocations SET state='terminating', detail='release requested: '||$2,
+  release_reason=COALESCE(NULLIF(release_reason,''),$2), released_at=COALESCE(released_at,now()),
+  controller_id=$3, controller_epoch=$4, updated_at=now()
+WHERE allocation_id=$1 AND state IN ('running','terminating')`, id, reason, a.member.ID, a.member.Epoch)
+		if err == nil && tag.RowsAffected() != 1 {
+			return ErrStateConflict
+		}
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	// The container's agent may not act again, even if termination is slow.
@@ -460,7 +564,8 @@ func (a *Allocator) Release(ctx context.Context, id string) error {
 func (a *Allocator) Allocations(ctx context.Context, app string) ([]Allocation, error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT allocation_id, app, spec_sha256, COALESCE(provider_ref,''), state, detail, orphan,
-  request_sha256, provider_token, profile_id, placement, observed_phase, quarantine_reason
+  request_sha256, provider_token, profile_id, placement, observed_phase, quarantine_reason, reservation, expected_children,
+  inner_cleanup
 FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at, allocation_id`, a.cfg.Cluster, app)
 	if err != nil {
 		return nil, err
@@ -470,7 +575,8 @@ FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at,
 	for rows.Next() {
 		var x Allocation
 		if err := rows.Scan(&x.ID, &x.App, &x.SpecSHA256, &x.Ref, &x.State, &x.Detail, &x.Orphan,
-			&x.RequestSHA256, &x.ProviderToken, &x.ProfileID, &x.Placement, &x.ObservedPhase, &x.QuarantineReason); err != nil {
+			&x.RequestSHA256, &x.ProviderToken, &x.ProfileID, &x.Placement, &x.ObservedPhase, &x.QuarantineReason,
+			&x.Reservation, &x.ExpectedChildren, &x.InnerCleanup); err != nil {
 			return nil, err
 		}
 		out = append(out, x)

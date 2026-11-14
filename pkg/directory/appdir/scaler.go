@@ -20,6 +20,14 @@ type ScalerConfig struct {
 	IdleAfter time.Duration
 	// MaxAllocations caps the whole cluster's live allocations: the operator's budget bound.
 	MaxAllocations int
+	// StaleGrace is how long a live prepared worker of a stale, empty allocation may take to
+	// stop and confirm its own replicas before the controller retires them and releases it.
+	// Zero releases at once. RunScaler defaults it to two minutes.
+	StaleGrace time.Duration
+	// RetireCooldown is how long after an app's last create or idle retirement no further
+	// idle replica is retired, so demand that comes and goes does not flap capacity. Zero
+	// disables it. RunScaler defaults it to two minutes.
+	RetireCooldown time.Duration
 	Logger         *slog.Logger
 }
 
@@ -32,6 +40,8 @@ type ScaleReport struct {
 	// CandidateAllocated counts surge workers started for staged candidates. SurgeRefused
 	// counts candidates that could not warm because the app or cluster bound was reached.
 	CandidateAllocated, SurgeRefused int
+	// QuotaRefused counts creates an organization's fleet limits refused this pass.
+	QuotaRefused int
 }
 
 // RunScaler renews the controller lease, reconciles the provider and scales every app, until
@@ -46,6 +56,12 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 	}
 	if cfg.IdleAfter <= 0 {
 		cfg.IdleAfter = time.Minute
+	}
+	if cfg.StaleGrace <= 0 {
+		cfg.StaleGrace = 2 * time.Minute
+	}
+	if cfg.RetireCooldown <= 0 {
+		cfg.RetireCooldown = 2 * time.Minute
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -69,9 +85,10 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if report, err := ScaleOnce(ctx, cfg); err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.CandidateAllocated+report.SurgeRefused > 0 {
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
-					"released_stale", report.ReleasedStale, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused)
+					"released_stale", report.ReleasedStale, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
+					"quota_refused", report.QuotaRefused)
 			}
 		}
 		select {
@@ -100,15 +117,18 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 		return report, err
 	}
 	for _, id := range dead {
-		if err := a.Release(ctx, id); err == nil {
+		if err := a.release(ctx, id, ReleaseDead); err == nil {
 			report.ReleasedDead++
 		} else {
 			result = errors.Join(result, err)
 		}
 	}
+	if err := a.clearStaleMarks(ctx, stale); err != nil {
+		result = errors.Join(result, err)
+	}
 	for _, id := range stale {
-		if a.retireAgentIfEmpty(ctx, id) {
-			if err := a.Release(ctx, id); err == nil {
+		if a.retireStale(ctx, id, cfg.StaleGrace) {
+			if err := a.release(ctx, id, ReleaseStale); err == nil {
 				report.ReleasedStale++
 			} else {
 				result = errors.Join(result, err)
@@ -142,8 +162,8 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 		}
 		// Scale down only empty capacity, one replica per pass, never while sessions wait.
 		if d.waiters == 0 && d.alive > desired {
-			if id, ok := a.retireIdle(ctx, d.rec, cfg.IdleAfter); ok {
-				if err := a.Release(ctx, id); err == nil {
+			if id, ok := a.retireIdle(ctx, d.rec, cfg.IdleAfter, cfg.RetireCooldown); ok {
+				if err := a.release(ctx, id, ReleaseIdle); err == nil {
 					report.Retired++
 				} else {
 					result = errors.Join(result, err)
@@ -232,6 +252,44 @@ WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster)
 	return dead, stale, rows.Err()
 }
 
+// retireStale releases a stale allocation's worker once it holds no session. A live prepared
+// worker first gets up to grace, counted from when the allocation became empty, to stop and
+// confirm its own replicas, so its cleanup is observed. After that, or once its lease has
+// lapsed, the controller retires the replicas itself.
+func (a *Allocator) retireStale(ctx context.Context, id string, grace time.Duration) bool {
+	if grace > 0 {
+		var waiting bool
+		err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `
+WITH busy AS (
+  SELECT COALESCE(sum(held),0) > 0 AS held FROM app_replicas WHERE agent_id=$1 AND state NOT IN ('lost','removed')
+), marked AS (
+  UPDATE app_allocations SET stale_since = CASE WHEN (SELECT held FROM busy) THEN NULL ELSE COALESCE(stale_since, now()) END
+  WHERE allocation_id=$1 RETURNING stale_since, org_revision_id
+)
+SELECT (SELECT held FROM busy) OR (m.org_revision_id IS NOT NULL
+  AND m.stale_since > now() - make_interval(secs => $2::float8)
+  AND EXISTS (SELECT 1 FROM app_members w WHERE w.member_id=$1 AND w.kind='agent' AND w.expires_at>now())
+  AND EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=$1
+              AND r.state IN ('starting','ready','draining','recycling','retiring')))
+FROM marked m`, id, grace.Seconds()).Scan(&waiting)
+		})
+		if err != nil || waiting {
+			return false
+		}
+	}
+	return a.retireAgentIfEmpty(ctx, id)
+}
+
+// clearStaleMarks forgets the grace start of running allocations that are no longer stale.
+func (a *Allocator) clearStaleMarks(ctx context.Context, stale []string) error {
+	return a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE app_allocations SET stale_since=NULL
+WHERE cluster=$1 AND stale_since IS NOT NULL AND NOT (allocation_id = ANY($2))`, a.cfg.Cluster, stale)
+		return err
+	})
+}
+
 // retireAgentIfEmpty removes the allocation's replicas only when none holds a session.
 func (a *Allocator) retireAgentIfEmpty(ctx context.Context, allocationID string) bool {
 	empty := false
@@ -263,9 +321,15 @@ WHERE agent_id=$1 AND state IN ('starting','ready','draining','failed') AND held
 	return err == nil && empty
 }
 
+// retireCooldownClear is true when no allocation of app $2 in cluster $1 was created, or
+// released as idle, within the last $5 seconds.
+const retireCooldownClear = `NOT EXISTS (SELECT 1 FROM app_allocations y WHERE y.cluster=$1 AND y.app=$2 AND NOT y.orphan
+      AND (y.created_at > now() - make_interval(secs => $5::float8)
+           OR (y.release_reason='idle' AND y.released_at > now() - make_interval(secs => $5::float8))))`
+
 // retireIdle atomically retires one current-version replica that has been ready and empty for
 // the idle period, so admission can never race it, and returns its allocation.
-func (a *Allocator) retireIdle(ctx context.Context, rec AppRecord, idle time.Duration) (string, bool) {
+func (a *Allocator) retireIdle(ctx context.Context, rec AppRecord, idle, cooldown time.Duration) (string, bool) {
 	var allocation string
 	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
@@ -275,9 +339,10 @@ WHERE replica_id = (
   JOIN app_allocations x ON x.allocation_id = r.agent_id AND x.cluster=$1 AND x.state='running'
   WHERE r.app=$2 AND r.spec_sha256=$3 AND r.state='ready' AND r.held=0
     AND r.updated_at < now() - make_interval(secs => $4::float8)
+    AND `+retireCooldownClear+`
   ORDER BY r.updated_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
   AND state='ready' AND held=0
-RETURNING agent_id`, a.cfg.Cluster, rec.App, rec.SpecSHA256, idle.Seconds()).Scan(&allocation)
+RETURNING agent_id`, a.cfg.Cluster, rec.App, rec.SpecSHA256, idle.Seconds(), cooldown.Seconds()).Scan(&allocation)
 	})
 	return allocation, err == nil && allocation != ""
 }

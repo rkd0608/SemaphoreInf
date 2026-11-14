@@ -60,9 +60,14 @@ data "aws_iam_policy_document" "control" {
     ]
   }
   statement {
-    sid       = "TagOnLaunch"
-    actions   = ["ec2:CreateTags"]
-    resources = ["arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:instance/*"]
+    sid     = "TagOnLaunch"
+    actions = ["ec2:CreateTags"]
+    # The root volume and network interface are tagged at launch so a leftover child can be found.
+    resources = [
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:instance/*",
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:volume/*",
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:network-interface/*",
+    ]
     condition {
       test     = "StringEquals"
       variable = "ec2:CreateAction"
@@ -83,6 +88,25 @@ data "aws_iam_policy_document" "control" {
     sid       = "ObserveInstances"
     actions   = ["ec2:DescribeInstances"]
     resources = ["*"]
+  }
+  statement {
+    sid       = "ObserveOwnedChildren"
+    actions   = ["ec2:DescribeVolumes", "ec2:DescribeNetworkInterfaces", "ec2:DescribeAddresses"]
+    resources = ["*"]
+  }
+  statement {
+    sid     = "DeleteTaggedChildren"
+    actions = ["ec2:DeleteVolume", "ec2:DeleteNetworkInterface", "ec2:ReleaseAddress"]
+    resources = [
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:volume/*",
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:network-interface/*",
+      "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:elastic-ip/*",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:ResourceTag/semaphore:cluster"
+      values   = [var.run_id]
+    }
   }
   statement {
     sid       = "PassOnlyTheWorkerRole"

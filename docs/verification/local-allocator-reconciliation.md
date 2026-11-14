@@ -109,13 +109,75 @@ so the loop now treats it as a clean stop. Errors from closing a running agent's
 surface. A new [unit test](../../cmd/sema-app/agent_stop_test.go) failed before the fix with that
 exact error and passes after it. The full race suite was then rerun with the rebuilt binary.
 
+## Part 2: reservations, children and placement
+
+Later on 2026-11-13, at `c8be775` with the working-tree changes, the rest of CORE-05a and the
+inventory half of CORE-05d were added.
+
+- **Reservations and expected children.**
+  [Migration 0032](../../infra/migrations/0032_allocation_children.sql) adds two columns, both
+  recorded with the intent and both immutable:
+  - `reservation`: canonical JSON of the units held (one dedicated resource plus the spec's GPU
+    count and type);
+  - `expected_children`: the child kinds the provider creates, from `ChildInventory`. For EC2
+    these are `network-interface` and `volume`.
+
+  The request hash covers both.
+- **Observed placement.** `ProviderResource.Placement` is compared with the intent's placement
+  before adoption. A tagged resource in another account, region or subnet is quarantined as
+  `wrong_placement`. EC2 reports the reservation owner, the launcher's region and the instance
+  subnet.
+- **Owned-child inventory before quota release.** With a `ChildInventory`, an allocation becomes
+  `terminated` only when its main resource is terminal or authoritatively absent and no child
+  remains. The rule holds after a release, after an unexpected exit, and when an
+  intent or unknown row's resources are all terminal. On each pass the allocator:
+  - deletes every detached child (`available`) and leaves attached or detaching ones alone;
+  - keeps the row charged to quota and observed `cleanup_pending` while anything remains;
+  - draws no conclusion when the inventory fails.
+
+  An unexpected exit now goes through `terminating` for this check. Orphan rows skip the
+  check: a quarantined resource's children carry the tag of the row that owns that tag and are
+  settled with it.
+- **EC2.** The launcher tags the root volume and network interface at launch with the
+  allocation and cluster tags. It inventories tagged volumes and interfaces across pages, plus
+  tagged addresses: a volume is gone once `deleted`, the others once no longer listed. It
+  deletes or releases detached ones, and treats a not-found as already deleted.
+- **IAM.** The hosted-run control role
+  ([iam.tf](../../infra/terraform/hosted-cpu-run/iam.tf)) can now:
+  - tag volumes and interfaces on launch;
+  - describe volumes, interfaces and addresses;
+  - delete volumes and interfaces, and release addresses, only when they carry this run's
+    cluster tag.
+
+  An offline Terraform assertion checks that scope.
+- **Operator teardown.** [The hosted-run orchestrator](../../infra/validation/ec2_run.py)
+  previously verified only run-tagged resources, instances and images. Worker volumes and
+  interfaces carry only the cluster tag, so a leaked one would have passed as verified empty.
+  Teardown now deletes detached cluster-tagged volumes and interfaces after terminating
+  instances. Its emptiness check lists them, so a stuck one marks cleanup uncertain.
+
+| Test | Observed result |
+| --- | --- |
+| Intent identity | The reservation was `{"instances":1,"gpu_count":0,"gpu_type":""}` and the expected children `network-interface,volume`, both refused on update. |
+| Release waits for children | A terminated instance that left a detached volume kept its release `terminating` (`cleanup_pending`) with quota held. The volume was deleted, and the release was confirmed only on the next pass. An inventory failure confirmed nothing. A detaching interface was not deleted and held the release until it became detachable and was gone. |
+| Unexpected exit | An instance that exited on its own went to `terminating`, kept quota, had its leaked volume deleted and was then confirmed. |
+| Wrong placement | A resource in another account was not adopted and was quarantined as `wrong_placement`. Its leaked volume kept the unknown row charged until it was deleted. |
+| EC2 launcher | Launch requests tag the volume and interface. The inventory classified seven children across two volume pages, interfaces and addresses, scoped to the allocation's tags. Delete, release and not-found were handled, and invalid kinds or references never reached EC2. Instances report the observed placement. |
+| Terraform | `terraform validate` passed, and 5 of 5 offline tests passed, including the new delete scope. |
+| Orchestrator | 23 of 23 simulated-cloud tests passed. A detached worker volume is deleted before a verified teardown; a stuck one marks cleanup uncertain. |
+
+Two more mutations were caught: confirming a release without the child inventory, and skipping
+the placement check. The full `go test -race ./...` passed with PostgreSQL, MinIO, Docker and the
+rebuilt binary.
+
 ## Not covered yet
 
-- Reservations and expected child resources (volumes, interfaces, addresses) are not recorded
-  before create. Their post-cleanup inventory belongs with CORE-05d teardown.
-- The account, region and subnet come from the configured launch profile. Nothing yet checks
-  them against the instance's observed placement.
-- The local process, Docker and exec providers keep the two-outcome `Running` contract and no
-  inspection. Their listings are local and consistent.
-- No run against real EC2. The stubbed endpoint shows the request shapes and parsing, not AWS
-  consistency timing; that belongs to the approved hosted CPU run (CORE-06b).
+- Reservations are recorded but not yet enforced as per-organization GPU, operation or cost
+  limits; that is CORE-05b.
+- Snapshots or images a worker might create are not inventoried as children; the launcher
+  creates none.
+- The local process, Docker and exec providers keep the two-outcome `Running` contract with no
+  inspection or child inventory. Their listings are local and consistent.
+- No run against real EC2. The stubbed endpoint shows request shapes and parsing, not AWS
+  consistency timing or IAM evaluation. Those belong to the approved hosted CPU run (CORE-06b),
+  whose draft plan must be re-pinned at freeze because the launcher, IAM and orchestrator changed.

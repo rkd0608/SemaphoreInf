@@ -44,7 +44,9 @@ func (s *Store) Transition(ctx context.Context, m Member, replicaID, from, to st
 		tag, err := tx.Exec(ctx, `
 UPDATE app_replicas
 SET state=$5, updated_at=now(),
-    generation = generation + CASE WHEN $4='recycling' AND $5='ready' THEN 1 ELSE 0 END
+    generation = generation + CASE WHEN $4='recycling' AND $5='ready' THEN 1 ELSE 0 END,
+    -- Only the replica's own agent epoch reaches this update: it closed the replica itself.
+    stop_confirmed = stop_confirmed OR $5='removed'
 WHERE replica_id=$1 AND agent_id=$2 AND agent_epoch=$3 AND state=$4
   AND ($5 NOT IN ('recycling','removed') OR held = 0)`, replicaID, m.ID, m.Epoch, from, to)
 		if err != nil {

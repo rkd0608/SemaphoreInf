@@ -52,12 +52,14 @@ clears only after teardown is verified empty.
 
 ## Verification, 2026-11-13
 
-- **Unit tests.** `infra/validation/tests/test_ec2_run.py` passed 21 of 21 against
+- **Unit tests.** `infra/validation/tests/test_ec2_run.py` passed 23 of 23 against
   `ec2_run_simulated.py`. They cover these cases:
   - a full pass with verified teardown, and the OIDC secret only on stdin, never in argv;
   - a failure injected at each of 8 stages, each still tearing down verified empty;
   - a denied egress path and a second worker failing the run;
   - leftover tagged resources marking cleanup uncertain;
+  - a detached worker volume deleted before a verified teardown, and a stuck one marking cleanup
+    uncertain (worker volumes and interfaces carry the cluster tag, not the run tag);
   - the wall-clock limit;
   - plan, binary, source and input drift refused before anything runs;
   - the single-use, plan-pinned ledger claim, and registration semantics.
@@ -65,7 +67,8 @@ clears only after teardown is verified empty.
   pinned scripts passed all 9 stages with verified teardown and `cloud_contacted: false`.
 - **Static checks.** `ruff check` and `ruff format --check` are clean. The scripts pass `sh -n`.
   `terraform validate` and 5 of 5 offline Terraform tests pass with the relay and parameter IAM
-  added.
+  added, and with the 2026-11-13 child-cleanup permissions (tag the volume and interface on
+  launch, describe them, and delete only this run's tagged children).
 
 ## Limits
 

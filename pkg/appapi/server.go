@@ -33,8 +33,10 @@ type Store interface {
 	Logs(ctx context.Context, app string) ([]appdir.ReplicaLog, error)
 }
 
-const maxBody = 256 << 10
-const maxOrgDeployBody = 600 << 10
+const (
+	maxBody          = 256 << 10
+	maxOrgDeployBody = 600 << 10
+)
 
 // Server serves the deploy API.
 type Server struct {
@@ -130,6 +132,8 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/v1/orgs", organizations)
 		mux.Handle("/v1/orgs/", organizations)
 		mux.Handle("PUT /v1/operator/orgs/{org}/session-limits", withOrgRequestID(http.HandlerFunc(s.setOrgSessionLimit)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
+		mux.Handle("GET /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
 		if s.hosted == nil {
 			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
 		} else {

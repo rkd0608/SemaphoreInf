@@ -138,6 +138,21 @@ def test_leftover_tagged_resources_mark_cleanup_uncertain(plan):
     assert report["cleanup_uncertain"] and not report["teardown"]["verified_empty"]
 
 
+def test_detached_worker_child_is_deleted_before_verified_teardown(plan):
+    value, binary = plan
+    report, cloud = run(value, binary, leak_worker_child="available")
+    assert report["teardown"]["verified_empty"] and not report["cleanup_uncertain"]
+    assert cloud.children == {}
+    assert any("delete-volume" in call for call in cloud.calls)
+
+
+def test_stuck_worker_child_marks_cleanup_uncertain(plan):
+    value, binary = plan
+    report, _ = run(value, binary, leak_worker_child="in-use")
+    assert report["cleanup_uncertain"] and not report["teardown"]["verified_empty"]
+    assert [c["kind"] for c in report["teardown"]["listings"]["worker_children"]] == ["volume"]
+
+
 def test_wall_clock_limit_stops_the_run_and_tears_down(plan):
     value, binary = plan
     cloud = SimulatedCloud(value)

@@ -101,7 +101,7 @@ func (d PreparedWorkerDirectory) ConfirmStopped(ctx context.Context, m Member, i
 			return err
 		}
 		_, err := tx.Exec(ctx, `
-UPDATE app_replicas SET state='removed',updated_at=now()
+UPDATE app_replicas SET state='removed',stop_confirmed=true,updated_at=now()
 WHERE agent_id=$1 AND agent_epoch=$2 AND org_revision_id IS NOT NULL AND replica_id=ANY($3) AND state='lost'`, m.ID, m.Epoch, ids)
 		return err
 	})
@@ -112,7 +112,7 @@ WHERE agent_id=$1 AND agent_epoch=$2 AND org_revision_id IS NOT NULL AND replica
 func (d PreparedWorkerDirectory) ConfirmReaped(ctx context.Context, m Member) error {
 	return d.inTx(ctx, m, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-UPDATE app_replicas SET state='removed',updated_at=now()
+UPDATE app_replicas SET state='removed',stop_confirmed=true,updated_at=now()
 WHERE agent_id=$1 AND agent_epoch<$2 AND org_revision_id IS NOT NULL AND state='lost'`, m.ID, m.Epoch)
 		return err
 	})
@@ -122,7 +122,10 @@ WHERE agent_id=$1 AND agent_epoch<$2 AND org_revision_id IS NOT NULL AND state='
 // value is a state, a timestamp, a deadline or a fixed reason code; no provider error text,
 // credential or app output is included.
 type PreparedWorkerStatus struct {
-	Allocation          string                  `json:"allocation_id"`
+	Allocation string `json:"allocation_id"`
+	// InnerCleanup is confirmed when the worker confirmed stopping every replica it ran, and
+	// unobserved when only the provider's outer termination was verified.
+	InnerCleanup        string                  `json:"inner_cleanup,omitempty"`
 	Organization        string                  `json:"organization"`
 	App                 string                  `json:"app"`
 	Revision            string                  `json:"revision"`
@@ -164,7 +167,7 @@ func (s *Store) PreparedWorkerStatus(ctx context.Context, id string) (PreparedWo
 	st := PreparedWorkerStatus{Allocation: id, Replicas: []PreparedReplicaStatus{}}
 	var redeemed bool
 	err := s.pool.QueryRow(ctx, `
-SELECT a.org_id,a.app,a.org_revision_id,a.state,a.updated_at,
+SELECT a.org_id,a.app,a.org_revision_id,a.state,a.updated_at,a.inner_cleanup,
  e.challenge_expires_at,e.credential_expires_at,e.artifact_grants_issued_at,e.artifact_verified_at,
  e.agent_epoch,e.artifact_verified_epoch,e.credential_hash IS NOT NULL,
  CASE WHEN m.epoch=e.agent_epoch THEN m.expires_at END,
@@ -173,7 +176,7 @@ FROM app_allocations a
 LEFT JOIN app_worker_enrollment e ON e.allocation_id=a.allocation_id AND e.provider_ref=a.provider_ref
 LEFT JOIN app_members m ON m.member_id=a.allocation_id
 WHERE a.allocation_id=$1 AND a.org_revision_id IS NOT NULL`, id).Scan(
-		&st.Organization, &st.App, &st.Revision, &st.AllocationState, &st.AllocationUpdatedAt,
+		&st.Organization, &st.App, &st.Revision, &st.AllocationState, &st.AllocationUpdatedAt, &st.InnerCleanup,
 		&st.ChallengeExpiresAt, &st.CredentialExpiresAt, &st.ArtifactGrantsAt, &st.ArtifactVerifiedAt,
 		&st.AgentEpoch, &st.VerifiedEpoch, &redeemed, &st.LeaseExpiresAt, &st.LeaseLive)
 	if errors.Is(err, pgx.ErrNoRows) {

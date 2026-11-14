@@ -161,108 +161,15 @@ func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.Start
 	if observe == nil {
 		observe = func(context.Context, appcontrol.StartupPhase) error { return nil }
 	}
-	if !r.opts.DevCommand && !r.contained {
-		args := []string{"create", "--name", r.name, "--label", "semaphore.replica=" + r.name}
-		if r.opts.IsolateEgress {
-			network, err := r.createEgressNetwork(ctx)
-			if err != nil {
-				return err
-			}
-			args = append(args, network...)
-		} else {
-			args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
-		}
-		image := r.spec.Image
-		if r.opts.ResolvedImage != nil {
-			image = r.opts.ResolvedImage.Reference
-			args = append(args, "--platform", r.opts.ResolvedImage.Platform)
-		}
-		var artifactSource string
-		if r.spec.Artifacts != nil {
-			if err := observe(ctx, appcontrol.StartupArtifacts); err != nil {
-				return err
-			}
-			source, err := r.opts.ArtifactStore.Verify(ctx, r.opts.Organization, r.spec)
-			if err != nil {
-				return fmt.Errorf("app replica: verify artifact bundle: %w", err)
-			}
-			artifactSource = source
-			args = append(args, "--mount", "type=bind,source="+source+",target="+r.spec.Artifacts.MountPath+",readonly,bind-recursive=disabled")
-		}
-		if r.opts.LoadSecrets != nil {
-			if err := observe(ctx, appcontrol.StartupSecrets); err != nil {
-				return err
-			}
-			if err := r.createSecretHelper(ctx); err != nil {
-				return err
-			}
-			args = append(args, "--log-driver", "none", "--mount", r.secretMount(true))
-		}
-		for key, value := range r.opts.Labels {
-			args = append(args, "--label", key+"="+value)
-		}
-		if len(r.opts.GPUs) > 0 {
-			args = append(args, "--gpus", `"device=`+strings.Join(r.opts.GPUs, ",")+`"`)
-		}
-		for _, env := range r.spec.Env {
-			args = append(args, "--env", env)
-		}
-		args = append(args, "--entrypoint", r.spec.Command[0], image)
-		args = append(args, r.spec.Command[1:]...)
-		if err := observe(ctx, appcontrol.StartupCreate); err != nil {
+	if r.dockerManaged() {
+		if err := r.createContainer(ctx, observe, true); err != nil {
 			return err
-		}
-		out, err := r.docker(ctx, args...)
-		if err != nil {
-			// Create can succeed at the daemon even if the client loses its reply.
-			// Retain the unique name so Close can reconcile it; never retry creation.
-			r.container = r.name
-			return fmt.Errorf("app replica: create: %w", err)
-		}
-		r.container = strings.TrimSpace(out)
-		if !dockerContainerID(r.container) {
-			r.container = r.name
-			return errors.New("app replica: invalid create receipt; cleanup required")
-		}
-		if expected := r.opts.ResolvedImage; expected != nil {
-			if err := observe(ctx, appcontrol.StartupImage); err != nil {
-				return err
-			}
-			actual, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", r.container)
-			if err != nil {
-				return fmt.Errorf("app replica: inspect image identity: %w", err)
-			}
-			// Docker image stores can identify the container by its child manifest or its config.
-			// Both are bound to the verified image, and create always requests the child digest.
-			_, manifestDigest, _ := strings.Cut(expected.Reference, "@")
-			if actual := strings.TrimSpace(actual); actual != expected.ConfigDigest && actual != manifestDigest {
-				return errors.New("app replica: container image differs from the verified manifest and config digests")
-			}
-		}
-		if artifactSource != "" {
-			if err := observe(ctx, appcontrol.StartupMount); err != nil {
-				return err
-			}
-			if err := r.inspectMount(ctx, r.container, "bind", artifactSource, r.spec.Artifacts.MountPath, true); err != nil {
-				return err
-			}
-		}
-		if r.opts.LoadSecrets != nil {
-			if err := observe(ctx, appcontrol.StartupMount); err != nil {
-				return err
-			}
-			if err := r.inspectMount(ctx, r.container, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
-				return err
-			}
 		}
 		if r.opts.IsolateEgress {
 			if err := r.startEgressForwarder(ctx); err != nil {
 				return err
 			}
 		}
-		r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
-		// Env entries belong inside the container, not on the Docker client.
-		r.supervisor.Launch.Env = nil
 	}
 	if r.opts.LoadSecrets != nil {
 		if err := observe(ctx, appcontrol.StartupSecrets); err != nil {
@@ -283,6 +190,128 @@ func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.Start
 	}
 	r.ready = true
 	return nil
+}
+
+// dockerManaged reports whether this replica runs in a container it creates and owns.
+func (r *AppReplica) dockerManaged() bool { return !r.opts.DevCommand && !r.contained }
+
+// createContainer creates the app container from the pinned image and the verified bundle,
+// then checks its image identity and mounts. The first create also makes the replica's
+// internal network and runtime secret volume; a replacement reuses both.
+func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.StartupObserver, first bool) error {
+	args := []string{"create", "--name", r.name, "--label", "semaphore.replica=" + r.name}
+	switch {
+	case r.opts.IsolateEgress && first:
+		network, err := r.createEgressNetwork(ctx)
+		if err != nil {
+			return err
+		}
+		args = append(args, network...)
+	case r.opts.IsolateEgress:
+		// A replacement joins the replica's existing internal network under the same alias.
+		args = append(args, "--network", r.network, "--network-alias", egressAppAlias)
+	default:
+		args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
+	}
+	image := r.spec.Image
+	if r.opts.ResolvedImage != nil {
+		image = r.opts.ResolvedImage.Reference
+		args = append(args, "--platform", r.opts.ResolvedImage.Platform)
+	}
+	var artifactSource string
+	if r.spec.Artifacts != nil {
+		if err := observe(ctx, appcontrol.StartupArtifacts); err != nil {
+			return err
+		}
+		source, err := r.opts.ArtifactStore.Verify(ctx, r.opts.Organization, r.spec)
+		if err != nil {
+			return fmt.Errorf("app replica: verify artifact bundle: %w", err)
+		}
+		artifactSource = source
+		args = append(args, "--mount", "type=bind,source="+source+",target="+r.spec.Artifacts.MountPath+",readonly,bind-recursive=disabled")
+	}
+	if r.opts.LoadSecrets != nil {
+		if first {
+			if err := observe(ctx, appcontrol.StartupSecrets); err != nil {
+				return err
+			}
+			if err := r.createSecretHelper(ctx); err != nil {
+				return err
+			}
+		}
+		args = append(args, "--log-driver", "none", "--mount", r.secretMount(true))
+	}
+	for key, value := range r.opts.Labels {
+		args = append(args, "--label", key+"="+value)
+	}
+	if len(r.opts.GPUs) > 0 {
+		args = append(args, "--gpus", `"device=`+strings.Join(r.opts.GPUs, ",")+`"`)
+	}
+	for _, env := range r.spec.Env {
+		args = append(args, "--env", env)
+	}
+	args = append(args, "--entrypoint", r.spec.Command[0], image)
+	args = append(args, r.spec.Command[1:]...)
+	if err := observe(ctx, appcontrol.StartupCreate); err != nil {
+		return err
+	}
+	out, err := r.docker(ctx, args...)
+	if err != nil {
+		// Create can succeed at the daemon even if the client loses its reply.
+		// Retain the unique name so Close can reconcile it; never retry creation.
+		r.container = r.name
+		return fmt.Errorf("app replica: create: %w", err)
+	}
+	r.container = strings.TrimSpace(out)
+	if !dockerContainerID(r.container) {
+		r.container = r.name
+		return errors.New("app replica: invalid create receipt; cleanup required")
+	}
+	if expected := r.opts.ResolvedImage; expected != nil {
+		if err := observe(ctx, appcontrol.StartupImage); err != nil {
+			return err
+		}
+		actual, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", r.container)
+		if err != nil {
+			return fmt.Errorf("app replica: inspect image identity: %w", err)
+		}
+		// Docker image stores can identify the container by its child manifest or its config.
+		// Both are bound to the verified image, and create always requests the child digest.
+		_, manifestDigest, _ := strings.Cut(expected.Reference, "@")
+		if actual := strings.TrimSpace(actual); actual != expected.ConfigDigest && actual != manifestDigest {
+			return errors.New("app replica: container image differs from the verified manifest and config digests")
+		}
+	}
+	if artifactSource != "" {
+		if err := observe(ctx, appcontrol.StartupMount); err != nil {
+			return err
+		}
+		if err := r.inspectMount(ctx, r.container, "bind", artifactSource, r.spec.Artifacts.MountPath, true); err != nil {
+			return err
+		}
+	}
+	if r.opts.LoadSecrets != nil {
+		if err := observe(ctx, appcontrol.StartupMount); err != nil {
+			return err
+		}
+		if err := r.inspectMount(ctx, r.container, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
+			return err
+		}
+	}
+	r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
+	// Env entries belong inside the container, not on the Docker client.
+	r.supervisor.Launch.Env = nil
+	return nil
+}
+
+// replaceContainer removes the stopped container and creates a fresh one, so the next session
+// starts from the image's filesystem rather than the previous session's writable layer.
+func (r *AppReplica) replaceContainer(ctx context.Context) error {
+	if _, err := r.docker(ctx, "rm", r.container); err != nil {
+		return fmt.Errorf("app replica: remove for recycle: %w", err)
+	}
+	r.container = ""
+	return r.createContainer(ctx, func(context.Context, appcontrol.StartupPhase) error { return nil }, false)
 }
 
 func (r *AppReplica) inspectMount(ctx context.Context, container, kind, source, target string, readonly bool) error {
@@ -349,6 +378,17 @@ func (r *AppReplica) Restart(ctx context.Context) error {
 	return r.recycle(ctx, true)
 }
 
+// prepareRestart runs after the stopped process has released its devices: a container the
+// replica owns is replaced, then the runtime secrets are seeded for the new process.
+func (r *AppReplica) prepareRestart(ctx context.Context) error {
+	if r.dockerManaged() {
+		if err := r.replaceContainer(ctx); err != nil {
+			return err
+		}
+	}
+	return r.seedRuntimeSecrets(ctx)
+}
+
 func (r *AppReplica) recycle(ctx context.Context, restart bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -363,7 +403,7 @@ func (r *AppReplica) recycle(ctx context.Context, restart bool) error {
 	}
 	var err error
 	if restart {
-		err = r.supervisor.restart(ctx, r.seedRuntimeSecrets)
+		err = r.supervisor.restart(ctx, r.prepareRestart)
 		if err == nil {
 			err = r.stopSecretHelper(ctx)
 		}

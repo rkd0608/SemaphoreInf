@@ -357,3 +357,102 @@ func TestPgPreparedFleetScalesOnWaitersAndRetiresIdleSurplus(t *testing.T) {
 		t.Fatalf("idle retirement went below the warm floor or skipped release: %v running=%d", open, f.provider.running())
 	}
 }
+
+// promote readies the staged candidate's surge worker, records its gateway-path probe and
+// promotes it, returning the candidate's allocation.
+func (f *preparedFleet) promote(op OrgDeployment, replica string) string {
+	f.t.Helper()
+	f.scale(ScaleReport{CandidateAllocated: 1})
+	ids := f.open()[op.RevisionID]
+	if len(ids) != 1 {
+		f.t.Fatalf("candidate allocations: %v", ids)
+	}
+	f.ready(ids[0], replica)
+	f.exec(`UPDATE app_replicas SET gateway_path_generation=generation WHERE replica_id=$1`, replica)
+	if _, err := f.s.PromoteOrgDeployment(f.ctx, f.key, f.org, fleetApp, op.ID); err != nil {
+		f.t.Fatal(err)
+	}
+	return ids[0]
+}
+
+func (f *preparedFleet) innerCleanup(allocation string) string {
+	f.t.Helper()
+	var state, inner string
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT state,inner_cleanup FROM app_allocations WHERE allocation_id=$1`, allocation).Scan(&state, &inner); err != nil {
+		f.t.Fatal(err)
+	}
+	if state != AllocTerminated {
+		f.t.Fatalf("allocation %s is %s, not terminated", allocation, state)
+	}
+	return inner
+}
+
+func TestPgStaleWorkerStopsItselfBeforeRelease(t *testing.T) {
+	f := newPreparedFleet(t)
+	f.cfg.StaleGrace = time.Minute
+	app, err := f.s.OrgApp(f.ctx, f.key, f.org, fleetApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scale(ScaleReport{Allocated: 1})
+	allocA := f.open()[app.ActiveRevision][0]
+	f.ready(allocA, "replica-a")
+	f.exec(`UPDATE app_replicas SET held=1 WHERE replica_id='replica-a'`)
+	f.promote(f.stage("b"), "replica-b")
+	staleSince := func(id string) bool {
+		t.Helper()
+		var marked bool
+		if err := f.s.pool.QueryRow(f.ctx, `SELECT stale_since IS NOT NULL FROM app_allocations WHERE allocation_id=$1`, id).Scan(&marked); err != nil {
+			t.Fatal(err)
+		}
+		return marked
+	}
+	// A session pinned to the stale worker keeps it, and its grace has not started.
+	f.scale(ScaleReport{})
+	if staleSince(allocA) {
+		t.Fatal("grace started while a session was pinned")
+	}
+	// Once empty, the live worker gets the grace period to stop its own replica.
+	f.exec(`UPDATE app_replicas SET held=0 WHERE replica_id='replica-a'`)
+	f.scale(ScaleReport{})
+	if !staleSince(allocA) || len(f.open()) != 2 {
+		t.Fatalf("a live worker was released before it could stop itself: %v", f.open())
+	}
+	// The worker closes the replica and confirms it; the next pass releases the allocation.
+	f.exec(`UPDATE app_replicas SET state='removed', stop_confirmed=true WHERE replica_id='replica-a'`)
+	f.scale(ScaleReport{ReleasedStale: 1})
+	if inner := f.innerCleanup(allocA); inner != "confirmed" {
+		t.Fatalf("worker-confirmed stop recorded as %q", inner)
+	}
+
+	// A lapsed lease means the worker cannot stop itself: the controller retires it at once.
+	allocB := f.open()[f.active()][0]
+	f.promote(f.stage("c"), "replica-c")
+	f.exec(`UPDATE app_members SET expires_at=now()-interval '1 second' WHERE member_id=$1`, allocB)
+	f.scale(ScaleReport{ReleasedStale: 1})
+	if inner := f.innerCleanup(allocB); inner != "unobserved" {
+		t.Fatalf("controller-retired worker recorded as %q", inner)
+	}
+
+	// A live worker that does not stop within the grace period is retired by the controller.
+	allocC := f.open()[f.active()][0]
+	f.promote(f.stage("d"), "replica-d")
+	f.scale(ScaleReport{})
+	f.exec(`UPDATE app_allocations SET stale_since=now()-interval '2 minutes' WHERE allocation_id=$1`, allocC)
+	f.scale(ScaleReport{ReleasedStale: 1})
+	if inner := f.innerCleanup(allocC); inner != "unobserved" {
+		t.Fatalf("grace-expired worker recorded as %q", inner)
+	}
+	if open := f.open(); len(open) != 1 {
+		t.Fatalf("stale workers left open: %v", open)
+	}
+}
+
+func (f *preparedFleet) active() string {
+	f.t.Helper()
+	app, err := f.s.OrgApp(f.ctx, f.key, f.org, fleetApp)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return app.ActiveRevision
+}

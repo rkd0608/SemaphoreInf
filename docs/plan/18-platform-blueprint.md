@@ -209,9 +209,36 @@ the provider token, the launch profile and the placement. Reconciliation now:
 - quarantines duplicate, wrong-profile, untracked and post-terminal resources, with a reason,
   before cleanup.
 
-The EC2 launcher implements paging, phases, profiles and inspection. Reservations, expected
-children and observed placement checks remain open.
+The EC2 launcher implements paging, phases, profiles and inspection.
+
+Part 2 added:
+
+- reservations and expected children, recorded with the intent;
+- an observed-placement check before adoption;
+- an owned-child inventory: a release or exit is confirmed only once no tagged volume,
+  interface or address remains, and detached children are deleted first;
+- the matching IAM scope, and an operator teardown that also checks worker children.
+
+Real-EC2 behavior awaits CORE-06b.
 [Verification](../verification/local-allocator-reconciliation.md)
+
+**CORE-05d progress, 2026-11-14:** a recycle now replaces the app container instead of restarting
+it. The next session therefore starts from the image's filesystem, not the previous session's
+writable layer, with the same pinned image, bundle, network and secret checks. A stale worker
+that is still live gets a grace period to stop and confirm its own replicas before release. Each
+terminated prepared allocation records its inner cleanup as `confirmed` or `unobserved`, next to
+the provider-verified outer termination. Both changes are proven on real compiled workers.
+GPU recycle evidence and graceful operator release remain open.
+[Verification](../verification/local-recycle-and-teardown.md)
+
+**CORE-05b progress, 2026-11-14:** operator-owned per-organization fleet limits now bound
+allocations, GPUs, hourly cost (from a configured cluster price recorded in each reservation)
+and create rate across clusters. They are enforced inside the allocation transaction under a
+per-organization lock, and pending, unknown and terminating allocations count. Refusals are
+counted as `QuotaRefused` and never reach the provider. Releases record their reason. Idle
+retirement waits for a cooldown after the app's last create or idle release. Queue limits,
+operation limits, per-GPU-type limits and cross-organization fairness remain open.
+[Verification](../verification/local-org-fleet-quotas.md)
 
 ### CORE-06 — Qualify the EC2 path
 

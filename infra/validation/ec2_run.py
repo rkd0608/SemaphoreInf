@@ -558,6 +558,33 @@ class Run:
                 self.aws("ec2", "terminate-instances", "--instance-ids", *ids)
                 self.aws("ec2", "wait", "instance-terminated", "--instance-ids", *ids, timeout=1800)
 
+        def worker_children() -> list[dict[str, str]]:
+            # Worker volumes and interfaces carry the cluster tag, not the run tag.
+            volumes = json.loads(self.aws("ec2", "describe-volumes", "--filters", cluster))
+            interfaces = json.loads(
+                self.aws("ec2", "describe-network-interfaces", "--filters", cluster)
+            )
+            return [
+                {"kind": "volume", "id": v["VolumeId"], "state": v["State"]}
+                for v in volumes["Volumes"]
+                if v["State"] != "deleted"
+            ] + [
+                {"kind": "network-interface", "id": n["NetworkInterfaceId"], "state": n["Status"]}
+                for n in interfaces["NetworkInterfaces"]
+            ]
+
+        def children() -> None:
+            # After every instance is terminated, delete any detached child that outlived it.
+            for child in worker_children():
+                if child["state"] != "available":
+                    continue
+                if child["kind"] == "volume":
+                    self.aws("ec2", "delete-volume", "--volume-id", child["id"])
+                else:
+                    self.aws(
+                        "ec2", "delete-network-interface", "--network-interface-id", child["id"]
+                    )
+
         def images() -> None:
             for image in json.loads(
                 self.aws("ec2", "describe-images", "--owners", "self", "--filters", tag)
@@ -581,6 +608,7 @@ class Run:
                     raise
 
         attempt("terminate", terminate)
+        attempt("children", children)
         attempt("images", images)
         attempt("parameter", parameter)
         attempt("destroy", lambda: self.tf("destroy"))
@@ -595,6 +623,7 @@ class Run:
                 )
             )["ResourceTagMappingList"]
             listings["instances"] = instances(tag) + instances(cluster)
+            listings["worker_children"] = worker_children()
             listings["images"] = json.loads(
                 self.aws("ec2", "describe-images", "--owners", "self", "--filters", tag)
             )["Images"]

@@ -29,20 +29,108 @@ type phasedFake struct {
 	hidden     map[string]bool
 	inspectErr error
 	terminates []string
+	// createPlacement is where a create lands; it differs from fakePlacement only to model a
+	// resource in the wrong account or subnet.
+	createPlacement string
+	children        []*fakeChild
+	// leak maps a child kind to the state it is left in when its resource terminates
+	// (available is deletable, detaching is not); other kinds are deleted with the resource.
+	leak         map[string]string
+	inventoryErr error
+	deletes      []string
+}
+
+type fakeChild struct {
+	allocation, owner string
+	ChildResource
 }
 
 const fakePlacement = "acct-1/region-1/subnet-a"
 
 func newPhasedFake() *phasedFake {
-	return &phasedFake{resources: map[string]*ProviderResource{}, profile: "profile-a", createProfile: "profile-a", mode: "ok", pageSize: 2, hidden: map[string]bool{}}
+	return &phasedFake{
+		resources: map[string]*ProviderResource{}, profile: "profile-a", createProfile: "profile-a", mode: "ok", pageSize: 2,
+		hidden: map[string]bool{}, createPlacement: fakePlacement, leak: map[string]string{},
+	}
 }
 
 func (f *phasedFake) addLocked(tag, phase, profile string) string {
 	f.seq++
 	ref := fmt.Sprintf("vm-%03d", f.seq)
-	f.resources[ref] = &ProviderResource{AllocationID: tag, Ref: ref, Phase: phase, Running: phase == PhaseRunning || phase == PhasePending, Profile: profile}
+	f.resources[ref] = &ProviderResource{
+		AllocationID: tag, Ref: ref, Phase: phase, Running: phase == PhaseRunning || phase == PhasePending,
+		Profile: profile, Placement: f.createPlacement,
+	}
 	f.order = append(f.order, ref)
+	for _, kind := range []string{"volume", "network-interface"} {
+		f.children = append(f.children, &fakeChild{
+			allocation: tag, owner: ref,
+			ChildResource: ChildResource{Kind: kind, Ref: kind + "-" + ref, State: "in-use"},
+		})
+	}
 	return ref
+}
+
+// endLocked makes a resource terminal and settles its children by the leak rules.
+func (f *phasedFake) endLocked(ref string) {
+	if r, ok := f.resources[ref]; ok {
+		r.Phase, r.Running = PhaseTerminal, false
+	}
+	for _, c := range f.children {
+		if c.owner != ref || c.Gone {
+			continue
+		}
+		if state, leaked := f.leak[c.Kind]; leaked {
+			c.State, c.Deletable = state, state == "available"
+			continue
+		}
+		c.State, c.Gone, c.Deletable = "deleted", true, false
+	}
+}
+
+func (f *phasedFake) ExpectedChildren() []string { return []string{"volume", "network-interface"} }
+
+func (f *phasedFake) InspectChildren(_ context.Context, _, allocation string) ([]ChildResource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.inventoryErr != nil {
+		return nil, f.inventoryErr
+	}
+	var out []ChildResource
+	for _, c := range f.children {
+		if c.allocation == allocation {
+			out = append(out, c.ChildResource)
+		}
+	}
+	return out, nil
+}
+
+func (f *phasedFake) DeleteChild(_ context.Context, child ChildResource) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletes = append(f.deletes, child.Ref)
+	for _, c := range f.children {
+		if c.Ref == child.Ref {
+			c.State, c.Gone, c.Deletable = "deleted", true, false
+		}
+	}
+	return nil
+}
+
+// vanish removes a resource from the provider entirely, as an aged-out terminated instance.
+func (f *phasedFake) vanish(ref string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLocked(ref)
+	delete(f.resources, ref)
+	f.hidden[ref] = true
+}
+
+// end makes one resource terminal outside any release.
+func (f *phasedFake) end(ref string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLocked(ref)
 }
 
 func (f *phasedFake) Create(_ context.Context, req CreateRequest) (CreateResult, error) {
@@ -149,9 +237,9 @@ func (f *phasedFake) setPhase(ref, phase string) {
 func (f *phasedFake) settleAll() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, r := range f.resources {
+	for ref, r := range f.resources {
 		if r.Phase == PhaseStopping {
-			r.Phase = PhaseTerminal
+			f.endLocked(ref)
 		}
 	}
 }
@@ -190,13 +278,14 @@ func TestPgIntentRecordsAnImmutableRequestIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	stX, stY := state(t, a, x.ID), state(t, a, y.ID)
-	if len(stX.RequestSHA256) != 64 || stX.ProviderToken != x.ID || stX.ProfileID != "profile-a" || stX.Placement != fakePlacement {
+	if len(stX.RequestSHA256) != 64 || stX.ProviderToken != x.ID || stX.ProfileID != "profile-a" || stX.Placement != fakePlacement ||
+		stX.Reservation != `{"instances":1,"gpu_count":0,"gpu_type":"","hourly_cost_micros":0}` || stX.ExpectedChildren != "network-interface,volume" {
 		t.Fatalf("intent identity not recorded: %+v", stX)
 	}
 	if stX.RequestSHA256 == stY.RequestSHA256 {
 		t.Fatal("two allocations share a request hash")
 	}
-	for _, column := range []string{"request_sha256", "provider_token", "profile_id", "placement"} {
+	for _, column := range []string{"request_sha256", "provider_token", "profile_id", "placement", "reservation", "expected_children"} {
 		if _, err := s.pool.Exec(ctx, `UPDATE app_allocations SET `+column+`='changed' WHERE allocation_id=$1`, x.ID); err == nil {
 			t.Fatalf("intent %s was rewritten", column)
 		}
@@ -312,12 +401,12 @@ func TestPgListingLagNeedsDirectInspection(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(400 * time.Millisecond)
-	p.mu.Lock()
-	delete(p.resources, y.Ref)
-	p.mu.Unlock()
-	p.hidden[y.Ref] = true
-	if r := reconcileOnce(t, a); r.Exited != 1 || state(t, a, y.ID).State != AllocTerminated {
-		t.Fatalf("authoritative absence: %+v", r)
+	p.vanish(y.Ref)
+	if r := reconcileOnce(t, a); r.Exited != 1 || state(t, a, y.ID).State != AllocTerminating {
+		t.Fatalf("authoritative absence: %+v %+v", r, state(t, a, y.ID))
+	}
+	if r := reconcileOnce(t, a); r.Confirmed != 1 || state(t, a, y.ID).State != AllocTerminated {
+		t.Fatalf("exit without leftover children was not confirmed: %+v", r)
 	}
 }
 
@@ -419,5 +508,131 @@ func TestPgAdoptsOnlyAUniqueResourceWithTheRecordedProfile(t *testing.T) {
 	}
 	if reasons[QuarantineUntracked] != 1 || reasons[QuarantinePostTerminal] != 1 {
 		t.Fatalf("unowned reasons: %v", reasons)
+	}
+}
+
+func TestPgReleaseWaitsUntilNoOwnedChildRemains(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The instance terminates but leaves its volume detached: the release is not confirmed and
+	// quota stays held until the allocator has deleted it and observed it gone.
+	p.leak["volume"] = "available"
+	if err := a.Release(ctx, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.settleAll()
+	r := reconcileOnce(t, a)
+	if r.Confirmed != 0 || r.CleanupPending != 1 || len(p.deletes) != 1 || p.deletes[0] != "volume-"+x.Ref {
+		t.Fatalf("leftover child: %+v deletes=%v", r, p.deletes)
+	}
+	if st := state(t, a, x.ID); st.State != AllocTerminating || st.ObservedPhase != ObservedCleanupPending {
+		t.Fatalf("cleanup-pending release: %+v", st)
+	}
+	if _, err := a.Allocate(ctx, testApp, 1); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("quota was released while an owned child remained")
+	}
+	if r := reconcileOnce(t, a); r.Confirmed != 1 || state(t, a, x.ID).State != AllocTerminated {
+		t.Fatalf("release not confirmed after the child was gone: %+v", r)
+	}
+
+	// A child that cannot be deleted yet is not deleted, and an inventory failure confirms nothing.
+	p.leak["volume"] = "available"
+	p.leak["network-interface"] = "detaching"
+	y, err := a.Allocate(ctx, testApp, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Release(ctx, y.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.settleAll()
+	p.inventoryErr = errors.New("describe throttled")
+	if r, err := a.Reconcile(ctx); err == nil || r.Confirmed != 0 || r.Uncertain != 1 {
+		t.Fatalf("inventory failure: %+v %v", r, err)
+	}
+	p.inventoryErr = nil
+	deletes := len(p.deletes)
+	if r := reconcileOnce(t, a); r.CleanupPending != 1 || len(p.deletes) != deletes+1 || p.deletes[deletes] != "volume-"+y.Ref {
+		t.Fatalf("only the detached child may be deleted: %+v %v", r, p.deletes)
+	}
+	if r := reconcileOnce(t, a); r.CleanupPending != 1 || state(t, a, y.ID).State != AllocTerminating {
+		t.Fatalf("a stuck interface released quota: %+v", r)
+	}
+	p.mu.Lock()
+	for _, c := range p.children {
+		if c.Ref == "network-interface-"+y.Ref {
+			c.State, c.Deletable = "available", true
+		}
+	}
+	p.mu.Unlock()
+	reconcileOnce(t, a)
+	if r := reconcileOnce(t, a); r.Confirmed != 1 || state(t, a, y.ID).State != AllocTerminated {
+		t.Fatalf("release after the interface detached: %+v", r)
+	}
+}
+
+func TestPgUnexpectedExitStillCleansOwnedChildren(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.leak["volume"] = "available"
+	p.end(x.Ref)
+	if r := reconcileOnce(t, a); r.Exited != 1 || state(t, a, x.ID).State != AllocTerminating {
+		t.Fatalf("unexpected exit: %+v %+v", r, state(t, a, x.ID))
+	}
+	if _, err := a.Allocate(ctx, testApp, 1); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("an exited allocation released quota before its children were checked")
+	}
+	if r := reconcileOnce(t, a); r.CleanupPending != 1 || len(p.deletes) != 1 {
+		t.Fatalf("leaked volume after exit: %+v %v", r, p.deletes)
+	}
+	if r := reconcileOnce(t, a); r.Confirmed != 1 || state(t, a, x.ID).State != AllocTerminated {
+		t.Fatalf("exit cleanup not confirmed: %+v", r)
+	}
+}
+
+func TestPgResourceInAnotherPlacementIsNotAdopted(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	p.mode, p.createPlacement = "ambiguous_created", "acct-2/region-1/subnet-a"
+	x, err := a.Allocate(ctx, testApp, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reconcileOnce(t, a); r.Adopted != 0 || r.Orphans != 1 || state(t, a, x.ID).State != AllocUnknown {
+		t.Fatalf("wrong placement: %+v", r)
+	}
+	all, err := a.Allocations(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantined := 0
+	for _, y := range all {
+		if y.Orphan && y.QuarantineReason == QuarantineWrongPlacement {
+			quarantined++
+		}
+	}
+	if quarantined != 1 {
+		t.Fatalf("wrong-placement resource was not quarantined with its reason: %+v", all)
+	}
+	// Its leaked volume keeps the allocation charged until it is deleted and observed gone.
+	p.leak["volume"] = "available"
+	p.settleAll()
+	if r := reconcileOnce(t, a); r.CleanupPending != 1 || state(t, a, x.ID).State != AllocUnknown {
+		t.Fatalf("quarantined resource's child: %+v %+v", r, state(t, a, x.ID))
+	}
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocTerminated || p.live() != 0 {
+		t.Fatalf("wrong-placement allocation settled as %s", st.State)
 	}
 }

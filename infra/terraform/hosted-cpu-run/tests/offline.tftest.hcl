@@ -175,6 +175,13 @@ run "control_role_is_tag_scoped" {
     error_message = "The control role may terminate only this run's tagged workers."
   }
   assert {
+    condition = alltrue([
+      for c in one([for s in data.aws_iam_policy_document.control.statement : s.condition if s.sid == "DeleteTaggedChildren"]) :
+      c.test == "StringEquals" && c.variable == "ec2:ResourceTag/semaphore:cluster" && tolist(c.values) == tolist(["cpu-run-1"])
+    ]) && length(one([for s in data.aws_iam_policy_document.control.statement : s.condition if s.sid == "DeleteTaggedChildren"])) == 1
+    error_message = "The control role may delete only this run's tagged volumes, interfaces and addresses."
+  }
+  assert {
     condition = tolist(one([
       for s in data.aws_iam_policy_document.control.statement : s.resources
       if s.sid == "PassOnlyTheWorkerRole"

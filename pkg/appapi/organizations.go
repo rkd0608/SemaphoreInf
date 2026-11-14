@@ -45,6 +45,8 @@ type organizationStore interface {
 	RotateOrgServiceKey(context.Context, string, string, string, int, int) (appdir.OrgServiceKey, error)
 	IssueSessionGrant(context.Context, string, string, string, int) (appdir.SessionGrant, error)
 	UpdateOrgSessionLimits(context.Context, string, string, *int, *int) error
+	UpdateOrgFleetLimits(context.Context, string, appdir.FleetLimitsUpdate) error
+	OrgFleet(context.Context, string) (appdir.OrgFleet, error)
 	OrgServiceKeys(context.Context, string, string) ([]appdir.OrgServiceKey, error)
 	RevokeOrgServiceKey(context.Context, string, string, string) error
 	CreateOrgSecretVersion(context.Context, string, string, string, string, func(appdir.OrgSecretVersion) ([]byte, error)) (appdir.OrgSecretVersion, error)
@@ -289,7 +291,7 @@ func (s *Server) transferOrgOwnership(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Subject string `json:"subject"`
 	}
-	if !decodeOrgBody(r, &body) || !(validName(body.Subject) || opaqueOrgID(body.Subject, "oid_")) {
+	if !decodeOrgBody(r, &body) || (!validName(body.Subject) && !opaqueOrgID(body.Subject, "oid_")) {
 		reply(w, http.StatusBadRequest, nil, "valid member subject required")
 		return
 	}
@@ -465,6 +467,40 @@ func (s *Server) setOrgSessionLimit(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.orgs.UpdateOrgSessionLimits(r.Context(), r.PathValue("org"), body.App, body.MaxHeld, body.MaxDuration)
 	s.orgReply(w, http.StatusOK, nil, err)
+}
+
+// setOrgFleetLimits sets operator-owned organization fleet limits; zero clears one.
+func (s *Server) setOrgFleetLimits(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+		s.orgReply(w, http.StatusOK, nil, appdir.ErrUnauthorized)
+		return
+	}
+	var body appdir.FleetLimitsUpdate
+	small := func(v *int) bool { return v == nil || (*v >= 0 && *v <= 2147483647) }
+	if !decodeOrgBody(r, &body) ||
+		(body.MaxAllocations == nil && body.MaxGPUs == nil && body.MaxHourlyCostMicros == nil && body.MaxCreatesPerMinute == nil) ||
+		!small(body.MaxAllocations) || !small(body.MaxGPUs) || !small(body.MaxCreatesPerMinute) ||
+		(body.MaxHourlyCostMicros != nil && *body.MaxHourlyCostMicros < 0) {
+		reply(w, http.StatusBadRequest, nil, "provide max_allocations, max_gpus or max_creates_per_minute from 0 to 2147483647, or a non-negative max_hourly_cost_micros")
+		return
+	}
+	org := r.PathValue("org")
+	if err := s.orgs.UpdateOrgFleetLimits(r.Context(), org, body); err != nil {
+		s.orgReply(w, http.StatusOK, nil, err)
+		return
+	}
+	fleet, err := s.orgs.OrgFleet(r.Context(), org)
+	s.orgReply(w, http.StatusOK, fleet, err)
+}
+
+// orgFleet reports an organization's fleet limits and current usage to the operator.
+func (s *Server) orgFleet(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+		s.orgReply(w, http.StatusOK, nil, appdir.ErrUnauthorized)
+		return
+	}
+	fleet, err := s.orgs.OrgFleet(r.Context(), r.PathValue("org"))
+	s.orgReply(w, http.StatusOK, fleet, err)
 }
 
 func (s *Server) createOrgSecretVersion(w http.ResponseWriter, r *http.Request) {

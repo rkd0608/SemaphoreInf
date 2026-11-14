@@ -100,6 +100,11 @@ func TestLauncherRunsOnePinnedPrivateWorkerWithCredentialFreeUserData(t *testing
 		"NetworkInterface.1.AssociatePublicIpAddress": "false", "NetworkInterface.1.DeleteOnTermination": "true",
 		"TagSpecification.1.Tag.1.Key": allocationTagKey, "TagSpecification.1.Tag.1.Value": req.AllocationID,
 		"TagSpecification.1.Tag.2.Key": clusterTagKey, "TagSpecification.1.Tag.2.Value": "cluster-a",
+		// The root volume and interface carry the same tags, so a leftover child can be found.
+		"TagSpecification.2.ResourceType": "volume", "TagSpecification.2.Tag.1.Value": req.AllocationID,
+		"TagSpecification.2.Tag.2.Value":  "cluster-a",
+		"TagSpecification.3.ResourceType": "network-interface", "TagSpecification.3.Tag.1.Value": req.AllocationID,
+		"TagSpecification.3.Tag.2.Value": "cluster-a",
 	}
 	for key, value := range want {
 		if form.Get(key) != value {
@@ -238,9 +243,9 @@ func TestLauncherListsByTagAndTerminatesIdempotently(t *testing.T) {
 	if err != nil || len(resources) != 2 {
 		t.Fatalf("list: %+v %v", resources, err)
 	}
-	unprofiled := profileID("", "", "", "", "")
-	if resources[0] != (appdir.ProviderResource{AllocationID: "cluster-a-1", Ref: "i-0aaaaaaaaaaaaaaaa", Running: true, Phase: appdir.PhaseRunning, Profile: unprofiled}) ||
-		resources[1] != (appdir.ProviderResource{Ref: "i-0bbbbbbbbbbbbbbbb", Phase: appdir.PhaseStopping, Profile: unprofiled}) {
+	unprofiled, unplaced := profileID("", "", "", "", ""), "/us-east-1/"
+	if resources[0] != (appdir.ProviderResource{AllocationID: "cluster-a-1", Ref: "i-0aaaaaaaaaaaaaaaa", Running: true, Phase: appdir.PhaseRunning, Profile: unprofiled, Placement: unplaced}) ||
+		resources[1] != (appdir.ProviderResource{Ref: "i-0bbbbbbbbbbbbbbbb", Phase: appdir.PhaseStopping, Profile: unprofiled, Placement: unplaced}) {
 		t.Fatalf("list classified instances wrongly: %+v", resources)
 	}
 	describe := stub.requests[0]
@@ -274,7 +279,7 @@ func instanceXML(id, state, allocation, image, subnet string) string {
 }
 
 func describeXML(next string, items ...string) string {
-	return `<DescribeInstancesResponse><reservationSet><item><instancesSet>` + strings.Join(items, "") +
+	return `<DescribeInstancesResponse><reservationSet><item><ownerId>012345678901</ownerId><instancesSet>` + strings.Join(items, "") +
 		`</instancesSet></item></reservationSet><nextToken>` + next + `</nextToken></DescribeInstancesResponse>`
 }
 
@@ -303,8 +308,8 @@ func TestLauncherPagesEveryStateAndReportsTheLaunchProfile(t *testing.T) {
 		if r.Phase != want[i] || r.Running != (want[i] == appdir.PhasePending || want[i] == appdir.PhaseRunning) {
 			t.Fatalf("instance %d phase %q running=%v, want %q", i, r.Phase, r.Running, want[i])
 		}
-		if (r.Profile == profile) != (i < 5) {
-			t.Fatalf("instance %d profile %q against launch profile %q", i, r.Profile, profile)
+		if (r.Profile == profile) != (i < 5) || r.Placement != placement {
+			t.Fatalf("instance %d profile %q placement %q against launch profile %q in %q", i, r.Profile, r.Placement, profile, placement)
 		}
 	}
 	if placement != "012345678901/us-east-1/subnet-private" {
@@ -361,5 +366,86 @@ func TestLauncherInspectsByReferenceAndAllocation(t *testing.T) {
 	}
 	if none, err := l.InspectAllocation(t.Context(), "cluster-a", "a-9"); err != nil || len(none) != 0 {
 		t.Fatalf("empty inspection: %+v %v", none, err)
+	}
+}
+
+func TestLauncherInventoriesAndDeletesOwnedChildren(t *testing.T) {
+	l, stub := newStubLauncher(t, func(form url.Values) (int, string, error) {
+		switch form.Get("Action") {
+		case "DescribeVolumes":
+			if form.Get("NextToken") == "" {
+				return 200, `<DescribeVolumesResponse><volumeSet><item><volumeId>vol-0aaaaaaaaaaaaaaaa</volumeId><status>available</status></item>
+<item><volumeId>vol-0bbbbbbbbbbbbbbbb</volumeId><status>deleted</status></item></volumeSet><nextToken>v2</nextToken></DescribeVolumesResponse>`, nil
+			}
+			return 200, `<DescribeVolumesResponse><volumeSet><item><volumeId>vol-0cccccccccccccccc</volumeId><status>in-use</status></item></volumeSet></DescribeVolumesResponse>`, nil
+		case "DescribeNetworkInterfaces":
+			return 200, `<DescribeNetworkInterfacesResponse><networkInterfaceSet><item><networkInterfaceId>eni-0aaaaaaaaaaaaaaaa</networkInterfaceId><status>available</status></item>
+<item><networkInterfaceId>eni-0bbbbbbbbbbbbbbbb</networkInterfaceId><status>in-use</status></item></networkInterfaceSet></DescribeNetworkInterfacesResponse>`, nil
+		case "DescribeAddresses":
+			return 200, `<DescribeAddressesResponse><addressesSet><item><allocationId>eipalloc-0aaaaaaaaaaaaaaaa</allocationId></item>
+<item><allocationId>eipalloc-0bbbbbbbbbbbbbbbb</allocationId><associationId>eipassoc-1</associationId></item></addressesSet></DescribeAddressesResponse>`, nil
+		case "DeleteVolume":
+			if form.Get("VolumeId") == "vol-0dddddddddddddddd" {
+				return 400, errXML("InvalidVolume.NotFound"), nil
+			}
+			return 200, "<DeleteVolumeResponse/>", nil
+		case "DeleteNetworkInterface":
+			return 400, errXML("UnauthorizedOperation"), nil
+		case "ReleaseAddress":
+			return 200, "<ReleaseAddressResponse/>", nil
+		}
+		return 400, errXML("InvalidAction"), nil
+	})
+	if got := l.ExpectedChildren(); len(got) != 2 || got[0] != "network-interface" || got[1] != "volume" {
+		t.Fatalf("expected children %v", got)
+	}
+	children, err := l.InspectChildren(t.Context(), "cluster-a", "cluster-a-1")
+	if err != nil || len(children) != 7 {
+		t.Fatalf("inventory: %+v %v", children, err)
+	}
+	want := map[string]appdir.ChildResource{
+		"vol-0aaaaaaaaaaaaaaaa":      {Kind: "volume", Ref: "vol-0aaaaaaaaaaaaaaaa", State: "available", Deletable: true},
+		"vol-0bbbbbbbbbbbbbbbb":      {Kind: "volume", Ref: "vol-0bbbbbbbbbbbbbbbb", State: "deleted", Gone: true},
+		"vol-0cccccccccccccccc":      {Kind: "volume", Ref: "vol-0cccccccccccccccc", State: "in-use"},
+		"eni-0aaaaaaaaaaaaaaaa":      {Kind: "network-interface", Ref: "eni-0aaaaaaaaaaaaaaaa", State: "available", Deletable: true},
+		"eni-0bbbbbbbbbbbbbbbb":      {Kind: "network-interface", Ref: "eni-0bbbbbbbbbbbbbbbb", State: "in-use"},
+		"eipalloc-0aaaaaaaaaaaaaaaa": {Kind: "address", Ref: "eipalloc-0aaaaaaaaaaaaaaaa", State: "unassociated", Deletable: true},
+		"eipalloc-0bbbbbbbbbbbbbbbb": {Kind: "address", Ref: "eipalloc-0bbbbbbbbbbbbbbbb", State: "associated"},
+	}
+	for _, c := range children {
+		if want[c.Ref] != c {
+			t.Fatalf("child %s classified as %+v", c.Ref, c)
+		}
+	}
+	for _, form := range stub.requests {
+		if form.Get("Filter.1.Name") != "tag:semaphore:cluster" || form.Get("Filter.1.Value.1") != "cluster-a" ||
+			form.Get("Filter.2.Name") != "tag:semaphore:allocation" || form.Get("Filter.2.Value.1") != "cluster-a-1" {
+			t.Fatalf("inventory was not scoped to the allocation's tags: %v", form)
+		}
+	}
+	if err := l.DeleteChild(t.Context(), want["vol-0aaaaaaaaaaaaaaaa"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.DeleteChild(t.Context(), appdir.ChildResource{Kind: "volume", Ref: "vol-0dddddddddddddddd"}); err != nil {
+		t.Fatalf("deleting a missing volume is not idempotent: %v", err)
+	}
+	if err := l.DeleteChild(t.Context(), want["eni-0aaaaaaaaaaaaaaaa"]); err == nil {
+		t.Fatal("a refused interface delete was reported as success")
+	}
+	if err := l.DeleteChild(t.Context(), want["eipalloc-0aaaaaaaaaaaaaaaa"]); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(stub.requests)
+	for _, bad := range []appdir.ChildResource{{Kind: "volume", Ref: "i-0aaaaaaaaaaaaaaaa"}, {Kind: "snapshot", Ref: "snap-0aaaaaaaa"}} {
+		if err := l.DeleteChild(t.Context(), bad); err == nil {
+			t.Fatalf("an invalid child %+v was accepted", bad)
+		}
+	}
+	if len(stub.requests) != calls {
+		t.Fatal("an invalid child reached EC2")
+	}
+	last := stub.requests[calls-1]
+	if last.Get("Action") != "ReleaseAddress" || last.Get("AllocationId") != "eipalloc-0aaaaaaaaaaaaaaaa" {
+		t.Fatalf("release request: %v", last)
 	}
 }

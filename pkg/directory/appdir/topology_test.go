@@ -245,7 +245,7 @@ func newControlPlane(t *testing.T, gatewayArgs ...string) *topology {
 		"-e", "SEMA_APP_DSN=" + p.dsnInternal, "-e", "SEMA_APP_ADMIN_TOKEN=" + p.admin, "--entrypoint", "/sema-app",
 	}
 	p.docker(append(append([]string{"run", "--rm"}, cp...), topoBase, "migrate", "--migrations",
-		"/migrations/0004_app_directory.sql,/migrations/0005_app_registry.sql,/migrations/0006_app_allocations.sql,/migrations/0007_agent_tokens.sql,/migrations/0008_app_waiters.sql,/migrations/0009_allocation_endpoint.sql,/migrations/0031_allocation_intent.sql")...)
+		"/migrations/0004_app_directory.sql,/migrations/0005_app_registry.sql,/migrations/0006_app_allocations.sql,/migrations/0007_agent_tokens.sql,/migrations/0008_app_waiters.sql,/migrations/0009_allocation_endpoint.sql,/migrations/0031_allocation_intent.sql,/migrations/0032_allocation_children.sql,/migrations/0033_worker_stop_receipts.sql,/migrations/0034_org_fleet_limits.sql")...)
 	p.docker(append(append([]string{"run", "-d", "--name", p.name("cp"), "--network-alias", "cp", "-p", "127.0.0.1::8090"}, cp...), topoBase, "api", "--listen", "0.0.0.0:8090")...)
 	gw := append(append([]string{"run", "-d", "--name", p.name("gw"), "--network-alias", "gw", "-p", "127.0.0.1::8080"}, cp...), topoBase, "durable-gateway", "--id", "gw1", "--listen", "0.0.0.0:8080", "--ttl", topoTTL)
 	p.docker(append(gw, gatewayArgs...)...)

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +81,7 @@ var (
 	_ appdir.PagedLister              = (*Launcher)(nil)
 	_ appdir.Inspector                = (*Launcher)(nil)
 	_ appdir.ProfiledProvider         = (*Launcher)(nil)
+	_ appdir.ChildInventory           = (*Launcher)(nil)
 )
 
 type Launcher struct {
@@ -171,6 +173,16 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 		"TagSpecification.1.Tag.2.Key":                {clusterTagKey},
 		"TagSpecification.1.Tag.2.Value":              {req.Cluster},
 		"UserData":                                    {base64.StdEncoding.EncodeToString([]byte(script))},
+	}
+	// The root volume and network interface carry the same tags, so reconciliation can find
+	// any child that outlives the instance before it releases quota.
+	for i, kind := range []string{"volume", "network-interface"} {
+		prefix := "TagSpecification." + strconv.Itoa(i+2) + "."
+		form.Set(prefix+"ResourceType", kind)
+		form.Set(prefix+"Tag.1.Key", allocationTagKey)
+		form.Set(prefix+"Tag.1.Value", req.AllocationID)
+		form.Set(prefix+"Tag.2.Key", clusterTagKey)
+		form.Set(prefix+"Tag.2.Value", req.Cluster)
 	}
 	var out struct {
 		Instances []struct {
@@ -299,6 +311,7 @@ var instancePhases = map[string]string{
 type describeResponse struct {
 	NextToken    string `xml:"nextToken"`
 	Reservations []struct {
+		Owner     string `xml:"ownerId"`
 		Instances []struct {
 			ID           string `xml:"instanceId"`
 			State        string `xml:"instanceState>name"`
@@ -338,7 +351,8 @@ func (l *Launcher) describe(ctx context.Context, form url.Values, cluster string
 			sort.Strings(groups)
 			res := appdir.ProviderResource{
 				Ref: i.ID, Phase: phase, Running: phase == appdir.PhasePending || phase == appdir.PhaseRunning,
-				Profile: profileID(i.Image, i.InstanceType, i.Subnet, strings.Join(groups, ","), i.InstanceProfile),
+				Profile:   profileID(i.Image, i.InstanceType, i.Subnet, strings.Join(groups, ","), i.InstanceProfile),
+				Placement: r.Owner + "/" + l.profile.Region + "/" + i.Subnet,
 			}
 			tagged := cluster == ""
 			for _, tag := range i.Tags {

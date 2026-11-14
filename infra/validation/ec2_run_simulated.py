@@ -21,6 +21,7 @@ class SimulatedCloud:
         leak_after_teardown: bool = False,
         extra_workers: int = 0,
         egress_reached: list | None = None,
+        leak_worker_child: str = "",
     ) -> None:
         self.plan, self.fail_at, self.leak = plan, fail_at, leak_after_teardown
         self.run_id = plan["inputs"]["run_id"]
@@ -35,6 +36,10 @@ class SimulatedCloud:
         self.extra_workers = extra_workers
         self.egress = [] if egress_reached is None else egress_reached
         self.worker_launched = False
+        # Worker volumes and interfaces; leak_worker_child is the state one is left in when its
+        # instance terminates ("available" is deletable, "in-use" is stuck).
+        self.children: dict[str, dict] = {}
+        self.leak_child = leak_worker_child
 
     def _id(self, prefix: str) -> str:
         return f"{prefix}-{next(self.ids):017x}"
@@ -107,19 +112,50 @@ class SimulatedCloud:
             for instance in args[args.index("--instance-ids") + 1 :]:
                 if instance in self.instances:
                     self.instances[instance]["state"] = "terminated"
+                    for ref, child in list(self.children.items()):
+                        if child["instance"] != instance:
+                            continue
+                        if self.leak_child and child["kind"] == "volume":
+                            child["state"] = self.leak_child
+                        else:
+                            del self.children[ref]
+            return "{}"
+        if service == "ec2" and op == "describe-volumes":
+            volumes = [
+                {"VolumeId": ref, "State": c["state"]}
+                for ref, c in self.children.items()
+                if c["kind"] == "volume"
+            ]
+            return json.dumps({"Volumes": volumes})
+        if service == "ec2" and op == "describe-network-interfaces":
+            interfaces = [
+                {"NetworkInterfaceId": ref, "Status": c["state"]}
+                for ref, c in self.children.items()
+                if c["kind"] == "network-interface"
+            ]
+            return json.dumps({"NetworkInterfaces": interfaces})
+        if service == "ec2" and op in ("delete-volume", "delete-network-interface"):
+            ref = args[3]
+            if self.children.get(ref, {}).get("state") != "available":
+                raise RuntimeError("resource in use")
+            del self.children[ref]
             return "{}"
         if service == "ec2" and op == "describe-instances":
             if self.worker_launched and not any(
                 "semaphore:cluster" in i["tags"] for i in self.instances.values()
             ):
                 for n in range(1 + self.extra_workers):
-                    self.instances[self._id("i")] = {
+                    instance = self._id("i")
+                    self.instances[instance] = {
                         "tags": {
                             "semaphore:cluster": self.run_id,
                             "semaphore:allocation": f"{self.run_id}-alloc{n}",
                         },
                         "state": "running",
                     }
+                    for kind, prefix in (("volume", "vol"), ("network-interface", "eni")):
+                        child = {"kind": kind, "instance": instance, "state": "in-use"}
+                        self.children[self._id(prefix)] = child
             key = (
                 "semaphore:cluster"
                 if "tag:semaphore:cluster" in " ".join(args)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -146,6 +147,30 @@ func (r *realFleet) scale(want appdir.ScaleReport) {
 	r.requireNoOversubscription()
 }
 
+// scaleUntilReleased runs passes until one releases the stale allocation. Passes before it
+// change nothing while the live worker stops and confirms its own replicas.
+func (r *realFleet) scaleUntilReleased() {
+	r.t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		got, err := appdir.ScaleOnce(r.ctx, r.cfg)
+		if err != nil {
+			r.t.Fatalf("scale pass: %v", err)
+		}
+		if got == (appdir.ScaleReport{ReleasedStale: 1}) {
+			break
+		}
+		if got != (appdir.ScaleReport{}) || time.Now().After(deadline) {
+			r.t.Fatalf("waiting for the stale worker to stop itself: %+v", got)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if _, err := r.alloc.Reconcile(r.ctx); err != nil {
+		r.t.Fatalf("reconcile: %v", err)
+	}
+	r.requireNoOversubscription()
+}
+
 // allocation returns the single live allocation of a revision.
 func (r *realFleet) allocation(revision string) string {
 	r.t.Helper()
@@ -244,14 +269,14 @@ func (r *realFleet) requireNoOversubscription() {
 	}
 }
 
-// releasedExit is the worker's report when its stop receipt and Leave are refused: Release
-// revokes the worker credential before the provider terminates the process.
-const releasedExit = "agent api stopped: 401 Unauthorized"
+// releasedExit is the control plane's refusal of a released worker's final stop receipt or
+// Leave: Release revokes the worker credential before the provider terminates the process.
+const releasedExit = "401 Unauthorized: valid prepared worker credential required"
 
 // requireConfirmedStop waits for the released worker to exit after stopping its own
 // containers, then for reconciliation to confirm termination from the provider listing. The
 // only accepted non-zero exit is the refused receipt of an already released worker.
-func (r *realFleet) requireConfirmedStop(allocation string) {
+func (r *realFleet) requireConfirmedStop(allocation, inner string) {
 	r.t.Helper()
 	w := r.provider.worker(allocation)
 	r.provider.mu.Lock()
@@ -264,7 +289,7 @@ func (r *realFleet) requireConfirmedStop(allocation string) {
 		if !strings.Contains(w.stderr.String(), releasedExit) {
 			r.t.Fatalf("worker %s exit: %v\n%s", allocation, err, w.stderr.String())
 		}
-		r.t.Logf("released worker %s exited (%v) after its revoked credential refused the stop receipt", allocation, err)
+		r.t.Logf("released worker %s exited (%v) after its revoked credential refused its final report", allocation, err)
 	}
 	w.requireNoDockerResources()
 	w.requireQuietStdout()
@@ -281,6 +306,10 @@ func (r *realFleet) requireConfirmedStop(allocation string) {
 			if detail != "termination confirmed by provider listing" {
 				r.t.Fatalf("allocation %s terminated without a confirmed listing: %s", allocation, detail)
 			}
+			var recorded string
+			if err := r.db.QueryRow(r.ctx, `SELECT inner_cleanup FROM app_allocations WHERE allocation_id=$1`, allocation).Scan(&recorded); err != nil || recorded != inner {
+				r.t.Fatalf("allocation %s inner cleanup %q, want %q: %v", allocation, recorded, inner, err)
+			}
 			return
 		}
 		if time.Now().After(deadline) {
@@ -288,6 +317,26 @@ func (r *realFleet) requireConfirmedStop(allocation string) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// onlyAppContainer returns the worker's single app container.
+func (r *realFleet) onlyAppContainer(w *compiledWorker) string {
+	r.t.Helper()
+	ids := w.appContainers()
+	if len(ids) != 1 {
+		r.t.Fatalf("worker %s has %d app containers, want 1", w.allocation, len(ids))
+	}
+	return ids[0]
+}
+
+// dockerExec runs one shell command inside a container and returns its output.
+func (r *realFleet) dockerExec(container, command string) string {
+	r.t.Helper()
+	out, err := exec.CommandContext(r.ctx, "docker", "exec", container, "sh", "-c", command).Output()
+	if err != nil {
+		r.t.Fatalf("docker exec %s: %v", container, err)
+	}
+	return string(out)
 }
 
 func (r *realFleet) revisionSpec(spec appspec.Spec) ([]byte, string) {
@@ -352,7 +401,7 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	}
 	r := &realFleet{
 		t: t, ctx: ctx, f: f, db: db, provider: provider, alloc: alloc, app: app, issuer: issuer.Token,
-		cfg: appdir.ScalerConfig{Allocator: alloc, MaxAllocations: 4, IdleAfter: time.Hour},
+		cfg: appdir.ScalerConfig{Allocator: alloc, MaxAllocations: 4, IdleAfter: time.Hour, StaleGrace: 2 * time.Minute},
 	}
 	r.gw = startTestGateway(t, ctx, f.store, credential, "fleet-gateway")
 
@@ -407,15 +456,25 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	}
 	requireEcho(t, ctx, connA, "A-4 after a scale pass")
 
-	// 5. The A session ends; A drains, and its worker stops its own containers and exits.
+	// 5. The A session ends. Within the grace period the live A worker stops and confirms its
+	// own replica; only then is A released, and its process and containers are confirmed gone.
 	r.endSession(connA, sessionA)
-	r.scale(appdir.ScaleReport{ReleasedStale: 1})
-	r.requireConfirmedStop(allocA)
+	r.scaleUntilReleased()
+	r.requireConfirmedStop(allocA, "confirmed")
 	requireEcho(t, ctx, connB, "B-2 after A drained")
 
-	// 6. B recycles after its session and serves the next new session too.
+	// 6. B recycles after its session into a fresh container: a file the session left in the
+	// container filesystem is gone, and the next new session is served.
+	workerB := provider.worker(allocB)
+	sessionContainer := r.onlyAppContainer(workerB)
+	r.dockerExec(sessionContainer, "echo left-by-session-b > /tmp/previous-session")
 	r.endSession(connB, sessionB)
 	replicaB2, _ := r.waitServing(allocB, generationB)
+	if recycled := r.onlyAppContainer(workerB); recycled == sessionContainer {
+		t.Fatal("the recycle reused the previous session's container")
+	} else if out := r.dockerExec(recycled, "cat /tmp/previous-session 2>/dev/null; true"); strings.Contains(out, "left-by-session-b") {
+		t.Fatal("the next session's container still had the previous session's file")
+	}
 	connB2, sessionB2, routed := r.session("B-3")
 	if routed != replicaB2 {
 		t.Fatalf("later session reached %s, want B replica %s", routed, replicaB2)
@@ -430,7 +489,8 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	if err := alloc.Release(ctx, allocB); err != nil {
 		t.Fatal(err)
 	}
-	r.requireConfirmedStop(allocB)
+	// A forced release revokes the worker before it can confirm: only the outer termination is seen.
+	r.requireConfirmedStop(allocB, "unobserved")
 	r.gw.close()
 }
 

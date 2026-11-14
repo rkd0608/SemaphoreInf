@@ -91,6 +91,8 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 				continue
 			case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable), errors.Is(err, ErrNotFound):
 				report.Unallocatable++
+			case errors.Is(err, ErrOrgQuota):
+				report.QuotaRefused++
 			case !errors.Is(err, ErrNoCapacity):
 				result = errors.Join(result, fmt.Errorf("allocate prepared %s: %w", d.rec.App, err))
 			}
@@ -100,8 +102,8 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 			a.warmCandidate(ctx, cfg, d, clusterOpen, report, &result)
 		}
 		if d.waiters == 0 && d.alive > desired {
-			if id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter); ok {
-				if err := a.Release(ctx, id); err == nil {
+			if id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown); ok {
+				if err := a.release(ctx, id, ReleaseIdle); err == nil {
 					report.Retired++
 				} else {
 					result = errors.Join(result, err)
@@ -127,6 +129,8 @@ func (a *Allocator) warmCandidate(ctx context.Context, cfg ScalerConfig, d prepa
 		*clusterOpen++
 	case errors.Is(err, ErrNoCapacity):
 		report.SurgeRefused++
+	case errors.Is(err, ErrOrgQuota):
+		report.QuotaRefused++
 	case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable), errors.Is(err, ErrNotFound):
 		report.Unallocatable++
 	default:
@@ -136,7 +140,7 @@ func (a *Allocator) warmCandidate(ctx context.Context, cfg ScalerConfig, d prepa
 
 // retireIdleRevision atomically retires one replica of revision that has been ready and empty
 // for the idle period, so admission can never race it, and returns its allocation.
-func (a *Allocator) retireIdleRevision(ctx context.Context, app, revision string, idle time.Duration) (string, bool) {
+func (a *Allocator) retireIdleRevision(ctx context.Context, app, revision string, idle, cooldown time.Duration) (string, bool) {
 	var allocation string
 	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
@@ -147,9 +151,10 @@ WHERE replica_id = (
     AND x.org_revision_id=$3
   WHERE r.app=$2 AND r.org_revision_id=$3 AND r.state='ready' AND r.held=0
     AND r.updated_at < now() - make_interval(secs => $4::float8)
+    AND `+retireCooldownClear+`
   ORDER BY r.updated_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
   AND state='ready' AND held=0
-RETURNING agent_id`, a.cfg.Cluster, app, revision, idle.Seconds()).Scan(&allocation)
+RETURNING agent_id`, a.cfg.Cluster, app, revision, idle.Seconds(), cooldown.Seconds()).Scan(&allocation)
 	})
 	return allocation, err == nil && allocation != ""
 }

@@ -83,3 +83,7 @@ cloud providers, reconciliation now also requires the following
 - **Adoption.** A resource is adopted only when it is the unique live resource for the tag and
   carries the recorded profile. Every other live resource without an owning row is recorded with
   a quarantine reason before it is terminated.
+- **Children and placement.** The intent also records the reservation and the expected child
+  kinds. Adoption also requires the observed placement. With a child inventory, a release or
+  exit is confirmed only once no owned volume, interface or address remains. Until then the row
+  holds its quota as `cleanup_pending`.

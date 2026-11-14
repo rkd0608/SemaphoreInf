@@ -17,6 +17,9 @@ const (
 	QuarantineDuplicate = "duplicate"
 	// QuarantineWrongProfile: tagged for an allocation but launched from another profile.
 	QuarantineWrongProfile = "wrong_profile"
+	// QuarantineWrongPlacement: tagged for an allocation but observed in another account,
+	// region or subnet than the intent recorded.
+	QuarantineWrongPlacement = "wrong_placement"
 	// QuarantinePostTerminal: still live for an allocation the ledger already settled.
 	QuarantinePostTerminal = "post_terminal"
 	// QuarantineLateDuplicate: a create result that arrived after another resource was adopted.
@@ -27,6 +30,9 @@ const (
 const (
 	ObservedAbsent    = "absent"
 	ObservedUncertain = "uncertain"
+	// ObservedCleanupPending: the main resource is gone but an owned child still exists, so
+	// the allocation keeps holding its quota.
+	ObservedCleanupPending = "cleanup_pending"
 )
 
 // maxListPages bounds one listing; a provider that never finishes paging yields no conclusion.
@@ -41,12 +47,16 @@ type ReconcileReport struct {
 	// Uncertain counts ledger rows this pass could not settle: listing lag, an inspection
 	// failure, duplicates, or a profile mismatch awaiting cleanup.
 	Uncertain int
+	// CleanupPending counts allocations whose main resource is gone but an owned child remains.
+	CleanupPending int
 }
 
 type ledgerRow struct {
-	id, state, ref, profile string
+	id, state, ref, profile, placement string
 	// old is true once the row is older than the absence grace period.
 	old bool
+	// orphan rows record a quarantined resource; its children carry another row's tag.
+	orphan bool
 }
 
 // reconcilePass holds one pass's complete provider view and decisions.
@@ -93,7 +103,25 @@ func (a *Allocator) Reconcile(ctx context.Context) (ReconcileReport, error) {
 			result = errors.Join(result, pass.confirmTerminating(ctx, r))
 		}
 	}
-	return pass.report, errors.Join(result, pass.quarantineUnowned(ctx, listed, states))
+	result = errors.Join(result, pass.quarantineUnowned(ctx, listed, states))
+	return pass.report, errors.Join(result, a.recordInnerCleanup(ctx))
+}
+
+// recordInnerCleanup settles, once per terminated prepared allocation, whether its worker
+// confirmed stopping every replica it ran (confirmed) or only the provider's outer
+// termination was verified (unobserved).
+func (a *Allocator) recordInnerCleanup(ctx context.Context) error {
+	if _, ok := a.cfg.Provider.(PreparedRevisionProvider); !ok {
+		return nil // only prepared providers create revision-bound worker allocations
+	}
+	return a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+UPDATE app_allocations x SET inner_cleanup = CASE WHEN EXISTS (
+    SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id AND NOT (r.state='removed' AND r.stop_confirmed))
+  THEN 'unobserved' ELSE 'confirmed' END
+WHERE x.cluster=$1 AND x.state='terminated' AND x.inner_cleanup='' AND x.org_revision_id IS NOT NULL AND NOT x.orphan`, a.cfg.Cluster)
+		return err
+	})
 }
 
 // listAll reads every page of the cluster listing, or fails without a partial result.
@@ -128,7 +156,8 @@ func (a *Allocator) listAll(ctx context.Context) ([]ProviderResource, error) {
 
 func (a *Allocator) ledgerRows(ctx context.Context) ([]ledgerRow, error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
-SELECT allocation_id, state, COALESCE(provider_ref,''), profile_id, created_at < now() - make_interval(secs => $2::float8)
+SELECT allocation_id, state, COALESCE(provider_ref,''), profile_id, placement,
+  created_at < now() - make_interval(secs => $2::float8), orphan
 FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds())
 	if err != nil {
 		return nil, err
@@ -137,7 +166,7 @@ FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds
 	var out []ledgerRow
 	for rows.Next() {
 		var r ledgerRow
-		if err := rows.Scan(&r.id, &r.state, &r.ref, &r.profile, &r.old); err != nil {
+		if err := rows.Scan(&r.id, &r.state, &r.ref, &r.profile, &r.placement, &r.old, &r.orphan); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -184,6 +213,9 @@ func (p *reconcilePass) resolveIntent(ctx context.Context, r ledgerRow) error {
 		}
 		return p.uncertain(ctx, r.id, nil)
 	case len(live) == 0:
+		if settled, err := p.childrenSettled(ctx, r); !settled {
+			return err
+		}
 		if a.set(ctx, r.id, []string{r.state}, AllocTerminated, matches[0].Ref, "every resource for this allocation is terminal") == nil {
 			p.report.Adopted++
 			return a.observe(ctx, r.id, PhaseTerminal)
@@ -193,6 +225,10 @@ func (p *reconcilePass) resolveIntent(ctx context.Context, r ledgerRow) error {
 	m := live[0]
 	if r.profile != "" && m.Profile != r.profile {
 		p.reasons[m.Ref] = QuarantineWrongProfile
+		return p.uncertain(ctx, r.id, nil)
+	}
+	if r.placement != "" && m.Placement != r.placement {
+		p.reasons[m.Ref] = QuarantineWrongPlacement
 		return p.uncertain(ctx, r.id, nil)
 	}
 	switch m.ObservedPhase() {
@@ -234,11 +270,7 @@ func (p *reconcilePass) observeRunning(ctx context.Context, r ledgerRow) error {
 			return p.uncertain(ctx, r.id, fmt.Errorf("inspect %s: %w", r.ref, err))
 		}
 		if !found {
-			if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminated, "", "provider has no such resource (unexpected exit)") == nil {
-				p.report.Exited++
-				return a.observe(ctx, r.id, ObservedAbsent)
-			}
-			return nil
+			return p.exited(ctx, r, ObservedAbsent, "provider has no such resource (unexpected exit)")
 		}
 		res = inspected
 	}
@@ -247,11 +279,7 @@ func (p *reconcilePass) observeRunning(ctx context.Context, r ledgerRow) error {
 	case PhasePending, PhaseRunning:
 		return a.observe(ctx, r.id, phase)
 	case PhaseTerminal:
-		if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminated, "", "provider no longer runs it (unexpected exit)") == nil {
-			p.report.Exited++
-			return a.observe(ctx, r.id, phase)
-		}
-		return nil
+		return p.exited(ctx, r, phase, "provider no longer runs it (unexpected exit)")
 	}
 	// Stopped or stopping outside a release: it still owns its disks and interfaces.
 	if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminating, "", "provider reports it "+phase+"; terminating it") != nil {
@@ -283,6 +311,9 @@ func (p *reconcilePass) confirmTerminating(ctx context.Context, r ledgerRow) err
 	}
 	switch phase {
 	case ObservedAbsent, PhaseTerminal:
+		if settled, err := p.childrenSettled(ctx, r); !settled {
+			return err
+		}
 		if a.set(ctx, r.id, []string{AllocTerminating}, AllocTerminated, "", detail) == nil {
 			p.report.Confirmed++
 			return a.observe(ctx, r.id, phase)
@@ -293,6 +324,59 @@ func (p *reconcilePass) confirmTerminating(ctx context.Context, r ledgerRow) err
 	}
 	p.report.TerminateRetries++
 	return errors.Join(a.observe(ctx, r.id, phase), a.terminate(ctx, r.id, r.ref))
+}
+
+// exited records an unexpected exit. With a child inventory the row stays terminating, holding
+// its quota, until a later pass confirms that no owned child outlived the resource.
+func (p *reconcilePass) exited(ctx context.Context, r ledgerRow, phase, detail string) error {
+	a := p.a
+	to := AllocTerminated
+	if _, ok := a.cfg.Provider.(ChildInventory); ok {
+		to, detail = AllocTerminating, detail+"; confirming child cleanup"
+	}
+	if a.set(ctx, r.id, []string{AllocRunning}, to, "", detail) != nil {
+		return nil
+	}
+	p.report.Exited++
+	return a.observe(ctx, r.id, phase)
+}
+
+// childrenSettled reports whether no owned child of the allocation remains. It deletes every
+// detached child it finds; anything left keeps the allocation cleanup_pending. Orphan rows are
+// skipped: a quarantined resource's children carry the tag of the row that owns that tag, and
+// are settled with it.
+func (p *reconcilePass) childrenSettled(ctx context.Context, r ledgerRow) (bool, error) {
+	a := p.a
+	inventory, ok := a.cfg.Provider.(ChildInventory)
+	if !ok || r.orphan {
+		return true, nil
+	}
+	call, cancel := a.call(ctx)
+	children, err := inventory.InspectChildren(call, a.cfg.Cluster, r.id)
+	cancel()
+	if err != nil {
+		return false, p.uncertain(ctx, r.id, fmt.Errorf("inspect children of %s: %w", r.id, err))
+	}
+	var result error
+	remaining := 0
+	for _, c := range children {
+		if c.Gone {
+			continue
+		}
+		remaining++
+		if c.Deletable {
+			call, cancel := a.call(ctx)
+			if err := inventory.DeleteChild(call, c); err != nil {
+				result = errors.Join(result, fmt.Errorf("delete %s %s: %w", c.Kind, c.Ref, err))
+			}
+			cancel()
+		}
+	}
+	if remaining == 0 {
+		return true, nil
+	}
+	p.report.CleanupPending++
+	return false, errors.Join(result, a.observe(ctx, r.id, ObservedCleanupPending))
 }
 
 // quarantineUnowned records and terminates every live listed resource that no live ledger row

@@ -1,5 +1,50 @@
 # Implementation and evidence snapshot
 
+**Organization fleet quotas (CORE-05b, part 1), 2026-11-14:** the operator can limit each
+organization's concurrent allocations, GPUs, hourly cost and creates per minute
+([migration 0034](../../infra/migrations/0034_org_fleet_limits.sql),
+`PUT`/`GET /v1/operator/orgs/{org}/fleet-limits`). Limits are checked inside the allocation
+transaction under a per-organization lock. Pending, unknown and still-terminating allocations
+count, so an ambiguous create or an unconfirmed release holds quota. Reservations record a
+configured hourly price, and releases record a reason. Idle retirement waits for a cooldown
+after the app's last create or idle release.
+
+The PostgreSQL, table and API tests pass, three mutations are caught, and the full race suite
+passes. Not committed.
+[Verification](../verification/local-org-fleet-quotas.md)
+
+**Confirmed recycle and observed teardown (CORE-05d, part 1), 2026-11-14:** two gaps were
+closed.
+
+1. A recycle restarted the same Docker container, so files one session wrote were visible to the
+   next. It now removes the stopped container and creates a fresh one, with every create-time
+   check repeated, after the GPU baseline wait.
+2. The scaler retired a stale worker's replicas and released it at once, so even a healthy
+   worker's own cleanup was never observed. A live stale worker now gets a grace period
+   (`StaleGrace`) to stop and confirm its own replicas. Stop receipts are stored
+   ([migration 0033](../../infra/migrations/0033_worker_stop_receipts.sql)), and a terminated
+   allocation records `inner_cleanup` as `confirmed` or `unobserved`.
+
+A Docker test and the real-worker fleet test prove both changes, and reverting either change
+fails them. The full race suite passes. Not committed.
+[Verification](../verification/local-recycle-and-teardown.md)
+
+**Owned children, reservations and placement (CORE-05a part 2 and CORE-05d inventory),
+2026-11-13:** the intent now also records the reservation and expected child kinds
+([migration 0032](../../infra/migrations/0032_allocation_children.sql)). Adoption also requires
+the observed placement. With a child inventory, a release or an unexpected exit is confirmed only
+once no owned volume, interface or address remains. Detached children are deleted first; until
+they are gone the allocation holds its quota as `cleanup_pending`.
+
+The EC2 launcher tags the root volume and interface at launch, inventories and deletes tagged
+children, and reports observed placement. The hosted-run IAM allows tag-scoped child cleanup. The
+operator teardown now also deletes and verifies cluster-tagged worker volumes and interfaces;
+before this, a leaked one would have passed as verified empty.
+
+New tests pass with `-race`, as do Terraform (5 of 5) and the orchestrator (23 of 23). Two more
+mutations are caught, and the full race suite passes. Not committed.
+[Verification](../verification/local-allocator-reconciliation.md#part-2-reservations-children-and-placement)
+
 **Allocator reconciliation hardening (CORE-05a, part 1), 2026-11-13:** the ledger now records
 an immutable intent identity before create: request hash, provider token, launch profile and
 placement ([migration 0031](../../infra/migrations/0031_allocation_intent.sql)).
@@ -25,7 +70,7 @@ The new PostgreSQL and EC2-stub tests pass with `-race`, four mutations are caug
 race suite passes.
 
 Pre-commit verification also exposed a worker race: a SIGTERM during a rejoin's join request
-exited 1. It now stops cleanly, and a unit test reproduces the race.
+exited 1. It now stops cleanly, and a unit test reproduces the race. Committed as `c8be775`, not pushed.
 [Verification](../verification/local-allocator-reconciliation.md)
 
 **Real-worker fleet qualification (CORE-05, part 2), 2026-11-13:** the prepared scaler now runs

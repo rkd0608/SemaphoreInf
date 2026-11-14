@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-13: commits 3e1af21 (CORE-02 checkpoint) and 2ef63a0 (CORE-03a WebSocket hardening) are on checkpoint/2026-11-08-black-box-platform, not pushed. CORE-05 part 1 is committed as 3d9c98f (not pushed): the prepared (dedicated-worker) scaler now warms exactly one surge worker per staged candidate (AllocateCandidateSurge; active <= max_replicas, candidate <= 1, app <= max_replicas+1; SurgeRefused at the cluster cap), rechecks the revision role under the allocation lock, releases prepared workers by revision role (neither active nor staged candidate, app inactive or suspended) only when empty, counts held sessions only on the active revision, keeps warmth while paused, retires idle replicas by revision, and promotion requires the same gateway-path probe as admission. Two real-PostgreSQL fleet tests cover warm floor, surge, role refusals, probe-gated promotion, pinned sessions through promotion, supersession, cancellation, surge refusal, pause/suspend/resume, queued scale-up and idle retirement; a mutation on the held-session filter is caught. Full PostgreSQL/MinIO/Docker suite passed; all local jobs settled. CORE-05 part 2 (2026-11-13, committed as 3f752fe, not pushed): real-worker fleet qualification passed locally. pkg/appapi/prepared_fleet_test.go TestPgDockerPreparedFleetRealWorkers uses an in-test localProcessProvider (appdir.PreparedRevisionProvider) that launches compiled `sema-app prepared-worker --identity local-test --enroll-stdio` workers enrolled through compiled `sema-app worker-relay`, on PostgreSQL 17.11, MinIO and Docker, driven only by ScaleOnce/Reconcile with exact reports: warm floor on A, a WebSocket session through a gateway and worker-ingress mTLS pinned to A, staged B unallocatable until prepared then one surge worker warmed and gateway-path probed, promotion via API, new sessions on B while the A session kept echoing, A released as stale only after its session ended, its worker exited and left no container/volume/network, and termination was confirmed by the provider listing; B recycled and served again; operator release of B confirmed the same way. Two workers, two creates, no duplicate/orphan/oversubscription. Passed with -race (about 30 s); a held-session mutation is caught at the post-promotion pass. Findings: a released worker exits 1 because Release revokes its credential before Terminate (stop receipt and Leave return 401; containers are still removed); SIGTERM can cut short an in-flight retirement, and the shutdown path finishes the removal. Shared helpers were extracted (pkg/appapi/compiled_worker_test.go, hosted_artifact_fixture_test.go) and used by runCompiledBootstrap and TestPgHostedArtifactUploadOnMinIO. go build/vet and the full go test -race ./... with PostgreSQL/MinIO/Docker and the compiled binary passed; golangci-lint is clean on the changed files (pgx imports in those tests carry a justified nolint:depguard). All local jobs settled. The user allowed work past 90% of the 5-hour limit; never switch to paid credits. Curated evidence was pruned on 2026-11-13 to fixed records (verification reports, migrations, ADRs, run results) to fit the 64 KB packet limit; source code and living docs are pinned by commits 3e1af21, 2ef63a0 and 3d9c98f instead of per-file hashes. CORE-05a part 1 (2026-11-13, not committed): migration 0031 records an immutable intent identity (request_sha256, provider_token, profile_id, placement) and observed_phase/quarantine_reason; reconciliation (pkg/directory/appdir/reconcile.go) requires complete paged listings (PagedLister), uses phases pending/running/stopping/stopped/terminal, needs direct inspection (Inspector) after the grace period before concluding absence, terminates stopped resources, confirms releases only on terminal or authoritative not-found, adopts only a unique live resource with the recorded profile (ProfiledProvider), and quarantines untracked/duplicate/wrong_profile/post_terminal/late_duplicate resources before cleanup. The EC2 launcher implements paging (NextToken), phases, observed profiles and inspection. Fixed defects: single-page EC2 listing, stopped instances forgotten, premature release on shutting-down or lagging instances, fresh unlisted instances ended, first-of-duplicates adoption. New PostgreSQL and EC2-stub tests pass with -race; four mutations caught; the full race suite with PostgreSQL/MinIO/Docker/binary passed; lint clean on touched files. Pre-commit verification also exposed and fixed a worker stop race (cmd/sema-app/durable.go): SIGTERM during a rejoin's join request returned the cancelled join and exited 1; a stop that cuts a join or orphan reap short is now clean (cmd/sema-app/agent_stop_test.go). Remaining for CORE-05a: reservations and expected children before create (with CORE-05d teardown inventory) and an observed-placement check.",
+  "status": "2026-11-13: commits 3e1af21 (CORE-02 checkpoint) and 2ef63a0 (CORE-03a WebSocket hardening) are on checkpoint/2026-11-08-black-box-platform, not pushed. CORE-05 part 1 is committed as 3d9c98f (not pushed): the prepared (dedicated-worker) scaler now warms exactly one surge worker per staged candidate (AllocateCandidateSurge; active <= max_replicas, candidate <= 1, app <= max_replicas+1; SurgeRefused at the cluster cap), rechecks the revision role under the allocation lock, releases prepared workers by revision role (neither active nor staged candidate, app inactive or suspended) only when empty, counts held sessions only on the active revision, keeps warmth while paused, retires idle replicas by revision, and promotion requires the same gateway-path probe as admission. Two real-PostgreSQL fleet tests cover warm floor, surge, role refusals, probe-gated promotion, pinned sessions through promotion, supersession, cancellation, surge refusal, pause/suspend/resume, queued scale-up and idle retirement; a mutation on the held-session filter is caught. Full PostgreSQL/MinIO/Docker suite passed; all local jobs settled. CORE-05 part 2 (2026-11-13, committed as 3f752fe, not pushed): real-worker fleet qualification passed locally. pkg/appapi/prepared_fleet_test.go TestPgDockerPreparedFleetRealWorkers uses an in-test localProcessProvider (appdir.PreparedRevisionProvider) that launches compiled `sema-app prepared-worker --identity local-test --enroll-stdio` workers enrolled through compiled `sema-app worker-relay`, on PostgreSQL 17.11, MinIO and Docker, driven only by ScaleOnce/Reconcile with exact reports: warm floor on A, a WebSocket session through a gateway and worker-ingress mTLS pinned to A, staged B unallocatable until prepared then one surge worker warmed and gateway-path probed, promotion via API, new sessions on B while the A session kept echoing, A released as stale only after its session ended, its worker exited and left no container/volume/network, and termination was confirmed by the provider listing; B recycled and served again; operator release of B confirmed the same way. Two workers, two creates, no duplicate/orphan/oversubscription. Passed with -race (about 30 s); a held-session mutation is caught at the post-promotion pass. Findings: a released worker exits 1 because Release revokes its credential before Terminate (stop receipt and Leave return 401; containers are still removed); SIGTERM can cut short an in-flight retirement, and the shutdown path finishes the removal. Shared helpers were extracted (pkg/appapi/compiled_worker_test.go, hosted_artifact_fixture_test.go) and used by runCompiledBootstrap and TestPgHostedArtifactUploadOnMinIO. go build/vet and the full go test -race ./... with PostgreSQL/MinIO/Docker and the compiled binary passed; golangci-lint is clean on the changed files (pgx imports in those tests carry a justified nolint:depguard). All local jobs settled. The user allowed work past 90% of the 5-hour limit; never switch to paid credits. Curated evidence was pruned on 2026-11-13 to fixed records (verification reports, migrations, ADRs, run results) to fit the 64 KB packet limit; source code and living docs are pinned by commits 3e1af21, 2ef63a0 and 3d9c98f instead of per-file hashes. CORE-05a part 1 (2026-11-13, committed as c8be775, not pushed): migration 0031 records an immutable intent identity (request_sha256, provider_token, profile_id, placement) and observed_phase/quarantine_reason; reconciliation (pkg/directory/appdir/reconcile.go) requires complete paged listings (PagedLister), uses phases pending/running/stopping/stopped/terminal, needs direct inspection (Inspector) after the grace period before concluding absence, terminates stopped resources, confirms releases only on terminal or authoritative not-found, adopts only a unique live resource with the recorded profile (ProfiledProvider), and quarantines untracked/duplicate/wrong_profile/post_terminal/late_duplicate resources before cleanup. The EC2 launcher implements paging (NextToken), phases, observed profiles and inspection. Fixed defects: single-page EC2 listing, stopped instances forgotten, premature release on shutting-down or lagging instances, fresh unlisted instances ended, first-of-duplicates adoption. New PostgreSQL and EC2-stub tests pass with -race; four mutations caught; the full race suite with PostgreSQL/MinIO/Docker/binary passed; lint clean on touched files. Pre-commit verification also exposed and fixed a worker stop race (cmd/sema-app/durable.go): SIGTERM during a rejoin's join request returned the cancelled join and exited 1; a stop that cuts a join or orphan reap short is now clean (cmd/sema-app/agent_stop_test.go). Remaining for CORE-05a: reservations and expected children before create (with CORE-05d teardown inventory) and an observed-placement check. CORE-05a part 2 and CORE-05d inventory (2026-11-13, not committed): migration 0032 records reservation and expected_children with the intent (immutable); adoption also requires observed placement (wrong_placement quarantine); with appdir.ChildInventory a release, an unexpected exit (now via terminating) or a settled intent is confirmed only once no owned child remains, deleting detached children and holding quota as cleanup_pending. The EC2 launcher tags root volume and ENI at launch, inventories and deletes tagged volumes/ENIs/addresses (pkg/provider/ec2prov/children.go) and reports placement. The hosted-run IAM (iam.tf) gains tag-scoped child cleanup with an offline Terraform assertion, and the operator teardown (infra/validation/ec2_run.py) deletes and verifies cluster-tagged worker volumes and ENIs, which previously would have passed as verified empty. Tests: appdir PostgreSQL, EC2 stub, Terraform 5/5, orchestrator 23/23, two more mutations caught, full race suite passed. The EC2 CPU run draft must be re-pinned at freeze because the launcher, IAM and orchestrator changed. CORE-05d part 1 (2026-11-14, not committed): AppReplica recycle (pkg/agent/app_replica.go) now replaces the stopped container with a fresh one after the GPU baseline wait (fresh writable layer; same pinned image, bundle, network alias and secret checks), proven by pkg/agent/app_replica_scratch_test.go and the real-worker fleet test; graceful stale release (ScalerConfig.StaleGrace, default 2 min in RunScaler) lets a live worker stop and confirm its own replicas before release, with controller fallback on lapsed lease or grace expiry; migration 0033 adds app_replicas.stop_confirmed, app_allocations.stale_since and inner_cleanup (confirmed/unobserved, shown in the worker status view). Mutations reverting either change are caught; the full race suite passed. The SEMA_TEST_EXACT_IMAGE_PROOF Docker tests remain skipped (the echo image proof is not in the repo). CORE-05b part 1 (2026-11-14, not committed): migration 0034 adds operator-owned app_org_fleet_limits (max_allocations, max_gpus, max_hourly_cost_micros, max_creates_per_minute; cross-cluster) and release_reason/released_at; prepared creates take a per-org advisory lock before the per-app lock and refuse with ErrOrgQuota (ScaleReport.QuotaRefused) counting intent/running/unknown/terminating usage from recorded reservations; reservations now include hourly_cost_micros from AllocatorConfig.Pricing (controller flags --instance-hourly-cost-micros, --gpu-hourly-cost-micros); operator API PUT/GET /v1/operator/orgs/{org}/fleet-limits (audited); ScalerConfig.RetireCooldown (default 2 min) holds idle retirement after the app's last create or idle release. Tests and three mutations pass; full race suite passed.",
   "blocker": "No active blocker for local work. Backlog: the hosted CPU run (user setting up a Route 53 domain and a PKCE-S256 OIDC client; then pins, freeze, dry run and explicit approval with fresh process-only credentials). Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
   "next_steps": [
-    "CORE-05a part 1 is done locally (uncommitted; see docs/verification/local-allocator-reconciliation.md). Next: commit it on the user's go-ahead; then finish CORE-05a (reservations and expected children recorded before create, observed placement check) together with CORE-05d teardown inventory, or move to CORE-03b WebRTC signaling, closing CORE-01a/c/d, and test hygiene (older golangci-lint and ruff findings; CI lane for PostgreSQL, MinIO and Docker). Earlier: CORE-05 real-worker qualification is committed as 3f752fe (not pushed). Backlog: the hosted CPU run.",
+    "CORE-05a part 2, CORE-05d part 1 and CORE-05b part 1 are done locally and uncommitted (the user asked not to commit yet); CORE-05a part 1 is committed as c8be775. See docs/verification/local-allocator-reconciliation.md, local-recycle-and-teardown.md and local-org-fleet-quotas.md. Next: commit on the user's go-ahead; then the CORE-05e acceptance matrix, the rest of CORE-05b (queue and operation limits, fairness), CORE-03b WebRTC signaling, closing CORE-01a/c/d, or test hygiene. Remaining CORE-05d: GPU recycle evidence (approved GPU run) and graceful operator release. The EC2 CPU run draft needs re-pinning at freeze and the controller prices set. Backlog: the hosted CPU run.",
     "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
     "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
     "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
@@ -307,7 +307,7 @@
     },
     {
       "path": "docs/adr/0059-replica-allocator-ownership.md",
-      "sha256": "bb71666f88e6c47ef51d8dc3283132fcdc7b423c5c68df47bd7536d0fa1e1f81",
+      "sha256": "f42c75255b5d351407e4bfc4c0c42396b991d9f320d3b3ce67a1eb94c180e8d3",
       "claim": "ADR-059 allocator ownership ledger design; amended 2026-11-13 for CORE-05a reconciliation hardening."
     },
     {
@@ -702,8 +702,8 @@
     },
     {
       "path": "infra/terraform/hosted-cpu-run/iam.tf",
-      "sha256": "03df8b44365070792a71511519d0bcd5516e2b6da16117eebee3133f7b6ebde8",
-      "claim": "Worker SSM-only role; tag-scoped control role incl. relay and run-parameter access."
+      "sha256": "487e6ad4dd1c194f4fcc6e8cc6e3aad5c10cb9f63cff6af08dc68653d9948479",
+      "claim": "Worker SSM-only role; tag-scoped control role incl. relay and run-parameter access, and (2026-11-13) tag-on-launch, describe and tag-scoped deletion of worker volumes, interfaces and addresses."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/edge.tf",
@@ -722,23 +722,23 @@
     },
     {
       "path": "infra/terraform/hosted-cpu-run/tests/offline.tftest.hcl",
-      "sha256": "06820d9c16d5131f6bbd0dfbb38ddd55720ea1c420cba98da9c2a1bba01c2500",
+      "sha256": "d9e613a9e5ae88a2af9d4eaa47939e6f132d70a9901a8a92ab9bca6456790226",
       "claim": "Offline mocked-provider assertions for worker isolation, edges, the private control plane and storage, and tag-scoped IAM."
     },
     {
       "path": "infra/validation/ec2_run.py",
-      "sha256": "d8852037768a08ca1200b62ab0daa3a5bb861dc7b2d57c143c179fe0a4553975",
-      "claim": "Hosted run orchestrator: plan validation, single-use claim, registration, nine stages, tag-scoped teardown and verification."
+      "sha256": "43dbfb910b7924a96c983078a61e487e66550cd037423d2d6b7668adc12c48a6",
+      "claim": "Hosted run orchestrator: plan validation, single-use claim, registration, nine stages, tag-scoped teardown (including cluster-tagged worker volumes and interfaces) and verification."
     },
     {
       "path": "infra/validation/ec2_run_simulated.py",
-      "sha256": "7ce8d5723aedc4e6ed14fecb8c8e4e5ff24e70d9c235a618d21a2eadb2e58dbd",
+      "sha256": "f6ba4b908f15e3fa0d5727772ffc0c1684390af00f5b99d395d85f9d99219c15",
       "claim": "Simulated cloud for the orchestrator dry run and tests."
     },
     {
       "path": "infra/validation/tests/test_ec2_run.py",
-      "sha256": "bfae259d9a572e02f374848d0ee4a5ea94d3800bebbe8fce6e6f4253de0ad668",
-      "claim": "Orchestrator tests: full pass, per-stage failures, guards, leak, wall clock, drift, claim and registry."
+      "sha256": "86fd551f3f809c172cbd5a05f8228285a642deef2e78342c1e1a8c8b935ecec6",
+      "claim": "Orchestrator tests: full pass, per-stage failures, guards, leak, leaked or stuck worker children, wall clock, drift, claim and registry."
     },
     {
       "path": "infra/hosted-run/control-boot.sh",
@@ -752,7 +752,7 @@
     },
     {
       "path": "infra/hosted-run/README.md",
-      "sha256": "d118dc555a3ebc53de513a82e0785ba2df58be29d248154c017e0dd2d9eaf0be",
+      "sha256": "1e7b77b836d91c5403c088b46550432a7b186a5110fcf1c686dc3e9f5c1d6184",
       "claim": "Orchestration modes, stages, teardown, verification and limits."
     },
     {
@@ -772,13 +772,38 @@
     },
     {
       "path": "docs/verification/local-allocator-reconciliation.md",
-      "sha256": "7b77acf976a58fc0defb008b1ab1f0555907ada517de1abdab156c86edbafdc8",
+      "sha256": "ecf85a845cbfe7fc3f7acd7205f11f8493e7e25c27ff45ce180364b1f827dff1",
       "claim": "CORE-05a part 1: allocator intent identity, complete paged listings, phases, authoritative absence, unique verified adoption and quarantine reasons, on PostgreSQL with an injected provider and an EC2 stub, 2026-11-13."
     },
     {
       "path": "infra/migrations/0031_allocation_intent.sql",
       "sha256": "e5063de81c819ee0bd3bf151e70d0a5be0852902238fa403d82e6768119d4b66",
       "claim": "CORE-05a ledger migration: immutable intent identity, observation phase and quarantine reason."
+    },
+    {
+      "path": "infra/migrations/0032_allocation_children.sql",
+      "sha256": "1aab468c8ba950b7c0c5d6b1083fef16e4a385442b47e46b998fa04daf52e00b",
+      "claim": "CORE-05a/05d ledger migration: reservation and expected children recorded with an immutable intent."
+    },
+    {
+      "path": "docs/verification/local-recycle-and-teardown.md",
+      "sha256": "2cdd78f3a36bc5d102861a218ebb3d921d05b7c0bac6e9619dd7a03d44edde90",
+      "claim": "CORE-05d part 1: recycle replaces the container (fresh filesystem) and stale workers confirm their own stop before release, recorded as inner_cleanup, on real compiled workers, 2026-11-14."
+    },
+    {
+      "path": "infra/migrations/0033_worker_stop_receipts.sql",
+      "sha256": "2fd867b070ab5d408be524e8795af38c1bc9db958ddb1c656e235f0396b3b5ee",
+      "claim": "CORE-05d migration: worker stop receipts, stale grace start and inner cleanup outcome."
+    },
+    {
+      "path": "docs/verification/local-org-fleet-quotas.md",
+      "sha256": "c27782e4168dc36461a2f75a20721b30cf0c4e73ca5e8e59e799aa873b73884d",
+      "claim": "CORE-05b part 1: operator-owned organization fleet limits enforced in the allocation transaction, release reasons and retire cooldown, on PostgreSQL, 2026-11-14."
+    },
+    {
+      "path": "infra/migrations/0034_org_fleet_limits.sql",
+      "sha256": "7165d78a5019a782a30fd6229ad709c00e679db7589db74ad3cec499f41cc06c",
+      "claim": "CORE-05b migration: organization fleet limits and release reason/time."
     }
   ]
 }
