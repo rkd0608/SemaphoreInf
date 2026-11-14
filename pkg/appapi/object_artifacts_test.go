@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,178 +21,31 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
+
 	"github.com/semaphoreinf/platform/pkg/appartifact"
-	"github.com/semaphoreinf/platform/pkg/appsecret"
-	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
 func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
-	endpoint := os.Getenv("SEMA_TEST_MINIO")
-	if endpoint == "" {
-		t.Skip("set SEMA_TEST_MINIO to a disposable MinIO endpoint")
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() ||
-		u.Path != "" || u.RawQuery != "" || u.User != nil || u.Fragment != "" {
-		t.Fatal("MinIO fixture requires a numeric loopback endpoint")
-	}
 	// The optional Docker bootstrap starts an emulated linux/amd64 image on arm64 hosts.
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	client := s3.New(s3.Options{
-		Region: "us-east-1", BaseEndpoint: &endpoint, UsePathStyle: true, RetryMaxAttempts: 1,
-		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-			return aws.Credentials{AccessKeyID: os.Getenv("MINIO_ROOT_USER"), SecretAccessKey: os.Getenv("MINIO_ROOT_PASSWORD")}, nil
-		}),
-	})
-	bucket := aws.String(fmt.Sprintf("hosted-artifact-test-%d", time.Now().UnixNano()))
-	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: bucket}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
-		Bucket: bucket, VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	objects, err := appartifact.NewObjectStore(client, *bucket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, dsn := pilotTestStoreWithDSN(t)
-	const migrations = "../../infra/migrations/"
-	if err := store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0018_app_hosted_identity.sql",
-		migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
-		migrations+"0022_app_service_key_permissions.sql", migrations+"0026_app_cli_auth.sql",
-		migrations+"0011_app_deployment_revisions.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql",
-		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
-		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql",
-		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql",
-		migrations+"0025_local_startup_reports.sql", migrations+"0028_app_worker_enrollment.sql",
-		migrations+"0029_app_worker_readiness.sql"); err != nil {
-		t.Fatal(err)
-	}
-	owner, _, err := store.IssueLocalIdentity(ctx, "artifact-owner", "owner@example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	org, err := store.CreateOrganization(ctx, owner, "Artifact test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer, err := store.IssueOrgServiceKey(ctx, owner, org.ID, "writer",
-		[]string{appdir.OrgWriteDeploy, appdir.OrgReadApps, appdir.OrgBindSecrets}, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	viewer, err := store.IssueOrgServiceKey(ctx, owner, org.ID, "viewer", []string{appdir.OrgReadApps}, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := store.CreateOrganization(ctx, owner, "Other organization")
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreign, err := store.IssueOrgServiceKey(ctx, owner, other.ID, "foreign",
-		[]string{appdir.OrgWriteDeploy, appdir.OrgReadApps}, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := httptest.NewUnstartedServer(nil)
-	defer api.Close()
-	origin := "https://" + api.Listener.Addr().String()
-	provider, _ := startOIDCProvider(t, "artifact-fixture", "fixture-client-secret", origin+oidcCallback)
-	s, err := New(store, admin, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.enableHostedOrganizations(ctx, OIDCConfig{
-		Issuer: provider.URL, Origin: origin, ClientID: "artifact-fixture", ClientSecret: "fixture-client-secret",
-	}, orgSecretKey, *provider.Client()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnableHostedArtifactUploads(objects); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnableWorkerEnrollment(artifactWorkerVerifier{}); err != nil {
-		t.Fatal(err)
-	}
-	ingressAuthority, ingressCA, _, err := ingress.GenerateAuthority(time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnableWorkerIngress(ingressAuthority); err != nil {
-		t.Fatal(err)
-	}
-	api.Config.Handler = s.Handler()
-	api.StartTLS()
-	request := func(method, path, token string, body, result any, want int) {
-		t.Helper()
-		var raw []byte
-		if body != nil {
-			raw, err = json.Marshal(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		r, err := http.NewRequestWithContext(ctx, method, api.URL+path, bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Header.Set("Authorization", "Bearer "+token)
-		resp, err := api.Client().Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != want || resp.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("%s %s returned %d, expected %d with no-store", method, path, resp.StatusCode, want)
-		}
-		if result != nil {
-			var env struct{ Data json.RawMessage }
-			if json.NewDecoder(resp.Body).Decode(&env) != nil || json.Unmarshal(env.Data, result) != nil {
-				t.Fatal("invalid artifact API response")
-			}
-		}
-	}
-	spec, err := appspec.Parse(echoSpec(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newHostedArtifactFixture(t, ctx)
+	client, bucket, store, dsn, s, owner := f.client, f.bucket, f.store, f.dsn, f.server, f.owner
+	org, writer, viewer, foreign, request := f.org, f.writer, f.viewer, f.foreign, f.request
+	ingressAuthority, ingressCA := f.ingressAuthority, f.ingressCA
 	first := bytes.Repeat([]byte{0x4d}, appartifact.ObjectChunkBytes)
 	tail := []byte("verified tail")
 	payload := append(bytes.Clone(first), tail...)
-	manifest := appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
-		{Path: "weights", Size: int64(len(payload)), SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(payload))},
-		{Path: "zero", SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(nil))},
-	}}
-	spec.Artifacts = &manifest
-	// The workload-native probe is an opaque exchange the echo app answers by echoing it.
-	spec.Probe = &appspec.NativeProbe{Send: []byte("native-probe"), Expect: []byte("native-probe"), TimeoutS: 10}
-	proof, err := os.ReadFile("../../apps/starters/websocket/image-proof.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var imageProof appspec.ImageProof
-	if err := json.Unmarshal(proof, &imageProof); err != nil {
-		t.Fatal(err)
-	}
-	spec.Image = fmt.Sprintf("python@sha256:%x", sha256.Sum256(imageProof.Root))
+	spec, imageProof := preparedEchoSpec(t, payload)
+	manifest := *spec.Artifacts
 	root := "/v1/orgs/" + org.ID + "/apps/" + spec.Name + "/artifacts"
 	var status appartifact.UploadStatus
 	request(http.MethodPost, root, writer.Token, manifest, &status, 200)
 	artifact := root + "/" + status.ID
 	// The prepared revision pins one runtime secret version, delivered only to its worker epoch.
-	secretVersion, err := store.CreateOrgSecretVersion(ctx, owner, org.ID, spec.Name, preparedSecretName,
-		func(v appdir.OrgSecretVersion) ([]byte, error) {
-			return appsecret.SealVersion(orgSecretKey, org.ID, v.App, v.Name, v.ID, preparedSecretValue)
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
+	secretVersion := f.createSecretVersion(spec.Name)
 	deploy := map[string]any{"spec": spec, "image_proof": imageProof, "artifact_id": status.ID, "secret_versions": []string{secretVersion.ID}}
 	appPath := strings.TrimSuffix(root, "/artifacts")
 	grant := func(index int, offset int64, body []byte, token string, want int) appartifact.UploadGrant {
@@ -221,7 +72,7 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 		if err != nil {
 			t.Fatal("object PUT failed")
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		_, _ = io.Copy(io.Discard, resp.Body)
 		if resp.StatusCode != want {
 			t.Fatalf("object PUT returned %d, expected %d", resp.StatusCode, want)
@@ -437,7 +288,7 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(ctx)
+	defer func() { _ = db.Close(ctx) }()
 	var verified bool
 	if err := db.QueryRow(ctx, "SELECT artifact_verified_at IS NOT NULL FROM app_worker_enrollment WHERE allocation_id=$1", created.AllocationID).Scan(&verified); err != nil || !verified {
 		t.Fatalf("worker artifact verification was not persisted: %v", err)

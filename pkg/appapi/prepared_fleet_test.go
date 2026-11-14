@@ -1,0 +1,459 @@
+package appapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
+
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+)
+
+// localProcessProvider implements appdir.PreparedRevisionProvider with compiled prepared
+// workers running as local processes. The ledger allocation ID names each process and its
+// Docker labels; the provider reference is what the worker proves during enrollment. A
+// resource keeps running until both the process and every labelled container are gone.
+type localProcessProvider struct {
+	t           *testing.T
+	ctx         context.Context
+	binary, api string
+	mu          sync.Mutex
+	workers     map[string]*compiledWorker // by provider reference
+	creates     []appdir.CreateRequest
+	unenrolled  []*compiledWorker
+	terminated  map[string]int
+}
+
+func newLocalProcessProvider(t *testing.T, ctx context.Context, binary, api string) *localProcessProvider {
+	return &localProcessProvider{
+		t: t, ctx: ctx, binary: binary, api: api,
+		workers: map[string]*compiledWorker{}, terminated: map[string]int{},
+	}
+}
+
+func (p *localProcessProvider) Create(context.Context, appdir.CreateRequest) (appdir.CreateResult, error) {
+	return appdir.CreateResult{}, appdir.ErrNotCreated
+}
+
+// CreatePreparedRevision starts one worker process for the allocation. The process outlives
+// the allocator's call context, as a provider instance would.
+func (p *localProcessProvider) CreatePreparedRevision(_ context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ref := "local-proc-" + req.AllocationID
+	if _, ok := p.workers[ref]; ok {
+		p.t.Errorf("duplicate create for allocation %s", req.AllocationID)
+		return appdir.CreateResult{}, errors.New("duplicate allocation")
+	}
+	if req.Revision == "" || req.ResolvedImage == nil || req.AgentToken != "" {
+		return appdir.CreateResult{}, errors.New("create request is not an exact prepared release")
+	}
+	p.creates = append(p.creates, req)
+	w := startCompiledWorker(p.t, p.ctx, p.binary, p.api, req.AllocationID, ref)
+	p.workers[ref] = w
+	p.unenrolled = append(p.unenrolled, w)
+	return appdir.CreateResult{Ref: ref}, nil
+}
+
+func (p *localProcessProvider) List(context.Context, string) ([]appdir.ProviderResource, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []appdir.ProviderResource
+	for ref, w := range p.workers {
+		running := !w.exited() || len(w.containers()) != 0
+		out = append(out, appdir.ProviderResource{AllocationID: w.allocation, Ref: ref, Running: running})
+	}
+	return out, nil
+}
+
+// Terminate asks the worker to stop; the listing confirms once it and its containers are gone.
+func (p *localProcessProvider) Terminate(_ context.Context, ref string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.terminated[ref]++
+	w, ok := p.workers[ref]
+	if !ok || w.exited() {
+		return nil
+	}
+	if err := w.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// enrollPending relays enrollment for workers created since the last call. The operator does
+// this once the allocation's provider reference is recorded, because the challenge binds it.
+func (p *localProcessProvider) enrollPending() {
+	p.mu.Lock()
+	pending := p.unenrolled
+	p.unenrolled = nil
+	p.mu.Unlock()
+	for _, w := range pending {
+		w.enroll()
+	}
+}
+
+func (p *localProcessProvider) worker(allocation string) *compiledWorker {
+	p.t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w, ok := p.workers["local-proc-"+allocation]
+	if !ok {
+		p.t.Fatalf("no worker for allocation %s", allocation)
+	}
+	return w
+}
+
+// realFleet drives one organization app on real compiled workers through ScaleOnce/Reconcile.
+type realFleet struct {
+	t        *testing.T
+	ctx      context.Context
+	f        *hostedArtifactFixture
+	db       *pgx.Conn
+	provider *localProcessProvider
+	alloc    *appdir.Allocator
+	cfg      appdir.ScalerConfig
+	gw       *testGateway
+	app      string
+	issuer   string
+}
+
+// scale runs one pass and requires its report, relays enrollment for any new worker, then
+// reconciles as RunScaler's next pass would.
+func (r *realFleet) scale(want appdir.ScaleReport) {
+	r.t.Helper()
+	got, err := appdir.ScaleOnce(r.ctx, r.cfg)
+	if err != nil || got != want {
+		r.t.Fatalf("scale pass: got %+v %v, want %+v", got, err, want)
+	}
+	r.provider.enrollPending()
+	if _, err := r.alloc.Reconcile(r.ctx); err != nil {
+		r.t.Fatalf("reconcile: %v", err)
+	}
+	r.requireNoOversubscription()
+}
+
+// allocation returns the single live allocation of a revision.
+func (r *realFleet) allocation(revision string) string {
+	r.t.Helper()
+	var id string
+	var n int
+	if err := r.db.QueryRow(r.ctx, `SELECT min(allocation_id),count(*) FROM app_allocations
+WHERE org_revision_id=$1 AND state IN ('intent','running','unknown','terminating')`, revision).Scan(&id, &n); err != nil || n != 1 {
+		r.t.Fatalf("revision %s live allocations: %d %v", revision, n, err)
+	}
+	return id
+}
+
+// waitServing waits for a ready replica of the allocation, newer than generation `after`,
+// whose gateway path passed at its current generation.
+func (r *realFleet) waitServing(allocation string, after int64) (string, int64) {
+	r.t.Helper()
+	w := r.provider.worker(allocation)
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		var id string
+		var generation int64
+		err := r.db.QueryRow(r.ctx, `SELECT replica_id,generation FROM app_replicas
+WHERE agent_id=$1 AND state='ready' AND gateway_path_generation=generation AND generation>$2`, allocation, after).Scan(&id, &generation)
+		if err == nil {
+			return id, generation
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			r.t.Fatal(err)
+		}
+		if w.exited() || time.Now().After(deadline) {
+			r.t.Fatalf("allocation %s did not serve (exited=%v): %v\n%s", allocation, w.exited(), w.exitErr, w.stderr.String())
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// session admits one granted WebSocket session and returns it with its replica.
+func (r *realFleet) session(message string) (*websocket.Conn, string, string) {
+	r.t.Helper()
+	grant, err := r.f.store.IssueSessionGrant(r.ctx, r.issuer, r.f.org.ID, r.app, 600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	conn, id := r.gw.dialSession(r.t, r.ctx, r.app, grant.Token)
+	requireEcho(r.t, r.ctx, conn, message)
+	var replica, state string
+	if err := r.db.QueryRow(r.ctx, `SELECT replica_id,state FROM app_sessions WHERE session_id=$1`, id).Scan(&replica, &state); err != nil || state != "connected" {
+		r.t.Fatalf("session %s: %q %v", id, state, err)
+	}
+	return conn, id, replica
+}
+
+// endSession closes the client and waits until the replica no longer holds it and has left
+// the recycle, so a later pass sees settled capacity.
+func (r *realFleet) endSession(conn *websocket.Conn, id string) {
+	r.t.Helper()
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+		r.t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		var ended bool
+		var held int
+		var state string
+		if err := r.db.QueryRow(r.ctx, `SELECT s.state='ended',r.held,r.state FROM app_sessions s JOIN app_replicas r ON r.replica_id=s.replica_id
+WHERE s.session_id=$1`, id).Scan(&ended, &held, &state); err != nil {
+			r.t.Fatal(err)
+		}
+		if ended && held == 0 && state != appdir.StateRecycling && state != appdir.StateDraining {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("session %s did not settle: ended=%v held=%d state=%s", id, ended, held, state)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// requireNoOversubscription checks capacity and allocation invariants across the fleet.
+func (r *realFleet) requireNoOversubscription() {
+	r.t.Helper()
+	var overHeld, multiReplica, sharedSession, foreignRevision int
+	if err := r.db.QueryRow(r.ctx, `SELECT
+  (SELECT count(*) FROM app_replicas WHERE held>capacity OR held<0),
+  (SELECT count(*) FROM (SELECT agent_id FROM app_replicas WHERE state IN ('starting','ready','draining','recycling')
+     GROUP BY agent_id HAVING count(*)>1) x),
+  (SELECT count(*) FROM (SELECT s.replica_id FROM app_sessions s JOIN app_replicas p ON p.replica_id=s.replica_id
+     WHERE s.state<>'ended' GROUP BY s.replica_id,p.capacity HAVING count(*)>p.capacity) y),
+  (SELECT count(*) FROM app_replicas p JOIN app_allocations x ON x.allocation_id=p.agent_id
+     WHERE p.org_revision_id IS DISTINCT FROM x.org_revision_id)`).Scan(&overHeld, &multiReplica, &sharedSession, &foreignRevision); err != nil {
+		r.t.Fatal(err)
+	}
+	if overHeld+multiReplica+sharedSession+foreignRevision != 0 {
+		r.t.Fatalf("fleet invariant broken: over-held=%d multi-replica workers=%d oversubscribed replicas=%d cross-revision replicas=%d",
+			overHeld, multiReplica, sharedSession, foreignRevision)
+	}
+}
+
+// releasedExit is the worker's report when its stop receipt and Leave are refused: Release
+// revokes the worker credential before the provider terminates the process.
+const releasedExit = "agent api stopped: 401 Unauthorized"
+
+// requireConfirmedStop waits for the released worker to exit after stopping its own
+// containers, then for reconciliation to confirm termination from the provider listing. The
+// only accepted non-zero exit is the refused receipt of an already released worker.
+func (r *realFleet) requireConfirmedStop(allocation string) {
+	r.t.Helper()
+	w := r.provider.worker(allocation)
+	r.provider.mu.Lock()
+	terminated := r.provider.terminated["local-proc-"+allocation]
+	r.provider.mu.Unlock()
+	if terminated == 0 {
+		r.t.Fatalf("allocation %s stopped without a provider terminate", allocation)
+	}
+	if err := w.waitExit(2 * time.Minute); err != nil {
+		if !strings.Contains(w.stderr.String(), releasedExit) {
+			r.t.Fatalf("worker %s exit: %v\n%s", allocation, err, w.stderr.String())
+		}
+		r.t.Logf("released worker %s exited (%v) after its revoked credential refused the stop receipt", allocation, err)
+	}
+	w.requireNoDockerResources()
+	w.requireQuietStdout()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		if _, err := r.alloc.Reconcile(r.ctx); err != nil {
+			r.t.Fatalf("reconcile: %v", err)
+		}
+		var state, detail string
+		if err := r.db.QueryRow(r.ctx, `SELECT state,detail FROM app_allocations WHERE allocation_id=$1`, allocation).Scan(&state, &detail); err != nil {
+			r.t.Fatal(err)
+		}
+		if state == appdir.AllocTerminated {
+			if detail != "termination confirmed by provider listing" {
+				r.t.Fatalf("allocation %s terminated without a confirmed listing: %s", allocation, detail)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("allocation %s termination was not confirmed: %s %s", allocation, state, detail)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func (r *realFleet) revisionSpec(spec appspec.Spec) ([]byte, string) {
+	r.t.Helper()
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	digest, err := spec.Digest()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return raw, digest
+}
+
+// TestPgDockerPreparedFleetRealWorkers warms revision A on a real compiled worker, keeps a live
+// session pinned to it while candidate B warms on a surge worker, promotes B, sends new
+// sessions to B while the A session keeps echoing, then drains A and confirms its worker
+// process and containers stopped. Everything is driven by ScaleOnce and Reconcile.
+func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
+	binary := os.Getenv("SEMA_TEST_APP_BINARY")
+	if binary == "" || os.Getenv("SEMA_TEST_DOCKER") == "" {
+		t.Skip("set SEMA_TEST_APP_BINARY and SEMA_TEST_DOCKER to run real prepared workers")
+	}
+	// Two workers start an emulated linux/amd64 image on arm64 hosts.
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	defer cancel()
+	f := newHostedArtifactFixture(t, ctx)
+	loopback := httptest.NewServer(f.server.Handler())
+	defer loopback.Close()
+	payload := bytes.Repeat([]byte{0x5a}, appartifact.ObjectChunkBytes+17)
+	spec, imageProof := preparedEchoSpec(t, payload)
+	// Sessions must outlive the candidate's warm-up without traffic-driven keepalive.
+	spec.Session.IdleTimeoutS = 600
+	app := spec.Name
+	artifact := f.uploadArtifact(app, *spec.Artifacts, payload)
+	secret := f.createSecretVersion(app)
+	var deployed appdir.OrgApp
+	f.request(http.MethodPut, "/v1/orgs/"+f.org.ID+"/apps/"+app, f.writer.Token, map[string]any{
+		"spec": spec, "image_proof": imageProof, "artifact_id": artifact.ID, "secret_versions": []string{secret.ID},
+	}, &deployed, 200)
+	revA := deployed.ActiveRevision
+	f.prepareWithCompiledJob(binary, loopback.URL, app, revA)
+
+	provider := newLocalProcessProvider(t, ctx, binary, loopback.URL)
+	alloc, err := appdir.NewAllocator(ctx, appdir.AllocatorConfig{
+		// Nothing renews this fixture controller; the lease outlives the test context.
+		Store: f.store, Provider: provider, Cluster: "prepared-fleet", ID: "fleet-controller", TTL: 20 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgx.Connect(ctx, f.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(context.WithoutCancel(ctx)) }()
+	credential := (&preparedReadinessCheck{t: t, authority: f.ingressAuthority, caPEM: f.ingressCA}).gatewayCredential()
+	issuer, err := f.store.IssueOrgAppSessionKey(ctx, f.owner, f.org.ID, app, "fleet session backend", 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &realFleet{
+		t: t, ctx: ctx, f: f, db: db, provider: provider, alloc: alloc, app: app, issuer: issuer.Token,
+		cfg: appdir.ScalerConfig{Allocator: alloc, MaxAllocations: 4, IdleAfter: time.Hour},
+	}
+	r.gw = startTestGateway(t, ctx, f.store, credential, "fleet-gateway")
+
+	// 1. Warm floor on A: one real worker enrolls, verifies the bundle and passes the gateway path.
+	r.scale(appdir.ScaleReport{Allocated: 1})
+	allocA := r.allocation(revA)
+	replicaA, _ := r.waitServing(allocA, 0)
+	r.scale(appdir.ScaleReport{})
+
+	// 2. A live session through the gateway and worker ingress is pinned to A.
+	connA, sessionA, routed := r.session("A-1")
+	if routed != replicaA {
+		t.Fatalf("first session reached %s, want A replica %s", routed, replicaA)
+	}
+	r.scale(appdir.ScaleReport{})
+
+	// 3. Stage B. It cannot warm until prepared; then exactly one surge worker warms it.
+	specB := spec
+	specB.Session.IdleTimeoutS++
+	rawB, digestB := r.revisionSpec(specB)
+	opB, err := f.store.StageOrgDeploymentWithImageProof(ctx, f.writer.Token, f.org.ID, app, "fleet-b", rawB, digestB,
+		[]string{secret.ID}, &imageProof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revB := opB.RevisionID
+	r.scale(appdir.ScaleReport{Unallocatable: 1})
+	f.prepareWithCompiledJob(binary, loopback.URL, app, revB)
+	r.scale(appdir.ScaleReport{CandidateAllocated: 1})
+	allocB := r.allocation(revB)
+	if allocB == allocA {
+		t.Fatal("the candidate reused the active revision's allocation")
+	}
+	if _, err := f.store.PromoteOrgDeployment(ctx, f.writer.Token, f.org.ID, app, opB.ID); !errors.Is(err, appdir.ErrCandidateUnready) {
+		t.Fatalf("promoted before the surge worker served: %v", err)
+	}
+	replicaB, generationB := r.waitServing(allocB, 0)
+	requireEcho(t, ctx, connA, "A-2 while B warms")
+	r.scale(appdir.ScaleReport{})
+
+	// 4. Promote through the API. New sessions reach B; the A session keeps echoing.
+	f.request(http.MethodPost, "/v1/orgs/"+f.org.ID+"/apps/"+app+"/deployments/"+opB.ID+"/promote", f.writer.Token, nil, nil, 200)
+	requireEcho(t, ctx, connA, "A-3 after promotion")
+	connB, sessionB, routed := r.session("B-1")
+	if routed != replicaB {
+		t.Fatalf("post-promotion session reached %s, want B replica %s", routed, replicaB)
+	}
+	// The busy A worker is stale but kept for its pinned session; B's demand needs no new worker.
+	r.scale(appdir.ScaleReport{})
+	if provider.worker(allocA).exited() {
+		t.Fatal("the A worker stopped while its pinned session was live")
+	}
+	requireEcho(t, ctx, connA, "A-4 after a scale pass")
+
+	// 5. The A session ends; A drains, and its worker stops its own containers and exits.
+	r.endSession(connA, sessionA)
+	r.scale(appdir.ScaleReport{ReleasedStale: 1})
+	r.requireConfirmedStop(allocA)
+	requireEcho(t, ctx, connB, "B-2 after A drained")
+
+	// 6. B recycles after its session and serves the next new session too.
+	r.endSession(connB, sessionB)
+	replicaB2, _ := r.waitServing(allocB, generationB)
+	connB2, sessionB2, routed := r.session("B-3")
+	if routed != replicaB2 {
+		t.Fatalf("later session reached %s, want B replica %s", routed, replicaB2)
+	}
+	r.endSession(connB2, sessionB2)
+	r.scale(appdir.ScaleReport{})
+
+	// 7. Exactly two creates, one per revision, and no orphan or duplicate ledger rows.
+	r.requireExactCreates(map[string]string{allocA: revA, allocB: revB})
+
+	// 8. The operator releases the last worker; it too stops cleanly with nothing left behind.
+	if err := alloc.Release(ctx, allocB); err != nil {
+		t.Fatal(err)
+	}
+	r.requireConfirmedStop(allocB)
+	r.gw.close()
+}
+
+// requireExactCreates checks the provider saw one create per expected allocation and the
+// ledger holds no orphan or extra allocation.
+func (r *realFleet) requireExactCreates(want map[string]string) {
+	r.t.Helper()
+	r.provider.mu.Lock()
+	creates := append([]appdir.CreateRequest(nil), r.provider.creates...)
+	r.provider.mu.Unlock()
+	if len(creates) != len(want) {
+		r.t.Fatalf("provider creates: %d, want %d", len(creates), len(want))
+	}
+	for _, c := range creates {
+		if want[c.AllocationID] != c.Revision {
+			r.t.Fatalf("create %s for revision %s was not expected", c.AllocationID, c.Revision)
+		}
+	}
+	var rows, orphans int
+	if err := r.db.QueryRow(r.ctx, `SELECT count(*),count(*) FILTER (WHERE orphan) FROM app_allocations WHERE cluster='prepared-fleet'`).Scan(&rows, &orphans); err != nil {
+		r.t.Fatal(err)
+	}
+	if rows != len(want) || orphans != 0 {
+		r.t.Fatalf("ledger rows %d (orphans %d), want %d", rows, orphans, len(want))
+	}
+}

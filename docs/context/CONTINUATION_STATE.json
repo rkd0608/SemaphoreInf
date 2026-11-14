@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-13: commits 3e1af21 (CORE-02 checkpoint) and 2ef63a0 (CORE-03a WebSocket hardening) are on checkpoint/2026-11-08-black-box-platform, not pushed. CORE-05 part 1 is in the working tree, uncommitted: the prepared (dedicated-worker) scaler now warms exactly one surge worker per staged candidate (AllocateCandidateSurge; active <= max_replicas, candidate <= 1, app <= max_replicas+1; SurgeRefused at the cluster cap), rechecks the revision role under the allocation lock, releases prepared workers by revision role (neither active nor staged candidate, app inactive or suspended) only when empty, counts held sessions only on the active revision, keeps warmth while paused, retires idle replicas by revision, and promotion requires the same gateway-path probe as admission. Two real-PostgreSQL fleet tests cover warm floor, surge, role refusals, probe-gated promotion, pinned sessions through promotion, supersession, cancellation, surge refusal, pause/suspend/resume, queued scale-up and idle retirement; a mutation on the held-session filter is caught. Full PostgreSQL/MinIO/Docker suite passed; all local jobs settled. Real compiled CPU workers have not yet run this path. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
+  "status": "2026-11-13: commits 3e1af21 (CORE-02 checkpoint) and 2ef63a0 (CORE-03a WebSocket hardening) are on checkpoint/2026-11-08-black-box-platform, not pushed. CORE-05 part 1 is committed as 3d9c98f (not pushed): the prepared (dedicated-worker) scaler now warms exactly one surge worker per staged candidate (AllocateCandidateSurge; active <= max_replicas, candidate <= 1, app <= max_replicas+1; SurgeRefused at the cluster cap), rechecks the revision role under the allocation lock, releases prepared workers by revision role (neither active nor staged candidate, app inactive or suspended) only when empty, counts held sessions only on the active revision, keeps warmth while paused, retires idle replicas by revision, and promotion requires the same gateway-path probe as admission. Two real-PostgreSQL fleet tests cover warm floor, surge, role refusals, probe-gated promotion, pinned sessions through promotion, supersession, cancellation, surge refusal, pause/suspend/resume, queued scale-up and idle retirement; a mutation on the held-session filter is caught. Full PostgreSQL/MinIO/Docker suite passed; all local jobs settled. CORE-05 part 2 (2026-11-13, not committed): real-worker fleet qualification passed locally. pkg/appapi/prepared_fleet_test.go TestPgDockerPreparedFleetRealWorkers uses an in-test localProcessProvider (appdir.PreparedRevisionProvider) that launches compiled `sema-app prepared-worker --identity local-test --enroll-stdio` workers enrolled through compiled `sema-app worker-relay`, on PostgreSQL 17.11, MinIO and Docker, driven only by ScaleOnce/Reconcile with exact reports: warm floor on A, a WebSocket session through a gateway and worker-ingress mTLS pinned to A, staged B unallocatable until prepared then one surge worker warmed and gateway-path probed, promotion via API, new sessions on B while the A session kept echoing, A released as stale only after its session ended, its worker exited and left no container/volume/network, and termination was confirmed by the provider listing; B recycled and served again; operator release of B confirmed the same way. Two workers, two creates, no duplicate/orphan/oversubscription. Passed with -race (about 30 s); a held-session mutation is caught at the post-promotion pass. Findings: a released worker exits 1 because Release revokes its credential before Terminate (stop receipt and Leave return 401; containers are still removed); SIGTERM can cut short an in-flight retirement, and the shutdown path finishes the removal. Shared helpers were extracted (pkg/appapi/compiled_worker_test.go, hosted_artifact_fixture_test.go) and used by runCompiledBootstrap and TestPgHostedArtifactUploadOnMinIO. go build/vet and the full go test -race ./... with PostgreSQL/MinIO/Docker and the compiled binary passed; golangci-lint is clean on the changed files (pgx imports in those tests carry a justified nolint:depguard). All local jobs settled. The user allowed work past 90% of the 5-hour limit; never switch to paid credits. Curated evidence was pruned on 2026-11-13 to fixed records (verification reports, migrations, ADRs, run results) to fit the 64 KB packet limit; source code and living docs are pinned by commits 3e1af21, 2ef63a0 and 3d9c98f instead of per-file hashes.",
   "blocker": "No active blocker for local work. Backlog: the hosted CPU run (user setting up a Route 53 domain and a PKCE-S256 OIDC client; then pins, freeze, dry run and explicit approval with fresh process-only credentials). Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
   "next_steps": [
-    "CORE-05 part 1 (prepared fleet logic) awaits the user's OK to commit. Next: the real-worker fleet qualification: two or more compiled `sema-app prepared-worker` processes with Docker replicas, MinIO artifacts, worker ingress mTLS and a gateway, driven by the scaler through an in-test local process provider, with a live WebSocket session pinned to revision A while B warms on the surge worker and is promoted, then A drains and is released. After that: CORE-05a reconciliation hardening, CORE-03b WebRTC signaling, closing CORE-01a/c/d, and test hygiene (175 golangci-lint and 117 ruff findings in older files; CI lane for PostgreSQL, MinIO and Docker). Backlog: the hosted CPU run.",
+    "CORE-05 real-worker fleet qualification is done locally (uncommitted; see docs/verification/local-prepared-fleet.md). Next: decide on committing it; then CORE-05a reconciliation hardening (provider pagination, authoritative absence, duplicate quarantine; consider whether a released worker should be able to record its stop before credential revocation), CORE-03b WebRTC signaling, closing CORE-01a/c/d, and test hygiene (175 golangci-lint and 117 ruff findings in older files; CI lane for PostgreSQL, MinIO and Docker). Backlog: the hosted CPU run.",
     "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
     "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
     "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
@@ -96,11 +96,6 @@
       "claim": "Scope control; decisions through 2026-11-07 evening: pause MiniCPM Gate A, build the general platform and o..."
     },
     {
-      "path": "docs/context/STATUS.md",
-      "sha256": "9e518c44962230550c0a4b1b0788fb4f19425d4a082a94cc52125bab12b2bc5a",
-      "claim": "Latest prepared-worker bootstrap and readiness proofs and prior evidence."
-    },
-    {
       "path": "docs/verification/resident-session-release.md",
       "sha256": "b499fd7a0aa0a3be23c190c42e755d2a875a165fb6e920de92f3ac36e4f646e3",
       "claim": "Release design, H100 gates through v0.55 (first native release PASS), diagnoses and patches 0054-0056."
@@ -141,29 +136,9 @@
       "claim": "B2-B4 CPU proofs and B5 executable preflight complete locally; real run approval/canaries/GPUs remain. Upda..."
     },
     {
-      "path": "pkg/appspec/appspec.go",
-      "sha256": "0bd84fa783dc494e9e05efa470a977768a50d6b1e6d239ebcd923e45ef7a3065",
-      "claim": "Canonical spec digest binds the optional artifact manifest and optional native probe, and preserves specs without them."
-    },
-    {
       "path": "docs/verification/black-box-app-spec.md",
       "sha256": "088ac4b3e918b5f61dfda86737d046f8afbc90134f3f2e46cf33bec64e49e690",
       "claim": "Local B1 implementation, passing full Go race suite and vet; B2-B5 limits and next path."
-    },
-    {
-      "path": "docs/context/README.md",
-      "sha256": "e35b5a9879b234dd0bcacfd8b4759cb791afc639765e83baab1e763171101b73",
-      "claim": "Context index links the enrollment, delivery and epoch-bound readiness proof."
-    },
-    {
-      "path": "pkg/agent/app_replica.go",
-      "sha256": "3c66bc8c6f1edd61f33547724b6f257a7a11d1a3f30801552ea04fc68829d1fa",
-      "claim": "Exact worker verifies launch inputs, can restart under reuse, and optionally confines the app to an egress-denied internal network."
-    },
-    {
-      "path": "pkg/agent/app_replica_test.go",
-      "sha256": "9fc7ec257e638e32975b313ba98a38706edaac3a894d4d5e59de3f2c08e8ad5d",
-      "claim": "CPU lifecycle verifies reuse health checks preserve the process and forced restart replaces it. Prior Docker proof remains recorded."
     },
     {
       "path": "docs/verification/black-box-app-replica.md",
@@ -249,11 +224,6 @@
       "path": "docs/adr/0058-app-registry-and-deploy-api.md",
       "sha256": "2b78c3decdb07d0ac8583bb244621e2d63802bf5a42289db1dd7f44135d8cc16",
       "claim": "ADR-058 app registry, tenant keys, deploy API, private registry pulls."
-    },
-    {
-      "path": "docs/quickstart.md",
-      "sha256": "5494415772bce419bb467b763b4d817bc9517e91f6f6d373d71ab186494bcc18",
-      "claim": "Quickstart including the optional native probe spec field."
     },
     {
       "path": "docs/plan/12-scoped-roadmap.md",
@@ -361,11 +331,6 @@
       "claim": "ADR-061 session-demand scaling."
     },
     {
-      "path": "cmd/sema-app/durable.go",
-      "sha256": "5781833d2db755d3206bc98d2abca7a53cb89d6bf1239a2dfa336968293b2bc5",
-      "claim": "Default migrations through 0030, EC2 verifier, launcher and artifact credentials via process-only keys or instance role, controller providers."
-    },
-    {
       "path": "docs/verification/s4-4-load-harness.md",
       "sha256": "3b866c1c6d93894adf90321b8510965de59aeb3e7c91f6a32f24ee4c906f8c43",
       "claim": "S4.4 PASS: harness unit + real-fleet proof (2 runs)."
@@ -376,19 +341,9 @@
       "claim": "ADR-062 harness design."
     },
     {
-      "path": "pkg/directory/appdir/registry.go",
-      "sha256": "a34c72341280f3142bf52b437b59d62836e188fdd5d38656c22300be963d3f84",
-      "claim": "Registry claims distinguish local runtime secret references without serializing values."
-    },
-    {
       "path": "docs/verification/s4-5-campaign-proposal.md",
       "sha256": "bba23438d441c8f494198420625b7c3a388579342401fe2c355f861e78e7d547",
       "claim": "S4.5 proposal; blockers closed; plans; approval pending."
-    },
-    {
-      "path": "pkg/directory/appdir/agent.go",
-      "sha256": "3be76f85bdeaa258fbb337570c371049e50d4da13c1f467bb59197a6fe7e12de",
-      "claim": "The trusted agent waits for drained holds and performs a process restart before opening a fresh generation."
     },
     {
       "path": "docs/verification/s45-fleet-result-20261108.md",
@@ -436,11 +391,6 @@
       "claim": "Plan 13; S4.5 stopped for scope review."
     },
     {
-      "path": "TASKS.md",
-      "sha256": "87a7fcf4eb08437cbfc601eea31960b7391918c460e2eb85c96c0948034b9f30",
-      "claim": "Task board records local allocation-bound worker enrollment and delivery."
-    },
-    {
       "path": "tools/agent_harness.py",
       "sha256": "11ed6a5faa3c78d86d9a659d2a5feb550338c4e912f74ee2e601f243154d7280",
       "claim": "Short native launch prompt, session-bound claim, and locked recovery of dispatch before launch admission."
@@ -459,11 +409,6 @@
       "path": "docs/plan/14-s5-pilot-readiness.md",
       "sha256": "7b64eb8cbdc407c170e4d07f7c3129e7dd4fdd5c8b93d8af5818f07ff6c6739e",
       "claim": "Selected internal Moshi rehearsal, hardware proposal, CPU evidence and open external acceptance."
-    },
-    {
-      "path": "pkg/appapi/pilot_test.go",
-      "sha256": "407889338dab5b8bbdf97a4c4c26e4a678264eb248b75d45dda6bac00c26ea71",
-      "claim": "PostgreSQL-backed check of tenant WebSocket admission, capacity refusal and tenant-scoped usage reports."
     },
     {
       "path": "infra/validation/s5_moshi.py",
@@ -521,26 +466,6 @@
       "claim": "Additive organization, credential, invitation, secret binding, and audit schema."
     },
     {
-      "path": "pkg/directory/appdir/organizations.go",
-      "sha256": "b655ed0f711d99c4231a3e00c18ae4fa5c001e71a358136f8acaea7573ef3c9b",
-      "claim": "Directory applies tenant authorization, app scopes and archive checks to artifact access."
-    },
-    {
-      "path": "pkg/appapi/organizations.go",
-      "sha256": "531e5208972ab5df2d443ade9c38bcf8c1b836d083a0d8cefaae09052a672ac8",
-      "claim": "Deployment checks exact completed artifact reuse in the hosted object mode."
-    },
-    {
-      "path": "pkg/appapi/organizations_test.go",
-      "sha256": "fdbf01f7728e6f7fdc95b749c057393361d8ab76d8a91d2b44e6a699060d2b64",
-      "claim": "PostgreSQL verifies organization onboarding and authorization, competing owner transfers, and audited membership changes."
-    },
-    {
-      "path": "cmd/sema-app/organizations.go",
-      "sha256": "38bc01e724df0e3d7cddc381270cc8e3a44130a8dc63b188e7a424a4b8032b93",
-      "claim": "Staged deploy sends an optional artifact ID and shares the configured organization API client."
-    },
-    {
       "path": "docs/verification/local-deployment-staging.md",
       "sha256": "b9ee7184a12c9e5695361c0f8d8e8992df878e2ce5c1723e66f172786fad0b66",
       "claim": "Local rollout, rollback, pause, suspend and resume walkthrough and verification."
@@ -551,49 +476,9 @@
       "claim": "Immutable revision and operation schema."
     },
     {
-      "path": "pkg/directory/appdir/deployments.go",
-      "sha256": "bd439f9f1556ed4f0220df9071198b12bf5d606e914d224924d06c11dae0afd9",
-      "claim": "Deployment and revision detail reads include safe startup failure metadata."
-    },
-    {
-      "path": "pkg/directory/appdir/sessions.go",
-      "sha256": "122f1019888bf53cfeb76de85a1d06b3db8f507e330c9bc7886e00185976f2fe",
-      "claim": "Atomic admission and metering, pre-dial fencing and contact recording, and drain on incomplete setup."
-    },
-    {
-      "path": "pkg/directory/appdir/deploy_admission_test.go",
-      "sha256": "20f91a7ff721701c07ec370e204f33d9249404bf66d2eea4748d72854c9ee0c3",
-      "claim": "Queued admission regression."
-    },
-    {
-      "path": "pkg/appapi/deployments.go",
-      "sha256": "4017eb8a1880bf76317c217db9a3e653c2b00c2e23f57fde7f40990075b0135a",
-      "claim": "Revision startup log route preserves app-log permission and disables caching."
-    },
-    {
-      "path": "pkg/appapi/deployments_test.go",
-      "sha256": "85235b8a0d01ac1f7f8cd2111c53c1d3c08582debb24ab184fc549d66274339b",
-      "claim": "Postgres deployment lifecycle regression."
-    },
-    {
       "path": "infra/migrations/0012_local_rollout_workers.sql",
       "sha256": "c6263f78239270d49430770d5995a5ebb6db478ced628a35eefbb61c97a2ba95",
       "claim": "Revision-bound worker and rollout state migration."
-    },
-    {
-      "path": "pkg/directory/appdir/local_rollouts.go",
-      "sha256": "471c66e36b07d588aa0e45ec01f01832bb77140a64b9b54ecbca7e8fe0f2de08",
-      "claim": "Exact local revision claims carry the secret requirement alongside image and spec."
-    },
-    {
-      "path": "pkg/appapi/local_rollout_test.go",
-      "sha256": "6a2988214b962077e219a5d775213553c8b51a97eea9d4fc01b2d8f5a89a7cdf",
-      "claim": "Real local PostgreSQL and Docker prove image, artifact, pinned secrets, reports, fresh processes, and cleanup together."
-    },
-    {
-      "path": "pkg/appsecret/appsecret.go",
-      "sha256": "93dc0d4fae61f6924976e7d45d62e9f364a611d6b72e85374343168eb5d7bada",
-      "claim": "Authenticates local sealed values against organization, app, name, and version for a single launch."
     },
     {
       "path": "infra/migrations/0013_local_rollback.sql",
@@ -601,29 +486,9 @@
       "claim": "Rollback source identity and secret version validity metadata."
     },
     {
-      "path": "pkg/directory/appdir/deployments_test.go",
-      "sha256": "cfab077eac7bd3b81bcb219c8a37c4ced4f6b735c1b8a51bb9e57e3fc01b8bb6",
-      "claim": "PostgreSQL evidence for rollback permission and disabled historical secret refusal."
-    },
-    {
-      "path": "cmd/sema-app/organizations_test.go",
-      "sha256": "85827de488d3caaedbe6e72531d5d73d6786354a81f29c46b714ad854a59229c",
-      "claim": "CLI verifies exact image proof on initial deploy and staging."
-    },
-    {
       "path": "infra/migrations/0014_local_traffic_controls.sql",
       "sha256": "58ba89f68f1a03dd7edc2a3931c0036ce057a35ad0b034125bc9e9ffd73f7e0f",
       "claim": "Durable admission mode and local retiring replica state."
-    },
-    {
-      "path": "pkg/directory/appdir/traffic.go",
-      "sha256": "ba3f4ff7ade92ae801a7b4c7050465f0a4cf5227ababa094a1d1ba3943dc9515",
-      "claim": "Scoped, audited pause, suspend and resume under app authority lock."
-    },
-    {
-      "path": "pkg/directory/appdir/traffic_test.go",
-      "sha256": "9a14a656ced52754c24476403069bd50fac659c32dfb87f66076d1da959082ec",
-      "claim": "PostgreSQL evidence for queued pause and epoch-fenced suspension cleanup."
     },
     {
       "path": "docs/verification/local-organization-operations.md",
@@ -636,39 +501,9 @@
       "claim": "Tenant and app index for organization usage reconciliation."
     },
     {
-      "path": "pkg/directory/appdir/operations.go",
-      "sha256": "6bdaf3d5bea2070bafa7299e7f62577e4eb7af1783c977a655599295d72c6192",
-      "claim": "Tenant-scoped app status, log snapshots and usage query projections."
-    },
-    {
-      "path": "pkg/appapi/operations.go",
-      "sha256": "2e34f44bbc6119e2b60875e7a3232546d877662c14e63438d361b4c6f294d80f",
-      "claim": "Organization status, log snapshots, usage totals and usage report routes."
-    },
-    {
-      "path": "pkg/appapi/operations_test.go",
-      "sha256": "e773b1c18625763f0d75181baff3012448496a019338f8c36d09c880221f8afd",
-      "claim": "PostgreSQL verifies operations and reporting isolation, exact UTC boundaries, and ledger reconciliation."
-    },
-    {
       "path": "infra/migrations/0016_org_usage_window.sql",
       "sha256": "94dfb566b20fa7eefd6ee618d31a2b5a325a78f91b845834fc5be39fbd3ad27f",
       "claim": "Tenant and end-time index for bounded usage reporting."
-    },
-    {
-      "path": "pkg/directory/appdir/usage_report.go",
-      "sha256": "34edaae9ac378c1755d83719ba30ea724ee715ffe6cedb4126c7fb210edd8fe3",
-      "claim": "Scoped, bounded half-open UTC usage report derived from settled rows."
-    },
-    {
-      "path": "pkg/directory/appdir/usage_report_test.go",
-      "sha256": "73b4da07e50644dd40c913bdef0c65e3eff4e93eda832181e7f6f61ac59beaae",
-      "claim": "PostgreSQL regression for stable ordering, whole-session attribution and exact row limit."
-    },
-    {
-      "path": "pkg/appapi/usage_report.go",
-      "sha256": "2390e9546403d072b34aced74e51e0bbe96f3261b54d660264859169731bea49",
-      "claim": "UTC window validation, JSON and CSV endpoints, and spreadsheet text escaping."
     },
     {
       "path": "docs/plan/17-owned-gpu-workers.md",
@@ -676,24 +511,9 @@
       "claim": "Planning proposal for SemaphoreInf-owned GPU workers, qualified milestones, and coverage of Reactor's public documentation."
     },
     {
-      "path": "docs/plan/18-platform-blueprint.md",
-      "sha256": "188394f540bed585e1719682ff07135ecdc200e6a00e5f187055cb8fa4fec41f",
-      "claim": "Blueprint records verified local enrollment and open live provider qualification."
-    },
-    {
       "path": "docs/verification/local-session-grants.md",
       "sha256": "911e3a38ce98cacd94a1faea2dfb13234c89fc6f950bff6f3d170059520e6139",
       "claim": "Real PostgreSQL lost replies, gateway races, operator duration, and CPU process replacement after a touched handshake under reuse."
-    },
-    {
-      "path": "pkg/appapi/session_grants_test.go",
-      "sha256": "8b9addac1cab9fdb7d6a8d40d391cbc9626712f0aa45ec1ee1328d3b1779d3ae",
-      "claim": "Two gateway subprocesses verify grant races, both handshake failures, capacity refusal during drain, and exact usage."
-    },
-    {
-      "path": "pkg/directory/appdir/session_grants_test.go",
-      "sha256": "8a8313544290ee7bde323003342b12705b402e2c6fb82ec844d8b21e25389f1b",
-      "claim": "Real PostgreSQL and WebSockets verify lost commit reply, dial intent, abandoned holds, fencing and fresh CPU process before readmission."
     },
     {
       "path": "infra/migrations/0017_app_session_grants.sql",
@@ -701,39 +521,14 @@
       "claim": "Schema for one-use session grants, waiter deduplication, and operator-held limits."
     },
     {
-      "path": "pkg/appapi/hosted_identity.go",
-      "claim": "Hosted OIDC callback shares verified identity across browser and CLI with separate credential domains and browser Origin checks.",
-      "sha256": "b2b5a1a2c3dc618e1a931767a719d1c3e85e88bb0f82a57c3194b9850d1d6b4d"
-    },
-    {
-      "path": "pkg/directory/appdir/hosted_identity.go",
-      "claim": "PostgreSQL binds CLI codes to verified internal identities and consumes them atomically with session creation.",
-      "sha256": "63ca0983a82adc20d1b950c60bae58fb43977362c31ad5027e8910e2ae494d52"
-    },
-    {
       "path": "infra/migrations/0018_app_hosted_identity.sql",
       "claim": "Additive issuer-subject identity, browser login state, and hosted session schema preserving local identities.",
       "sha256": "ab519c61caee9e44494b067976a21a0b790e4552b937af944bf57e58b49925e3"
     },
     {
-      "path": "pkg/appapi/hosted_identity_test.go",
-      "claim": "PostgreSQL and TLS OIDC verify browser and CLI binding, denial, replay, current identity, organization permissions, and revocation.",
-      "sha256": "139d94fa24299f56d27ffb9b0a768c333f8b66f6e1bf9f863789980c15d3bdd4"
-    },
-    {
       "path": "docs/verification/local-hosted-identity.md",
       "claim": "Configuration and local OIDC browser and CLI proof, including PostgreSQL, macOS Keychain, and four architecture builds.",
       "sha256": "28ca80562a39255b35a6670ecf91f9ef176604d13717bf233a91637b0ae4c630"
-    },
-    {
-      "path": "pkg/directory/appdir/organization_archive.go",
-      "claim": "Durable organization archive request, drain status, resource checks and reconciliation.",
-      "sha256": "052cb4e2b4bb62ce3089e4516fd90c9915d49a1e811880c99d484dbf41c19d36"
-    },
-    {
-      "path": "pkg/directory/appdir/organization_archive_test.go",
-      "claim": "PostgreSQL archive waits for confirmed local reap and terminal simulated allocation state.",
-      "sha256": "3f9e741f2612dc4edc880d3dbe91b3c65d5208f8b37800b5c2d3ee8818f1ad30"
     },
     {
       "path": "infra/migrations/0019_app_organization_archive.sql",
@@ -746,44 +541,14 @@
       "sha256": "6b099b7b645187527687676cabd9d77739a2f3e927be27d2b877e130c2ab5faf"
     },
     {
-      "path": "pkg/directory/appdir/organization_invites.go",
-      "claim": "Scoped invitation lifecycle, metadata listing, and serialization with redemption.",
-      "sha256": "e46d7ce3d81f3c15a027bfdb7ae40afb8875abd2c592a082a7a6d314bc886723"
-    },
-    {
-      "path": "pkg/appapi/invitations_test.go",
-      "claim": "PostgreSQL verifies migration compatibility, invitation replacement, cancel and redeem race, role boundaries, and redaction.",
-      "sha256": "ed8f996cab9e4fa589461f1c2d293ad017ba3a3008ddc7fc0cf4998f2708705e"
-    },
-    {
       "path": "infra/migrations/0020_app_invitation_lifecycle.sql",
       "claim": "Additive cancellation timestamp, replacement link and pagination index.",
       "sha256": "2d1a9343c6068d1fe2dc4fdfa7fbb67c7c3b6ef32a9c1a7fe5657658d016e968"
     },
     {
-      "path": "pkg/directory/appdir/organization_keys.go",
-      "claim": "Service-key rotation preserves app scope and legacy read access, with optional overlap and last-use metadata.",
-      "sha256": "f044b48802da61983734eb0b8148b1445c840a1505c220c934f560f35cc7d598"
-    },
-    {
-      "path": "pkg/directory/appdir/organization_audit.go",
-      "claim": "Audit stores server-owned request IDs and results alongside actor, action and target.",
-      "sha256": "becd8d0819a5b3284e0ad8c761f8a8bb6c78286314bf220d1399705aa93b1352"
-    },
-    {
-      "path": "pkg/appapi/service_key_rotation_test.go",
-      "claim": "PostgreSQL verifies rotation concurrency, scope, overlap, grant refusal, and audit correlation.",
-      "sha256": "38f01716a0fafad41859275eb744fb4e6a7c44f3368b0a6ad20bedbcb30c6cbc"
-    },
-    {
       "path": "infra/migrations/0021_app_service_key_rotation_audit.sql",
       "claim": "Adds service-key successor metadata and audit result and request ID.",
       "sha256": "cff721944cc6a5809b6b3c9b558cde1c1bd59e9bfb6144ae8935db1ba2d2aa52"
-    },
-    {
-      "path": "pkg/appapi/service_key_permissions_test.go",
-      "claim": "PostgreSQL verifies separate read scopes, app-bound JSON and CSV, migration replay, owner-only archive and last use.",
-      "sha256": "d398e2ee15fa34ebb24b34df6748841c1bfbaed00f8ebc907ec6737026e89107"
     },
     {
       "path": "infra/migrations/0022_app_service_key_permissions.sql",
@@ -796,16 +561,6 @@
       "sha256": "b0349700aa6538f622c3a407bad3712393416e386e2e048e9f71686e926f5cf3"
     },
     {
-      "path": "pkg/directory/appdir/session_grants.go",
-      "claim": "Transactional grant checks, issuer fences, quota locks and operator duration policy.",
-      "sha256": "370f50ada5245bff0f50e964420075f97dca8c105be6883845e9e760840ca064"
-    },
-    {
-      "path": "AGENTS.md",
-      "claim": "Project guidance for native stopped-writer recovery and verified local cleanup settlement.",
-      "sha256": "25af36f33937358af3dc530b09c0f4b8ab207bb23b350a5ca2bf6e8358cecd45"
-    },
-    {
       "path": ".codex/hooks.json",
       "claim": "Project hook configuration includes the native wait result verifier for stopped-writer recovery.",
       "sha256": "4101ed6501468ff5d7245e4d6754d25e293c30111a131b81e4865340103ca5ac"
@@ -814,11 +569,6 @@
       "path": "infra/migrations/0024_app_revision_image_identity.sql",
       "claim": "Stores the resolved image identity on immutable organization revisions.",
       "sha256": "54c82cc7243d5ce9796219666b3a640d640630abc6543c23c0a4e6494259cc9a"
-    },
-    {
-      "path": "pkg/appapi/release_image_test.go",
-      "claim": "PostgreSQL verifies large valid indexed proofs and refuses invalid, foreign and disabled revisions.",
-      "sha256": "72a04cede763ba0b625697a9dce904370cde8946f1a73637ddbccb08fb6f2467"
     },
     {
       "path": "docs/verification/local-exact-image.md",
@@ -831,41 +581,6 @@
       "sha256": "05bf31d0d7de1aac59d5d9115c4572525c0dd118460426d815ce555965388e51"
     },
     {
-      "path": "pkg/appspec/artifacts.go",
-      "claim": "Canonical sorted manifest and bounded, validated file entries.",
-      "sha256": "80f1ded7bf19ceb4ae10b8fda49bc191d25fc2b5f231fa6f03b6c4640f4a0a28"
-    },
-    {
-      "path": "pkg/appspec/artifacts_test.go",
-      "claim": "Verifies canonical spec binding, mount path pinning and path rejection.",
-      "sha256": "5820113ec3bcf1d147fc3f5d452af46470799a0ee3b98f61468a70519fcc6e72"
-    },
-    {
-      "path": "pkg/appartifact/local.go",
-      "claim": "Offline preparation and signed object preparation share verification and atomic worker-store publication.",
-      "sha256": "d52c4f9fb59563bed876c7fa45967ab8c121c15c942d7331e0f5b0a1325deee5"
-    },
-    {
-      "path": "pkg/appartifact/local_test.go",
-      "claim": "Checks local artifact publication, incomplete and unlisted entries, symlinks, scope and concurrent publishers.",
-      "sha256": "c47d6913ef7d1a0a486de9247353385beef390cd8d5f4729689347d5555c884f"
-    },
-    {
-      "path": "cmd/sema-app/artifacts.go",
-      "claim": "CLI supports enrolled CPU jobs and allocation-bound worker artifact materialization.",
-      "sha256": "d35ab5742843cd00906fa1eb5207b7a7d9e081b835b7768acb9e58a4634629a2"
-    },
-    {
-      "path": "cmd/sema-app/main.go",
-      "claim": "Existing local gateway and replica factory share image and artifact options with app run.",
-      "sha256": "5dd476267d744e29664a94b97f3dbfe389012bb0e9e4cd0d2c183df2d064e0d5"
-    },
-    {
-      "path": "pkg/appapi/server.go",
-      "claim": "Registers worker enrollment routes when an independent verifier is configured.",
-      "sha256": "33c3bacf5144d69cbd082bf3e18403aa1fcc466bc378dfd8bfae8610d886fc08"
-    },
-    {
       "path": "docs/verification/local-startup-reports.md",
       "claim": "Durable phase and log proof and the later secret-bearing startup policy.",
       "sha256": "fb537256d6cf8380793d97b503e326540e9cf27bec1190f249e88951392fcf2d"
@@ -876,59 +591,9 @@
       "sha256": "ca400d5f1e1e682880c0c6e6d8e07911ece6811c553798df8b35ddd687f1e143"
     },
     {
-      "path": "pkg/appcontrol/startup.go",
-      "claim": "Local startup phases include runtime secret delivery.",
-      "sha256": "98d10631a1b7bc230e0284d693ee68ec63bc02a3700bd0b5c521960a5701a797"
-    },
-    {
-      "path": "pkg/agent/engine_restart.go",
-      "claim": "Reauthorizes local pinned secrets after stopping the old process and before relaunch.",
-      "sha256": "125e781c2651d69d2c474bc888b9e76eaa8225a9b309e84d17175953ef8473c0"
-    },
-    {
-      "path": "pkg/directory/appdir/startup_reports.go",
-      "claim": "Fenced atomic startup report writes, revision metadata, and a logs-scoped read.",
-      "sha256": "f4e6d1b3237578df4b996a67a7a92b79a172f07e705a373757c1b06886dc0b02"
-    },
-    {
-      "path": "pkg/directory/appdir/startup_reports_test.go",
-      "claim": "PostgreSQL verifies interruption and epoch fencing retain the last startup phase after cleanup.",
-      "sha256": "b57bb10af29e26529ae34a3725cfba332f5d7869218795004b7e928ff686df8c"
-    },
-    {
       "path": "docs/verification/local-runtime-secrets.md",
       "claim": "Three real local rollouts, disabled and foreign version refusal, read-only tmpfs, reaping, and cleanup.",
       "sha256": "d1fd74ef4e2fe6120867d4f4efe03068a3b5689c0b55a1f25682515426ea5e01"
-    },
-    {
-      "path": "pkg/appsecret/appsecret_test.go",
-      "claim": "Version-open regression refuses foreign and modified secret identities.",
-      "sha256": "12c267d1ce76ac0ab0a19ca8c473d8b313980c6aea6f05ac8b1a5c30c6ef4903"
-    },
-    {
-      "path": "pkg/agent/runtime_secrets.go",
-      "claim": "Pinned isolated helper seeds verified noswap tmpfs from stdin and cleans owned volumes.",
-      "sha256": "1ebc6001a4209facfa551b8ac8ccad94bd7bf93f7653b37a61c3b9ec16d3fc08"
-    },
-    {
-      "path": "pkg/agent/runtime_secrets_test.go",
-      "claim": "Real Docker orphan reaping preserves unrelated storage.",
-      "sha256": "731eab31212fa1edef9b01fb0c3f5e2fed32e31295da716d0caab798ec4abb22"
-    },
-    {
-      "path": "pkg/agent/reap.go",
-      "claim": "Docker orphan reaping with the local organization decryption key excluded from Docker subprocess environments.",
-      "sha256": "2f8bdd3da6a91dc4340e951fa9474721e8ca4ad5399e6fb4064598c70d35a9c7"
-    },
-    {
-      "path": "pkg/directory/appdir/runtime_secrets.go",
-      "claim": "Local and prepared-worker runtime secret delivery: exact starting or recycling replica, enabled pinned versions, identity-bound open.",
-      "sha256": "264cdf9c12b4aab28de95c90e06bd7015989eac86bc96c22c2b0a42fee2258b8"
-    },
-    {
-      "path": "cmd/sema-app/client.go",
-      "claim": "Initial organization deploy sends an optional verified artifact ID with the exact spec.",
-      "sha256": "e43600c72ca5ee212015996e6a1d4db17df7bc4e4300ea72c90fc22512d0146f"
     },
     {
       "path": "infra/migrations/0004_app_directory.sql",
@@ -936,24 +601,9 @@
       "sha256": "dbb460d9935283025744729a911aab78c4375e5a232b91e8c830147c057bbfef"
     },
     {
-      "path": "pkg/directory/appdir/settle.go",
-      "claim": "Gateway loss and grant timeout settle holds atomically and drain any replica that may have been touched.",
-      "sha256": "520fcdd119eb5dfc772d0a8b5732826a60fd249d07719d449b3b7924ad4741a7"
-    },
-    {
-      "path": "pkg/appapi/cli_auth.go",
-      "claim": "Hosted CLI authorizes exact loopback redirect and redeems a short-lived code with S256 over HTTPS.",
-      "sha256": "c864997076078b7c69b2383bf2dd9024f334caedb8a559fe6b0594545b24376e"
-    },
-    {
       "path": "infra/migrations/0026_app_cli_auth.sql",
       "claim": "Replayable migration for CLI login metadata and single-use digest-stored exchange codes.",
       "sha256": "da4668f95b507fd705a1d6a76301ba229e0e99059d862ae89e73b68471995987"
-    },
-    {
-      "path": "pkg/appauth/cli.go",
-      "claim": "Shared exact hosted origin, loopback callback and token contract.",
-      "sha256": "a05eab85e257bd4124d026281ca511c4f716f42b8a1f96305cfec8c089d580f4"
     },
     {
       "path": "docs/verification/local-cli-release.md",
@@ -976,34 +626,9 @@
       "claim": "CLI-06 local resumable upload, integrity and tenant fencing, and exact PostgreSQL deployment binding."
     },
     {
-      "path": "cmd/sema-app/artifacts_test.go",
-      "sha256": "68fdebef40aeab82dec3d0a1e58126cc5c01dccab60827a50a1626965a10aca4",
-      "claim": "Real PostgreSQL CLI integration covers lost replies, stale offsets, corruption, tenant checks and exact revision binding."
-    },
-    {
-      "path": "pkg/appapi/artifacts.go",
-      "sha256": "c5cbb5eeb8413bc527f9e8ee6817c5b0535d5897df490d2242ba3e768d5ff99c",
-      "claim": "Hosted object artifact API setup and tenant-scoped upload routes."
-    },
-    {
-      "path": "pkg/appartifact/upload.go",
-      "sha256": "9904daf0bbe75c11d4a3103468c1977504df9af586fc1103001cd4f43a98c1c7",
-      "claim": "Local upload preserves the existing status format while advertising hosted chunk size when applicable."
-    },
-    {
       "path": "docs/verification/local-minio-artifact-preparation.md",
       "sha256": "b86d97b68b8273186121182bbbab7612d025c9de4b75a450715c45321538af9e",
       "claim": "Pinned real MinIO proof for versioned completion, signed reads and the compiled CPU preparation command."
-    },
-    {
-      "path": "pkg/appartifact/objects.go",
-      "sha256": "e672aebdafee45d4b8a601f9d2e332e2c52dd471bad0a8e748068b341cdfbcba",
-      "claim": "Versioned read grants bounded by the job deadline and verified CPU materialization."
-    },
-    {
-      "path": "pkg/appartifact/objects_test.go",
-      "sha256": "1edcaa3162882281e14fe541123d1f16bb89da658b1eae4f50f23331afd53919",
-      "claim": "MinIO integration verifies exact versions, conditional publication, tampered signatures and worker bytes."
     },
     {
       "path": "docs/verification/local-hosted-artifact-upload.md",
@@ -1011,34 +636,9 @@
       "claim": "Prior hosted API rehearsal with local MinIO and PostgreSQL and link to the later gate."
     },
     {
-      "path": "pkg/appapi/object_artifacts_test.go",
-      "sha256": "2d764aa3c04cf7a991c2b6505a88e54ba062412c2bad16694d7dc010a1cce71e",
-      "claim": "Local MinIO/PostgreSQL verification covers preparation, allocation, enrollment and worker delivery."
-    },
-    {
-      "path": "pkg/appartifact/object_upload.go",
-      "sha256": "5306b06d4e98e5cd8ca4c1743a72bb4145d8de39808094ce598a1131b196f24b",
-      "claim": "MinIO upload grants, resumable object status and versioned chunk receipt."
-    },
-    {
       "path": "docs/verification/local-artifact-preparation-gate.md",
       "sha256": "258c35b42f2cab6020be77ad98440a8404703877361211e7b71149166c9d0bc4",
       "claim": "Local MinIO, PostgreSQL, compiled CPU command and fake provider proof of job grants and allocation gating."
-    },
-    {
-      "path": "pkg/appapi/artifact_preparation.go",
-      "sha256": "c18be73058bf0d502bcf5210c986700c4ae41e8c353dd79baaebd33fd0bddff5",
-      "claim": "Trusted operator enrollment and job-scoped grant and result endpoints."
-    },
-    {
-      "path": "pkg/directory/appdir/artifact_preparation.go",
-      "sha256": "cf3e3cd7a69eaac0d8afc33e5448f439340ba623b595ac1169972d20aae44d7a",
-      "claim": "Hash-only enrollment, current release fencing, and exact CPU preparation settlement."
-    },
-    {
-      "path": "pkg/directory/appdir/allocator.go",
-      "sha256": "3f93024568ed1b98b69a07550fc2cec6a4cf1ad763d0007b6eb64b57f8daf5ba",
-      "claim": "Prepared allocations bind exact revisions and issue no legacy agent bearer."
     },
     {
       "path": "infra/migrations/0027_app_artifact_preparation.sql",
@@ -1051,29 +651,9 @@
       "claim": "Enrollment through AMI recipe and SSM relay proofs of 2026-11-13, with runbook, findings and boundaries."
     },
     {
-      "path": "pkg/appapi/worker_enrollment.go",
-      "sha256": "a51ca7c49f0b70cef2669cefd30b9514f5be31eb1d914016003ee98dba517cd3",
-      "claim": "Operator challenge, key and provider proof redemption, and scoped artifact broker."
-    },
-    {
-      "path": "pkg/directory/appdir/worker_enrollment.go",
-      "sha256": "796d8b9fce4d33f6d8b7a4ae8f37296c32f8a25ef49b3accd0cd4041812d37b5",
-      "claim": "One-use allocation challenge, hashed artifact credential and durable exact verification."
-    },
-    {
       "path": "infra/migrations/0028_app_worker_enrollment.sql",
       "sha256": "e8543d26489254d9ef87c386f55677dcdbc975bb7359696d60c1fa0eb8f147cd",
       "claim": "Worker challenge and delivery state bound to allocation."
-    },
-    {
-      "path": "pkg/provider/ec2prov/identity.go",
-      "sha256": "4609220bdbc567b59d6322843ae52382a79ed4d46c2cf8e5da0476582237694b",
-      "claim": "Nonce-bound EC2 identity proof and independent pinned launch profile incl. security group, IMDSv2 hop limit 1 and no public interface."
-    },
-    {
-      "path": "pkg/provider/ec2prov/identity_test.go",
-      "sha256": "fcebfe47ba480d8a3d038cb159f260e2cf2a85dfa4a5be6455b330dc8b1ba668",
-      "claim": "Simulated EC2 and STS identity verification, profile drift refusals and endpoint pinning."
     },
     {
       "path": "infra/migrations/0029_app_worker_readiness.sql",
@@ -1081,129 +661,9 @@
       "claim": "Enrollment epoch columns and the readiness trigger: exact revision and spec, https with epoch ingress identity, and live, joined and verified epochs."
     },
     {
-      "path": "pkg/directory/appdir/worker_readiness.go",
-      "sha256": "3f3478bcee90d08a9cc4b148b214f6d8d6d3d4b477fe05c2239a32994a22e9a2",
-      "claim": "Epoch-bound prepared worker join, epoch credential resolution and exact-revision prepared directory."
-    },
-    {
-      "path": "pkg/appapi/worker_readiness.go",
-      "sha256": "3d86e11e1fff6c3a29449a43b1b0a6430d0801b3cc76bc15b3d9b560dba2e35c",
-      "claim": "Prepared worker agent API dispatch incl. epoch-bound secret delivery, and PreparedWorkerClient with ingress and secrets."
-    },
-    {
-      "path": "pkg/appapi/worker_readiness_test.go",
-      "sha256": "8fd806d5be09c756b1ea3f3dd0d784ae5768a5766cf651f27b6899b84a0f80cc",
-      "claim": "Readiness, ingress, secret and lifecycle refusals; relay-enrolled Docker bootstrap with gateway, recycle, corrupt and repair, suspension with confirmed stop, wipe and redownload, disabled-version block and cleanup."
-    },
-    {
-      "path": "cmd/sema-app/prepared_worker.go",
-      "sha256": "b231ac6b9a082666800ae9716471b92368f695fd00e2105a27c6ae4fcd1e7cdf",
-      "claim": "Prepared-worker bootstrap with stdio relay enrollment, per-epoch verification in Join and one exact CPU replica."
-    },
-    {
-      "path": "pkg/provider/ec2prov/worker.go",
-      "sha256": "8b6666383a4307148eb5b4bcbdba616879b1dc773caf9e85c4c9a1f323e4a0a0",
-      "claim": "Worker-side IMDSv2 instance identity: link-local only, own-instance check, instance role STS proof."
-    },
-    {
-      "path": "pkg/provider/ec2prov/worker_test.go",
-      "sha256": "a6cd076e6727e80b3685ea5915a27b0f7a85636e19c16ccce6f0c0a3d06bb423",
-      "claim": "Fake IMDSv2 proof accepted by the simulated verifier; foreign instance, expiring credentials and bad origins refused."
-    },
-    {
-      "path": "cmd/sema-app/prepared_worker_test.go",
-      "sha256": "a70071d689ff507b82d167d75c0eeceb36f0a379539279ad514afc45a37cfbe6",
-      "claim": "Stdio relay enrollment: signature round trip and refusals that never reach redeem."
-    },
-    {
-      "path": "pkg/ingress/ingress.go",
-      "sha256": "a74897c361bbebee78beb4826f3c665d803e3eb7cd888cf6fec309eb706165bf",
-      "claim": "Ingress CA, epoch-bound worker (24 h) and gateway (30 d) certificates, and gateway exact-identity TLS."
-    },
-    {
-      "path": "pkg/ingress/worker.go",
-      "sha256": "2c7b7c29fd23e039f9f54dd67147d07a44102bb98fa3e831d4e0eef4ea4af442",
-      "claim": "Worker mutual TLS ingress: per-epoch key and certificate, gateway-only clients, generation check, loopback-only forwarding."
-    },
-    {
-      "path": "pkg/ingress/ingress_test.go",
-      "sha256": "a54bae59f2de2138ad1c45947ddaf163c0063f64d7d373d818221f4bd6bbd7a5",
-      "claim": "Ingress refusal matrix, rotation and install checks, and authority request validation."
-    },
-    {
       "path": "infra/migrations/0030_app_replica_ingress.sql",
       "sha256": "6a758c929f571487d7805ba104fe8f30c9b70355d89c6f94539d1dee6a6556c6",
       "claim": "Replica ingress identity and gateway-path probe columns."
-    },
-    {
-      "path": "pkg/directory/appdir/worker_lifecycle.go",
-      "sha256": "cccdbb3426fc6225a2becc9a34074a4f1a4c81cc6c1651b663aaf8b431212870",
-      "claim": "Prepared-worker startup reports with safe codes, confirmed-stop retirement and reap, and operator lifecycle status."
-    },
-    {
-      "path": "pkg/directory/appdir/gateway_probe.go",
-      "sha256": "fc0008905c6e7644ff35a3a86739c70a336f584fdfbface49fe2537c0b8336b3",
-      "claim": "Gateway-path health and declared native probe through the mutual TLS route per generation, with fixed failure codes."
-    },
-    {
-      "path": "pkg/appspec/probe_test.go",
-      "sha256": "458aaa1cb1926e969ec68ac99541e883082280abbec98cbb8ba852388ada6a62",
-      "claim": "Native probe spec compatibility, digest binding and refusals."
-    },
-    {
-      "path": "pkg/directory/appdir/gateway_probe_test.go",
-      "sha256": "19e912a319007dc118bae6de4e0fb34f7e15f1b87707e8859fc1fbecb98bc5cf",
-      "claim": "Health and native probe outcomes behind a real worker ingress."
-    },
-    {
-      "path": "cmd/sema-app/ingress_ops.go",
-      "sha256": "806317f01cd3108c63c70f346fe3259002ac858b47eac2a7342b9cf3f1b324df",
-      "claim": "Operator commands: ingress CA, gateway certificates, and the stdio or SSM relay with keys or instance role."
-    },
-    {
-      "path": "cmd/sema-app/ingress_ops_test.go",
-      "sha256": "dac0a2e55e229b3d03f26c58cd0dd4eaaa86cdb0ddb976914856dfbee27d9154",
-      "claim": "Operator command file safety, lifetime bounds, loader compatibility and relay refusals."
-    },
-    {
-      "path": "pkg/agent/egress.go",
-      "sha256": "6f08298e2f16f6c867d1a95d05ce1e7bbe2ee24df7d88e96dd154d88008e771d",
-      "claim": "Per-replica internal network, loopback-only pinned forwarder, verified placement, removal and network reaping."
-    },
-    {
-      "path": "pkg/provider/ec2prov/launcher.go",
-      "sha256": "13b5e8a52fc5ae64f10f6d2ded30bb54215b99de7d2259783b6ad57fd2a4566c",
-      "claim": "EC2 prepared-worker launcher: pinned private RunInstances, credential-free user data with read-write relay FIFOs, outcome classes, tag listing and idempotent termination."
-    },
-    {
-      "path": "pkg/provider/ec2prov/launcher_test.go",
-      "sha256": "d94e27e845e38f7af4212d8df538cee53da77d33bb3ca100448d8d08a499ea53",
-      "claim": "Simulated EC2 launcher fields, signature, user data safety, refusals, outcome classes, listing and termination."
-    },
-    {
-      "path": "pkg/appapi/ec2_allocation_test.go",
-      "sha256": "3d08b5e1c2a137748974e6671fb79bdcbd418e232100e746fa8d64c28bfeb782",
-      "claim": "Allocator and scaler with the EC2 launcher on simulated EC2 against PostgreSQL."
-    },
-    {
-      "path": "pkg/directory/appdir/scaler.go",
-      "sha256": "b226a715f4e617b73171c8987f7d2a2f1fd5ce6937f80919c9723775e04f8f35",
-      "claim": "Session-demand scaler incl. prepared-revision pass and unallocatable count."
-    },
-    {
-      "path": "cmd/sema-app/ec2_controller_test.go",
-      "sha256": "ed08d4120dc2a5a274cec2f601985cffa096d6e66cf1e247b4c1c728511bd366",
-      "claim": "EC2 controller environment: pinned profile, distinct launcher keys and the instance-role source."
-    },
-    {
-      "path": "pkg/provider/ec2prov/ssm_relay.go",
-      "sha256": "78770f5534debe7d9a6e74e5b136d58a6865d730e1eff29232bea224faf2f69d",
-      "claim": "SSM Run Command relay of the non-secret key line and base64 challenge to exactly one instance."
-    },
-    {
-      "path": "pkg/provider/ec2prov/ssm_relay_test.go",
-      "sha256": "d3715b7055f5667f38b3156b339ce9682fa4a1bb5356ccd634619b09198747b7",
-      "claim": "Simulated SSM relay with real-shell FIFO write, injection refusal and failure statuses."
     },
     {
       "path": "infra/worker-ami/provision.sh",
@@ -1216,11 +676,6 @@
       "claim": "Worker AMI, network, endpoint, IMDS, IAM and SSM relay requirements."
     },
     {
-      "path": "pkg/agent/worker_ami_test.go",
-      "sha256": "e2a6f06f4977052d5c8b16a622417e06e4817c4358dc9b230e5a6a17dff4b852",
-      "claim": "AMI provisioning invariants and helper-image pin parity with the agent."
-    },
-    {
       "path": "docs/verification/ec2-cpu-worker-run-draft-20261113.json",
       "sha256": "fa9a14d8b2967d667f919a08863188f8850f62f3fe93088006619c525ea5fe0b",
       "claim": "Draft hosted CPU run packet: decisions, prerequisite status, freeze requirements, resources, criteria, teardown and cost."
@@ -1229,16 +684,6 @@
       "path": "docs/verification/ec2-cpu-worker-run-draft-20261113.md",
       "sha256": "4b92164ae3e57a69596f569730c10d146b6973b1c64c830eae8f6b36dcebe4f5",
       "claim": "Readable draft run packet and why it is not yet executable."
-    },
-    {
-      "path": "pkg/provider/ec2prov/role_credentials.go",
-      "sha256": "1dc6582b9e8a0df1114ded7f056cb7f4ab89427df24ac8d2ddc69ae378905af0",
-      "claim": "IMDSv2 instance-role credentials with a cached five-minute refresh."
-    },
-    {
-      "path": "pkg/provider/ec2prov/role_credentials_test.go",
-      "sha256": "4c216ac1ee44d13432cb46b9e01be020f2718bc34f4088b5c97cb30e7b147dd3",
-      "claim": "Fake IMDS role credentials, cache, refresh and role-name validation."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/README.md",
@@ -1321,34 +766,9 @@
       "claim": "CORE-03a opaque WebSocket hardening: handshake, carriers, origin, stripping, close forwarding and bounds, verified with Chromium, Python and Node clients and the PostgreSQL suite on 2026-11-13."
     },
     {
-      "path": "pkg/gateway/app_handshake.go",
-      "sha256": "0c75c77205fbd24555dd290c95c1d6134ba689f3f94cf5e408aaaeaed00571ad",
-      "claim": "CORE-03a pre-admission handshake validation for the session endpoint."
-    },
-    {
-      "path": "pkg/gateway/app_proxy.go",
-      "sha256": "b9edd9398a35fdf560b6eb84885882a0d955c189d6d27e3835ddf13b2529d3f3",
-      "claim": "CORE-03a relay with close forwarding, handshake deadline and bounded close answers."
-    },
-    {
-      "path": "tools/wsproof/main.go",
-      "sha256": "f5ce62e11e33c4bdd6abec8f71086d4ddc261cae5a93e13724388699685fd44a",
-      "claim": "Real-client fixture running the production AppProxy for CORE-03a."
-    },
-    {
       "path": "docs/verification/local-prepared-fleet.md",
-      "sha256": "36f2c2945711c19836c603f3c26ad8047ad3a54707f0fff1484a6bca45ab735d",
-      "claim": "CORE-05 part 1: prepared-worker surge, revision-aware demand and release, probe-gated promotion on real PostgreSQL, 2026-11-13; real workers not yet run."
-    },
-    {
-      "path": "pkg/directory/appdir/scaler_prepared.go",
-      "sha256": "6c7b36c117e3e8ab9c6e93288f229dd35b1b9a4185aba6f7431f6a3167e48084",
-      "claim": "CORE-05 prepared scaler with candidate surge and revision-aware demand and retirement."
-    },
-    {
-      "path": "pkg/directory/appdir/scaler_prepared_test.go",
-      "sha256": "012e69082226d6c83a3c99a72ba66803dbe066c0de817c056e98ff695a1f159f",
-      "claim": "CORE-05 real-PostgreSQL prepared fleet tests."
+      "sha256": "14f23ab4625243785d43067c1f29f874b6153ef80f33b7cd3bbcc00a5a8e9a3b",
+      "claim": "CORE-05: prepared-worker surge, revision-aware demand and release, probe-gated promotion on real PostgreSQL (part 1), and the same path on real compiled CPU workers with PostgreSQL, MinIO, Docker, gateway and worker ingress (part 2), 2026-11-13."
     }
   ]
 }

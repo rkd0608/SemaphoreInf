@@ -1,12 +1,32 @@
 # Implementation and evidence snapshot
 
+**Real-worker fleet qualification (CORE-05, part 2), 2026-11-13:** the prepared scaler now runs
+real compiled CPU workers locally. An in-test process provider starts
+`sema-app prepared-worker --enroll-stdio` workers, and the compiled `worker-relay` enrolls them.
+The setup used PostgreSQL, MinIO and Docker. Driven only by `ScaleOnce` and `Reconcile`:
+
+- revision A warmed to its floor;
+- a WebSocket session pinned to A ran through a gateway and mutual TLS worker ingress;
+- staged B warmed on one surge worker and passed the gateway-path probe;
+- after promotion, new sessions reached B while the A session kept echoing;
+- A then drained, and its worker process and containers stopped, confirmed by the provider
+  listing.
+
+The run had two workers, two creates and no duplicate, orphan, oversubscription or leaked
+container, volume or network. It passed with `-race`. A held-session mutation is caught.
+
+Findings: a released worker exits with status 1, because `Release` revokes its credential
+before termination, so its stop receipt and Leave are refused; its containers are still removed.
+A SIGTERM can also cut short an in-flight retirement, though the shutdown path finishes the
+removal. Not committed. [Verification](../verification/local-prepared-fleet.md#real-compiled-workers-core-05-part-2)
+
 **Prepared-worker fleet logic (CORE-05, part 1), 2026-11-13:** on dedicated workers a staged
 candidate now warms on exactly one surge worker. Its revision role is rechecked under the
 allocation lock. Promotion waits for the same gateway-path probe as admission. After promotion,
 sessions stay pinned to the old revision without creating new demand, and the old worker is
 released only once empty and confirmed terminated. Supersession, cancellation, surge refusal at
 the budget cap, pause, suspend and resume, queued scale-up and idle retirement were checked on
-real PostgreSQL with an injected provider. Real compiled workers are next. Not committed.
+real PostgreSQL with an injected provider. Committed as `3d9c98f`.
 [Verification](../verification/local-prepared-fleet.md)
 
 **Opaque WebSocket hardening (CORE-03a), 2026-11-13:** the session endpoint now validates the

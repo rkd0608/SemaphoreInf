@@ -1,7 +1,6 @@
 package appapi
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -13,7 +12,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,12 +21,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
@@ -656,126 +653,40 @@ func (c *preparedReadinessCheck) runCompiledBootstrap(binary string, db *pgx.Con
 	t := c.t
 	t.Helper()
 	ctx := c.ctx
-	dir := filepath.Join(t.TempDir(), "bootstrap-store")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	_ = probe.Close()
-	ingressProbe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ingressPort := ingressProbe.Addr().(*net.TCPAddr).Port
-	_ = ingressProbe.Close()
-	label := "label=semaphore.agent=" + c.allocation
-	// listed returns this allocation's containers; extra filters narrow it to app containers.
-	listed := func(filters ...string) []string {
-		t.Helper()
-		args := []string{"ps", "-aq", "--filter", label}
-		for _, f := range filters {
-			args = append(args, "--filter", f)
-		}
-		out, err := exec.CommandContext(context.WithoutCancel(ctx), "docker", args...).Output()
-		if err != nil {
-			t.Fatalf("docker ps: %v", err)
-		}
-		return strings.Fields(string(out))
-	}
-	// containers counts app containers; each also has a runtime secret helper.
-	containers := func() []string { return listed("label=semaphore.replica") }
 	// The earlier test credential expires, so the worker must enroll itself through the relay.
 	if _, err := db.Exec(ctx, `UPDATE app_worker_enrollment SET credential_expires_at=clock_timestamp()-interval '1 second'
 WHERE allocation_id=$1`, c.allocation); err != nil {
 		t.Fatal(err)
 	}
-	var stderr lockedBuffer
-	cmd := exec.CommandContext(ctx, binary, "prepared-worker", "--allocation", c.allocation, "--artifact-root", dir,
-		"--base-port", strconv.Itoa(port), "--ingress-port", strconv.Itoa(ingressPort), "--ttl", "5s",
-		"--enroll-stdio", "--identity", "local-test", "--provider-ref", "local-fake")
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "SEMA_WORKER_ARTIFACT_TOKEN=") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	cmd.Env = append(cmd.Env, "SEMA_API_URL="+c.api.URL)
-	cmd.Stderr = &stderr
-	relayIn, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	relayOut, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	worker := startCompiledWorker(t, ctx, binary, c.api.URL, c.allocation, "local-fake")
+	dir, port, ingressPort, stderr, containers := worker.dir, worker.port, worker.ingressPort, worker.stderr, worker.appContainers
 	// The compiled operator relay carries the worker's one key line to the control plane and
 	// the challenge back. Nothing else may appear on the worker's stdout.
-	stdout := bufio.NewReader(relayOut)
-	line, err := stdout.ReadBytes('\n')
+	line := worker.relayRequest()
 	var relay struct {
 		Allocation string `json:"allocation_id"`
 		PublicKey  string `json:"public_key"`
 	}
-	if err != nil || json.Unmarshal(line, &relay) != nil || relay.Allocation != c.allocation {
-		t.Fatalf("worker relay request: %q %v\n%s", line, err, stderr.String())
+	if json.Unmarshal(line, &relay) != nil || relay.Allocation != c.allocation {
+		t.Fatalf("worker relay request: %q\n%s", line, stderr.String())
 	}
 	root := "/v1/worker-enrollment/" + c.allocation
-	operator := exec.CommandContext(ctx, binary, "worker-relay", "--allocation", c.allocation)
-	operator.Env = append(os.Environ(), "SEMA_API_URL="+c.api.URL, "SEMA_APP_ADMIN_TOKEN="+admin)
-	operator.Stdin = bytes.NewReader(line)
-	var operatorErr bytes.Buffer
-	operator.Stderr = &operatorErr
-	relayed, err := operator.Output()
-	if err != nil || strings.Count(string(relayed), "\n") != 1 {
-		t.Fatalf("compiled worker relay: %v %s", err, operatorErr.String())
-	}
+	relayed := worker.relayCompiled(line)
 	c.credentialReplaced = true
 	// A relay for another allocation is refused before it reaches the control plane.
 	foreignRelay := exec.CommandContext(ctx, binary, "worker-relay", "--allocation", "another-allocation")
-	foreignRelay.Env = operator.Env
+	foreignRelay.Env = append(os.Environ(), "SEMA_API_URL="+c.api.URL, "SEMA_APP_ADMIN_TOKEN="+admin)
 	foreignRelay.Stdin = bytes.NewReader(line)
 	if out, err := foreignRelay.Output(); err == nil || len(out) != 0 {
 		t.Fatal("worker relay accepted a key line for another allocation")
 	}
-	if _, err := relayIn.Write(relayed); err != nil {
-		t.Fatal(err)
-	}
-	_ = relayIn.Close()
-	rest := make(chan []byte, 1)
-	go func() {
-		extra, _ := io.ReadAll(stdout)
-		rest <- extra
-	}()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	stopped := false
-	t.Cleanup(func() {
-		if !stopped {
-			_ = cmd.Process.Kill()
-			if err := <-done; err != nil {
-				t.Logf("bootstrap killed during cleanup: %v", err)
-			}
-		}
-		for _, id := range listed() {
-			_ = exec.Command("docker", "rm", "-f", id).Run()
-		}
-	})
+	worker.deliver(relayed)
 	waitReady := func(after int64) (string, int64) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Minute)
 		for {
-			select {
-			case err := <-done:
-				stopped = true
-				t.Fatalf("bootstrap exited before readiness: %v\n%s", err, stderr.String())
-			default:
+			if worker.exited() {
+				t.Fatalf("bootstrap exited before readiness: %v\n%s", worker.exitErr, stderr.String())
 			}
 			if time.Now().After(deadline) {
 				t.Fatalf("bootstrap replica did not become ready:\n%s", stderr.String())
@@ -883,7 +794,7 @@ WHERE r.agent_id=$1 AND r.state='ready' AND r.agent_epoch=e.agent_epoch AND e.ar
 	if code, err := ingressGet(ctx, gw.TLSConfig(ingress.WorkerIdentity(c.allocation, rejoined)), ingressURL+"/health", stale); err != nil || code != http.StatusConflict {
 		t.Fatalf("ingress forwarded a generation it does not serve: %d %v", code, err)
 	}
-	replicaID, rejoined = c.corruptThenRepair(db, dir, rejoined, containers, waitReady, &stderr)
+	replicaID, rejoined = c.corruptThenRepair(db, dir, rejoined, containers, waitReady, stderr)
 	_ = c.suspendWithConfirmedStop(db, owner, org, app, replicaID, containers, waitReady, rejoined)
 	rejoined = c.wipeAndRedownload(db, dir, rejoined)
 	// Disabling the pinned version blocks every later start: the fenced worker cannot even
@@ -919,29 +830,8 @@ WHERE r.agent_id=$1 AND r.state='ready' AND r.agent_epoch=e.agent_epoch AND e.ar
 	if !strings.Contains(stderr.String(), "rejoining with a new epoch") {
 		t.Fatalf("epoch %d was not reached through a fenced rejoin:\n%s", rejoined, stderr.String())
 	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		stopped = true
-		if err != nil {
-			t.Fatalf("bootstrap stop: %v\n%s", err, stderr.String())
-		}
-	case <-time.After(time.Minute):
-		t.Fatal("bootstrap did not stop")
-	}
-	if left := listed(); len(left) != 0 {
-		t.Fatalf("stop left %d containers, including secret helpers", len(left))
-	}
-	volumes, err := exec.CommandContext(ctx, "docker", "volume", "ls", "-q", "--filter", label).Output()
-	if err != nil || len(strings.Fields(string(volumes))) != 0 {
-		t.Fatalf("stop left runtime secret volumes: %q %v", volumes, err)
-	}
-	networks, err := exec.CommandContext(ctx, "docker", "network", "ls", "-q", "--filter", label).Output()
-	if err != nil || len(strings.Fields(string(networks))) != 0 {
-		t.Fatalf("stop left internal networks: %q %v", networks, err)
-	}
+	worker.stop(time.Minute)
+	worker.requireNoDockerResources()
 	// A fenced worker does not leave; the control plane's sweeper settles its lapsed epoch.
 	if _, err := c.store.Sweep(ctx); err != nil {
 		t.Fatalf("control-plane sweep after stop: %v", err)
@@ -952,9 +842,7 @@ WHERE r.agent_id=$1 AND r.state='ready' AND r.agent_epoch=e.agent_epoch AND e.ar
 WHERE r.replica_id=$1`, replicaID).Scan(&state, &leased); err != nil || state == appdir.StateReady || leased {
 		t.Fatalf("stop did not settle the replica and lease: %q leased=%v %v", state, leased, err)
 	}
-	if extra := <-rest; len(bytes.TrimSpace(extra)) != 0 {
-		t.Fatalf("worker wrote more than its relay request to stdout: %q", extra)
-	}
+	worker.requireQuietStdout()
 	if strings.Contains(stderr.String(), "aw_") || strings.Contains(stderr.String(), "ae_") || strings.Contains(stderr.String(), preparedSecretValue) {
 		t.Fatal("bootstrap logged a worker credential or runtime secret")
 	}
@@ -966,47 +854,11 @@ WHERE r.replica_id=$1`, replicaID).Scan(&state, &leased); err != nil || state ==
 func (c *preparedReadinessCheck) gatewaySession(db *pgx.Conn, owner, org, app, replicaID, direct string) {
 	t := c.t
 	t.Helper()
-	ctx, cancel := context.WithCancel(c.ctx)
-	defer cancel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := c.ctx
 	c.foreignProbeRefused(owner, org, app, replicaID)
-	credential := c.gatewayCredential()
-	authority, err := appdir.NewGateway(ctx, appdir.GatewayConfig{
-		Store: c.store, ID: "prepared-gateway", Address: listener.Addr().String(), TTL: 10 * time.Second,
-		Tick: 100 * time.Millisecond, QueueTimeout: 2 * time.Second, SessionGrants: true, Ingress: credential,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{
-		Authority: authority, Authenticator: authority, GrantAuthority: authority,
-		Ingress: credential,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	runDone := make(chan error, 1)
-	go func() { runDone <- authority.Run(ctx) }()
-	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = server.Serve(listener) }()
-	defer func() {
-		cleanup, done := context.WithTimeout(context.WithoutCancel(c.ctx), 30*time.Second)
-		defer done()
-		_ = server.Shutdown(cleanup)
-		if err := proxy.Close(cleanup); err != nil {
-			t.Errorf("close gateway proxy: %v", err)
-		}
-		cancel()
-		if err := <-runDone; err != nil {
-			t.Logf("gateway run ended: %v", err)
-		}
-		if err := authority.Leave(cleanup); err != nil {
-			t.Errorf("leave gateway: %v", err)
-		}
-	}()
+	gw := startTestGateway(t, ctx, c.store, c.gatewayCredential(), "prepared-gateway")
+	defer gw.close()
+	authority := gw.authority
 	var generation int64
 	if err := db.QueryRow(ctx, `SELECT generation FROM app_replicas WHERE replica_id=$1`, replicaID).Scan(&generation); err != nil {
 		t.Fatal(err)
@@ -1034,18 +886,8 @@ func (c *preparedReadinessCheck) gatewaySession(db *pgx.Conn, owner, org, app, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, res, err := websocket.Dial(ctx, "ws://"+listener.Addr().String()+"/v1/apps/"+app+"/sessions",
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + grant.Token}}})
-	if err != nil {
-		t.Fatalf("granted session through the gateway: %v", err)
-	}
-	session := res.Header.Get("X-Semaphore-Session-ID")
-	if err := conn.Write(ctx, websocket.MessageBinary, []byte("through the gateway")); err != nil {
-		t.Fatal(err)
-	}
-	if kind, data, err := conn.Read(ctx); err != nil || kind != websocket.MessageBinary || string(data) != "through the gateway" {
-		t.Fatalf("gateway echo: %v %q %v", kind, data, err)
-	}
+	conn, session := gw.dialSession(t, ctx, app, grant.Token)
+	requireEcho(t, ctx, conn, "through the gateway")
 	var routed string
 	var state string
 	if err := db.QueryRow(ctx, `SELECT replica_id,state FROM app_sessions WHERE session_id=$1`, session).Scan(&routed, &state); err != nil ||

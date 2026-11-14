@@ -3,7 +3,8 @@
 On 2026-11-13, the dedicated-worker scaler gained candidate warming, revision-aware demand and
 release, and a probe-gated promotion. Tests on real PostgreSQL 17.11 drove these changes with
 an injected provider. The checkout was `2ef63a0` with the working-tree changes. No cloud resource was used.
-Real compiled CPU workers have not yet run this path; that is the next step.
+Later the same day the path ran on real compiled CPU workers; see
+[Real compiled workers](#real-compiled-workers-core-05-part-2).
 
 ## What changed
 
@@ -58,11 +59,73 @@ allocates an extra worker for sessions pinned to the drained revision. Both flee
 with the race detector. Every PostgreSQL run used the registered local job wrapper, with
 cleanup confirmed and the job settled.
 
+## Real compiled workers (CORE-05, part 2)
+
+On 2026-11-13 the same scaler drove real compiled workers on a local Docker host, checked out at
+`3d9c98f` with the working-tree changes. The setup used PostgreSQL 17.11, a versioned MinIO
+bucket, Docker 29.5.3 on darwin/arm64 and Go 1.25.0. No cloud resource was used.
+
+[The test](../../pkg/appapi/prepared_fleet_test.go) `TestPgDockerPreparedFleetRealWorkers`
+includes an in-test `localProcessProvider` that implements `appdir.PreparedRevisionProvider`.
+Each create starts one compiled `sema-app prepared-worker --identity local-test --enroll-stdio`
+process. It has its own artifact store, replica port and mutual TLS ingress port. The provider
+reference is the identity the worker proves. After each pass, the operator step enrolls new
+workers through the compiled `sema-app worker-relay`. It runs then because the challenge binds the
+provider reference recorded when the create settles. `Terminate` sends SIGTERM. The listing
+reports a resource as running until the process has exited and no container with the
+allocation's label remains.
+
+Every step ran through `appdir.ScaleOnce`, then `enrollPending` and `Allocator.Reconcile`, and
+each pass's report was asserted exactly. Both revisions use the hosted chain from the artifact
+test. The artifact went to MinIO in object chunks, and the compiled `prepare-artifacts --job`
+CPU job prepared it. Each revision pins one runtime secret version, and the starter image proof
+pins the image. Sessions ran through a durable gateway with a worker-ingress client certificate,
+and the gateway probed every replica.
+
+| Step | Observed result |
+| --- | --- |
+| Warm floor on A | `{Allocated: 1}` started one worker. It enrolled over the relay, verified the bundle, started the exact container, became ready and passed the gateway-path probe. The next pass changed nothing. |
+| Session pinned to A | A granted WebSocket session through the gateway and the worker's mutual TLS ingress echoed on the A replica. With the session held, the pass changed nothing. |
+| Stage B | Before preparation the pass reported `{Unallocatable: 1}`. After the compiled preparation job it reported `{CandidateAllocated: 1}`: one surge worker with a different allocation. Promotion returned `ErrCandidateUnready` until that worker served. |
+| B warms | The surge worker became ready and passed the gateway-path probe. The A session kept echoing, and the pass changed nothing. |
+| Promote | Promotion through the API returned 200. The A session echoed after promotion. A new session reached the B replica. The next pass changed nothing: the busy A worker was kept and B's demand needed no new worker. The A session echoed again afterwards. |
+| A drains | After the A session ended, the pass reported `{ReleasedStale: 1}`. The A worker process exited and left no container (app or secret helper), volume or network. Reconciliation moved the allocation to `terminated` with "termination confirmed by provider listing". The B session kept echoing. |
+| B serves on | After its session the B replica recycled to a new generation, passed the probe again and served the next new session. |
+| Totals | The provider saw exactly two creates, one per revision, with no duplicate allocation ID. The ledger held two rows and no orphans. |
+| Release B | The operator released the last worker. It stopped with nothing left behind, and termination was confirmed the same way. |
+
+After every pass the test also checked that no replica held more sessions than its capacity, no
+worker had more than one live replica, no replica had more live sessions than its capacity, and
+no replica belonged to another revision than its allocation. The test passed with the race detector
+in 29.7 s, under the registered local job wrapper, with cleanup confirmed and the job settled.
+A mutation that counts held sessions on every revision fails the test at the post-promotion
+pass: with one session on each revision, the pass returned `{Allocated: 1}` instead of nothing.
+That run was also a registered, settled job, and the source was restored byte for byte afterwards.
+
+Findings:
+
+- **A released worker exits with status 1.** `Allocator.Release` revokes the worker credential
+  before the provider terminates it, by design. The worker's shutdown path still closes every
+  replica with a fresh two-minute context, so its containers, secret volumes and networks are
+  removed. It then cannot record its stop receipt or leave: both calls return 401, and the
+  process exits with `agent api stopped: 401 Unauthorized`. The control plane relies on the
+  provider listing instead. The test accepts this exit only with that message, and it still
+  requires the process exit, zero Docker resources and the confirmed listing. On EC2 the
+  instance is terminated, so the exit status is not observable.
+- **An in-flight retirement can be cut short by SIGTERM.** When the stale A worker was released
+  while it was retiring its replica, the retirement's `docker` call was killed with the run
+  context ("replica cleanup unconfirmed; slot held"). The shutdown path closed the replica again
+  and removed it. Nothing leaked, but the log line looks like a failure.
+
+The fixture work also produced shared test helpers. They are used by the existing
+compiled-bootstrap and artifact tests as well:
+[compiled worker and gateway helpers](../../pkg/appapi/compiled_worker_test.go) and the
+[hosted artifact fixture](../../pkg/appapi/hosted_artifact_fixture_test.go).
+
 ## Not covered yet
 
-- Real compiled CPU workers. The next step is two or more `sema-app prepared-worker` processes
-  with Docker replicas, MinIO artifacts, worker ingress and a live WebSocket session pinned
-  through promotion.
+- Real workers on EC2 or another cloud provider. The local provider proves the control-plane
+  path, not provider listing, pagination or instance identity.
 - CORE-05a: provider pagination, authoritative absence and duplicate quarantine beyond the
   existing reconcile.
 - CORE-05d recycle and device-baseline checks, and the CORE-05e fault matrix.
