@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
+	"sort"
 	"strings"
 	"time"
 
@@ -73,7 +73,15 @@ func (p LaunchProfile) validate() error {
 	return nil
 }
 
-// Launcher implements appdir.PreparedRevisionProvider for EC2.
+// Launcher implements appdir.PreparedRevisionProvider for EC2, with complete paged listings,
+// direct inspection and a recorded launch profile for reconciliation.
+var (
+	_ appdir.PreparedRevisionProvider = (*Launcher)(nil)
+	_ appdir.PagedLister              = (*Launcher)(nil)
+	_ appdir.Inspector                = (*Launcher)(nil)
+	_ appdir.ProfiledProvider         = (*Launcher)(nil)
+)
+
 type Launcher struct {
 	profile     LaunchProfile
 	credentials aws.CredentialsProvider
@@ -178,48 +186,167 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	return appdir.CreateResult{Ref: out.Instances[0].ID}, nil
 }
 
-// List returns this cluster's instances by tag, including ones still starting or stopping.
-func (l *Launcher) List(ctx context.Context, cluster string) ([]appdir.ProviderResource, error) {
+// listPageSize bounds one DescribeInstances page; the allocator follows every NextToken.
+const listPageSize = "200"
+
+// maxListPages bounds a full listing so a provider that never finishes yields an error.
+const maxListPages = 10000
+
+// LaunchProfile identifies the pinned launch profile and placement every instance uses. The
+// allocator records both with each intent and adopts only instances observed with this profile.
+func (l *Launcher) LaunchProfile() (string, string) {
+	p := l.profile
+	return profileID(p.Image, p.InstanceType, p.Subnet, p.SecurityGroup, p.InstanceProfile), p.Account + "/" + p.Region + "/" + p.Subnet
+}
+
+func profileID(image, instanceType, subnet, groups, instanceProfile string) string {
+	return "ec2:" + strings.Join([]string{image, instanceType, subnet, groups, instanceProfile}, "|")
+}
+
+// ListPage returns one page of this cluster's instances in every state, terminated included,
+// so a terminal instance is positive evidence rather than an absence.
+func (l *Launcher) ListPage(ctx context.Context, cluster, token string) ([]appdir.ProviderResource, string, error) {
 	if !safeID.MatchString(cluster) {
-		return nil, errors.New("invalid cluster")
+		return nil, "", errors.New("invalid cluster")
 	}
 	form := url.Values{
-		"Action": {"DescribeInstances"}, "Version": {ec2APIVersion},
+		"Action": {"DescribeInstances"}, "Version": {ec2APIVersion}, "MaxResults": {listPageSize},
 		"Filter.1.Name": {"tag:" + clusterTagKey}, "Filter.1.Value.1": {cluster},
-		"Filter.2.Name": {"instance-state-name"},
 	}
-	for i, state := range []string{"pending", "running", "stopping", "stopped", "shutting-down"} {
-		form.Set("Filter.2.Value."+strconv.Itoa(i+1), state)
+	if token != "" {
+		form.Set("NextToken", token)
 	}
-	var out struct {
-		Reservations []struct {
-			Instances []struct {
-				ID    string `xml:"instanceId"`
-				State string `xml:"instanceState>name"`
-				Tags  []struct {
-					Key   string `xml:"key"`
-					Value string `xml:"value"`
-				} `xml:"tagSet>item"`
-			} `xml:"instancesSet>item"`
-		} `xml:"reservationSet>item"`
+	return l.describe(ctx, form, cluster)
+}
+
+// List returns every page of this cluster's instances.
+func (l *Launcher) List(ctx context.Context, cluster string) ([]appdir.ProviderResource, error) {
+	return l.allPages(func(token string) ([]appdir.ProviderResource, string, error) {
+		return l.ListPage(ctx, cluster, token)
+	})
+}
+
+// InspectAllocation finds every instance carrying one allocation's tag, in every state.
+func (l *Launcher) InspectAllocation(ctx context.Context, cluster, allocation string) ([]appdir.ProviderResource, error) {
+	if !safeID.MatchString(cluster) || !safeID.MatchString(allocation) {
+		return nil, errors.New("invalid cluster or allocation")
 	}
+	return l.allPages(func(token string) ([]appdir.ProviderResource, string, error) {
+		form := url.Values{
+			"Action": {"DescribeInstances"}, "Version": {ec2APIVersion}, "MaxResults": {listPageSize},
+			"Filter.1.Name": {"tag:" + clusterTagKey}, "Filter.1.Value.1": {cluster},
+			"Filter.2.Name": {"tag:" + allocationTagKey}, "Filter.2.Value.1": {allocation},
+		}
+		if token != "" {
+			form.Set("NextToken", token)
+		}
+		return l.describe(ctx, form, cluster)
+	})
+}
+
+// InspectRef describes one instance by ID. EC2 answers InvalidInstanceID.NotFound once a
+// terminated instance has aged out, which is authoritative absence for an instance that existed.
+func (l *Launcher) InspectRef(ctx context.Context, ref string) (appdir.ProviderResource, bool, error) {
+	if !instanceID.MatchString(ref) {
+		return appdir.ProviderResource{}, false, errors.New("invalid instance reference")
+	}
+	form := url.Values{"Action": {"DescribeInstances"}, "Version": {ec2APIVersion}, "InstanceId.1": {ref}}
+	found, _, err := l.describe(ctx, form, "")
+	var apiErr *ec2Error
+	if errors.As(err, &apiErr) && apiErr.Code == "InvalidInstanceID.NotFound" {
+		return appdir.ProviderResource{}, false, nil
+	}
+	if err != nil {
+		return appdir.ProviderResource{}, false, err
+	}
+	for _, r := range found {
+		if r.Ref == ref {
+			return r, true, nil
+		}
+	}
+	return appdir.ProviderResource{}, false, errors.New("EC2 describe by ID did not return the instance")
+}
+
+func (l *Launcher) allPages(page func(token string) ([]appdir.ProviderResource, string, error)) ([]appdir.ProviderResource, error) {
+	var out []appdir.ProviderResource
+	seen := map[string]bool{}
+	token := ""
+	for range maxListPages {
+		items, next, err := page(token)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		if next == "" {
+			return out, nil
+		}
+		if seen[next] {
+			return nil, errors.New("EC2 listing repeated a page token")
+		}
+		seen[next], token = true, next
+	}
+	return nil, errors.New("EC2 listing did not finish")
+}
+
+// instancePhases maps EC2 instance states onto allocator phases. Only terminated is terminal:
+// a stopped instance still owns its volumes and interfaces.
+var instancePhases = map[string]string{
+	"pending": appdir.PhasePending, "running": appdir.PhaseRunning,
+	"stopping": appdir.PhaseStopping, "shutting-down": appdir.PhaseStopping,
+	"stopped": appdir.PhaseStopped, "terminated": appdir.PhaseTerminal,
+}
+
+type describeResponse struct {
+	NextToken    string `xml:"nextToken"`
+	Reservations []struct {
+		Instances []struct {
+			ID           string `xml:"instanceId"`
+			State        string `xml:"instanceState>name"`
+			Image        string `xml:"imageId"`
+			InstanceType string `xml:"instanceType"`
+			Subnet       string `xml:"subnetId"`
+			Groups       []struct {
+				ID string `xml:"groupId"`
+			} `xml:"groupSet>item"`
+			InstanceProfile string `xml:"iamInstanceProfile>arn"`
+			Tags            []struct {
+				Key   string `xml:"key"`
+				Value string `xml:"value"`
+			} `xml:"tagSet>item"`
+		} `xml:"instancesSet>item"`
+	} `xml:"reservationSet>item"`
+}
+
+// describe runs one DescribeInstances page. With a cluster, instances not tagged for it are
+// dropped; an unknown instance state is an error, never a guess.
+func (l *Launcher) describe(ctx context.Context, form url.Values, cluster string) ([]appdir.ProviderResource, string, error) {
+	var out describeResponse
 	if err := l.call(ctx, form, &out); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var resources []appdir.ProviderResource
 	for _, r := range out.Reservations {
 		for _, i := range r.Instances {
-			if !instanceID.MatchString(i.ID) {
-				return nil, errors.New("EC2 list returned an invalid instance")
+			phase, known := instancePhases[i.State]
+			if !instanceID.MatchString(i.ID) || !known {
+				return nil, "", errors.New("EC2 list returned an invalid instance or state")
 			}
-			res := appdir.ProviderResource{Ref: i.ID, Running: i.State == "pending" || i.State == "running"}
-			tagged := false
+			groups := make([]string, 0, len(i.Groups))
+			for _, g := range i.Groups {
+				groups = append(groups, g.ID)
+			}
+			sort.Strings(groups)
+			res := appdir.ProviderResource{
+				Ref: i.ID, Phase: phase, Running: phase == appdir.PhasePending || phase == appdir.PhaseRunning,
+				Profile: profileID(i.Image, i.InstanceType, i.Subnet, strings.Join(groups, ","), i.InstanceProfile),
+			}
+			tagged := cluster == ""
 			for _, tag := range i.Tags {
 				switch tag.Key {
 				case allocationTagKey:
 					res.AllocationID = tag.Value
 				case clusterTagKey:
-					tagged = tag.Value == cluster
+					tagged = tagged || tag.Value == cluster
 				}
 			}
 			if tagged {
@@ -227,7 +354,7 @@ func (l *Launcher) List(ctx context.Context, cluster string) ([]appdir.ProviderR
 			}
 		}
 	}
-	return resources, nil
+	return resources, out.NextToken, nil
 }
 
 // Terminate is idempotent: an instance that no longer exists is already terminated.

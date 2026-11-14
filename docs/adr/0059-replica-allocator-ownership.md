@@ -64,3 +64,22 @@ The fleet needs the same guarantees permanently.
   - the concrete Modal adapter (S4.2/S4.5);
   - desired-count decisions (S4.3);
   - more than one provider, region or GPU class.
+
+## Amendment, 2026-11-13 (CORE-05a)
+
+The reconciliation table above assumed a complete listing with two outcomes per resource. For
+cloud providers, reconciliation now also requires the following
+([verification](../verification/local-allocator-reconciliation.md)):
+
+- **Intent identity.** The intent row also records a request hash, the provider idempotency
+  token, the launch profile and the placement. None of the four can change afterwards.
+- **Complete listings.** A failed or repeating page aborts the pass, and no ledger row changes.
+- **Phases.** `pending`, `running`, `stopping`, `stopped` and `terminal`. Only `terminal`, or an
+  authoritative not-found from direct inspection, confirms a release. A stopped resource on a
+  `running` row is terminated, because it still owns its children.
+- **Absence.** An `intent` or `unknown` row needs the grace period, a complete listing and, where
+  supported, a direct inspection that finds nothing. A `running` row missing from the listing is
+  inspected after the grace period; before then it stays uncertain.
+- **Adoption.** A resource is adopted only when it is the unique live resource for the tag and
+  carries the recorded profile. Every other live resource without an owning row is recorded with
+  a quarantine reason before it is terminated.

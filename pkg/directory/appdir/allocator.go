@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,52 @@ type CreateResult struct {
 type ProviderResource struct {
 	AllocationID, Ref string
 	Running           bool
+	// Phase refines Running with one of the Phase constants. Empty derives PhaseRunning or
+	// PhaseTerminal from Running, for providers whose listing has only those two outcomes.
+	Phase string
+	// Profile identifies the launch profile the resource was created from, when observable.
+	Profile string
+}
+
+// Provider observation phases. Only PhaseTerminal means the resource and everything it owns
+// are gone; a stopped resource still exists and still owns its children.
+const (
+	PhasePending  = "pending"
+	PhaseRunning  = "running"
+	PhaseStopping = "stopping"
+	PhaseStopped  = "stopped"
+	PhaseTerminal = "terminal"
+)
+
+// ObservedPhase is the resource's phase, derived from Running when the provider gave none.
+func (r ProviderResource) ObservedPhase() string {
+	switch {
+	case r.Phase != "":
+		return r.Phase
+	case r.Running:
+		return PhaseRunning
+	default:
+		return PhaseTerminal
+	}
+}
+
+// PagedLister lists one page of the cluster's tagged resources. Reconciliation reads every page
+// before it concludes anything; a failed page aborts the pass with no ledger change.
+type PagedLister interface {
+	ListPage(ctx context.Context, cluster, token string) (resources []ProviderResource, next string, err error)
+}
+
+// Inspector looks resources up directly instead of through the cluster listing. A nil error
+// with found=false (or no resources) is authoritative negative evidence; any doubt is an error.
+type Inspector interface {
+	InspectRef(ctx context.Context, ref string) (resource ProviderResource, found bool, err error)
+	InspectAllocation(ctx context.Context, cluster, allocationID string) ([]ProviderResource, error)
+}
+
+// ProfiledProvider reports the launch profile and placement (account, region, zone or subnet)
+// every create uses. They are recorded with the intent, and adoption requires a matching profile.
+type ProfiledProvider interface {
+	LaunchProfile() (profile, placement string)
 }
 
 // Provider is the one-provider boundary. Terminate must be idempotent (nil if already gone).
@@ -75,6 +122,48 @@ type PreparedRevisionProvider interface {
 type Allocation struct {
 	ID, App, SpecSHA256, Ref, State, Detail string
 	Orphan                                  bool
+	// RequestSHA256, ProviderToken, ProfileID and Placement are the immutable intent identity.
+	RequestSHA256, ProviderToken, ProfileID, Placement string
+	// ObservedPhase is the last reconciliation observation; QuarantineReason is set on a
+	// quarantined resource's row.
+	ObservedPhase, QuarantineReason string
+}
+
+// allocationIntent is recorded with the intent row before any create call.
+type allocationIntent struct {
+	request, token, profile, placement string
+}
+
+// intentFor hashes the exact create request (never the agent token) with the provider's
+// launch profile and placement. The allocation ID is the provider's idempotency token.
+func (a *Allocator) intentFor(req CreateRequest) (allocationIntent, error) {
+	var profile, placement string
+	if p, ok := a.cfg.Provider.(ProfiledProvider); ok {
+		profile, placement = p.LaunchProfile()
+	}
+	specSum := sha256.Sum256(req.Spec)
+	canonical, err := json.Marshal(struct {
+		AllocationID   string                 `json:"allocation_id"`
+		Cluster        string                 `json:"cluster"`
+		App            string                 `json:"app"`
+		SpecSHA256     string                 `json:"spec_sha256"`
+		SpecBytes      string                 `json:"spec_bytes_sha256"`
+		Organization   string                 `json:"organization"`
+		Revision       string                 `json:"revision"`
+		ArtifactSHA256 string                 `json:"artifact_sha256"`
+		ResolvedImage  *appspec.ResolvedImage `json:"resolved_image"`
+		SecretVersions []string               `json:"secret_versions"`
+		Profile        string                 `json:"profile"`
+		Placement      string                 `json:"placement"`
+	}{
+		req.AllocationID, req.Cluster, req.App, req.SpecSHA256, hex.EncodeToString(specSum[:]), req.Organization, req.Revision,
+		req.ArtifactSHA256, req.ResolvedImage, req.SecretVersions, profile, placement,
+	})
+	if err != nil {
+		return allocationIntent{}, err
+	}
+	sum := sha256.Sum256(canonical)
+	return allocationIntent{request: hex.EncodeToString(sum[:]), token: req.AllocationID, profile: profile, placement: placement}, nil
 }
 
 // AllocatorConfig configures the single controller for one cluster.
@@ -242,16 +331,24 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 		if open >= limits.app {
 			return ErrNoCapacity
 		}
-		if revision != "" {
-			_, err := tx.Exec(ctx, `
-INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256)
-VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
-				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256)
+		intent, err := a.intentFor(request)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
-INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch)
-VALUES ($1,$2,$3,$4,'intent',$5,$6)`, alloc.ID, a.cfg.Cluster, rec.App, rec.SpecSHA256, a.member.ID, a.member.Epoch)
+		if revision != "" {
+			_, err := tx.Exec(ctx, `
+INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256,
+  request_sha256,provider_token,profile_id,placement)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
+				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256,
+				intent.request, intent.token, intent.profile, intent.placement)
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch,
+  request_sha256, provider_token, profile_id, placement)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10)`, alloc.ID, a.cfg.Cluster, rec.App, rec.SpecSHA256, a.member.ID, a.member.Epoch,
+			intent.request, intent.token, intent.profile, intent.placement)
 		return err
 	})
 	if err != nil {
@@ -309,7 +406,7 @@ func (a *Allocator) settleCreated(ctx context.Context, id, ref, endpoint string)
 	if err != nil || current == ref {
 		return err
 	}
-	return a.adoptOrphan(ctx, id, ref, "late duplicate create result")
+	return a.quarantine(ctx, id, ref, QuarantineLateDuplicate, "late duplicate create result")
 }
 
 // set moves one row from one of `from` to `to` under the controller's lease.
@@ -328,24 +425,6 @@ WHERE allocation_id=$1 AND state = ANY($2)`, id, from, to, ref, detail, a.member
 		}
 		return nil
 	})
-}
-
-// adoptOrphan records a tagged provider resource that has no live ledger row of its own,
-// then terminates it. Termination failures leave it visible as terminating.
-func (a *Allocator) adoptOrphan(ctx context.Context, tagID, ref, why string) error {
-	id := "orphan-" + ref
-	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, provider_ref, state, orphan, controller_id, controller_epoch, detail)
-VALUES ($1,$2,'','',$3,'terminating',true,$4,$5,$6)
-ON CONFLICT (allocation_id) DO NOTHING`, id, a.cfg.Cluster, ref, a.member.ID, a.member.Epoch, why+" (tag "+tagID+")")
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	a.cfg.Logger.Warn("orphan provider resource adopted for cleanup", "ref", ref, "tag", tagID, "why", why)
-	return a.terminate(ctx, id, ref)
 }
 
 // terminate calls the idempotent provider terminate; success marks the row terminated.
@@ -377,115 +456,11 @@ func (a *Allocator) Release(ctx context.Context, id string) error {
 	return a.terminate(ctx, id, ref)
 }
 
-// ReconcileReport counts what one reconciliation pass changed.
-type ReconcileReport struct {
-	Adopted, Absent, Exited, Confirmed, Orphans, TerminateRetries int
-}
-
-// Reconcile compares the provider's tagged resources with the ledger (ADR-059 table).
-func (a *Allocator) Reconcile(ctx context.Context) (ReconcileReport, error) {
-	var report ReconcileReport
-	call, cancel := a.call(ctx)
-	listed, err := a.cfg.Provider.List(call, a.cfg.Cluster)
-	cancel()
-	if err != nil {
-		return report, fmt.Errorf("provider list: %w", err)
-	}
-	byTag := map[string][]ProviderResource{}
-	byRef := map[string]ProviderResource{}
-	for _, r := range listed {
-		byTag[r.AllocationID] = append(byTag[r.AllocationID], r)
-		byRef[r.Ref] = r
-	}
-	rows, err := a.cfg.Store.pool.Query(ctx, `
-SELECT allocation_id, state, COALESCE(provider_ref,''), created_at < now() - make_interval(secs => $2::float8)
-FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds())
-	if err != nil {
-		return report, err
-	}
-	type row struct {
-		id, state, ref string
-		old            bool
-	}
-	var ledger []row
-	known := map[string]bool{}
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.state, &r.ref, &r.old); err != nil {
-			rows.Close()
-			return report, err
-		}
-		ledger = append(ledger, r)
-		known[r.id] = true
-	}
-	rows.Close()
-	var result error
-	for _, r := range ledger {
-		found := byTag[r.id]
-		switch r.state {
-		case AllocIntent, AllocUnknown:
-			if len(found) > 0 {
-				state := AllocRunning
-				if !found[0].Running {
-					state = AllocTerminated
-				}
-				if a.set(ctx, r.id, []string{r.state}, state, found[0].Ref, "adopted from provider listing") == nil {
-					report.Adopted++
-				}
-			} else if r.old && a.set(ctx, r.id, []string{r.state}, AllocAbsent, "", "not in provider listing after grace; nothing was created") == nil {
-				report.Absent++
-			}
-		case AllocRunning:
-			if p, ok := byRef[r.ref]; !ok || !p.Running {
-				if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminated, "", "provider no longer runs it (unexpected exit)") == nil {
-					report.Exited++
-				}
-			}
-		case AllocTerminating:
-			if p, ok := byRef[r.ref]; ok && p.Running {
-				report.TerminateRetries++
-				result = errors.Join(result, a.terminate(ctx, r.id, r.ref))
-			} else if a.set(ctx, r.id, []string{AllocTerminating}, AllocTerminated, "", "termination confirmed by provider listing") == nil {
-				report.Confirmed++
-			}
-		}
-	}
-	// Every running tagged resource must belong to a live ledger row (running or terminating
-	// after the updates above); anything else, including one behind a terminal row, is an orphan.
-	live := map[string]bool{}
-	liveRows, err := a.cfg.Store.pool.Query(ctx, `
-SELECT provider_ref FROM app_allocations
-WHERE cluster=$1 AND provider_ref IS NOT NULL AND state IN ('running','terminating')`, a.cfg.Cluster)
-	if err != nil {
-		return report, errors.Join(result, err)
-	}
-	for liveRows.Next() {
-		var ref string
-		if err := liveRows.Scan(&ref); err != nil {
-			liveRows.Close()
-			return report, errors.Join(result, err)
-		}
-		live[ref] = true
-	}
-	liveRows.Close()
-	for _, p := range listed {
-		if !p.Running || live[p.Ref] {
-			continue
-		}
-		why := "tagged resource without a ledger row"
-		if known[p.AllocationID] {
-			why = "duplicate or post-terminal resource for an existing allocation"
-		}
-		report.Orphans++
-		result = errors.Join(result, a.adoptOrphan(ctx, p.AllocationID, p.Ref, why))
-	}
-	return report, result
-}
-
 // Allocations lists the cluster's ledger rows for one app ("" for all).
 func (a *Allocator) Allocations(ctx context.Context, app string) ([]Allocation, error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
-SELECT allocation_id, app, spec_sha256, COALESCE(provider_ref,''), state, detail, orphan
+SELECT allocation_id, app, spec_sha256, COALESCE(provider_ref,''), state, detail, orphan,
+  request_sha256, provider_token, profile_id, placement, observed_phase, quarantine_reason
 FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at, allocation_id`, a.cfg.Cluster, app)
 	if err != nil {
 		return nil, err
@@ -494,7 +469,8 @@ FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at,
 	var out []Allocation
 	for rows.Next() {
 		var x Allocation
-		if err := rows.Scan(&x.ID, &x.App, &x.SpecSHA256, &x.Ref, &x.State, &x.Detail, &x.Orphan); err != nil {
+		if err := rows.Scan(&x.ID, &x.App, &x.SpecSHA256, &x.Ref, &x.State, &x.Detail, &x.Orphan,
+			&x.RequestSHA256, &x.ProviderToken, &x.ProfileID, &x.Placement, &x.ObservedPhase, &x.QuarantineReason); err != nil {
 			return nil, err
 		}
 		out = append(out, x)

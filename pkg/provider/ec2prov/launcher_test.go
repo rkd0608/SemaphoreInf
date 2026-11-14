@@ -238,13 +238,15 @@ func TestLauncherListsByTagAndTerminatesIdempotently(t *testing.T) {
 	if err != nil || len(resources) != 2 {
 		t.Fatalf("list: %+v %v", resources, err)
 	}
-	if resources[0] != (appdir.ProviderResource{AllocationID: "cluster-a-1", Ref: "i-0aaaaaaaaaaaaaaaa", Running: true}) ||
-		resources[1] != (appdir.ProviderResource{Ref: "i-0bbbbbbbbbbbbbbbb", Running: false}) {
+	unprofiled := profileID("", "", "", "", "")
+	if resources[0] != (appdir.ProviderResource{AllocationID: "cluster-a-1", Ref: "i-0aaaaaaaaaaaaaaaa", Running: true, Phase: appdir.PhaseRunning, Profile: unprofiled}) ||
+		resources[1] != (appdir.ProviderResource{Ref: "i-0bbbbbbbbbbbbbbbb", Phase: appdir.PhaseStopping, Profile: unprofiled}) {
 		t.Fatalf("list classified instances wrongly: %+v", resources)
 	}
 	describe := stub.requests[0]
+	// Every state is listed, terminated included, so a terminal instance is evidence, not absence.
 	if describe.Get("Filter.1.Name") != "tag:semaphore:cluster" || describe.Get("Filter.1.Value.1") != "cluster-a" ||
-		describe.Get("Filter.2.Name") != "instance-state-name" || describe.Get("Filter.2.Value.5") != "shutting-down" {
+		describe.Get("Filter.2.Name") != "" || describe.Get("MaxResults") != listPageSize {
 		t.Fatalf("list filter: %v", describe)
 	}
 	if err := l.Terminate(t.Context(), "i-0aaaaaaaaaaaaaaaa"); err != nil {
@@ -259,5 +261,105 @@ func TestLauncherListsByTagAndTerminatesIdempotently(t *testing.T) {
 	calls := len(stub.requests)
 	if err := l.Terminate(t.Context(), "not-an-instance"); err == nil || len(stub.requests) != calls {
 		t.Fatal("an invalid reference reached EC2")
+	}
+}
+
+// instanceXML renders one DescribeInstances item launched from the given profile fields.
+func instanceXML(id, state, allocation, image, subnet string) string {
+	return `<item><instanceId>` + id + `</instanceId><instanceState><name>` + state + `</name></instanceState>
+<imageId>` + image + `</imageId><instanceType>t3.small</instanceType><subnetId>` + subnet + `</subnetId>
+<groupSet><item><groupId>sg-worker</groupId></item></groupSet>
+<iamInstanceProfile><arn>arn:aws:iam::012345678901:instance-profile/worker</arn></iamInstanceProfile>
+<tagSet><item><key>semaphore:cluster</key><value>cluster-a</value></item><item><key>semaphore:allocation</key><value>` + allocation + `</value></item></tagSet></item>`
+}
+
+func describeXML(next string, items ...string) string {
+	return `<DescribeInstancesResponse><reservationSet><item><instancesSet>` + strings.Join(items, "") +
+		`</instancesSet></item></reservationSet><nextToken>` + next + `</nextToken></DescribeInstancesResponse>`
+}
+
+func TestLauncherPagesEveryStateAndReportsTheLaunchProfile(t *testing.T) {
+	pages := map[string]string{
+		"": describeXML("page-2",
+			instanceXML("i-0aaaaaaaaaaaaaaaa", "pending", "a-1", "ami-0abc", "subnet-private"),
+			instanceXML("i-0bbbbbbbbbbbbbbbb", "running", "a-2", "ami-0abc", "subnet-private")),
+		"page-2": describeXML("page-3",
+			instanceXML("i-0cccccccccccccccc", "stopped", "a-3", "ami-0abc", "subnet-private"),
+			instanceXML("i-0dddddddddddddddd", "shutting-down", "a-4", "ami-0abc", "subnet-private")),
+		"page-3": describeXML("",
+			instanceXML("i-0eeeeeeeeeeeeeeee", "terminated", "a-5", "ami-0abc", "subnet-private"),
+			instanceXML("i-0ffffffffffffffff", "running", "a-6", "ami-0other", "subnet-private")),
+	}
+	l, stub := newStubLauncher(t, func(form url.Values) (int, string, error) {
+		return 200, pages[form.Get("NextToken")], nil
+	})
+	resources, err := l.List(t.Context(), "cluster-a")
+	if err != nil || len(resources) != 6 || len(stub.requests) != 3 {
+		t.Fatalf("paged list: %d resources, %d requests, %v", len(resources), len(stub.requests), err)
+	}
+	want := []string{appdir.PhasePending, appdir.PhaseRunning, appdir.PhaseStopped, appdir.PhaseStopping, appdir.PhaseTerminal, appdir.PhaseRunning}
+	profile, placement := l.LaunchProfile()
+	for i, r := range resources {
+		if r.Phase != want[i] || r.Running != (want[i] == appdir.PhasePending || want[i] == appdir.PhaseRunning) {
+			t.Fatalf("instance %d phase %q running=%v, want %q", i, r.Phase, r.Running, want[i])
+		}
+		if (r.Profile == profile) != (i < 5) {
+			t.Fatalf("instance %d profile %q against launch profile %q", i, r.Profile, profile)
+		}
+	}
+	if placement != "012345678901/us-east-1/subnet-private" {
+		t.Fatalf("placement %q", placement)
+	}
+	// An unknown state or a repeated page token is an error, never a partial listing.
+	pages[""] = describeXML("", instanceXML("i-0aaaaaaaaaaaaaaaa", "hibernating", "a-1", "ami-0abc", "subnet-private"))
+	if _, err := l.List(t.Context(), "cluster-a"); err == nil {
+		t.Fatal("an unknown instance state was classified")
+	}
+	pages[""] = describeXML("loop", instanceXML("i-0aaaaaaaaaaaaaaaa", "running", "a-1", "ami-0abc", "subnet-private"))
+	pages["loop"] = describeXML("loop")
+	if _, err := l.List(t.Context(), "cluster-a"); err == nil {
+		t.Fatal("a repeated page token was accepted")
+	}
+}
+
+func TestLauncherInspectsByReferenceAndAllocation(t *testing.T) {
+	l, stub := newStubLauncher(t, func(form url.Values) (int, string, error) {
+		switch {
+		case form.Get("InstanceId.1") == "i-0aaaaaaaaaaaaaaaa":
+			return 200, describeXML("", instanceXML("i-0aaaaaaaaaaaaaaaa", "terminated", "a-1", "ami-0abc", "subnet-private")), nil
+		case form.Get("InstanceId.1") == "i-0bbbbbbbbbbbbbbbb":
+			return 400, errXML("InvalidInstanceID.NotFound"), nil
+		case form.Get("InstanceId.1") != "":
+			return 503, errXML("Unavailable"), nil
+		case form.Get("Filter.2.Value.1") == "a-2" && form.Get("NextToken") == "":
+			return 200, describeXML("more", instanceXML("i-0cccccccccccccccc", "running", "a-2", "ami-0abc", "subnet-private")), nil
+		case form.Get("Filter.2.Value.1") == "a-2":
+			return 200, describeXML("", instanceXML("i-0dddddddddddddddd", "pending", "a-2", "ami-0abc", "subnet-private")), nil
+		}
+		return 200, describeXML(""), nil
+	})
+	if r, found, err := l.InspectRef(t.Context(), "i-0aaaaaaaaaaaaaaaa"); err != nil || !found || r.Phase != appdir.PhaseTerminal || r.AllocationID != "a-1" {
+		t.Fatalf("inspect terminated: %+v %v %v", r, found, err)
+	}
+	if _, found, err := l.InspectRef(t.Context(), "i-0bbbbbbbbbbbbbbbb"); err != nil || found {
+		t.Fatalf("NotFound is authoritative absence: %v %v", found, err)
+	}
+	if _, found, err := l.InspectRef(t.Context(), "i-0eeeeeeeeeeeeeeee"); err == nil || found {
+		t.Fatal("a server error was treated as an answer")
+	}
+	calls := len(stub.requests)
+	if _, _, err := l.InspectRef(t.Context(), "not-an-instance"); err == nil || len(stub.requests) != calls {
+		t.Fatal("an invalid reference reached EC2")
+	}
+	found, err := l.InspectAllocation(t.Context(), "cluster-a", "a-2")
+	if err != nil || len(found) != 2 {
+		t.Fatalf("inspect allocation across pages: %+v %v", found, err)
+	}
+	last := stub.requests[len(stub.requests)-1]
+	if last.Get("Filter.1.Value.1") != "cluster-a" || last.Get("Filter.2.Name") != "tag:semaphore:allocation" || last.Get("NextToken") != "more" {
+		t.Fatalf("inspect allocation filter: %v", last)
+	}
+	if none, err := l.InspectAllocation(t.Context(), "cluster-a", "a-9"); err != nil || len(none) != 0 {
+		t.Fatalf("empty inspection: %+v %v", none, err)
 	}
 }

@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
+
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 )
@@ -63,6 +64,7 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 		migrations+"0007_agent_tokens.sql",
 		migrations+"0008_app_waiters.sql",
 		migrations+"0009_allocation_endpoint.sql",
+		migrations+"0031_allocation_intent.sql",
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestPgTenantSessionAndReportingIsolation(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer c.CloseNow()
+		defer func() { _ = c.CloseNow() }()
 		kind, payload, err := c.Read(r.Context())
 		if err == nil && c.Write(r.Context(), kind, payload) == nil {
 			_, _, _ = c.Read(r.Context())
@@ -167,7 +169,7 @@ func TestPgTenantSessionAndReportingIsolation(t *testing.T) {
 			_ = c.CloseNow()
 		}
 		if response != nil {
-			defer response.Body.Close()
+			defer func() { _ = response.Body.Close() }()
 		}
 		if err == nil || response == nil || response.StatusCode != want ||
 			response.Header.Get("X-Semaphore-Session-ID") != "" {
@@ -184,7 +186,7 @@ func TestPgTenantSessionAndReportingIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %s: %v", app, err)
 		}
-		defer c.CloseNow()
+		defer func() { _ = c.CloseNow() }()
 		id := response.Header.Get("X-Semaphore-Session-ID")
 		if id == "" {
 			t.Fatalf("%s: missing session ID", app)

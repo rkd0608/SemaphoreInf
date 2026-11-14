@@ -38,7 +38,7 @@ func newTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := store.Migrate(ctx, "../../../infra/migrations/0004_app_directory.sql", "../../../infra/migrations/0005_app_registry.sql", "../../../infra/migrations/0006_app_allocations.sql", "../../../infra/migrations/0007_agent_tokens.sql", "../../../infra/migrations/0008_app_waiters.sql", "../../../infra/migrations/0009_allocation_endpoint.sql"); err != nil {
+	if err := store.Migrate(ctx, "../../../infra/migrations/0004_app_directory.sql", "../../../infra/migrations/0005_app_registry.sql", "../../../infra/migrations/0006_app_allocations.sql", "../../../infra/migrations/0007_agent_tokens.sql", "../../../infra/migrations/0008_app_waiters.sql", "../../../infra/migrations/0009_allocation_endpoint.sql", "../../../infra/migrations/0031_allocation_intent.sql"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	t.Cleanup(func() {

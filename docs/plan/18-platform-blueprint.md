@@ -192,6 +192,27 @@ delivery and the explicit environment option. [Local secret verification](../ver
   - [ ] **CORE-05d — Confirm recycle and teardown.** Revoke old routes and wait for holds to clear. Stop and reap the full app container, wipe scratch, verify the same GPU is back at its idle baseline, start the exact revision, and advance the generation after readiness. Retire uncertain workers. Confirm provider terminal state and inspect owned disks, interfaces, addresses, and post-cleanup inventory before releasing quota. If the guest is unreachable, report inner cleanup as unobserved and independently verify the outer termination. Keep `cleanup_pending` visible until ownership is settled.
   - [ ] **CORE-05e — Acceptance.** Inject lost creates, delayed inventory and pagination, controller death, late enrollment, stale readiness, failed candidates, pending termination, partial attachment deletion, and stuck device-baseline checks. Prove warm floor, bounded queued scale-up, saturation, surge refusal, safe idle removal, rollback, suspend, and delete. Exercise WebSocket and WebRTC pinning through promotion. Require zero duplicate allocation, oversubscription, premature release, or stale promotion. [Allocator ADR](../adr/0059-replica-allocator-ownership.md) · [Demand scaling ADR](../adr/0061-session-demand-scaling.md) · [Promotion ADR](../adr/0064-revision-promotion-and-admission.md)
 
+**CORE-05 real-worker qualification, 2026-11-13:** two compiled CPU workers ran warm floor,
+surge, promotion with a pinned WebSocket session, and drain with a confirmed stop on PostgreSQL,
+MinIO and Docker (`3f752fe`).
+[Verification](../verification/local-prepared-fleet.md#real-compiled-workers-core-05-part-2)
+
+**CORE-05a progress, 2026-11-13:** before create, the intent records an immutable request hash,
+the provider token, the launch profile and the placement. Reconciliation now:
+
+- reads complete paged listings and distinguishes pending, running, stopping, stopped,
+  terminal, absent and uncertain;
+- concludes absence only from authoritative inspection after a grace period;
+- terminates stopped resources instead of forgetting them;
+- confirms releases only on terminal evidence;
+- adopts only a unique resource with the recorded profile;
+- quarantines duplicate, wrong-profile, untracked and post-terminal resources, with a reason,
+  before cleanup.
+
+The EC2 launcher implements paging, phases, profiles and inspection. Reservations, expected
+children and observed placement checks remain open.
+[Verification](../verification/local-allocator-reconciliation.md)
+
 ### CORE-06 — Qualify the EC2 path
 
 - [ ] **CORE-06 — Pass the approved hosted CPU, single-GPU, and two-VM proofs in order.** Freeze each run separately.

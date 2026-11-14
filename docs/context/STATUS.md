@@ -1,5 +1,33 @@
 # Implementation and evidence snapshot
 
+**Allocator reconciliation hardening (CORE-05a, part 1), 2026-11-13:** the ledger now records
+an immutable intent identity before create: request hash, provider token, launch profile and
+placement ([migration 0031](../../infra/migrations/0031_allocation_intent.sql)).
+
+Reconciliation:
+
+- reads every page of a provider listing or concludes nothing;
+- tracks pending, running, stopping, stopped and terminal phases;
+- needs direct inspection after a grace period before concluding absence;
+- terminates stopped resources;
+- confirms releases only on terminal evidence;
+- adopts only a unique resource with the recorded profile;
+- quarantines everything else with a reason before cleanup.
+
+The EC2 launcher pages, reports phases and profiles, and supports inspection.
+
+This fixed six defects. The EC2 listing ignored `NextToken`. A stopped instance was marked
+terminated without cleanup. A shutting-down or lagging instance confirmed its release early. A
+just-created unlisted instance ended its row. Adoption took the first of several duplicates.
+Nothing recorded the request identity.
+
+The new PostgreSQL and EC2-stub tests pass with `-race`, four mutations are caught, and the full
+race suite passes.
+
+Pre-commit verification also exposed a worker race: a SIGTERM during a rejoin's join request
+exited 1. It now stops cleanly, and a unit test reproduces the race.
+[Verification](../verification/local-allocator-reconciliation.md)
+
 **Real-worker fleet qualification (CORE-05, part 2), 2026-11-13:** the prepared scaler now runs
 real compiled CPU workers locally. An in-test process provider starts
 `sema-app prepared-worker --enroll-stdio` workers, and the compiled `worker-relay` enrolls them.
@@ -18,7 +46,7 @@ container, volume or network. It passed with `-race`. A held-session mutation is
 Findings: a released worker exits with status 1, because `Release` revokes its credential
 before termination, so its stop receipt and Leave are refused; its containers are still removed.
 A SIGTERM can also cut short an in-flight retirement, though the shutdown path finishes the
-removal. Not committed. [Verification](../verification/local-prepared-fleet.md#real-compiled-workers-core-05-part-2)
+removal. Committed as `3f752fe`, not pushed. [Verification](../verification/local-prepared-fleet.md#real-compiled-workers-core-05-part-2)
 
 **Prepared-worker fleet logic (CORE-05, part 1), 2026-11-13:** on dedicated workers a staged
 candidate now warms on exactly one surge worker. Its revision role is rechecked under the
