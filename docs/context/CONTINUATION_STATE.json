@@ -673,8 +673,8 @@
     },
     {
       "path": "infra/worker-ami/provision.sh",
-      "sha256": "886c50fe53665919fcb325527fe99da16afd3774f461d67d4d548e6a0ef8f8ed",
-      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image."
+      "sha256": "3e0021ee3e539950cc17ab2be5b5391d5f2e15aaf31a8d0e639668426de116c3",
+      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image; since 2026-11-14 it also fails the build when the runtime has no init binary (not run on a real build)."
     },
     {
       "path": "infra/worker-ami/README.md",
