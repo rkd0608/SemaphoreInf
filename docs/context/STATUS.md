@@ -1,5 +1,10 @@
 # Implementation and evidence snapshot
 
+**Checkpoint commit, 2026-11-14:** `7fb87e5` on `checkpoint/2026-11-08-black-box-platform` holds
+the cold-start ledger, the recycle fix, the artifact file store, the CORE-03b WebRTC contract and
+the CORE-05e acceptance matrix. Entries below that say "Not committed" predate it. It was not
+pushed.
+
 **Artifact file store (cold-start lever, local), 2026-11-14:** object preparation keeps each
 downloaded file by content hash in a per-organization store and hard-links it into bundles, so
 a new manifest downloads only changed files and an interrupted preparation resumes. A stored
