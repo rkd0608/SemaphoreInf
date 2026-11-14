@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -20,10 +21,15 @@ type LocalRolloutDirectory struct {
 	App string
 }
 
+// ParseLocalOrgSpec admits organization revisions. WebRTC revisions must declare their ICE UDP
+// port (appspec.ValidateHosted); their signaling is the app's WebSocket on its path.
 func ParseLocalOrgSpec(app string, raw []byte) (appspec.Spec, error) {
 	spec, err := appspec.Parse(raw)
-	if err != nil || spec.Name != app || spec.GPU.Count != 0 || spec.Protocol != "websocket" || spec.Scaling.MinWarm > 1 {
-		return appspec.Spec{}, errors.New("appdir: local rollouts require a CPU WebSocket app with matching name and min_warm at most one")
+	if err != nil || spec.Name != app || spec.GPU.Count != 0 || (spec.Protocol != "websocket" && spec.Protocol != "webrtc") || spec.Scaling.MinWarm > 1 {
+		return appspec.Spec{}, errors.New("appdir: local rollouts require a CPU WebSocket or WebRTC app with matching name and min_warm at most one")
+	}
+	if err := spec.ValidateHosted(); err != nil {
+		return appspec.Spec{}, fmt.Errorf("appdir: %w", err)
 	}
 	return spec, nil
 }

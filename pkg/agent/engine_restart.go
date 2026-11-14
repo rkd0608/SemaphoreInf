@@ -149,15 +149,21 @@ func (s *EngineSupervisor) Start(ctx context.Context) error {
 // Restart releases a finished session: stop the group, require the idle baseline, relaunch.
 // Any failure leaves the engine stopped and returns an error, so capacity stays held.
 func (s *EngineSupervisor) Restart(ctx context.Context) error {
-	return s.restart(ctx, nil)
+	return s.restart(ctx, nil, nil)
 }
 
-func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Context) error) error {
+// restart tells observe each step as it begins: stop, baseline, replacement (only with a
+// preparation) and application startup.
+func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Context) error, observe appcontrol.RecycleObserver) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cmd == nil {
 		return errors.New("engine supervisor: engine not running")
 	}
+	if observe == nil {
+		observe = func(context.Context, appcontrol.StartupPhase) {}
+	}
+	observe(ctx, appcontrol.RecycleStop)
 	// Once termination starts, cancellation cannot abandon the owned process
 	// halfway through teardown. It can still forbid baseline reuse/relaunch.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -169,14 +175,17 @@ func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Con
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	observe(ctx, appcontrol.RecycleBaseline)
 	if err := s.awaitBaseline(ctx); err != nil {
 		return err
 	}
 	if prepare != nil {
+		observe(ctx, appcontrol.RecycleReplace)
 		if err := prepare(ctx); err != nil {
 			return err
 		}
 	}
+	observe(ctx, appcontrol.StartupApplication)
 	if err := s.launch(ctx); err != nil {
 		return err
 	}

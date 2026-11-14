@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -426,10 +427,13 @@ func (api artifactClient) materialize(ctx context.Context, store *appartifact.Lo
 	}
 	jobCtx, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
-	digest, err := store.PrepareFromObjects(jobCtx, org, spec, grants)
+	digest, report, err := store.PrepareFromObjectsReport(jobCtx, org, spec, grants)
 	if err != nil {
 		return "", err
 	}
+	// Counts and sizes only: how much of the bundle came from this organization's file store.
+	slog.Info("artifact bundle prepared", "app", app, "downloaded_files", report.Downloaded, "downloaded_bytes", report.DownloadedBytes,
+		"reused_files", report.Reused, "reused_bytes", report.ReusedBytes)
 	if digest != artifactDigest {
 		return "", errors.New("prepared artifact digest does not match")
 	}

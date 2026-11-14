@@ -31,6 +31,10 @@ rm -f "$AGENT_SOURCE"
 # default-deny egress never needs a registry for platform containers.
 docker pull --platform linux/amd64 "$helper"
 
+# App containers run under an init process (docker create --init). Fail the build if this
+# runtime cannot provide one.
+docker run --rm --init --network none --platform linux/amd64 "$helper" true
+
 # Systems Manager carries the enrollment relay; it must run on the worker.
 systemctl enable amazon-ssm-agent
 

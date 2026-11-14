@@ -38,6 +38,8 @@ type phasedFake struct {
 	leak         map[string]string
 	inventoryErr error
 	deletes      []string
+	// deleteFails refuses that many child deletions, as a busy or throttled provider would.
+	deleteFails int
 }
 
 type fakeChild struct {
@@ -109,6 +111,10 @@ func (f *phasedFake) DeleteChild(_ context.Context, child ChildResource) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes = append(f.deletes, child.Ref)
+	if f.deleteFails > 0 {
+		f.deleteFails--
+		return errors.New("volume busy")
+	}
 	for _, c := range f.children {
 		if c.Ref == child.Ref {
 			c.State, c.Gone, c.Deletable = "deleted", true, false

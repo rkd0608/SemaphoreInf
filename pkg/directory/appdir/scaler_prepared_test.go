@@ -49,11 +49,20 @@ const fleetApp = "echo"
 
 func newPreparedFleet(t *testing.T) *preparedFleet {
 	t.Helper()
+	provider := &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}
+	f := newPreparedFleetWith(t, provider)
+	f.provider = provider
+	return f
+}
+
+// newPreparedFleetWith deploys and prepares the fleet app with the given provider.
+func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *preparedFleet {
+	t.Helper()
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
 	const migrations = "../../../infra/migrations/"
 	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
-		migrations+"0029_app_worker_readiness.sql"); err != nil {
+		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql"); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := s.IssueLocalIdentity(ctx, "fleet-owner", "fleet-owner@example.test")
@@ -84,8 +93,7 @@ func newPreparedFleet(t *testing.T) *preparedFleet {
 	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
 		{Path: "weights", Size: 1, SHA256: "sha256:" + strings.Repeat("cd", 32)},
 	}}
-	provider := &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}
-	f := &preparedFleet{t: t, ctx: ctx, s: s, provider: provider, alloc: newAllocator(t, s, provider), key: key, org: org.ID, spec: spec, proof: &proof}
+	f := &preparedFleet{t: t, ctx: ctx, s: s, alloc: newAllocator(t, s, provider), key: key, org: org.ID, spec: spec, proof: &proof}
 	f.cfg = ScalerConfig{Allocator: f.alloc, MaxAllocations: 8, IdleAfter: time.Hour}
 	deployed, err := s.DeployOrgAppWithImageProof(ctx, key, org.ID, fleetApp, f.specJSON(spec), f.digest(spec), nil, f.proof)
 	if err != nil {

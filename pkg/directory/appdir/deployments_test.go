@@ -13,7 +13,7 @@ func newOrgRolloutTestStore(t *testing.T) *Store {
 	s := newTestStore(t)
 	const migrations = "../../../infra/migrations/"
 	if err := s.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0024_app_revision_image_identity.sql",
-		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql"); err != nil {
+		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql", migrations+"0035_replica_timeline.sql"); err != nil {
 		t.Fatal(err)
 	}
 	return s

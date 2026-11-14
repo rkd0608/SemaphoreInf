@@ -168,7 +168,7 @@ delivery and the explicit environment option. [Local secret verification](../ver
 - [ ] **CORE-03 — Pass both transport gates with real clients.** The browser proof requires decoded media and a verified response to input through TURN, including fallback when client UDP is blocked.
 
   - [x] **CORE-03a — Opaque WebSocket.** Keep the existing session endpoint. Accept a bearer header for server clients and a reserved subprotocol element for browsers. Validate origin, route, and upgrade before admission. Refuse mixed credential carriers. Strip the platform token and preserve app subprotocol negotiation, opaque text/binary frames, and close behavior. Bound handshake, idle time, maximum duration, and relay buffering. [Local verification](../verification/local-websocket-transport.md)
-  - [ ] **CORE-03b — First WebRTC signaling contract.** Use `protocol: "webrtc"` with app-owned WebSocket signaling through its existing path and port. Add an optional spec section for the private ICE UDP port and supply the advertised address and port at launch. Require it for hosted WebRTC. Preserve existing specs and digests when it is omitted. The client uses the provided ICE configuration.
+  - [x] **CORE-03b — First WebRTC signaling contract.** Use `protocol: "webrtc"` with app-owned WebSocket signaling through its existing path and port. Add an optional spec section for the private ICE UDP port and supply the advertised address and port at launch. Require it for hosted WebRTC. Preserve existing specs and digests when it is omitted. The client uses the provided ICE configuration. [Local verification](../verification/local-webrtc-signaling.md), 2026-11-14: spec section, launch values, UDP publication (direct and through the isolation forwarder) on real Docker, hosted requirement and gateway signaling admission. EC2 port wiring moves to CORE-03d; real media to CORE-03e.
   - [ ] **CORE-03c — Admission and attachment.** Add `POST /v1/apps/{app}/webrtc-sessions`. Redeem the app grant through the same transaction and return the session ID, signaling URL, one-use attach ticket, and session-scoped ICE configuration after relay setup. Allow 30 seconds to attach. A live gateway atomically claims the unconnected session once. Relay setup failure or abandonment releases the hold. Meter from connected-state commit.
   - [ ] **CORE-03d — Scoped TURN.** Use coturn outside the worker. Assign session/attachment-bound listener and credentials, with peer traffic limited to the admitted worker’s private IP and declared UDP port. Use relay-only browser ICE, with UDP and TURN over TLS. Count forwarded peer activity so live media survives quiet signaling. Revoke the old relay and confirm closure on detach, end, expiry, or fencing. Prohibit direct public worker media access.
   - [ ] **CORE-03e — Acceptance.** Use a real browser and CPU media fixture. Verify decoded audio or video changes in response to a control, and confirm the selected relay in connection statistics. Test UDP and TLS fallback, origin and ticket expiry, replay, direct and cross-worker denial, relay loss, abandoned attachment, quiet signaling, and maximum lifetime. Verify old relays stop forwarding and usage reconciles. [Reactor media and transport](https://docs.reactor.inc/deploy/streaming/overview) · [TURN standard](https://www.rfc-editor.org/rfc/rfc8656.html)
@@ -240,6 +240,20 @@ retirement waits for a cooldown after the app's last create or idle release. Que
 operation limits, per-GPU-type limits and cross-organization fairness remain open.
 [Verification](../verification/local-org-fleet-quotas.md)
 
+**CORE-05e progress, 2026-11-14:** the acceptance criteria are mapped to tests. New
+dedicated-worker scenarios cover:
+
+- a failed candidate, and rollback;
+- controller death during an ambiguous surge, and a lost scale-out create;
+- pending termination under an organization limit, and a refused child deletion;
+- saturation, and a stuck device baseline;
+- archive draining a pinned worker and its leaked volume.
+
+After every pass they check for duplicate allocation, oversubscription, premature release and
+stale promotion. WebRTC pinning awaits CORE-03b, and cloud and GPU faults await the approved
+hosted runs.
+[Matrix](../verification/local-fleet-acceptance.md)
+
 ### CORE-06 — Qualify the EC2 path
 
 - [ ] **CORE-06 — Pass the approved hosted CPU, single-GPU, and two-VM proofs in order.** Freeze each run separately.
@@ -247,6 +261,7 @@ operation limits, per-GPU-type limits and cross-organization fairness remain ope
   - [ ] **CORE-06a — Provider and profile review.** Use on-demand EC2, one region and zone, private networking, a versioned launch template, create-time tags, and a client token bound to the exact request and zone. Target `p5.4xlarge` as the single-H100 candidate. Verify exact device and workload fit, account quota, supply, private ingress, terminal-state semantics, and total cost before selection. If EC2 cannot meet the approved profile, stop at provider review. Evaluate Nebius against the same contract. [EC2 GPU catalog](https://docs.aws.amazon.com/ec2/latest/instancetypes/ac.html) · [EC2 idempotency](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html)
   - [ ] **CORE-06b — Hosted CPU rehearsal.** Exercise actual provider API, bootstrap, instance identity, isolated networking, artifact pull, TLS ingress, and browser media through public TURN. Repeat two-organization isolation tests. Interrupt the controller and reconcile the same instance. Verify provider and child-resource cleanup, cost, and isolation of diagnostics from admission and lease renewal.
   - [ ] **CORE-06c — Exact single-GPU canary.** Verify inside-container device visibility, driver health, exact image and mount, idle baseline, real transport, and two fresh generations with complete session settlement. Measure boot, preparation/transfer, model load, first output, recycle, and cleanup. Keep CUDA and synthetic media canary results separate from real model qualification.
+    - [x] **Local cold-start ledger, 2026-11-14.** The directory times every startup phase, readiness, gateway admission, first session and recycle per replica generation, and the allocation status reports them. Real compiled workers on Docker passed. The launch from recorded intent through enrollment to first admission is one chain, and recycles are split into stop, baseline, replacement and startup. App containers run under an init process, which cut the local recycle from about 6.3 s to 1.2 s. First output, download separated from verification and a per-revision summary remain open. No hosted or GPU timing exists. [Verification](../verification/local-cold-start-ledger.md)
   - [ ] **CORE-06d — Two-VM fleet proof.** Keep a live session on revision A while B warms and is promoted. Verify new traffic reaches B, saturation is refused, A’s connected and detached sessions stay pinned, and the old VM and owned attachments disappear after drain. Exercise both transports, demand scaling, and overlap cost. Retain exact identities, phase timings, usage, and cleanup.
 
 ## 5. Usage, diagnostics, reliability, and release qualification

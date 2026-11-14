@@ -38,7 +38,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -46,6 +46,7 @@ func runDurable(command string, args []string) error {
 	id := flags.String("id", "", "stable member id for this agent or gateway")
 	advertise := flags.String("advertise-host", "127.0.0.1", "host gateways use to reach this agent's replicas")
 	basePort := flags.Int("base-port", 0, "first published replica port on this agent")
+	iceBasePort := flags.Int("ice-base-port", 0, "first UDP port published for WebRTC apps' ICE on --advertise-host (0: WebRTC apps refused)")
 	slots := flags.Int("slots", 1, "CPU-only slots on this agent")
 	slotGPUs := flags.String("slot-gpus", "", "GPU slots: per-slot GPU IDs, ';' between slots, ',' within a slot")
 	gpuType := flags.String("gpu-type", "", "GPU type of this agent's slots, as apps request it (e.g. H100)")
@@ -98,7 +99,7 @@ func runDurable(command string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
+		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
 	}
 	dsn := os.Getenv("SEMA_APP_DSN")
 	if dsn == "" {
@@ -126,9 +127,9 @@ func runDurable(command string, args []string) error {
 	if command == "agent" {
 		if *localRolloutApp != "" {
 			dir := appdir.LocalRolloutDirectory{Store: store, App: *localRolloutApp}
-			return runAgentCommand(dir, nil, "local-rollout-"+*localRolloutApp, *advertise, "", *basePort, *slots, "", "", *ttl, artifacts)
+			return runAgentCommand(dir, nil, "local-rollout-"+*localRolloutApp, *advertise, "", *basePort, *iceBasePort, *slots, "", "", *ttl, artifacts)
 		}
-		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
+		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
 	}
 	if *id == "" || *ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
@@ -189,7 +190,7 @@ func slotLayout(cpu int, gpus, gpuType string) ([]slotPlan, error) {
 }
 
 // runAgentCommand runs a local (database) or remote (agent API) agent with the same loop.
-func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, slots int, slotGPUs, gpuType string, ttl time.Duration, artifacts *appartifact.LocalStore) error {
+func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, iceBasePort, slots int, slotGPUs, gpuType string, ttl time.Duration, artifacts *appartifact.LocalStore) error {
 	if id == "" || ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
 	}
@@ -202,21 +203,42 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if receiptPath != "" {
 		return runContainedAgent(ctx, dir, id, advertise, receiptPath, layout, ttl)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, basePort, 0, false, layout, ttl, artifacts)
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts)
 }
 
 type remoteRuntimeSecrets interface {
 	RuntimeSecrets(context.Context, appdir.Member, string) ([]appsecret.RuntimeSecret, error)
 }
 
-// runAgent publishes replica slots from basePort. claimPort, when nonzero, is the single
-// address gateways dial instead, such as a prepared worker's mutual TLS ingress.
+// agentPorts are an agent's operator-owned ports. Replica slots publish from base. claim, when
+// nonzero, is the single address gateways dial instead, such as a prepared worker's mutual TLS
+// ingress. iceBase, when nonzero, is the first worker UDP port published for WebRTC apps' ICE.
+type agentPorts struct {
+	base, claim, iceBase int
+}
+
+// iceBinding returns the ICE publication of slot for a WebRTC app that declares an ICE port.
+func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*agent.ICEBinding, error) {
+	if spec.WebRTC == nil {
+		return nil, nil
+	}
+	if p.iceBase == 0 {
+		return nil, errors.New("agent: WebRTC apps need an ICE UDP port range (--ice-base-port)")
+	}
+	return &agent.ICEBinding{AdvertisedAddress: advertise, HostUDPPort: p.iceBase + slot}, nil
+}
+
+// runAgent publishes replica slots from ports.base.
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
-func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, basePort, claimPort int, isolateEgress bool,
+func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
 	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore,
 ) error {
+	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
 		return errors.New("agent: --base-port range out of bounds")
+	}
+	if ports.iceBase != 0 && (ports.iceBase < 1 || ports.iceBase+len(layout)-1 > 65535) {
+		return errors.New("agent: --ice-base-port range out of bounds")
 	}
 	slots := make([]appdir.Slot, len(layout))
 	for i, plan := range layout {
@@ -249,10 +271,18 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			return agent.PullWithAuth(ctx, "docker", image, auth)
 		},
 		NewReplica: func(_ context.Context, slot int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
-			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60})
+			ice, err := ports.iceBinding(spec, advertise, slot)
+			if err != nil {
+				return nil, err
+			}
+			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ICE: ice})
 		},
 		NewExactReplica: func(_ context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error) {
-			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress})
+			ice, err := ports.iceBinding(spec, advertise, slot)
+			if err != nil {
+				return nil, err
+			}
+			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress, ICE: ice})
 		},
 		Reap: func(ctx context.Context) (int, error) {
 			return agent.ReapLabelled(ctx, "docker", "semaphore.agent", id)

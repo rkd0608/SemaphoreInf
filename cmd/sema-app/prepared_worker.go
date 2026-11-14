@@ -45,6 +45,7 @@ func runPreparedWorker(args []string) error {
 	advertise := flags.String("advertise-host", "127.0.0.1", "host gateways use to reach the replica")
 	basePort := flags.Int("base-port", 0, "loopback-published port of the replica slot")
 	ingressPort := flags.Int("ingress-port", 0, "mutual TLS ingress port gateways dial on --advertise-host")
+	icePort := flags.Int("ice-udp-port", 0, "UDP port published on --advertise-host for a WebRTC app's ICE (0: WebRTC apps refused)")
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout")
 	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2 or local-test (numeric loopback API only)")
@@ -116,7 +117,7 @@ func runPreparedWorker(args []string) error {
 		return err
 	}
 	defer stopIngress()
-	return runAgent(ctx, directory, nil, *allocation, *advertise, *basePort, *ingressPort, true, []slotPlan{{}}, *ttl, store)
+	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store)
 }
 
 // serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an

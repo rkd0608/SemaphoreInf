@@ -116,7 +116,9 @@ func (g *Gateway) servingApp(ctx context.Context, tenant, app string) (AppRecord
 	if err != nil {
 		return AppRecord{}, appspec.Spec{}, fmt.Errorf("app registry record invalid: %w", err)
 	}
-	if spec.Protocol != "websocket" {
+	// A WebRTC app's signaling is an opaque WebSocket on its path (CORE-03b); media never
+	// passes through the gateway.
+	if spec.Protocol != "websocket" && spec.Protocol != "webrtc" {
 		return AppRecord{}, appspec.Spec{}, appcontrol.ErrUnsupportedProtocol
 	}
 	return rec, spec, nil

@@ -251,8 +251,17 @@ func (s *ObjectStore) signDownload(ctx context.Context, signer *s3.PresignClient
 // PrepareFromObjects materializes a verified bundle using only its short-lived read grants.
 // The caller supplies the trusted revision's spec. The downloaded bytes are independently verified.
 func (s *LocalStore) PrepareFromObjects(ctx context.Context, org string, spec appspec.Spec, grants []ObjectGrant) (string, error) {
+	digest, _, err := s.PrepareFromObjectsReport(ctx, org, spec, grants)
+	return digest, err
+}
+
+// PrepareFromObjectsReport is PrepareFromObjects that also reports how many files were
+// downloaded and how many were reused from the organization's file store. A bundle that
+// already exists is only verified, and reports nothing.
+func (s *LocalStore) PrepareFromObjectsReport(ctx context.Context, org string, spec appspec.Spec, grants []ObjectGrant) (string, PrepareReport, error) {
+	var report PrepareReport
 	if spec.Artifacts == nil || len(grants) != len(spec.Artifacts.Files) {
-		return "", errors.New("artifact grants must match the spec manifest")
+		return "", report, errors.New("artifact grants must match the spec manifest")
 	}
 	transport := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
@@ -263,14 +272,16 @@ func (s *LocalStore) PrepareFromObjects(ctx context.Context, org string, spec ap
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return s.prepare(ctx, org, spec, func(payload string, _ []appspec.ArtifactFile) error {
-		for i, file := range spec.Artifacts.Canonical().Files {
-			if err := downloadFile(ctx, client, payload, file, grants[i]); err != nil {
-				return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
-			}
+	digest, err := s.prepare(ctx, org, spec, func(payload string, _ []appspec.ArtifactFile) error {
+		// The organization directory exists by now: prepare created it for the bundle.
+		store, err := s.blobs(org)
+		if err != nil {
+			return err
 		}
-		return nil
+		report, err = store.materialize(ctx, client, payload, spec.Artifacts.Canonical().Files, grants)
+		return err
 	})
+	return digest, report, err
 }
 
 func validObjectGrant(grant ObjectGrant) bool {

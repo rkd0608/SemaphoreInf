@@ -1,5 +1,62 @@
 # Implementation and evidence snapshot
 
+**Artifact file store (cold-start lever, local), 2026-11-14:** object preparation keeps each
+downloaded file by content hash in a per-organization store and hard-links it into bundles, so
+a new manifest downloads only changed files and an interrupted preparation resumes. A stored
+copy is hashed before reuse and a corrupt one is replaced. Files never cross organizations. The
+full Go race suite with MinIO, Docker and compiled workers passed and two mutations were caught.
+It helps hosts that prepare several manifests. A dedicated worker is one disposable VM per
+revision and still downloads everything until a cache volume arrives with the VM, which is not
+designed. Not committed.
+[Verification](../verification/local-artifact-file-store.md)
+
+**Cold-start ledger (CORE-06 measurement prerequisite, local), 2026-11-14:** the directory now
+appends a timeline of each organization replica's startup phases, state changes, passed gateway
+probe and first held session (migration 0035, written by triggers with the directory's clock).
+The per-allocation operator status reports timed cold starts and recycles per replica. Unit,
+PostgreSQL and real compiled-worker Docker tests passed and two mutations were caught. First
+local measurement on the echo fixture: cold start admittable in 1.5 s, recycle in about 6.3 s.
+The cause was isolated: an app running as PID 1 without a SIGTERM handler ignored the stop signal
+for the whole 5 s grace. App containers now run under `--init` (grace unchanged), and the recycle
+on real compiled workers fell to about 1.2 s. The worker image recipe checks for the init binary
+at build time; that check has not run on a real build. The ledger was then extended: migration
+0036 times each allocation's launch from recorded intent through enrollment, artifact
+verification, first claim and first admission, and the worker reports each recycle step (stop,
+baseline, container replacement, startup). The full Go race suite and the real-worker Docker
+test passed. Not covered: real VM launch times (only a local process provider ran the chain),
+download separated from verification, first output, a per-revision summary and hosted or GPU
+timings. Not committed.
+[Verification](../verification/local-cold-start-ledger.md)
+
+**WebRTC signaling contract (CORE-03b, local), 2026-11-14:** a `protocol: "webrtc"` app keeps
+app-owned signaling as an opaque WebSocket on its path, now admitted by the durable gateway. An
+optional `webrtc.ice_udp_port` spec section (digest unchanged when omitted) names the container's
+ICE UDP port. The agent publishes it on the worker's advertised address (directly, or through
+the isolation forwarder on prepared workers) and supplies `SEMA_WEBRTC_ICE_UDP_PORT`,
+`SEMA_WEBRTC_ADVERTISED_ADDRESS` and `SEMA_WEBRTC_ADVERTISED_PORT`. Organization (hosted)
+revisions require the section. Operators set `--ice-base-port` or `--ice-udp-port`. A real
+Docker test echoed UDP for two peers in both modes. Not covered: EC2 port wiring (with TURN,
+CORE-03d), real browser media (CORE-03e). Not committed.
+[Verification](../verification/local-webrtc-signaling.md)
+
+**Fleet acceptance matrix (CORE-05e, local), 2026-11-14:** every CORE-05e criterion is now
+mapped to a test. Five new dedicated-worker scenarios run against a fault-injecting provider and
+check four invariants after every pass: no duplicate allocation, no oversubscription, no
+premature release and no stale promotion. They cover:
+
+- a failed candidate and a rollback;
+- controller death during an ambiguous surge;
+- a lost scale-out create;
+- pending termination under an organization limit;
+- a refused child deletion;
+- saturation and a stuck device baseline;
+- archive of a pinned worker with a leaked volume.
+
+No product defect was found. Three mutations are caught, and the transactional surge bound
+alone prevented a duplicate surge when the demand query was broken. WebRTC pinning (CORE-03b)
+and cloud and GPU faults remain. Not committed.
+[Matrix](../verification/local-fleet-acceptance.md)
+
 **Organization fleet quotas (CORE-05b, part 1), 2026-11-14:** the operator can limit each
 organization's concurrent allocations, GPUs, hourly cost and creates per minute
 ([migration 0034](../../infra/migrations/0034_org_fleet_limits.sql),

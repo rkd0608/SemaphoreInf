@@ -141,6 +141,8 @@ type PreparedWorkerStatus struct {
 	LeaseExpiresAt      *time.Time              `json:"lease_expires_at,omitempty"`
 	LeaseLive           bool                    `json:"lease_live"`
 	Replicas            []PreparedReplicaStatus `json:"replicas"`
+	// Launch times the allocation's first launch from recorded intent to first admission.
+	Launch *AllocationLaunch `json:"launch,omitempty"`
 }
 
 type PreparedReplicaStatus struct {
@@ -160,6 +162,8 @@ type PreparedReplicaStatus struct {
 	GatewayPathFailure   string     `json:"gateway_path_failure,omitempty"`
 	// NativeProbeVerified means the spec's declared exchange succeeded at this generation.
 	NativeProbeVerified bool `json:"native_probe_verified"`
+	// Starts times this replica's most recent cold start and recycles, phase by phase.
+	Starts []ReplicaStart `json:"starts,omitempty"`
 }
 
 // PreparedWorkerStatus is called only by the trusted operator API.
@@ -204,6 +208,20 @@ ORDER BY agent_epoch DESC,updated_at DESC,replica_id LIMIT 16`, id)
 		st.Replicas = append(st.Replicas, r)
 	}
 	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	ids := make([]string, len(st.Replicas))
+	for i, r := range st.Replicas {
+		ids[i] = r.ID
+	}
+	timelines, err := s.replicaTimelines(ctx, ids)
+	if err != nil {
+		return st, err
+	}
+	for i := range st.Replicas {
+		st.Replicas[i].Starts = recentStarts(timelines[st.Replicas[i].ID])
+	}
+	if st.Launch, err = s.allocationLaunch(ctx, id); err != nil {
 		return st, err
 	}
 	st.Phase = preparedPhase(st, redeemed)

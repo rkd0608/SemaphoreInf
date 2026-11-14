@@ -40,6 +40,8 @@ type AppReplicaOptions struct {
 	BaselineWaitS        int
 	// IsolateEgress confines the app to its own internal network behind a loopback forwarder.
 	IsolateEgress bool
+	// ICE publishes a WebRTC app's declared ICE UDP port; required exactly for such apps.
+	ICE *ICEBinding
 }
 
 // AppReplica owns exactly one container (or an explicit development process).
@@ -128,6 +130,11 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	if (opts.DevCommand || contained) && opts.HostPort != spec.Port {
 		return nil, errors.New("app replica: development host port must equal spec port")
 	}
+	ice, err := checkICEBinding(spec, opts, contained)
+	if err != nil {
+		return nil, err
+	}
+	opts.ICE = ice
 	// Copy mutable slices so an external caller cannot change a validated launch.
 	spec.Command = append([]string(nil), spec.Command...)
 	spec.Env = append([]string(nil), spec.Env...)
@@ -199,7 +206,9 @@ func (r *AppReplica) dockerManaged() bool { return !r.opts.DevCommand && !r.cont
 // then checks its image identity and mounts. The first create also makes the replica's
 // internal network and runtime secret volume; a replacement reuses both.
 func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.StartupObserver, first bool) error {
-	args := []string{"create", "--name", r.name, "--label", "semaphore.replica=" + r.name}
+	// An init process is PID 1, so an app without a SIGTERM handler exits on the stop signal
+	// instead of ignoring it for the whole stop grace. An app with a handler keeps its grace.
+	args := []string{"create", "--init", "--name", r.name, "--label", "semaphore.replica=" + r.name}
 	switch {
 	case r.opts.IsolateEgress && first:
 		network, err := r.createEgressNetwork(ctx)
@@ -212,6 +221,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		args = append(args, "--network", r.network, "--network-alias", egressAppAlias)
 	default:
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
+		if r.opts.ICE != nil {
+			args = append(args, r.icePublish(r.spec.WebRTC.ICEUDPPort)...)
+		}
 	}
 	image := r.spec.Image
 	if r.opts.ResolvedImage != nil {
@@ -247,7 +259,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	if len(r.opts.GPUs) > 0 {
 		args = append(args, "--gpus", `"device=`+strings.Join(r.opts.GPUs, ",")+`"`)
 	}
-	for _, env := range r.spec.Env {
+	for _, env := range append(append([]string(nil), r.spec.Env...), r.iceEnv()...) {
 		args = append(args, "--env", env)
 	}
 	args = append(args, "--entrypoint", r.spec.Command[0], image)
@@ -370,12 +382,17 @@ func (r *AppReplica) ExecutionStatus() map[string]any {
 }
 
 func (r *AppReplica) Recycle(ctx context.Context) error {
-	return r.recycle(ctx, r.spec.RestartAfterSession())
+	return r.recycle(ctx, r.spec.RestartAfterSession(), nil)
 }
 
 // Restart replaces the process even when the app normally permits reuse.
 func (r *AppReplica) Restart(ctx context.Context) error {
-	return r.recycle(ctx, true)
+	return r.recycle(ctx, true, nil)
+}
+
+// RestartObserved is Restart that tells observe each recycle step as it begins.
+func (r *AppReplica) RestartObserved(ctx context.Context, observe appcontrol.RecycleObserver) error {
+	return r.recycle(ctx, true, observe)
 }
 
 // prepareRestart runs after the stopped process has released its devices: a container the
@@ -389,21 +406,25 @@ func (r *AppReplica) prepareRestart(ctx context.Context) error {
 	return r.seedRuntimeSecrets(ctx)
 }
 
-func (r *AppReplica) recycle(ctx context.Context, restart bool) error {
+func (r *AppReplica) recycle(ctx context.Context, restart bool, observe appcontrol.RecycleObserver) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed || !r.ready {
 		return errors.New("app replica: not ready")
 	}
 	r.ready = false
+	if observe == nil {
+		observe = func(context.Context, appcontrol.StartupPhase) {}
+	}
 	if r.spec.Artifacts != nil {
+		observe(ctx, appcontrol.StartupArtifacts)
 		if _, err := r.opts.ArtifactStore.Verify(ctx, r.opts.Organization, r.spec); err != nil {
 			return fmt.Errorf("app replica: verify artifact bundle before recycle: %w", err)
 		}
 	}
 	var err error
 	if restart {
-		err = r.supervisor.restart(ctx, r.prepareRestart)
+		err = r.supervisor.restart(ctx, r.prepareRestart, observe)
 		if err == nil {
 			err = r.stopSecretHelper(ctx)
 		}
@@ -471,11 +492,14 @@ func (r *AppReplica) Close(ctx context.Context) error {
 	return nil
 }
 
+// appStopGrace is how long a stopping app has to exit after SIGTERM before it is killed.
+const appStopGrace = 5 * time.Second
+
 func (r *AppReplica) stopContainer(ctx context.Context) error {
 	if r.container == "" {
 		return nil
 	}
-	if _, err := r.docker(ctx, "stop", "--time", "5", r.container); err != nil {
+	if _, err := r.docker(ctx, "stop", "--time", strconv.Itoa(int(appStopGrace.Seconds())), r.container); err != nil {
 		return err
 	}
 	out, err := r.docker(ctx, "inspect", "--format", "{{.State.Running}} {{.State.Pid}}", r.container)

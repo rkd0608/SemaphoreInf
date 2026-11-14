@@ -106,7 +106,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	})
 	// Only a prepared worker's epoch credential receives hosted runtime secrets or reports
 	// startup and stop confirmation through the agent API.
-	for _, path := range []string{"secrets", "startup_phase", "startup_failure", "retire", "stopped", "reaped"} {
+	for _, path := range []string{"secrets", "startup_phase", "recycle_phase", "startup_failure", "retire", "stopped", "reaped"} {
 		call(path, func(context.Context, agentRequest) (any, error) { return nil, appdir.ErrStateConflict })
 	}
 }

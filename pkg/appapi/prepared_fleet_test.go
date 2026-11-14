@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
 
 	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
@@ -481,6 +482,7 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	}
 	r.endSession(connB2, sessionB2)
 	r.scale(appdir.ScaleReport{})
+	r.requireTimedStarts(allocB, replicaB2)
 
 	// 7. Exactly two creates, one per revision, and no orphan or duplicate ledger rows.
 	r.requireExactCreates(map[string]string{allocA: revA, allocB: revB})
@@ -492,6 +494,80 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	// A forced release revokes the worker before it can confirm: only the outer termination is seen.
 	r.requireConfirmedStop(allocB, "unobserved")
 	r.gw.close()
+}
+
+// requireTimedStarts checks the cold-start ledger of a real worker: a cold start timed through
+// every startup phase to a passed gateway probe, then a recycle to the next generation.
+func (r *realFleet) requireTimedStarts(allocation, replica string) {
+	r.t.Helper()
+	st, err := r.f.store.PreparedWorkerStatus(r.ctx, allocation)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var starts []appdir.ReplicaStart
+	for _, row := range st.Replicas {
+		if row.ID == replica {
+			starts = row.Starts
+		}
+	}
+	if len(starts) < 2 {
+		r.t.Fatalf("replica %s has %d timed starts, want a cold start and a recycle: %+v", replica, len(starts), starts)
+	}
+	cold, recycle := starts[0], starts[1]
+	if cold.Kind != appdir.StartCold || cold.Outcome != appdir.StartAdmittable || cold.AdmittableSeconds == nil ||
+		cold.ReadySeconds == nil || *cold.AdmittableSeconds < *cold.ReadySeconds || cold.IdleSeconds == nil {
+		r.t.Fatalf("cold start was not timed to admission and first session: %+v", cold)
+	}
+	seen := map[string]bool{}
+	var sum float64
+	for _, step := range cold.Steps {
+		if step.Seconds == nil || *step.Seconds < 0 {
+			r.t.Fatalf("cold start step %s has no duration: %+v", step.Name, cold)
+		}
+		seen[step.Name] = true
+		sum += *step.Seconds
+	}
+	for _, phase := range []appcontrol.StartupPhase{appcontrol.StartupSpec, appcontrol.StartupPull, appcontrol.StartupCreate, appcontrol.StartupApplication} {
+		if !seen[string(phase)] {
+			r.t.Fatalf("cold start did not time %s: %+v", phase, cold.Steps)
+		}
+	}
+	if !seen[appdir.StepGatewayProbe] || sum < *cold.AdmittableSeconds-0.001 || sum > *cold.AdmittableSeconds+0.001 {
+		r.t.Fatalf("cold start steps sum to %.3fs, admittable after %.3fs: %+v", sum, *cold.AdmittableSeconds, cold.Steps)
+	}
+	if recycle.Kind != appdir.StartRecycle || recycle.Outcome != appdir.StartAdmittable || recycle.Generation <= cold.Generation ||
+		recycle.AdmittableSeconds == nil {
+		r.t.Fatalf("recycle was not timed to the next generation: %+v", recycle)
+	}
+	// The worker reports each recycle step, so the recycle is split rather than one step.
+	var recycled []string
+	for _, step := range recycle.Steps {
+		if step.Seconds == nil {
+			r.t.Fatalf("recycle step %s has no duration: %+v", step.Name, recycle)
+		}
+		recycled = append(recycled, step.Name)
+	}
+	wantSteps := []string{
+		string(appcontrol.StartupArtifacts), string(appcontrol.RecycleStop), string(appcontrol.RecycleBaseline),
+		string(appcontrol.RecycleReplace), string(appcontrol.StartupApplication), appdir.StepGatewayProbe,
+	}
+	if strings.Join(recycled, ",") != strings.Join(wantSteps, ",") {
+		r.t.Fatalf("recycle steps = %v, want %v", recycled, wantSteps)
+	}
+	// The launch is one chain from the recorded intent to the first admittable replica.
+	launch := st.Launch
+	if launch == nil || launch.AdmittableSeconds == nil || len(launch.Milestones) == 0 ||
+		launch.Milestones[len(launch.Milestones)-1].Name != appdir.LaunchAdmittable {
+		r.t.Fatalf("launch was not timed to admission: %+v", launch)
+	}
+	if text, err := json.Marshal(launch); err == nil {
+		r.t.Logf("launch ledger for %s: %s", allocation, text)
+	}
+	report, err := json.Marshal(starts)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Logf("cold-start ledger for %s: %s", replica, report)
 }
 
 // requireExactCreates checks the provider saw one create per expected allocation and the

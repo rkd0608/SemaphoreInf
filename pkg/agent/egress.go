@@ -28,8 +28,74 @@ const (
 var ownedEgressNetwork = regexp.MustCompile(`^sema-app-[0-9a-f]{32}-net$`)
 
 // egressForwarder relays each loopback connection to the app's declared port and nowhere else.
-const egressForwarder = `import asyncio, sys
+// With a second argument it also relays UDP datagrams from each worker peer to the app's ICE
+// port through one upstream socket per peer, so replies return to the peer that sent them.
+const egressForwarder = `import asyncio, socket, sys, time
 port = int(sys.argv[1])
+udp_port = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+MAX_PEERS = 256
+PEER_IDLE_S = 60
+def udp_relay(loop):
+    front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    front.bind(("0.0.0.0", 9001))
+    front.setblocking(False)
+    peers = {}
+    def drop(peer):
+        entry = peers.pop(peer, None)
+        if entry is not None:
+            loop.remove_reader(entry[0])
+            entry[0].close()
+    def reply(peer, sock):
+        while True:
+            try:
+                data = sock.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                drop(peer)
+                return
+            entry = peers.get(peer)
+            if entry is None:
+                return
+            entry[1] = time.monotonic()
+            try:
+                front.sendto(data, peer)
+            except OSError:
+                pass
+    def incoming():
+        while True:
+            try:
+                data, peer = front.recvfrom(65536)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                return
+            entry = peers.get(peer)
+            if entry is None:
+                if len(peers) >= MAX_PEERS:
+                    continue
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    sock.connect(("app", udp_port))
+                except OSError:
+                    sock.close()
+                    continue
+                sock.setblocking(False)
+                entry = peers[peer] = [sock, time.monotonic()]
+                loop.add_reader(sock, reply, peer, sock)
+            entry[1] = time.monotonic()
+            try:
+                entry[0].send(data)
+            except OSError:
+                pass
+    async def expire():
+        while True:
+            await asyncio.sleep(10)
+            now = time.monotonic()
+            for peer in [p for p, e in peers.items() if now - e[1] > PEER_IDLE_S]:
+                drop(peer)
+    loop.add_reader(front, incoming)
+    return expire()
 async def pipe(reader, writer):
     try:
         while True:
@@ -54,6 +120,8 @@ async def handle(reader, writer):
     await asyncio.gather(pipe(reader, upstream_writer), pipe(upstream_reader, writer))
 async def main():
     server = await asyncio.start_server(handle, "0.0.0.0", 9000)
+    if udp_port:
+        expiry = asyncio.ensure_future(udp_relay(asyncio.get_running_loop()))  # noqa: F841 (held by this frame)
     await server.serve_forever()
 asyncio.run(main())
 `
@@ -82,10 +150,16 @@ func (r *AppReplica) startEgressForwarder(ctx context.Context) error {
 		"--log-driver", "none", "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, egressForwarderPort),
 		"--label", egressForwarderLabel + "=" + r.name,
 	}
+	relay := []string{strconv.Itoa(r.spec.Port)}
+	if r.opts.ICE != nil {
+		args = append(args, r.icePublish(egressForwarderUDPPort)...)
+		relay = append(relay, strconv.Itoa(r.spec.WebRTC.ICEUDPPort))
+	}
 	for key, value := range r.opts.Labels {
 		args = append(args, "--label", key+"="+value)
 	}
-	args = append(args, "--entrypoint", "python", "python@"+secretHelperManifest, "-I", "-B", "-c", egressForwarder, strconv.Itoa(r.spec.Port))
+	args = append(args, "--entrypoint", "python", "python@"+secretHelperManifest, "-I", "-B", "-c", egressForwarder)
+	args = append(args, relay...)
 	r.forwarder = name
 	out, err := r.docker(ctx, args...)
 	if err != nil {

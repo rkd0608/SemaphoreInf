@@ -23,7 +23,9 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 	if !strings.Contains(script, "helper='python@"+secretHelperManifest+"'") {
 		t.Fatal("the AMI pre-pulls a different helper image than the agent pins")
 	}
-	for _, must := range []string{`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys"} {
+	for _, must := range []string{`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
+		// App containers are created with --init; the image build must prove the runtime has it.
+		`docker run --rm --init --network none --platform linux/amd64 "$helper" true`} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)
 		}

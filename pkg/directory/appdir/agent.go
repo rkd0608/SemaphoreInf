@@ -388,13 +388,35 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 	if err := a.cfg.Directory.Transition(ctx, a.member, id, StateDraining, StateRecycling); err != nil {
 		return
 	}
-	err := replica.Restart(ctx)
+	err := a.restartTimed(ctx, id, replica)
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateReady)
 	} else {
 		_ = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateFailed)
 	}
 	a.cfg.Logger.Info("replica recycled", "replica", id, "error", err)
+}
+
+// RecyclePhaseReporter times the steps of an owned recycling replica.
+type RecyclePhaseReporter interface {
+	RecordRecyclePhase(context.Context, Member, string, appcontrol.StartupPhase) error
+}
+
+// restartTimed restarts the replica, reporting each step when both the replica and the
+// directory support it. A failed report only loses a timing; it never fails the recycle.
+func (a *agentRun) restartTimed(ctx context.Context, id string, replica appcontrol.ManagedReplica) error {
+	reporter, reports := a.cfg.Directory.(RecyclePhaseReporter)
+	observed, observes := replica.(interface {
+		RestartObserved(context.Context, appcontrol.RecycleObserver) error
+	})
+	if !reports || !observes {
+		return replica.Restart(ctx)
+	}
+	return observed.RestartObserved(ctx, func(ctx context.Context, step appcontrol.StartupPhase) {
+		if err := reporter.RecordRecyclePhase(ctx, a.member, id, step); err != nil {
+			a.cfg.Logger.Warn("recycle step report failed", "replica", id, "step", step, "error", err)
+		}
+	})
 }
 
 // retireSlot removes an empty replica whose app was deleted or redeployed.

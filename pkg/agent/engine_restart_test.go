@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory"
 	"github.com/semaphoreinf/platform/pkg/runnerlink"
 )
@@ -261,5 +263,32 @@ func TestCancelledRestartCompletesStopAndCannotRelaunch(t *testing.T) {
 	}
 	if err := supervisor.StopAndVerify(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRestartReportsItsStepsInOrder(t *testing.T) {
+	gpu := &gpuState{used: map[string]int{"0": 4, "1": 4}}
+	s := testSupervisor(t, gpu, okHealth)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var steps []appcontrol.StartupPhase
+	observe := func(_ context.Context, step appcontrol.StartupPhase) { steps = append(steps, step) }
+	prepare := func(context.Context) error { return nil }
+	if err := s.restart(context.Background(), prepare, observe); err != nil {
+		t.Fatal(err)
+	}
+	want := []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleBaseline, appcontrol.RecycleReplace, appcontrol.StartupApplication}
+	if !slices.Equal(steps, want) {
+		t.Fatalf("restart steps = %v, want %v", steps, want)
+	}
+	// Without a preparation there is no replacement step.
+	steps = nil
+	if err := s.restart(context.Background(), nil, observe); err != nil {
+		t.Fatal(err)
+	}
+	if want := []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleBaseline, appcontrol.StartupApplication}; !slices.Equal(steps, want) {
+		t.Fatalf("restart steps without preparation = %v, want %v", steps, want)
 	}
 }

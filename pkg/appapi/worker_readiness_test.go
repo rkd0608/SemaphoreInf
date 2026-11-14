@@ -230,7 +230,7 @@ func (c *preparedReadinessCheck) requireExactEpochReadiness(db *pgx.Conn, revisi
 	if err := second.Transition(ctx, member, current.ID, appdir.StateStarting, appdir.StateReady); err != nil {
 		t.Fatalf("exact current epoch could not report readiness: %v", err)
 	}
-	c.requirePhase("gateway_path_pending")
+	c.requireLaunch(c.requirePhase("gateway_path_pending"))
 	if values, err := second.RuntimeSecrets(ctx, member, current.ID); err == nil || len(values) != 0 {
 		t.Fatal("secrets were delivered for a replica that is already ready")
 	}
@@ -587,6 +587,32 @@ func (c *preparedReadinessCheck) status() appdir.PreparedWorkerStatus {
 	return st
 }
 
+// requireLaunch checks the status times the launch from intent through enrollment, the first
+// verification and the first claim, in order, and reports no admission before a gateway probe.
+func (c *preparedReadinessCheck) requireLaunch(st appdir.PreparedWorkerStatus) {
+	c.t.Helper()
+	if st.Launch == nil || st.Launch.AdmittableSeconds != nil {
+		c.t.Fatalf("status launch = %+v", st.Launch)
+	}
+	seen := map[string]int{}
+	previous := 0.0
+	for _, m := range st.Launch.Milestones {
+		seen[m.Name]++
+		if m.StepSeconds < 0 || m.SinceIntentSeconds < previous {
+			c.t.Fatalf("launch milestones are out of order: %+v", st.Launch.Milestones)
+		}
+		previous = m.SinceIntentSeconds
+	}
+	for _, name := range []string{
+		appdir.LaunchProviderRunning, appdir.LaunchChallengeIssued, appdir.LaunchCredentialRedeemed,
+		appdir.LaunchAgentJoined, appdir.LaunchArtifactGrants, appdir.LaunchArtifactVerified, appdir.LaunchReplicaClaimed,
+	} {
+		if seen[name] != 1 {
+			c.t.Fatalf("launch has %d %s milestones, want 1: %+v", seen[name], name, st.Launch.Milestones)
+		}
+	}
+}
+
 func (c *preparedReadinessCheck) requirePhase(want string) appdir.PreparedWorkerStatus {
 	c.t.Helper()
 	st := c.status()
@@ -625,6 +651,13 @@ func (c *preparedReadinessCheck) requireStartupReports(current, stale *PreparedW
 	if len(st.Replicas) == 0 || st.Replicas[0].ID != row.ID || st.Replicas[0].StartupPhase != string(appcontrol.StartupApplication) ||
 		st.Replicas[0].FailureReason != "startup_timeout" || st.Replicas[0].FailedAt == nil {
 		t.Fatalf("status did not report the safe startup failure: %+v", st.Replicas)
+	}
+	// The status times the failed start up to the phase it reached.
+	starts := st.Replicas[0].Starts
+	if len(starts) != 1 || starts[0].Kind != appdir.StartCold || starts[0].Outcome != appdir.StateFailed || len(starts[0].Steps) != 2 ||
+		starts[0].Steps[0].Name != string(appcontrol.StartupSpec) || starts[0].Steps[1].Name != string(appcontrol.StartupMount) ||
+		starts[0].Steps[1].Seconds == nil || starts[0].ReadySeconds != nil {
+		t.Fatalf("status did not time the failed start: %+v", starts)
 	}
 	if err := current.Transition(ctx, m, row.ID, appdir.StateFailed, appdir.StateRemoved); err != nil {
 		t.Fatal(err)

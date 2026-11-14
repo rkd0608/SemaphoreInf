@@ -81,6 +81,8 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		err = d.PutLogs(ctx, m, req.ReplicaID, req.Tail)
 	case "startup_phase":
 		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
+	case "recycle_phase":
+		err = d.RecordRecyclePhase(ctx, m, req.ReplicaID, req.Phase)
 	case "startup_failure":
 		if req.Report == nil {
 			reply(w, http.StatusBadRequest, nil, "startup report required")
@@ -245,6 +247,11 @@ func (c *PreparedWorkerClient) Serving(ctx context.Context, replica string, gene
 // the agent loop persists each startup phase and a safe terminal reason.
 func (c *PreparedWorkerClient) RecordStartupPhase(ctx context.Context, m appdir.Member, replica string, phase appcontrol.StartupPhase) error {
 	return c.call(ctx, "startup_phase", agentRequest{Member: m, ReplicaID: replica, Phase: phase})
+}
+
+// RecordRecyclePhase makes the client an appdir.RecyclePhaseReporter.
+func (c *PreparedWorkerClient) RecordRecyclePhase(ctx context.Context, m appdir.Member, replica string, phase appcontrol.StartupPhase) error {
+	return c.call(ctx, "recycle_phase", agentRequest{Member: m, ReplicaID: replica, Phase: phase})
 }
 
 func (c *PreparedWorkerClient) RecordStartupFailure(ctx context.Context, m appdir.Member, replica string, report appdir.StartupFailureWrite) error {
