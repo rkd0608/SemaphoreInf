@@ -1,0 +1,359 @@
+package appdir
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+)
+
+// preparedFake is the injected provider for dedicated workers. It records the exact revision
+// each allocation was created for.
+type preparedFake struct {
+	*fakeProvider
+	mu        sync.Mutex
+	revisions map[string]string
+}
+
+func (p *preparedFake) CreatePreparedRevision(ctx context.Context, req CreateRequest) (CreateResult, error) {
+	p.mu.Lock()
+	p.revisions[req.AllocationID] = req.Revision
+	p.mu.Unlock()
+	return p.Create(ctx, req)
+}
+
+// preparedFleet is one organization app served by prepared revisions on real PostgreSQL.
+type preparedFleet struct {
+	t        *testing.T
+	ctx      context.Context
+	s        *Store
+	provider *preparedFake
+	alloc    *Allocator
+	key, org string
+	spec     appspec.Spec
+	proof    *appspec.ImageProof
+	cfg      ScalerConfig
+	seq      int
+}
+
+const fleetApp = "echo"
+
+func newPreparedFleet(t *testing.T) *preparedFleet {
+	t.Helper()
+	s := newOrgRolloutTestStore(t)
+	ctx := t.Context()
+	const migrations = "../../../infra/migrations/"
+	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
+		migrations+"0029_app_worker_readiness.sql"); err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := s.IssueLocalIdentity(ctx, "fleet-owner", "fleet-owner@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := s.CreateOrganization(ctx, key, "fleet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../../../apps/examples/echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ParseLocalOrgSpec(fleetApp, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawProof, err := os.ReadFile("../../../apps/starters/websocket/image-proof.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof appspec.ImageProof
+	if err := json.Unmarshal(rawProof, &proof); err != nil {
+		t.Fatal(err)
+	}
+	spec.Image = fmt.Sprintf("python@sha256:%x", sha256.Sum256(proof.Root))
+	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
+		{Path: "weights", Size: 1, SHA256: "sha256:" + strings.Repeat("cd", 32)},
+	}}
+	provider := &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}
+	f := &preparedFleet{t: t, ctx: ctx, s: s, provider: provider, alloc: newAllocator(t, s, provider), key: key, org: org.ID, spec: spec, proof: &proof}
+	f.cfg = ScalerConfig{Allocator: f.alloc, MaxAllocations: 8, IdleAfter: time.Hour}
+	deployed, err := s.DeployOrgAppWithImageProof(ctx, key, org.ID, fleetApp, f.specJSON(spec), f.digest(spec), nil, f.proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.prepare(deployed.ActiveRevision)
+	return f
+}
+
+func (f *preparedFleet) specJSON(spec appspec.Spec) []byte {
+	f.t.Helper()
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return raw
+}
+
+func (f *preparedFleet) digest(spec appspec.Spec) string {
+	f.t.Helper()
+	d, err := spec.Digest()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return d
+}
+
+// prepare records a finished artifact preparation for the revision, as the operator's
+// preparation job would after verifying the bundle.
+func (f *preparedFleet) prepare(revision string) {
+	f.t.Helper()
+	_, err := f.s.pool.Exec(f.ctx, `
+INSERT INTO app_org_artifact_preparation (org_id,app,revision_id,job_id,token_hash,spec_sha256,artifact_sha256,expires_at,prepared_at)
+SELECT v.org_id,v.app,v.revision_id,'prep_'||v.revision_id,'hash_'||v.revision_id,v.spec_sha256,$2,now()+interval '1 hour',now()
+FROM app_org_revisions v WHERE v.revision_id=$1`, revision, f.artifactDigest())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *preparedFleet) artifactDigest() string {
+	d, err := f.spec.Artifacts.Digest()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return d
+}
+
+// stage stages a distinct candidate revision and prepares it.
+func (f *preparedFleet) stage(name string) OrgDeployment {
+	f.t.Helper()
+	f.seq++
+	spec := f.spec
+	spec.Session.IdleTimeoutS += f.seq
+	op, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp, name, f.specJSON(spec), f.digest(spec), nil, f.proof)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.prepare(op.RevisionID)
+	return op
+}
+
+// scale runs one scaler pass, then reconciles as RunScaler's next pass would, so a released
+// worker's row moves from terminating to terminated only once the provider confirms it.
+func (f *preparedFleet) scale(want ScaleReport) {
+	f.t.Helper()
+	got, err := ScaleOnce(f.ctx, f.cfg)
+	if err != nil || got != want {
+		f.t.Fatalf("scale pass: got %+v %v, want %+v", got, err, want)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// open lists running or ambiguous allocations by revision.
+func (f *preparedFleet) open() map[string][]string {
+	f.t.Helper()
+	rows, err := f.s.pool.Query(f.ctx, `SELECT org_revision_id,allocation_id FROM app_allocations
+WHERE state IN ('intent','running','unknown','terminating') ORDER BY created_at`)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var revision, id string
+		if err := rows.Scan(&revision, &id); err != nil {
+			f.t.Fatal(err)
+		}
+		out[revision] = append(out[revision], id)
+	}
+	return out
+}
+
+// ready enrolls the allocation's worker and brings its replica to ready through the
+// readiness trigger, as a joined, artifact-verified epoch would.
+func (f *preparedFleet) ready(allocation, replica string) {
+	f.t.Helper()
+	var ref, revision, specSHA string
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT provider_ref,org_revision_id,spec_sha256 FROM app_allocations WHERE allocation_id=$1`,
+		allocation).Scan(&ref, &revision, &specSHA); err != nil {
+		f.t.Fatal(err)
+	}
+	m, err := f.s.Join(f.ctx, KindAgent, allocation, "127.0.0.1", time.Hour)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.s.pool.Exec(f.ctx, `
+INSERT INTO app_worker_enrollment (allocation_id,provider_ref,challenge,challenge_expires_at,public_key,agent_epoch,artifact_verified_epoch,artifact_verified_at)
+VALUES ($1,$2,'wn_'||$1,now(),'key-'||$1,$3,$3,now())`, allocation, ref, m.Epoch); err != nil {
+		f.t.Fatal(err)
+	}
+	tag, err := f.s.pool.Exec(f.ctx, `
+INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,ingress_identity,updated_at)
+VALUES ($1,$2,$3,$4,$5,'https://127.0.0.1:18443',1,false,'ready',$6,$7,now()-interval '1 day')`,
+		replica, fleetApp, specSHA, allocation, m.Epoch, revision, ingress.WorkerIdentity(allocation, m.Epoch))
+	if err != nil || tag.RowsAffected() != 1 {
+		f.t.Fatalf("readiness trigger refused the replica: %v", err)
+	}
+}
+
+func (f *preparedFleet) exec(sql string, args ...any) {
+	f.t.Helper()
+	if _, err := f.s.pool.Exec(f.ctx, sql, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestPgPreparedFleetWarmsCandidatePromotesAndDrains(t *testing.T) {
+	f := newPreparedFleet(t)
+	active := func() OrgApp {
+		app, err := f.s.OrgApp(f.ctx, f.key, f.org, fleetApp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	revA := active().ActiveRevision
+	f.scale(ScaleReport{Allocated: 1})
+	f.scale(ScaleReport{})
+	allocA := f.open()[revA][0]
+	f.ready(allocA, "replica-a")
+
+	// A staged candidate gets exactly one surge worker and is never mistaken for stale.
+	opB := f.stage("b")
+	f.scale(ScaleReport{CandidateAllocated: 1})
+	f.scale(ScaleReport{})
+	allocB := f.open()[opB.RevisionID]
+	if len(allocB) != 1 || f.provider.revisions[allocB[0]] != opB.RevisionID {
+		t.Fatalf("candidate surge was not one worker for the exact revision: %v %v", allocB, f.provider.revisions)
+	}
+	// The allocation transaction rechecks each role: no surge for the active revision and no
+	// scale-out for the candidate.
+	if _, err := f.alloc.AllocateCandidateSurge(f.ctx, f.org, fleetApp, revA, 2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("surge allocated the active revision: %v", err)
+	}
+	if _, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, fleetApp, opB.RevisionID, 2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("scale-out allocated the unpromoted candidate: %v", err)
+	}
+	if _, err := f.alloc.AllocateCandidateSurge(f.ctx, f.org, fleetApp, opB.RevisionID, 2); !errors.Is(err, ErrNoCapacity) {
+		t.Fatalf("a second surge worker was allocated: %v", err)
+	}
+
+	// Promotion waits for a ready candidate that passed the gateway-path probe.
+	if _, err := f.s.PromoteOrgDeployment(f.ctx, f.key, f.org, fleetApp, opB.ID); !errors.Is(err, ErrCandidateUnready) {
+		t.Fatalf("promoted without a ready candidate: %v", err)
+	}
+	f.ready(allocB[0], "replica-b")
+	if _, err := f.s.PromoteOrgDeployment(f.ctx, f.key, f.org, fleetApp, opB.ID); !errors.Is(err, ErrCandidateUnready) {
+		t.Fatalf("promoted before the gateway-path probe: %v", err)
+	}
+	f.exec(`UPDATE app_replicas SET gateway_path_generation=generation WHERE replica_id='replica-b'`)
+	// A session stays pinned to A through the promotion.
+	f.exec(`UPDATE app_replicas SET held=1 WHERE replica_id='replica-a'`)
+	if _, err := f.s.PromoteOrgDeployment(f.ctx, f.key, f.org, fleetApp, opB.ID); err != nil {
+		t.Fatal(err)
+	}
+	// One session on each revision: only B's counts as demand for B (desired stays 1), and the
+	// busy A worker is kept for its pinned session.
+	f.exec(`UPDATE app_replicas SET held=1 WHERE replica_id='replica-b'`)
+	f.scale(ScaleReport{})
+	if open := f.open(); len(open[revA]) != 1 || len(open[opB.RevisionID]) != 1 {
+		t.Fatalf("promotion changed supply: %v", open)
+	}
+	f.exec(`UPDATE app_replicas SET held=0 WHERE replica_id IN ('replica-a','replica-b')`)
+	f.scale(ScaleReport{ReleasedStale: 1})
+	if open := f.open(); len(open[revA]) != 0 || len(open[opB.RevisionID]) != 1 || f.provider.running() != 1 {
+		t.Fatalf("drained revision was not released exactly once: %v running=%d", open, f.provider.running())
+	}
+
+	// A superseded candidate's worker is released and the new candidate warms in its place.
+	opC := f.stage("c")
+	f.scale(ScaleReport{CandidateAllocated: 1})
+	opD := f.stage("d")
+	f.scale(ScaleReport{ReleasedStale: 1, CandidateAllocated: 1})
+	if open := f.open(); len(open[opC.RevisionID]) != 0 || len(open[opD.RevisionID]) != 1 {
+		t.Fatalf("supersession left the wrong candidate warm: %v", open)
+	}
+	// Cancelling releases the candidate's worker; nothing warms afterwards.
+	if _, err := f.s.CancelOrgDeployment(f.ctx, f.key, f.org, fleetApp, opD.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.scale(ScaleReport{ReleasedStale: 1})
+	f.scale(ScaleReport{})
+
+	// Without budget room the surge is refused and counted, and nothing is created.
+	opE := f.stage("e")
+	f.cfg.MaxAllocations = 1
+	creates := f.provider.creates
+	f.scale(ScaleReport{SurgeRefused: 1})
+	if f.provider.creates != creates {
+		t.Fatal("a refused surge reached the provider")
+	}
+	f.cfg.MaxAllocations = 8
+	if _, err := f.s.CancelOrgDeployment(f.ctx, f.key, f.org, fleetApp, opE.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause keeps warmth; suspend drains and releases; resume restores the warm floor.
+	for _, step := range []struct {
+		action string
+		want   ScaleReport
+	}{{"pause", ScaleReport{}}, {"suspend", ScaleReport{ReleasedStale: 1}}, {"resume", ScaleReport{Allocated: 1}}} {
+		if _, err := f.s.SetOrgAppTraffic(f.ctx, f.key, f.org, fleetApp, step.action); err != nil {
+			t.Fatalf("%s: %v", step.action, err)
+		}
+		f.scale(step.want)
+	}
+	if open := f.open(); len(open[opB.RevisionID]) != 1 || len(open) != 1 {
+		t.Fatalf("resume did not restore exactly the warm floor: %v", open)
+	}
+}
+
+func TestPgPreparedFleetScalesOnWaitersAndRetiresIdleSurplus(t *testing.T) {
+	f := newPreparedFleet(t)
+	app, err := f.s.OrgApp(f.ctx, f.key, f.org, fleetApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := app.ActiveRevision
+	f.scale(ScaleReport{Allocated: 1})
+	gateway, err := f.s.Join(f.ctx, KindGateway, "fleet-gateway", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three waiting sessions on one-session replicas want three workers, bounded by max_replicas.
+	for range 3 {
+		if _, err := f.s.AddWaiter(f.ctx, gateway, fleetApp, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.scale(ScaleReport{Allocated: 1})
+	f.scale(ScaleReport{})
+	ids := f.open()[revision]
+	if len(ids) != f.spec.Scaling.MaxReplicas {
+		t.Fatalf("scale-up exceeded or missed max_replicas: %v", ids)
+	}
+	for i, id := range ids {
+		f.ready(id, fmt.Sprintf("replica-%d", i))
+	}
+	// While sessions wait nothing is retired; once they are gone, one idle surplus worker is.
+	f.cfg.IdleAfter = time.Second
+	f.scale(ScaleReport{})
+	f.exec(`DELETE FROM app_waiters`)
+	f.scale(ScaleReport{Retired: 1})
+	f.scale(ScaleReport{})
+	if open := f.open(); len(open[revision]) != 1 || f.provider.running() != 1 {
+		t.Fatalf("idle retirement went below the warm floor or skipped release: %v running=%d", open, f.provider.running())
+	}
+}

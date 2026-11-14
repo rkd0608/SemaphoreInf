@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -362,6 +363,9 @@ JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.spec_sha256=r.
 JOIN app_org_revision_state s ON s.org_id=v.org_id AND s.app=v.app AND s.desired_revision_id=v.revision_id
 WHERE v.org_id=$1 AND v.app=$2 AND r.app=v.app AND v.revision_id=$3
  AND s.admission_mode<>'suspended' AND r.state='ready' AND m.expires_at>clock_timestamp()
+ -- The same ingress gate as admission: a worker-bound replica needs a gateway-path probe at
+ -- its current generation before it can become the target of new sessions.
+ AND (r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)
 ORDER BY r.replica_id LIMIT 1`
 	if lock {
 		query += " FOR SHARE OF r"

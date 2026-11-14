@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -129,7 +130,18 @@ func (a *Allocator) Allocate(ctx context.Context, rec AppRecord, maxReplicas int
 	if strings.HasPrefix(rec.TenantID, "org_") {
 		return Allocation{}, ErrArtifactUnprepared
 	}
-	return a.allocate(ctx, rec, "", maxReplicas)
+	return a.allocate(ctx, rec, allocLimits{app: maxReplicas})
+}
+
+// allocLimits bounds one create. Legacy allocations count every open allocation of the app
+// against app. Prepared allocations also count their own revision against revision; the app
+// limit then includes one surge slot, so a candidate can warm next to a full active revision
+// while draining revisions still count against it.
+type allocLimits struct {
+	revision      string
+	revisionLimit int
+	app           int
+	candidate     bool
 }
 
 // AllocatePreparedRevision is the explicit organization allocation entry point. The
@@ -141,10 +153,29 @@ func (a *Allocator) AllocatePreparedRevision(ctx context.Context, org, app, revi
 	if _, ok := a.cfg.Provider.(PreparedRevisionProvider); !ok {
 		return Allocation{}, errors.New("appdir: provider does not support prepared organization revisions")
 	}
-	return a.allocate(ctx, AppRecord{App: app, TenantID: org}, revision, maxReplicas)
+	return a.allocate(ctx, AppRecord{App: app, TenantID: org}, allocLimits{
+		revision: revision, revisionLimit: maxReplicas, app: maxReplicas + 1,
+	})
 }
 
-func (a *Allocator) allocate(ctx context.Context, rec AppRecord, revision string, maxReplicas int) (Allocation, error) {
+// AllocateCandidateSurge allocates the one surge worker that warms an app's staged candidate.
+// Under the allocation transaction it requires a staged operation for the desired revision,
+// a different active revision, an active app and admission that is not suspended. At most
+// one allocation per candidate revision is open, and the app may exceed maxReplicas by one.
+func (a *Allocator) AllocateCandidateSurge(ctx context.Context, org, app, revision string, maxReplicas int) (Allocation, error) {
+	if org == "" || app == "" || revision == "" {
+		return Allocation{}, ErrArtifactUnprepared
+	}
+	if _, ok := a.cfg.Provider.(PreparedRevisionProvider); !ok {
+		return Allocation{}, errors.New("appdir: provider does not support prepared organization revisions")
+	}
+	return a.allocate(ctx, AppRecord{App: app, TenantID: org}, allocLimits{
+		revision: revision, revisionLimit: 1, app: maxReplicas + 1, candidate: true,
+	})
+}
+
+func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLimits) (Allocation, error) {
+	revision := limits.revision
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return Allocation{}, err
@@ -184,6 +215,19 @@ SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, a.cfg.Cluster+"/"+rec.App); err != nil {
 				return err
 			}
+			if err := checkRevisionRole(ctx, tx, rec.TenantID, rec.App, revision, limits.candidate); err != nil {
+				return err
+			}
+			var sameRevision int
+			if err := tx.QueryRow(ctx, `
+SELECT count(*)::int FROM app_allocations
+WHERE cluster=$1 AND app=$2 AND org_revision_id=$3 AND state IN ('intent','running','unknown','terminating')`,
+				a.cfg.Cluster, rec.App, revision).Scan(&sameRevision); err != nil {
+				return err
+			}
+			if sameRevision >= limits.revisionLimit {
+				return ErrNoCapacity
+			}
 			alloc.SpecSHA256 = v.SpecSHA256
 			request.Organization, request.Revision, request.ArtifactSHA256 = rec.TenantID, revision, v.ArtifactSHA256
 			request.Spec, request.SpecSHA256 = v.Spec, v.SpecSHA256
@@ -195,7 +239,7 @@ SELECT count(*)::int FROM app_allocations
 WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminating')`, a.cfg.Cluster, rec.App).Scan(&open); err != nil {
 			return err
 		}
-		if open >= maxReplicas {
+		if open >= limits.app {
 			return ErrNoCapacity
 		}
 		if revision != "" {
@@ -456,4 +500,33 @@ FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at,
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// checkRevisionRole confirms, under the allocation transaction, that revision is the app's
+// active revision (scale-out) or its staged candidate (surge), so a promotion, cancellation or
+// supersession that lands after the scaler read its demand cannot start a stale worker.
+func checkRevisionRole(ctx context.Context, tx pgx.Tx, org, app, revision string, candidate bool) error {
+	var active, desired, mode, state string
+	var staged bool
+	err := tx.QueryRow(ctx, `
+SELECT s.active_revision_id,s.desired_revision_id,s.admission_mode,g.state,
+  EXISTS(SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=s.org_id AND o.app=s.app
+         AND o.revision_id=s.desired_revision_id AND o.state='staged')
+FROM app_org_revision_state s JOIN app_registry g ON g.tenant_id=s.org_id AND g.app=s.app
+WHERE s.org_id=$1 AND s.app=$2 FOR SHARE OF s`, org, app).Scan(&active, &desired, &mode, &state, &staged)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case state != "active" || mode == "suspended":
+		return ErrNotFound
+	case candidate && (revision != desired || desired == active || !staged):
+		return ErrNotFound
+	case !candidate && revision != active:
+		return ErrNotFound
+	}
+	return nil
 }

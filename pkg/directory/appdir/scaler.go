@@ -29,6 +29,9 @@ type ScaleReport struct {
 	// Unallocatable counts prepared revisions skipped this pass because their artifacts
 	// are unprepared or their pinned secrets are unavailable. It is not logged per pass.
 	Unallocatable int
+	// CandidateAllocated counts surge workers started for staged candidates. SurgeRefused
+	// counts candidates that could not warm because the app or cluster bound was reached.
+	CandidateAllocated, SurgeRefused int
 }
 
 // RunScaler renews the controller lease, reconciles the provider and scales every app, until
@@ -66,8 +69,9 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if report, err := ScaleOnce(ctx, cfg); err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale > 0 {
-				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead, "released_stale", report.ReleasedStale)
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.CandidateAllocated+report.SurgeRefused > 0 {
+				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
+					"released_stale", report.ReleasedStale, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused)
 			}
 		}
 		select {
@@ -197,11 +201,16 @@ WHERE cluster=$1 AND ($2='' OR app=$2) AND state IN ('intent','running','unknown
 func (a *Allocator) releasable(ctx context.Context) (dead, stale []string, err error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT x.allocation_id,
-  (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256) AS stale,
+  CASE WHEN x.org_revision_id IS NULL THEN (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256)
+  -- A prepared worker is stale once its revision is neither active nor the staged candidate
+  -- (promoted away, cancelled or superseded), or its app is gone, inactive or suspended.
+  ELSE (g.app IS NULL OR g.state<>'active' OR s.org_id IS NULL OR s.admission_mode='suspended'
+        OR x.org_revision_id NOT IN (s.active_revision_id,s.desired_revision_id)) END AS stale,
   x.created_at < now() - make_interval(secs => COALESCE((g.spec->'health'->>'startup_timeout_s')::float8, 900) + 30)
     AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id
                     AND r.state IN ('starting','ready','draining','recycling')) AS dead
 FROM app_allocations x LEFT JOIN app_registry g ON g.app=x.app
+LEFT JOIN app_org_revision_state s ON s.org_id=x.org_id AND s.app=x.app
 WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster)
 	if err != nil {
 		return nil, nil, err

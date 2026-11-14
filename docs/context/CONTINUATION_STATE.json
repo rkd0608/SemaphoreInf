@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-13: checkpoint commit 3e1af21 on checkpoint/2026-11-08-black-box-platform (not pushed) holds all CORE-02 and hosted-run packet work. CORE-03a opaque WebSocket hardening is done and verified locally in the working tree on top of it. Handshake validation (pkg/gateway/app_handshake.go) now runs before any credential redemption or slot reservation for every carrier: exactly one credential (Authorization bearer for server clients, one sema-grant.<grant> subprotocol element for browsers); the whole sema- subprotocol namespace reserved case-insensitively; origin must be the gateway's own or in --allowed-origins (validated before the gateway registers); full upgrade checks; reserved query names and credential-bearing query or subprotocols refused. The app sees only its own offer and query. When a browser-carrier client gets no app selection, the gateway selects the reserved element because Chromium fails a handshake with none; this was found with the real browser. The relay forwards peer close codes and reasons (including no-status), reports a lost side as 1001 to the app or 1014 to the client, and closes platform endings with 1008 idle_timeout/max_duration, 1001 gateway_shutdown or 1011 authority endings. A 15 s handshake deadline covers admission, dial and connected receipt, and close answers are bounded with forced socket drop. Real clients: Chromium 156, Python websockets 16.1.1 and Node 25.4.0 against the production proxy (tools/wsproof); full PostgreSQL/MinIO/Docker suite passed; both local jobs settled. Earlier same-day CORE-02 and hosted-packet evidence remains in force. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
+  "status": "2026-11-13: commits 3e1af21 (CORE-02 checkpoint) and 2ef63a0 (CORE-03a WebSocket hardening) are on checkpoint/2026-11-08-black-box-platform, not pushed. CORE-05 part 1 is in the working tree, uncommitted: the prepared (dedicated-worker) scaler now warms exactly one surge worker per staged candidate (AllocateCandidateSurge; active <= max_replicas, candidate <= 1, app <= max_replicas+1; SurgeRefused at the cluster cap), rechecks the revision role under the allocation lock, releases prepared workers by revision role (neither active nor staged candidate, app inactive or suspended) only when empty, counts held sessions only on the active revision, keeps warmth while paused, retires idle replicas by revision, and promotion requires the same gateway-path probe as admission. Two real-PostgreSQL fleet tests cover warm floor, surge, role refusals, probe-gated promotion, pinned sessions through promotion, supersession, cancellation, surge refusal, pause/suspend/resume, queued scale-up and idle retirement; a mutation on the held-session filter is caught. Full PostgreSQL/MinIO/Docker suite passed; all local jobs settled. Real compiled CPU workers have not yet run this path. The user allowed work past 90% of the 5-hour limit; never switch to paid credits.",
   "blocker": "No active blocker for local work. Backlog: the hosted CPU run (user setting up a Route 53 domain and a PKCE-S256 OIDC client; then pins, freeze, dry run and explicit approval with fresh process-only credentials). Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
   "next_steps": [
-    "Awaiting the user's choice of next local platform work. CORE-03a is done but uncommitted; commit it only with the user's OK. Recommended next: (1) CORE-05 local fleet and rollout qualification with two or more real CPU workers, including prepared-scaler demand above min_warm, idle retirement and two-replica peer isolation; (2) CORE-03b WebRTC signaling contract; (3) formally closing CORE-01a/c/d; (4) test-suite hygiene: 175 pre-existing golangci-lint findings and 117 ruff findings in older files, split the 60 s Docker integration test, and add a CI lane for PostgreSQL, MinIO and Docker. Backlog: the hosted CPU run (docs/verification/ec2-cpu-worker-run-draft-20261113.md).",
+    "CORE-05 part 1 (prepared fleet logic) awaits the user's OK to commit. Next: the real-worker fleet qualification: two or more compiled `sema-app prepared-worker` processes with Docker replicas, MinIO artifacts, worker ingress mTLS and a gateway, driven by the scaler through an in-test local process provider, with a live WebSocket session pinned to revision A while B warms on the surge worker and is promoted, then A drains and is released. After that: CORE-05a reconciliation hardening, CORE-03b WebRTC signaling, closing CORE-01a/c/d, and test hygiene (175 golangci-lint and 117 ruff findings in older files; CI lane for PostgreSQL, MinIO and Docker). Backlog: the hosted CPU run.",
     "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
     "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
     "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
@@ -1186,11 +1186,6 @@
       "claim": "Allocator and scaler with the EC2 launcher on simulated EC2 against PostgreSQL."
     },
     {
-      "path": "pkg/directory/appdir/scaler_prepared.go",
-      "sha256": "cc1d491c778b9301306adc5859d0300006c604579d4e1b0a1d8b07e7de9b1f93",
-      "claim": "Scaler allocation of active prepared revisions for open organization apps with prepared-revision providers."
-    },
-    {
       "path": "pkg/directory/appdir/scaler.go",
       "sha256": "b226a715f4e617b73171c8987f7d2a2f1fd5ce6937f80919c9723775e04f8f35",
       "claim": "Session-demand scaler incl. prepared-revision pass and unallocatable count."
@@ -1339,6 +1334,21 @@
       "path": "tools/wsproof/main.go",
       "sha256": "f5ce62e11e33c4bdd6abec8f71086d4ddc261cae5a93e13724388699685fd44a",
       "claim": "Real-client fixture running the production AppProxy for CORE-03a."
+    },
+    {
+      "path": "docs/verification/local-prepared-fleet.md",
+      "sha256": "36f2c2945711c19836c603f3c26ad8047ad3a54707f0fff1484a6bca45ab735d",
+      "claim": "CORE-05 part 1: prepared-worker surge, revision-aware demand and release, probe-gated promotion on real PostgreSQL, 2026-11-13; real workers not yet run."
+    },
+    {
+      "path": "pkg/directory/appdir/scaler_prepared.go",
+      "sha256": "6c7b36c117e3e8ab9c6e93288f229dd35b1b9a4185aba6f7431f6a3167e48084",
+      "claim": "CORE-05 prepared scaler with candidate surge and revision-aware demand and retirement."
+    },
+    {
+      "path": "pkg/directory/appdir/scaler_prepared_test.go",
+      "sha256": "012e69082226d6c83a3c99a72ba66803dbe066c0de817c056e98ff695a1f159f",
+      "claim": "CORE-05 real-PostgreSQL prepared fleet tests."
     }
   ]
 }

@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Prepared-worker fleet logic (CORE-05, part 1), 2026-11-13:** on dedicated workers a staged
+candidate now warms on exactly one surge worker. Its revision role is rechecked under the
+allocation lock. Promotion waits for the same gateway-path probe as admission. After promotion,
+sessions stay pinned to the old revision without creating new demand, and the old worker is
+released only once empty and confirmed terminated. Supersession, cancellation, surge refusal at
+the budget cap, pause, suspend and resume, queued scale-up and idle retirement were checked on
+real PostgreSQL with an injected provider. Real compiled workers are next. Not committed.
+[Verification](../verification/local-prepared-fleet.md)
+
 **Opaque WebSocket hardening (CORE-03a), 2026-11-13:** the session endpoint now validates the
 upgrade, the single credential carrier (bearer header or one `sema-grant.` subprotocol element),
 the origin (own or `--allowed-origins`) and the query before any grant is redeemed or slot
