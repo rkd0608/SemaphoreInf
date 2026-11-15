@@ -21,6 +21,36 @@ When repository edits are available, save this complete plan as `docs/plan/18-pl
 
 **Reactor’s relevant pattern** is to distinguish release preparation from actual serving, authorize a logical session before connecting, and handle transport separately from model execution. Its documented 30-second recoverable window keeps state on the same GPU. Its Serve runtime offers a model loop, state, typed controls, media tracks, recordings, and distributed worker helpers. SemaphoreInf adopts the lifecycle ideas and provides its own optional runtime over the black-box platform. The hiring material informs research into orchestration and multi-node inference. Product claims come from the documented surfaces and our own proofs. [Reactor deployment](https://docs.reactor.inc/deploy/platform/deploying) · [Sessions](https://docs.reactor.inc/concepts/sessions) · [Model development](https://docs.reactor.inc/deploy/development/overview) · [Runtime reference](https://docs.reactor.inc/deploy/runtime-reference/symbols) · [GPU systems role](https://www.reactor.ink/careers/605321)
 
+### Direction decisions, 2026-11-14
+
+Recorded by the user's decision in session `claude-92dd2553-stressplan-20261114`. These take
+precedence over earlier wording in this blueprint and in plan 01 where they differ.
+
+- **Model-agnostic platform.** Customers bring any model. SemaphoreInf never builds or optimizes
+  a customer's model. Deeper integration is done by the customer through the opt-in runtime SDK
+  and conformance suite; PRODUCT-D is measured on the customer's effort, not ours.
+- **Serving at Reactor's level first.** The first release matches Reactor's model serving
+  (containers, sessions, warm capacity, both transports, reconnect, metering, runtime SDK).
+  Hosted model APIs and inference products come later.
+- **The edge is an intelligent platform.** The moat is a model-agnostic intelligence layer that
+  learns each app's behaviour from signals the platform already sees and from fleet-wide data
+  ([INTEL](#intel--model-agnostic-platform-intelligence)). ECON-01 and ECON-02 apply only to apps
+  on the opt-in runtime; base-tier density comes from INTEL.
+- **Stress testing happens in production-like staging, not as a local campaign.** The platform is
+  built properly first and tests use its own capabilities: no shortcuts, no hardcoding, no
+  test-only substitutes. Staging has its own AWS account and runs in test windows (brought up,
+  then torn down with database snapshots kept)
+  ([STAGE](#stage--staging-environment-and-stress-campaign)).
+- **GPU provider.** EC2 first. RunPod pods are rejected for dedicated workers: their documentation
+  states pods do not support UDP, the HTTP proxy cuts connections at 100 s, external ports change
+  on reset, and a pod is itself a container, so the agent cannot run and replace the customer
+  container. The provider-neutral worker layer ([PROV](#prov--provider-neutral-workers)) is
+  proposed; whether its provider contract narrows to "a machine" (the pattern Modal uses across
+  20+ clouds: own runtime, own network edge, own identity) is an **open decision**.
+- **Paused engine work.** The MiniCPM-o engine patches do not carry forward into the
+  model-agnostic platform. Their ideas (resident release, playback ledger, checkpoints) inform the
+  opt-in runtime SDK and REC items.
+
 ### How agents use the checklist
 
 - Keep the IDs stable. Check an item only after its acceptance condition passes. Record the date, implementation revision, evidence path, test environment, and observed limits beside it. Leave failures unchecked and record the failing phase, reproduction, and resource disposition.
@@ -186,7 +216,7 @@ delivery and the explicit environment option. [Local secret verification](../ver
 
 - [ ] **CORE-05 — Pass local fleet and rollout qualification.** Use real PostgreSQL and at least two real CPU workers, plus injected provider outcomes. Keep live sessions pinned while switching new admissions to an exact candidate.
 
-  - [ ] **CORE-05a — Durable intent and reconciliation.** Record organization, revision, profile, immutable request hash, provider token, account/region/zone, controller epoch, reservations, and expected children before create. Issue one create per intent. A timeout or lost reply remains unknown and charged to quota. Distinguish pending, running, stopping, terminal, and uncertain observations. Require complete pagination, direct inspection, and authoritative negative evidence before concluding absence. Adopt only uniquely verified matches. Record and quarantine duplicates, wrong profiles, and owned orphans before cleanup.
+  - [x] **CORE-05a — Durable intent and reconciliation.** Record organization, revision, profile, immutable request hash, provider token, account/region/zone, controller epoch, reservations, and expected children before create. Issue one create per intent. A timeout or lost reply remains unknown and charged to quota. Distinguish pending, running, stopping, terminal, and uncertain observations. Require complete pagination, direct inspection, and authoritative negative evidence before concluding absence. Adopt only uniquely verified matches. Record and quarantine duplicates, wrong profiles, and owned orphans before cleanup. Checked 2026-11-14 at the local fleet scope of CORE-05 (commits `c8be775`, `34e1533`): PostgreSQL with injected and simulated-EC2 providers and real compiled CPU workers; every listed behaviour passed, with mutations caught, and reservations are enforced by the CORE-05b organization limits. Real EC2 consistency timing and IAM evaluation belong to CORE-06b. [Verification](../verification/local-allocator-reconciliation.md) · [Acceptance matrix](../verification/local-fleet-acceptance.md)
   - [ ] **CORE-05b — Revision-aware demand and fairness.** Integrate organization revisions into the allocator rather than treating them as generic active app rows. Compute desired replicas from held sessions and live authorized waiters, declared slots, warm floor, and maximum. Count pending starts toward supply. Count unknown and stopping resources against hard capacity and cost. Keep per-app and per-org queue, rate, GPU, operation, and cost limits. Retire only eligible empty surplus capacity with an atomic state change and cooldown.
   - [ ] **CORE-05c — Promotion and traffic controls.** Reserve one surge worker explicitly. Warm the staged revision to readiness, then recheck operation, identity, mode, quota, and health under the app lock before switching the active pointer. Keep old sessions, including detached ones, pinned. Failed, cancelled, superseded, or fenced candidates cannot promote. Pause keeps warmth and refuses new admission. Suspend blocks starts, drains, and releases. Resume may show warming. Delete drains and reconciles before archive. Rollback stages the original exact release as a fresh candidate. Offer an explicit maintenance window when overlap is unavailable. Audit emergency force stops under distinct authority.
   - [ ] **CORE-05d — Confirm recycle and teardown.** Revoke old routes and wait for holds to clear. Stop and reap the full app container, wipe scratch, verify the same GPU is back at its idle baseline, start the exact revision, and advance the generation after readiness. Retire uncertain workers. Confirm provider terminal state and inspect owned disks, interfaces, addresses, and post-cleanup inventory before releasing quota. If the guest is unreachable, report inner cleanup as unobserved and independently verify the outer termination. Keep `cleanup_pending` visible until ownership is settled.
@@ -264,6 +294,31 @@ hosted runs.
     - [x] **Local cold-start ledger, 2026-11-14.** The directory times every startup phase, readiness, gateway admission, first session and recycle per replica generation, and the allocation status reports them. Real compiled workers on Docker passed. The launch from recorded intent through enrollment to first admission is one chain, and recycles are split into stop, baseline, replacement and startup. App containers run under an init process, which cut the local recycle from about 6.3 s to 1.2 s. First output, download separated from verification and a per-revision summary remain open. No hosted or GPU timing exists. [Verification](../verification/local-cold-start-ledger.md)
   - [ ] **CORE-06d — Two-VM fleet proof.** Keep a live session on revision A while B warms and is promoted. Verify new traffic reaches B, saturation is refused, A’s connected and detached sessions stay pinned, and the old VM and owned attachments disappear after drain. Exercise both transports, demand scaling, and overlap cost. Retain exact identities, phase timings, usage, and cleanup.
 
+### PROV — Provider-neutral workers
+
+Proposed 2026-11-14; scope pending the open provider decision in §1. Already provider-neutral:
+the allocator boundary (`Provider`, `PagedLister`, `Inspector`, `ProfiledProvider`,
+`ChildInventory`, `CacheVolumeProvider`), the ledger, enrollment challenges, artifacts and
+gateway ingress. EC2 is hardcoded in the controller's `--provider docker|exec|ec2` switch and its
+environment-built profile, the worker's `--identity ec2|local-test` switch, the SSM enrollment
+relay, launcher user data, the Amazon Linux image recipe and the Terraform.
+
+| Provider (prices listed 2026-11-14, re-verify at freeze) | Unit | Fit |
+|---|---|---|
+| AWS EC2 `p5.4xlarge` | VM, 1×H100, about $6.88/h | Fits fully; launcher, identity, private network and teardown exist |
+| Nebius | VM, 1×GPU, H100 about $4.50/h | Fits; listed US regions show B200, H200, RTX PRO 6000 rather than H100 |
+| Lambda | VM, 1×H100, about $4–4.80/h | VMs with an API; on-demand capacity often sold out |
+| RunPod pods | Container, H100 PCIe about $2.89/h | Rejected (§1) |
+
+- [ ] **PROV-01 — Provider registry and profile catalog.** Typed, validated provider configuration and an operator catalog (provider, region and zone, instance type, GPU model and count, image, network, declared price). A spec's GPU request matches a profile exactly; no match is an explicit refusal, never a substitute. Adding a provider is one adapter and one configuration block.
+- [ ] **PROV-02 — Capabilities and placement check.** Providers declare VM isolation, UDP ingress, private network, instance identity, custom images, volumes and billing granularity. An app is never placed where it cannot be served (for example WebRTC needs UDP).
+- [ ] **PROV-03 — Worker identity and enrollment channel.** A registered control-plane verifier and worker prover per provider; the enrollment channel as an interface (SSM is the EC2 implementation). Providers without an identity document use an allocation-bound launch credential plus independent inspection through the provider API.
+- [ ] **PROV-04 — Worker connectivity.** Each provider supplies the worker's control URL and the private ingress address the gateways dial. EC2 uses the VPC. A cross-provider private path (for example a WireGuard overlay to gateways and relay in the same region) is designed now and built with the second provider.
+- [ ] **PROV-05 — One worker bootstrap, many images.** Agent digest check, container runtime, NVIDIA toolkit and CDI, init-process check; one image builder per provider, EC2 first.
+- [ ] **PROV-06 — Typed provider errors.** Capacity unavailable, quota, ambiguous outcome, invalid profile; consumed by CORE-05b and OPS-04.
+- [ ] **PROV-07 — Provider conformance kit.** Reusable contract tests and the CORE-05e fault matrix against each adapter's recorded fake, plus a scripted live smoke (create, list, inspect, terminate, teardown by tag) for paid windows.
+- [ ] **PROV-08 — Second adapter.** Nebius or Lambda after a CORE-06a-style review, built after the single-GPU canary passes on EC2. Proves the layer and enables a provider comparison.
+
 ## 5. Usage, diagnostics, reliability, and release qualification
 
 ### Production operations
@@ -284,6 +339,45 @@ Freeze each model, image, artifact, client, GPU profile, stimulus, concurrency, 
 - [ ] **REL-04 — Prove operational reliability and pilot readiness.** Test two-tenant load, bounded queues, alerting, control-plane backup and restore, gateway and worker failure, and exactly-once settlement. Publish measured limits and explicit state-loss behavior. Agree with the named pilot team on workload, SLOs, data handling, support owner, budget, and stop conditions. Run the approved pilot and reconcile usage, costs, incidents, and resource cleanup before expanding access.
 - [ ] **REL-05 — Prove a continuous 3,600-second session.** On a selected real release workload, maintain useful output, stable memory, and agreed cadence and quality for one continuous hour. Then verify release and slot reuse. Preserve the separate status of the paused MiniCPM-o profile. A short canary or disconnected time aggregated across sessions cannot close this gate.
 - [ ] **REL-06 — Complete the independent developer journey.** Complete CLI-08 through hosted ingress. Record install and quickstart versions, all observed stages, failed-release diagnosis, rollback, usage export, and confirmed teardown. Preserve independent CPU/GPU onboarding requirements and any separately approved S3 disposition.
+
+### STAGE — Staging environment and stress campaign
+
+Decided 2026-11-14 (§1). The only AWS definition today,
+[`infra/terraform/hosted-cpu-run`](../../infra/terraform/hosted-cpu-run/README.md), is a one-off
+proof run: PostgreSQL in Docker, the API, one gateway and the controller on one `t3.medium`,
+operator-only access, no relay, metrics, KMS secrets, registry or GPU worker. Staging follows the
+production shape in [plan 16 §5](16-production-backend.md).
+
+**Build before the first window, in order:** OPS-04, OPS-03, OPS-01; CORE-02c (container part),
+CORE-05b, CORE-05d (graceful release), CLI-07 (status); CLI-08, OPS-02; CORE-04; then PROV-01 to
+PROV-07; then STAGE-01 and the worker images; then CORE-06a as desk work (early, because GPU
+quota increases can take days), CORE-02a, CORE-02b and CORE-02c GPU parts. Rough effort: 14–17
+working sessions for the platform items, 5–7 for PROV, 8–10 for STAGE-01, 4–5 for the GPU worker
+pieces.
+
+- [ ] **STAGE-01 — Staging environment.** Terraform in the staging account, every resource tagged with environment and window: public, control and worker networks with private endpoints; managed PostgreSQL with failover, automated backups and point-in-time restore, snapshot kept between windows; API, two or more durable gateways and a fenced controller as separate deployments behind public and internal load balancers; KMS-backed secret delivery (CORE-02e); a private registry with scoped worker pulls (CLI-05); the public TURN relay host (CORE-03d: public UDP address, its own TURN-over-TLS certificate because per-session ports rule out a load-balancer listener per port, worker rule admitting the ICE UDP port only from the relay); sign-in through the user's OIDC client (CORE-01a); metrics store, dashboards and alerts (OPS-04); versioned release with migration, upgrade and rollback (QA-01); load generators in-region and in a second region; AWS Budgets alarms and tag-verified teardown.
+- [ ] **STAGE-02 — Window rehearsal (W0).** Bring staging up from code and the kept snapshot, one session per transport, tear down, verify teardown by tag. Paid; needs approval.
+- [ ] **STAGE-03 — CPU fleet window (W1).** CORE-06b plus REL-04 and OPS-05 on CPU workers: production-shaped load, overload to twice capacity, scaling, rollout and rollback under load on both transports, faults one at a time under load (gateway crash and drain, controller kill, database failover, worker termination, relay loss, reconnect storm, noisy tenant), 4-hour soak, teardown and bill reconciliation.
+- [ ] **STAGE-04 — GPU windows (W2, W3).** CORE-06c single-GPU canary with a real voice model packaged as a customer would (image in the registry, weights as an artifact, no start-up download), then CORE-06d two-VM fleet under load.
+- [ ] **STAGE-05 — Comparisons (W4).** SemaphoreInf on EC2 against SemaphoreInf on the PROV-08 adapter, and against two or three competitors on the same model, GPU class and workload, after a desk check of each one's terms on publishing benchmarks.
+
+Metrics, workloads, pass criteria and recording rules for every window are in the
+[campaign plan](../verification/stress-campaign-plan-20261114.md). Each window needs its own
+frozen plan, cost estimate, explicit approval and fresh process-only credentials.
+
+### INTEL — Model-agnostic platform intelligence
+
+Decided 2026-11-14 (§1): this is the moat. Every item works for any model from signals the
+platform already sees (session admission, gateway and relay frame timing, the cold-start ledger,
+usage, cost) and never from model-specific code. Each depends on OPS-04.
+
+- [ ] **INTEL-01 — Automatic capacity discovery.** On deploy, ramp load with the customer's own probe and find the sessions per replica sustained at the app's first-output and cadence targets. The platform sets the slot count (the spec's `sessions_per_replica` becomes a ceiling) and keeps re-learning from production. Acceptance: on two fixtures with different known limits, the discovered capacity is within one session of the true limit and live cadence stays within target at that capacity.
+- [ ] **INTEL-02 — Quality-protecting admission.** Queue or refuse a new session before live sessions degrade, using live cadence and first-output signals. Acceptance: under overload, admitted sessions keep their cadence target while excess demand is queued or refused with a reason.
+- [ ] **INTEL-03 — Predictive warm capacity.** Forecast each app's arrivals from session history and keep the warm floor that meets its cold-start target at the lowest cost. Acceptance: on a replayed daily trace, fewer warm-idle GPU-hours than a static floor at the same cold-start miss rate.
+- [ ] **INTEL-04 — Cost-aware placement.** Benchmark each app on each eligible GPU profile automatically and place it on the cheapest profile that meets its targets, never substituting a GPU the app did not allow. Acceptance: measured cost per session-minute per profile recorded, and placement follows it.
+- [ ] **INTEL-05 — Generic fast start.** Image and weight prefetch at candidate warm, then a research spike on GPU memory snapshot and restore of an arbitrary CUDA container (for example NVIDIA `cuda-checkpoint` with CRIU). Acceptance for the spike: restore versus cold start measured on two unrelated models, with correctness of first output after restore.
+- [ ] **INTEL-06 — Fleet learning.** A tenant-safe corpus of measured app, GPU and workload profiles that seeds defaults (capacity, warm floor, profile) for new apps. Acceptance: a new app's initial settings come from the corpus and converge faster than from a cold default.
+- [ ] **INTEL-07 — GPU sharing for black-box replicas.** Evaluate NVIDIA Multi-Instance GPU (MIG) partitions on supported GPUs (for example H100) as a slot unit, within one organization first; time-slicing or MPS only with measured interference. Acceptance: two replicas on one partitioned GPU each meet their cadence target, with device baseline and recycle verified per partition.
 
 ### Named pilot and original product gates
 
