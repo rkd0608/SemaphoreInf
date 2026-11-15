@@ -39,6 +39,8 @@ type Lease struct {
 	IdleTimeout, MaxDuration                      time.Duration
 	// Ingress, when set, requires a mutual TLS dial to exactly this worker incarnation.
 	Ingress *IngressTarget
+	// ICEAddress is the worker WebRTC ICE address (host:port, UDP), the only media relay peer.
+	ICEAddress string
 }
 
 // IngressTarget binds the gateway-to-worker hop to the admitted allocation epoch and replica

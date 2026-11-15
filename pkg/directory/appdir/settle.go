@@ -91,7 +91,7 @@ func (s *Store) Sweep(ctx context.Context) (SweepResult, error) {
 		return SweepResult{}, err
 	}
 	result.GatewayLost, err = settleGatewaySessions(ctx, tx, "gateway_lost",
-		`s.gateway_epoch <> m.epoch OR m.expires_at <= now()`)
+		`(s.gateway_epoch <> m.epoch OR m.expires_at <= now()) AND NOT `+unclaimedAttachment)
 	if err != nil {
 		return SweepResult{}, err
 	}

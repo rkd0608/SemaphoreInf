@@ -110,13 +110,13 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 			ingressColumn = "COALESCE(r.ingress_identity,'')"
 		}
 		err := tx.QueryRow(ctx, `
-SELECT r.replica_id, r.endpoint, r.generation, `+ingressColumn+`
+SELECT r.replica_id, r.endpoint, r.generation, `+ingressColumn+`, COALESCE(r.ice_address,'')
 FROM app_replicas r
 JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AND ag.expires_at > clock_timestamp()
 WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity`+revisionFilter+`
 ORDER BY r.held, r.replica_id
 LIMIT 1
-`+replicaLock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity)
+`+replicaLock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity, &a.ICEAddress)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if claim != nil {
 				waiting = true
@@ -136,6 +136,9 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false)`,
 			a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch)
 		if err == nil && claim != nil {
 			err = consumeGrant(ctx, tx, m, claim, a, revision)
+			if err == nil && claim.attach != nil {
+				err = recordAttachment(ctx, tx, a.SessionID, claim)
+			}
 			wroteClaim = err == nil
 		}
 		return err
@@ -168,7 +171,7 @@ func (s *Store) beginUpstream(ctx context.Context, m Member, sessionID string, g
 		tag, err := tx.Exec(ctx, `
 UPDATE app_sessions SET upstream_touched=true
 WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'
-  AND (NOT $4 OR admitted_at+make_interval(secs => $5)>clock_timestamp())`,
+  AND (NOT $4 OR `+handshakeStart+`+make_interval(secs => $5)>clock_timestamp())`,
 			sessionID, m.ID, m.Epoch, granted, (grantHandshakeTimeout - dialTimeout).Seconds())
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrFenced
@@ -183,7 +186,7 @@ UPDATE app_sessions SET state='connected', started_at=now(), upstream_touched=tr
 WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`
 	args := []any{sessionID, m.ID, m.Epoch}
 	if granted {
-		query += " AND admitted_at+make_interval(secs => $4)>clock_timestamp()"
+		query += " AND " + handshakeStart + "+make_interval(secs => $4)>clock_timestamp()"
 		args = append(args, grantHandshakeTimeout.Seconds())
 	}
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {

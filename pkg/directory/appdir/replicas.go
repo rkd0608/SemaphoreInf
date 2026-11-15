@@ -146,9 +146,9 @@ FOR UPDATE OF g SKIP LOCKED`, slot.GPUCount, slot.GPUType, slot.SpecSHA256))
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO app_replicas (replica_id, app, spec_sha256, agent_id, agent_epoch, endpoint, capacity, restart_after_session, state)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting')`,
-			r.ID, rec.App, rec.SpecSHA256, m.ID, m.Epoch, r.Endpoint, r.Capacity, restart)
+INSERT INTO app_replicas (replica_id, app, spec_sha256, agent_id, agent_epoch, endpoint, capacity, restart_after_session, state, ice_address)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting',NULLIF($9,''))`,
+			r.ID, rec.App, rec.SpecSHA256, m.ID, m.Epoch, r.Endpoint, r.Capacity, restart, r.ICEAddress)
 		claimed = err == nil
 		return err
 	})

@@ -158,11 +158,14 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 			App: a.App, TenantID: a.Organization, State: "active", Spec: a.Spec, SpecSHA256: a.SpecSHA256,
 			ResolvedImage: a.image, RuntimeSecrets: len(a.secretVersions) > 0,
 		}
-		replica = Replica{ID: claim.ReplicaID, App: a.App, SpecSHA256: a.SpecSHA256, Endpoint: endpoint, Capacity: spec.Capacity()}
+		replica = Replica{
+			ID: claim.ReplicaID, App: a.App, SpecSHA256: a.SpecSHA256, Endpoint: endpoint, Capacity: spec.Capacity(),
+			ICEAddress: replicaICEAddress(spec, endpoint, claim.ICEPort),
+		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,org_start_phase,ingress_identity)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting',$9,$10,$11)`,
-			replica.ID, a.App, a.SpecSHA256, m.ID, m.Epoch, endpoint, replica.Capacity, spec.RestartAfterSession(), a.Revision, appcontrol.StartupSpec, identity)
+INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,org_start_phase,ingress_identity,ice_address)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting',$9,$10,$11,NULLIF($12,''))`,
+			replica.ID, a.App, a.SpecSHA256, m.ID, m.Epoch, endpoint, replica.Capacity, spec.RestartAfterSession(), a.Revision, appcontrol.StartupSpec, identity, replica.ICEAddress)
 		return err
 	})
 	return rec, replica, err == nil && replica.ID != "", err

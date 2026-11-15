@@ -20,7 +20,7 @@ func TestSplitOriginsTrimsAndDropsEmpty(t *testing.T) {
 // A malformed origin is refused before the gateway touches the directory (store is nil here).
 func TestDurableGatewayRefusesMalformedAllowedOriginsFirst(t *testing.T) {
 	for _, origins := range [][]string{{"https://app.example.com/"}, {"*"}, {"HTTPS://APP.example.com"}} {
-		err := runDurableGateway(context.Background(), nil, "gw", "127.0.0.1:0", time.Second, time.Second, true, origins)
+		err := runDurableGateway(context.Background(), nil, "gw", "127.0.0.1:0", time.Second, time.Second, true, origins, nil)
 		if err == nil {
 			t.Fatalf("accepted %q", origins)
 		}

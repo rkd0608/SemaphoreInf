@@ -38,7 +38,7 @@ func newTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := store.Migrate(ctx, "../../../infra/migrations/0004_app_directory.sql", "../../../infra/migrations/0005_app_registry.sql", "../../../infra/migrations/0006_app_allocations.sql", "../../../infra/migrations/0007_agent_tokens.sql", "../../../infra/migrations/0008_app_waiters.sql", "../../../infra/migrations/0009_allocation_endpoint.sql", "../../../infra/migrations/0031_allocation_intent.sql", "../../../infra/migrations/0032_allocation_children.sql", "../../../infra/migrations/0033_worker_stop_receipts.sql", "../../../infra/migrations/0034_org_fleet_limits.sql"); err != nil {
+	if err := store.Migrate(ctx, "../../../infra/migrations/0004_app_directory.sql", "../../../infra/migrations/0005_app_registry.sql", "../../../infra/migrations/0006_app_allocations.sql", "../../../infra/migrations/0007_agent_tokens.sql", "../../../infra/migrations/0008_app_waiters.sql", "../../../infra/migrations/0009_allocation_endpoint.sql", "../../../infra/migrations/0031_allocation_intent.sql", "../../../infra/migrations/0032_allocation_children.sql", "../../../infra/migrations/0033_worker_stop_receipts.sql", "../../../infra/migrations/0034_org_fleet_limits.sql", "../../../infra/migrations/0037_webrtc_attachments.sql"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	t.Cleanup(func() {

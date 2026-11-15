@@ -32,13 +32,14 @@ import (
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provider/execprov"
+	"github.com/semaphoreinf/platform/pkg/turnrelay"
 )
 
 // Durable platform processes (ADR-057, ADR-058). Secrets come from the environment only:
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -52,7 +53,8 @@ func runDurable(command string, args []string) error {
 	gpuType := flags.String("gpu-type", "", "GPU type of this agent's slots, as apps request it (e.g. H100)")
 	ttl := flags.Duration("ttl", 10*time.Second, "member lease")
 	listen := flags.String("listen", "127.0.0.1:8080", "listen address")
-	sessionGrants := flags.Bool("session-grants", false, "enable app-scoped WebSocket session grants on the durable gateway")
+	sessionGrants := flags.Bool("session-grants", false, "enable app-scoped session grants (WebSocket sessions and WebRTC admission) on the durable gateway")
+	turnControl := flags.String("turn-control-url", "", "gateway: WebRTC relay control API (with SEMA_TURN_CONTROL_TOKEN); needs --session-grants")
 	allowedOrigins := flags.String("allowed-origins", "", "gateway: comma-separated browser origins (https://app.example.com) allowed besides the gateway's own")
 	localOrganizations := flags.Bool("local-organizations", false, "enable the loopback-only organization API for local test identities")
 	hostedOrganizations := flags.Bool("hosted-organizations", false, "enable OIDC organization sign-in behind a local HTTPS proxy")
@@ -155,7 +157,14 @@ func runDurable(command string, args []string) error {
 		pricing := appdir.Pricing{InstanceMicrosPerHour: *instanceCost, GPUMicrosPerHour: *gpuCost}
 		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations, pricing)
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins))
+	relays, err := gatewayRelays(*turnControl, os.Getenv)
+	if err != nil {
+		return err
+	}
+	if relays != nil && !*sessionGrants {
+		return errors.New("--turn-control-url needs --session-grants")
+	}
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins), relays)
 }
 
 type slotPlan struct {
@@ -252,6 +261,12 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 				return claimPort
 			}
 			return basePort + slot
+		},
+		SlotICEPort: func(slot int) int {
+			if ports.iceBase == 0 {
+				return 0
+			}
+			return ports.iceBase + slot
 		},
 		Pull: func(ctx context.Context, rec appdir.AppRecord, spec appspec.Spec) error {
 			if len(rec.RegistryAuth) == 0 {
@@ -547,6 +562,14 @@ func ec2Launcher() (*ec2prov.Launcher, error) {
 	if region == "" || appErr != nil || ingressErr != nil {
 		return nil, errors.New("EC2 controller requires SEMA_WORKER_EC2_REGION, SEMA_EC2_APP_PORT and SEMA_EC2_INGRESS_PORT")
 	}
+	icePort := 0
+	if raw := os.Getenv("SEMA_EC2_ICE_UDP_PORT"); raw != "" {
+		port, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, errors.New("SEMA_EC2_ICE_UDP_PORT must be a port number")
+		}
+		icePort = port
+	}
 	credentials, explicit, err := awsCredentials("SEMA_EC2_LAUNCHER")
 	if err != nil {
 		return nil, err
@@ -557,7 +580,7 @@ func ec2Launcher() (*ec2prov.Launcher, error) {
 	return ec2prov.NewLauncher(ec2prov.LaunchProfile{
 		Profile: ec2WorkerProfile(region), ControlURL: os.Getenv("SEMA_EC2_CONTROL_URL"),
 		AgentPath: os.Getenv("SEMA_EC2_AGENT_PATH"), AgentSHA256: os.Getenv("SEMA_EC2_AGENT_SHA256"),
-		AppPort: appPort, IngressPort: ingressPort,
+		AppPort: appPort, IngressPort: ingressPort, ICEUDPPort: icePort,
 	}, credentials)
 }
 
@@ -624,7 +647,7 @@ func splitOrigins(value string) []string {
 	return origins
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -636,6 +659,9 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	if ingressClient != nil {
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
+	}
+	if relays != nil {
+		cfg.Relays = appdir.TURNRelays{Control: relays}
 	}
 	authority, err := appdir.NewGateway(ctx, cfg)
 	if err != nil {
@@ -651,6 +677,9 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	}
 	if sessionGrants {
 		proxyConfig.GrantAuthority = authority
+		// WebRTC admission redeems the same grants. Without --turn-control-url no relay is
+		// configured and sessions get no ICE servers (local development only).
+		proxyConfig.WebRTC = authority
 	}
 	proxy, err := gateway.NewAppProxy(proxyConfig)
 	if err != nil {

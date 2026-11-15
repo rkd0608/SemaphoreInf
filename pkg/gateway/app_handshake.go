@@ -10,14 +10,16 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
-// The session endpoint accepts exactly one platform credential, carried either as an
+// The session endpoints accept exactly one platform credential, carried either as an
 // Authorization bearer header (server clients) or as one reserved Sec-WebSocket-Protocol
-// element "sema-grant.<grant>" (browsers, which cannot set headers on a WebSocket). The whole
+// element (browsers, which cannot set headers on a WebSocket): "sema-grant.<grant>" for a
+// session grant, "sema-attach.<ticket>" for a WebRTC attach ticket (CORE-03c). The whole
 // "sema-" subprotocol namespace is reserved, case-insensitively, so no spelling of a platform
 // credential is ever offered to the app. Everything here runs before admission.
 
 const (
 	grantSubprotocolPrefix  = "sema-grant."
+	attachSubprotocolPrefix = "sema-attach."
 	reservedSubprotocolNS   = "sema-"
 	maxOfferedSubprotocols  = 16
 	maxSubprotocolBytes     = 128
@@ -30,10 +32,12 @@ var reservedQueryNames = map[string]bool{"session_grant": true, "sema_grant": tr
 // appHandshake is a validated upgrade request: exactly one credential and the app's own
 // subprotocol offer with every platform element removed.
 type appHandshake struct {
-	grant   string // session grant from either carrier
-	key     string // long-lived API key, bearer header only
-	browser bool   // the grant came in the reserved subprotocol element
-	offered []string
+	grant    string // session grant from either carrier
+	ticket   string // WebRTC attach ticket from either carrier
+	key      string // long-lived API key, bearer header only
+	browser  bool   // the credential came in the reserved subprotocol element
+	reserved string // that element as offered, answered when the app selects none
+	offered  []string
 }
 
 type handshakeError struct {
@@ -88,7 +92,7 @@ func parseAppHandshake(r *http.Request, allowed map[string]bool) (appHandshake, 
 	if err := validateUpgrade(r); err != nil {
 		return appHandshake{}, err
 	}
-	browserGrant, offered, err := splitSubprotocols(r.Header.Values("Sec-WebSocket-Protocol"))
+	reserved, browserGrant, offered, err := splitSubprotocols(r.Header.Values("Sec-WebSocket-Protocol"))
 	if err != nil {
 		return appHandshake{}, err
 	}
@@ -109,9 +113,16 @@ func parseAppHandshake(r *http.Request, allowed map[string]bool) (appHandshake, 
 	credential := browserGrant
 	switch {
 	case browserGrant != "":
-		h.grant, h.browser = browserGrant, true
+		h.browser, h.reserved = true, reserved
+		if strings.HasPrefix(browserGrant, appcontrol.AttachTicketPrefix) {
+			h.ticket = browserGrant
+		} else {
+			h.grant = browserGrant
+		}
 	case strings.HasPrefix(bearer, appcontrol.SessionGrantPrefix):
 		h.grant, credential = bearer, bearer
+	case strings.HasPrefix(bearer, appcontrol.AttachTicketPrefix):
+		h.ticket, credential = bearer, bearer
 	default:
 		h.key, credential = bearer, bearer
 	}
@@ -142,9 +153,9 @@ func validateUpgrade(r *http.Request) *handshakeError {
 	return nil
 }
 
-// splitSubprotocols separates the one reserved grant element from the app's offer.
-func splitSubprotocols(lines []string) (string, []string, *handshakeError) {
-	var grant string
+// splitSubprotocols separates the one reserved credential element from the app's offer.
+func splitSubprotocols(lines []string) (string, string, []string, *handshakeError) {
+	var reserved, credential string
 	var offered []string
 	for _, line := range lines {
 		for _, value := range strings.Split(line, ",") {
@@ -153,26 +164,39 @@ func splitSubprotocols(lines []string) (string, []string, *handshakeError) {
 				continue
 			}
 			if !isToken(value) {
-				return "", nil, refuse(http.StatusBadRequest, "invalid subprotocol")
+				return "", "", nil, refuse(http.StatusBadRequest, "invalid subprotocol")
 			}
 			if !strings.HasPrefix(strings.ToLower(value), reservedSubprotocolNS) {
 				if len(value) > maxSubprotocolBytes {
-					return "", nil, refuse(http.StatusBadRequest, "subprotocol too long")
+					return "", "", nil, refuse(http.StatusBadRequest, "subprotocol too long")
 				}
 				offered = append(offered, value)
 				continue
 			}
-			token, ok := strings.CutPrefix(value, grantSubprotocolPrefix)
-			if !ok || grant != "" || !strings.HasPrefix(token, appcontrol.SessionGrantPrefix) || len(token) > maxSubprotocolBytes {
-				return "", nil, refuse(http.StatusBadRequest, "invalid reserved subprotocol")
+			token, ok := reservedCredential(value)
+			if !ok || credential != "" {
+				return "", "", nil, refuse(http.StatusBadRequest, "invalid reserved subprotocol")
 			}
-			grant = token
+			reserved, credential = value, token
 		}
 	}
 	if len(offered) > maxOfferedSubprotocols {
-		return "", nil, refuse(http.StatusBadRequest, "too many subprotocols")
+		return "", "", nil, refuse(http.StatusBadRequest, "too many subprotocols")
 	}
-	return grant, offered, nil
+	return reserved, credential, offered, nil
+}
+
+// reservedCredential accepts exactly the two credential elements, each with its own prefix.
+func reservedCredential(value string) (string, bool) {
+	for element, prefix := range map[string]string{
+		grantSubprotocolPrefix:  appcontrol.SessionGrantPrefix,
+		attachSubprotocolPrefix: appcontrol.AttachTicketPrefix,
+	} {
+		if token, ok := strings.CutPrefix(value, element); ok {
+			return token, strings.HasPrefix(token, prefix) && len(token) <= maxSubprotocolBytes
+		}
+	}
+	return "", false
 }
 
 func bearerCredential(values []string) (string, *handshakeError) {

@@ -181,6 +181,8 @@ func TestLauncherRefusesNonPreparedRequestsAndProfiles(t *testing.T) {
 		"unpinned agent":     func(p *LaunchProfile) { p.AgentSHA256 = "" },
 		"agent traversal":    func(p *LaunchProfile) { p.AgentPath = "/opt/../tmp/agent" },
 		"shared ports":       func(p *LaunchProfile) { p.IngressPort = p.AppPort },
+		"ICE on app port":    func(p *LaunchProfile) { p.ICEUDPPort = p.AppPort },
+		"ICE port range":     func(p *LaunchProfile) { p.ICEUDPPort = 70000 },
 		"no security group":  func(p *LaunchProfile) { p.SecurityGroup = "" },
 		"unsafe AMI":         func(p *LaunchProfile) { p.Image = "ami-1 --x" },
 	} {
@@ -447,5 +449,34 @@ func TestLauncherInventoriesAndDeletesOwnedChildren(t *testing.T) {
 	last := stub.requests[calls-1]
 	if last.Get("Action") != "ReleaseAddress" || last.Get("AllocationId") != "eipalloc-0aaaaaaaaaaaaaaaa" {
 		t.Fatalf("release request: %v", last)
+	}
+}
+
+// A WebRTC-capable worker publishes its ICE UDP port; without one the flag is absent and the
+// worker refuses WebRTC apps.
+func TestLauncherUserDataPublishesTheICEPortOnlyWhenConfigured(t *testing.T) {
+	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, nil })
+	for _, port := range []int{0, 40000} {
+		p := launchProfile()
+		p.ICEUDPPort = port
+		l, err := NewLauncher(p, creds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script, err := l.UserData("alloc-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := strings.Contains(script, "--ice-udp-port 40000")
+		if (port != 0) != has || (port == 0 && strings.Contains(script, "--ice-udp-port")) {
+			t.Fatalf("ICE port %d in user data: %t\n%s", port, has, script)
+		}
+		path := filepath.Join(t.TempDir(), "user-data.sh")
+		if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("sh", "-n", path).CombinedOutput(); err != nil {
+			t.Fatalf("user data is not valid sh: %v %s", err, out)
+		}
 	}
 }

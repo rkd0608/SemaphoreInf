@@ -26,25 +26,30 @@ type GatewayConfig struct {
 	// Ingress, when set, lets this gateway probe replicas behind a mutual TLS ingress so they
 	// become admittable. It is the same credential the proxy dials them with.
 	Ingress IngressDialer
-	Logger  *slog.Logger
+	// Relays sets up the session-scoped WebRTC relay before an attach ticket is returned.
+	Relays WebRTCRelays
+	Logger *slog.Logger
 }
 
 type gatewaySession struct {
 	member  Member
 	granted bool
+	// relayed sessions have a WebRTC media relay to revoke when they end.
+	relayed bool
 	cancel  context.CancelCauseFunc
 }
 
 // Gateway implements the proxy's AppAuthority against the durable directory. Session
 // liveness is the gateway's lease: if it cannot renew in time, it closes every client itself.
 type Gateway struct {
-	cfg      GatewayConfig
-	probing  atomic.Bool
-	mu       sync.Mutex
-	member   Member
-	fenced   bool
-	sessions map[string]*gatewaySession
-	keys     map[string]cachedKey
+	cfg         GatewayConfig
+	probing     atomic.Bool
+	reconciling atomic.Bool
+	mu          sync.Mutex
+	member      Member
+	fenced      bool
+	sessions    map[string]*gatewaySession
+	keys        map[string]cachedKey
 }
 
 type cachedKey struct {
@@ -134,21 +139,39 @@ func (g *Gateway) AcquireGrant(ctx context.Context, token, app string) (appcontr
 	if !g.cfg.SessionGrants {
 		return appcontrol.Lease{}, appcontrol.ErrSessionGrant
 	}
-	tenant, hash, err := g.cfg.Store.resolveGrant(ctx, token, app)
+	claim, err := g.grantClaim(ctx, token, app)
 	if err != nil {
 		return appcontrol.Lease{}, err
+	}
+	return g.acquire(ctx, claim.tenant, app, claim)
+}
+
+// grantClaim resolves a session grant before any slot is reserved.
+func (g *Gateway) grantClaim(ctx context.Context, token, app string) (*grantClaim, error) {
+	tenant, hash, err := g.cfg.Store.resolveGrant(ctx, token, app)
+	if err != nil {
+		return nil, err
 	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return appcontrol.Lease{}, err
+		return nil, err
 	}
-	return g.acquire(ctx, tenant, app, &grantClaim{hash: hash, requestID: "w_" + hex.EncodeToString(raw[:])})
+	return &grantClaim{tenant: tenant, hash: hash, requestID: "w_" + hex.EncodeToString(raw[:])}, nil
 }
 
 func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, error) {
+	lease, _, err := g.acquireMember(ctx, tenant, app, claim)
+	return lease, err
+}
+
+// acquireMember also returns the gateway incarnation that admitted the session.
+func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
 	rec, spec, err := g.servingApp(ctx, tenant, app)
+	if err == nil {
+		err = checkTransport(spec, claim)
+	}
 	if err != nil {
-		return appcontrol.Lease{}, err
+		return appcontrol.Lease{}, Member{}, err
 	}
 	deadline := time.Now().Add(g.cfg.QueueTimeout)
 	waiter := ""
@@ -174,48 +197,47 @@ func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantC
 			}
 		}
 		if errors.Is(err, appcontrol.ErrSessionGrant) || errors.Is(err, appcontrol.ErrSessionQuota) {
-			return appcontrol.Lease{}, err
+			return appcontrol.Lease{}, Member{}, err
 		}
 		if errors.Is(err, errAppUnavailable) {
-			return appcontrol.Lease{}, appcontrol.ErrUnknownApp
+			return appcontrol.Lease{}, Member{}, appcontrol.ErrUnknownApp
 		}
 		if errors.Is(err, appcontrol.ErrAppPaused) || errors.Is(err, appcontrol.ErrAppSuspended) {
-			return appcontrol.Lease{}, err
+			return appcontrol.Lease{}, Member{}, err
 		}
 		if errors.Is(err, errRevisionChanged) {
 			if time.Now().After(deadline) {
-				return appcontrol.Lease{}, appcontrol.ErrCapacity
+				return appcontrol.Lease{}, Member{}, appcontrol.ErrCapacity
 			}
 			rec, spec, err = g.servingApp(ctx, tenant, app)
+			if err == nil {
+				err = checkTransport(spec, claim)
+			}
 			if err != nil {
-				return appcontrol.Lease{}, err
+				return appcontrol.Lease{}, Member{}, err
 			}
 			continue
 		}
 		if err == nil {
-			g.mu.Lock()
-			g.sessions[a.SessionID] = &gatewaySession{member: member, granted: claim != nil}
-			g.mu.Unlock()
+			attach := claim != nil && claim.attach != nil
+			if !attach {
+				// An unattached WebRTC session is relayed by the gateway that claims it.
+				g.mu.Lock()
+				g.sessions[a.SessionID] = &gatewaySession{member: member, granted: claim != nil}
+				g.mu.Unlock()
+			}
 			maxDuration := time.Duration(spec.Session.MaxDurationS) * time.Second
 			if claim != nil {
 				maxDuration = min(maxDuration, claim.maxDuration)
 			}
-			lease := appcontrol.Lease{
-				SessionID: a.SessionID, TenantID: tenant, App: app,
-				ReplicaID: fmt.Sprintf("%s:%d", a.ReplicaID, a.Generation), Endpoint: a.Endpoint,
-				IdleTimeout: time.Duration(spec.Session.IdleTimeoutS) * time.Second,
-				MaxDuration: maxDuration,
-			}
-			if a.IngressIdentity != "" {
-				lease.Ingress = &appcontrol.IngressTarget{Identity: a.IngressIdentity, Replica: a.ReplicaID, Generation: a.Generation}
-			}
-			return lease, nil
+			a.TenantID, a.App = tenant, app
+			return leaseFor(a, time.Duration(spec.Session.IdleTimeoutS)*time.Second, maxDuration), member, nil
 		}
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
-			return appcontrol.Lease{}, fmt.Errorf("app authority unavailable: %w", err)
+			return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", err)
 		}
 		if time.Now().After(deadline) {
-			return appcontrol.Lease{}, appcontrol.ErrCapacity
+			return appcontrol.Lease{}, Member{}, appcontrol.ErrCapacity
 		}
 		// Record demand once, so the scaler can add capacity while this session waits.
 		if waiter == "" && ok && errors.Is(err, ErrNoCapacity) {
@@ -225,7 +247,7 @@ func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantC
 		}
 		select {
 		case <-ctx.Done():
-			return appcontrol.Lease{}, ctx.Err()
+			return appcontrol.Lease{}, Member{}, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -266,6 +288,12 @@ func (g *Gateway) Release(ctx context.Context, lease appcontrol.Lease, reason st
 	g.mu.Lock()
 	delete(g.sessions, lease.SessionID)
 	g.mu.Unlock()
+	if err == nil && s.relayed {
+		// Revoke at once; if the relay cannot confirm, reconciliation retries.
+		if rerr := g.revokeRelay(ctx, lease.SessionID); rerr != nil {
+			g.cfg.Logger.Warn("relay revocation deferred to reconciliation", "session", lease.SessionID, "error", rerr)
+		}
+	}
 	return err
 }
 
@@ -329,6 +357,17 @@ func (g *Gateway) Run(ctx context.Context) error {
 			}
 		}
 		g.closeEnded(ctx, member)
+		if g.cfg.Relays != nil && g.reconciling.CompareAndSwap(false, true) {
+			// Relay calls go over the network; they must never delay lease renewal.
+			go func() {
+				defer g.reconciling.Store(false)
+				call, cancel := context.WithTimeout(ctx, g.cfg.TTL)
+				defer cancel()
+				if err := g.reconcileRelays(call); err != nil && ctx.Err() == nil {
+					g.cfg.Logger.Warn("relay reconciliation incomplete", "error", err)
+				}
+			}()
+		}
 		if g.cfg.Ingress != nil && g.probing.CompareAndSwap(false, true) {
 			// Probes can take seconds; they must never delay lease renewal.
 			go func() {

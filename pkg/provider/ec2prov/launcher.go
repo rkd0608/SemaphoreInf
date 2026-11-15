@@ -52,6 +52,9 @@ type LaunchProfile struct {
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the AMI.
 	AgentPath, AgentSHA256 string
 	AppPort, IngressPort   int
+	// ICEUDPPort, when nonzero, is the worker UDP port published for a WebRTC app ICE. The
+	// worker security group admits it only from the media relay.
+	ICEUDPPort int
 }
 
 func (p LaunchProfile) validate() error {
@@ -65,6 +68,9 @@ func (p LaunchProfile) validate() error {
 	}
 	if p.AppPort < 1 || p.AppPort > 65535 || p.IngressPort < 1 || p.IngressPort > 65535 || p.AppPort == p.IngressPort {
 		return errors.New("EC2 launcher requires distinct app and ingress ports")
+	}
+	if p.ICEUDPPort < 0 || p.ICEUDPPort > 65535 || (p.ICEUDPPort != 0 && (p.ICEUDPPort == p.AppPort || p.ICEUDPPort == p.IngressPort)) {
+		return errors.New("EC2 launcher ICE UDP port must be 1-65535 and distinct from the app and ingress ports")
 	}
 	for _, v := range []string{p.Image, p.InstanceType, p.Subnet, p.SecurityGroup} {
 		if !safeID.MatchString(v) {
@@ -132,9 +138,16 @@ token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169
 address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/local-ipv4)
 SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-stdio --identity ec2 \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
-  --advertise-host "$address" --base-port %d --ingress-port %d \
+  --advertise-host "$address" --base-port %d --ingress-port %d%s \
   0<>/run/semaphore/relay/to-worker 1<>/run/semaphore/relay/from-worker
-`, p.AgentPath, p.AgentSHA256, control, allocation, p.AppPort, p.IngressPort), nil
+`, p.AgentPath, p.AgentSHA256, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort)), nil
+}
+
+func iceFlag(port int) string {
+	if port == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" --ice-udp-port %d", port)
 }
 
 func (l *Launcher) Create(context.Context, appdir.CreateRequest) (appdir.CreateResult, error) {

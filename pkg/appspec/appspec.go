@@ -72,6 +72,8 @@ type Spec struct {
 	Probe *NativeProbe `json:"probe,omitempty"`
 	// WebRTC is optional; specs without it keep their canonical digest.
 	WebRTC *WebRTC `json:"webrtc,omitempty"`
+	// Process is optional; specs without it keep their canonical digest.
+	Process *Process `json:"process,omitempty"`
 }
 
 // NativeProbe is a customer-declared exchange that proves useful serving, separately from the
@@ -235,6 +237,11 @@ func (s Spec) Validate() error {
 	}
 	if s.Probe != nil {
 		if err := s.Probe.validate(s.Protocol); err != nil {
+			return err
+		}
+	}
+	if s.Process != nil {
+		if err := s.Process.validate(); err != nil {
 			return err
 		}
 	}

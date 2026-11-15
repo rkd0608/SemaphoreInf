@@ -68,6 +68,7 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 		migrations+"0032_allocation_children.sql",
 		migrations+"0033_worker_stop_receipts.sql",
 		migrations+"0034_org_fleet_limits.sql",
+		migrations+"0037_webrtc_attachments.sql",
 	); err != nil {
 		t.Fatal(err)
 	}

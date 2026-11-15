@@ -48,6 +48,8 @@ type SlotClaim struct {
 	ReplicaID string `json:"replica_id"`
 	Host      string `json:"host"`
 	Port      int    `json:"port"`
+	// ICEPort is the worker UDP port published for a WebRTC app ICE on Host, or 0.
+	ICEPort int `json:"ice_port,omitempty"`
 }
 
 // ClaimSlot implements AgentDirectory for the local store.
@@ -76,7 +78,8 @@ func (s *Store) ClaimSlot(ctx context.Context, m Member, claim SlotClaim) (AppRe
 			base.Path = spec.Path
 			endpoint = base.String()
 		}
-		return Replica{ID: claim.ReplicaID, Endpoint: endpoint, Capacity: spec.Capacity()}, spec.RestartAfterSession(), nil
+		replica := Replica{ID: claim.ReplicaID, Endpoint: endpoint, Capacity: spec.Capacity(), ICEAddress: replicaICEAddress(spec, endpoint, claim.ICEPort)}
+		return replica, spec.RestartAfterSession(), nil
 	})
 }
 
@@ -89,6 +92,8 @@ type AgentConfig struct {
 	Slots       []Slot
 	// SlotPort is the published port of a slot; 0 means the spec's own port (contained mode).
 	SlotPort func(slot int) int
+	// SlotICEPort is the worker UDP port published for the WebRTC ICE of a slot; nil or 0: none.
+	SlotICEPort func(slot int) int
 	// Pull fetches the image first (private registries); nil means the runtime pulls on create.
 	Pull func(ctx context.Context, rec AppRecord, spec appspec.Spec) error
 	// NewReplica builds an unstarted, ownership-labelled replica of spec on slot.
@@ -253,6 +258,14 @@ func (a *agentRun) reconcile(ctx context.Context) {
 	}
 }
 
+func (a *agentRun) slotClaim(i int, id string) SlotClaim {
+	claim := SlotClaim{Slot: a.cfg.Slots[i], ReplicaID: id, Host: a.cfg.Address, Port: a.cfg.SlotPort(i)}
+	if a.cfg.SlotICEPort != nil {
+		claim.ICEPort = a.cfg.SlotICEPort(i)
+	}
+	return claim
+}
+
 func (a *agentRun) done(i int) { a.mu.Lock(); a.slots[i].busy = false; a.mu.Unlock() }
 
 // fillSlot claims a replica from the registry for an empty slot, then starts it.
@@ -261,7 +274,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	a.serial++
 	id := fmt.Sprintf("%s-e%d-r%d", a.cfg.ID, a.member.Epoch, a.serial)
 	a.mu.Unlock()
-	rec, row, ok, err := a.cfg.Directory.ClaimSlot(ctx, a.member, SlotClaim{Slot: a.cfg.Slots[i], ReplicaID: id, Host: a.cfg.Address, Port: a.cfg.SlotPort(i)})
+	rec, row, ok, err := a.cfg.Directory.ClaimSlot(ctx, a.member, a.slotClaim(i, id))
 	if err != nil || !ok {
 		if err != nil && ctx.Err() == nil {
 			a.cfg.Logger.Warn("replica claim failed", "slot", i, "error", err)

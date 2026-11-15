@@ -123,6 +123,7 @@ Create `my-model.json`:
 | `recycle` | `restart_after_session` restarts your server after each session, so no state leaks between users. The GPU is checked back at idle before reuse. |
 | `scaling.min_warm` | Replicas kept loaded and waiting. |
 | `probe` (optional) | One WebSocket message (`send`, base64 in JSON) and the reply it must start with (`expect`), plus `timeout_s` of 1–60 and optional `"text": true`. On dedicated workers, a replica takes sessions only after this exchange succeeds. It runs once per server process, so pick a message that is safe to send before your first user. Leaving it out changes nothing. |
+| `process` (optional) | We start your server under a tiny init process, so it stops promptly on recycle even if it ignores `SIGTERM`. If your image must be PID 1 itself (for example it runs its own init system, such as s6-overlay v3), set `"process": {"pid1": true}`. Your server then receives `SIGTERM` directly and must exit on it; otherwise each recycle waits the full 5-second stop grace. Leaving it out changes nothing. |
 
 `apps/examples/echo.json` (CPU) and `apps/examples/qwen3_omni.json` (2×H100) are working
 examples.

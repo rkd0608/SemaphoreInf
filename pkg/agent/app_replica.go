@@ -208,7 +208,12 @@ func (r *AppReplica) dockerManaged() bool { return !r.opts.DevCommand && !r.cont
 func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.StartupObserver, first bool) error {
 	// An init process is PID 1, so an app without a SIGTERM handler exits on the stop signal
 	// instead of ignoring it for the whole stop grace. An app with a handler keeps its grace.
-	args := []string{"create", "--init", "--name", r.name, "--label", "semaphore.replica=" + r.name}
+	// A spec that must be PID 1 itself (its own init system) opts out.
+	args := []string{"create"}
+	if !r.spec.AppIsPID1() {
+		args = append(args, "--init")
+	}
+	args = append(args, "--name", r.name, "--label", "semaphore.replica="+r.name)
 	switch {
 	case r.opts.IsolateEgress && first:
 		network, err := r.createEgressNetwork(ctx)

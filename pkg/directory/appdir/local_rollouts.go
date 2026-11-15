@@ -96,10 +96,11 @@ LIMIT 1`, org, d.App).Scan(&revision, &rec.Spec, &rec.SpecSHA256, &rec.Version, 
 			ID: claim.ReplicaID, App: d.App, SpecSHA256: rec.SpecSHA256,
 			Endpoint: endpoint.String(), Capacity: spec.Capacity(),
 		}
+		replica.ICEAddress = replicaICEAddress(spec, replica.Endpoint, claim.ICEPort)
 		_, err = tx.Exec(ctx, `
-INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,org_start_phase)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting',$9,$10)`,
-			replica.ID, d.App, rec.SpecSHA256, m.ID, m.Epoch, replica.Endpoint, replica.Capacity, spec.RestartAfterSession(), revision, appcontrol.StartupSpec)
+INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,org_start_phase,ice_address)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'starting',$9,$10,NULLIF($11,''))`,
+			replica.ID, d.App, rec.SpecSHA256, m.ID, m.Epoch, replica.Endpoint, replica.Capacity, spec.RestartAfterSession(), revision, appcontrol.StartupSpec, replica.ICEAddress)
 		return err
 	})
 	return rec, replica, err == nil && replica.ID != "", err

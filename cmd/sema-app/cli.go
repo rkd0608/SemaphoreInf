@@ -51,6 +51,7 @@ var cliCommands = []cliCommand{
 	{name: "agent-token", summary: "Issue an agent credential", actions: "create"},
 	{name: "controller", summary: "Run the replica allocation controller"},
 	{name: "durable-gateway", summary: "Run the PostgreSQL-backed gateway"},
+	{name: "turn-relay", summary: "Run the scoped WebRTC media relay"},
 	{name: "contained-gateway", summary: "Run a gateway inside an allocated app container"},
 	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create"},
 	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue"},

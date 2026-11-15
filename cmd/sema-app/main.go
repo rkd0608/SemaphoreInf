@@ -47,6 +47,9 @@ func runCommand(args []string) error {
 	if args[0] == "worker-relay" {
 		return runWorkerRelay(args[1:])
 	}
+	if args[0] == "turn-relay" {
+		return runTurnRelay(args[1:])
+	}
 	if durableCommands[args[0]] {
 		return runDurable(args[0], args[1:])
 	}

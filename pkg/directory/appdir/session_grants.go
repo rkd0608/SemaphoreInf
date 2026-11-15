@@ -155,9 +155,12 @@ RETURNING expires_at`, hashKey(grant.Token), actor.id, org, app, maxDuration).Sc
 }
 
 type grantClaim struct {
+	tenant          string
 	hash, requestID string
 	queueUntil      time.Time
 	maxDuration     time.Duration
+	// attach is set for a WebRTC admission: the ticket is stored in the same transaction.
+	attach *attachTerms
 }
 
 func (s *Store) resolveGrant(ctx context.Context, token, app string) (tenant, hash string, err error) {
@@ -180,12 +183,19 @@ WHERE g.token_hash=$1 AND g.app=$2 AND g.audience='app-websocket' AND g.session_
 
 func (s *Store) sweepAbandonedGrants(ctx context.Context, m Member) error {
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
+		// An attached WebRTC session's handshake is timed from its claim; an unattached one
+		// waits for its attach window instead (sweepAbandonedAttachments).
 		_, err := settleGatewaySessions(ctx, tx, "handshake_timeout", `
 s.gateway_id=$2 AND s.gateway_epoch=$3 AND s.state='admitted'
-AND s.admitted_at+make_interval(secs => $4)<=clock_timestamp()
+AND CASE WHEN EXISTS (SELECT 1 FROM app_webrtc_attachments wa WHERE wa.session_id=s.session_id)
+         THEN (SELECT wa.claimed_at FROM app_webrtc_attachments wa WHERE wa.session_id=s.session_id)
+         ELSE s.admitted_at END+make_interval(secs => $4)<=clock_timestamp()
 AND EXISTS (SELECT 1 FROM app_session_grants g WHERE g.session_id=s.session_id)`,
 			m.ID, m.Epoch, grantHandshakeTimeout.Seconds())
 		if err != nil {
+			return err
+		}
+		if err := sweepAbandonedAttachments(ctx, tx); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM app_waiters WHERE grant_hash IS NOT NULL AND expires_at<=clock_timestamp()`)

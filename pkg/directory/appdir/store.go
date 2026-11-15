@@ -43,9 +43,11 @@ type Member struct {
 // Replica is an agent-owned allocation as recorded in the directory.
 type Replica struct {
 	ID, App, SpecSHA256, Endpoint, State string
-	Capacity, Held                       int
-	Generation                           int64
-	Current                              bool
+	// ICEAddress is the worker host:port (UDP) a WebRTC replica advertises, or empty.
+	ICEAddress     string
+	Capacity, Held int
+	Generation     int64
+	Current        bool
 }
 
 // Admission is a pinned session grant.
@@ -54,6 +56,8 @@ type Admission struct {
 	Generation                                    int64
 	// IngressIdentity, when set, is the only worker identity the gateway may dial.
 	IngressIdentity string
+	// ICEAddress is the advertised WebRTC ICE address of the replica, the only relay peer.
+	ICEAddress string
 }
 
 // Usage is one exactly-once metered session.
@@ -158,7 +162,7 @@ func joinTx(ctx context.Context, tx pgx.Tx, kind, id, address string, ttl time.D
 	case oldKind != kind:
 		return Member{}, errors.New("appdir: member id registered with another kind")
 	case kind == KindGateway:
-		if _, err := settleGatewaySessions(ctx, tx, "gateway_lost", `s.gateway_id=$2`, id); err != nil {
+		if _, err := settleGatewaySessions(ctx, tx, "gateway_lost", `s.gateway_id=$2 AND NOT `+unclaimedAttachment, id); err != nil {
 			return Member{}, err
 		}
 	case kind == KindAgent:

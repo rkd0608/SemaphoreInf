@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +39,12 @@ type AppSessionWatcher interface {
 	Watch(context.Context, appcontrol.Lease) (context.Context, context.CancelFunc)
 }
 
+// AppActivitySource is optional: it reports session activity outside the relayed WebSocket,
+// such as WebRTC media through the session's relay, so live media keeps quiet signaling open.
+type AppActivitySource interface {
+	LastActivity(context.Context, appcontrol.Lease) (time.Time, bool)
+}
+
 // AppAuthenticator resolves a bearer key to its tenant (for example from a durable key store).
 // When set, it replaces static Policies; app ownership is then the authority's to enforce.
 type AppAuthenticator interface {
@@ -64,10 +69,12 @@ type AppIngressDialer interface {
 type AppProxyConfig struct {
 	Authority AppAuthority
 	// Ingress is required to reach replicas whose lease names an ingress identity.
-	Ingress         AppIngressDialer
-	Policies        []AppPolicy
-	Authenticator   AppAuthenticator
-	GrantAuthority  AppGrantAuthority
+	Ingress        AppIngressDialer
+	Policies       []AppPolicy
+	Authenticator  AppAuthenticator
+	GrantAuthority AppGrantAuthority
+	// WebRTC, when set, serves WebRTC admission and attachment (CORE-03c).
+	WebRTC          AppWebRTCAuthority
 	MaxMessageBytes int64
 	CleanupTimeout  time.Duration
 	// AllowedOrigins lists browser origins ("https://app.example.com") permitted besides the
@@ -170,8 +177,16 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
-	app := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/apps/"), "/sessions")
-	if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/"+app+"/sessions" || app == "" || strings.Contains(app, "/") {
+	route, ok := parseAppRoute(r.URL.Path)
+	if !ok || (route.kind != routeSessions && p.cfg.WebRTC == nil) {
+		http.NotFound(w, r)
+		return
+	}
+	if route.kind == routeWebRTCCreate {
+		p.serveWebRTCCreate(ctx, w, r, route.app)
+		return
+	}
+	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
@@ -183,40 +198,13 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// One deadline covers admission, the upstream dial and the connected receipt.
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer admitDone()
-	var lease appcontrol.Lease
-	var err error
-	if handshake.grant != "" {
-		if p.cfg.GrantAuthority == nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		lease, err = p.cfg.GrantAuthority.AcquireGrant(admit, handshake.grant, app)
-	} else {
-		tenant := p.legacyTenant(admit, handshake.key, app)
-		if tenant == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		lease, err = p.cfg.Authority.Acquire(admit, tenant, app)
+	lease, err := p.admitSession(admit, route, handshake)
+	if errors.Is(err, errUnauthorized) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
 	}
 	if err != nil {
-		code := http.StatusServiceUnavailable
-		if errors.Is(err, appcontrol.ErrSessionGrant) {
-			code = http.StatusUnauthorized
-		}
-		if errors.Is(err, appcontrol.ErrQueueFull) || errors.Is(err, appcontrol.ErrSessionQuota) {
-			code = http.StatusTooManyRequests
-		}
-		if errors.Is(err, appcontrol.ErrUnknownApp) {
-			code = http.StatusNotFound
-		}
-		if errors.Is(err, appcontrol.ErrUnsupportedProtocol) {
-			code = http.StatusNotImplemented
-		}
-		if code == http.StatusServiceUnavailable || code == http.StatusTooManyRequests {
-			w.Header().Set("Retry-After", "1")
-		}
-		http.Error(w, err.Error(), code)
+		writeAdmissionError(w, err, err.Error())
 		return
 	}
 	if watcher, ok := p.cfg.Authority.(AppSessionWatcher); ok {
@@ -286,9 +274,9 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selected = []string{subprotocol}
 	case handshake.browser:
 		// Browsers fail a handshake that offered subprotocols but selected none. With no app
-		// selection, answer with the reserved element: the grant is already redeemed and
-		// single-use, and the page already holds it. It is never offered to the app.
-		selected = []string{grantSubprotocolPrefix + handshake.grant}
+		// selection, answer with the reserved element: the grant or ticket is already redeemed
+		// and single-use, and the page already holds it. It is never offered to the app.
+		selected = []string{handshake.reserved}
 	}
 	w.Header().Set("X-Semaphore-Session-ID", lease.SessionID)
 	// The origin was already checked above; Accept repeats it as defense in depth.
@@ -302,6 +290,53 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reason = p.relay(ctx, client, upstream, lease)
+}
+
+var errUnauthorized = errors.New("unauthorized")
+
+// admitSession reserves a slot with the one credential the route accepts: an attach ticket
+// on the WebRTC signaling route, a grant or API key on the WebSocket session route.
+func (p *AppProxy) admitSession(ctx context.Context, route appRoute, h appHandshake) (appcontrol.Lease, error) {
+	switch {
+	case route.kind == routeWebRTCSignaling:
+		if h.ticket == "" {
+			return appcontrol.Lease{}, errUnauthorized
+		}
+		return p.cfg.WebRTC.AttachWebRTC(ctx, h.ticket, route.app, route.session)
+	case h.ticket != "":
+		return appcontrol.Lease{}, errUnauthorized
+	case h.grant != "":
+		if p.cfg.GrantAuthority == nil {
+			return appcontrol.Lease{}, errUnauthorized
+		}
+		return p.cfg.GrantAuthority.AcquireGrant(ctx, h.grant, route.app)
+	}
+	tenant := p.legacyTenant(ctx, h.key, route.app)
+	if tenant == "" {
+		return appcontrol.Lease{}, errUnauthorized
+	}
+	return p.cfg.Authority.Acquire(ctx, tenant, route.app)
+}
+
+// writeAdmissionError maps an admission outcome to its status. Overload asks to retry.
+func writeAdmissionError(w http.ResponseWriter, err error, message string) {
+	code := http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, appcontrol.ErrSessionGrant):
+		code = http.StatusUnauthorized
+	case errors.Is(err, appcontrol.ErrQueueFull) || errors.Is(err, appcontrol.ErrSessionQuota):
+		code = http.StatusTooManyRequests
+	case errors.Is(err, appcontrol.ErrUnknownApp):
+		code = http.StatusNotFound
+	case errors.Is(err, appcontrol.ErrUnsupportedProtocol):
+		code = http.StatusNotImplemented
+	case errors.Is(err, appcontrol.ErrWrongTransport):
+		code = http.StatusConflict
+	}
+	if code == http.StatusServiceUnavailable || code == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "1")
+	}
+	http.Error(w, message, code)
 }
 
 func (p *AppProxy) legacyTenant(ctx context.Context, key, app string) string {
@@ -478,6 +513,9 @@ func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, acti
 			idle.Reset(lease.IdleTimeout)
 		case <-idle.C:
 			remaining := lease.IdleTimeout - (time.Since(started) - time.Duration(last.Load()))
+			if remaining <= 0 {
+				remaining = p.externalIdleRemaining(ctx, lease)
+			}
 			if remaining > 0 {
 				idle.Reset(remaining)
 				continue
@@ -493,6 +531,23 @@ func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, acti
 			return "gateway_shutdown", nil
 		}
 	}
+}
+
+// externalIdleRemaining is the idle time left by activity the authority saw outside the
+// WebSocket, or zero. An unavailable report never extends the session.
+func (p *AppProxy) externalIdleRemaining(ctx context.Context, lease appcontrol.Lease) time.Duration {
+	source, ok := p.cfg.Authority.(AppActivitySource)
+	if !ok {
+		return 0
+	}
+	call, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	last, ok := source.LastActivity(call, lease)
+	if !ok {
+		return 0
+	}
+	// A relay clock ahead of this one can extend by at most one idle period per check.
+	return min(lease.IdleTimeout, lease.IdleTimeout-time.Since(last))
 }
 
 // peerClose maps the ending side to the release reason and the close frame for the other
