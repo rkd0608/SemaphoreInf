@@ -104,7 +104,8 @@ func (a *Allocator) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		}
 	}
 	result = errors.Join(result, pass.quarantineUnowned(ctx, listed, states))
-	return pass.report, errors.Join(result, a.recordInnerCleanup(ctx))
+	result = errors.Join(result, a.recordInnerCleanup(ctx))
+	return pass.report, errors.Join(result, a.reconcileCacheVolumes(ctx))
 }
 
 // recordInnerCleanup settles, once per terminated prepared allocation, whether its worker

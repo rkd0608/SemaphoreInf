@@ -46,6 +46,8 @@ type CreateRequest struct {
 	SecretVersions                         []string
 	// AgentToken authorizes only this allocation's agent ID (ADR-061); never log it.
 	AgentToken string
+	// CacheVolume, when set, is the organization cache volume the worker mounts (ADR-065).
+	CacheVolume *CacheVolumeLease
 }
 
 // CreateResult is a provider's create receipt. Endpoint, when set, is the address gateways must
@@ -206,9 +208,11 @@ func (a *Allocator) intentFor(req CreateRequest) (allocationIntent, error) {
 		Placement      string                 `json:"placement"`
 		Reservation    string                 `json:"reservation"`
 		Children       string                 `json:"expected_children"`
+		// Omitted when absent, so allocations without a cache volume keep their hash.
+		CacheVolume *CacheVolumeLease `json:"cache_volume,omitempty"`
 	}{
 		req.AllocationID, req.Cluster, req.App, req.SpecSHA256, hex.EncodeToString(specSum[:]), req.Organization, req.Revision,
-		req.ArtifactSHA256, req.ResolvedImage, req.SecretVersions, profile, placement, reservation, children,
+		req.ArtifactSHA256, req.ResolvedImage, req.SecretVersions, profile, placement, reservation, children, req.CacheVolume,
 	})
 	if err != nil {
 		return allocationIntent{}, err
@@ -234,6 +238,11 @@ type AllocatorConfig struct {
 	// Pricing is the operator's hourly price for this cluster's resources, recorded in each
 	// reservation so organization cost limits can be enforced. Zero records no cost.
 	Pricing Pricing
+	// CacheVolumesPerOrg bounds each organization's cache volumes when the provider supports
+	// them (ADR-065); zero disables cache volumes.
+	CacheVolumesPerOrg int
+	// CacheVolumeRetention is how long an unused cache volume stays; zero uses the default.
+	CacheVolumeRetention time.Duration
 }
 
 // Pricing is an hourly price in micro-units of the operator's currency.
@@ -333,6 +342,7 @@ func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLim
 	}
 	alloc := Allocation{ID: a.cfg.Cluster + "-" + hex.EncodeToString(raw[:]), App: rec.App, SpecSHA256: rec.SpecSHA256, State: AllocIntent}
 	request := CreateRequest{AllocationID: alloc.ID, Cluster: a.cfg.Cluster, App: rec.App, SpecSHA256: rec.SpecSHA256, Spec: rec.Spec}
+	cacheExisting := false
 	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
 		if revision == "" {
 			var tenant string
@@ -409,6 +419,11 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 			if reason := quotaRefusal(fleet.Limits, fleet.Usage, units); reason != "" {
 				return fmt.Errorf("%w: %s", ErrOrgQuota, reason)
 			}
+			// Under the organization fleet lock taken above.
+			request.CacheVolume, cacheExisting, err = a.pickCacheVolume(ctx, tx, rec.TenantID)
+			if err != nil {
+				return err
+			}
 		}
 		intent, err := a.intentFor(request)
 		if err != nil {
@@ -421,7 +436,10 @@ INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,control
 VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
 				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256,
 				intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
-			return err
+			if err != nil {
+				return err
+			}
+			return a.leaseCacheVolume(ctx, tx, rec.TenantID, alloc.ID, request.CacheVolume, cacheExisting)
 		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch,
@@ -455,6 +473,9 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Clust
 	case errors.Is(createErr, ErrNotCreated):
 		alloc.State, alloc.Detail = AllocFailed, createErr.Error()
 		err = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocFailed, "", alloc.Detail)
+		if err == nil {
+			err = a.endRefusedLease(ctx, alloc.ID)
+		}
 	default:
 		// Never retried: only observing the provider (Reconcile) resolves it.
 		alloc.State, alloc.Detail = AllocUnknown, "ambiguous create: "+createErr.Error()
