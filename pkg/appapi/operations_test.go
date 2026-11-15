@@ -23,7 +23,8 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0024_app_revision_image_identity.sql",
 		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql",
-		migrations+"0014_local_traffic_controls.sql", migrations+"0015_org_usage_index.sql", migrations+"0016_org_usage_window.sql"); err != nil {
+		migrations+"0014_local_traffic_controls.sql", migrations+"0015_org_usage_index.sql", migrations+"0016_org_usage_window.sql",
+		migrations+"0035_replica_timeline.sql", migrations+"0039_app_output_opt_in.sql", migrations+"0040_recycle_failure_reports.sql"); err != nil {
 		t.Fatal(err)
 	}
 	server, err := New(store, admin, nil, nil)
@@ -117,6 +118,12 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 		return dir
 	}
 	dirA, dirB := claim(appA, mA), claim(appB, mB)
+	// App output is opt-in (ADR-067): both apps keep it for a day.
+	for _, opt := range []struct{ owner, org, app string }{{ownerA, orgA, appA}, {ownerB, orgB, appB}} {
+		if _, err := store.SetOrgAppOutput(ctx, opt.owner, opt.org, opt.app, 24); err != nil {
+			t.Fatal(err)
+		}
+	}
 	status := func() map[string]any {
 		t.Helper()
 		data, raw := get(rootA+"/apps/"+appA, reader.Token, http.StatusOK)
@@ -201,6 +208,24 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	if data, _ := get(rootA+"/apps/empty/logs", reader.Token, http.StatusOK); len(data.([]any)) != 0 {
 		t.Fatalf("new app has unexpected logs: %v", data)
 	}
+	// Diagnostics (OPS-03): the app's platform events and failures, as JSON or plain text,
+	// with logs:read authority, never another organization's.
+	diag, raw := get(rootA+"/apps/alpha/diagnostics", reader.Token, http.StatusOK)
+	if view := diag.(map[string]any); len(view["events"].([]any)) == 0 || view["output_retention_hours"] != float64(24) ||
+		view["failures"] == nil || strings.Contains(raw, appB) || strings.Contains(raw, "bravo") {
+		t.Fatalf("diagnostics: %s", raw)
+	}
+	textRequest := httptest.NewRequest(http.MethodGet, rootA+"/apps/alpha/diagnostics?format=text", nil)
+	textRequest.Header.Set("Authorization", "Bearer "+reader.Token)
+	textReply := httptest.NewRecorder()
+	h.ServeHTTP(textReply, textRequest)
+	if textReply.Code != http.StatusOK || !strings.HasPrefix(textReply.Header().Get("Content-Type"), "text/plain") ||
+		textReply.Header().Get("Cache-Control") != "no-store" || !strings.Contains(textReply.Body.String(), "platform events") {
+		t.Fatalf("text diagnostics: %d %v %q", textReply.Code, textReply.Header(), textReply.Body.String())
+	}
+	get(rootA+"/apps/alpha/diagnostics?format=yaml", reader.Token, http.StatusBadRequest)
+	get(rootA+"/apps/alpha/diagnostics", ownerB, http.StatusNotFound)
+	get(rootA+"/apps/alpha/diagnostics", deployOnly.Token, http.StatusForbidden)
 	usage, raw := get(rootA+"/usage", reader.Token, http.StatusOK)
 	totals := usage.(map[string]any)["apps"].([]any)
 	if len(totals) != 2 || strings.Contains(raw, appB) || totals[0].(map[string]any)["sessions"] != float64(1) ||
@@ -270,6 +295,29 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	minutes, err := strconv.ParseFloat(records[2][8], 64)
 	if err != nil || minutes != report.Data.SessionMinutes || records[1][5] != billed.EndedAt.UTC().Format(time.RFC3339Nano) {
 		t.Fatalf("CSV total or end timestamp disagreed with the ledger: %v, %v", records, err)
+	}
+	// OPS-01: records carry organization and revision; an admission that never connected is a
+	// zero-minute diagnostic outside the totals, in JSON and CSV alike.
+	_, fullBody := get(reportPath+"?"+broad, reader.Token, http.StatusOK)
+	var full struct{ Data appdir.OrgUsageReport }
+	if err := json.Unmarshal([]byte(fullBody), &full); err != nil {
+		t.Fatal(err)
+	}
+	if d := full.Data; d.SessionCount != 1 || len(d.Sessions) != 1 || d.Sessions[0].OrgID != orgA || d.Sessions[0].Revision != activeA.ActiveRevision ||
+		d.UnconnectedCount != 1 || len(d.Unconnected) != 1 || d.Unconnected[0].SessionID != failedHandshake.SessionID ||
+		d.Unconnected[0].EndReason != "handshake_failed" || d.Unconnected[0].SessionMinutes != 0 || d.SessionMinutes != billed.SessionMinutes {
+		t.Fatalf("export records: %s", fullBody)
+	}
+	csvRequest := httptest.NewRequest(http.MethodGet, reportPath+".csv?"+broad, nil)
+	csvRequest.Header.Set("Authorization", "Bearer "+reader.Token)
+	csvReply := httptest.NewRecorder()
+	h.ServeHTTP(csvReply, csvRequest)
+	full4, err := csv.NewReader(csvReply.Body).ReadAll()
+	if err != nil || len(full4) != 4 || full4[0][11] != "org_id" || full4[0][12] != "revision_id" ||
+		full4[1][0] != "session" || full4[1][11] != orgA || full4[1][12] != activeA.ActiveRevision ||
+		full4[2][0] != "unconnected" || full4[2][1] != failedHandshake.SessionID || full4[2][4] != "" || full4[2][6] != "handshake_failed" ||
+		full4[2][7] != "0" || full4[2][8] != "0" || full4[3][0] != "total" || full4[3][7] != "1" || full4[3][8] != full4[1][8] {
+		t.Fatalf("CSV export records: %v %v", full4, err)
 	}
 	get(reportPath+".csv?"+broad, ownerB, http.StatusNotFound)
 	get(reportPath+"?"+broad, deployOnly.Token, http.StatusForbidden)

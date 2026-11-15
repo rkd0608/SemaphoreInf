@@ -19,8 +19,20 @@ echo "$AGENT_SHA256  $AGENT_SOURCE" | sha256sum -c - >/dev/null
 
 # Container runtime and the tools the boot script uses (curl, sha256sum, mkfifo, timeout).
 dnf -y install docker
+# CORE-02c (ADR-069): app containers run with root remapped to an unprivileged host user, and
+# no process in any container may gain privileges. Set before the daemon first starts, so every
+# image and volume lives under the remapped root.
+install -d -m 0755 /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "userns-remap": "default",
+  "no-new-privileges": true
+}
+JSON
 systemctl enable docker
 systemctl start docker
+# Fail the build unless the daemon remaps users and container root is not host root.
+docker info --format '{{json .SecurityOptions}}' | grep -q 'name=userns'
 
 # The trusted agent, verified again at every boot by the user data.
 install -d -m 0755 /opt/semaphore
@@ -34,6 +46,8 @@ docker pull --platform linux/amd64 "$helper"
 # App containers run under an init process (docker create --init). Fail the build if this
 # runtime cannot provide one.
 docker run --rm --init --network none --platform linux/amd64 "$helper" true
+host_root=$(docker run --rm --network none --platform linux/amd64 "$helper" sh -c 'cat /proc/self/uid_map' | awk 'NR==1 {print $2}')
+[ -n "$host_root" ] && [ "$host_root" != 0 ] || { echo 'container root maps to host root' >&2; exit 1; }
 
 # Systems Manager carries the enrollment relay; it must run on the worker.
 systemctl enable amazon-ssm-agent

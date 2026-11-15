@@ -219,6 +219,7 @@ func (c *preparedReadinessCheck) requireExactEpochReadiness(db *pgx.Conn, revisi
 	}
 	c.requirePhase("waiting_for_claim")
 	c.requireStartupReports(second, c.client, member, first)
+	c.requireRecycleReport(second, c.client, member, first, db)
 	_, current, ok, err := c.claim(second, member, c.allocation+"-e2")
 	if err != nil || !ok {
 		t.Fatalf("reverified epoch could not claim: %v", err)
@@ -658,6 +659,52 @@ func (c *preparedReadinessCheck) requireStartupReports(current, stale *PreparedW
 		starts[0].Steps[0].Name != string(appcontrol.StartupSpec) || starts[0].Steps[1].Name != string(appcontrol.StartupMount) ||
 		starts[0].Steps[1].Seconds == nil || starts[0].ReadySeconds != nil {
 		t.Fatalf("status did not time the failed start: %+v", starts)
+	}
+	if err := current.Transition(ctx, m, row.ID, appdir.StateFailed, appdir.StateRemoved); err != nil {
+		t.Fatal(err)
+	}
+	c.requirePhase("waiting_for_claim")
+}
+
+// requireRecycleReport sends a failed recycle's report over the worker API: refused outside a
+// recycle, for free text and from a superseded epoch; stored with the step reached and a
+// redacted tail when valid (OPS-03, ADR-067).
+func (c *preparedReadinessCheck) requireRecycleReport(current, stale *PreparedWorkerClient, m, old appdir.Member, db *pgx.Conn) {
+	t := c.t
+	t.Helper()
+	ctx := c.ctx
+	_, row, ok, err := c.claim(current, m, c.allocation+"-e2-recycle")
+	if err != nil || !ok {
+		t.Fatalf("claim for recycle report: %v", err)
+	}
+	report := appdir.RecycleFailureWrite{Reason: "recycle_failed", Tail: "baseline stuck sk_" + strings.Repeat("7f", 32)}
+	if err := current.RecordRecycleFailure(ctx, m, row.ID, report); !errors.Is(err, appdir.ErrStateConflict) {
+		t.Fatalf("a recycle failure was stored outside a recycle: %v", err)
+	}
+	// The readiness gate guards entry into ready; this check only needs a recycling replica.
+	if _, err := db.Exec(ctx, `UPDATE app_replicas SET state='recycling' WHERE replica_id=$1`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := current.RecordRecyclePhase(ctx, m, row.ID, appcontrol.RecycleBaseline); err != nil {
+		t.Fatal(err)
+	}
+	if err := current.RecordRecycleFailure(ctx, m, row.ID, appdir.RecycleFailureWrite{Reason: "anything the app printed"}); !errors.Is(err, appdir.ErrStateConflict) {
+		t.Fatalf("a free-text recycle reason was stored: %v", err)
+	}
+	if err := stale.RecordRecycleFailure(ctx, old, row.ID, report); err == nil {
+		t.Fatal("a superseded epoch recorded a recycle failure")
+	}
+	if err := current.RecordRecycleFailure(ctx, m, row.ID, report); err != nil {
+		t.Fatal(err)
+	}
+	var state, phase, reason, tail string
+	if err := db.QueryRow(ctx, `SELECT state,org_recycle_failed_phase,org_recycle_reason,org_recycle_tail FROM app_replicas WHERE replica_id=$1`,
+		row.ID).Scan(&state, &phase, &reason, &tail); err != nil {
+		t.Fatal(err)
+	}
+	if state != appdir.StateFailed || phase != string(appcontrol.RecycleBaseline) || reason != "recycle_failed" ||
+		strings.Contains(tail, "7f7f7f7f") || !strings.Contains(tail, "baseline stuck") {
+		t.Fatalf("stored recycle report: %s %s %s %q", state, phase, reason, tail)
 	}
 	if err := current.Transition(ctx, m, row.ID, appdir.StateFailed, appdir.StateRemoved); err != nil {
 		t.Fatal(err)

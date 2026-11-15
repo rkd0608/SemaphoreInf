@@ -89,6 +89,12 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 			return
 		}
 		err = d.RecordStartupFailure(ctx, m, req.ReplicaID, *req.Report)
+	case "recycle_failure":
+		if req.RecycleReport == nil {
+			reply(w, http.StatusBadRequest, nil, "recycle report required")
+			return
+		}
+		err = d.RecordRecycleFailure(ctx, m, req.ReplicaID, *req.RecycleReport)
 	case "retire":
 		err = d.BeginRetirement(ctx, m, req.ReplicaID)
 	case "stopped":
@@ -253,6 +259,13 @@ func (c *PreparedWorkerClient) RecordStartupPhase(ctx context.Context, m appdir.
 func (c *PreparedWorkerClient) RecordRecyclePhase(ctx context.Context, m appdir.Member, replica string, phase appcontrol.StartupPhase) error {
 	return c.call(ctx, "recycle_phase", agentRequest{Member: m, ReplicaID: replica, Phase: phase})
 }
+
+// RecordRecycleFailure makes the client an appdir.RecycleFailureReporter (OPS-03).
+func (c *PreparedWorkerClient) RecordRecycleFailure(ctx context.Context, m appdir.Member, replica string, report appdir.RecycleFailureWrite) error {
+	return c.call(ctx, "recycle_failure", agentRequest{Member: m, ReplicaID: replica, RecycleReport: &report})
+}
+
+var _ appdir.RecycleFailureReporter = (*PreparedWorkerClient)(nil)
 
 func (c *PreparedWorkerClient) RecordStartupFailure(ctx context.Context, m appdir.Member, replica string, report appdir.StartupFailureWrite) error {
 	return c.call(ctx, "startup_failure", agentRequest{Member: m, ReplicaID: replica, Report: &report})

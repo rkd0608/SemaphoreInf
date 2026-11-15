@@ -107,6 +107,8 @@ type AgentConfig struct {
 	// Logs returns a replica's recent output; nil disables log shipping.
 	Logs   func(ctx context.Context, replica appcontrol.ManagedReplica) (string, error)
 	Logger *slog.Logger
+	// Metrics, when set, records start, recycle and lease outcomes (OPS-04).
+	Metrics *AgentMetrics
 }
 
 type agentSlot struct {
@@ -159,18 +161,40 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 	run := &agentRun{cfg: cfg, member: member, retirement: retirement, startup: startup, slots: make([]agentSlot, len(cfg.Slots))}
 	inner, fence := context.WithCancelCause(ctx)
 	defer fence(nil)
-	go keepLease(inner, cfg.Directory, member, fence, cfg.Logger)
+	go keepLease(inner, cfg.Directory, member, fence, cfg.Logger, cfg.Metrics)
+	// Output shipping has its own loop: a slow or stuck log read never delays starts,
+	// recycles or retirements (OPS-03, ADR-067).
+	var shipping sync.WaitGroup
+	if cfg.Logs != nil {
+		shipping.Add(1)
+		go func() {
+			defer shipping.Done()
+			run.shipLoop(inner, 8*cfg.Tick)
+		}()
+	}
 	ticker := time.NewTicker(cfg.Tick)
 	defer ticker.Stop()
-	for tick := 0; ; tick++ {
+	for {
 		run.reconcile(inner)
-		if cfg.Logs != nil && tick%8 == 0 {
-			run.shipLogs(inner)
-		}
 		select {
 		case <-inner.Done():
+			shipping.Wait()
 			return run.shutdown(ctx, context.Cause(inner))
 		case <-ticker.C:
+		}
+	}
+}
+
+// shipLoop ships output tails every interval until ctx ends.
+func (a *agentRun) shipLoop(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.shipLogs(ctx)
 		}
 	}
 }
@@ -178,7 +202,7 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 // keepLease renews every TTL/3. Transient failures are retried until the lease deadline; past
 // it, or on ErrFenced, the member fences itself, because the directory may already have ended
 // everything it owned.
-func keepLease(ctx context.Context, store AgentDirectory, m Member, fence context.CancelCauseFunc, log *slog.Logger) {
+func keepLease(ctx context.Context, store AgentDirectory, m Member, fence context.CancelCauseFunc, log *slog.Logger, metrics *AgentMetrics) {
 	ticker := time.NewTicker(m.TTL / 3)
 	defer ticker.Stop()
 	lastOK := time.Now()
@@ -196,9 +220,11 @@ func keepLease(ctx context.Context, store AgentDirectory, m Member, fence contex
 			lastOK = time.Now()
 		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= m.TTL:
 			log.Error("lease lost; self-fencing", "member", m.ID, "epoch", m.Epoch, "error", err)
+			metrics.leaseLost()
 			fence(ErrFenced)
 			return
 		default:
+			metrics.renewFailed()
 			log.Warn("lease renewal failed; retrying within lease", "member", m.ID, "error", err)
 		}
 	}
@@ -345,7 +371,9 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	}
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateReady)
+		a.cfg.Metrics.startFinished(nil, err, phase, false)
 	} else if a.startup != nil {
+		a.cfg.Metrics.startFinished(err, nil, phase, checkpointFailed)
 		report := StartupFailureWrite{Phase: phase, Reason: startupFailureReason(err, checkpointFailed)}
 		if phase == appcontrol.StartupApplication && replica != nil && a.cfg.Logs != nil {
 			call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -359,6 +387,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		a.mu.Unlock()
 		a.persistStartupFailure(ctx, i, row)
 	} else {
+		a.cfg.Metrics.startFinished(err, nil, phase, checkpointFailed)
 		_ = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateFailed)
 	}
 	a.cfg.Logger.Info("replica started", "replica", row.ID, "app", rec.App, "version", rec.Version, "endpoint", row.Endpoint, "error", err)
@@ -402,8 +431,23 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 		return
 	}
 	err := a.restartTimed(ctx, id, replica)
+	a.cfg.Metrics.recycleFinished(err)
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateReady)
+	} else if reporter, ok := a.cfg.Directory.(RecycleFailureReporter); ok {
+		// The report ends the replica as failed together with its reason and output (ADR-067).
+		report := RecycleFailureWrite{Reason: recycleFailureReason(err)}
+		if a.cfg.Logs != nil {
+			call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if tail, logErr := a.cfg.Logs(call, replica); logErr == nil {
+				report.Tail = boundedReplicaLog(tail)
+			}
+			cancel()
+		}
+		if reportErr := reporter.RecordRecycleFailure(ctx, a.member, id, report); reportErr != nil {
+			a.cfg.Logger.Warn("recycle failure report failed", "replica", id, "error", reportErr)
+			_ = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateFailed)
+		}
 	} else {
 		_ = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateFailed)
 	}

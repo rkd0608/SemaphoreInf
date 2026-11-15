@@ -92,6 +92,7 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 	if err := validateOrigin(r, p.allowed, false); err != nil {
+		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, err.status)
 		http.Error(w, err.reason, err.status)
 		return
 	}
@@ -100,6 +101,7 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 		w.Header().Set("Vary", "Origin")
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, http.StatusBadRequest)
 		http.Error(w, "query not accepted", http.StatusBadRequest)
 		return
 	}
@@ -108,16 +110,20 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 		refused = refuse(http.StatusUnauthorized, "session grant required")
 	}
 	if refused != nil {
+		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, refused.status)
 		http.Error(w, refused.reason, refused.status)
 		return
 	}
 	if status, reason := readEmptyObject(r.Body); status != 0 {
+		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, status)
 		http.Error(w, reason, status)
 		return
 	}
 	admit, done := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer done()
+	requested := p.cfg.Metrics.startAdmission()
 	session, err := p.cfg.WebRTC.CreateWebRTCSession(admit, grant, app)
+	p.cfg.Metrics.admitted(transportWebRTCCreate, err, requested)
 	if err != nil {
 		p.cfg.Logger.Warn("webrtc admission refused", "app", app, "error", err)
 		writeAdmissionError(w, err, publicAdmissionError(err))

@@ -23,7 +23,7 @@ type cliCommand struct {
 var cliCommands = []cliCommand{
 	{name: "auth", summary: "Sign in or out of a hosted origin", actions: "login logout"},
 	{name: "whoami", summary: "Show the current hosted identity"},
-	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs usage pause resume suspend delete"},
+	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs output diagnostics usage pause resume suspend delete"},
 	{name: "init", summary: "Scaffold a realtime app project"},
 	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
 	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status"},

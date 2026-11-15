@@ -19,6 +19,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
@@ -29,6 +30,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provider/execprov"
@@ -39,7 +41,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -74,8 +76,29 @@ func runDurable(command string, args []string) error {
 	instanceCost := flags.Int64("instance-hourly-cost-micros", 0, "controller: hourly price of one allocation, in micro-units, recorded for organization cost limits")
 	gpuCost := flags.Int64("gpu-hourly-cost-micros", 0, "controller: hourly price of one GPU, in micro-units, recorded for organization cost limits")
 	controlURL := flags.String("control-url", "", "remote agent: control-plane API URL (token from SEMA_AGENT_TOKEN; no database access)")
+	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
+	var slotLimits slotLimitFlags
+	slotLimits.register(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *metricsListen != "" && command == "migrate" {
+		return errors.New("--metrics-listen does not apply to migrate")
+	}
+	registry := metrics.NewRegistry()
+	_, stopMetrics, err := serveProcessMetrics(*metricsListen, registry)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := stopMetrics(); err != nil {
+			slog.Warn("metrics server did not stop cleanly", "error", err)
+		}
+	}()
+	// gatewayMetrics is the registry the role's own metrics join; nil when metrics are off.
+	var gatewayMetrics prometheus.Registerer
+	if *metricsListen != "" {
+		gatewayMetrics = registry
 	}
 	if *hostedOrganizations && (command != "api" || *localOrganizations || !isLoopbackListen(*listen)) {
 		return errors.New("hosted organizations require api, a numeric loopback listener behind HTTPS, and local organizations disabled")
@@ -101,7 +124,11 @@ func runDurable(command string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
+		agentMetrics, err := newAgentMetrics(gatewayMetrics)
+		if err != nil {
+			return err
+		}
+		return runAgentCommand(client, nil, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil, agentMetrics, slotLimits)
 	}
 	dsn := os.Getenv("SEMA_APP_DSN")
 	if dsn == "" {
@@ -127,11 +154,15 @@ func runDurable(command string, args []string) error {
 		return runAPI(ctx, store, *listen, secret, *localOrganizations, *hostedOrganizations, artifacts)
 	}
 	if command == "agent" {
+		agentMetrics, err := newAgentMetrics(gatewayMetrics)
+		if err != nil {
+			return err
+		}
 		if *localRolloutApp != "" {
 			dir := appdir.LocalRolloutDirectory{Store: store, App: *localRolloutApp}
-			return runAgentCommand(dir, nil, "local-rollout-"+*localRolloutApp, *advertise, "", *basePort, *iceBasePort, *slots, "", "", *ttl, artifacts)
+			return runAgentCommand(dir, nil, "local-rollout-"+*localRolloutApp, *advertise, "", *basePort, *iceBasePort, *slots, "", "", *ttl, artifacts, agentMetrics, slotLimits)
 		}
-		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil)
+		return runAgentCommand(store, secret, *id, *advertise, *receiptPath, *basePort, *iceBasePort, *slots, *slotGPUs, *gpuType, *ttl, nil, agentMetrics, slotLimits)
 	}
 	if *id == "" || *ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
@@ -155,7 +186,13 @@ func runDurable(command string, args []string) error {
 			return errors.New("controller prices must not be negative")
 		}
 		pricing := appdir.Pricing{InstanceMicrosPerHour: *instanceCost, GPUMicrosPerHour: *gpuCost}
-		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations, pricing)
+		var controllerMetrics *appdir.ControllerMetrics
+		if gatewayMetrics != nil {
+			if controllerMetrics, err = appdir.NewControllerMetrics(registry); err != nil {
+				return err
+			}
+		}
+		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations, pricing, controllerMetrics)
 	}
 	relays, err := gatewayRelays(*turnControl, os.Getenv)
 	if err != nil {
@@ -164,7 +201,7 @@ func runDurable(command string, args []string) error {
 	if relays != nil && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins), relays)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
 }
 
 type slotPlan struct {
@@ -199,7 +236,7 @@ func slotLayout(cpu int, gpus, gpuType string) ([]slotPlan, error) {
 }
 
 // runAgentCommand runs a local (database) or remote (agent API) agent with the same loop.
-func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, iceBasePort, slots int, slotGPUs, gpuType string, ttl time.Duration, artifacts *appartifact.LocalStore) error {
+func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, receiptPath string, basePort, iceBasePort, slots int, slotGPUs, gpuType string, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, slotLimits slotLimitFlags) error {
 	if id == "" || ttl < time.Second {
 		return errors.New("--id and a lease of at least 1s are required")
 	}
@@ -212,7 +249,11 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if receiptPath != "" {
 		return runContainedAgent(ctx, dir, id, advertise, receiptPath, layout, ttl)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts)
+	limits, err := agentSlotLimits(ctx, slotLimits, len(layout))
+	if err != nil {
+		return fmt.Errorf("agent container limits: %w", err)
+	}
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits)
 }
 
 type remoteRuntimeSecrets interface {
@@ -240,7 +281,7 @@ func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*
 // runAgent publishes replica slots from ports.base.
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
-	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore,
+	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, limits agent.ContainerLimits,
 ) error {
 	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
@@ -255,7 +296,7 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 	}
 	labels := map[string]string{"semaphore.agent": id}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots,
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots, Metrics: agentMetrics,
 		SlotPort: func(slot int) int {
 			if claimPort != 0 {
 				return claimPort
@@ -290,14 +331,14 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			if err != nil {
 				return nil, err
 			}
-			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ICE: ice})
+			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ICE: ice, Limits: limits})
 		},
 		NewExactReplica: func(_ context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error) {
 			ice, err := ports.iceBinding(spec, advertise, slot)
 			if err != nil {
 				return nil, err
 			}
-			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress, ICE: ice})
+			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress, ICE: ice, Limits: limits})
 		},
 		Reap: func(ctx context.Context) (int, error) {
 			return agent.ReapLabelled(ctx, "docker", "semaphore.agent", id)
@@ -414,7 +455,7 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 // runController owns provider allocations for one cluster and scales them to session demand
 // (ADR-059, ADR-061). A lost lease rejoins as a new controller epoch, resuming from the ledger.
 func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl, idleAfter time.Duration,
-	maxAllocations int, pricing appdir.Pricing,
+	maxAllocations int, pricing appdir.Pricing, controllerMetrics *appdir.ControllerMetrics,
 ) error {
 	for {
 		alloc, err := appdir.NewAllocator(ctx, appdir.AllocatorConfig{
@@ -423,7 +464,7 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 		})
 		if err == nil {
 			slog.Info("controller joined", "cluster", cluster, "epoch", alloc.Member().Epoch)
-			err = appdir.RunScaler(ctx, appdir.ScalerConfig{Allocator: alloc, Tick: time.Second, IdleAfter: idleAfter, MaxAllocations: maxAllocations})
+			err = appdir.RunScaler(ctx, appdir.ScalerConfig{Allocator: alloc, Tick: time.Second, IdleAfter: idleAfter, MaxAllocations: maxAllocations, Metrics: controllerMetrics})
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -647,9 +688,16 @@ func splitOrigins(value string) []string {
 	return origins
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
+	}
+	var appMetrics *gateway.AppMetrics
+	if reg != nil {
+		var err error
+		if appMetrics, err = gateway.NewAppMetrics(reg); err != nil {
+			return err
+		}
 	}
 	ingressClient, err := gatewayIngressClient()
 	if err != nil {
@@ -670,7 +718,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	cleanupTimeout := 30 * time.Second
 	proxyConfig := gateway.AppProxyConfig{
 		Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
-		AllowedOrigins: allowedOrigins, Logger: slog.Default(),
+		AllowedOrigins: allowedOrigins, Logger: slog.Default(), Metrics: appMetrics,
 	}
 	if ingressClient != nil {
 		proxyConfig.Ingress = ingressClient

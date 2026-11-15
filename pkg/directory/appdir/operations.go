@@ -6,6 +6,8 @@ import (
 	"net/url"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/diagnostics"
 )
 
 const orgAppStatusColumns = `g.app,g.version,g.spec_sha256,g.state,s.active_revision_id,s.desired_revision_id,
@@ -101,11 +103,16 @@ func (s *Store) OrgAppLogs(ctx context.Context, token, org, app string) ([]Repli
 SELECT r.replica_id,r.state,l.tail,l.updated_at
 FROM app_replica_logs l JOIN app_replicas r USING (replica_id)
 JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
-WHERE v.org_id=$1 AND r.app=$2 ORDER BY l.updated_at DESC,r.replica_id LIMIT 20`, org, app)
+JOIN app_org_app_output o ON o.org_id=v.org_id AND o.app=v.app
+WHERE v.org_id=$1 AND r.app=$2 AND l.updated_at >= now() - make_interval(hours => o.retention_hours)
+ORDER BY l.updated_at DESC,r.replica_id LIMIT 20`, org, app)
 		if err != nil {
 			return err
 		}
 		logs, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ReplicaLog])
+		for i := range logs {
+			logs[i].Tail = diagnostics.Redact(logs[i].Tail) // output stored before redaction existed
+		}
 		return err
 	})
 	return logs, err

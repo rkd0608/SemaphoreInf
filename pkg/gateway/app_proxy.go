@@ -85,6 +85,8 @@ type AppProxyConfig struct {
 	// CloseHandshakeTimeout bounds waiting for a peer to answer a relayed close frame.
 	CloseHandshakeTimeout time.Duration
 	Logger                *slog.Logger
+	// Metrics, when set, records admission, setup and session timings (OPS-04).
+	Metrics *AppMetrics
 }
 type AppProxy struct {
 	cfg            AppProxyConfig
@@ -190,15 +192,22 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	transport := transportWebSocket
+	if route.kind == routeWebRTCSignaling {
+		transport = transportWebRTCSignaling
+	}
 	handshake, refused := parseAppHandshake(r, p.allowed)
 	if refused != nil {
+		p.cfg.Metrics.refusedRequest(transport, refused.status)
 		http.Error(w, refused.reason, refused.status)
 		return
 	}
 	// One deadline covers admission, the upstream dial and the connected receipt.
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer admitDone()
+	requested := p.cfg.Metrics.startAdmission()
 	lease, err := p.admitSession(admit, route, handshake)
+	p.cfg.Metrics.admitted(transport, err, requested)
 	if errors.Is(err, errUnauthorized) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -218,11 +227,13 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cleanup, done := context.WithTimeout(context.Background(), p.cfg.CleanupTimeout)
 		defer done()
 		if err := p.cfg.Authority.Release(cleanup, lease, reason, touched); err != nil {
+			p.cfg.Metrics.unconfirmedRelease()
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
 		}
 	}()
 	upstreamURL, err := url.Parse(lease.Endpoint)
 	if err != nil || (upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https") {
+		p.cfg.Metrics.setupFailed(setupStageEndpoint)
 		http.Error(w, "invalid app endpoint", http.StatusBadGateway)
 		return
 	}
@@ -237,6 +248,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if lease.Ingress != nil {
 		// Never fall back to plaintext or to an unverified worker for a bound replica.
 		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
+			p.cfg.Metrics.setupFailed(setupStageIngress)
 			http.Error(w, "app ingress unavailable", http.StatusBadGateway)
 			return
 		}
@@ -253,6 +265,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer dialCancel()
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
 		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
+			p.cfg.Metrics.setupFailed(setupStageAuthority)
 			http.Error(w, "session authority unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -264,6 +277,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if response != nil && response.Body != nil {
 			_ = response.Body.Close()
 		}
+		p.cfg.Metrics.setupFailed(setupStageDial)
 		http.Error(w, "app connection unavailable", http.StatusBadGateway)
 		return
 	}
@@ -282,14 +296,18 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The origin was already checked above; Accept repeats it as defense in depth.
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: selected, OriginPatterns: p.originPatterns})
 	if err != nil {
+		p.cfg.Metrics.setupFailed(setupStageAccept)
 		return
 	}
 	defer func() { _ = client.CloseNow() }()
 	if err := p.cfg.Authority.Connected(admit, lease); err != nil {
+		p.cfg.Metrics.setupFailed(setupStageConnectedCommit)
 		_ = client.Close(websocket.StatusInternalError, "session authority unavailable")
 		return
 	}
-	reason = p.relay(ctx, client, upstream, lease)
+	timeline := p.cfg.Metrics.sessionStarted()
+	reason = p.relay(ctx, client, upstream, lease, timeline)
+	p.cfg.Metrics.sessionEnded(reason, timeline)
 }
 
 var errUnauthorized = errors.New("unauthorized")
@@ -389,7 +407,7 @@ const statusUpstreamUnavailable = websocket.StatusBadGateway
 // session. Memory per session is bounded by the read limit and one copy buffer per direction;
 // a slow reader applies backpressure instead of growing a queue. A peer's close frame (code
 // and reason) is forwarded to the other side; platform endings send a close with the reason.
-func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease) string {
+func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease, timeline *relayTimeline) string {
 	// Cancelling a read context drops a coder/websocket connection without a close frame, so
 	// the copiers run on their own context and stop only after the close handshakes.
 	copyCtx, stopCopy := context.WithCancel(context.WithoutCancel(parent))
@@ -434,6 +452,11 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 				continue
 			}
 			touch()
+			if side == "client" {
+				timeline.clientMessage(time.Now())
+			} else {
+				timeline.appMessage(time.Now())
+			}
 			writer, err := dest.Writer(copyCtx, kind)
 			if err != nil {
 				report(relayEnd{side: destSide, err: err, write: true})

@@ -52,8 +52,38 @@ func runClient(command string, args []string) error {
 	refs := flags.String("secret-versions", "", "comma-separated local secret version IDs")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for organization deployment")
 	artifactID := flags.String("artifact", "", "reuse a verified artifact bundle for organization deployment")
+	retentionHours := flags.Int("retention-hours", 0, "app output: keep the app's output this many hours (1-720), or 0 to turn it off")
+	textView := flags.Bool("text", false, "app diagnostics: plain text instead of JSON")
+	windowFrom := flags.String("from", "", "app usage: settled export window start, RFC 3339 UTC (with --to)")
+	windowTo := flags.String("to", "", "app usage: settled export window end, exclusive, RFC 3339 UTC (with --from)")
+	exportCSV := flags.Bool("csv", false, "app usage: the settled export as CSV (needs --from and --to)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
+	}
+	retentionSet := false
+	flags.Visit(func(f *flag.Flag) { retentionSet = retentionSet || f.Name == "retention-hours" })
+	if retentionSet && command+" "+verb != "app output" {
+		return errors.New("--retention-hours applies only to app output")
+	}
+	if *textView && command+" "+verb != "app diagnostics" {
+		return errors.New("--text applies only to app diagnostics")
+	}
+	exportWindow := *windowFrom != "" || *windowTo != ""
+	if (exportWindow || *exportCSV) && command+" "+verb != "app usage" {
+		return errors.New("--from, --to and --csv apply only to app usage")
+	}
+	if exportWindow || *exportCSV {
+		if *windowFrom == "" || *windowTo == "" || *org == "" {
+			return errors.New("the usage export needs --org, --from and --to")
+		}
+		for _, value := range []string{*windowFrom, *windowTo} {
+			if _, err := time.Parse(time.RFC3339Nano, value); err != nil || !strings.HasSuffix(value, "Z") {
+				return fmt.Errorf("%q is not an RFC 3339 UTC timestamp ending in Z", value)
+			}
+		}
+		if *after != "" {
+			return errors.New("--after pages usage; the export window takes no cursor")
+		}
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
 	if base == "" {
@@ -65,7 +95,7 @@ func runClient(command string, args []string) error {
 	var orgRoot string
 	if *org != "" {
 		switch command + " " + verb {
-		case "app deploy", "app list", "app status", "app logs", "app usage", "app pause", "app resume", "app suspend":
+		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend":
 			orgRoot = "/v1/orgs/" + url.PathEscape(*org)
 		default:
 			return errors.New("--org is unsupported for this command")
@@ -140,11 +170,43 @@ func runClient(command string, args []string) error {
 			}
 			path = orgRoot + "/apps/" + url.PathEscape(*name) + "/logs"
 		}
+	case "app output":
+		// Opt-in, retained app output (ADR-067): read the setting, or set it with --retention-hours.
+		if orgRoot == "" || *name == "" {
+			return errors.New("app output requires --org and --name")
+		}
+		method, path = "GET", orgRoot+"/apps/"+url.PathEscape(*name)+"/app-output"
+		if retentionSet {
+			if *retentionHours < 0 || *retentionHours > 720 {
+				return errors.New("--retention-hours must be 0-720")
+			}
+			method, body = "PUT", map[string]int{"retention_hours": *retentionHours}
+		}
+	case "app diagnostics":
+		// Platform events and failure reports (ADR-067); app output in them is marked untrusted.
+		if orgRoot == "" || *name == "" {
+			return errors.New("app diagnostics requires --org and --name")
+		}
+		method, path = "GET", orgRoot+"/apps/"+url.PathEscape(*name)+"/diagnostics"
+		if *textView {
+			path += "?format=text"
+		}
 	case "app delete":
 		method, path = "DELETE", "/v1/apps/"+*name
 	case "app usage":
 		method, path = "GET", orgRoot+"/usage"
-		if orgRoot != "" && *name != "" {
+		if orgRoot != "" && exportWindow {
+			// The settled export (OPS-01): whole sessions by end time in [from, to).
+			query := url.Values{"from": {*windowFrom}, "to": {*windowTo}}
+			if *name != "" {
+				query.Set("app", *name)
+			}
+			path = orgRoot + "/usage/report"
+			if *exportCSV {
+				path += ".csv"
+			}
+			path += "?" + query.Encode()
+		} else if orgRoot != "" && *name != "" {
 			path += "?app=" + url.QueryEscape(*name)
 		}
 	default:

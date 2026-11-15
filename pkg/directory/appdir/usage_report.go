@@ -26,13 +26,34 @@ type OrgUsageReport struct {
 	SessionCount   int               `json:"session_count"`
 	SessionMinutes float64           `json:"session_minutes"`
 	Sessions       []OrgUsageSession `json:"sessions"`
+	// UnconnectedCount and Unconnected report admissions that never connected in the same
+	// window: diagnostics with zero minutes, never part of the totals (OPS-01).
+	UnconnectedCount int                   `json:"unconnected_count"`
+	Unconnected      []OrgUsageUnconnected `json:"unconnected"`
 }
 
+// OrgUsageSession is one settled session: the organization, app, revision and replica it ran
+// on, when it connected and ended, why, and its billed minutes.
 type OrgUsageSession struct {
 	SessionID      string    `json:"session_id"`
+	OrgID          string    `json:"org_id"`
 	App            string    `json:"app"`
+	Revision       string    `json:"revision_id"`
 	ReplicaID      string    `json:"replica_id"`
 	StartedAt      time.Time `json:"started_at"`
+	EndedAt        time.Time `json:"ended_at"`
+	EndReason      string    `json:"end_reason"`
+	SessionMinutes float64   `json:"session_minutes"`
+}
+
+// OrgUsageUnconnected is an admission that ended before connecting: no usage is billed.
+type OrgUsageUnconnected struct {
+	SessionID      string    `json:"session_id"`
+	OrgID          string    `json:"org_id"`
+	App            string    `json:"app"`
+	Revision       string    `json:"revision_id"`
+	ReplicaID      string    `json:"replica_id"`
+	AdmittedAt     time.Time `json:"admitted_at"`
 	EndedAt        time.Time `json:"ended_at"`
 	EndReason      string    `json:"end_reason"`
 	SessionMinutes float64   `json:"session_minutes"`
@@ -60,8 +81,9 @@ func (s *Store) OrgUsageWindow(ctx context.Context, token, org, app string, from
 			}
 		}
 		rows, err := tx.Query(ctx, `
-SELECT u.session_id,u.app,u.replica_id,u.started_at,u.ended_at,u.reason,u.session_minutes
+SELECT u.session_id,u.tenant_id,u.app,COALESCE(r.org_revision_id,''),u.replica_id,u.started_at,u.ended_at,u.reason,u.session_minutes
 FROM app_usage u JOIN app_org_revision_state a ON a.org_id=u.tenant_id AND a.app=u.app
+LEFT JOIN app_replicas r ON r.replica_id=u.replica_id
 WHERE u.tenant_id=$1 AND u.ended_at>=$2 AND u.ended_at<$3 AND ($4='' OR u.app=$4)
 ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
 		if err != nil {
@@ -80,6 +102,30 @@ ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, ma
 			report.SessionMinutes += sessions[i].SessionMinutes
 		}
 		report.SessionCount, report.Sessions = len(sessions), sessions
+		rows, err = tx.Query(ctx, `
+SELECT s.session_id,s.tenant_id,s.app,COALESCE(r.org_revision_id,''),s.replica_id,s.admitted_at,s.ended_at,COALESCE(s.end_reason,''),0::float8
+FROM app_sessions s JOIN app_org_revision_state a ON a.org_id=s.tenant_id AND a.app=s.app
+LEFT JOIN app_replicas r ON r.replica_id=s.replica_id
+WHERE s.tenant_id=$1 AND s.state='ended' AND s.started_at IS NULL AND s.ended_at>=$2 AND s.ended_at<$3 AND ($4='' OR s.app=$4)
+ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
+		if err != nil {
+			return err
+		}
+		unconnected, err := pgx.CollectRows(rows, pgx.RowToStructByPos[OrgUsageUnconnected])
+		if err != nil {
+			return err
+		}
+		if len(unconnected) > maxOrgUsageRows {
+			return ErrUsageReportTooLarge
+		}
+		for i := range unconnected {
+			unconnected[i].AdmittedAt = unconnected[i].AdmittedAt.UTC()
+			unconnected[i].EndedAt = unconnected[i].EndedAt.UTC()
+		}
+		if unconnected == nil {
+			unconnected = []OrgUsageUnconnected{}
+		}
+		report.UnconnectedCount, report.Unconnected = len(unconnected), unconnected
 		return nil
 	})
 	if err != nil {

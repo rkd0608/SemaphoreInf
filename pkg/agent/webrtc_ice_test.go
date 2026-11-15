@@ -78,7 +78,9 @@ func TestICEBindingRequiredExactlyForWebRTCSection(t *testing.T) {
 	}
 }
 
-// recordingDocker answers create and network commands and records every invocation.
+// recordingDocker answers create, network and container-profile inspection commands and
+// records every invocation. The profile it reports complies with the default launch profile
+// (CORE-02c) with no limits, which these argument tests do not set.
 func recordingDocker(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -88,6 +90,7 @@ printf '%s\n' "$*" >> ` + log + `
 case "$1" in
     create) printf '%064d\n' 1 ;;
     network) if [ "$2" = inspect ]; then echo true; fi ;;
+    inspect) if [ "$#" = 4 ]; then printf '%s\n' '[{"Config":{"User":""},"HostConfig":{"SecurityOpt":["no-new-privileges=true"],"CapDrop":["CAP_NET_RAW","CAP_MKNOD","CAP_AUDIT_WRITE","CAP_SETFCAP","CAP_SYS_CHROOT"]},"Mounts":[]}]'; fi ;;
     *) ;;
 esac
 `

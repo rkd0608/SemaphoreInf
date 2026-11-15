@@ -1,0 +1,143 @@
+# SemaphoreInf platform alert rules (OPS-04, ADR-066).
+#
+# Prometheus rule format. Every expression uses only fixed-code labels, so no rule depends on
+# an organization, app or session. Thresholds are initial values, to be tuned from the
+# staging stress windows (plan 18 STAGE); each change is recorded with its evidence.
+# Severity: page = act now; ticket = act within a working day.
+# pkg/metrics/alerts_test.go checks this file against the metrics the platform registers.
+groups:
+  - name: semaphore-authority
+    rules:
+      - alert: SemaphoreControllerLeaseLost
+        expr: increase(semaphore_controller_lease_lost_total[10m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: A controller lost its lease or was fenced.
+          description: Scaling stopped on that controller until it rejoined. Check directory reachability and whether two controllers share an identity.
+      - alert: SemaphoreAgentLeaseLost
+        expr: increase(semaphore_agent_lease_lost_total[10m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: A worker agent was fenced or its lease expired.
+          description: Everything the worker owned was ended by the directory. Expect replica_lost session ends and check the worker's path to the control plane.
+      - alert: SemaphoreGatewayAuthorityLost
+        expr: increase(semaphore_gateway_sessions_ended_total{reason="authority_lost"}[10m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: A gateway ended live sessions because it lost its authority.
+          description: Sessions on that gateway ended with authority_lost. Check the gateway's directory lease and database reachability.
+
+  - name: semaphore-teardown
+    rules:
+      - alert: SemaphoreTeardownStalled
+        expr: max(semaphore_controller_oldest_terminating_seconds) > 900
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: An allocation has waited over 15 minutes for confirmed termination.
+          description: Quota and cost stay held until the provider confirms. Check the provider and the allocation's detail in the ledger.
+      - alert: SemaphoreCleanupPending
+        expr: max(semaphore_controller_cleanup_pending_allocations) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: An owned child resource (disk, interface, address) outlived its allocation.
+          description: The release stays unconfirmed until every owned child is gone. Inspect the allocation's children by tag.
+      - alert: SemaphoreQuarantinedResources
+        expr: max(semaphore_controller_quarantined_allocations) > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Quarantined provider resources are still live.
+          description: Duplicates, wrong profiles or untracked resources were quarantined and not yet terminated. Check the quarantine reason in the ledger.
+      - alert: SemaphoreUncertainAllocations
+        expr: max(semaphore_controller_uncertain_allocations) > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Reconciliation has left allocations unsettled for 15 minutes.
+          description: Listing lag, inspection failures or ambiguous creates keep rows uncertain; they stay charged to quota until settled.
+
+  - name: semaphore-failures
+    rules:
+      - alert: SemaphoreAdmissionFailureSpike
+        expr: |
+          sum(rate(semaphore_gateway_admissions_total{outcome=~"unavailable|timeout|closed|relay_unavailable"}[5m]))
+            / clamp_min(sum(rate(semaphore_gateway_admissions_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Over 5% of session admissions are failing for platform reasons.
+          description: Capacity and quota refusals are excluded; these are unavailable, timeout, closed or relay failures.
+      - alert: SemaphoreSessionSetupFailures
+        expr: sum(rate(semaphore_gateway_session_setup_failures_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Admitted sessions keep failing before relaying.
+          description: See the stage label (endpoint, ingress, authority, dial, accept, connected) to find where setup fails.
+      - alert: SemaphoreReplicaStartFailures
+        expr: sum(increase(semaphore_agent_replica_start_failures_total[15m])) > 3
+        labels:
+          severity: ticket
+        annotations:
+          summary: Replica starts are failing repeatedly.
+          description: See the phase and reason labels, and the startup report tail for the failing revision.
+      - alert: SemaphoreRecycleFailures
+        expr: sum(increase(semaphore_agent_recycles_total{outcome="failed"}[15m])) > 3
+        labels:
+          severity: ticket
+        annotations:
+          summary: Replica recycles between sessions are failing repeatedly.
+          description: A failed recycle retires the worker's replica; check the device baseline and the app's stop behavior.
+      - alert: SemaphoreControllerPassErrors
+        expr: sum(rate(semaphore_controller_pass_errors_total[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Controller passes keep returning errors.
+          description: See the pass label (renew, reconcile, scale, refresh) and the controller log.
+      - alert: SemaphoreReleaseUnconfirmed
+        expr: increase(semaphore_gateway_release_unconfirmed_total[15m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: A gateway could not confirm a session release.
+          description: The directory sweep settles the session; check that the slot was freed and the session metered once.
+      - alert: SemaphoreRelayPortsNearlyExhausted
+        expr: max(semaphore_relay_ports_in_use / semaphore_relay_port_capacity) > 0.9
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: A TURN relay has used over 90% of its listener ports.
+          description: Each WebRTC session holds one port; new WebRTC admissions fail with relay_unavailable when none is left.
+
+  - name: semaphore-settlement
+    rules:
+      - alert: SemaphoreSettlementDrift
+        expr: max(semaphore_controller_unsettled_sessions) > 0 or max(semaphore_controller_usage_mismatched_sessions) > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Usage disagrees with the session ledger.
+          description: An ended connected session has no usage row, or a usage row disagrees with its session. Customer billing is affected until reconciled.
+      - alert: SemaphoreOrphanedOpenSessions
+        expr: max(semaphore_controller_orphaned_open_sessions) > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Open sessions are pinned to replicas that are gone.
+          description: Their slots and metering stay open until settled. Check the gateway sweeps and the lost replica's worker.

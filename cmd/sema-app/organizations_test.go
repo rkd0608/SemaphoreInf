@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,5 +180,123 @@ func TestOrganizationOperationsClient(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// `app output` reads or sets an organization app's opt-in output retention (ADR-067).
+func TestOrganizationAppOutputClient(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		method string
+		body   string
+	}{
+		{[]string{"output", "--name", "echo"}, http.MethodGet, ""},
+		{[]string{"output", "--name", "echo", "--retention-hours", "24"}, http.MethodPut, `{"retention_hours":24}`},
+		{[]string{"output", "--name", "echo", "--retention-hours", "0"}, http.MethodPut, `{"retention_hours":0}`},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			if r.Method != tc.method || r.URL.RequestURI() != "/v1/orgs/org_fixture/apps/echo/app-output" ||
+				strings.TrimSpace(string(data)) != tc.body || r.Header.Get("Authorization") != "Bearer fixture-key" {
+				t.Errorf("%v: %s %s %q", tc.args, r.Method, r.URL.RequestURI(), data)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Setenv("SEMA_API_URL", server.URL)
+		t.Setenv("SEMA_API_KEY", "fixture-key")
+		if err := runClient("app", append(tc.args, "--org", "org_fixture")); err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+	}
+	for _, args := range [][]string{
+		{"output", "--name", "echo"},       // needs --org
+		{"output", "--org", "org_fixture"}, // needs --name
+		{"output", "--name", "echo", "--org", "org_fixture", "--retention-hours", "721"}, // out of range
+		{"logs", "--name", "echo", "--org", "org_fixture", "--retention-hours", "1"},     // only for output
+	} {
+		if err := runClient("app", args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+}
+
+// `app diagnostics` reads the app's platform events and failures, as JSON or plain text.
+func TestOrganizationAppDiagnosticsClient(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		uri  string
+	}{
+		{[]string{"diagnostics", "--name", "echo"}, "/v1/orgs/org_fixture/apps/echo/diagnostics"},
+		{[]string{"diagnostics", "--name", "echo", "--text"}, "/v1/orgs/org_fixture/apps/echo/diagnostics?format=text"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.RequestURI() != tc.uri || r.Header.Get("Authorization") != "Bearer fixture-key" {
+				t.Errorf("%v: %s %s", tc.args, r.Method, r.URL.RequestURI())
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte("app echo\n"))
+		}))
+		t.Setenv("SEMA_API_URL", server.URL)
+		t.Setenv("SEMA_API_KEY", "fixture-key")
+		if err := runClient("app", append(tc.args, "--org", "org_fixture")); err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+	}
+	for _, args := range [][]string{
+		{"diagnostics", "--name", "echo"},                            // needs --org
+		{"diagnostics", "--org", "org_fixture"},                      // needs --name
+		{"logs", "--name", "echo", "--org", "org_fixture", "--text"}, // only for diagnostics
+	} {
+		if err := runClient("app", args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+}
+
+// `app usage` with a window reads the settled export (OPS-01), as JSON or CSV; without one it
+// keeps the paged usage view.
+func TestOrganizationUsageExportClient(t *testing.T) {
+	from, to := "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"
+	window := "from=" + url.QueryEscape(from) + "&to=" + url.QueryEscape(to)
+	for _, tc := range []struct {
+		args []string
+		uri  string
+	}{
+		{[]string{"usage", "--from", from, "--to", to}, "/v1/orgs/org_fixture/usage/report?" + window},
+		{[]string{"usage", "--from", from, "--to", to, "--csv"}, "/v1/orgs/org_fixture/usage/report.csv?" + window},
+		{[]string{"usage", "--from", from, "--to", to, "--name", "echo"}, "/v1/orgs/org_fixture/usage/report?app=echo&" + window},
+		{[]string{"usage"}, "/v1/orgs/org_fixture/usage"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.RequestURI() != tc.uri {
+				t.Errorf("%v: %s %s", tc.args, r.Method, r.URL.RequestURI())
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Setenv("SEMA_API_URL", server.URL)
+		t.Setenv("SEMA_API_KEY", "fixture-key")
+		if err := runClient("app", append(tc.args, "--org", "org_fixture")); err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+	}
+	for _, args := range [][]string{
+		{"usage", "--from", from, "--to", to},                                         // the export is per organization
+		{"usage", "--org", "org_fixture", "--from", from},                             // needs both ends
+		{"usage", "--org", "org_fixture", "--csv"},                                    // CSV needs a window
+		{"usage", "--org", "org_fixture", "--from", "2026-11-01", "--to", to},         // RFC 3339 UTC only
+		{"usage", "--org", "org_fixture", "--from", from, "--to", to, "--after", "x"}, // no cursor on a window
+		{"logs", "--org", "org_fixture", "--name", "echo", "--from", from, "--to", to},
+	} {
+		if err := runClient("app", args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
 	}
 }

@@ -29,6 +29,11 @@ type ScalerConfig struct {
 	// disables it. RunScaler defaults it to two minutes.
 	RetireCooldown time.Duration
 	Logger         *slog.Logger
+	// Metrics, when set, records every pass and the cluster's fleet each tick (OPS-04).
+	Metrics *ControllerMetrics
+	// OutputPurgeEvery spaces the purge of expired or opted-out app output (OPS-03).
+	// RunScaler defaults it to one minute.
+	OutputPurgeEvery time.Duration
 }
 
 // ScaleReport counts one pass's decisions.
@@ -66,9 +71,13 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.OutputPurgeEvery <= 0 {
+		cfg.OutputPurgeEvery = time.Minute
+	}
 	ticker := time.NewTicker(cfg.Tick)
 	defer ticker.Stop()
 	lastOK := time.Now()
+	var lastPurge time.Time
 	for {
 		call, cancel := context.WithTimeout(ctx, a.member.TTL/3)
 		err := a.cfg.Store.Renew(call, a.member)
@@ -77,18 +86,42 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 		case err == nil:
 			lastOK = time.Now()
 		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= a.member.TTL:
+			cfg.Metrics.leaseLost()
 			return ErrFenced
+		default:
+			cfg.Metrics.renewFailed()
 		}
 		if err == nil {
-			if _, err := a.Reconcile(ctx); err != nil && ctx.Err() == nil {
+			started := time.Now()
+			reconciled, err := a.Reconcile(ctx)
+			if ctx.Err() == nil {
+				cfg.Metrics.observeReconcile(reconciled, err, time.Since(started))
+			}
+			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("allocator reconcile", "error", err)
 			}
-			if report, err := ScaleOnce(ctx, cfg); err != nil && ctx.Err() == nil {
+			started = time.Now()
+			report, err := ScaleOnce(ctx, cfg)
+			if ctx.Err() == nil {
+				cfg.Metrics.observeScale(report, err, time.Since(started))
+				if err := cfg.Metrics.refresh(ctx, a); err != nil && ctx.Err() == nil {
+					cfg.Logger.Debug("controller metrics refresh", "error", err)
+				}
+			}
+			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
 			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
 					"released_stale", report.ReleasedStale, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
 					"quota_refused", report.QuotaRefused)
+			}
+			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
+				lastPurge = time.Now()
+				if purged, err := a.cfg.Store.PurgeAppOutput(ctx); err != nil && ctx.Err() == nil {
+					cfg.Logger.Warn("app output purge", "error", err)
+				} else if purged > 0 {
+					cfg.Logger.Info("app output purged", "tails", purged)
+				}
 			}
 		}
 		select {

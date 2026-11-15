@@ -467,6 +467,9 @@ func TestLauncherUserDataPublishesTheICEPortOnlyWhenConfigured(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(script, "--require-userns-remap") {
+			t.Fatalf("hosted workers must require user-namespace remapping:\n%s", script)
+		}
 		has := strings.Contains(script, "--ice-udp-port 40000")
 		if (port != 0) != has || (port == 0 && strings.Contains(script, "--ice-udp-port")) {
 			t.Fatalf("ICE port %d in user data: %t\n%s", port, has, script)

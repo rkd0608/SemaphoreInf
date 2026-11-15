@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 )
 
@@ -50,6 +52,10 @@ func runPreparedWorker(args []string) error {
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout")
 	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2 or local-test (numeric loopback API only)")
 	providerRef := flags.String("provider-ref", "", "local-test identity: the provider reference this worker runs as")
+	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
+	var slotLimits slotLimitFlags
+	slotLimits.register(flags)
+	requireRemap := flags.Bool("require-userns-remap", false, "refuse to serve unless the Docker daemon remaps container users (hosted workers set it)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -66,6 +72,34 @@ func runPreparedWorker(args []string) error {
 	if *advertise == "" || *basePort < 1 || *basePort > 65535 || *ingressPort < 1 || *ingressPort > 65535 || *ingressPort == *basePort {
 		return errors.New("prepared-worker requires --advertise-host, and distinct valid --base-port and --ingress-port")
 	}
+	if *requireRemap {
+		// Before enrolling: a worker that cannot isolate container root must never take an
+		// allocation (CORE-02c, ADR-069).
+		remapped, err := dockerUsernsRemap(context.Background())
+		if err != nil {
+			return fmt.Errorf("prepared-worker user-namespace check: %w", err)
+		}
+		if !remapped {
+			return errors.New("prepared-worker requires Docker user-namespace remapping (userns-remap) and the daemon has none")
+		}
+	}
+	registry := metrics.NewRegistry()
+	var agentMetrics *appdir.AgentMetrics
+	if *metricsListen != "" {
+		var err error
+		if agentMetrics, err = appdir.NewAgentMetrics(registry); err != nil {
+			return err
+		}
+	}
+	_, stopMetrics, err := serveProcessMetrics(*metricsListen, registry)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := stopMetrics(); err != nil {
+			slog.Warn("metrics server did not stop cleanly", "error", err)
+		}
+	}()
 	client, err := preparedWorkerHTTPClient(base)
 	if err != nil {
 		return err
@@ -117,7 +151,11 @@ func runPreparedWorker(args []string) error {
 		return err
 	}
 	defer stopIngress()
-	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store)
+	limits, err := agentSlotLimits(ctx, slotLimits, 1)
+	if err != nil {
+		return fmt.Errorf("prepared-worker container limits: %w", err)
+	}
+	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store, agentMetrics, limits)
 }
 
 // serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an

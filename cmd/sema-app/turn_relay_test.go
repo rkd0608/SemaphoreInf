@@ -15,8 +15,11 @@ func TestParseTurnRelay(t *testing.T) {
 	}
 	good := []string{"--public-host", "turn.example.com", "--listen-ip", "203.0.113.5", "--relay-ip", "10.0.1.5", "--ports", "40000-40999"}
 	cmd, err := parseTurnRelay(good, env)
-	if err != nil || cmd.relay.PortMin != 40000 || cmd.relay.PortMax != 40999 || cmd.control != "127.0.0.1:8099" || cmd.token != token || cmd.relay.TLS != nil {
+	if err != nil || cmd.relay.PortMin != 40000 || cmd.relay.PortMax != 40999 || cmd.control != "127.0.0.1:8099" || cmd.token != token || cmd.relay.TLS != nil || cmd.metrics != "" {
 		t.Fatalf("parse %+v %v", cmd, err)
+	}
+	if cmd, err := parseTurnRelay(append(append([]string(nil), good...), "--metrics-listen", "10.0.1.5:9101"), env); err != nil || cmd.metrics != "10.0.1.5:9101" {
+		t.Fatalf("metrics listen: %+v %v", cmd, err)
 	}
 	for name, args := range map[string][]string{
 		"public control": append(append([]string(nil), good...), "--control", "203.0.113.5:8099"),
@@ -26,6 +29,7 @@ func TestParseTurnRelay(t *testing.T) {
 		"cert only":      append(append([]string(nil), good...), "--tls-cert", "x.pem"),
 		"missing cert":   append(append([]string(nil), good...), "--tls-cert", "/nonexistent/x.pem", "--tls-key", "/nonexistent/k.pem"),
 		"positional":     append(append([]string(nil), good...), "extra"),
+		"public metrics": append(append([]string(nil), good...), "--metrics-listen", "203.0.113.5:9101"),
 	} {
 		if _, err := parseTurnRelay(args, env); err == nil {
 			t.Fatalf("%s accepted", name)

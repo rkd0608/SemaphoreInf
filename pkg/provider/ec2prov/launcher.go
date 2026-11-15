@@ -136,7 +136,7 @@ install -d -m 0700 /run/semaphore/relay /var/lib/semaphore/artifacts
 mkfifo /run/semaphore/relay/to-worker /run/semaphore/relay/from-worker
 token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
 address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/local-ipv4)
-SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-stdio --identity ec2 \
+SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-stdio --identity ec2 --require-userns-remap \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host "$address" --base-port %d --ingress-port %d%s \
   0<>/run/semaphore/relay/to-worker 1<>/run/semaphore/relay/from-worker

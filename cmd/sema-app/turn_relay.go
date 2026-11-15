@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
 )
 
@@ -22,6 +23,8 @@ type turnRelayCommand struct {
 	relay   turnrelay.Config
 	control string
 	token   string
+	// metrics is the private metrics listen address; empty leaves metrics off.
+	metrics string
 }
 
 // parseTurnRelay reads flags and SEMA_TURN_CONTROL_TOKEN. The control API must listen on a
@@ -35,6 +38,7 @@ func parseTurnRelay(args []string, getenv func(string) string) (turnRelayCommand
 	control := flags.String("control", "127.0.0.1:8099", "control API listen address (loopback or private only)")
 	certFile := flags.String("tls-cert", "", "certificate for TURN over TLS (PEM)")
 	keyFile := flags.String("tls-key", "", "private key for TURN over TLS (PEM)")
+	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
 	if err := flags.Parse(args); err != nil {
 		return turnRelayCommand{}, err
 	}
@@ -56,10 +60,16 @@ func parseTurnRelay(args []string, getenv func(string) string) (turnRelayCommand
 	if err != nil || (!controlAddr.Addr().IsLoopback() && !controlAddr.Addr().IsPrivate()) {
 		return turnRelayCommand{}, errors.New("turn-relay --control must be a loopback or private IP:port")
 	}
+	if *metricsListen != "" {
+		if err := metrics.ValidateListen(*metricsListen); err != nil {
+			return turnRelayCommand{}, err
+		}
+	}
 	cmd := turnRelayCommand{
 		relay:   turnrelay.Config{PublicHost: *publicHost, ListenIP: listen, RelayIP: relay, PortMin: portMin, PortMax: portMax, Logger: slog.Default()},
 		control: *control,
 		token:   getenv("SEMA_TURN_CONTROL_TOKEN"),
+		metrics: *metricsListen,
 	}
 	if len(cmd.token) < turnrelay.MinControlTokenBytes {
 		return turnRelayCommand{}, fmt.Errorf("SEMA_TURN_CONTROL_TOKEN must be at least %d bytes", turnrelay.MinControlTokenBytes)
@@ -89,6 +99,17 @@ func runTurnRelay(args []string) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, relay.Close()) }()
+	registry := metrics.NewRegistry()
+	if cmd.metrics != "" {
+		if err := turnrelay.RegisterMetrics(registry, relay); err != nil {
+			return err
+		}
+	}
+	_, stopMetrics, err := serveProcessMetrics(cmd.metrics, registry)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, stopMetrics()) }()
 	handler, err := turnrelay.ControlHandler(relay, cmd.token)
 	if err != nil {
 		return err

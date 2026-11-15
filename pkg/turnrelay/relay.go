@@ -78,6 +78,7 @@ type Stats struct {
 
 type Relay struct {
 	cfg      Config
+	totals   *relayTotals
 	mu       sync.Mutex
 	closed   bool
 	sessions map[string]*session
@@ -96,7 +97,7 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Relay{cfg: cfg, sessions: map[string]*session{}, ports: map[int]string{}}, nil
+	return &Relay{cfg: cfg, totals: &relayTotals{}, sessions: map[string]*session{}, ports: map[int]string{}}, nil
 }
 
 func validSession(id string) bool {
@@ -121,6 +122,7 @@ func validGrant(g Grant, now time.Time) error {
 func (r *Relay) Assign(g Grant) (Assignment, error) {
 	now := time.Now()
 	if err := validGrant(g, now); err != nil {
+		r.totals.invalidGrant.Add(1)
 		return Assignment{}, err
 	}
 	g.Peer = netip.AddrPortFrom(g.Peer.Addr().Unmap(), g.Peer.Port())
@@ -131,20 +133,26 @@ func (r *Relay) Assign(g Grant) (Assignment, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
+		r.totals.closed.Add(1)
 		return Assignment{}, ErrClosed
 	}
 	r.pruneLocked(now)
 	if _, ok := r.sessions[g.Session]; ok {
+		r.totals.exists.Add(1)
 		return Assignment{}, ErrExists
 	}
-	s := &session{grant: g, username: g.Session, password: password, conns: map[net.Conn]struct{}{}, relays: map[*scopedConn]struct{}{}}
+	s := &session{grant: g, username: g.Session, password: password, totals: r.totals, assignedAt: now,
+		conns: map[net.Conn]struct{}{}, relays: map[*scopedConn]struct{}{}}
 	if err := r.listenLocked(s); err != nil {
+		r.totals.noPorts.Add(1)
 		return Assignment{}, err
 	}
 	if err := s.start(r.cfg); err != nil {
 		s.closeListeners()
+		r.totals.startFailed.Add(1)
 		return Assignment{}, err
 	}
+	r.totals.assigned.Add(1)
 	r.sessions[g.Session], r.ports[s.port] = s, g.Session
 	s.timer = time.AfterFunc(time.Until(g.Expires), func() {
 		if err := r.Revoke(g.Session); err != nil {
@@ -200,6 +208,9 @@ func (r *Relay) Revoke(id string) error {
 	}
 	if err := s.close(); err != nil {
 		return err
+	}
+	if s.revokeCounted.CompareAndSwap(false, true) {
+		r.totals.revoked.Add(1)
 	}
 	r.mu.Lock()
 	if r.ports[s.port] == id {

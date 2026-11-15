@@ -65,10 +65,14 @@ WHERE `+ownedPreparedStarting, id, m.ID, m.Epoch, report.Phase, report.Reason, b
 
 // Transition records an unreported startup failure instead of dropping its reason.
 func (d PreparedWorkerDirectory) Transition(ctx context.Context, m Member, id, from, to string) error {
-	if from != StateStarting || to != StateFailed {
-		return d.Store.Transition(ctx, m, id, from, to)
+	switch {
+	case from == StateStarting && to == StateFailed:
+		return d.RecordStartupFailure(ctx, m, id, StartupFailureWrite{Reason: "phase_failed"})
+	case from == StateRecycling && to == StateFailed:
+		// An unreported recycle failure still keeps a reason and the step reached (ADR-067).
+		return d.RecordRecycleFailure(ctx, m, id, RecycleFailureWrite{Reason: "recycle_failed"})
 	}
-	return d.RecordStartupFailure(ctx, m, id, StartupFailureWrite{Reason: "phase_failed"})
+	return d.Store.Transition(ctx, m, id, from, to)
 }
 
 // BeginRetirement makes a no-longer-current, empty replica non-admittable before the worker

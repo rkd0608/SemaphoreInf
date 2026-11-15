@@ -42,6 +42,8 @@ type AppReplicaOptions struct {
 	IsolateEgress bool
 	// ICE publishes a WebRTC app's declared ICE UDP port; required exactly for such apps.
 	ICE *ICEBinding
+	// Limits bound the app container (CORE-02c, ADR-069); zero fields set no limit.
+	Limits ContainerLimits
 }
 
 // AppReplica owns exactly one container (or an explicit development process).
@@ -267,6 +269,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	for _, env := range append(append([]string(nil), r.spec.Env...), r.iceEnv()...) {
 		args = append(args, "--env", env)
 	}
+	args = append(args, containerProfileArgs(r.spec, r.opts.Limits)...)
 	args = append(args, "--entrypoint", r.spec.Command[0], image)
 	args = append(args, r.spec.Command[1:]...)
 	if err := observe(ctx, appcontrol.StartupCreate); err != nil {
@@ -314,6 +317,21 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		if err := r.inspectMount(ctx, r.container, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
 			return err
 		}
+	}
+	// The created container must hold its profile before it ever starts (CORE-02c).
+	inspected, err := r.inspectContainerProfile(ctx)
+	if err != nil {
+		return err
+	}
+	allowed := map[string]bool{}
+	if r.spec.Artifacts != nil {
+		allowed[r.spec.Artifacts.MountPath] = true
+	}
+	if r.opts.LoadSecrets != nil {
+		allowed[runtimeSecretPath] = true
+	}
+	if err := verifyContainerProfile(inspected, r.spec, r.opts.Limits, allowed); err != nil {
+		return err
 	}
 	r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
 	// Env entries belong inside the container, not on the Docker client.

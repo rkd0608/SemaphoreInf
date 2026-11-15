@@ -182,8 +182,12 @@ WHERE agent_id=$1 AND agent_epoch<$2 AND app=$3 AND org_revision_id IS NOT NULL 
 }
 
 func (d LocalRolloutDirectory) Transition(ctx context.Context, m Member, id, from, to string) error {
-	if from != StateStarting || to != StateFailed {
-		return d.Store.Transition(ctx, m, id, from, to)
+	switch {
+	case from == StateStarting && to == StateFailed:
+		return d.RecordStartupFailure(ctx, m, id, StartupFailureWrite{Reason: "phase_failed"})
+	case from == StateRecycling && to == StateFailed:
+		// An unreported recycle failure still keeps a reason and the step reached (ADR-067).
+		return d.RecordRecycleFailure(ctx, m, id, RecycleFailureWrite{Reason: "recycle_failed"})
 	}
-	return d.RecordStartupFailure(ctx, m, id, StartupFailureWrite{Reason: "phase_failed"})
+	return d.Store.Transition(ctx, m, id, from, to)
 }

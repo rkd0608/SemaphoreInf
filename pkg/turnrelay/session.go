@@ -29,6 +29,12 @@ type session struct {
 	bytesIn, bytesOut, dropped atomic.Int64
 	last                       atomic.Int64
 
+	// totals are the relay-wide running counts this session also adds to (OPS-04).
+	totals        *relayTotals
+	assignedAt    time.Time
+	sawWorker     atomic.Bool
+	revokeCounted atomic.Bool
+
 	mu       sync.Mutex
 	closed   bool
 	closedTS time.Time
@@ -43,7 +49,7 @@ func (s *session) start(cfg Config) error {
 		if ok && ip.Unmap() == s.grant.Peer.Addr() {
 			return true
 		}
-		s.dropped.Add(1)
+		s.drop()
 		return false
 	}
 	server := turn.ServerConfig{
@@ -165,6 +171,28 @@ func (s *session) stats() Stats {
 
 func (s *session) touch() { s.last.Store(time.Now().UnixNano()) }
 
+// sent counts bytes relayed to the worker.
+func (s *session) sent(n int) {
+	s.bytesOut.Add(int64(n))
+	s.totals.bytesToWorker.Add(int64(n))
+	s.touch()
+}
+
+// received counts bytes relayed from the worker; the first datagram is timed from assignment.
+func (s *session) received(n int) {
+	s.bytesIn.Add(int64(n))
+	s.totals.bytesFromWorker.Add(int64(n))
+	s.touch()
+	if s.sawWorker.CompareAndSwap(false, true) {
+		s.totals.firstWorkerDatagram(time.Since(s.assignedAt))
+	}
+}
+
+func (s *session) drop() {
+	s.dropped.Add(1)
+	s.totals.dropped.Add(1)
+}
+
 // track registers an owned connection unless the session is already closed.
 func (s *session) trackConn(c net.Conn) bool {
 	s.mu.Lock()
@@ -223,13 +251,12 @@ type scopedConn struct {
 
 func (c *scopedConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	if !c.permitted(addr) {
-		c.session.dropped.Add(1)
+		c.session.drop()
 		return len(p), nil
 	}
 	n, err := c.UDPConn.WriteTo(p, addr)
 	if n > 0 {
-		c.session.bytesOut.Add(int64(n))
-		c.session.touch()
+		c.session.sent(n)
 	}
 	return n, err
 }
@@ -241,11 +268,10 @@ func (c *scopedConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			return n, addr, err
 		}
 		if c.permitted(addr) {
-			c.session.bytesIn.Add(int64(n))
-			c.session.touch()
+			c.session.received(n)
 			return n, addr, nil
 		}
-		c.session.dropped.Add(1)
+		c.session.drop()
 	}
 }
 

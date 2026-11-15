@@ -55,6 +55,9 @@ type organizationStore interface {
 	OrgApp(context.Context, string, string, string) (appdir.OrgApp, error)
 	OrgApps(context.Context, string, string, string) (appdir.OrgAppPage, error)
 	OrgAppLogs(context.Context, string, string, string) ([]appdir.ReplicaLog, error)
+	OrgAppOutput(context.Context, string, string, string) (appdir.AppOutputSetting, error)
+	OrgAppDiagnostics(context.Context, string, string, string) (appdir.AppDiagnostics, error)
+	SetOrgAppOutput(context.Context, string, string, string, int) (appdir.AppOutputSetting, error)
 	OrgUsage(context.Context, string, string, string, string) (appdir.OrgUsagePage, error)
 	OrgUsageWindow(context.Context, string, string, string, time.Time, time.Time) (appdir.OrgUsageReport, error)
 	SetOrgAppTraffic(context.Context, string, string, string, string) (appdir.OrgApp, error)
@@ -177,7 +180,7 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusNotFound, nil, "organization resource not found")
 	case errors.Is(err, appdir.ErrOrgConflict):
 		reply(w, http.StatusConflict, nil, "organization resource conflict")
-	case errors.Is(err, appdir.ErrOrgImageProof):
+	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrOrgArchiving):
 		reply(w, http.StatusConflict, nil, "organization archive has started")

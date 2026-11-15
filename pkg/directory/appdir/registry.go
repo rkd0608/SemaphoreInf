@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/diagnostics"
 )
 
 var (
@@ -236,7 +237,10 @@ ON CONFLICT (replica_id) DO UPDATE SET tail=EXCLUDED.tail, updated_at=now()`, re
 	})
 }
 
+// boundedReplicaLog is the single write point for stored output tails (app output, startup
+// and recycle failures): credentials are redacted, then the tail is bounded (ADR-067).
 func boundedReplicaLog(tail string) string {
+	tail = diagnostics.Redact(tail)
 	if len(tail) > appcontrol.MaxReplicaLogBytes {
 		tail = tail[len(tail)-appcontrol.MaxReplicaLogBytes:]
 	}

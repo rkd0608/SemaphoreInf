@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestAgentStopDuringJoinIsACleanStop(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- runAgent(ctx, dir, nil, "stop-during-join", "127.0.0.1", agentPorts{base: 18080}, false, []slotPlan{{}}, time.Second, nil)
+		done <- runAgent(ctx, dir, nil, "stop-during-join", "127.0.0.1", agentPorts{base: 18080}, false, []slotPlan{{}}, time.Second, nil, nil, agent.ContainerLimits{})
 	}()
 	select {
 	case <-dir.joining:

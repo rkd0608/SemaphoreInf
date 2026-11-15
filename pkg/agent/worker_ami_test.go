@@ -25,7 +25,11 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 	}
 	for _, must := range []string{`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
 		// App containers are created with --init; the image build must prove the runtime has it.
-		`docker run --rm --init --network none --platform linux/amd64 "$helper" true`} {
+		`docker run --rm --init --network none --platform linux/amd64 "$helper" true`,
+		// CORE-02c (ADR-069): container root is an unprivileged host user, and the build fails
+		// unless the daemon proves it.
+		`"userns-remap": "default"`, `"no-new-privileges": true`, `grep -q 'name=userns'`,
+		`cat /proc/self/uid_map`} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)
 		}
