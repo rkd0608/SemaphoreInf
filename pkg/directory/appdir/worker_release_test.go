@@ -88,6 +88,11 @@ func TestPgOperatorReleaseDrainsBeforeTerminating(t *testing.T) {
 		t.Fatal(err)
 	}
 	status("stopped", 0)
+	st, err := f.s.PreparedWorkerStatus(f.ctx, id)
+	if err != nil || st.TerminatingAt == nil || st.TerminalAt == nil ||
+		st.TerminatingAt.Before(request.RequestedAt) || st.TerminalAt.Before(*st.TerminatingAt) {
+		t.Fatalf("missing ordered allocator teardown milestones: %+v %v", st, err)
+	}
 	if got := f.innerCleanup(id); got != "confirmed" {
 		t.Fatalf("inner cleanup: %q", got)
 	}

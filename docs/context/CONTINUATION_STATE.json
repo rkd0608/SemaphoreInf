@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-16: W0 attempt w0-20261116-1821-d15c failed during AWS provisioning with EC2 VcpuLimitExceeded on the controller. No fixture tests ran. Terraform destroy completed; the original tag index was stale and direct AWS API checks verified cleanup. Added quota preflight and stage progress. Eight focused tests pass. The rerun captures WebSocket recycle before suspending that fixture and waiting for termination, and uses direct EC2 verification for known stale tagging-index resource types. Handover publication verification: Go race suite with local PostgreSQL and MinIO, Go vet, 31 staging and hosted-run Python checks, four mocked Terraform cases, and the compiled Chrome/TURN fixture passed. Two unrelated checks in the broader Python suite require the unavailable pinned external MiniCPM-o checkout. Published the verified checkpoint as 40253bcef3912380277c603be7cdb098c37caadb; local and GitHub main matched. OPS-06 local slice passed the Go race, Chrome/TURN, and simulated W0 gates: exact echo, WebSocket peer RTT, gateway upgrade, ICE RTT, presented frames and useful reconnect are distinct. Hosted and matched direct WebRTC proof remain open.",
+  "status": "2026-11-16: W0 attempt w0-20261116-1821-d15c failed during AWS provisioning with EC2 VcpuLimitExceeded on the controller. No fixture tests ran. Terraform destroy completed; the original tag index was stale and direct AWS API checks verified cleanup. Added quota preflight and stage progress. Eight focused tests pass. The rerun captures WebSocket recycle before suspending that fixture and waiting for termination, and uses direct EC2 verification for known stale tagging-index resource types. Handover publication verification: Go race suite with local PostgreSQL and MinIO, Go vet, 31 staging and hosted-run Python checks, four mocked Terraform cases, and the compiled Chrome/TURN fixture passed. Two unrelated checks in the broader Python suite require the unavailable pinned external MiniCPM-o checkout. Published the verified checkpoint as 40253bcef3912380277c603be7cdb098c37caadb; local and GitHub main matched. OPS-06 local slice passed the Go race, Chrome/TURN, and simulated W0 gates: exact echo, WebSocket peer RTT, gateway upgrade, ICE RTT, presented frames and useful reconnect are distinct. Hosted and matched direct WebRTC proof remain open. OPS-06 was published as 2a3790c. The initial OPS-07 W0 worker phase estimate passed local PostgreSQL and simulated runner checks; hosted resource costs and invoice reconciliation are open.",
   "blocker": "W0 requires 12 Standard On-Demand EC2 vCPUs in us-east-1 after sequencing fixture workers. Applied quota is 8. AWS opened case 179485466400597 for the 12-vCPU request eceae28f98e44d0cbc52cc268dc9a71a544Coc5K. When quota is applied, re-freeze W0 and launch with masked Auth0 secret and interactive browser sign-in.",
   "next_steps": [
-    "USER DIRECTION 2026-11-16: Existing project checkpoint 40253bcef3912380277c603be7cdb098c37caadb was verified on local and GitHub main; the same checkpoint branch and checkout remain in use. Continue Plan 18 engineering and commit and fast-forward push verified changes to main. OPS-06 initial local slice is complete. Next build the smallest OPS-07 phase cost and OPS-08 tenant-scoped evidence slices. Review PROV-05 through PROV-07 remaining portability and conformance work, then CORE-06a and W2 prerequisites locally. Only check boxes supported by recorded evidence and distinguish local from hosted proof.",
+    "USER DIRECTION 2026-11-16: Existing project checkpoint 40253bcef3912380277c603be7cdb098c37caadb was verified on local and GitHub main; the same checkpoint branch and checkout remain in use. Continue Plan 18 engineering and commit and fast-forward push verified changes to main. OPS-06 initial local slice is complete. The initial OPS-07 worker phase estimate is verified locally. Next add the initial OPS-08 tenant-scoped evidence slice. Review PROV-05 through PROV-07 remaining portability and conformance work, then CORE-06a and W2 prerequisites locally. Only check boxes supported by recorded evidence and distinguish local from hosted proof.",
     "W0 follow-through belongs to the successor writer. AWS case 179485466400597 is open; last verified applied Standard On-Demand EC2 quota in us-east-1 is 8 and revised W0 requires 12. No live deployment remains. The user authorized rerunning W0 after fixing the execution blocker, without a spending cap. The user will report quota changes; do not poll. Once the user confirms it is applied, preserve the failed attempt, freeze the exact verified release under a new run ID, and coordinate the masked Auth0 secret and browser sign-in with the user. Run both fixtures fully, record strict observations in Testing 18, and verify tag-scoped teardown. W1 and GPU runs are outside this W0 authorization.",
     "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: §1 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (local reconnect as one record verified, pilot confirmation of ADR-068 billing treatment remains open); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). CORE-05b local gate passed (queue, staging, per-app and organization fleet budgets, and prepared-scaler fairness). CORE-05d graceful operator release passed locally. CLI-07 status and CLI-08 session lifecycle, reference clients and automation passed locally. Public ingress and independent CLI-08 onboarding remain part of REL-06. OPS-02 local load generation passed for both transports (ADR-076). Provider-phase costs and hosted stress proof remain in staging. CORE-04 a–d passed locally, including detached rollout and optional WebSocket playback. See local-resident-webrtc.md and local-resident-playback.md. PROV-01 passed locally after pushing ddae5d4 to main. PROV-02 passed locally. User chose the narrow machine contract (ADR-082). PROV-03 recorded-profile verifier routing and EC2 SSM channel passed locally. PROV-04 EC2 route binding passed locally. Live VPC reachability remains in W0. ADR-082 defines portable bootstrap and route requirements for the second provider. Next PROV-05/06/07 and staging preparation. Before W0/W1 add OPS-06 per-hop/client timing, OPS-07 phase/waste costs and the initial OPS-08 tenant-scoped telemetry store alongside STAGE-01; start CORE-06a desk review early. Before W2 complete CORE-02a, CORE-02b GPU AMI, CORE-02c GPU work and the pinned voice canary package, plus ADR-065 EC2 cache-volume attach/mount, OPS-09 GPU telemetry, and initial INTEL-01 capacity discovery, INTEL-03 warm forecasting and INTEL-08 outcome joins. W3 compares those policies against baselines. The lead customer workload is open. Complete remaining INTEL and OPS-10 promise/credit work per the amended plan. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md. Run and record each staging attempt using docs/plan/testing-18.md. Freeze approved workload, release, fault schedule, criteria and budget first. STAGE-01 staging network, TURN integration and bootstrap passed offline. API edge, managed data, ECR, role startup, and W0 evidence join are verified offline. Next is the owning W0 runner for fixture release, collection, and verified teardown. Wire the measured CPU AWS path with no spending cap as instructed, preserving the strict observation rules. W0 launch helper is ready at dist/start-w0-20261116.sh with local release under dist/w0-assets-20261116. Use fresh AWS credentials, the Auth0 test user ID, and the masked client secret. Record all AWS test steps, strict observations, teardown and invoice reconciliation in Testing 18.",
     "Older tracks now folded into plan 18 STAGE: CORE-03d hosted relay host and worker security-group rule (STAGE-01); EC2 cache-volume provider and worker mount before W2 (ADR-065, 2026-11-16 update); closing CORE-01a/c/d; test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker).",
@@ -728,7 +728,7 @@
     {
       "path": "docs/plan/testing-18.md",
       "claim": "Standing user-directed strict-observation stress plan, staging input checklist and append-only session log.",
-      "sha256": "a02a0b22f0d409a48ac295162b4029df2ad31a029b5f39c419e78384d1522afc"
+      "sha256": "1dac4f01f4d3e876b286b40987b50ef02eeaa79558f734d7b4241e53774f1790"
     },
     {
       "path": "infra/terraform/modules/staging-turn/README.md",
@@ -768,17 +768,17 @@
     {
       "path": "infra/validation/staging_evidence.py",
       "claim": "Exact joins for W0 client observations, usage, worker launch and phase cost estimates.",
-      "sha256": "d25a1e408a27f7ed67104366e0d40234a7d638b1589e75e9b897051c6e73271a"
+      "sha256": "fc8d91f0d0a024d6b811a3a9e21ae6335df66534290ae3ae5d4ae5396f67990e"
     },
     {
       "path": "infra/validation/tests/test_staging_evidence.py",
       "claim": "W0 evidence join fixture and invalid report refusal tests.",
-      "sha256": "8f8d25890607e8be0ffad1b4ed4beb0c3f67cea069cfb632baffc34a43f1fa9b"
+      "sha256": "807e335f20db09085c521c0d4f70b816b66667eb9439740c9e8ebc452b997c21"
     },
     {
       "path": "infra/validation/staging_w0.py",
       "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
-      "sha256": "ac2a2508f847df76113c3ec70a5a30e8f7b7687674819bd391390d22c8ae0b18"
+      "sha256": "ac2d4d20ad30a6010f17490317d14ad17db696a66709dcb2d7ba94294778064c"
     },
     {
       "path": "infra/validation/staging_freeze.py",
@@ -793,7 +793,7 @@
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
-      "sha256": "e8f45137153333a4abda23e498abb8b545c1f9fa2f320ffb1d76f7ba9cbd2866"
+      "sha256": "822e9d6f7f88d47657914d2386bdbcb5423b4d4207e58427db562d0f30eb65cb"
     },
     {
       "path": "docs/adr/0083-client-and-path-timing.md",
@@ -804,6 +804,16 @@
       "path": "docs/verification/local-client-path-timing.md",
       "sha256": "189a0d5b4d730fc4e4b7ef1af6cde23249a99189eae22e6279918be11670b878",
       "note": "Injected echo/upgrade delay and Chrome/TURN timing evidence."
+    },
+    {
+      "path": "docs/adr/0084-observed-worker-phase-cost.md",
+      "note": "Worker-only phase pricing and evidence limits.",
+      "sha256": "494682e264f6cfa8ee015de985e991494db919a892a9f62de7a3ac41e0192a16"
+    },
+    {
+      "path": "docs/verification/local-worker-phase-cost.md",
+      "note": "Partition and exact terminal proof against PostgreSQL and simulated W0.",
+      "sha256": "ae68c9e70d3c6b6824545ac7443d017f0d116cf5cf91e82f0bf0124d0e0303b5"
     }
   ]
 }

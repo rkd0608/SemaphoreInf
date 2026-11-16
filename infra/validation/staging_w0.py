@@ -127,6 +127,7 @@ class StagingRun(Run):
         self.oidc_secret = oidc_secret
         self.origin = f"https://{plan['inputs']['terraform']['api_hostname']}"
         self.workers, self.reports = [], {}
+        self.terminal_workers = {}
         self.docker = work / "docker"
         self.terraform = work / "terraform/staging"
         self.apply_started = False
@@ -528,12 +529,19 @@ class StagingRun(Run):
                 raise RuntimeError("WebRTC relay did not confirm bidirectional media and closure")
         self.workers.append(worker)
         self.reports[transport] = observed
-        if transport == "websocket":
-            # Keep the recorded session and recycle evidence while releasing
-            # the first worker before the next fixture can request capacity.
-            print("W0 releasing WebSocket worker before WebRTC", file=sys.stderr, flush=True)
-            self.api("app", "suspend", "--org", org, "--name", app)
-            self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance)
+        # Preserve the recycle snapshot, then settle this allocation before the
+        # next fixture or the evidence join. Never keep both workers warm.
+        print(f"W0 releasing {transport} worker", file=sys.stderr, flush=True)
+        self.api("app", "suspend", "--org", org, "--name", app)
+        self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance)
+        while True:
+            self.check_clock()
+            terminal = json.loads(self.operator("status", allocation))["data"]
+            if terminal["allocation_state"] in ("terminated", "absent"):
+                break
+            time.sleep(self.poll_s)
+        self.terminal_workers[allocation] = terminal
+        (self.work / f"{tag}-terminal.json").write_text(json.dumps(terminal, indent=2))
         return f"{transport} session settled and worker recycled"
 
     def evidence(self):
@@ -556,9 +564,10 @@ class StagingRun(Run):
             self.workers,
             organization=self.organization,
             run_hourly_cost_micros=self.inputs["worker_hourly_cost_micros"],
+            terminal_workers=self.terminal_workers,
         )
         (self.work / "evidence.json").write_text(json.dumps(joined, indent=2))
-        return "exact session, usage, worker and startup cost joins recorded"
+        return "exact session, usage, worker and phase cost joins recorded"
 
     def teardown(self):
         """Remove owned AWS resources and verify cleanup."""

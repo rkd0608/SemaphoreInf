@@ -5,6 +5,11 @@ separates WebSocket peer and matched echo RTT, upstream upgrades, selected ICE p
 presented frames and fresh reconnect. The direct echo comparison recovered injected local
 delay and jitter; Chrome observed the TURN path. Hosted and direct WebRTC proof remain open.
 
+**Worker phase estimates, 2026-11-16.** The [initial OPS-07 slice](../verification/local-worker-phase-cost.md)
+joins the directory's verified terminal times to each W0 worker's usage and recycle snapshot.
+The intervals are mutually exclusive, and ambiguous gaps remain unresolved. Provider charges
+and shared infrastructure remain open.
+
 **First AWS rehearsal readiness, 2026-11-16:** W0 is the first production-shaped
 run, with one CPU session over WebSocket and one over WebRTC. The older operator-only
 WebSocket infrastructure and run orchestrator have offline proofs. W0 still needs

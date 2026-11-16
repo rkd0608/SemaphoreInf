@@ -1,6 +1,7 @@
 """Drive every W0 stage against simulated SDK, CLI and browser boundaries."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,14 @@ class SimulatedRun(StagingRun):
         self.fail = fail
         self.app = ""
         self.commands = []
+        self.suspended = set()
+
+    @staticmethod
+    def at(app, seconds):
+        return (
+            datetime(2026, 11, 16, tzinfo=UTC)
+            + timedelta(minutes=int(app == "webrtc"), seconds=seconds)
+        ).isoformat()
 
     def tf(self, *args):
         self.commands.append(args)
@@ -175,7 +184,8 @@ class SimulatedRun(StagingRun):
                 self.app = json.loads(Path(args[args.index("--spec") + 1]).read_text())["name"]
                 return {"active_revision_id": f"rev-{self.app}"}
             case ("app", "suspend"):
-                assert self.app == "websocket" and "websocket" in self.reports
+                assert self.app in self.reports
+                self.suspended.add(self.app)
                 self.commands.append(args)
                 return {}
             case ("app", "status"):
@@ -207,6 +217,8 @@ class SimulatedRun(StagingRun):
                             "revision_id": f"rev-{app}",
                             "replica_id": f"replica-{app}",
                             "session_minutes": 0.1,
+                            "started_at": self.at(app, 2),
+                            "ended_at": self.at(app, 8),
                             "end_reason": "client_closed",
                         }
                         for app in ("websocket", "webrtc")
@@ -239,12 +251,27 @@ class SimulatedRun(StagingRun):
                                 "state": "ready",
                                 "gateway_path_healthy": True,
                                 "held": 0,
+                                "starts": [
+                                    {
+                                        "kind": "recycle",
+                                        "generation": 2,
+                                        "outcome": "admittable",
+                                        "started_at": self.at(self.app, 8),
+                                        "admittable_seconds": 2,
+                                    },
+                                ],
                             }
                         ],
                         "launch": {
+                            "started_at": self.at(self.app, 0),
                             "admittable_seconds": 1,
                             "milestones": [{"name": "admittable", "step_seconds": 1}],
                         },
+                        "allocation_state": "terminated"
+                        if self.app in self.suspended
+                        else "running",
+                        "terminating_at": self.at(self.app, 11),
+                        "terminal_at": self.at(self.app, 13),
                     }
                 }
             )
@@ -305,6 +332,8 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
         "i-websocket",
     ) in runner.commands
     assert len(json.loads((work / "evidence.json").read_text())["sessions"]) == 2
+    assert runner.suspended == {"websocket", "webrtc"}
+    assert (work / "w0-webrtc-terminal.json").exists()
 
 
 @pytest.mark.parametrize(

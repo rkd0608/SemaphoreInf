@@ -137,6 +137,8 @@ type PreparedWorkerStatus struct {
 	Phase               string                  `json:"phase"`
 	AllocationState     string                  `json:"allocation_state"`
 	AllocationUpdatedAt time.Time               `json:"allocation_updated_at"`
+	TerminatingAt       *time.Time              `json:"terminating_at,omitempty"`
+	TerminalAt          *time.Time              `json:"terminal_at,omitempty"`
 	ReleaseRequestedAt  *time.Time              `json:"release_requested_at,omitempty"`
 	ChallengeExpiresAt  *time.Time              `json:"challenge_expires_at,omitempty"`
 	CredentialExpiresAt *time.Time              `json:"credential_expires_at,omitempty"`
@@ -178,15 +180,24 @@ func (s *Store) PreparedWorkerStatus(ctx context.Context, id string) (PreparedWo
 	var redeemed bool
 	err := s.pool.QueryRow(ctx, `
 SELECT a.org_id,a.app,a.org_revision_id,a.state,a.updated_at,a.inner_cleanup,a.release_requested_at,
+ lifecycle.terminating_at,lifecycle.terminal_at,
  e.challenge_expires_at,e.credential_expires_at,e.artifact_grants_issued_at,e.artifact_verified_at,
  e.agent_epoch,e.artifact_verified_epoch,e.credential_hash IS NOT NULL,
  CASE WHEN m.epoch=e.agent_epoch THEN m.expires_at END,
  COALESCE(m.epoch=e.agent_epoch AND m.expires_at>now(),false)
 FROM app_allocations a
+LEFT JOIN LATERAL (
+ SELECT min(at) FILTER (WHERE name='terminating') AS terminating_at,
+        min(at) FILTER (WHERE name IN ('terminated','absent')) AS terminal_at
+ FROM app_allocation_timeline WHERE allocation_id=a.allocation_id
+   AND a.state IN ('terminating','terminated','absent')
+   AND name IN ('terminating','terminated','absent')
+) lifecycle ON true
 LEFT JOIN app_worker_enrollment e ON e.allocation_id=a.allocation_id AND e.provider_ref=a.provider_ref
 LEFT JOIN app_members m ON m.member_id=a.allocation_id
 WHERE a.allocation_id=$1 AND a.org_revision_id IS NOT NULL`, id).Scan(
 		&st.Organization, &st.App, &st.Revision, &st.AllocationState, &st.AllocationUpdatedAt, &st.InnerCleanup, &st.ReleaseRequestedAt,
+		&st.TerminatingAt, &st.TerminalAt,
 		&st.ChallengeExpiresAt, &st.CredentialExpiresAt, &st.ArtifactGrantsAt, &st.ArtifactVerifiedAt,
 		&st.AgentEpoch, &st.VerifiedEpoch, &redeemed, &st.LeaseExpiresAt, &st.LeaseLive)
 	if errors.Is(err, pgx.ErrNoRows) {

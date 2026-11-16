@@ -179,6 +179,12 @@ workers start. The revised run fits within 12 vCPUs. Both sessions still join to
 the final usage export. The cleanup verifier checks the owning EC2 APIs when
 the tagging index still lists resource types observed in the first teardown.
 
+The new packet also captures the WebRTC worker's terminal status after recycle
+and relay closure. The [phase cost join](../verification/local-worker-phase-cost.md)
+uses directory timestamps and prices each observed worker interval once at the
+frozen estimate. This estimate excludes the shared staging infrastructure and the
+actual bill.
+
 The runner's original report is retained in the private local run directory.
 The later teardown verification found no live tagged EC2 instances, EBS volumes,
 VPC endpoints, or security group rules. The tagged NAT gateway was deleted and
