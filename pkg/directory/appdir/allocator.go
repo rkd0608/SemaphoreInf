@@ -141,6 +141,7 @@ type Provider interface {
 // PreparedRevisionProvider consumes the immutable organization release binding.
 type PreparedRevisionProvider interface {
 	Provider
+	PreparedWorkerCapabilities() PreparedWorkerCapabilities
 	CreatePreparedRevision(context.Context, CreateRequest) (CreateResult, error)
 }
 
@@ -256,7 +257,8 @@ type AllocatorConfig struct {
 
 // Pricing is an hourly price in micro-units of the operator's currency.
 type Pricing struct {
-	InstanceMicrosPerHour, GPUMicrosPerHour int64
+	InstanceMicrosPerHour int64 `json:"instance_micros_per_hour"`
+	GPUMicrosPerHour      int64 `json:"gpu_micros_per_hour"`
 }
 
 // Allocator creates, reconciles and releases provider allocations under a fenced lease.
@@ -269,6 +271,13 @@ type Allocator struct {
 func NewAllocator(ctx context.Context, cfg AllocatorConfig) (*Allocator, error) {
 	if cfg.Store == nil || cfg.Provider == nil || cfg.Cluster == "" || cfg.ID == "" || cfg.TTL <= 0 {
 		return nil, errors.New("appdir allocator: invalid config")
+	}
+	if cfg.CacheVolumesPerOrg > 0 {
+		prepared, ok := cfg.Provider.(PreparedRevisionProvider)
+		cache, supported := cfg.Provider.(CacheVolumeProvider)
+		if !ok || !prepared.PreparedWorkerCapabilities().CacheVolumes || !supported || cache.CacheVolumeZone() == "" {
+			return nil, errors.New("appdir allocator: organization cache volumes require volume support and a known zone")
+		}
 	}
 	if cfg.CallTimeout <= 0 {
 		cfg.CallTimeout = 2 * time.Minute
@@ -365,6 +374,13 @@ func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLim
 		} else {
 			v, err := artifactRevision(ctx, tx, rec.TenantID, rec.App, revision)
 			if err != nil {
+				return err
+			}
+			spec, err := appspec.Parse(v.Spec)
+			if err != nil {
+				return err
+			}
+			if err := CheckPreparedPlacement(a.cfg.Provider.(PreparedRevisionProvider), spec); err != nil {
 				return err
 			}
 			var prepared bool

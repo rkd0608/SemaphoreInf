@@ -11,3 +11,7 @@ dev = ["pytest==9.2.0", "semaphore-runner", "semaphore-adapters", "semaphore-ses
 semaphore-runner = { path = "../../runner", editable = true }
 semaphore-adapters = { path = "../../adapters", editable = true }
 semaphore-session-protocol = { path = "../../protocol", editable = true }
+
+[tool.pytest.ini_options]
+# The staging entry points also run directly as scripts from this directory.
+pythonpath = ["."]

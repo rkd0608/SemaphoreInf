@@ -24,11 +24,103 @@ type preparedFake struct {
 	revisions map[string]string
 }
 
+func (p *preparedFake) PreparedWorkerCapabilities() PreparedWorkerCapabilities {
+	return PreparedWorkerCapabilities{
+		VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true, UDPIngress: true,
+	}
+}
+
 func (p *preparedFake) CreatePreparedRevision(ctx context.Context, req CreateRequest) (CreateResult, error) {
 	p.mu.Lock()
 	p.revisions[req.AllocationID] = req.Revision
 	p.mu.Unlock()
 	return p.Create(ctx, req)
+}
+
+type placementCheckedFake struct {
+	*preparedFake
+	gpu  appspec.GPU
+	caps PreparedWorkerCapabilities
+}
+
+func (p *placementCheckedFake) PreparedWorkerCapabilities() PreparedWorkerCapabilities {
+	return p.caps
+}
+
+func (p *placementCheckedFake) CheckPreparedPlacement(spec appspec.Spec) error {
+	if spec.GPU != p.gpu {
+		return ErrPlacementUnavailable
+	}
+	return nil
+}
+
+func TestPgPreparedPlacementRefusesBeforeRecordingIntent(t *testing.T) {
+	provider := &placementCheckedFake{
+		preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}},
+		gpu:          appspec.GPU{Type: "H100", Count: 1},
+	}
+	provider.caps = provider.preparedFake.PreparedWorkerCapabilities()
+	f := newPreparedFleetWith(t, provider)
+	view, err := f.s.OrgApp(f.ctx, f.key, f.org, fleetApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := f.spec
+	media.Protocol = "webrtc"
+	media.WebRTC = &appspec.WebRTC{ICEUDPPort: 40000}
+	candidate, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp,
+		"incompatible-profile", f.specJSON(media), f.digest(media), nil, f.proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.prepare(candidate.RevisionID)
+	if _, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, fleetApp, view.ActiveRevision, 2); !errors.Is(err, ErrPlacementUnavailable) {
+		t.Fatalf("explicit active placement: %v", err)
+	}
+	if _, err := f.alloc.AllocateCandidateSurge(f.ctx, f.org, fleetApp, candidate.RevisionID, 2); !errors.Is(err, ErrPlacementUnavailable) {
+		t.Fatalf("explicit candidate placement: %v", err)
+	}
+	report, err := ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Unallocatable != 2 || report.Allocated != 0 || report.CandidateAllocated != 0 {
+		t.Fatalf("scale with incompatible profile: %+v %v", report, err)
+	}
+	provider.gpu = appspec.GPU{}
+	eligible := provider.caps
+	for _, tc := range []struct {
+		name    string
+		disable func(*PreparedWorkerCapabilities)
+	}{
+		{"VM isolation", func(c *PreparedWorkerCapabilities) { c.VMIsolation = false }},
+		{"private network", func(c *PreparedWorkerCapabilities) { c.PrivateNetwork = false }},
+		{"worker identity", func(c *PreparedWorkerCapabilities) { c.InstanceIdentity = false }},
+		{"pinned image", func(c *PreparedWorkerCapabilities) { c.CustomImages = false }},
+	} {
+		provider.caps = eligible
+		tc.disable(&provider.caps)
+		if _, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, fleetApp, view.ActiveRevision, 2); !errors.Is(err, ErrPlacementUnavailable) {
+			t.Fatalf("placement without %s: %v", tc.name, err)
+		}
+	}
+	provider.caps = eligible
+	provider.caps.UDPIngress = false
+	if _, err := f.alloc.AllocateCandidateSurge(f.ctx, f.org, fleetApp, candidate.RevisionID, 2); !errors.Is(err, ErrPlacementUnavailable) {
+		t.Fatalf("WebRTC candidate without UDP: %v", err)
+	}
+	volumeConfig := f.alloc.cfg
+	volumeConfig.CacheVolumesPerOrg = 1
+	if _, err := NewAllocator(f.ctx, volumeConfig); err == nil {
+		t.Fatal("accepted cache-volume config on a provider without volume support")
+	}
+	var allocations int
+	if err := f.s.pool.QueryRow(f.ctx, "SELECT count(*) FROM app_allocations").Scan(&allocations); err != nil ||
+		allocations != 0 || len(provider.revisions) != 0 {
+		t.Fatalf("placement refusal wrote an intent or reached provider: %d %d %v", allocations, len(provider.revisions), err)
+	}
+	// A WebSocket revision needs no UDP capability.
+	alloc, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, fleetApp, view.ActiveRevision, 2)
+	if err != nil || alloc.Ref == "" || provider.revisions[alloc.ID] != view.ActiveRevision {
+		t.Fatalf("matching profile did not launch the exact revision: %+v %v", alloc, err)
+	}
 }
 
 // preparedFleet is one organization app served by prepared revisions on real PostgreSQL.
@@ -62,7 +154,8 @@ func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *prep
 	ctx := t.Context()
 	const migrations = "../../../infra/migrations/"
 	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
-		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql", migrations+"0045_prepared_fleet_order.sql"); err != nil {
+		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql", migrations+"0045_prepared_fleet_order.sql",
+		migrations+"0051_worker_private_route.sql"); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := s.IssueLocalIdentity(ctx, "fleet-owner", "fleet-owner@example.test")

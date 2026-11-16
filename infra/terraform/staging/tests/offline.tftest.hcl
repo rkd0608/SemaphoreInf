@@ -1,0 +1,128 @@
+mock_provider "aws" {
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
+      domain_validation_options = [{
+        domain_name           = "stage.example.com"
+        resource_record_name  = "_x.stage.example.com."
+        resource_record_type  = "CNAME"
+        resource_record_value = "_y.acm-validations.aws."
+      }]
+    }
+  }
+  mock_resource "aws_acm_certificate_validation" {
+    defaults = {
+      certificate_arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
+    }
+  }
+  mock_resource "aws_eip" {
+    defaults = { public_ip = "203.0.113.25" }
+  }
+  mock_resource "aws_instance" {
+    defaults = { private_ip = "10.42.0.25" }
+  }
+  mock_resource "aws_vpc_endpoint" {
+    defaults = { prefix_list_id = "pl-0123456789abcdef0" }
+  }
+  mock_resource "aws_db_instance" {
+    defaults = {
+      address = "db.stage.example.com"
+      master_user_secret = [{
+        secret_arn = "arn:aws:secretsmanager:us-east-1:012345678901:secret:rds-stage-ABC123"
+      }]
+    }
+  }
+  mock_resource "aws_lb" {
+    defaults = {
+      arn      = "arn:aws:elasticloadbalancing:us-east-1:012345678901:loadbalancer/app/stage/0123456789abcdef"
+      dns_name = "stage.us-east-1.elb.amazonaws.com"
+      zone_id  = "Z35SXDOTRQ7X7K"
+    }
+  }
+  mock_resource "aws_lb_listener" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:us-east-1:012345678901:listener/app/stage/0123456789abcdef/0123456789abcdef"
+    }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:us-east-1:012345678901:targetgroup/stage/0123456789abcdef"
+    }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::012345678901:role/staging-test"
+    }
+  }
+  mock_resource "aws_ecr_repository" {
+    defaults = {
+      arn            = "arn:aws:ecr:us-east-1:012345678901:repository/w0-test-fixtures"
+      repository_url = "012345678901.dkr.ecr.us-east-1.amazonaws.com/w0-test-fixtures"
+    }
+  }
+}
+
+variables {
+  account_id              = "012345678901"
+  region                  = "us-east-1"
+  availability_zones      = ["us-east-1a", "us-east-1b"]
+  run_id                  = "w0-test"
+  public_zone_id          = "Z0123456789ABCDEFGHIJ"
+  turn_hostname           = "turn.staging.example.com"
+  operator_cidr           = "198.51.100.1/32"
+  relay_ami               = "ami-0123456789abcdef0"
+  relay_instance_type     = "t3.small"
+  turn_ports              = { first = 45000, last = 45007 }
+  worker_ice_port         = 50000
+  worker_ingress_port     = 18443
+  api_hostname            = "api.staging.example.com"
+  postgres_version        = "17.6"
+  postgres_instance_class = "db.t4g.medium"
+  service_instance_type   = "t3.small"
+}
+
+run "public_edge_private_control_and_database" {
+  command = apply
+
+  assert {
+    condition     = !aws_lb.api["public"].internal && aws_lb.api["internal"].internal && aws_route53_record.api["public"].zone_id == var.public_zone_id && aws_route53_record.api["internal"].zone_id == aws_route53_zone.api_private.zone_id
+    error_message = "The API hostname uses split DNS and distinct public and private load balancers."
+  }
+  assert {
+    condition     = alltrue([for rule in aws_lb_listener_rule.sessions : rule.listener_arn == aws_lb_listener.api["public"].arn]) && length(aws_lb_listener_rule.sessions) == 2 && aws_vpc_security_group_egress_rule.worker_to_api.referenced_security_group_id == aws_security_group.edge["internal"].id
+    error_message = "Only the public listener routes session paths; private workers dial the internal API."
+  }
+  assert {
+    condition     = aws_db_instance.staging.manage_master_user_password && aws_db_instance.staging.storage_encrypted && aws_db_instance.staging.multi_az && !aws_db_instance.staging.publicly_accessible && aws_db_instance.staging.backup_retention_period > 0
+    error_message = "RDS must manage the password, encrypt storage, keep backups and stay private across zones."
+  }
+  assert {
+    condition     = length(aws_instance.service) == 4 && aws_instance.service["gateway-a"].subnet_id != aws_instance.service["gateway-b"].subnet_id && length(aws_vpc_security_group_ingress_rule.database) == 3
+    error_message = "The API and controller are separate hosts, with two gateways in distinct zones and scoped database access."
+  }
+  assert {
+    condition     = length(aws_vpc_endpoint.registry) == 2 && alltrue([for endpoint in aws_vpc_endpoint.registry : endpoint.private_dns_enabled]) && jsondecode(aws_iam_role_policy.worker_pull.policy).Statement[1].Resource == aws_ecr_repository.fixtures.arn && aws_ecr_repository.fixtures.image_tag_mutability == "IMMUTABLE"
+    error_message = "Workers pull from the run's immutable ECR repository over private endpoints."
+  }
+}
+
+run "w0_staging_turn_foundation" {
+  command = apply
+
+  assert {
+    condition     = length(aws_route_table.workers.route) == 0 && alltrue([for subnet in aws_subnet.workers : !subnet.map_public_ip_on_launch])
+    error_message = "Workers have private addresses and no default route."
+  }
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.ssm_https["relay"].referenced_security_group_id == module.turn.security_group_id && alltrue([for endpoint in aws_vpc_endpoint.ssm : endpoint.private_dns_enabled])
+    error_message = "The relay can reach SSM on the VPC's private DNS path."
+  }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.artifacts.restrict_public_buckets && aws_s3_bucket_versioning.artifacts.versioning_configuration[0].status == "Enabled"
+    error_message = "Bootstrap artifacts are private and versioned."
+  }
+  assert {
+    condition     = output.relay_settings.control_url == "http://10.42.0.25:8099" && output.relay_settings.hostname == var.turn_hostname && output.relay_settings.worker_ice_port == var.worker_ice_port
+    error_message = "The root passes the same private control URL and exact worker ICE port to the run."
+  }
+}

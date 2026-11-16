@@ -70,9 +70,14 @@ func newStubLauncher(t *testing.T, reply func(url.Values) (int, string, error)) 
 	return l, stub
 }
 
-func preparedRequest() appdir.CreateRequest {
+func preparedRequest(t *testing.T) appdir.CreateRequest {
+	t.Helper()
+	spec, err := os.ReadFile("../../../apps/examples/echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return appdir.CreateRequest{
-		AllocationID: "cluster-a-0123456789abcdef", Cluster: "cluster-a", App: "echo",
+		AllocationID: "cluster-a-0123456789abcdef", Cluster: "cluster-a", App: "echo", Spec: spec,
 		Organization: "org_1", Revision: "rev_1", ArtifactSHA256: strings.Repeat("b", 64),
 		ResolvedImage: &appspec.ResolvedImage{Reference: "python@sha256:" + strings.Repeat("c", 64)},
 	}
@@ -82,7 +87,7 @@ func TestLauncherRunsOnePinnedPrivateWorkerWithCredentialFreeUserData(t *testing
 	l, stub := newStubLauncher(t, func(url.Values) (int, string, error) {
 		return 200, "<RunInstancesResponse><instancesSet><item><instanceId>i-0123456789abcdef0</instanceId></item></instancesSet></RunInstancesResponse>", nil
 	})
-	req := preparedRequest()
+	req := preparedRequest(t)
 	got, err := l.CreatePreparedRevision(t.Context(), req)
 	if err != nil || got.Ref != "i-0123456789abcdef0" || got.Endpoint != "" {
 		t.Fatalf("create: %+v %v", got, err)
@@ -156,7 +161,7 @@ func TestLauncherRunsOnePinnedPrivateWorkerWithCredentialFreeUserData(t *testing
 
 func TestLauncherRefusesNonPreparedRequestsAndProfiles(t *testing.T) {
 	l, stub := newStubLauncher(t, func(url.Values) (int, string, error) { return 500, "", nil })
-	if _, err := l.Create(t.Context(), preparedRequest()); !errors.Is(err, appdir.ErrNotCreated) {
+	if _, err := l.Create(t.Context(), preparedRequest(t)); !errors.Is(err, appdir.ErrNotCreated) {
 		t.Fatal("generic create was not refused")
 	}
 	for name, edit := range map[string]func(*appdir.CreateRequest){
@@ -165,7 +170,7 @@ func TestLauncherRefusesNonPreparedRequestsAndProfiles(t *testing.T) {
 		"generic agent token": func(r *appdir.CreateRequest) { r.AgentToken = "at_" + strings.Repeat("1", 64) },
 		"unsafe allocation":   func(r *appdir.CreateRequest) { r.AllocationID = "x'; rm -rf /" },
 	} {
-		req := preparedRequest()
+		req := preparedRequest(t)
 		edit(&req)
 		if _, err := l.CreatePreparedRevision(t.Context(), req); !errors.Is(err, appdir.ErrNotCreated) {
 			t.Fatalf("%s: %v", name, err)
@@ -207,10 +212,68 @@ func TestLauncherClassifiesOutcomesForTheAllocator(t *testing.T) {
 	}
 	for name, c := range cases {
 		l, _ := newStubLauncher(t, c.reply)
-		_, err := l.CreatePreparedRevision(t.Context(), preparedRequest())
+		_, err := l.CreatePreparedRevision(t.Context(), preparedRequest(t))
 		if err == nil || errors.Is(err, appdir.ErrNotCreated) != c.notCreated {
 			t.Fatalf("%s: %v (definitely not created: %v)", name, err, errors.Is(err, appdir.ErrNotCreated))
 		}
+	}
+}
+
+func TestCatalogPlacementRefusesIncompatibleAppsAndPinsZone(t *testing.T) {
+	l, stub := newStubLauncher(t, func(form url.Values) (int, string, error) {
+		if form.Get("Action") == "RunInstances" {
+			return 200, "<RunInstancesResponse><instancesSet><item><instanceId>i-0123456789abcdef0</instanceId></item></instancesSet></RunInstancesResponse>", nil
+		}
+		item := instanceXML("i-0123456789abcdef0", "running", "cluster-a-0123456789abcdef", "ami-0abc", "subnet-private")
+		item = strings.Replace(item, "</instanceId>", "</instanceId><placement><availabilityZone>us-east-1b</availabilityZone></placement>", 1)
+		return 200, describeXML("", item), nil
+	})
+	l.profile.AvailabilityZone = "us-east-1a"
+	caps := l.PreparedWorkerCapabilities()
+	if !caps.VMIsolation || !caps.PrivateNetwork || !caps.InstanceIdentity || !caps.CustomImages ||
+		caps.UDPIngress || caps.CacheVolumes || caps.Billing != (appdir.ProviderBilling{}) {
+		t.Fatalf("unexpected EC2 capabilities: %+v", caps)
+	}
+	webRTC := appspec.Spec{Protocol: "webrtc", WebRTC: &appspec.WebRTC{ICEUDPPort: 40001}}
+	if err := appdir.CheckPreparedPlacement(l, webRTC); !errors.Is(err, appdir.ErrPlacementUnavailable) {
+		t.Fatalf("WebRTC without ICE: %v", err)
+	}
+	l.profile.ICEUDPPort = 40000
+	if err := appdir.CheckPreparedPlacement(l, appspec.Spec{Protocol: "webrtc"}); !errors.Is(err, appdir.ErrPlacementUnavailable) {
+		t.Fatalf("WebRTC without app ICE: %v", err)
+	}
+	if err := appdir.CheckPreparedPlacement(l, webRTC); err != nil {
+		t.Fatalf("WebRTC with ICE: %v", err)
+	}
+	gpu := appspec.Spec{Protocol: "websocket", GPU: appspec.GPU{Type: "H100", Count: 1}}
+	if err := appdir.CheckPreparedPlacement(l, gpu); !errors.Is(err, appdir.ErrPlacementUnavailable) {
+		t.Fatalf("GPU app on a CPU profile: %v", err)
+	}
+	l.profile.GPU = gpu.GPU
+	if err := appdir.CheckPreparedPlacement(l, gpu); !errors.Is(err, appdir.ErrPlacementUnavailable) ||
+		!strings.Contains(err.Error(), "CPU revisions only") {
+		t.Fatalf("GPU request reached the CPU-only worker path: %v", err)
+	}
+	l.profile.GPU = appspec.GPU{}
+	req := preparedRequest(t)
+	missingSpec := req
+	missingSpec.Spec = nil
+	if _, err := l.CreatePreparedRevision(t.Context(), missingSpec); !errors.Is(err, appdir.ErrNotCreated) || len(stub.requests) != 0 {
+		t.Fatalf("EC2 launch without placement inputs: %v", err)
+	}
+	withCache := req
+	withCache.CacheVolume = &appdir.CacheVolumeLease{ID: "cv_not-supported"}
+	if _, err := l.CreatePreparedRevision(t.Context(), withCache); !errors.Is(err, appdir.ErrPlacementUnavailable) || len(stub.requests) != 0 {
+		t.Fatalf("EC2 launch without cache volume support: %v", err)
+	}
+	if _, err := l.CreatePreparedRevision(t.Context(), req); err != nil || len(stub.requests) != 1 ||
+		stub.requests[0].Get("Placement.AvailabilityZone") != "us-east-1a" {
+		t.Fatalf("catalog launch did not pin the configured zone: %v", err)
+	}
+	_, expected := l.LaunchProfile()
+	got, found, err := l.InspectRef(t.Context(), "i-0123456789abcdef0")
+	if err != nil || !found || got.Placement == expected {
+		t.Fatalf("wrong-zone instance matched pinned placement: %+v %v", got, err)
 	}
 }
 

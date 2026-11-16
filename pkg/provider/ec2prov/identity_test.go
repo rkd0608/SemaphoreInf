@@ -35,13 +35,14 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 	}
 	verifier, err := NewIdentityVerifier(profile, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return creds, nil
-	}))
+	}), 18443, 18500)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := appdir.WorkerChallenge{
 		Allocation: "allocation-one", ProviderRef: "i-0123456789abcdef0", Nonce: "challenge", PublicKey: "fixture-key",
 		ExpiresAt: time.Now().Add(time.Minute),
+		ProfileID: profileID(profile.Image, profile.InstanceType, profile.Subnet, profile.SecurityGroup, profile.InstanceProfile),
 	}
 	proof, err := SignWorkerProof(t.Context(), profile.Region, q, creds)
 	if err != nil {
@@ -77,15 +78,21 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})
-	if err := verifier.VerifyWorker(t.Context(), q, proof); err != nil || calls != 2 {
-		t.Fatalf("exact worker profile rejected: %v", err)
+	wantRoute := appdir.WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
+	if route, err := verifier.VerifyWorker(t.Context(), q, proof); err != nil || calls != 2 || route != wantRoute {
+		t.Fatalf("exact worker profile or route rejected: %+v %v", route, err)
+	}
+	wrongAllocationProfile := q
+	wrongAllocationProfile.ProfileID = "ec2:another-profile"
+	if _, err := verifier.VerifyWorker(t.Context(), wrongAllocationProfile, proof); err == nil || calls != 2 {
+		t.Fatal("an allocation for another launch profile reached AWS")
 	}
 	wrongIdentity = true
-	if err := verifier.VerifyWorker(t.Context(), q, proof); err == nil || calls != 3 {
+	if _, err := verifier.VerifyWorker(t.Context(), q, proof); err == nil || calls != 3 {
 		t.Fatal("foreign worker identity reached the EC2 observer")
 	}
 	wrongIdentity, wrongProfile = false, true
-	if err := verifier.VerifyWorker(t.Context(), q, proof); err == nil || calls != 5 {
+	if _, err := verifier.VerifyWorker(t.Context(), q, proof); err == nil || calls != 5 {
 		t.Fatal("wrong EC2 launch profile accepted")
 	}
 	wrongProfile = false
@@ -99,7 +106,7 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 	}
 	for name, xml := range drifted {
 		workerNetworkXML = xml
-		if err := verifier.VerifyWorker(t.Context(), q, proof); err == nil {
+		if _, err := verifier.VerifyWorker(t.Context(), q, proof); err == nil {
 			t.Fatalf("worker with %s accepted", name)
 		}
 	}
@@ -107,7 +114,7 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 	calls = 5
 	changed := q
 	changed.Nonce = "another-challenge"
-	if err := verifier.VerifyWorker(t.Context(), changed, proof); err == nil || calls != 6 {
+	if _, err := verifier.VerifyWorker(t.Context(), changed, proof); err == nil || calls != 6 {
 		t.Fatal("different challenge accepted")
 	}
 	u, err := url.Parse(proof)
@@ -115,7 +122,7 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 		t.Fatal("invalid fixture proof URL")
 	}
 	u.Host = "sts.us-east-1.amazonaws.com.example.test"
-	if err := verifier.VerifyWorker(t.Context(), q, u.String()); err == nil || calls != 6 {
+	if _, err := verifier.VerifyWorker(t.Context(), q, u.String()); err == nil || calls != 6 {
 		t.Fatal("forwarded proof to a foreign endpoint")
 	}
 }

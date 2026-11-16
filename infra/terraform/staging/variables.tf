@@ -1,0 +1,77 @@
+variable "account_id" {
+  type        = string
+  description = "Expected AWS account for the staging run."
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "Provide the staging AWS account's twelve-digit ID."
+  }
+}
+
+variable "region" {
+  type        = string
+  description = "Region for this window."
+}
+
+variable "availability_zones" {
+  type        = tuple([string, string])
+  description = "Exactly two availability zones in the staging region."
+  validation {
+    condition     = length(distinct(var.availability_zones)) == 2
+    error_message = "Provide two distinct availability zones."
+  }
+}
+
+variable "run_id" {
+  type = string
+}
+
+variable "public_zone_id" {
+  type = string
+}
+
+variable "turn_hostname" {
+  type = string
+}
+
+variable "api_hostname" {
+  type = string
+}
+
+variable "postgres_version" {
+  type        = string
+  description = "Exact RDS PostgreSQL 17 release selected for the frozen window."
+}
+
+variable "postgres_instance_class" {
+  type = string
+}
+
+variable "service_instance_type" {
+  type = string
+}
+
+variable "operator_cidr" {
+  type        = string
+  description = "Approved staging browser and operator CIDR for W0."
+}
+
+variable "relay_ami" {
+  type        = string
+  description = "Pinned Amazon Linux 2023 x86_64 AMI with SSM, AWS CLI, Python and OpenSSL."
+}
+
+variable "relay_instance_type" {
+  type = string
+}
+
+variable "turn_ports" {
+  type = object({ first = number, last = number })
+}
+
+variable "worker_ice_port" {
+  type = number
+}
+
+variable "worker_ingress_port" {
+  type = number
+}

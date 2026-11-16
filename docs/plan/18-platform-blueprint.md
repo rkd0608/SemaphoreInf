@@ -45,8 +45,9 @@ precedence over earlier wording in this blueprint and in plan 01 where they diff
   states pods do not support UDP, the HTTP proxy cuts connections at 100 s, external ports change
   on reset, and a pod is itself a container, so the agent cannot run and replace the customer
   container. The provider-neutral worker layer ([PROV](#prov--provider-neutral-workers)) is
-  proposed; whether its provider contract narrows to "a machine" (the pattern Modal uses across
-  20+ clouds: own runtime, own network edge, own identity) is an **open decision**.
+  uses a narrow machine boundary as of 2026-11-16. SemaphoreInf owns enrollment and private
+  route policy. The first EC2 implementation uses instance identity, SSM and VPC routing.
+  [ADR-082](../adr/0082-machine-provider-boundary.md)
 - **Paused engine work.** The MiniCPM-o engine patches do not carry forward into the
   model-agnostic platform. Their ideas (resident release, playback ledger, checkpoints) inform the
   opt-in runtime SDK and REC items.
@@ -382,12 +383,13 @@ while detached. Cloud and GPU faults await the approved hosted runs.
 
 ### PROV — Provider-neutral workers
 
-Proposed 2026-11-14; scope pending the open provider decision in §1. Already provider-neutral:
+Proposed 2026-11-14. The narrow machine boundary was accepted on 2026-11-16 in
+[ADR-082](../adr/0082-machine-provider-boundary.md). Already provider-neutral:
 the allocator boundary (`Provider`, `PagedLister`, `Inspector`, `ProfiledProvider`,
 `ChildInventory`, `CacheVolumeProvider`), the ledger, enrollment challenges, artifacts and
-gateway ingress. EC2 is hardcoded in the controller's `--provider docker|exec|ec2` switch and its
-environment-built profile, the worker's `--identity ec2|local-test` switch, the SSM enrollment
-relay, launcher user data, the Amazon Linux image recipe and the Terraform.
+gateway ingress. The controller has a provider registry and named EC2 profiles.
+The first worker identity proof, SSM enrollment channel, Amazon Linux image recipe,
+and VPC route remain EC2 implementations.
 
 | Provider (prices listed 2026-11-14, re-verify at freeze) | Unit | Fit |
 |---|---|---|
@@ -396,10 +398,12 @@ relay, launcher user data, the Amazon Linux image recipe and the Terraform.
 | Lambda | VM, 1×H100, about $4–4.80/h | VMs with an API; on-demand capacity often sold out |
 | RunPod pods | Container, H100 PCIe about $2.89/h | Rejected (§1) |
 
-- [ ] **PROV-01 — Provider registry and profile catalog.** Typed, validated provider configuration and an operator catalog (provider, region and zone, instance type, GPU model and count, image, network, declared price). A spec's GPU request matches a profile exactly; no match is an explicit refusal, never a substitute. Adding a provider is one adapter and one configuration block.
-- [ ] **PROV-02 — Capabilities and placement check.** Providers declare VM isolation, UDP ingress, private network, instance identity, custom images, volumes and billing granularity. An app is never placed where it cannot be served (for example WebRTC needs UDP).
+- [x] **PROV-01 — Provider registry and profile catalog, local.** The controller registers Docker, exec, and EC2 constructors and accepts a typed named EC2 profile per cluster. Its declared price flows into reservations. PostgreSQL verified that incompatible revisions create zero intents and make zero provider calls. Simulated EC2 verified the requested zone and refused a mismatched observation. Hosted profile and GPU slot qualification remain in CORE-06 and CORE-02b/c. [ADR-080](../adr/0080-provider-profile-catalog.md) · [Verification](../verification/local-provider-profile-catalog.md)
+- [x] **PROV-02 — Capability declarations and placement, local.** Prepared adapters declare VM isolation, private networking, verified worker identity, pinned worker images, UDP, cache volumes, and the profile's declared billing granularity. Incompatible active and staged revisions failed before intent in PostgreSQL. WebSocket succeeded on a profile that refused WebRTC without UDP. A configured cache requires actual volume support. Live network and device qualification remains in CORE-06. [ADR-081](../adr/0081-prepared-worker-capabilities.md) · [Verification](../verification/local-provider-capabilities.md)
 - [ ] **PROV-03 — Worker identity and enrollment channel.** A registered control-plane verifier and worker prover per provider; the enrollment channel as an interface (SSM is the EC2 implementation). Providers without an identity document use an allocation-bound launch credential plus independent inspection through the provider API.
-- [ ] **PROV-04 — Worker connectivity.** Each provider supplies the worker's control URL and the private ingress address the gateways dial. EC2 uses the VPC. A cross-provider private path (for example a WireGuard overlay to gateways and relay in the same region) is designed now and built with the second provider.
+  - [x] **Local recorded-profile verifier routing and EC2 enrollment channel, 2026-11-16.** The broker chooses the verifier from the allocation ledger and rechecks the recorded profile before credential issuance. EC2 refuses a profile mismatch before calling AWS. The registered worker prover and SSM channel passed the compatibility tests, and a compiled CPU worker enrolled and became ready. Portable bootstrap remains open. [Verification](../verification/local-worker-identity-routing.md)
+- [ ] **PROV-04 — Worker connectivity.** SemaphoreInf configures the worker control URL and authorizes the gateway and TURN destinations using independently verified machine facts. EC2 uses its VPC and the configured ingress ports. Qualify the private TCP and UDP paths in staging. Build any additional private transport with the second provider under ADR-082.
+  - [x] **Local EC2 route binding, 2026-11-16.** Enrollment binds the independently observed private IP and the configured TCP and UDP ports to the verified allocation. Join and claim refused different destinations, including another ICE UDP port. PostgreSQL, simulated EC2, the compiled Docker worker and focused race checks passed. [Verification](../verification/local-worker-private-route.md)
 - [ ] **PROV-05 — One worker bootstrap, many images.** Agent digest check, container runtime, NVIDIA toolkit and CDI, init-process check; one image builder per provider, EC2 first.
 - [ ] **PROV-06 — Typed provider errors.** Capacity unavailable, quota, ambiguous outcome, invalid profile; consumed by CORE-05b and OPS-04.
 - [ ] **PROV-07 — Provider conformance kit.** Reusable contract tests and the CORE-05e fault matrix against each adapter's recorded fake, plus a scripted live smoke (create, list, inspect, terminate, teardown by tag) for paid windows.
@@ -452,7 +456,7 @@ production shape in [plan 16 §5](16-production-backend.md).
 1. CORE-04's local gate passed on 2026-11-16, including detached rollout and opt-in WebSocket
    playback accounting. It follows the local OPS-03/04, OPS-01/02, CORE-02c container,
    CORE-05b/05d, and CLI-07/08 slices.
-2. Build PROV-01 through PROV-07 in order, with the provider contract decision before PROV-03/04.
+2. Build PROV-01 through PROV-07 in order. Apply the narrow machine boundary from ADR-082 to PROV-03/04.
    Add OPS-06 per-hop and client timing, OPS-07 waste accounting, and the initial OPS-08 telemetry
    store before W0/W1. Integrate collection and retention into STAGE-01. Start CORE-06a desk work
    early because of the GPU quota lead time.
@@ -467,15 +471,28 @@ production shape in [plan 16 §5](16-production-backend.md).
    defined staging targets. Enable billed guarantees after the pilot confirms usage and credit
    treatment.
 
+**First live test.** W0 runs one CPU session over each transport in the staging account.
+The [older hosted CPU draft](../verification/ec2-cpu-worker-run-draft-20261113.md)
+provides offline Terraform and a dry-run teardown baseline for the WebSocket path.
+W0 still needs the staging deployment and release, the public TURN and private UDP route,
+and the initial OPS-06/07/08 observation joins. Freeze the AWS account and region, Route 53
+domain, PKCE S256 OIDC client and teardown plan before deployment. The user removed the
+spending cap for W0 on 2026-11-16. Record its cost as evidence. The GPU worker,
+GPU quota qualification and second provider have their own later windows.
+
 - [ ] **STAGE-01 — Staging environment.** Terraform in the staging account, every resource tagged with environment and window: public, control and worker networks with private endpoints; managed PostgreSQL with failover, automated backups and point-in-time restore, snapshot kept between windows; API, two or more durable gateways and a fenced controller as separate deployments behind public and internal load balancers; KMS-backed secret delivery (CORE-02e); a private registry with scoped worker pulls (CLI-05); the public TURN relay host (CORE-03d: public UDP address, its own TURN-over-TLS certificate because per-session ports rule out a load-balancer listener per port, worker rule admitting the ICE UDP port only from the relay); sign-in through the user's OIDC client (CORE-01a); metrics store, dashboards and alerts (OPS-04); versioned release with migration, upgrade and rollback (QA-01); load generators in-region and in a second region; AWS Budgets alarms and tag-verified teardown.
-- [ ] **STAGE-02 — Window rehearsal (W0).** Bring staging up from code and the kept snapshot. Run one session per transport and verify that client timing, usage, cost and telemetry records join. Tear down and verify by tag. Paid approval required.
+  - [x] **Staging network and TURN bootstrap, offline, 2026-11-16.** The account-pinned staging root wires the TURN host, Elastic IP, Route 53, exportable ACM certificate, private SSM endpoints, and scoped gateway and worker rules. The bootstrap passed a fixture for pinned executable and TLS validation. API ingress, service deployments, and the live run remain open. [Staging root and checks](../../infra/terraform/staging/README.md)
+  - [x] **API edge, database, registry and role startup, offline, 2026-11-16.** The Terraform root defines split-DNS ingress, the API and controller hosts, two gateway hosts, private Multi-AZ PostgreSQL, and scoped private ECR pulls. Bootstrap and W0 usage/worker evidence joins passed local fixtures. The full runner and live exercise remain open. [Staging root and checks](../../infra/terraform/staging/README.md)
+  - [x] **W0 runner and release pack, local, 2026-11-16.** Read-only plan freeze, both fixture archives, and a simulated bring-up-to-teardown pass. Chrome locally verified the selected TURN path and both decoded colors. The live W0 box stays open until AWS evidence is recorded. [W0 launch and verification](../../infra/terraform/staging/README.md)
+- [ ] **STAGE-02 — Window rehearsal (W0).** Bring staging up from code and the kept snapshot if one exists. Run one session per transport and verify that client timing, usage, cost and telemetry records join. Tear down and verify by tag. The user authorized proceeding on 2026-11-16.
 - [ ] **STAGE-03 — CPU fleet window (W1).** CORE-06b plus REL-04 and OPS-05 on CPU workers. Exercise production-shaped load, overload to twice capacity, scaling, rollout and rollback on both transports, faults one at a time, a four-hour soak, teardown and bill reconciliation. Measure paired direct and platform overhead, warm admission and queueing, client-visible quality and usage drift.
 - [ ] **STAGE-04 — GPU windows (W2, W3).** Run the CORE-06c single-GPU canary with a real voice model, registry image, and a weight artifact prepared before container startup. Then exercise the CORE-06d two-VM fleet under load. Report per-phase costs, useful minutes per GPU-hour, GPU memory and utilization, cold starts by cache condition, and matched capacity and warm-floor results. The lead customer workload is open.
 - [ ] **STAGE-05 — Comparisons (W4).** SemaphoreInf on EC2 against SemaphoreInf on the PROV-08 adapter, and against two or three competitors on the same model, GPU class and workload, after a desk check of each one's terms on publishing benchmarks.
 
-Metrics, workloads, pass criteria and recording rules for every window are in the
-[campaign plan](../verification/stress-campaign-plan-20261114.md). Each window needs its own
-frozen plan, cost estimate, explicit approval and fresh process-only credentials.
+[Testing 18](testing-18.md) is the standing end-to-end test plan and session log.
+The [campaign plan](../verification/stress-campaign-plan-20261114.md) gives the load profiles
+and proposed thresholds. Each window needs its own frozen plan, cost estimate, explicit
+approval and fresh process-only credentials.
 
 ### INTEL — Model-agnostic platform intelligence
 
@@ -564,7 +581,7 @@ Build an **optional Python authoring SDK** over the existing adapter boundaries 
 
 - [ ] **QA-01 — Preserve existing entry points and data.** Use additive migrations and test against existing local and legacy data. Preserve current app specs and session URLs during rollout. Backfill stable app/revision identity before switching hosted routing. Test clean install, upgrade, interruption, rollback, and repeated reconciliation. Record which API, CLI, and data-plane path was actually exercised.
 - [ ] **QA-02 — Keep thresholds attached to evidence.** Carry forward the original qualification thresholds at their original scope. For each new workload, freeze latency, cadence, duration, reconnect, memory, concurrency, throughput, success, quality, and cost targets before running it. Preserve the exact failed run when a correction changes the next test. A model, image, driver, transport, or hardware change must be evaluated for requalification.
-- [ ] **QA-03 — Settle each paid run.** Require an immutable plan, explicit plan-specific approval, single-use launch authorization, approved allowance, fresh process-only credentials, and pre-launch registration of every owned resource. Stop and reconcile on failure or ambiguity. Record inner and outer cleanup separately and retain unknowns until resolved. Historical reserved compute is **$254.309999**. Actual billing and image-build charges require separate evidence.
+- [ ] **QA-03 — Settle each paid run.** Require an immutable plan, run authorization, fresh process-only credentials, and pre-launch registration of owned resources. Apply the approved allowance and single-use authorization process for GPU windows. The user directed that W0 omit a spending cap. Stop and reconcile on failure or ambiguity. Record inner and outer cleanup separately and retain unknowns until resolved. Historical reserved compute is **$254.309999**. Actual billing and image-build charges require separate evidence.
 - [ ] **QA-04 — Review the complete release claim.** Verify full CLI workflow, exact release identity, two transports, three real workloads, same-worker continuity, sustained session, reliability envelope, independent onboarding, and pilot conditions. Publish the supported limits and explicit failure semantics. Close a checklist item only with its matching evidence.
 
 **First engineering slice:** publish this checklist under **CLI-01**, then build the local transactional grant path under **CORE-01c through CORE-01f** using the current PostgreSQL authority and real CPU WebSocket fixture. Build hosted identity and the matching CLI surfaces under **CORE-01a**, **CORE-01b**, and **CLI-03** through that same authority. Continue through the proof sequence above. Each subsequent chat resumes from the next unchecked item whose prerequisites are met.

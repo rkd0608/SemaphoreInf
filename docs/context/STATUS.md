@@ -1,5 +1,47 @@
 # Implementation and evidence snapshot
 
+**First AWS rehearsal readiness, 2026-11-16:** W0 is the first production-shaped
+run, with one CPU session over WebSocket and one over WebRTC. The older operator-only
+WebSocket infrastructure and run orchestrator have offline proofs. W0 still needs
+STAGE-01 and the initial timing, waste and telemetry joins. The user supplied the
+staging AWS, Route 53 and Auth0 inputs. Public checks confirmed DNS delegation and
+the Auth0 issuer's PKCE S256 capability. The user authorized W0 without a
+spending cap. Freeze the release and collect process-only credentials at launch.
+Single-GPU qualification follows in W2.
+[Testing 18](../plan/testing-18.md) records owner inputs, scenarios, and strict
+observation rules. No hosted stress session has run.
+
+**Staging infrastructure and role startup, 2026-11-16:** the account-pinned
+Terraform root defines the relay, split-DNS API edge, API and controller hosts,
+two gateways, private Multi-AZ PostgreSQL and ECR. Local checks covered IAM,
+network paths, role-scoped secrets and binary pins. The W0 runner passed simulated
+release, evidence joins and cleanup across both fixtures. A separate local
+Chrome test verified TURN path evidence and decoded frame changes. The packaged
+release is available in `dist/w0-assets-20261116`. Awaiting temporary AWS access,
+the Auth0 tester ID and runtime secret for the first live attempt.
+[Staging root and checks](../../infra/terraform/staging/README.md)
+
+**EC2 private route (PROV-04 local slice), 2026-11-16:** the enrollment broker
+records the independently inspected private IPv4 address and operator-configured
+ports when issuing the worker credential. PostgreSQL refused a different host
+or ingress port, and the WebRTC route test refused a different UDP port. The
+compiled CPU worker remained compatible in local Docker. AWS VPC reachability
+and public TURN are unverified. [Verification](../verification/local-worker-private-route.md)
+
+**Prepared placement and first enrollment slice (PROV-02/03 local), 2026-11-16:** the
+allocator requires the prepared worker capabilities before intent and refuses WebRTC
+without private UDP. The enrollment broker selects and fences the verifier using the
+allocation's recorded profile. The project adopts the narrow machine provider boundary
+and uses EC2 identity, SSM and VPC for the first implementation. Portable bootstrap and
+hosted routing remain open.
+[Placement proof](../verification/local-provider-capabilities.md) · [Enrollment proof](../verification/local-worker-identity-routing.md) · [ADR-082](../adr/0082-machine-provider-boundary.md)
+
+**Provider registry and profile catalog (PROV-01 local), 2026-11-16:** controllers can
+select one named, validated EC2 profile per cluster with declared pricing. PostgreSQL
+verified exact recipe selection and refusal before allocation. Simulated EC2 verified
+the configured availability zone and the WebRTC UDP requirement. Live EC2 and GPU
+qualification remain open. [Verification](../verification/local-provider-profile-catalog.md)
+
 **Resident reconnect (CORE-04 local gate), 2026-11-16:** opt-in WebSocket and
 WebRTC sessions retain one worker slot and usage clock during confirmed detach. Chrome
 negotiated fresh ICE with a second gateway after the old TURN relay closed. A fresh

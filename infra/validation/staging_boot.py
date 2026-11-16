@@ -1,0 +1,180 @@
+"""Upload the frozen W0 bootstrap inputs and start separately scoped staging roles."""
+
+import hashlib
+import json
+import secrets
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def digest(path: Path) -> str:
+    """Hash one frozen bootstrap artifact."""
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_secret: str) -> None:
+    """Bootstrap the role hosts via the runner's AWS and SSM interfaces.
+
+    The caller owns approval, deadline, run registration, and teardown. Secrets
+    travel on stdin. SSH and Terraform state are outside this handoff.
+    """
+    inputs, outputs = run.inputs, run.outputs
+    for path, expected in (
+        (run.binary, inputs["agent_sha256"]),
+        (cli, inputs["cli_sha256"]),
+        (rds_ca, inputs["rds_ca_sha256"]),
+    ):
+        if digest(path) != expected:
+            raise ValueError(f"staging artifact digest mismatch: {path.name}")
+    if not oidc_secret:
+        raise ValueError("staging Auth0 client secret is required")
+
+    bucket = outputs["artifact_bucket"]
+    control = outputs["control_settings"]
+    relay = outputs["relay_settings"]
+    run_id, region = inputs["run_id"], inputs["region"]
+    worker = {
+        "SEMA_WORKER_EC2_REGION": region,
+        "SEMA_WORKER_EC2_ACCOUNT": inputs["account_id"],
+        "SEMA_WORKER_EC2_AMI": worker_ami,
+        "SEMA_WORKER_EC2_ZONE": control["worker_zone"],
+        "SEMA_WORKER_EC2_TYPE": inputs["worker_instance_type"],
+        "SEMA_WORKER_EC2_SUBNET": control["worker_subnet"],
+        "SEMA_WORKER_EC2_VPC": control["worker_vpc"],
+        "SEMA_WORKER_EC2_INSTANCE_PROFILE": control["worker_profile"],
+        "SEMA_WORKER_EC2_SECURITY_GROUP": control["worker_group"],
+        "SEMA_EC2_INGRESS_PORT": str(control["worker_port"]),
+        "SEMA_EC2_ICE_UDP_PORT": str(relay["worker_ice_port"]),
+    }
+    api = {
+        **worker,
+        "SEMA_APP_ADMIN_TOKEN": secrets.token_hex(32),
+        "SEMA_APP_SECRET_KEY": secrets.token_hex(32),
+        "SEMA_APP_ORG_SECRET_KEY": secrets.token_hex(32),
+        "SEMA_OIDC_ISSUER": inputs["oidc_issuer"],
+        "SEMA_OIDC_CLIENT_ID": inputs["oidc_client_id"],
+        "SEMA_OIDC_CLIENT_SECRET": oidc_secret,
+        "SEMA_OIDC_PILOT_SUBJECTS": json.dumps(inputs["oidc_pilot_subjects"]),
+        "SEMA_PUBLIC_ORIGIN": control["api_origin"],
+    }
+
+    def put_secret(name: str, value: str) -> None:
+        if len(value.encode()) > 4096:
+            raise ValueError(f"staging parameter exceeds the standard tier limit: {name}")
+        payload = json.dumps(
+            {
+                "Name": f"/semaphore/{run_id}/{name}",
+                "Value": value,
+                "Type": "SecureString",
+                "Overwrite": False,
+                "Tags": [{"Key": "semaphore:run", "Value": run_id}],
+            }
+        ).encode()
+        try:
+            run.aws("ssm", "put-parameter", "--cli-input-json", "file:///dev/stdin", stdin=payload)
+        except Exception:
+            raise RuntimeError(f"failed to store staging parameter: {name}") from None
+
+    def pem(path: Path, *names: str) -> dict:
+        return {name: (path / name).read_text() for name in names}
+
+    with tempfile.TemporaryDirectory(prefix="sema-w0-ingress-") as directory:
+        ca, gateway = Path(directory) / "ca", Path(directory) / "gateway"
+        for cmd in (
+            ["init", "--dir", str(ca), "--days", "1"],
+            ["gateway-cert", "--ca-dir", str(ca), "--out-dir", str(gateway), "--days", "1"],
+        ):
+            subprocess.run(
+                [str(cli.resolve()), "ingress-ca", *cmd],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                timeout=15,
+            )
+        put_secret(
+            "api-runtime",
+            json.dumps(
+                {
+                    "environment": api,
+                    "files": pem(ca, "ca.pem", "ca-key.pem"),
+                }
+            ),
+        )
+        put_secret(
+            "gateway-runtime",
+            json.dumps(
+                {
+                    "environment": {},
+                    "turn_control_url": relay["control_url"],
+                    "files": pem(gateway, "ca.pem", "gateway.pem", "gateway-key.pem"),
+                }
+            ),
+        )
+    put_secret(
+        "controller-runtime",
+        json.dumps(
+            {
+                "environment": {
+                    **worker,
+                    "SEMA_EC2_CONTROL_URL": control["api_origin"],
+                    "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
+                    "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
+                    "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
+                },
+                "instance_hourly_cost_micros": inputs["worker_hourly_cost_micros"],
+            }
+        ),
+    )
+    put_secret("turn-control-token", secrets.token_hex(32))
+
+    for path, key in ((run.binary, "sema-app"), (rds_ca, "rds-ca.pem")):
+        run.aws("s3", "cp", "--only-show-errors", str(path), f"s3://{bucket}/bootstrap/{key}")
+    run.aws(
+        "s3",
+        "cp",
+        "--only-show-errors",
+        "--recursive",
+        str(ROOT / "infra/migrations"),
+        f"s3://{bucket}/bootstrap/migrations/",
+    )
+
+    def start(instance: str, script: str, env: dict) -> None:
+        assignments = [f"export {key}={shlex.quote(str(value))}" for key, value in env.items()]
+        command = "\n".join([*assignments, (ROOT / "infra/staging" / script).read_text()])
+        run.ssm(instance, command)
+
+    common = {
+        "RUN_ID": run_id,
+        "REGION": region,
+        "BUCKET": bucket,
+        "AGENT_SHA256": inputs["agent_sha256"],
+    }
+    start(
+        outputs["turn_instance_id"],
+        "turn-bootstrap.sh",
+        {
+            **common,
+            "TURN_HOSTNAME": relay["hostname"],
+            "TURN_PRIVATE_IP": relay["private_ip"],
+            "TURN_PORT_RANGE": relay["port_range"],
+            "TURN_CERTIFICATE_ARN": relay["certificate_arn"],
+        },
+    )
+    for name in ("api", "gateway-a", "gateway-b", "controller"):
+        host = outputs["services"][name]
+        start(
+            host["instance_id"],
+            "service-bootstrap.sh",
+            {
+                **common,
+                "RDS_CA_SHA256": inputs["rds_ca_sha256"],
+                "DB_ADDRESS": control["db_address"],
+                "DB_SECRET_ARN": control["db_secret_arn"],
+                "NODE_NAME": name,
+                "SERVICE_IP": host["private_ip"],
+            },
+        )

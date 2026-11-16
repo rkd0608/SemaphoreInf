@@ -176,7 +176,7 @@ func TestSSMRelayDeliversOnlyAChallengeForThatInstance(t *testing.T) {
 	defer server.Close()
 	line := `{"allocation_id":"` + allocation + `","public_key":"` + key + `"}`
 	relay := &fakeLineRelay{line: line}
-	if err := relayOverSSM(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err != nil {
+	if err := relayOnWorkerChannel(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err != nil {
 		t.Fatal(err)
 	}
 	var q appdir.WorkerChallenge
@@ -185,12 +185,12 @@ func TestSSMRelayDeliversOnlyAChallengeForThatInstance(t *testing.T) {
 	}
 	ref = "i-0fffffffffffffff0"
 	relay = &fakeLineRelay{line: line}
-	if err := relayOverSSM(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err == nil || relay.written != nil {
+	if err := relayOnWorkerChannel(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err == nil || relay.written != nil {
 		t.Fatal("a challenge for another instance was delivered")
 	}
 	before := posts
 	relay = &fakeLineRelay{readErr: errors.New("ssm unavailable")}
-	if err := relayOverSSM(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err == nil || posts != before {
+	if err := relayOnWorkerChannel(t.Context(), relay, server.Client(), server.URL, admin32, allocation, instance); err == nil || posts != before {
 		t.Fatal("a failed read reached the control plane")
 	}
 }

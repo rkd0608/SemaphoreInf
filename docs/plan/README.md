@@ -35,6 +35,7 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 16 | [production backend](./16-production-backend.md) | Organization access, secrets, deployment and operations, multi-tenant scale, and GPU provisioning |
 | 17 | [owned GPU workers](./17-owned-gpu-workers.md) | Proposed isolated worker lifecycle, hosted session grants, exact release readiness, qualification gates, and Reactor gap review |
 | 18 | [master platform blueprint](./18-platform-blueprint.md) | Canonical build and verification checklist for the CLI, control plane, GPU workers, transports, continuity, and release |
+| 18 testing | [Testing 18](./testing-18.md) | Staging inputs, frozen end-to-end stress scenarios, session records, and recordings |
 | 19 | [web console](./19-web-console.md) | Console features, metric definitions, how it uses the organization API, and the backend gaps it exposes |
 
 ## Original planning status (historical, 2026-11-03)

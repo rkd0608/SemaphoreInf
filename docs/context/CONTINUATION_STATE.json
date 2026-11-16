@@ -1,10 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-16: CORE-04 local gate and subitems a–d are checked in plan 18. Chrome confirmed cross-gateway WebRTC reconnect through a detached rollout on two Docker workers, fresh sessions on the promoted worker and retirement only after the old hold settled. Optional WebSocket playback preserved only the acknowledged prefix on the original generation using a simulated player. A stale gateway before confirmed detach and missing runtime frontier both forced terminal settlement. Full serialized Go race suite and vet passed with PostgreSQL, MinIO, Docker, Chrome and the compiled CLI. The parallel run hit a warm-pool HTTP 503; three isolated runs and the full serialized run passed at unchanged thresholds. All resources settled. Next PROV-01 and PROV-02, with the provider contract decision before PROV-03/04. Hosted qualification and real-model playout remain open. 2026-11-16 user direction: plan 18 now records proposed table-stakes, differentiation and moat metrics and separates platform overhead from client-observed performance. No targets are qualified by this planning change. 2026-11-15: OPS-02 local profiled load passed the full Go race suite and vet with PostgreSQL, MinIO, Docker, Chrome and the compiled CLI. The latest focused runs passed the WebSocket burst, usage identity guard, browser reconnect, unmetered abandonment and 25–29 second late attachment. The legacy Docker fleet passed saturation, return to warm floor with normal cooldowns, worker loss and cleanup after the fixture adopted the default migration bundle. All registered jobs settled and the fixture's anonymous volumes were confirmed removed. See ADR-076 and docs/verification/local-profiled-load.md. Hosted capacity, phase-level provider costs, storage, egress and billing reconciliation remain open. Earlier 2026-11-15 local proofs: CLI-08 scoped session end and reference clients (ADR-075), CLI-07 organization app runtime status (ADR-074), CORE-05d graceful operator release (ADR-073), CORE-05b queue and staged deployment limits and fleet budgets/fairness (ADRs 070–072), and CONSOLE-01 local multi-organization isolation. See docs/context/STATUS.md and the dated evidence. Hosted onboarding, public ingress, GPU recycle, and CONSOLE-02 remain open. Commit 1ad39ce records OPS-03, OPS-04, OPS-01 and CORE-02c container work from the Claude writer; 28bd293 records the STAGE, PROV and INTEL direction. Immutable packets a624d9c19c8cae68372582cb and e7ee3c2d048046265e7660e9 preserve earlier detail.",
-  "blocker": "No blocker for local building. Hosted work waits on the user: the staging AWS account and region, a Route 53 domain, a PKCE-S256 OIDC client, an EC2 P-instance quota, and a budget per staging window. Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
+  "status": "2026-11-16: W0 attempt w0-20261116-1821-d15c failed during AWS provisioning with EC2 VcpuLimitExceeded on the controller. No fixture tests ran. Terraform destroy completed; the original tag index was stale and direct AWS API checks verified cleanup. Added quota preflight and stage progress. Eight focused tests pass. The rerun captures WebSocket recycle before suspending that fixture and waiting for termination, and uses direct EC2 verification for known stale tagging-index resource types. Handover publication verification: Go race suite with local PostgreSQL and MinIO, Go vet, 31 staging and hosted-run Python checks, four mocked Terraform cases, and the compiled Chrome/TURN fixture passed. Two unrelated checks in the broader Python suite require the unavailable pinned external MiniCPM-o checkout.",
+  "blocker": "W0 requires 12 Standard On-Demand EC2 vCPUs in us-east-1 after sequencing fixture workers. Applied quota is 8. AWS opened case 179485466400597 for the 12-vCPU request eceae28f98e44d0cbc52cc268dc9a71a544Coc5K. When quota is applied, re-freeze W0 and launch with masked Auth0 secret and interactive browser sign-in.",
   "next_steps": [
-    "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: §1 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (local reconnect as one record verified, pilot confirmation of ADR-068 billing treatment remains open); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). CORE-05b local gate passed (queue, staging, per-app and organization fleet budgets, and prepared-scaler fairness). CORE-05d graceful operator release passed locally. CLI-07 status and CLI-08 session lifecycle, reference clients and automation passed locally. Public ingress and independent CLI-08 onboarding remain part of REL-06. OPS-02 local load generation passed for both transports (ADR-076). Provider-phase costs and hosted stress proof remain in staging. CORE-04 a–d passed locally, including detached rollout and optional WebSocket playback. See local-resident-webrtc.md and local-resident-playback.md. Next PROV-01..07 (provider-contract scope is an OPEN user decision: ask before PROV-03/04). Before W0/W1 add OPS-06 per-hop/client timing, OPS-07 phase/waste costs and the initial OPS-08 tenant-scoped telemetry store alongside STAGE-01; start CORE-06a desk review early. Before W2 complete CORE-02a, CORE-02b GPU AMI, CORE-02c GPU work and the pinned voice canary package, plus ADR-065 EC2 cache-volume attach/mount, OPS-09 GPU telemetry, and initial INTEL-01 capacity discovery, INTEL-03 warm forecasting and INTEL-08 outcome joins. W3 compares those policies against baselines. The lead customer workload is open. Complete remaining INTEL and OPS-10 promise/credit work per the amended plan. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md.",
+    "USER DIRECTION 2026-11-16: In the new Codex chat, claim this existing checkout and first review, verify, commit, and push all current project work to origin/main. The user explicitly authorizes the commit and push, and wants local main and origin/main up to date. Preserve the checkpoint checkout, use fast-forward-only publication, exclude ignored runtime files, credentials and generated staging data, and report the verified local and remote main SHA. Resolve any safe divergence without rewriting remote history. Then continue local engineering and also commit and push completed work to main with focused verification. Start the bounded OPS-06 timing slice: use existing CLI-08/OPS-02 observations to separate client, gateway-to-worker and TURN measurements, with matched direct-path samples and a local known-delay check. Reassess what is already implemented before adding instrumentation. Next add the smallest OPS-07 phase cost and OPS-08 tenant-scoped evidence slices in Plan 18 order. Review PROV-05 through PROV-07 remaining portability and conformance tasks, and prep CORE-06a and the W2 prerequisites locally. Only check boxes supported by the recorded evidence and identify local versus hosted proof.",
+    "W0 follow-through belongs to the successor writer. AWS case 179485466400597 is open; last verified applied Standard On-Demand EC2 quota in us-east-1 is 8 and revised W0 requires 12. No live deployment remains. The user authorized rerunning W0 after fixing the execution blocker, without a spending cap. The user will report quota changes; do not poll. Once the user confirms it is applied, preserve the failed attempt, freeze the exact verified release under a new run ID, and coordinate the masked Auth0 secret and browser sign-in with the user. Run both fixtures fully, record strict observations in Testing 18, and verify tag-scoped teardown. W1 and GPU runs are outside this W0 authorization.",
+    "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: §1 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (local reconnect as one record verified, pilot confirmation of ADR-068 billing treatment remains open); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). CORE-05b local gate passed (queue, staging, per-app and organization fleet budgets, and prepared-scaler fairness). CORE-05d graceful operator release passed locally. CLI-07 status and CLI-08 session lifecycle, reference clients and automation passed locally. Public ingress and independent CLI-08 onboarding remain part of REL-06. OPS-02 local load generation passed for both transports (ADR-076). Provider-phase costs and hosted stress proof remain in staging. CORE-04 a–d passed locally, including detached rollout and optional WebSocket playback. See local-resident-webrtc.md and local-resident-playback.md. PROV-01 passed locally after pushing ddae5d4 to main. PROV-02 passed locally. User chose the narrow machine contract (ADR-082). PROV-03 recorded-profile verifier routing and EC2 SSM channel passed locally. PROV-04 EC2 route binding passed locally. Live VPC reachability remains in W0. ADR-082 defines portable bootstrap and route requirements for the second provider. Next PROV-05/06/07 and staging preparation. Before W0/W1 add OPS-06 per-hop/client timing, OPS-07 phase/waste costs and the initial OPS-08 tenant-scoped telemetry store alongside STAGE-01; start CORE-06a desk review early. Before W2 complete CORE-02a, CORE-02b GPU AMI, CORE-02c GPU work and the pinned voice canary package, plus ADR-065 EC2 cache-volume attach/mount, OPS-09 GPU telemetry, and initial INTEL-01 capacity discovery, INTEL-03 warm forecasting and INTEL-08 outcome joins. W3 compares those policies against baselines. The lead customer workload is open. Complete remaining INTEL and OPS-10 promise/credit work per the amended plan. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md. Run and record each staging attempt using docs/plan/testing-18.md. Freeze approved workload, release, fault schedule, criteria and budget first. STAGE-01 staging network, TURN integration and bootstrap passed offline. API edge, managed data, ECR, role startup, and W0 evidence join are verified offline. Next is the owning W0 runner for fixture release, collection, and verified teardown. Wire the measured CPU AWS path with no spending cap as instructed, preserving the strict observation rules. W0 launch helper is ready at dist/start-w0-20261116.sh with local release under dist/w0-assets-20261116. Use fresh AWS credentials, the Auth0 test user ID, and the masked client secret. Record all AWS test steps, strict observations, teardown and invoice reconciliation in Testing 18.",
     "Older tracks now folded into plan 18 STAGE: CORE-03d hosted relay host and worker security-group rule (STAGE-01); EC2 cache-volume provider and worker mount before W2 (ADR-065, 2026-11-16 update); closing CORE-01a/c/d; test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker).",
     "Continue in this order unless the user chooses otherwise: commit rules: run /verify, '<type>: <description>' message, no attribution lines, fast-forward main only when asked with 'git fetch . HEAD:main' without switching branches, push only with approval, never force; CORE-03c is done locally (15176e5); CORE-03d part 1 is done locally (15176e5; pion/turn relay); remaining CORE-03d: hosted relay host and worker SG rule at the hosted-run re-freeze; CORE-03e passed locally (15176e5; relay loss mid-session, real UDP blocking and hosted media remain); closing CORE-01a/c/d, test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker). Remaining CORE-05d: GPU recycle evidence under an approved GPU run. Backlog: the hosted CPU run.",
     "Cold-start and moat track (user direction 2026-11-14, after or alongside the CORE-03 order as the user chooses): (1) ledger follow-ups: a per-revision p50/p95 summary and CLI view, download separated from verification, first session output, timeline retention; (2) recycle stop time is fixed with --init; a spec opt-out for images that must be PID 1 is open; (3) the file store is built; remaining levers: the ADR-065 EC2 organization cache-volume path before W2, later snapshots, parallel ranged downloads, stored-file pruning, image pre-pull at candidate warm, baked AMI layers; (4) CORE-04 resident reconnect; (5) opt-in same-organization multi-session packing with measured capacity profiles and ECON-03, which need an approved GPU run packet. No custom low-level runtime, no cross-customer GPU sharing.",
@@ -29,7 +31,8 @@
     "User direction 2026-11-07 (ADR-056): base tier is black-box containers; never require a particular engine, architecture or protocol; no model names in base-tier platform code; deeper integration is opt-in, never a gate.",
     "User instruction 2026-11-07 (handoff and stop at ~90% of the 5-hour limit) was relaxed on 2026-11-13: work may continue past 90%. Keep the curated state current so an abrupt limit stop loses nothing. Never switch to paid credits after the limit is exhausted.",
     "The 2026-11-08 Claude transfer and earlier 2026-11-11 Codex transfers are historical. Future manual Claude takeovers require a fresh packet, release, and a distinct claim. The predecessor of the planning handoff claimed packet 19bc696f912bd37fad0c6ddf.",
-    "Use the context index, dated verification reports and immutable historical handovers for older source inventories. Keep the live evidence list focused on the current task and retained qualification and budget records."
+    "Use the context index, dated verification reports and immutable historical handovers for older source inventories. Keep the live evidence list focused on the current task and retained qualification and budget records.",
+    "Historical evidence references omitted from this bounded live index are preserved in immutable handover 0a0a7a8f9a430d04c6bf314f. Current Plan 18 and Testing 18 supersede dated build-order and staging statements."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -141,256 +144,6 @@
       "path": "docs/plan/11-black-box-app-platform.md",
       "sha256": "b2300f4bccc0a459ae3b3f9fedb0862e09ff4158ec529a13b79bdebdc02b6049",
       "claim": "B2-B4 CPU proofs and B5 executable preflight complete locally; real run approval/canaries/GPUs remain. Upda..."
-    },
-    {
-      "path": "docs/verification/black-box-app-spec.md",
-      "sha256": "088ac4b3e918b5f61dfda86737d046f8afbc90134f3f2e46cf33bec64e49e690",
-      "claim": "Local B1 implementation, passing full Go race suite and vet; B2-B5 limits and next path."
-    },
-    {
-      "path": "docs/verification/black-box-app-replica.md",
-      "sha256": "7e4bd225b15d29361340e5f24802ac34f61476aa6bdf72d4ec1b8174236a4007",
-      "claim": "B2 implementation and observed real CPU Docker lifecycle, passing Go checks and remaining B3-B5 boundaries."
-    },
-    {
-      "path": "docs/verification/black-box-app-gateway.md",
-      "sha256": "e2c4b333b7ec55ad37034b07d23f37022c3d7ab02c5f47c55ae342cfe65eacec",
-      "claim": "Historical B3 proof and limits with explicit link to subsequent B4 pool result."
-    },
-    {
-      "path": "docs/verification/black-box-app-pool.md",
-      "sha256": "5e062a9d71fa3ee757a3900eb172958b2cdc4355e1f80d3d92c97997618760ab",
-      "claim": "B4 behavior, intermediate cancellation failure/correction, final actual CPU Docker proof, passing checks an..."
-    },
-    {
-      "path": "docs/verification/cpu-container-entry-20261108.json",
-      "sha256": "67d3456311e517d1faf4ca93e582bdf9aeab65bdabfbabaa75993c2c7a3efb82",
-      "claim": "CPU attempt 1 failed in probe without sufficient stderr; outer image verified, owned container removed, no..."
-    },
-    {
-      "path": "docs/verification/cpu-container-entry-20261108b.json",
-      "sha256": "70f2e822883d8e5d59880373992b40b28ac6adf7347e652929cad915868d6f8a",
-      "claim": "CPU diagnostic attempt failed on probe single-frame assumption; bounded stderr/log evidence retained, owned..."
-    },
-    {
-      "path": "docs/verification/cpu-container-entry-20261108c.json",
-      "sha256": "31b5ecb501124af299c59af004cc32d7e9d57de473d08c5eb11b661782db231e",
-      "claim": "Actual pinned CPU image PASS: two gateway sessions and fresh recycles, entry exit 0, app stopped while oute..."
-    },
-    {
-      "path": "docs/verification/qwen-app-proof-plan-20261108.json",
-      "sha256": "f877410e1818f3e229781de90cc5dbaf202e95eaabc8af1f16bafa032e0e8028",
-      "claim": "Current implementation-ready immutable proposal (digest d51341fc...), exact two H100, $21.333333 additional..."
-    },
-    {
-      "path": "docs/verification/container-entry-preparation.md",
-      "sha256": "4a86c0c0e6b53e271b461924c0b8dd263757c7d44f857487ce42b0d216a75503",
-      "claim": "Historical container-entry preparation with explicit pointer to completed executable preflight."
-    },
-    {
-      "path": "docs/verification/cpu-container-entry-20261108d.json",
-      "sha256": "532f9d3a9086ffe0fe297e2d714f6b8c2e5158074fb43d1c00e00940ab139d86",
-      "claim": "Updated actual pinned CPU-image entry PASS: two gateway sessions/fresh recycles, entry exit 0, inner app st..."
-    },
-    {
-      "path": "docs/verification/app-launcher-preflight.md",
-      "sha256": "3348f72b572e7e4426882d3359baff99d4d01156befa68aab4152617515b76be",
-      "claim": "Preflight incl. B5 run-1 failure, pinned-snapshot fix and rerun PASS with scope limits."
-    },
-    {
-      "path": "docs/verification/gpu-qwen-app-proof-20261108.json",
-      "sha256": "c67ba08092ce77229ef1ecaaa5459b7ba3c7fac6ae7e5873981fe3f44baf3d81",
-      "claim": "B5 FAIL before weights loaded (vLLM-Omni repo-id pre-download ignores --revision under offline HF); cleanup..."
-    },
-    {
-      "path": "docs/verification/qwen-app-proof-plan-20261108b.json",
-      "sha256": "1a8288dcf1bc0c1a5e57379bd6b0ab8b92059be695088eef8ff3f37f3b328d60",
-      "claim": "B5 rerun plan (offline-valid, plan_sha256 420841347647646bc821d559f3a3653879ba544f81f57e02c31170dcb327d1c3)..."
-    },
-    {
-      "path": "docs/verification/gpu-qwen-app-proof-20261108b.json",
-      "sha256": "f670644f90385e7d5f1601b49ddacaff05cae2ea6ddcaa64085558055a61d4da",
-      "claim": "B5 rerun PASS: two native Qwen3-Omni voice sessions through the generic gateway on exact 2x H100, one resta..."
-    },
-    {
-      "path": "docs/verification/s2-durable-control-plane.md",
-      "sha256": "b6f10fd627ae5924fadc82059e9a2dfd580c94d50e9d5a9afdd6952896d96798",
-      "claim": "S2 PASS: durable app directory survives gateway/agent kills, DB pauses and zombie gateway with exactly-once..."
-    },
-    {
-      "path": "docs/adr/0057-durable-app-directory.md",
-      "sha256": "f24bb581acd76a16a7d1f1f5872adad0d693bb008f7a61e4c07c5a8441a4dd02",
-      "claim": "ADR-057 durable crash-safe app directory design."
-    },
-    {
-      "path": "docs/verification/s3-customer-surface.md",
-      "sha256": "b71725ecf711416b4d60d1bc886cde16a7b0469192ef47e0372d073bd208cffc",
-      "claim": "S3 customer surface built; second-stack technical proof now PASS; independent outsider onboarding still pen..."
-    },
-    {
-      "path": "docs/adr/0058-app-registry-and-deploy-api.md",
-      "sha256": "2b78c3decdb07d0ac8583bb244621e2d63802bf5a42289db1dd7f44135d8cc16",
-      "claim": "ADR-058 app registry, tenant keys, deploy API, private registry pulls."
-    },
-    {
-      "path": "docs/plan/12-scoped-roadmap.md",
-      "sha256": "9a354cd08fa3880a77da4c087a1d7914c51412ca188f1570c27a39703dc1be09",
-      "claim": "Scoped roadmap: S2 done; S3 second-stack/duplex technical proof passes on Moshi, independent onboarding sti..."
-    },
-    {
-      "path": "docs/verification/s3-second-stack-prep.md",
-      "sha256": "f0cada2417af12a1cf7f0ead5e296989f5d873348f4d0eda1e74f2953f84d0e1",
-      "claim": "S3 second-stack prep artifact (Moshi duplex probe / prep doc)."
-    },
-    {
-      "path": "docs/verification/s3-launcher-cpu-20261108.json",
-      "sha256": "e6ebd01b1d3367ffd9eb2a98446bca664c3b41c41c5a28a1e7c1997e9071d22b",
-      "claim": "Actual local CPU echo/API/Postgres proof: two fresh generations, two usage rows, retirement and cleanup."
-    },
-    {
-      "path": "docs/verification/s3-modal-launcher.md",
-      "sha256": "56d010e5a89b825b9c255ec4a89ec73ce938755b7af58d71a573edc654eaa568",
-      "claim": "Launcher implementation, local verification, scope limitations and unapproved GPU proposal."
-    },
-    {
-      "path": "docs/verification/s3-moshi-plan-20261108.json",
-      "sha256": "84a37232db7472597ae4f24905d0014acc77ae2c95a5aea403a21d3078110a3d",
-      "claim": "Historical original proposal consumed by failed S3 Moshi attempt 1; sources predate local correction."
-    },
-    {
-      "path": "docs/verification/gpu-s3-moshi-20261108.json",
-      "sha256": "7b975b3af1f049dfd1cda5fcb6d6ef0a68e57d77217315adbc110542ea8512e2",
-      "claim": "Original failed S3 attempt: first-session AttributeError, no completed sessions, inner/outer cleanup confir..."
-    },
-    {
-      "path": "docs/verification/s3-moshi-result-20261108.md",
-      "sha256": "07e3498d2f899ed082760409f6c5429fc4890b450febe2c18a155c4b29b9bc6a",
-      "claim": "Run-1 result, independent terminal exit 137, CPU codec correction, scope stop rule and budget."
-    },
-    {
-      "path": "docs/verification/s3-codec-cpu-20261108.json",
-      "sha256": "d10d1f5d506ea08115aa880393522ddb57217c5282c02ae8882f9a7357f81c55",
-      "claim": "CPU sphn 0.2.1 reproduces missing read_bytes/read_pcm APIs; corrected real roundtrip and 11 checks pass."
-    },
-    {
-      "path": "docs/verification/s3-moshi-plan-20261108b.json",
-      "sha256": "8f043e00b97726aca4fe5b90676e8c418a2c63bdb0901ca3ca3f66fe1ea113e1",
-      "claim": "Historical corrected attempt-2 proposal, now claimed and completed PASS. No additional attempt authorized."
-    },
-    {
-      "path": "docs/verification/gpu-s3-moshi-20261108b.json",
-      "sha256": "cfcc4b3c4852ed7a4946b3c0b057de1d31f3bab67b916f2a2c78f3e57b81f80f",
-      "claim": "Original PASS: two non-silent duplex Moshi sessions, fresh generations, two usage rows, restart/baseline gu..."
-    },
-    {
-      "path": "docs/verification/s3-moshi-result-20261108b.md",
-      "sha256": "45190e04a8f9238cbebfe613bd274180addc848aaf9881a701e400064627a2ec",
-      "claim": "Successful second-stack/full-duplex technical result and limits; independent terminal exit 137; S3 outsider..."
-    },
-    {
-      "path": "docs/context/CORPUS_SYNTHESIS.md",
-      "sha256": "334b7524f19111de73e2a0e9894acf457209989f6fb668701026002ccf910eed",
-      "claim": "Research synthesis plus 2026-11-08 primary-source Modal docs check: Modal documents sticky sessions and ses..."
-    },
-    {
-      "path": "docs/verification/s3-outsider-observations-20261108.json",
-      "sha256": "21599dd7b5da9f8bd2b4796ed3fbae0df01e2c4d01739e28094063cea600eed8",
-      "claim": "Credential-free partial user CPU observations: one ended echo session/usage row, app not deleted at observa..."
-    },
-    {
-      "path": "docs/verification/s3-outsider-result-20261108-attempt1.md",
-      "sha256": "9e779d291b3915d7f635cdc7161929204590ac2d79846b3cd6c1720884db1187",
-      "claim": "S3.1 attempt 1 tester account + gap analysis; INCOMPLETE."
-    },
-    {
-      "path": "docs/verification/s3-outsider-onboarding.md",
-      "sha256": "732bc17e8767488c9765005f912d01ba0fb1eba44a6801eef3755bafa2c358e1",
-      "claim": "Tester pack incl. attempt-1 record and attempt-2 instructions."
-    },
-    {
-      "path": "docs/verification/s4-1-allocator-reconciliation.md",
-      "sha256": "dc7cd65d4d69ce80acfc6eebf440b8e446f93f463d8c2454cdcf1d7b00eaa9d8",
-      "claim": "S4.1 PASS: allocator contract tests (fake provider) and regression."
-    },
-    {
-      "path": "docs/adr/0059-replica-allocator-ownership.md",
-      "sha256": "f42c75255b5d351407e4bfc4c0c42396b991d9f320d3b3ce67a1eb94c180e8d3",
-      "claim": "ADR-059 allocator ownership ledger design; amended 2026-11-13 for CORE-05a reconciliation hardening."
-    },
-    {
-      "path": "docs/verification/s4-2-shared-control-plane.md",
-      "sha256": "64fbc3de785928a9307ff2ca9a4262f531d11531bf3f615afd2eb3865a45681d",
-      "claim": "S4.2 PASS: shared control plane, token-scoped agents, 6-container topology test."
-    },
-    {
-      "path": "docs/adr/0060-shared-control-plane-agent-api.md",
-      "sha256": "87239da4cff33d38f12d4d684348270b165cd76b4bcb969db7292132d23b881c",
-      "claim": "ADR-060 shared control plane and agent API."
-    },
-    {
-      "path": "docs/verification/s4-3-demand-scaling.md",
-      "sha256": "9f85f601cd01d73f597b0831fdad9ff7f2d85d47e753dba7eb1dc8837388e2e9",
-      "claim": "S4.3 PASS: demand scaling real-container proof + full race regression."
-    },
-    {
-      "path": "docs/adr/0061-session-demand-scaling.md",
-      "sha256": "6841c68ef5894aff1e19f64957113e56927ed1016dead86c61b267f945b678da",
-      "claim": "ADR-061 session-demand scaling."
-    },
-    {
-      "path": "docs/verification/s4-4-load-harness.md",
-      "sha256": "3b866c1c6d93894adf90321b8510965de59aeb3e7c91f6a32f24ee4c906f8c43",
-      "claim": "S4.4 PASS: harness unit + real-fleet proof (2 runs)."
-    },
-    {
-      "path": "docs/adr/0062-load-reliability-cost-harness.md",
-      "sha256": "caafacf80d8325f1bf7c7f32434ec8d5902d4715f8c5dcc6001563628494544b",
-      "claim": "ADR-062 harness design."
-    },
-    {
-      "path": "docs/verification/s4-5-campaign-proposal.md",
-      "sha256": "bba23438d441c8f494198420625b7c3a388579342401fe2c355f861e78e7d547",
-      "claim": "S4.5 proposal; blockers closed; plans; approval pending."
-    },
-    {
-      "path": "docs/verification/s45-fleet-result-20261108.md",
-      "sha256": "6fc3c4b48cfddcfb4eee002e5d418cf7f63572f3b27c2d5fbe66088c360915b9",
-      "claim": "S4.5 GPU attempt 1 FAIL at warm floor; diagnosis; cleanup; proposed correction."
-    },
-    {
-      "path": "docs/verification/s45-fleet-20261108.json",
-      "sha256": "e26122930b7dff773bb1a1a3e392565fc14dbde830d4c23750c29ef2beae758c",
-      "claim": "S4.5 GPU attempt 1 launcher report."
-    },
-    {
-      "path": "docs/verification/s45-rehearsal-20261108.json",
-      "sha256": "311f2a6540a2dfb02cb99ff36094e8a71d302274294e114d5dab1a513834a116",
-      "claim": "S4.5 Modal CPU rehearsal report (PASS)."
-    },
-    {
-      "path": "docs/verification/s45-fleet-plan-20261108.json",
-      "sha256": "9da507e0f373df4e6ea8348beca9ae36d3abda0194147c59b44d1807cab98731",
-      "claim": "S4.5 GPU fleet plan (attempt 1, consumed)."
-    },
-    {
-      "path": "docs/verification/s45-rehearsal-plan-20261108.json",
-      "sha256": "a91858ddcd68b8217efe81f1abdda291e0ad1660e4519ab467f5db4b6ec8eeeb",
-      "claim": "S4.5 rehearsal plan (consumed)."
-    },
-    {
-      "path": "docs/verification/s45-fleet-result-20261108b.md",
-      "sha256": "d8cc23c9eaf0f4610a5fc3ea6bdbec55ebadc26ee6fb9747afa988678e56097f",
-      "claim": "Retained attempt 2 failure and CPU-only launcher correction."
-    },
-    {
-      "path": "docs/verification/s45-fleet-plan-20261108b.json",
-      "sha256": "07d9987f620f09d781c24f346817f1f63d642c022e7e34c14c8e6b04a203df70",
-      "claim": "S4.5 attempt 2 plan (consumed)."
-    },
-    {
-      "path": "docs/verification/gpu-budget.json",
-      "sha256": "30f88ad6fc1b01a059e5676d222743cfd6934d475e98b4850b7c71b1d96de133",
-      "claim": "Ledger incl. all S4.5 runs; total 254.309999."
     },
     {
       "path": "docs/plan/13-execution-handover-20261108.md",
@@ -674,8 +427,8 @@
     },
     {
       "path": "infra/worker-ami/provision.sh",
-      "sha256": "28103f5efebe9d79aa6b107299a7e43314759133f88633b4fccd1af453ffb866",
-      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image; fails the build without an init binary (2026-11-14) and, since 2026-11-15 (CORE-02c, ADR-069), enables userns-remap and daemon-wide no-new-privileges and fails unless container root maps to a non-root host UID (not run on a real build)."
+      "sha256": "9fd388a24bcaa8264204d8f92e0676a78fe809a6ad345c61e6ac493712f89cad",
+      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image; fails the build without an init binary (2026-11-14) and, since 2026-11-15 (CORE-02c, ADR-069), enables userns-remap and daemon-wide no-new-privileges and fails unless container root maps to a non-root host UID (not run on a real build). W0 adds an optional regional ECR credential-helper configuration checked with sh -n; the hosted image bake has not run."
     },
     {
       "path": "infra/worker-ami/README.md",
@@ -931,6 +684,116 @@
       "path": "docs/verification/local-resident-playback.md",
       "claim": "Verified optional acknowledged-prefix recovery on WebSocket and stale gateway refusal. Includes passing full serialized race suite, vet, and parallel warm-pool failure disposition.",
       "sha256": "62f11a89c792e78c8416a8bb5bb3b6fa1cb9094778282773b9eef3949fb1b78d"
+    },
+    {
+      "path": "docs/adr/0080-provider-profile-catalog.md",
+      "claim": "Accepted named per-cluster typed EC2 profile catalog and exact pre-intent check.",
+      "sha256": "141af54363d75a9d6d8bec23636f4d6302dc303763084d65059b069bb199e09f"
+    },
+    {
+      "path": "docs/verification/local-provider-profile-catalog.md",
+      "claim": "PostgreSQL refusal with zero intent or provider create, simulated EC2 placement, full local Go race suite and vet.",
+      "sha256": "7516931776c356c0cd0fbf8c6a11cfa38b0e63fdfa7096bd2d07201e9af0cfc5"
+    },
+    {
+      "path": "docs/adr/0081-prepared-worker-capabilities.md",
+      "claim": "Accepted prepared worker capability declaration and pre-intent placement.",
+      "sha256": "7ee480378dd489713d027d82bade8189b54d7043d907a8ba9650a6187623f20f"
+    },
+    {
+      "path": "docs/adr/0082-machine-provider-boundary.md",
+      "claim": "User-selected narrow machine provider scope, with EC2 native paths behind platform contracts.",
+      "sha256": "b95c83234461c2b22fd4f693fa698d13e2110a8c3a1677a2d0b1d174e7fbe06d"
+    },
+    {
+      "path": "docs/verification/local-provider-capabilities.md",
+      "claim": "Local capability placement evidence and Docker TLS rerun disposition.",
+      "sha256": "0e6fc81f0659bae5bd41195df43bac6cbe7d7656b88c6af785086d1c4e323eaa"
+    },
+    {
+      "path": "docs/verification/local-worker-identity-routing.md",
+      "claim": "Local recorded-profile worker verifier routing, PostgreSQL challenge fencing and compiled worker enrollment.",
+      "sha256": "547a5e7e98b9eab5ddb1a40da53582b0eea2262e130aa4bf74bedeb0b7e72250"
+    },
+    {
+      "path": "docs/verification/local-worker-private-route.md",
+      "claim": "Verified EC2 private route binding, rejected route changes and compiled CPU worker compatibility.",
+      "sha256": "7d13ea9b75ea48d6e5c95b5b12039eb6ccd8f12d87f0bdc74983bba9e5ed0f27"
+    },
+    {
+      "path": "infra/migrations/0051_worker_private_route.sql",
+      "claim": "Additive schema for the independently verified private address and configured ports.",
+      "sha256": "d736bdcd19d905f72d6117359ba811f5f15f1daf7b4e55767e183013fa32843f"
+    },
+    {
+      "path": "docs/plan/testing-18.md",
+      "claim": "Standing user-directed strict-observation stress plan, staging input checklist and append-only session log.",
+      "sha256": "a02a0b22f0d409a48ac295162b4029df2ad31a029b5f39c419e78384d1522afc"
+    },
+    {
+      "path": "infra/terraform/modules/staging-turn/README.md",
+      "claim": "Offline-tested staging TURN host, certificate, DNS and scoped networking module.",
+      "sha256": "0da3353bf8cf47d3c0a35cf822657341827f43b3d4365d91672ad617ce6e5ae2"
+    },
+    {
+      "path": "infra/terraform/modules/staging-turn/tests/offline.tftest.hcl",
+      "claim": "Offline Terraform checks for the public relay edge and private worker path.",
+      "sha256": "77c297e9a6802abf0b12feb99ba439c53a883d23fe47bfb2f267891b1fe22ac0"
+    },
+    {
+      "path": "infra/terraform/staging/README.md",
+      "claim": "Account-pinned staging network, TURN integration and offline verification.",
+      "sha256": "ded11fea1830f08e594d427c99b4b47eb6ac95d5d6268518f98c7d784701bc1c"
+    },
+    {
+      "path": "infra/terraform/staging/tests/offline.tftest.hcl",
+      "claim": "Mocked proof of worker subnet isolation, relay SSM access and shared port settings.",
+      "sha256": "803cab0f85905355e1de790bfe481ca3f147c6db319d172fa48b4bb1b1bbfc89"
+    },
+    {
+      "path": "infra/staging/turn-bootstrap.sh",
+      "claim": "Relay startup with digest guard, exact certificate and scoped secret retrieval.",
+      "sha256": "d665e42faa37474e3f303c8153da8be1d34db693daa1ec96a234bd0958707e56"
+    },
+    {
+      "path": "infra/staging/service-bootstrap.sh",
+      "claim": "Separate API, gateway and controller startup with role-scoped runtime data and verified RDS TLS.",
+      "sha256": "6dc767af622e4b465e837f72b3a056e0b4cb749b47272d255746091ae08df285"
+    },
+    {
+      "path": "infra/validation/staging_boot.py",
+      "claim": "Bootstrap order and runtime dispatch using Terraform outputs and stdin-only secret upload.",
+      "sha256": "fb63b95708ed0860457959941b92f925e16d6a0c5d56e8e8b2b45059202ac29e"
+    },
+    {
+      "path": "infra/validation/staging_evidence.py",
+      "claim": "Exact joins for W0 client observations, usage, worker launch and phase cost estimates.",
+      "sha256": "715b4632b688d197a92a986f887116d7b721eefe0a18e6ada61ad22ca34c7c84"
+    },
+    {
+      "path": "infra/validation/tests/test_staging_evidence.py",
+      "claim": "W0 evidence join fixture and invalid report refusal tests.",
+      "sha256": "73e930a32ed55f32233373ba514d826515bc6c9410513ecba9e05b67dfae5295"
+    },
+    {
+      "path": "infra/validation/staging_w0.py",
+      "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
+      "sha256": "30e741e232e73588450481f1208b9f7cb1644c8a3b85dc20583491f103409972"
+    },
+    {
+      "path": "infra/validation/staging_freeze.py",
+      "claim": "Read-only account and AWS topology resolution and frozen W0 packet.",
+      "sha256": "03c9937ec59655be45879757096254eebe31efd6b49988555595e68466b15e8e"
+    },
+    {
+      "path": "infra/validation/staging_pack.py",
+      "claim": "Local build and hash of the pinned W0 fixture images, CLI and Linux agent.",
+      "sha256": "007a17954c593b936e3c9fc6a6f1e8a71177ccdf9f6eb748c19a28665a6098b4"
+    },
+    {
+      "path": "infra/validation/tests/test_staging_w0.py",
+      "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
+      "sha256": "e51387394fec05088b64e043ac043fc25face72313af00bdbd0fa93b29c7c72c"
     }
   ]
 }

@@ -19,6 +19,10 @@ type preparedCloud struct {
 	revisions   map[string]string
 }
 
+func (c *preparedCloud) PreparedWorkerCapabilities() PreparedWorkerCapabilities {
+	return (&preparedFake{}).PreparedWorkerCapabilities()
+}
+
 func (c *preparedCloud) CreatePreparedRevision(ctx context.Context, req CreateRequest) (CreateResult, error) {
 	c.mu.Lock()
 	c.createsByID[req.AllocationID]++

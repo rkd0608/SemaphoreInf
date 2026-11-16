@@ -85,6 +85,10 @@ func testBrowserLoadCLI(t *testing.T, ctx context.Context, store *Store, relay *
 		if session.ControlChanges <= 0 || session.Received < 3 || !ok || stats.PeerBytesIn == 0 || stats.PeerBytesOut == 0 {
 			t.Fatalf("WebRTC load did not decode controlled video through TURN: %+v, %+v", session, stats)
 		}
+		if (session.ICECandidateType != "relay" && session.ICECandidateType != "prflx") ||
+			session.ICERelayProtocol != "udp" || len(session.DecodedColors) != 2 {
+			t.Fatalf("load report did not prove decoded red/blue media over TURN: %+v", session)
+		}
 	}
 	abandon := run(&loadtest.Profile{Arrival: "fixed", AbandonPercent: 100})
 	if len(abandon.Sessions) != 1 || abandon.Summary.PlannedAbandons != 1 || abandon.Summary.SignalingAttach.Samples != 0 ||

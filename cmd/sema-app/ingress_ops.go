@@ -211,10 +211,10 @@ func runWorkerRelay(args []string) error {
 	if err != nil {
 		return err
 	}
-	return relayOverSSM(ctx, relay, client, base, token, *allocation, *instance)
+	return relayOnWorkerChannel(ctx, relay, client, base, token, *allocation, *instance)
 }
 
-// workerLineRelay is the hosted relay channel to one instance's enrollment FIFOs.
+// workerLineRelay carries the platform's enrollment exchange to one provider resource.
 type workerLineRelay interface {
 	ReadWorkerLine(context.Context, string) (string, error)
 	WriteChallenge(context.Context, string, []byte) error
@@ -233,10 +233,9 @@ func ssmRelayFromEnvironment() (*ec2prov.SSMRelay, error) {
 	return ec2prov.NewSSMRelay(region, credentials, nil)
 }
 
-// relayOverSSM reads the worker's key line from the instance, creates the challenge with the
-// same checks as the stdio relay, and delivers it only if it names that exact instance.
-func relayOverSSM(ctx context.Context, relay workerLineRelay, client *http.Client, base, token, allocation, instance string) error {
-	line, err := relay.ReadWorkerLine(ctx, instance)
+// relayOnWorkerChannel delivers a challenge only to the resource that supplied the key.
+func relayOnWorkerChannel(ctx context.Context, relay workerLineRelay, client *http.Client, base, token, allocation, resource string) error {
+	line, err := relay.ReadWorkerLine(ctx, resource)
 	if err != nil {
 		return fmt.Errorf("read worker relay line: %w", err)
 	}
@@ -245,10 +244,10 @@ func relayOverSSM(ctx context.Context, relay workerLineRelay, client *http.Clien
 		return err
 	}
 	var q appdir.WorkerChallenge
-	if err := json.Unmarshal(challenge.Bytes(), &q); err != nil || q.ProviderRef != instance {
-		return errors.New("the challenge names another provider resource than the relayed instance")
+	if err := json.Unmarshal(challenge.Bytes(), &q); err != nil || q.ProviderRef != resource {
+		return errors.New("the challenge names another provider resource")
 	}
-	return relay.WriteChallenge(ctx, instance, challenge.Bytes())
+	return relay.WriteChallenge(ctx, resource, challenge.Bytes())
 }
 
 func relayWorkerChallenge(ctx context.Context, client *http.Client, base, token, allocation string, in io.Reader, out io.Writer) error {

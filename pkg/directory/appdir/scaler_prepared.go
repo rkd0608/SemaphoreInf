@@ -195,7 +195,8 @@ func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, repo
 		}
 	case errors.Is(err, ErrOrgQuota):
 		report.QuotaRefused++
-	case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable), errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable),
+		errors.Is(err, ErrNotFound), errors.Is(err, ErrPlacementUnavailable):
 		report.Unallocatable++
 	default:
 		return false, fmt.Errorf("allocate prepared %s: %w", d.rec.App, err)

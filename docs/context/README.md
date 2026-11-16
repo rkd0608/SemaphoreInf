@@ -2,6 +2,15 @@
 
 The [master platform blueprint](../plan/18-platform-blueprint.md) is the active build and proof
 checklist. Earlier plans retain their design context and evidence.
+The [Testing 18 plan and session log](../plan/testing-18.md) tracks staging readiness,
+stress scenarios, observations, and recordings for each attempt.
+
+**Current provider placement proof, 2026-11-16:** the [named EC2 catalog](../verification/local-provider-profile-catalog.md)
+and [prepared worker capability gate](../verification/local-provider-capabilities.md) passed
+local verification. [ADR-082](../adr/0082-machine-provider-boundary.md) records the narrow
+machine boundary for enrollment and private connectivity.
+The [local EC2 route proof](../verification/local-worker-private-route.md) verifies
+that private traffic is bound to the inspected instance and configured ports.
 
 **Measurement direction, 2026-11-16:** plan 18 separates [table stakes, differentiators, and moat metrics](../plan/18-platform-blueprint.md#performance-targets).
 The staging proposals distinguish platform overhead from client experience. The build order

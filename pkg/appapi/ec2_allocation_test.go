@@ -2,6 +2,7 @@ package appapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -95,6 +96,72 @@ func requireEC2Allocation(t *testing.T, ctx context.Context, store *appdir.Store
 	}
 	if ec2.allocated != allocation.ID || ec2.cluster != "ec2-proof" || ec2.count("RunInstances") != 1 {
 		t.Fatal("RunInstances was not bound to the allocation by client token and tags")
+	}
+	q, err := store.NewWorkerChallenge(ctx, allocation.ID, "fixture-public-key")
+	expectedProfile, _ := launcher.LaunchProfile()
+	if err != nil || q.ProfileID != expectedProfile {
+		t.Fatalf("challenge did not bind the recorded profile: %v", err)
+	}
+	q, err = store.WorkerChallenge(ctx, allocation.ID, q.Nonce)
+	if err != nil || q.ProfileID != expectedProfile {
+		t.Fatalf("challenge lookup lost the recorded profile: %v", err)
+	}
+	wire, err := json.Marshal(q)
+	if err != nil || strings.Contains(string(wire), expectedProfile) {
+		t.Fatal("challenge disclosed the server-side verifier selection")
+	}
+	forged := q
+	forged.ProfileID = "other:profile"
+	route := appdir.WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: profile.IngressPort}
+	if _, err := store.RedeemWorkerChallenge(ctx, forged, route); !errors.Is(err, appdir.ErrUnauthorized) {
+		t.Fatalf("profile mismatch was not refused: %v", err)
+	}
+	if _, err := store.RedeemWorkerChallenge(ctx, q, appdir.WorkerPrivateRoute{}); !errors.Is(err, appdir.ErrUnauthorized) {
+		t.Fatalf("EC2 enrollment without an observed route was not refused: %v", err)
+	}
+	credential, err := store.RedeemWorkerChallenge(ctx, q, route)
+	if err != nil {
+		t.Fatalf("correct profile could not redeem after mismatch: %v", err)
+	}
+	directory := appdir.PreparedWorkerDirectory{Store: store, WorkerToken: credential.Token}
+	if _, err := directory.Join(ctx, appdir.KindAgent, allocation.ID, "10.1.2.4", time.Minute); !errors.Is(err, appdir.ErrUnauthorized) {
+		t.Fatalf("join used an unobserved private host: %v", err)
+	}
+	member, err := directory.Join(ctx, appdir.KindAgent, allocation.ID, route.Host, time.Minute)
+	if err != nil || member.Epoch != 1 {
+		t.Fatalf("join with the observed route: %+v %v", member, err)
+	}
+	artifact, err := store.WorkerArtifactAccess(ctx, allocation.ID, credential.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkWorkerArtifactGrantsIssued(ctx, allocation.ID, credential.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordWorkerArtifactVerification(ctx, allocation.ID, credential.Token, appdir.ArtifactPreparationResult{
+		SpecSHA256: artifact.SpecSHA256, ArtifactSHA256: artifact.ArtifactSHA256,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claim := appdir.SlotClaim{ReplicaID: "ec2-route-fixture", Host: route.Host, Port: route.IngressPort}
+	for _, mismatched := range []appdir.SlotClaim{
+		{ReplicaID: claim.ReplicaID, Host: "10.1.2.4", Port: route.IngressPort},
+		{ReplicaID: claim.ReplicaID, Host: route.Host, Port: route.IngressPort + 1},
+	} {
+		if _, _, _, err := directory.ClaimSlot(ctx, member, mismatched); !errors.Is(err, appdir.ErrUnauthorized) {
+			t.Fatalf("slot claim used an unverified route: %v", err)
+		}
+	}
+	_, replica, claimed, err := directory.ClaimSlot(ctx, member, claim)
+	if err != nil || !claimed || !strings.HasPrefix(replica.Endpoint, "https://10.1.2.3:18443/") {
+		t.Fatalf("slot claim with the observed route: %+v %v", replica, err)
+	}
+	// The simulated worker never started a container for this route check.
+	if err := directory.ConfirmStopped(ctx, member, []string{replica.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Leave(ctx, member); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := allocator.AllocatePreparedRevision(ctx, org, app, revision, 1); !errors.Is(err, appdir.ErrNoCapacity) || ec2.count("RunInstances") != 1 {
 		t.Fatalf("the capacity bound did not stop a second instance: %v", err)

@@ -41,8 +41,8 @@ type ScaleReport struct {
 	Allocated, Retired, ReleasedDead, ReleasedStale int
 	// ReleasedOperator counts graceful release requests that reached provider termination.
 	ReleasedOperator int
-	// Unallocatable counts prepared revisions skipped this pass because their artifacts
-	// are unprepared or their pinned secrets are unavailable. It is not logged per pass.
+	// Unallocatable counts prepared revisions with unavailable inputs or incompatible
+	// placement. It is not logged per pass.
 	Unallocatable int
 	// CandidateAllocated counts surge workers started for staged candidates. SurgeRefused
 	// counts candidates that could not warm because the app or cluster bound was reached.

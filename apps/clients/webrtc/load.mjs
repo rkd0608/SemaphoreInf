@@ -32,6 +32,7 @@ async function attempt(job) {
   let admission, firstInput, firstFrame, lastFrame, channel, frameRequest, result;
   let serviceDeadline = Infinity;
   let lastColor = "", disconnected, stopped = false;
+  const observedColors = new Set();
   const connectionLost = new AbortController();
 
   function observeGap(gap) {
@@ -48,6 +49,7 @@ async function attempt(job) {
     if (red > 150 && green < 80 && blue < 80) color = "red";
     if (blue > 150 && red < 80 && green < 80) color = "blue";
     if (!color) return;
+    observedColors.add(color);
     if (firstFrame === undefined) {
       firstFrame = time;
       r.first_media_at = stamp(time);
@@ -131,6 +133,22 @@ async function attempt(job) {
     await waitForTime(deadline, connectionLost.signal);
     const serviceEnd = Math.min(milliseconds(), deadline);
     r.service_ended_at = stamp(serviceEnd);
+    r.decoded_colors = [...observedColors];
+    try {
+      const stats = await result.peer.getStats();
+      for (const transport of stats.values()) {
+        if (transport.type !== "transport" || !transport.selectedCandidatePairId) continue;
+        const pair = stats.get(transport.selectedCandidatePairId);
+        const local = stats.get(pair?.localCandidateId);
+        if (local) {
+          r.ice_local_candidate_type = local.candidateType;
+          r.ice_relay_protocol = local.relayProtocol;
+          break;
+        }
+      }
+    } catch {
+      // If the peer closed, absence of a candidate observation is reported as such.
+    }
     if (lastFrame !== undefined) observeGap(Math.max(0, serviceEnd - lastFrame));
     if (disconnected) {
       r.outcome = "disconnected";

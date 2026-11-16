@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appartifact"
@@ -17,13 +19,38 @@ import (
 )
 
 type WorkerIdentityVerifier interface {
-	VerifyWorker(context.Context, appdir.WorkerChallenge, string) error
+	VerifyWorker(context.Context, appdir.WorkerChallenge, string) (appdir.WorkerPrivateRoute, error)
+}
+
+type workerIdentityRegistry map[string]WorkerIdentityVerifier
+
+// NewWorkerIdentityRegistry selects evidence verification from the allocation's
+// recorded launch profile. The worker supplies only the proof for that verifier.
+func NewWorkerIdentityRegistry(byProvider map[string]WorkerIdentityVerifier) (WorkerIdentityVerifier, error) {
+	if len(byProvider) == 0 {
+		return nil, errors.New("appapi: worker identity registry requires a verifier")
+	}
+	for provider, verifier := range byProvider {
+		if provider == "" || strings.Contains(provider, ":") || strings.TrimSpace(provider) != provider || verifier == nil {
+			return nil, errors.New("appapi: invalid worker identity registration")
+		}
+	}
+	return workerIdentityRegistry(maps.Clone(byProvider)), nil
+}
+
+func (v workerIdentityRegistry) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+	provider, profile, ok := strings.Cut(q.ProfileID, ":")
+	verifier := v[provider]
+	if !ok || profile == "" || verifier == nil {
+		return appdir.WorkerPrivateRoute{}, errors.New("worker allocation has no registered identity verifier")
+	}
+	return verifier.VerifyWorker(ctx, q, proof)
 }
 
 type workerEnrollmentStore interface {
 	NewWorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
 	WorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
-	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge) (appdir.WorkerCredential, error)
+	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerPrivateRoute) (appdir.WorkerCredential, error)
 	WorkerArtifactAccess(context.Context, string, string) (appdir.WorkerArtifactInput, error)
 	MarkWorkerArtifactGrantsIssued(context.Context, string, string) error
 	RecordWorkerArtifactVerification(context.Context, string, string, appdir.ArtifactPreparationResult) error
@@ -110,12 +137,16 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 		}
 		public := workerKey(q.PublicKey)
 		sig, err := base64.RawURLEncoding.Strict().DecodeString(body.Signature)
-		if err != nil || len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, q.Binding(), sig) ||
-			s.workerIdentity.VerifyWorker(ctx, q, body.Proof) != nil {
+		if err != nil || len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, q.Binding(), sig) {
 			reply(w, http.StatusUnauthorized, nil, "worker proof rejected")
 			return
 		}
-		credential, err := store.RedeemWorkerChallenge(ctx, q)
+		route, err := s.workerIdentity.VerifyWorker(ctx, q, body.Proof)
+		if err != nil {
+			reply(w, http.StatusUnauthorized, nil, "worker proof rejected")
+			return
+		}
+		credential, err := store.RedeemWorkerChallenge(ctx, q, route)
 		s.preparationReply(w, http.StatusOK, credential, err)
 	})
 	// The enrollment credential starts each agent epoch; the epoch credential drives the agent API.

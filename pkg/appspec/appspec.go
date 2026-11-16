@@ -45,6 +45,14 @@ type GPU struct {
 	Count int    `json:"count"`
 }
 
+func (g GPU) Validate() error {
+	if g.Count < 0 || g.Count > 8 || (g.Count == 0) != (g.Type == "") ||
+		strings.TrimSpace(g.Type) != g.Type || strings.ContainsAny(g.Type, "\x00\r\n") {
+		return errors.New("app spec: gpu count must be 0-8 with type required exactly when count is positive")
+	}
+	return nil
+}
+
 type Session struct {
 	IdleTimeoutS       int  `json:"idle_timeout_s"`
 	MaxDurationS       int  `json:"max_duration_s"`
@@ -211,8 +219,8 @@ func (s Spec) Validate() error {
 	if !validPath(s.Health.Path) || s.Health.StartupTimeoutS < 1 || s.Health.StartupTimeoutS > 3600 {
 		return errors.New("app spec: health requires an absolute path and startup_timeout_s of 1-3600")
 	}
-	if s.GPU.Count < 0 || s.GPU.Count > 8 || (s.GPU.Count == 0) != (s.GPU.Type == "") || strings.TrimSpace(s.GPU.Type) != s.GPU.Type || strings.ContainsAny(s.GPU.Type, "\x00\r\n") {
-		return errors.New("app spec: gpu count must be 0-8 with type required exactly when count is positive")
+	if err := s.GPU.Validate(); err != nil {
+		return err
 	}
 	if s.SessionsPerReplica < 1 || s.SessionsPerReplica > 256 {
 		return errors.New("app spec: sessions_per_replica must be 1-256")

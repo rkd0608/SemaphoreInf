@@ -192,20 +192,27 @@ type workerProver interface {
 	Prove(context.Context, appdir.WorkerChallenge) (string, error)
 }
 
-func workerIdentityProver(kind, ref, base string) (workerProver, error) {
-	switch kind {
-	case "ec2":
+var workerProvers = map[string]func(ref, base string) (workerProver, error){
+	"ec2": func(ref, _ string) (workerProver, error) {
 		if ref != "" {
 			return nil, errors.New("--provider-ref applies only to the local-test identity")
 		}
 		return ec2prov.NewInstanceIdentity(), nil
-	case "local-test":
+	},
+	"local-test": func(ref, base string) (workerProver, error) {
 		if _, err := localOrganizationHTTPClient(base); err != nil || ref == "" {
 			return nil, errors.New("the local-test identity requires --provider-ref and a numeric loopback SEMA_API_URL")
 		}
 		return localTestProver(ref), nil
+	},
+}
+
+func workerIdentityProver(kind, ref, base string) (workerProver, error) {
+	factory := workerProvers[kind]
+	if factory == nil {
+		return nil, errors.New("unknown worker identity method")
 	}
-	return nil, errors.New("--identity must be ec2 or local-test")
+	return factory(ref, base)
 }
 
 // localTestProver matches the control plane's local fixture verifier. It carries no

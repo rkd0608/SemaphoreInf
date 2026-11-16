@@ -56,6 +56,9 @@ type Result struct {
 	HealthySeconds    float64   `json:"healthy_seconds"`
 	MissedSendTicks   int       `json:"missed_send_ticks,omitempty"`
 	ControlChanges    int       `json:"decoded_color_changes,omitempty"`
+	DecodedColors     []string  `json:"decoded_colors,omitempty"`
+	ICECandidateType  string    `json:"ice_local_candidate_type,omitempty"`
+	ICERelayProtocol  string    `json:"ice_relay_protocol,omitempty"`
 	ExpectUnconnected bool      `json:"expect_unconnected,omitempty"`
 	AttachDelayMS     int       `json:"requested_attach_delay_ms,omitempty"`
 	sendLateness      *lateness

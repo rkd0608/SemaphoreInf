@@ -52,15 +52,22 @@ func (s *Store) JoinPreparedWorker(ctx context.Context, id, workerToken, address
 		return PreparedWorker{}, err
 	}
 	var ref string
+	var route WorkerPrivateRoute
 	err = tx.QueryRow(ctx, `
-SELECT provider_ref FROM app_worker_enrollment
+SELECT provider_ref,private_host,ingress_port,ice_udp_port FROM app_worker_enrollment
 WHERE allocation_id=$1 AND credential_hash=$2 AND credential_expires_at>clock_timestamp() FOR UPDATE`,
-		id, hashKey(workerToken)).Scan(&ref)
+		id, hashKey(workerToken)).Scan(&ref, &route.Host, &route.IngressPort, &route.ICEUDPPort)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ref != a.ref) {
 		return PreparedWorker{}, ErrUnauthorized
 	}
 	if err != nil {
 		return PreparedWorker{}, err
+	}
+	if err := checkWorkerPrivateRoute(a.profile, route); err != nil {
+		return PreparedWorker{}, err
+	}
+	if route.Host != "" && address != route.Host {
+		return PreparedWorker{}, ErrUnauthorized
 	}
 	m, err := joinTx(ctx, tx, KindAgent, id, address, ttl)
 	if err != nil {
@@ -125,9 +132,12 @@ func (d PreparedWorkerDirectory) ClaimSlot(ctx context.Context, m Member, claim 
 			return ErrStateConflict
 		}
 		var verified bool
+		var route WorkerPrivateRoute
 		err := tx.QueryRow(ctx, `
-SELECT agent_epoch=$2 AND artifact_verified_epoch=$2 AND artifact_verified_at IS NOT NULL
-FROM app_worker_enrollment WHERE allocation_id=$1 AND provider_ref=$3 FOR SHARE`, m.ID, m.Epoch, a.ref).Scan(&verified)
+SELECT agent_epoch=$2 AND artifact_verified_epoch=$2 AND artifact_verified_at IS NOT NULL,
+ private_host,ingress_port,ice_udp_port
+FROM app_worker_enrollment WHERE allocation_id=$1 AND provider_ref=$3 FOR SHARE`, m.ID, m.Epoch, a.ref).
+			Scan(&verified, &route.Host, &route.IngressPort, &route.ICEUDPPort)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !verified) {
 			return nil
 		}
@@ -144,7 +154,17 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 		if err != nil || spec.GPU.Count != 0 {
 			return errors.New("appdir: prepared worker slots currently run CPU revisions only")
 		}
-		endpoint, err := preparedEndpoint(ctx, tx, m.ID, claim, spec)
+		if err := checkWorkerPrivateRoute(a.profile, route); err != nil {
+			return err
+		}
+		var endpoint string
+		icePort := claim.ICEPort
+		if route.Host != "" {
+			endpoint, err = route.endpointForClaim(claim, spec)
+			icePort = route.ICEUDPPort
+		} else {
+			endpoint, err = preparedEndpoint(ctx, tx, m.ID, claim, spec)
+		}
 		if err != nil {
 			return err
 		}
@@ -160,7 +180,7 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 		}
 		replica = Replica{
 			ID: claim.ReplicaID, App: a.App, SpecSHA256: a.SpecSHA256, Endpoint: endpoint, Capacity: spec.Capacity(),
-			ICEAddress: replicaICEAddress(spec, endpoint, claim.ICEPort),
+			ICEAddress: replicaICEAddress(spec, endpoint, icePort),
 		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,org_start_phase,ingress_identity,ice_address)
@@ -202,8 +222,17 @@ func urlSafeID(id string) bool {
 	return id != ""
 }
 
-// preparedEndpoint prefers the provider-assigned address recorded on the allocation. Prepared
-// workers serve only through their mutual TLS ingress, so the endpoint is always https.
+func (r WorkerPrivateRoute) endpointForClaim(claim SlotClaim, spec appspec.Spec) (string, error) {
+	if claim.Host != r.Host || claim.Port != r.IngressPort ||
+		(spec.WebRTC != nil && (r.ICEUDPPort == 0 || claim.ICEPort != r.ICEUDPPort)) {
+		return "", ErrUnauthorized
+	}
+	base := url.URL{Scheme: "https", Host: net.JoinHostPort(r.Host, strconv.Itoa(r.IngressPort)), Path: spec.Path}
+	return base.String(), nil
+}
+
+// preparedEndpoint is the compatibility path for workers without a named launch profile.
+// Prefer the provider's allocation receipt when present and require HTTPS for mutual TLS.
 func preparedEndpoint(ctx context.Context, tx pgx.Tx, id string, claim SlotClaim, spec appspec.Spec) (string, error) {
 	var assigned string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(endpoint,'') FROM app_allocations WHERE allocation_id=$1`, id).Scan(&assigned); err != nil {

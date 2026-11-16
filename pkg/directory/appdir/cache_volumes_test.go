@@ -30,6 +30,12 @@ func newCacheCloud() *cacheCloud {
 
 func (c *cacheCloud) CacheVolumeZone() string { return "zone-a" }
 
+func (c *cacheCloud) PreparedWorkerCapabilities() PreparedWorkerCapabilities {
+	caps := c.preparedFake.PreparedWorkerCapabilities()
+	caps.CacheVolumes = true
+	return caps
+}
+
 func (c *cacheCloud) CreatePreparedRevision(ctx context.Context, req CreateRequest) (CreateResult, error) {
 	result, err := c.preparedFake.CreatePreparedRevision(ctx, req)
 	c.vmu.Lock()

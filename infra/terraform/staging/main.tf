@@ -1,0 +1,74 @@
+terraform {
+  required_version = ">= 1.7"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.17.0"
+    }
+  }
+}
+
+provider "aws" {
+  region              = var.region
+  allowed_account_ids = [var.account_id]
+  default_tags {
+    tags = {
+      "semaphore:environment" = "staging"
+      "semaphore:run"         = var.run_id
+    }
+  }
+}
+
+resource "aws_s3_bucket" "artifacts" {
+  bucket_prefix = "${var.run_id}-artifacts-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "artifacts" {
+  bucket                  = aws_s3_bucket.artifacts.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+module "turn" {
+  source     = "../modules/staging-turn"
+  depends_on = [aws_route_table_association.public]
+
+  run_id         = var.run_id
+  hostname       = var.turn_hostname
+  public_zone_id = var.public_zone_id
+  network = {
+    vpc_id                    = aws_vpc.staging.id
+    public_subnet_id          = aws_subnet.public[0].id
+    gateway_security_group_id = aws_security_group.gateway.id
+    worker_security_group_id  = aws_security_group.worker.id
+  }
+  relay_ami       = var.relay_ami
+  instance_type   = var.relay_instance_type
+  client_cidr     = var.operator_cidr
+  turn_ports      = var.turn_ports
+  worker_ice_port = var.worker_ice_port
+  binary_arn      = "${aws_s3_bucket.artifacts.arn}/bootstrap/sema-app"
+  token_arn       = "arn:aws:ssm:${var.region}:${var.account_id}:parameter/semaphore/${var.run_id}/turn-control-token"
+}
+
+output "turn_instance_id" {
+  value = module.turn.instance_id
+}
+
+output "relay_settings" {
+  value = module.turn.relay_settings
+}
+
+output "artifact_bucket" {
+  value = aws_s3_bucket.artifacts.id
+}

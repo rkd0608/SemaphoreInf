@@ -1,8 +1,11 @@
 # Stress-testing campaign in staging: plan (2026-11-14)
 
-**Status: direction approved by the user on 2026-11-14; no window is approved or priced.** The
+**Status: direction approved on 2026-11-14. The user authorized proceeding toward W0
+on 2026-11-16 and directed that its packet omit a spending cap.** The
 campaign runs after the prerequisites for its window in [plan 18, STAGE](../plan/18-platform-blueprint.md#stage--staging-environment-and-stress-campaign). Each window
 needs its own frozen plan, cost estimate, explicit approval and fresh process-only credentials.
+The standing [Testing 18 plan and session log](../plan/testing-18.md) governs execution
+and records every attempt.
 Writer: `claude-92dd2553-stressplan-20261114`.
 
 The question: **does the platform survive a real customer's production realtime workload, what
@@ -14,12 +17,13 @@ account; GPU profile after the CORE-06a review.
 
 ## 1. Rules
 
-- A test failure is a result, not a blocker. Defects found are reported and brought to the user.
-  Code changes during a window only unblock a test, each recorded with the failing observation.
+- Product failures stand as results. Only unforeseen execution errors that prevent valid
+  observation qualify for a correction during the window. Apply the
+  [Testing 18 session rules](../plan/testing-18.md#session-rules).
 - Every window, run, failure and figure gets a dated report, including aborted windows.
-- No spend without the window's frozen plan and approval. Recorded reservations already equal
-  the $254.31 ceiling, so each window needs a new allowance. No push or fast-forward of `main`
-  without approval.
+- Freeze each window's scope and record estimate and actual cost. W0 runs under the user's
+  2026-11-16 direction and has no spending cap. Later GPU work follows its existing allowance
+  and reservation process. No push or fast-forward of `main` without approval.
 - Credentials only in process environment; never in files, reports or handovers.
 
 ## 2. Metrics from the platform and reference clients
@@ -121,13 +125,15 @@ or three. No claim beyond what was measured; methodology and raw data kept with 
 - One dated report per window: `docs/verification/staging-<window>-YYYYMMDD.md` with a JSON
   companion (workload hashes, release identity, environment, per-test metrics, pass or fail per
   criterion, failures, teardown listing, cost).
-- A campaign index `docs/verification/stress-campaign-index.md`.
+- An attempt entry in [Testing 18](../plan/testing-18.md#session-log), with recording
+  and evidence links and teardown status.
 - The curated state gets one short line per milestone.
 
 ## 6. What the user provides
 
 | When | Item |
 |---|---|
-| Before staging is built | Staging AWS account and region; Route 53 domain; OIDC client (PKCE S256); GPU quota request for the CORE-06a profile |
+| Before staging is built | Staging AWS account and region, public Route 53 zone and hostnames, and an OIDC client (PKCE S256) |
+| Before W2 | GPU quota for the CORE-06a profile |
 | Each window | Approval of the frozen plan and allowance; fresh process-only credentials |
 | W4 | Two or three competitor accounts and keys |

@@ -330,11 +330,11 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 
 type artifactWorkerVerifier struct{}
 
-func (artifactWorkerVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) error {
+func (artifactWorkerVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
 	if proof != q.ProviderRef {
-		return errors.New("wrong fixture instance")
+		return appdir.WorkerPrivateRoute{}, errors.New("wrong fixture instance")
 	}
-	return nil
+	return appdir.WorkerPrivateRoute{}, nil
 }
 
 type artifactProofProvider struct {
@@ -343,6 +343,11 @@ type artifactProofProvider struct {
 
 func (p *artifactProofProvider) Create(context.Context, appdir.CreateRequest) (appdir.CreateResult, error) {
 	return appdir.CreateResult{}, appdir.ErrNotCreated
+}
+
+func (p *artifactProofProvider) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
+	// The provider is injected to exercise the hosted allocation path locally.
+	return appdir.PreparedWorkerCapabilities{VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true}
 }
 
 func (p *artifactProofProvider) CreatePreparedRevision(_ context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {

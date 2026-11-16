@@ -52,6 +52,11 @@ func (p *localProcessProvider) Create(context.Context, appdir.CreateRequest) (ap
 
 // CreatePreparedRevision starts one worker process for the allocation. The process outlives
 // the allocator's call context, as a provider instance would.
+func (p *localProcessProvider) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
+	// Local acceptance models the prepared worker's hosted placement contract.
+	return appdir.PreparedWorkerCapabilities{VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true}
+}
+
 func (p *localProcessProvider) CreatePreparedRevision(_ context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -76,7 +76,7 @@ func TestInstanceIdentityProofVerifiesAndRefusesForeignChallenges(t *testing.T) 
 	}
 	verifier, err := NewIdentityVerifier(profile, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: "observer", SecretAccessKey: "observer-secret"}, nil
-	}))
+	}), 18443, 18500)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestInstanceIdentityProofVerifiesAndRefusesForeignChallenges(t *testing.T) 
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})
-	if err := verifier.VerifyWorker(t.Context(), q, proof); err != nil {
+	if _, err := verifier.VerifyWorker(t.Context(), q, proof); err != nil {
 		t.Fatalf("worker-produced proof rejected: %v", err)
 	}
 	foreign := q

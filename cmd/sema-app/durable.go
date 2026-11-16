@@ -33,7 +33,6 @@ import (
 	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
-	"github.com/semaphoreinf/platform/pkg/provider/execprov"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
 )
 
@@ -41,7 +40,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -71,6 +70,8 @@ func runDurable(command string, args []string) error {
 	agentTTL := flags.Duration("agent-ttl", 10*time.Second, "controller: lease of allocated agents")
 	idleAfter := flags.Duration("idle-after", time.Minute, "controller: ready-and-empty time before a replica may be scaled away")
 	providerKind := flags.String("provider", "docker", "controller: docker | exec | ec2 (prepared organization revisions)")
+	providerCatalog := flags.String("provider-catalog", "", "controller: credential-free JSON worker profile catalog")
+	providerProfile := flags.String("provider-profile", "", "controller: exact worker profile selected from the catalog")
 	providerCommand := flags.String("provider-command", "", "controller: exec provider program and args, space separated (no secrets)")
 	maxAllocations := flags.Int("max-allocations", 4, "controller: cluster-wide allocation cap (budget bound)")
 	instanceCost := flags.Int64("instance-hourly-cost-micros", 0, "controller: hourly price of one allocation, in micro-units, recorded for organization cost limits")
@@ -168,24 +169,47 @@ func runDurable(command string, args []string) error {
 		return errors.New("--id and a lease of at least 1s are required")
 	}
 	if command == "controller" {
-		var provider appdir.Provider
-		switch *providerKind {
-		case "docker":
-			provider, err = dockerprov.New(dockerprov.Config{Network: *network, ControlURL: *controlURL, AgentBinary: *agentBinary, WorkDir: *workDir, AgentTTL: *agentTTL})
-		case "exec":
-			provider, err = execprov.New(strings.Fields(*providerCommand))
-		case "ec2":
-			provider, err = ec2Launcher()
-		default:
-			err = errors.New("--provider must be docker, exec or ec2")
-		}
-		if err != nil {
-			return err
-		}
+		adapters := controllerProviderAdapters(dockerprov.Config{
+			Network: *network, ControlURL: *controlURL, AgentBinary: *agentBinary, WorkDir: *workDir, AgentTTL: *agentTTL,
+		}, strings.Fields(*providerCommand))
 		if *instanceCost < 0 || *gpuCost < 0 {
 			return errors.New("controller prices must not be negative")
 		}
 		pricing := appdir.Pricing{InstanceMicrosPerHour: *instanceCost, GPUMicrosPerHour: *gpuCost}
+		factory := adapters[*providerKind].legacy
+		if *providerCatalog != "" || *providerProfile != "" {
+			if *providerCatalog == "" || *providerProfile == "" {
+				return errors.New("--provider-catalog and --provider-profile must be set together")
+			}
+			var requestedProvider string
+			var pricingFlags bool
+			flags.Visit(func(flag *flag.Flag) {
+				switch flag.Name {
+				case "provider":
+					requestedProvider = *providerKind
+				case "instance-hourly-cost-micros", "gpu-hourly-cost-micros":
+					pricingFlags = true
+				}
+			})
+			if pricingFlags {
+				return errors.New("set prices in the selected provider profile")
+			}
+			factory, pricing, err = readProviderCatalog(*providerCatalog, *providerProfile, requestedProvider, adapters)
+			if err != nil {
+				return err
+			}
+		}
+		if factory == nil {
+			return errors.New("unknown controller provider")
+		}
+		provider, err := factory()
+		if err != nil {
+			return err
+		}
+		if prepared, ok := provider.(appdir.PreparedRevisionProvider); ok {
+			caps := prepared.PreparedWorkerCapabilities()
+			slog.Info("prepared worker profile", "cluster", *cluster, "profile", *providerProfile, "capabilities", caps)
+		}
 		var controllerMetrics *appdir.ControllerMetrics
 		if gatewayMetrics != nil {
 			if controllerMetrics, err = appdir.NewControllerMetrics(registry); err != nil {
@@ -532,7 +556,11 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 				if err := server.EnableWorkerIngress(authority); err != nil {
 					return err
 				}
-				if err := server.EnableWorkerEnrollment(verifier); err != nil {
+				registry, err := appapi.NewWorkerIdentityRegistry(map[string]appapi.WorkerIdentityVerifier{"ec2": verifier})
+				if err != nil {
+					return err
+				}
+				if err := server.EnableWorkerEnrollment(registry); err != nil {
 					return err
 				}
 			}
@@ -588,7 +616,8 @@ func gatewayIngressClient() (*ingress.GatewayClient, error) {
 func ec2WorkerProfile(region string) ec2prov.Profile {
 	return ec2prov.Profile{
 		Region: region, Account: os.Getenv("SEMA_WORKER_EC2_ACCOUNT"), Image: os.Getenv("SEMA_WORKER_EC2_AMI"),
-		InstanceType: os.Getenv("SEMA_WORKER_EC2_TYPE"), Subnet: os.Getenv("SEMA_WORKER_EC2_SUBNET"),
+		AvailabilityZone: os.Getenv("SEMA_WORKER_EC2_ZONE"),
+		InstanceType:     os.Getenv("SEMA_WORKER_EC2_TYPE"), Subnet: os.Getenv("SEMA_WORKER_EC2_SUBNET"),
 		VPC: os.Getenv("SEMA_WORKER_EC2_VPC"), InstanceProfile: os.Getenv("SEMA_WORKER_EC2_INSTANCE_PROFILE"),
 		SecurityGroup: os.Getenv("SEMA_WORKER_EC2_SECURITY_GROUP"),
 	}
@@ -599,18 +628,37 @@ func ec2WorkerProfile(region string) ec2prov.Profile {
 func ec2Launcher() (*ec2prov.Launcher, error) {
 	region := os.Getenv("SEMA_WORKER_EC2_REGION")
 	appPort, appErr := strconv.Atoi(os.Getenv("SEMA_EC2_APP_PORT"))
-	ingressPort, ingressErr := strconv.Atoi(os.Getenv("SEMA_EC2_INGRESS_PORT"))
-	if region == "" || appErr != nil || ingressErr != nil {
-		return nil, errors.New("EC2 controller requires SEMA_WORKER_EC2_REGION, SEMA_EC2_APP_PORT and SEMA_EC2_INGRESS_PORT")
+	if region == "" || appErr != nil {
+		return nil, errors.New("EC2 controller requires SEMA_WORKER_EC2_REGION and SEMA_EC2_APP_PORT")
+	}
+	ingressPort, icePort, err := ec2WorkerRoutePorts()
+	if err != nil {
+		return nil, err
+	}
+	return newEC2Launcher(ec2prov.LaunchProfile{
+		Profile: ec2WorkerProfile(region), ControlURL: os.Getenv("SEMA_EC2_CONTROL_URL"),
+		AgentPath: os.Getenv("SEMA_EC2_AGENT_PATH"), AgentSHA256: os.Getenv("SEMA_EC2_AGENT_SHA256"),
+		AppPort: appPort, IngressPort: ingressPort, ICEUDPPort: icePort,
+	})
+}
+
+func ec2WorkerRoutePorts() (int, int, error) {
+	ingressPort, err := strconv.Atoi(os.Getenv("SEMA_EC2_INGRESS_PORT"))
+	if err != nil {
+		return 0, 0, errors.New("SEMA_EC2_INGRESS_PORT must be a port number")
 	}
 	icePort := 0
 	if raw := os.Getenv("SEMA_EC2_ICE_UDP_PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
 		if err != nil {
-			return nil, errors.New("SEMA_EC2_ICE_UDP_PORT must be a port number")
+			return 0, 0, errors.New("SEMA_EC2_ICE_UDP_PORT must be a port number")
 		}
 		icePort = port
 	}
+	return ingressPort, icePort, nil
+}
+
+func newEC2Launcher(profile ec2prov.LaunchProfile) (*ec2prov.Launcher, error) {
 	credentials, explicit, err := awsCredentials("SEMA_EC2_LAUNCHER")
 	if err != nil {
 		return nil, err
@@ -618,11 +666,7 @@ func ec2Launcher() (*ec2prov.Launcher, error) {
 	if explicit && os.Getenv("SEMA_EC2_LAUNCHER_ACCESS_KEY") == os.Getenv("SEMA_WORKER_EC2_ACCESS_KEY") {
 		return nil, errors.New("EC2 controller requires launcher keys distinct from the observer's")
 	}
-	return ec2prov.NewLauncher(ec2prov.LaunchProfile{
-		Profile: ec2WorkerProfile(region), ControlURL: os.Getenv("SEMA_EC2_CONTROL_URL"),
-		AgentPath: os.Getenv("SEMA_EC2_AGENT_PATH"), AgentSHA256: os.Getenv("SEMA_EC2_AGENT_SHA256"),
-		AppPort: appPort, IngressPort: ingressPort, ICEUDPPort: icePort,
-	}, credentials)
+	return ec2prov.NewLauncher(profile, credentials)
 }
 
 // awsCredentials returns process-only keys from <prefix>_ACCESS_KEY, _SECRET_KEY and
@@ -647,12 +691,15 @@ func awsCredentials(prefix string) (aws.CredentialsProvider, bool, error) {
 }
 
 func ec2WorkerVerifier(region string) (*ec2prov.IdentityVerifier, error) {
-	profile := ec2WorkerProfile(region)
+	ingressPort, icePort, err := ec2WorkerRoutePorts()
+	if err != nil {
+		return nil, err
+	}
 	credentials, _, err := awsCredentials("SEMA_WORKER_EC2")
 	if err != nil {
 		return nil, err
 	}
-	return ec2prov.NewIdentityVerifier(profile, credentials)
+	return ec2prov.NewIdentityVerifier(ec2WorkerProfile(region), credentials, ingressPort, icePort)
 }
 
 func hostedArtifactStore(bucket string) (*appartifact.ObjectStore, error) {

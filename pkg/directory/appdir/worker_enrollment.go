@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,8 @@ type WorkerChallenge struct {
 	Nonce       string    `json:"nonce"`
 	PublicKey   string    `json:"public_key"`
 	ExpiresAt   time.Time `json:"expires_at"`
+	// ProfileID comes from the allocation ledger and stays on the server.
+	ProfileID string `json:"-"`
 }
 
 func (q WorkerChallenge) Binding() []byte {
@@ -26,6 +29,34 @@ func (q WorkerChallenge) Binding() []byte {
 type WorkerCredential struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// WorkerPrivateRoute is selected by the enrollment verifier from independently checked
+// machine facts and the configured ports. A zero value allows existing local workers.
+type WorkerPrivateRoute struct {
+	Host        string
+	IngressPort int
+	ICEUDPPort  int
+}
+
+func (r WorkerPrivateRoute) Validate() error {
+	ip, err := netip.ParseAddr(r.Host)
+	if err != nil || !ip.IsPrivate() || ip.Zone() != "" || ip.String() != r.Host ||
+		r.IngressPort < 1 || r.IngressPort > 65535 || r.ICEUDPPort < 0 ||
+		r.ICEUDPPort > 65535 || r.ICEUDPPort == r.IngressPort {
+		return errors.New("appdir: invalid verified worker private route")
+	}
+	return nil
+}
+
+func checkWorkerPrivateRoute(profile string, route WorkerPrivateRoute) error {
+	if route == (WorkerPrivateRoute{}) && profile == "" {
+		return nil
+	}
+	if route.Validate() != nil {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
 type WorkerArtifactInput struct {
@@ -42,6 +73,7 @@ type WorkerArtifactInput struct {
 type workerAllocation struct {
 	WorkerArtifactInput
 	ref            string
+	profile        string
 	image          *appspec.ResolvedImage
 	secretVersions []string
 }
@@ -52,11 +84,11 @@ func lockWorkerAllocation(ctx context.Context, tx pgx.Tx, id string) (workerAllo
 	var a workerAllocation
 	a.Allocation = id
 	err := tx.QueryRow(ctx, `
-SELECT org_id,app,org_revision_id,spec_sha256,artifact_sha256,provider_ref
+SELECT org_id,app,org_revision_id,spec_sha256,artifact_sha256,provider_ref,profile_id
 FROM app_allocations WHERE allocation_id=$1 AND state='running' AND NOT orphan
   AND org_id IS NOT NULL AND org_revision_id IS NOT NULL AND artifact_sha256 IS NOT NULL
   AND provider_ref IS NOT NULL AND provider_ref<>''`, id).
-		Scan(&a.Organization, &a.App, &a.Revision, &a.SpecSHA256, &a.ArtifactSHA256, &a.ref)
+		Scan(&a.Organization, &a.App, &a.Revision, &a.SpecSHA256, &a.ArtifactSHA256, &a.ref, &a.profile)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -76,8 +108,8 @@ FROM app_allocations WHERE allocation_id=$1 AND state='running' AND NOT orphan
 	}
 	var running bool
 	err = tx.QueryRow(ctx, `
-SELECT state='running' AND NOT orphan AND provider_ref=$2 AND release_requested_at IS NULL FROM app_allocations
-WHERE allocation_id=$1 FOR UPDATE`, id, a.ref).Scan(&running)
+SELECT state='running' AND NOT orphan AND provider_ref=$2 AND profile_id=$3 AND release_requested_at IS NULL FROM app_allocations
+WHERE allocation_id=$1 FOR UPDATE`, id, a.ref, a.profile).Scan(&running)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !running) {
 		return a, ErrNotFound
 	}
@@ -96,12 +128,14 @@ func (s *Store) NewWorkerChallenge(ctx context.Context, id, publicKey string) (W
 		return q, err
 	}
 	q.ProviderRef = a.ref
+	q.ProfileID = a.profile
 	err = tx.QueryRow(ctx, `
 INSERT INTO app_worker_enrollment (allocation_id,provider_ref,challenge,public_key,challenge_expires_at)
 VALUES ($1,$2,$3,$4,clock_timestamp()+interval '2 minutes')
 ON CONFLICT (allocation_id) DO UPDATE SET
  provider_ref=EXCLUDED.provider_ref,challenge=EXCLUDED.challenge,public_key=EXCLUDED.public_key,
  challenge_expires_at=EXCLUDED.challenge_expires_at,credential_hash=NULL,credential_expires_at=NULL,
+ private_host='',ingress_port=0,ice_udp_port=0,
  artifact_grants_issued_at=NULL,artifact_verified_at=NULL,
  agent_epoch=NULL,agent_token_hash=NULL,artifact_verified_epoch=NULL
 WHERE (app_worker_enrollment.credential_expires_at IS NULL AND app_worker_enrollment.challenge_expires_at<=clock_timestamp())
@@ -119,9 +153,11 @@ RETURNING challenge_expires_at`, id, a.ref, q.Nonce, publicKey).Scan(&q.ExpiresA
 func (s *Store) WorkerChallenge(ctx context.Context, id, nonce string) (WorkerChallenge, error) {
 	q := WorkerChallenge{Allocation: id, Nonce: nonce}
 	err := s.pool.QueryRow(ctx, `
-SELECT provider_ref,public_key,challenge_expires_at FROM app_worker_enrollment
-WHERE allocation_id=$1 AND challenge=$2 AND credential_hash IS NULL AND challenge_expires_at>clock_timestamp()`,
-		id, nonce).Scan(&q.ProviderRef, &q.PublicKey, &q.ExpiresAt)
+SELECT e.provider_ref,e.public_key,e.challenge_expires_at,a.profile_id
+FROM app_worker_enrollment e JOIN app_allocations a ON a.allocation_id=e.allocation_id AND a.provider_ref=e.provider_ref
+WHERE e.allocation_id=$1 AND e.challenge=$2 AND e.credential_hash IS NULL AND e.challenge_expires_at>clock_timestamp()
+  AND a.state='running' AND NOT a.orphan AND a.release_requested_at IS NULL`,
+		id, nonce).Scan(&q.ProviderRef, &q.PublicKey, &q.ExpiresAt, &q.ProfileID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return q, ErrUnauthorized
 	}
@@ -129,7 +165,10 @@ WHERE allocation_id=$1 AND challenge=$2 AND credential_hash IS NULL AND challeng
 }
 
 // RedeemWorkerChallenge is called by the broker after verifying provider identity and key possession.
-func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge) (WorkerCredential, error) {
+func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge, route WorkerPrivateRoute) (WorkerCredential, error) {
+	if err := checkWorkerPrivateRoute(q.ProfileID, route); err != nil {
+		return WorkerCredential{}, err
+	}
 	credential := WorkerCredential{Token: newOrgID("aw_")}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -140,14 +179,16 @@ func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge) (W
 	if err != nil {
 		return credential, err
 	}
-	if a.ref != q.ProviderRef {
+	if a.ref != q.ProviderRef || a.profile != q.ProfileID {
 		return credential, ErrUnauthorized
 	}
 	err = tx.QueryRow(ctx, `
-UPDATE app_worker_enrollment SET credential_hash=$5,credential_expires_at=clock_timestamp()+interval '20 minutes'
+UPDATE app_worker_enrollment SET credential_hash=$5,credential_expires_at=clock_timestamp()+interval '20 minutes',
+ private_host=$6,ingress_port=$7,ice_udp_port=$8
 WHERE allocation_id=$1 AND provider_ref=$2 AND challenge=$3 AND public_key=$4
   AND credential_hash IS NULL AND challenge_expires_at>clock_timestamp()
-RETURNING credential_expires_at`, q.Allocation, q.ProviderRef, q.Nonce, q.PublicKey, hashKey(credential.Token)).Scan(&credential.ExpiresAt)
+RETURNING credential_expires_at`, q.Allocation, q.ProviderRef, q.Nonce, q.PublicKey, hashKey(credential.Token),
+		route.Host, route.IngressPort, route.ICEUDPPort).Scan(&credential.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credential, ErrUnauthorized
 	}

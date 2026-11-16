@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
@@ -47,17 +48,33 @@ var (
 // LaunchProfile extends the verified worker profile with the bootstrap inputs.
 type LaunchProfile struct {
 	Profile
+	GPU     appspec.GPU             `json:"gpu"`
+	Billing *appdir.ProviderBilling `json:"billing,omitempty"`
 	// ControlURL is the HTTPS control-plane API the worker enrolls with.
-	ControlURL string
+	ControlURL string `json:"control_url"`
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the AMI.
-	AgentPath, AgentSHA256 string
-	AppPort, IngressPort   int
+	AgentPath   string `json:"agent_path"`
+	AgentSHA256 string `json:"agent_sha256"`
+	AppPort     int    `json:"app_port"`
+	IngressPort int    `json:"ingress_port"`
 	// ICEUDPPort, when nonzero, is the worker UDP port published for a WebRTC app ICE. The
 	// worker security group admits it only from the media relay.
-	ICEUDPPort int
+	ICEUDPPort int `json:"ice_udp_port,omitempty"`
 }
 
-func (p LaunchProfile) validate() error {
+// Validate checks offline launch inputs before any credentials are loaded.
+func (p LaunchProfile) Validate() error {
+	if err := p.Profile.validate(); err != nil {
+		return err
+	}
+	if err := p.GPU.Validate(); err != nil {
+		return err
+	}
+	if p.Billing != nil {
+		if err := p.Billing.Validate(); err != nil {
+			return err
+		}
+	}
 	u, err := url.Parse(p.ControlURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" ||
 		strings.ContainsAny(p.ControlURL, "'\"\\$`\n\r ") {
@@ -88,6 +105,7 @@ var (
 	_ appdir.Inspector                = (*Launcher)(nil)
 	_ appdir.ProfiledProvider         = (*Launcher)(nil)
 	_ appdir.ChildInventory           = (*Launcher)(nil)
+	_ appdir.PreparedPlacementChecker = (*Launcher)(nil)
 )
 
 type Launcher struct {
@@ -104,11 +122,15 @@ func NewLauncher(profile LaunchProfile, credentials aws.CredentialsProvider) (*L
 // NewLauncherWithTransport uses an operator-provided transport (for example an egress proxy or
 // a simulated endpoint); nil uses the default. Redirects are never followed.
 func NewLauncherWithTransport(profile LaunchProfile, credentials aws.CredentialsProvider, transport http.RoundTripper) (*Launcher, error) {
-	if _, err := NewIdentityVerifier(profile.Profile, credentials); err != nil {
+	if credentials == nil {
+		return nil, errors.New("EC2 launcher requires process credentials")
+	}
+	if err := profile.Validate(); err != nil {
 		return nil, err
 	}
-	if err := profile.validate(); err != nil {
-		return nil, err
+	if profile.Billing != nil {
+		billing := *profile.Billing
+		profile.Billing = &billing
 	}
 	return &Launcher{profile: profile, credentials: credentials, http: &http.Client{
 		Transport: transport, Timeout: 30 * time.Second,
@@ -154,12 +176,43 @@ func (l *Launcher) Create(context.Context, appdir.CreateRequest) (appdir.CreateR
 	return appdir.CreateResult{}, fmt.Errorf("%w: the EC2 launcher runs prepared organization revisions only", appdir.ErrNotCreated)
 }
 
+func (l *Launcher) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
+	caps := appdir.PreparedWorkerCapabilities{
+		VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true,
+		UDPIngress: l.profile.ICEUDPPort != 0,
+	}
+	if l.profile.Billing != nil {
+		caps.Billing = *l.profile.Billing
+	}
+	return caps
+}
+
+func (l *Launcher) CheckPreparedPlacement(spec appspec.Spec) error {
+	if spec.GPU != l.profile.GPU {
+		return fmt.Errorf("%w: EC2 GPU type and count must match the selected profile", appdir.ErrPlacementUnavailable)
+	}
+	if spec.GPU.Count != 0 {
+		return fmt.Errorf("%w: the prepared worker currently serves CPU revisions only", appdir.ErrPlacementUnavailable)
+	}
+	return nil
+}
+
 // CreatePreparedRevision launches one instance. The allocation ID is the client token, so a
 // retried or ambiguous call can never create a second instance for the same allocation.
 func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
 	if req.Organization == "" || req.Revision == "" || req.ArtifactSHA256 == "" || req.ResolvedImage == nil ||
 		req.AgentToken != "" || !safeID.MatchString(req.AllocationID) || !safeID.MatchString(req.Cluster) {
 		return appdir.CreateResult{}, fmt.Errorf("%w: not an exact prepared revision request", appdir.ErrNotCreated)
+	}
+	spec, err := appspec.Parse(req.Spec)
+	if err != nil {
+		return appdir.CreateResult{}, fmt.Errorf("%w: invalid prepared app spec", appdir.ErrNotCreated)
+	}
+	if err := appdir.CheckPreparedPlacement(l, spec); err != nil {
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ErrNotCreated, err)
+	}
+	if req.CacheVolume != nil && !l.PreparedWorkerCapabilities().CacheVolumes {
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w: organization cache volumes are unavailable", appdir.ErrNotCreated, appdir.ErrPlacementUnavailable)
 	}
 	script, err := l.UserData(req.AllocationID)
 	if err != nil {
@@ -186,6 +239,9 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 		"TagSpecification.1.Tag.2.Key":                {clusterTagKey},
 		"TagSpecification.1.Tag.2.Value":              {req.Cluster},
 		"UserData":                                    {base64.StdEncoding.EncodeToString([]byte(script))},
+	}
+	if p.AvailabilityZone != "" {
+		form.Set("Placement.AvailabilityZone", p.AvailabilityZone)
 	}
 	// The root volume and network interface carry the same tags, so reconciliation can find
 	// any child that outlives the instance before it releases quota.
@@ -331,6 +387,7 @@ type describeResponse struct {
 			Image        string `xml:"imageId"`
 			InstanceType string `xml:"instanceType"`
 			Subnet       string `xml:"subnetId"`
+			Zone         string `xml:"placement>availabilityZone"`
 			Groups       []struct {
 				ID string `xml:"groupId"`
 			} `xml:"groupSet>item"`
@@ -366,6 +423,11 @@ func (l *Launcher) describe(ctx context.Context, form url.Values, cluster string
 				Ref: i.ID, Phase: phase, Running: phase == appdir.PhasePending || phase == appdir.PhaseRunning,
 				Profile:   profileID(i.Image, i.InstanceType, i.Subnet, strings.Join(groups, ","), i.InstanceProfile),
 				Placement: r.Owner + "/" + l.profile.Region + "/" + i.Subnet,
+			}
+			if l.profile.AvailabilityZone != "" && i.Zone != l.profile.AvailabilityZone {
+				// The pinned subnet still defines the persisted placement key. Refuse an
+				// instance whose independent zone observation disagrees with the catalog.
+				res.Placement += "/" + i.Zone
 			}
 			tagged := cluster == ""
 			for _, tag := range i.Tags {

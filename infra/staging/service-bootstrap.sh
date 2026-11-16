@@ -1,0 +1,183 @@
+#!/bin/sh
+# Root on a disposable staging node. The window supplies non-secret metadata in
+# the environment. RDS and the role's SSM SecureString supply runtime secrets.
+set +x
+set -eu
+umask 077
+export AWS_PAGER=
+export AWS_CLI_AUTO_PROMPT=off
+
+for name in RUN_ID REGION BUCKET AGENT_SHA256 RDS_CA_SHA256 DB_ADDRESS DB_SECRET_ARN NODE_NAME SERVICE_IP; do
+  eval "value=\${$name:-}"
+  [ -n "$value" ] || { echo "missing $name" >&2; exit 2; }
+done
+case "$NODE_NAME" in
+  api|controller) role=$NODE_NAME ;;
+  gateway-a|gateway-b) role=gateway ;;
+  *) echo 'invalid staging node' >&2; exit 2 ;;
+esac
+
+runtime=/run/semaphore-service
+install -d -m 0700 "$runtime"
+exec 9>"$runtime/bootstrap.lock"
+flock -n 9
+scratch=$(mktemp -d "$runtime/bootstrap.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+aws s3 cp --only-show-errors --region "$REGION" "s3://$BUCKET/bootstrap/sema-app" "$scratch/sema-app"
+aws s3 cp --only-show-errors --region "$REGION" "s3://$BUCKET/bootstrap/rds-ca.pem" "$scratch/rds-ca.pem"
+printf '%s  %s\n' "$AGENT_SHA256" "$scratch/sema-app" "$RDS_CA_SHA256" "$scratch/rds-ca.pem" |
+  sha256sum --strict -c - >/dev/null
+
+aws secretsmanager get-secret-value --region "$REGION" --secret-id "$DB_SECRET_ARN" \
+  --query SecretString --output text >"$scratch/db.json"
+aws ssm get-parameter --region "$REGION" --name "/semaphore/$RUN_ID/$role-runtime" --with-decryption \
+  --query Parameter.Value --output text >"$scratch/role.json"
+if [ "$role" = gateway ]; then
+  aws ssm get-parameter --region "$REGION" --name "/semaphore/$RUN_ID/turn-control-token" --with-decryption \
+    --query Parameter.Value --output text >"$scratch/token"
+fi
+
+python3 - "$scratch" "$role" <<'PY'
+from ipaddress import IPv4Address
+import json
+from os import environ
+from pathlib import Path
+import re
+import sys
+from urllib.parse import quote, urlsplit
+
+root = Path(sys.argv[1])
+role = sys.argv[2]
+settings = json.loads((root / "role.json").read_bytes())
+db = json.loads((root / "db.json").read_bytes())
+worker = set("""
+SEMA_WORKER_EC2_REGION SEMA_WORKER_EC2_ACCOUNT SEMA_WORKER_EC2_AMI
+SEMA_WORKER_EC2_ZONE SEMA_WORKER_EC2_TYPE SEMA_WORKER_EC2_SUBNET
+SEMA_WORKER_EC2_VPC SEMA_WORKER_EC2_INSTANCE_PROFILE SEMA_WORKER_EC2_SECURITY_GROUP
+SEMA_EC2_INGRESS_PORT SEMA_EC2_ICE_UDP_PORT
+""".split())
+required = {
+    "api": worker | set("""
+        SEMA_APP_ADMIN_TOKEN SEMA_APP_SECRET_KEY SEMA_APP_ORG_SECRET_KEY
+        SEMA_OIDC_ISSUER SEMA_OIDC_CLIENT_ID SEMA_OIDC_CLIENT_SECRET
+        SEMA_OIDC_PILOT_SUBJECTS SEMA_PUBLIC_ORIGIN
+    """.split()),
+    "gateway": set(),
+    "controller": worker | set("""
+        SEMA_EC2_CONTROL_URL SEMA_EC2_AGENT_PATH SEMA_EC2_AGENT_SHA256 SEMA_EC2_APP_PORT
+    """.split()),
+}
+file_names = {
+    "api": {"ca.pem", "ca-key.pem"},
+    "gateway": {"ca.pem", "gateway.pem", "gateway-key.pem"},
+    "controller": set(),
+}
+
+def require(valid, label):
+    if not valid:
+        raise SystemExit(f"invalid {label}")
+
+values = settings["environment"]
+require(set(values) == required[role], "role environment fields")
+files = settings.get("files", {})
+require(set(files) == file_names[role], "role credential files")
+hostname = environ["DB_ADDRESS"]
+require(re.fullmatch(r"[a-z0-9.-]+", hostname), "database hostname")
+run_id = environ["RUN_ID"]
+require(re.fullmatch(r"[a-z][a-z0-9-]{1,31}", run_id), "run ID")
+private_ip = IPv4Address(environ["SERVICE_IP"])
+require(private_ip.is_private and not private_ip.is_loopback and not private_ip.is_link_local,
+        "service IP")
+values["SEMA_APP_DSN"] = (
+    f"postgresql://{quote(db['username'], safe='')}:{quote(db['password'], safe='')}"
+    f"@{hostname}:5432/sema?sslmode=verify-full&sslrootcert=/opt/semaphore/rds-ca.pem"
+)
+credentials = {}
+if role == "api":
+    command = "api --listen 127.0.0.1:8080 --hosted-organizations"
+    values.update({
+        "SEMA_ARTIFACT_S3_BUCKET": environ["BUCKET"],
+        "SEMA_ARTIFACT_S3_REGION": environ["REGION"],
+        "SEMA_ARTIFACT_S3_ENDPOINT": f"https://s3.{environ['REGION']}.amazonaws.com",
+        "SEMA_ARTIFACT_S3_CREDENTIALS": "instance-role",
+        "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
+        "SEMA_SSM_CREDENTIALS": "instance-role",
+    })
+    credentials = {"SEMA_WORKER_INGRESS_CA_CERT": "ca.pem", "SEMA_WORKER_INGRESS_CA_KEY": "ca-key.pem"}
+elif role == "gateway":
+    relay = urlsplit(settings["turn_control_url"])
+    require(relay.hostname and relay.scheme == "http" and relay.port == 8099
+            and relay.path == "" and not relay.query and not relay.fragment
+            and relay.username is None and relay.netloc == f"{relay.hostname}:8099"
+            and IPv4Address(relay.hostname).is_private, "private relay URL")
+    token = (root / "token").read_text().removesuffix("\n")
+    require(re.fullmatch(r"[a-f0-9]{64}", token), "TURN control token")
+    values["SEMA_TURN_CONTROL_TOKEN"] = token
+    command = (f"durable-gateway --id {environ['NODE_NAME']}-{run_id} --listen {private_ip}:8081"
+               f" --session-grants --turn-control-url {relay.geturl()}"
+               " --allowed-origins http://127.0.0.1:8783")
+    credentials = {"SEMA_GATEWAY_INGRESS_CA": "ca.pem", "SEMA_GATEWAY_INGRESS_CERT": "gateway.pem",
+                   "SEMA_GATEWAY_INGRESS_KEY": "gateway-key.pem"}
+else:
+    price = settings["instance_hourly_cost_micros"]
+    require(type(price) is int and price > 0, "worker hourly price")
+    values["SEMA_EC2_LAUNCHER_CREDENTIALS"] = "instance-role"
+    command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
+               f" --max-allocations 2 --instance-hourly-cost-micros {price}")
+
+with (root / "service.env").open("w") as env:
+    for key, value in sorted(values.items()):
+        require(isinstance(value, str) and not any(c in value for c in "\n\r\0"), key)
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+        env.write(f'{key}="{escaped}"\n')
+for name, material in files.items():
+    (root / name).write_text(material)
+
+unit = [
+    "[Unit]", "After=network-online.target", "Wants=network-online.target",
+    "[Service]", "Type=exec", "DynamicUser=yes", "NoNewPrivileges=yes",
+    "EnvironmentFile=/run/semaphore-service/service.env",
+    "WorkingDirectory=/opt/semaphore",
+]
+for name, filename in credentials.items():
+    unit.extend((f"LoadCredential={filename}:/run/semaphore-service/{filename}",
+                 f"Environment={name}=%d/{filename}"))
+unit.extend((f"ExecStart=/opt/semaphore/sema-app {command} --metrics-listen 127.0.0.1:9100",
+             "Restart=on-failure"))
+(root / "sema-stage.service").write_text("\n".join(unit) + "\n")
+PY
+
+install -d -m 0755 /opt/semaphore
+install -m 0755 "$scratch/sema-app" /opt/semaphore/sema-app.new
+mv -f /opt/semaphore/sema-app.new /opt/semaphore/sema-app
+install -m 0644 "$scratch/rds-ca.pem" /opt/semaphore/rds-ca.pem
+install -m 0600 "$scratch/service.env" "$runtime/service.env"
+for pem in "$scratch"/ca*.pem "$scratch"/gateway*.pem; do
+  if [ -f "$pem" ]; then install -m 0600 "$pem" "$runtime/"; fi
+done
+install -m 0644 "$scratch/sema-stage.service" /etc/systemd/system/sema-stage.service
+
+if [ "$role" = api ]; then
+  # Only this API node migrates. The window must start other roles after this.
+  install -d -m 0755 /opt/semaphore/infra
+  aws s3 cp --only-show-errors --region "$REGION" --recursive \
+    "s3://$BUCKET/bootstrap/migrations/" /opt/semaphore/infra/migrations/
+  systemd-run --quiet --wait --collect --property="EnvironmentFile=$runtime/service.env" \
+    --property=WorkingDirectory=/opt/semaphore /opt/semaphore/sema-app migrate
+  cat >/etc/systemd/system/sema-stage-api-proxy.socket <<UNIT
+[Socket]
+ListenStream=$SERVICE_IP:8080
+UNIT
+  cat >/etc/systemd/system/sema-stage-api-proxy.service <<'UNIT'
+[Service]
+DynamicUser=yes
+NoNewPrivileges=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8080
+UNIT
+fi
+
+systemctl daemon-reload
+systemctl restart sema-stage.service
+if [ "$role" = api ]; then systemctl restart sema-stage-api-proxy.socket; fi
