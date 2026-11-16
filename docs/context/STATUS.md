@@ -1,5 +1,11 @@
 # Implementation and evidence snapshot
 
+**Plan 18 closeout audit, 2026-11-16.** CORE-01d passed end to end in the
+local PostgreSQL and compiled CPU worker path. BASE-05, BASE-06 and REC-05 are
+checked for retention of the historical decisions and evidence. The recorded
+experiments retain their original results. PROV-05 is next. Start with the
+shared worker preflight. [Plan 18](../plan/18-platform-blueprint.md)
+
 **Local timing, 2026-11-16.** The [first OPS-06 slice](../verification/local-client-path-timing.md)
 separates WebSocket peer and matched echo RTT, upstream upgrades, selected ICE pair RTT,
 presented frames and fresh reconnect. The direct echo comparison recovered injected local
@@ -34,8 +40,9 @@ two gateways, private Multi-AZ PostgreSQL and ECR. Local checks covered IAM,
 network paths, role-scoped secrets and binary pins. The W0 runner passed simulated
 release, evidence joins and cleanup across both fixtures. A separate local
 Chrome test verified TURN path evidence and decoded frame changes. The packaged
-release is available in `dist/w0-assets-20261116`. Awaiting temporary AWS access,
-the Auth0 tester ID and runtime secret for the first live attempt.
+release is available in `dist/w0-assets-20261116-ops08`. The first AWS attempt
+stopped during provisioning. The rerun is pending the user’s quota update, temporary AWS access,
+and the Auth0 tester ID and runtime secret.
 [Staging root and checks](../../infra/terraform/staging/README.md)
 
 **EC2 private route (PROV-04 local slice), 2026-11-16:** the enrollment broker

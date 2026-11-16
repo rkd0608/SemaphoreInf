@@ -61,3 +61,24 @@ listener. The focused tests passed three race-enabled runs on macOS with Postgre
 base `52f8f0b36189` with working-tree changes. The full Go race suite and `go vet ./...` passed,
 and temporary PostgreSQL shutdown was confirmed. This evidence covers the local PostgreSQL and
 CPU process path.
+
+## CORE-01d admission transaction, 2026-11-16
+
+The directory takes the live gateway member lock, then the app registry lock.
+It reads the active revision and traffic mode under the app lock. Grant-based
+admission then locks the grant and issuer, serializes applicable quota checks,
+and takes a ready replica slot and its live agent fence. The hold, session row,
+and grant redemption commit together. Queuing and duration limits are reapplied
+when an eligible claim is attempted. [Transaction](../../pkg/directory/appdir/sessions.go) ·
+[Grant and issuer locks](../../pkg/directory/appdir/session_grants.go)
+
+The compiled prepared fleet test now asserts the stored organization, app,
+revision, allocation, replica, generation and gateway epoch after each granted
+WebSocket echoes through mutual TLS. It checked the original revision, the
+promoted revision and a fresh generation after recycle. The race-enabled
+two-gateway grant and WebRTC tests also passed with queued admission revalidation
+and parallel capacity checks. The run used PostgreSQL, MinIO and Docker at
+base `e51e49759d58` with the test assertions in the working tree. The local
+provider launched compiled workers. Worker retirement and test resource cleanup
+were confirmed. This closes CORE-01d's admission transaction. Hosted authority
+and AWS enrollment remain in CORE-01a and CORE-06b.

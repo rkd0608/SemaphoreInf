@@ -213,8 +213,10 @@ WHERE agent_id=$1 AND state='ready' AND gateway_path_generation=generation AND g
 	}
 }
 
-// session admits one granted WebSocket session and returns it with its replica.
-func (r *realFleet) session(message string) (*websocket.Conn, string, string) {
+const fleetGatewayID = "fleet-gateway"
+
+// session checks the grant's persisted placement against the worker that should serve it.
+func (r *realFleet) session(message, allocation, revision, replica string, generation int64) (*websocket.Conn, string) {
 	r.t.Helper()
 	grant, err := r.f.store.IssueSessionGrant(r.ctx, r.issuer, r.f.org.ID, r.app, 600)
 	if err != nil {
@@ -222,11 +224,18 @@ func (r *realFleet) session(message string) (*websocket.Conn, string, string) {
 	}
 	conn, id := r.gw.dialSession(r.t, r.ctx, r.app, grant.Token)
 	requireEcho(r.t, r.ctx, conn, message)
-	var replica, state string
-	if err := r.db.QueryRow(r.ctx, `SELECT replica_id,state FROM app_sessions WHERE session_id=$1`, id).Scan(&replica, &state); err != nil || state != "connected" {
-		r.t.Fatalf("session %s: %q %v", id, state, err)
+	var bound bool
+	err = r.db.QueryRow(r.ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM app_sessions s JOIN app_members g ON g.member_id=s.gateway_id AND g.epoch=s.gateway_epoch
+  WHERE s.session_id=$1 AND s.state='connected' AND s.tenant_id=$2 AND s.app=$3
+    AND s.allocation_id=$4 AND s.org_revision_id=$5 AND s.replica_id=$6 AND s.generation=$7
+    AND s.gateway_id=$8
+)`, id, r.f.org.ID, r.app, allocation, revision, replica, generation, fleetGatewayID).Scan(&bound)
+	if err != nil || !bound {
+		r.t.Fatalf("session %s is missing the expected revision, allocation, replica generation, or gateway epoch: %v", id, err)
 	}
-	return conn, id, replica
+	return conn, id
 }
 
 // endSession closes the client and waits until the replica no longer holds it and has left
@@ -409,19 +418,16 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 		t: t, ctx: ctx, f: f, db: db, provider: provider, alloc: alloc, app: app, issuer: issuer.Token,
 		cfg: appdir.ScalerConfig{Allocator: alloc, MaxAllocations: 4, IdleAfter: time.Hour, StaleGrace: 2 * time.Minute},
 	}
-	r.gw = startTestGateway(t, ctx, f.store, credential, "fleet-gateway")
+	r.gw = startTestGateway(t, ctx, f.store, credential, fleetGatewayID)
 
 	// 1. Warm floor on A: one real worker enrolls, verifies the bundle and passes the gateway path.
 	r.scale(appdir.ScaleReport{Allocated: 1})
 	allocA := r.allocation(revA)
-	replicaA, _ := r.waitServing(allocA, 0)
+	replicaA, generationA := r.waitServing(allocA, 0)
 	r.scale(appdir.ScaleReport{})
 
 	// 2. A live session through the gateway and worker ingress is pinned to A.
-	connA, sessionA, routed := r.session("A-1")
-	if routed != replicaA {
-		t.Fatalf("first session reached %s, want A replica %s", routed, replicaA)
-	}
+	connA, sessionA := r.session("A-1", allocA, revA, replicaA, generationA)
 	r.scale(appdir.ScaleReport{})
 
 	// 3. Stage B. It cannot warm until prepared; then exactly one surge worker warms it.
@@ -451,10 +457,7 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	// 4. Promote through the API. New sessions reach B; the A session keeps echoing.
 	f.request(http.MethodPost, "/v1/orgs/"+f.org.ID+"/apps/"+app+"/deployments/"+opB.ID+"/promote", f.writer.Token, nil, nil, 200)
 	requireEcho(t, ctx, connA, "A-3 after promotion")
-	connB, sessionB, routed := r.session("B-1")
-	if routed != replicaB {
-		t.Fatalf("post-promotion session reached %s, want B replica %s", routed, replicaB)
-	}
+	connB, sessionB := r.session("B-1", allocB, revB, replicaB, generationB)
 	// The busy A worker is stale but kept for its pinned session; B's demand needs no new worker.
 	r.scale(appdir.ScaleReport{})
 	if provider.worker(allocA).exited() {
@@ -475,16 +478,13 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	sessionContainer := r.onlyAppContainer(workerB)
 	r.dockerExec(sessionContainer, "echo left-by-session-b > /tmp/previous-session")
 	r.endSession(connB, sessionB)
-	replicaB2, _ := r.waitServing(allocB, generationB)
+	replicaB2, generationB2 := r.waitServing(allocB, generationB)
 	if recycled := r.onlyAppContainer(workerB); recycled == sessionContainer {
 		t.Fatal("the recycle reused the previous session's container")
 	} else if out := r.dockerExec(recycled, "cat /tmp/previous-session 2>/dev/null; true"); strings.Contains(out, "left-by-session-b") {
 		t.Fatal("the next session's container still had the previous session's file")
 	}
-	connB2, sessionB2, routed := r.session("B-3")
-	if routed != replicaB2 {
-		t.Fatalf("later session reached %s, want B replica %s", routed, replicaB2)
-	}
+	connB2, sessionB2 := r.session("B-3", allocB, revB, replicaB2, generationB2)
 	r.scale(appdir.ScaleReport{})
 	r.requireTimedStarts(allocB, replicaB2)
 
