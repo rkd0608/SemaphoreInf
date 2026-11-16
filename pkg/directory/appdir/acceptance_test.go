@@ -309,7 +309,7 @@ func TestPgAcceptanceControllerDeathDuringAmbiguousSurgeAndLostScaleOut(t *testi
 	// The surge create's reply is lost and the controller dies.
 	opB := x.stage("b")
 	x.cloud.mode = "ambiguous_created"
-	if got, err := ScaleOnce(x.ctx, x.cfg); err != nil || got != (ScaleReport{CandidateAllocated: 1}) {
+	if got, err := ScaleOnce(x.ctx, x.cfg); err != nil || got != (ScaleReport{ProviderFailures: ProviderCreateFailures{Ambiguous: 1}}) {
 		t.Fatalf("ambiguous surge pass: %+v %v", got, err)
 	}
 	ambiguous := x.only(opB.RevisionID)
@@ -331,7 +331,7 @@ func TestPgAcceptanceControllerDeathDuringAmbiguousSurgeAndLostScaleOut(t *testi
 	// grace period and an empty inspection, then replaced by a new allocation.
 	x.waiters(2)
 	x.cloud.mode = "ambiguous_absent"
-	x.pass(ScaleReport{Allocated: 1})
+	x.pass(ScaleReport{ProviderFailures: ProviderCreateFailures{Ambiguous: 1}})
 	lost := ""
 	for _, id := range x.open()[revA] {
 		if state(t, x.alloc, id).State == AllocUnknown {

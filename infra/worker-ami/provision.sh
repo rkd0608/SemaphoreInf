@@ -8,6 +8,7 @@
 #   AGENT_SOURCE   path of the uploaded sema-app linux/amd64 binary on the build instance
 #   AGENT_SHA256   expected SHA-256 of that binary (64 lowercase hex)
 #   ECR_REGISTRY   optional regional staging registry (hostname only)
+#   WORKER_GPU_PROFILE optional path to a pinned GPU profile on a preconfigured guest
 set -eu
 umask 022
 helper='python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3'
@@ -37,8 +38,6 @@ cat > /etc/docker/daemon.json <<'JSON'
 JSON
 systemctl enable docker
 systemctl start docker
-# Fail the build unless the daemon remaps users and container root is not host root.
-docker info --format '{{json .SecurityOptions}}' | grep -q 'name=userns'
 
 # The trusted agent, verified again at every boot by the user data.
 install -d -m 0755 /opt/semaphore
@@ -49,11 +48,13 @@ rm -f "$AGENT_SOURCE"
 # default-deny egress never needs a registry for platform containers.
 docker pull --platform linux/amd64 "$helper"
 
-# App containers run under an init process (docker create --init). Fail the build if this
-# runtime cannot provide one.
-docker run --rm --init --network none --platform linux/amd64 "$helper" true
-host_root=$(docker run --rm --network none --platform linux/amd64 "$helper" sh -c 'cat /proc/self/uid_map' | awk 'NR==1 {print $2}')
-[ -n "$host_root" ] && [ "$host_root" != 0 ] || { echo 'container root maps to host root' >&2; exit 1; }
+# Use the same runtime gate as a booted worker. A GPU image can supply its pinned
+# profile after the image builder has installed the matching driver and toolkit.
+if [ -n "${WORKER_GPU_PROFILE:-}" ]; then
+  /opt/semaphore/sema-app worker-preflight --gpu-profile "$WORKER_GPU_PROFILE"
+else
+  /opt/semaphore/sema-app worker-preflight
+fi
 
 # Systems Manager carries the enrollment relay; it must run on the worker.
 systemctl enable amazon-ssm-agent

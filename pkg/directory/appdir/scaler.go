@@ -49,6 +49,36 @@ type ScaleReport struct {
 	CandidateAllocated, SurgeRefused int
 	// QuotaRefused counts creates an organization's fleet limits refused this pass.
 	QuotaRefused int
+	// ProviderFailures counts provider-side outcomes separately from directory quota refusal.
+	ProviderFailures ProviderCreateFailures
+}
+
+type ProviderCreateFailures struct {
+	Capacity, Quota, InvalidProfile, Ambiguous, Rejected int
+}
+
+// recordCreate reports usable receipts as allocations. A lost receipt still consumes a
+// cluster slot until the ledger reconciles it, while a definite rejection leaves it free.
+func (r *ScaleReport) recordCreate(a Allocation, surge bool) bool {
+	switch a.CreateFailure {
+	case ProviderCapacityUnavailable:
+		r.ProviderFailures.Capacity++
+	case ProviderQuotaExceeded:
+		r.ProviderFailures.Quota++
+	case ProviderInvalidProfile:
+		r.ProviderFailures.InvalidProfile++
+	case ProviderCreateAmbiguous:
+		r.ProviderFailures.Ambiguous++
+	case ProviderCreateRejected:
+		r.ProviderFailures.Rejected++
+	default:
+		if surge {
+			r.CandidateAllocated++
+		} else {
+			r.Allocated++
+		}
+	}
+	return a.State == AllocRunning || a.State == AllocUnknown
 }
 
 // RunScaler renews the controller lease, reconciles the provider and scales every app, until
@@ -112,10 +142,11 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 {
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 ||
+				report.ProviderFailures != (ProviderCreateFailures{}) {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
 					"released_stale", report.ReleasedStale, "released_operator", report.ReleasedOperator, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
-					"quota_refused", report.QuotaRefused)
+					"quota_refused", report.QuotaRefused, "provider_failures", report.ProviderFailures)
 			}
 			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
 				lastPurge = time.Now()
@@ -196,13 +227,16 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 		desired := max(d.spec.Scaling.MinWarm, replicas)
 		desired = min(desired, d.spec.Scaling.MaxReplicas)
 		for supply := d.alive; supply < desired && clusterOpen < cfg.MaxAllocations; supply++ {
-			if _, err := a.Allocate(ctx, d.rec, d.spec.Scaling.MaxReplicas); err != nil {
+			allocation, err := a.Allocate(ctx, d.rec, d.spec.Scaling.MaxReplicas)
+			if err != nil {
 				if !errors.Is(err, ErrNoCapacity) {
 					result = errors.Join(result, fmt.Errorf("allocate %s: %w", d.rec.App, err))
 				}
 				break
 			}
-			report.Allocated++
+			if !report.recordCreate(allocation, false) {
+				break
+			}
 			clusterOpen++
 		}
 		// Scale down only empty capacity, one replica per pass, never while sessions wait.

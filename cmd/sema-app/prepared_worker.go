@@ -55,7 +55,7 @@ func runPreparedWorker(args []string) error {
 	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
 	var slotLimits slotLimitFlags
 	slotLimits.register(flags)
-	requireRemap := flags.Bool("require-userns-remap", false, "refuse to serve unless the Docker daemon remaps container users (hosted workers set it)")
+	requireRemap := flags.Bool("require-userns-remap", false, "require verified Docker user namespace isolation and init before serving")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -75,12 +75,8 @@ func runPreparedWorker(args []string) error {
 	if *requireRemap {
 		// Before enrolling: a worker that cannot isolate container root must never take an
 		// allocation (CORE-02c, ADR-069).
-		remapped, err := dockerUsernsRemap(context.Background())
-		if err != nil {
-			return fmt.Errorf("prepared-worker user-namespace check: %w", err)
-		}
-		if !remapped {
-			return errors.New("prepared-worker requires Docker user-namespace remapping (userns-remap) and the daemon has none")
+		if err := verifyWorkerRuntime(context.Background(), nil); err != nil {
+			return err
 		}
 	}
 	registry := metrics.NewRegistry()

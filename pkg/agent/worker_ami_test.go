@@ -20,16 +20,12 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 	if out, err := exec.Command("sh", "-n", path).CombinedOutput(); err != nil {
 		t.Fatalf("provisioning script is not valid sh: %v %s", err, out)
 	}
-	if !strings.Contains(script, "helper='python@"+secretHelperManifest+"'") {
+	if !strings.Contains(script, "helper='"+WorkerHelperImage+"'") {
 		t.Fatal("the AMI pre-pulls a different helper image than the agent pins")
 	}
 	for _, must := range []string{`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
-		// App containers are created with --init; the image build must prove the runtime has it.
-		`docker run --rm --init --network none --platform linux/amd64 "$helper" true`,
-		// CORE-02c (ADR-069): container root is an unprivileged host user, and the build fails
-		// unless the daemon proves it.
-		`"userns-remap": "default"`, `"no-new-privileges": true`, `grep -q 'name=userns'`,
-		`cat /proc/self/uid_map`} {
+		`/opt/semaphore/sema-app worker-preflight`,
+		`"userns-remap": "default"`, `"no-new-privileges": true`} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)
 		}

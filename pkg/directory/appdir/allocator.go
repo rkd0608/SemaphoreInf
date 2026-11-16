@@ -149,6 +149,8 @@ type PreparedRevisionProvider interface {
 type Allocation struct {
 	ID, App, SpecSHA256, Ref, State, Detail string
 	Orphan                                  bool
+	// CreateFailure is set on a create result when the provider did not return a receipt.
+	CreateFailure ProviderCreateFailure
 	// RequestSHA256, ProviderToken, ProfileID and Placement are the immutable intent identity.
 	RequestSHA256, ProviderToken, ProfileID, Placement string
 	// ObservedPhase is the last reconciliation observation; QuarantineReason is set on a
@@ -487,19 +489,20 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Clust
 	call, cancel := a.call(ctx)
 	created, createErr := create(call, request)
 	cancel()
+	alloc.CreateFailure = ClassifyProviderCreate(createErr)
 	switch {
 	case createErr == nil:
 		alloc.Ref, alloc.State = created.Ref, AllocRunning
 		err = a.settleCreated(ctx, alloc.ID, created.Ref, created.Endpoint)
 	case errors.Is(createErr, ErrNotCreated):
-		alloc.State, alloc.Detail = AllocFailed, createErr.Error()
+		alloc.State, alloc.Detail = AllocFailed, alloc.CreateFailure.Error()
 		err = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocFailed, "", alloc.Detail)
 		if err == nil {
 			err = a.endRefusedLease(ctx, alloc.ID)
 		}
 	default:
 		// Never retried: only observing the provider (Reconcile) resolves it.
-		alloc.State, alloc.Detail = AllocUnknown, "ambiguous create: "+createErr.Error()
+		alloc.State, alloc.Detail = AllocUnknown, alloc.CreateFailure.Error()
 		err = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocUnknown, "", alloc.Detail)
 	}
 	if errors.Is(err, ErrStateConflict) {

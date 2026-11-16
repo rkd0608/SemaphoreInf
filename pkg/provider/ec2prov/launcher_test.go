@@ -203,18 +203,24 @@ func TestLauncherClassifiesOutcomesForTheAllocator(t *testing.T) {
 	cases := map[string]struct {
 		reply      func(url.Values) (int, string, error)
 		notCreated bool
+		failure    appdir.ProviderCreateFailure
 	}{
-		"capacity":      {func(url.Values) (int, string, error) { return 400, errXML("InsufficientInstanceCapacity"), nil }, true},
-		"unknown 4xx":   {func(url.Values) (int, string, error) { return 400, errXML("SomethingNew"), nil }, false},
-		"server error":  {func(url.Values) (int, string, error) { return 503, errXML("Unavailable"), nil }, false},
-		"lost response": {func(url.Values) (int, string, error) { return 0, "", errors.New("connection reset") }, false},
-		"no instance":   {func(url.Values) (int, string, error) { return 200, "<RunInstancesResponse/>", nil }, false},
+		"capacity":      {func(url.Values) (int, string, error) { return 400, errXML("InsufficientInstanceCapacity"), nil }, true, appdir.ProviderCapacityUnavailable},
+		"quota":         {func(url.Values) (int, string, error) { return 400, errXML("VcpuLimitExceeded"), nil }, true, appdir.ProviderQuotaExceeded},
+		"bad profile":   {func(url.Values) (int, string, error) { return 400, errXML("InvalidSubnetID.NotFound"), nil }, true, appdir.ProviderInvalidProfile},
+		"unknown 4xx":   {func(url.Values) (int, string, error) { return 400, errXML("SomethingNew"), nil }, false, appdir.ProviderCreateAmbiguous},
+		"server error":  {func(url.Values) (int, string, error) { return 503, errXML("InsufficientInstanceCapacity"), nil }, false, appdir.ProviderCreateAmbiguous},
+		"lost response": {func(url.Values) (int, string, error) { return 0, "", errors.New("connection reset") }, false, appdir.ProviderCreateAmbiguous},
+		"no instance":   {func(url.Values) (int, string, error) { return 200, "<RunInstancesResponse/>", nil }, false, appdir.ProviderCreateAmbiguous},
 	}
 	for name, c := range cases {
 		l, _ := newStubLauncher(t, c.reply)
 		_, err := l.CreatePreparedRevision(t.Context(), preparedRequest(t))
 		if err == nil || errors.Is(err, appdir.ErrNotCreated) != c.notCreated {
 			t.Fatalf("%s: %v (definitely not created: %v)", name, err, errors.Is(err, appdir.ErrNotCreated))
+		}
+		if got := appdir.ClassifyProviderCreate(err); got != c.failure {
+			t.Fatalf("%s: reason %q, want %q", name, got, c.failure)
 		}
 	}
 }

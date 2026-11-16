@@ -1,10 +1,16 @@
 # Implementation and evidence snapshot
 
+**Provider contracts, 2026-11-16.** PROV-06 is checked. The EC2 adapter, scaler
+and metrics distinguish provider rejection and ambiguity through the ownership ledger.
+PROV-05 has a shared Docker preflight and a simulated GPU profile check. PROV-07
+has a reusable EC2 lifecycle fixture and records direct instance inspection and
+termination in W0. The H100 stack and live EC2 proof remain open.
+[Verification](../verification/local-provider-preflight-and-conformance.md)
+
 **Plan 18 closeout audit, 2026-11-16.** CORE-01d passed end to end in the
 local PostgreSQL and compiled CPU worker path. BASE-05, BASE-06 and REC-05 are
 checked for retention of the historical decisions and evidence. The recorded
-experiments retain their original results. PROV-05 is next. Start with the
-shared worker preflight. [Plan 18](../plan/18-platform-blueprint.md)
+experiments retain their original results. [Plan 18](../plan/18-platform-blueprint.md)
 
 **Local timing, 2026-11-16.** The [first OPS-06 slice](../verification/local-client-path-timing.md)
 separates WebSocket peer and matched echo RTT, upstream upgrades, selected ICE pair RTT,

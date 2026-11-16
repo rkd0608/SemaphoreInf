@@ -175,20 +175,16 @@ func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgT
 
 func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, report *ScaleReport) (bool, error) {
 	d := start.demand
+	var result Allocation
 	var err error
 	if start.surge {
-		_, err = a.AllocateCandidateSurge(ctx, d.rec.TenantID, d.rec.App, d.candidate, d.spec.Scaling.MaxReplicas)
+		result, err = a.AllocateCandidateSurge(ctx, d.rec.TenantID, d.rec.App, d.candidate, d.spec.Scaling.MaxReplicas)
 	} else {
-		_, err = a.AllocatePreparedRevision(ctx, d.rec.TenantID, d.rec.App, d.revision, d.spec.Scaling.MaxReplicas)
+		result, err = a.AllocatePreparedRevision(ctx, d.rec.TenantID, d.rec.App, d.revision, d.spec.Scaling.MaxReplicas)
 	}
 	switch {
 	case err == nil:
-		if start.surge {
-			report.CandidateAllocated++
-		} else {
-			report.Allocated++
-		}
-		return true, nil
+		return report.recordCreate(result, start.surge), nil
 	case errors.Is(err, ErrNoCapacity):
 		if start.surge {
 			report.SurgeRefused++

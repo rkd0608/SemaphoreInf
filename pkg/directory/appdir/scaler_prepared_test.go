@@ -632,3 +632,34 @@ func (f *preparedFleet) active() string {
 	}
 	return app.ActiveRevision
 }
+
+type preparedQuotaRejectingProvider struct {
+	*preparedFake
+	rejections int
+}
+
+func (p *preparedQuotaRejectingProvider) CreatePreparedRevision(ctx context.Context, req CreateRequest) (CreateResult, error) {
+	if req.App == fleetApp {
+		p.rejections++
+		return CreateResult{}, fmt.Errorf("%w: provider detail excluded from the ledger", ProviderQuotaExceeded)
+	}
+	return p.preparedFake.CreatePreparedRevision(ctx, req)
+}
+
+func TestPgProviderQuotaRefusalLeavesCapacityForAnotherApp(t *testing.T) {
+	p := &preparedQuotaRejectingProvider{preparedFake: &preparedFake{
+		fakeProvider: newFake(), revisions: map[string]string{},
+	}}
+	f := newPreparedFleetWith(t, p)
+	f.deployPreparedApp(f.key, f.org, "zulu", "")
+	f.cfg.MaxAllocations = 1
+	report, err := ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report != (ScaleReport{Allocated: 1, ProviderFailures: ProviderCreateFailures{Quota: 1}}) {
+		t.Fatalf("refusal must leave a slot and count only the actual allocation: %+v %v", report, err)
+	}
+	var state, detail string
+	if err := f.s.pool.QueryRow(f.ctx, "SELECT state,detail FROM app_allocations WHERE app=$1", fleetApp).Scan(&state, &detail); err != nil ||
+		state != AllocFailed || detail != ProviderQuotaExceeded.Error() || p.rejections != 1 || p.running() != 1 {
+		t.Fatalf("unexpected provider failure state=%s detail=%q rejections=%d running=%d: %v", state, detail, p.rejections, p.running(), err)
+	}
+}

@@ -48,12 +48,20 @@ func newControllerMetrics(t *testing.T) (*ControllerMetrics, *prometheus.Registr
 
 func TestControllerMetricsCountPassReports(t *testing.T) {
 	m, reg := newControllerMetrics(t)
-	m.observeScale(ScaleReport{Allocated: 2, QuotaRefused: 1, SurgeRefused: 1, ReleasedDead: 1}, nil, 30*time.Millisecond)
+	m.observeScale(ScaleReport{Allocated: 2, QuotaRefused: 1, SurgeRefused: 1, ReleasedDead: 1,
+		ProviderFailures: ProviderCreateFailures{Capacity: 1, Quota: 2, Ambiguous: 3}}, nil, 30*time.Millisecond)
 	m.observeReconcile(ReconcileReport{Adopted: 1, Orphans: 2, Uncertain: 3, CleanupPending: 2}, errors.New("provider list: page 2 failed"), 10*time.Millisecond)
 	m.observeReconcile(ReconcileReport{Confirmed: 1, Uncertain: 1}, nil, 10*time.Millisecond)
 	for decision, want := range map[string]float64{"allocated": 2, "quota_refused": 1, "surge_refused": 1, "released_dead": 1, "retired": 0} {
 		if got := testutil.ToFloat64(m.scaleDecisions.WithLabelValues(decision)); got != want {
 			t.Fatalf("decision %s = %v, want %v", decision, got, want)
+		}
+	}
+	for reason, want := range map[ProviderCreateFailure]float64{
+		ProviderCapacityUnavailable: 1, ProviderQuotaExceeded: 2, ProviderCreateAmbiguous: 3, ProviderInvalidProfile: 0,
+	} {
+		if got := testutil.ToFloat64(m.providerFailures.WithLabelValues(string(reason))); got != want {
+			t.Fatalf("provider reason %s = %v, want %v", reason, got, want)
 		}
 	}
 	for outcome, want := range map[string]float64{"adopted": 1, "quarantined": 2, "confirmed": 1} {

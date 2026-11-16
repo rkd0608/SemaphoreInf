@@ -14,6 +14,14 @@ these steps:
 - Installs and enables Docker, and enables the SSM agent, which carries the enrollment relay.
 - Pre-pulls the pinned helper image used for secret seeding and the egress forwarder. A test
   keeps it equal to the agent's pin (`pkg/agent/worker_ami_test.go`).
+- Runs the shared `sema-app worker-preflight` against the pinned helper with networking
+  disabled. The probe checks Docker user namespace remapping, the effective container UID
+  map, and the presence of init. The booted prepared worker repeats the CPU probe before
+  enrolling. An image that already carries the selected GPU stack can set
+  `WORKER_GPU_PROFILE` to a bounded JSON file with `docker_version`, `driver_version`,
+  `toolkit_version`, `gpu_name`, and `minimum_memory_mib`. The probe requests the
+  host-discovered UUID through CDI and requires matching inventory inside the container.
+  The pinned GPU image and its H100 verification are still pending.
 - Removes SSH authorized keys, build-host credentials and cloud-init state.
 
 It writes no credential, token, key or secret. Register the result as the `SEMA_WORKER_EC2_AMI`

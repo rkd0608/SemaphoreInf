@@ -56,6 +56,7 @@ func startLabel(began string) string {
 // *ControllerMetrics records nothing.
 type ControllerMetrics struct {
 	scaleDecisions    *prometheus.CounterVec
+	providerFailures  *prometheus.CounterVec
 	reconcileOutcomes *prometheus.CounterVec
 	uncertain         prometheus.Gauge
 	cleanupPending    prometheus.Gauge
@@ -90,6 +91,10 @@ func NewControllerMetrics(reg prometheus.Registerer) (*ControllerMetrics, error)
 			Name: "semaphore_controller_scale_decisions_total",
 			Help: "Scaler decisions by fixed code (allocated, retired, released_dead, released_stale, candidate_allocated, surge_refused, quota_refused, unallocatable).",
 		}, []string{"decision"}),
+		providerFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "semaphore_controller_provider_create_failures_total",
+			Help: "Provider create outcomes without a usable receipt, by fixed reason.",
+		}, []string{"reason"}),
 		reconcileOutcomes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "semaphore_controller_reconcile_outcomes_total",
 			Help: "Reconciliation outcomes by fixed code (adopted, absent, exited, confirmed, quarantined, terminate_retry, stopped).",
@@ -158,7 +163,7 @@ func NewControllerMetrics(reg prometheus.Registerer) (*ControllerMetrics, error)
 		}),
 		driftEvery: defaultDriftEvery,
 	}
-	for _, c := range []prometheus.Collector{m.scaleDecisions, m.reconcileOutcomes, m.uncertain, m.cleanupPending, m.passSeconds,
+	for _, c := range []prometheus.Collector{m.scaleDecisions, m.providerFailures, m.reconcileOutcomes, m.uncertain, m.cleanupPending, m.passSeconds,
 		m.passErrors, m.leaseLosses, m.allocations, m.quarantined, m.oldestTerminating, m.replicas, m.readySlots,
 		m.heldSessions, m.warmIdle, m.startSeconds, m.launchSeconds, m.unsettled, m.usageMismatch, m.orphanedOpen} {
 		if err := reg.Register(c); err != nil {
@@ -187,6 +192,15 @@ func (m *ControllerMetrics) observeScale(r ScaleReport, err error, took time.Dur
 		"unallocatable": r.Unallocatable,
 	} {
 		m.scaleDecisions.WithLabelValues(decision).Add(float64(n))
+	}
+	for reason, n := range map[ProviderCreateFailure]int{
+		ProviderCapacityUnavailable: r.ProviderFailures.Capacity,
+		ProviderQuotaExceeded:       r.ProviderFailures.Quota,
+		ProviderInvalidProfile:      r.ProviderFailures.InvalidProfile,
+		ProviderCreateAmbiguous:     r.ProviderFailures.Ambiguous,
+		ProviderCreateRejected:      r.ProviderFailures.Rejected,
+	} {
+		m.providerFailures.WithLabelValues(string(reason)).Add(float64(n))
 	}
 	m.pass(passScale, err, took)
 }

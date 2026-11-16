@@ -22,7 +22,9 @@ const (
 	secretVolumeOptions = "size=1m,mode=0755,nosuid,nodev,noexec,noswap"
 	// Platform-owned helper, pinned independently of the workload image.
 	secretHelperManifest = "sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3"
-	secretHelperConfig   = "sha256:b4403f3b7acf5e0700a5dd4e7ab01456d62b557a208a04f8a42d3470d93b5730"
+	// WorkerHelperImage is the pinned platform image used by dedicated worker probes.
+	WorkerHelperImage  = "python@" + secretHelperManifest
+	secretHelperConfig = "sha256:b4403f3b7acf5e0700a5dd4e7ab01456d62b557a208a04f8a42d3470d93b5730"
 )
 
 var (

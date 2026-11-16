@@ -414,8 +414,10 @@ and VPC route remain EC2 implementations.
 - [ ] **PROV-04 — Worker connectivity.** SemaphoreInf configures the worker control URL and authorizes the gateway and TURN destinations using independently verified machine facts. EC2 uses its VPC and the configured ingress ports. Qualify the private TCP and UDP paths in staging. Build any additional private transport with the second provider under ADR-082.
   - [x] **Local EC2 route binding, 2026-11-16.** Enrollment binds the independently observed private IP and the configured TCP and UDP ports to the verified allocation. Join and claim refused different destinations, including another ICE UDP port. PostgreSQL, simulated EC2, the compiled Docker worker and focused race checks passed. [Verification](../verification/local-worker-private-route.md)
 - [ ] **PROV-05 — One worker bootstrap, many images.** Agent digest check, container runtime, NVIDIA toolkit and CDI, init-process check; one image builder per provider, EC2 first.
-- [ ] **PROV-06 — Typed provider errors.** Capacity unavailable, quota, ambiguous outcome, invalid profile; consumed by CORE-05b and OPS-04.
+  - [x] **Shared preflight and GPU profile contract, local, 2026-11-16.** The EC2 builder and prepared worker use the common Docker probe. Simulated host and container inventories exercised the pinned GPU profile and refusal cases. The pinned GPU image and its verification on H100 remain open. [ADR-086](../adr/0086-shared-worker-runtime-preflight.md) · [Verification](../verification/local-provider-preflight-and-conformance.md)
+- [x] **PROV-06 — Typed provider errors.** Verified 2026-11-16 from base `e9a2d9c906b0` with working-tree changes. The EC2 adapter, PostgreSQL ownership ledger, scaler, and Prometheus distinguish capacity, provider quota, invalid profile, and ambiguous outcome. Definite refusal leaves capacity available and an ambiguous create holds the slot until reconciliation. [ADR-087](../adr/0087-provider-create-outcomes.md) · [Verification](../verification/local-provider-preflight-and-conformance.md)
 - [ ] **PROV-07 — Provider conformance kit.** Reusable contract tests and the CORE-05e fault matrix against each adapter's recorded fake, plus a scripted live smoke (create, list, inspect, terminate, teardown by tag) for paid windows.
+  - [x] **EC2 lifecycle contract and scripted W0 machine receipts, local, 2026-11-16.** The shared test verifies accepted and lost create replies, complete listing, exact inspection, terminal state and child cleanup using EC2 responses. Simulated W0 records direct inspection and provider termination per instance. Live EC2 smoke and equivalent fixtures for a second adapter remain open. [Verification](../verification/local-provider-preflight-and-conformance.md)
 - [ ] **PROV-08 — Second adapter.** Nebius or Lambda after a CORE-06a-style review, built after the single-GPU canary passes on EC2. Proves the layer and enables a provider comparison.
 
 ## 5. Usage, diagnostics, reliability, and release qualification
@@ -483,13 +485,13 @@ production shape in [plan 16 §5](16-production-backend.md).
    defined staging targets. Enable billed guarantees after the pilot confirms usage and credit
    treatment.
 
-**Next build, 2026-11-16.** Start **PROV-05** with a shared worker preflight.
-The EC2 CPU builder already checks the agent digest, Docker user namespace isolation,
-and the init process. Move the common checks behind the reusable bootstrap while keeping
-image installation with the builder. The full item also requires a pinned GPU runtime,
-NVIDIA toolkit and CDI checks for the exact assigned device. Then build **PROV-06** typed
-provider failures and **PROV-07** conformance. The live W0 rehearsal remains a separate
-proof gate. [Provider and W2 review](../verification/provider-and-w2-desk-review-20261116.md)
+**Next build, 2026-11-16.** The shared worker preflight, provider failure
+classification, and scripted EC2 smoke are ready for their next proof scopes.
+Build the pinned EC2 GPU image and run the common preflight against its driver,
+toolkit and CDI configuration under **PROV-05** and **CORE-02b/c**. Prepare the
+numeric launch-template binding under **CORE-06a** and keep the prepared GPU
+admission gate closed pending the selected H100 worker proof. **PROV-07** still
+needs the hosted smoke result. [Provider and W2 review](../verification/provider-and-w2-desk-review-20261116.md)
 
 **First live test.** W0 runs one CPU session over each transport in the staging account.
 The [older hosted CPU draft](../verification/ec2-cpu-worker-run-draft-20261113.md)

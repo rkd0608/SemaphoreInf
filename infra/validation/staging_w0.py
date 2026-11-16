@@ -386,6 +386,32 @@ class StagingRun(Run):
             raise RuntimeError("more than one instance owns the fixture allocation")
         return instances[0] if instances else ""
 
+    def inspect_worker(self, allocation, instance):
+        """Confirm the listed worker by direct instance ID before enrollment."""
+        reservations = json.loads(
+            self.aws("ec2", "describe-instances", "--instance-ids", instance)
+        )["Reservations"]
+        if (
+            len(reservations) != 1
+            or reservations[0]["OwnerId"] != self.inputs["account_id"]
+            or len(reservations[0]["Instances"]) != 1
+        ):
+            raise ValueError("direct EC2 inspection did not confirm the worker account")
+        worker = reservations[0]["Instances"][0]
+        tags = {tag["Key"]: tag["Value"] for tag in worker.get("Tags", [])}
+        if (
+            worker["InstanceId"] != instance
+            or worker["State"]["Name"] != "running"
+            or tags.get("semaphore:allocation") != allocation
+            or tags.get("semaphore:cluster") != self.run_id
+        ):
+            raise ValueError("direct EC2 inspection did not confirm the listed worker")
+        return {
+            "allocation_id": allocation,
+            "instance_id": instance,
+            "running_inspected_at": datetime.now(UTC).isoformat(),
+        }
+
     def run_fixture(self, transport):
         """Deploy and observe one fixture session, including recycle."""
         fixture = self.plan["fixtures"][transport]
@@ -423,7 +449,7 @@ class StagingRun(Run):
         )
         revision = deployment["active_revision_id"]
         self.operator("prepare", org, app, revision)
-        allocation, enrolled = "", False
+        allocation, machine = "", None
         while True:
             self.check_clock()
             status = self.api("app", "status", "--org", org, "--name", app)
@@ -437,12 +463,13 @@ class StagingRun(Run):
             ]
             if len(ids) > 1:
                 raise RuntimeError(f"{transport} exceeded its one-worker envelope")
-            if ids and not enrolled and (instance := self.worker_instance(ids[0])):
+            if ids and machine is None and (instance := self.worker_instance(ids[0])):
                 allocation = ids[0]
+                machine = self.inspect_worker(allocation, instance)
+                (self.work / f"{tag}-machine.json").write_text(json.dumps(machine, indent=2))
                 self.wait_online(instance)
                 self.operator("enroll", allocation, instance)
-                enrolled = True
-            if enrolled and status["available_slots"] == 1:
+            if machine is not None and status["available_slots"] == 1:
                 break
             time.sleep(self.poll_s)
         generation = next(
@@ -534,6 +561,8 @@ class StagingRun(Run):
         print(f"W0 releasing {transport} worker", file=sys.stderr, flush=True)
         self.api("app", "suspend", "--org", org, "--name", app)
         self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance)
+        machine["terminated_confirmed_at"] = datetime.now(UTC).isoformat()
+        (self.work / f"{tag}-machine.json").write_text(json.dumps(machine, indent=2))
         while True:
             self.check_clock()
             terminal = json.loads(self.operator("status", allocation))["data"]

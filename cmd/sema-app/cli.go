@@ -46,6 +46,7 @@ var cliCommands = []cliCommand{
 	{name: "api", summary: "Run the deployment API"},
 	{name: "agent", summary: "Run a replica agent"},
 	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
+	{name: "worker-preflight", summary: "Verify the dedicated worker container runtime"},
 	{name: "worker-relay", summary: "Relay one worker enrollment challenge as the operator"},
 	{name: "ingress-ca", summary: "Manage the worker ingress CA and gateway credentials", actions: "init gateway-cert"},
 	{name: "agent-token", summary: "Issue an agent credential", actions: "create"},

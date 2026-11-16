@@ -33,15 +33,22 @@ const (
 )
 
 var (
-	safeID     = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
-	sha256Hex  = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	agentPath  = regexp.MustCompile(`^/[a-zA-Z0-9._/-]{1,200}$`)
-	notCreated = map[string]bool{
+	safeID           = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
+	sha256Hex        = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	agentPath        = regexp.MustCompile(`^/[a-zA-Z0-9._/-]{1,200}$`)
+	createRejections = map[string]appdir.ProviderCreateFailure{
 		// The request was rejected before any instance could exist.
-		"InsufficientInstanceCapacity": true, "InstanceLimitExceeded": true, "Unsupported": true,
-		"InvalidParameterValue": true, "InvalidParameterCombination": true, "InvalidAMIID.NotFound": true,
-		"InvalidSubnetID.NotFound": true, "InvalidGroup.NotFound": true, "UnauthorizedOperation": true,
-		"VcpuLimitExceeded": true, "MissingParameter": true,
+		"InsufficientInstanceCapacity": appdir.ProviderCapacityUnavailable,
+		"InstanceLimitExceeded":        appdir.ProviderQuotaExceeded,
+		"VcpuLimitExceeded":            appdir.ProviderQuotaExceeded,
+		"Unsupported":                  appdir.ProviderInvalidProfile,
+		"InvalidParameterValue":        appdir.ProviderInvalidProfile,
+		"InvalidParameterCombination":  appdir.ProviderInvalidProfile,
+		"InvalidAMIID.NotFound":        appdir.ProviderInvalidProfile,
+		"InvalidSubnetID.NotFound":     appdir.ProviderInvalidProfile,
+		"InvalidGroup.NotFound":        appdir.ProviderInvalidProfile,
+		"MissingParameter":             appdir.ProviderInvalidProfile,
+		"UnauthorizedOperation":        appdir.ProviderCreateRejected,
 	}
 )
 
@@ -173,7 +180,7 @@ func iceFlag(port int) string {
 }
 
 func (l *Launcher) Create(context.Context, appdir.CreateRequest) (appdir.CreateResult, error) {
-	return appdir.CreateResult{}, fmt.Errorf("%w: the EC2 launcher runs prepared organization revisions only", appdir.ErrNotCreated)
+	return appdir.CreateResult{}, fmt.Errorf("%w: the EC2 launcher runs prepared organization revisions only", appdir.ProviderInvalidProfile)
 }
 
 func (l *Launcher) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
@@ -202,21 +209,21 @@ func (l *Launcher) CheckPreparedPlacement(spec appspec.Spec) error {
 func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
 	if req.Organization == "" || req.Revision == "" || req.ArtifactSHA256 == "" || req.ResolvedImage == nil ||
 		req.AgentToken != "" || !safeID.MatchString(req.AllocationID) || !safeID.MatchString(req.Cluster) {
-		return appdir.CreateResult{}, fmt.Errorf("%w: not an exact prepared revision request", appdir.ErrNotCreated)
+		return appdir.CreateResult{}, fmt.Errorf("%w: not an exact prepared revision request", appdir.ProviderInvalidProfile)
 	}
 	spec, err := appspec.Parse(req.Spec)
 	if err != nil {
-		return appdir.CreateResult{}, fmt.Errorf("%w: invalid prepared app spec", appdir.ErrNotCreated)
+		return appdir.CreateResult{}, fmt.Errorf("%w: invalid prepared app spec", appdir.ProviderInvalidProfile)
 	}
 	if err := appdir.CheckPreparedPlacement(l, spec); err != nil {
-		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ErrNotCreated, err)
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
 	}
 	if req.CacheVolume != nil && !l.PreparedWorkerCapabilities().CacheVolumes {
-		return appdir.CreateResult{}, fmt.Errorf("%w: %w: organization cache volumes are unavailable", appdir.ErrNotCreated, appdir.ErrPlacementUnavailable)
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w: organization cache volumes are unavailable", appdir.ProviderInvalidProfile, appdir.ErrPlacementUnavailable)
 	}
 	script, err := l.UserData(req.AllocationID)
 	if err != nil {
-		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ErrNotCreated, err)
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
 	}
 	p := l.profile
 	form := url.Values{
@@ -497,8 +504,9 @@ func (l *Launcher) call(ctx context.Context, form url.Values, out any) error {
 		}
 		_ = xml.Unmarshal(raw, &failure)
 		apiErr := &ec2Error{Code: failure.Code, Status: resp.StatusCode}
-		if resp.StatusCode < 500 && notCreated[failure.Code] && form.Get("Action") == "RunInstances" {
-			return fmt.Errorf("%w: %w", appdir.ErrNotCreated, apiErr)
+		if code := createRejections[failure.Code]; resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			code != "" && form.Get("Action") == "RunInstances" {
+			return fmt.Errorf("%w: %w", code, apiErr)
 		}
 		return apiErr
 	}

@@ -286,6 +286,31 @@ class SimulatedRun(StagingRun):
     def aws(self, *args, **_):
         if args[:3] == ("ec2", "wait", "instance-terminated"):
             self.commands.append(args)
+        if args[:3] == ("ec2", "describe-instances", "--instance-ids"):
+            return json.dumps(
+                {
+                    "Reservations": [
+                        {
+                            "OwnerId": self.inputs["account_id"],
+                            "Instances": [
+                                {
+                                    "InstanceId": args[-1],
+                                    "State": {"Name": "running"},
+                                    "Tags": [
+                                        {"Key": "semaphore:cluster", "Value": self.run_id},
+                                        {
+                                            "Key": "semaphore:allocation",
+                                            "Value": "foreign"
+                                            if self.fail == "wrong-machine"
+                                            else self.app,
+                                        },
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
         if args[:2] == ("ssm", "describe-parameters"):
             return '{"Parameters":[]}'
         for label, empty in {
@@ -341,6 +366,19 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
     assert runner.suspended == {"websocket", "webrtc"}
     assert (work / "w0-webrtc-terminal.json").exists()
     assert (work / "session-timing-receipt.json").exists()
+    for transport in ("websocket", "webrtc"):
+        machine = json.loads((work / f"w0-{transport}-machine.json").read_text())
+        assert machine["allocation_id"] == transport
+        assert machine["instance_id"] == f"i-{transport}"
+        assert machine["terminated_confirmed_at"] >= machine["running_inspected_at"]
+
+
+def test_w0_refuses_a_worker_with_mismatched_provider_tags(frozen):
+    runner = SimulatedRun(*frozen, fail="wrong-machine")
+    report = runner.execute()
+    assert report["status"] == "fail" and "did not confirm the listed worker" in report["failure"]
+    assert not (runner.work / "w0-websocket-report.json").exists()
+    assert report["teardown"]["verified_empty"]
 
 
 @pytest.mark.parametrize(

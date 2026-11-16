@@ -41,6 +41,9 @@ func runCommand(args []string) error {
 	if args[0] == "prepared-worker" {
 		return runPreparedWorker(args[1:])
 	}
+	if args[0] == "worker-preflight" {
+		return runWorkerPreflight(args[1:])
+	}
 	if args[0] == "ingress-ca" {
 		return runIngressCA(args[1:])
 	}
