@@ -306,7 +306,9 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		dialOptions.HTTPHeader.Set(appcontrol.ResidentSessionHeader, lease.SessionID)
 		dialOptions.HTTPHeader.Set(appcontrol.ResidentEpochHeader, strconv.FormatInt(lease.AttachmentEpoch, 10))
 	}
+	upstreamStart := time.Now()
 	upstream, response, err := websocket.Dial(dialCtx, upstreamURL.String(), dialOptions)
+	upstreamElapsed := time.Since(upstreamStart)
 	dialCancel()
 	if err != nil {
 		if response != nil && response.Body != nil {
@@ -320,6 +322,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "app connection unavailable", http.StatusBadGateway)
 		return
 	}
+	p.cfg.Metrics.upgradedUpstream(transport, lease.Ingress != nil, upstreamElapsed)
 	defer func() { _ = upstream.CloseNow() }()
 	var selected []string
 	switch subprotocol := upstream.Subprotocol(); {

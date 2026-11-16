@@ -112,6 +112,7 @@ type AppMetrics struct {
 	admissionSeconds   *prometheus.HistogramVec
 	admitting          prometheus.Gauge
 	setupFailures      *prometheus.CounterVec
+	upstreamUpgrade    *prometheus.HistogramVec
 	live               prometheus.Gauge
 	ended              *prometheus.CounterVec
 	firstAppMessage    prometheus.Histogram
@@ -141,6 +142,11 @@ func NewAppMetrics(reg prometheus.Registerer) (*AppMetrics, error) {
 			Name: "semaphore_gateway_session_setup_failures_total",
 			Help: "Admitted sessions that failed before relaying, by setup stage.",
 		}, []string{"stage"}),
+		upstreamUpgrade: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "semaphore_gateway_upstream_upgrade_seconds",
+			Help:    "Successful gateway-to-app WebSocket dial and upgrade, through worker ingress when selected.",
+			Buckets: []float64{.0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
+		}, []string{"transport", "route"}),
 		live: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "semaphore_gateway_live_sessions",
 			Help: "Sessions currently relayed by this gateway.",
@@ -174,13 +180,24 @@ func NewAppMetrics(reg prometheus.Registerer) (*AppMetrics, error) {
 			Help: "Session releases the authority did not confirm.",
 		}),
 	}
-	for _, c := range []prometheus.Collector{m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.live, m.ended,
+	for _, c := range []prometheus.Collector{m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.upstreamUpgrade, m.live, m.ended,
 		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("gateway metrics: %w", err)
 		}
 	}
 	return m, nil
+}
+
+func (m *AppMetrics) upgradedUpstream(transport string, boundIngress bool, elapsed time.Duration) {
+	if m == nil {
+		return
+	}
+	route := "app"
+	if boundIngress {
+		route = "worker_ingress"
+	}
+	m.upstreamUpgrade.WithLabelValues(transport, route).Observe(elapsed.Seconds())
 }
 
 // startAdmission marks one admission in progress and returns its start; admitted ends it.

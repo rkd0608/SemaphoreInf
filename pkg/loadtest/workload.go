@@ -47,6 +47,8 @@ type Probe struct {
 	FirstMedia FirstMedia `json:"first_media"`
 	// MaxGapMS bounds the silence between received frames after first media (0: unchecked).
 	MaxGapMS int `json:"max_gap_ms"`
+	// EchoTiming tags the first media send. Use only with an exact echo fixture.
+	EchoTiming bool `json:"echo_timing,omitempty"`
 }
 
 // Prices are declared estimate inputs, never billing.
@@ -57,20 +59,21 @@ type Prices struct {
 
 // Workload is one immutable, hashed load run definition.
 type Workload struct {
-	App               string   `json:"app"`
-	Organization      string   `json:"org,omitempty"`
-	Transport         string   `json:"transport,omitempty"`
-	GatewayURL        string   `json:"gateway_url"`
-	Cluster           string   `json:"cluster"`
-	Sessions          int      `json:"sessions"`
-	Concurrency       int      `json:"concurrency"`
-	ArrivalIntervalMS int      `json:"arrival_interval_ms"`
-	SessionSeconds    float64  `json:"session_seconds"`
-	DialTimeoutS      int      `json:"dial_timeout_s"`
-	MinWarm           int      `json:"min_warm"`
-	Probe             Probe    `json:"probe"`
-	Prices            Prices   `json:"prices"`
-	Profile           *Profile `json:"profile,omitempty"`
+	App                string   `json:"app"`
+	Organization       string   `json:"org,omitempty"`
+	Transport          string   `json:"transport,omitempty"`
+	GatewayURL         string   `json:"gateway_url"`
+	DirectWebSocketURL string   `json:"direct_websocket_url,omitempty"`
+	Cluster            string   `json:"cluster"`
+	Sessions           int      `json:"sessions"`
+	Concurrency        int      `json:"concurrency"`
+	ArrivalIntervalMS  int      `json:"arrival_interval_ms"`
+	SessionSeconds     float64  `json:"session_seconds"`
+	DialTimeoutS       int      `json:"dial_timeout_s"`
+	MinWarm            int      `json:"min_warm"`
+	Probe              Probe    `json:"probe"`
+	Prices             Prices   `json:"prices"`
+	Profile            *Profile `json:"profile,omitempty"`
 }
 
 // Validate refuses incomplete or unbounded workloads.
@@ -102,9 +105,14 @@ func (w Workload) Validate() error {
 			return err
 		}
 	}
+	if w.DirectWebSocketURL != "" {
+		if err := w.validateDirectWebSocket(); err != nil {
+			return err
+		}
+	}
 	if w.Transport == "webrtc" {
-		if len(w.Probe.Setup) != 0 || w.Probe.FirstMedia != (FirstMedia{}) {
-			return errors.New("workload: the WebRTC video fixture uses decoded frames and takes no setup or first_media")
+		if len(w.Probe.Setup) != 0 || w.Probe.FirstMedia != (FirstMedia{}) || w.Probe.EchoTiming {
+			return errors.New("workload: the WebRTC video fixture takes no setup, first_media or echo_timing")
 		}
 		for _, control := range w.Probe.Media {
 			if control.Base64 != "" || (control.Text != "red" && control.Text != "blue") {

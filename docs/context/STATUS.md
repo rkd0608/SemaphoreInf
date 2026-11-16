@@ -1,5 +1,10 @@
 # Implementation and evidence snapshot
 
+**Local timing, 2026-11-16.** The [first OPS-06 slice](../verification/local-client-path-timing.md)
+separates WebSocket peer and matched echo RTT, upstream upgrades, selected ICE pair RTT,
+presented frames and fresh reconnect. The direct echo comparison recovered injected local
+delay and jitter; Chrome observed the TURN path. Hosted and direct WebRTC proof remain open.
+
 **First AWS rehearsal readiness, 2026-11-16:** W0 is the first production-shaped
 run, with one CPU session over WebSocket and one over WebRTC. The older operator-only
 WebSocket infrastructure and run orchestrator have offline proofs. W0 still needs

@@ -1,6 +1,12 @@
 """Join the two W0 client observations to settled usage and worker start costs."""
 
+import math
 from decimal import Decimal
+
+CLIENT_TIMING = {
+    "websocket": ("websocket_peer_rtt_ms", "matched_echo_ms"),
+    "webrtc": ("ice_pair_rtt_ms", "presented_frame_interval_mean_ms"),
+}
 
 
 def join_w0_observations(
@@ -59,6 +65,14 @@ def join_w0_observations(
         worker = by_replica.get(row["replica_id"])
         if not worker or worker["app"] != row["app"] or worker["revision"] != row["revision_id"]:
             raise ValueError(f"{transport} usage cannot be joined to its worker and revision")
+        timing = {}
+        for field in CLIENT_TIMING[transport]:
+            sample = attempt.get("timing", {}).get(field)
+            if sample is None:
+                continue
+            if type(sample) not in (float, int) or not math.isfinite(sample) or sample < 0:
+                raise ValueError(f"{transport} client timing is invalid")
+            timing[field] = sample
         allocation = worker["allocation_id"]
         used.add(session)
 
@@ -95,6 +109,7 @@ def join_w0_observations(
                 "first_useful_ms": attempt["first_useful_ms"],
                 "max_receive_gap_ms": attempt["max_gap_ms"],
                 "workload_sha256": report["workload_sha256"],
+                **({"client_timing": timing} if timing else {}),
                 **(
                     {
                         "ice_local_candidate_type": attempt["ice_local_candidate_type"],

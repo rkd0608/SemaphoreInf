@@ -493,8 +493,13 @@ class StagingRun(Run):
             args += ["--browser", self.inputs["browser_executable"]]
         self.client(*args, env={"SEMA_API_KEY": read, "SEMA_LOAD_SESSION_KEY": mint})
         observed = json.loads(report.read_text())
-        if observed["sessions"][0]["outcome"] != "ok":
+        attempt = observed["sessions"][0]
+        if attempt["outcome"] != "ok":
             raise RuntimeError(f"{transport} session failed; see its client report")
+        if workload["probe"].get("echo_timing") and (
+            attempt.get("timing", {}).get("matched_echo_ms") is None
+        ):
+            raise RuntimeError("WebSocket fixture did not return the exact tagged echo")
         while True:
             self.check_clock()
             worker = json.loads(self.operator("status", allocation))["data"]

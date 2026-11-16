@@ -23,7 +23,13 @@ def frozen(tmp_path):
     for transport in ("websocket", "webrtc"):
         (assets / f"{transport}.tar").write_text("simulated image archive")
         (assets / f"{transport}-workload.json").write_text(
-            json.dumps({"sessions": 1, "concurrency": 1})
+            json.dumps(
+                {
+                    "sessions": 1,
+                    "concurrency": 1,
+                    "probe": {"echo_timing": transport == "websocket"},
+                }
+            )
         )
         (assets / f"{transport}-spec.json").write_text(
             json.dumps(
@@ -151,6 +157,9 @@ class SimulatedRun(StagingRun):
                                 "decoded_color_changes": 1,
                                 "ice_local_candidate_type": "relay",
                                 "ice_relay_protocol": "udp",
+                                "timing": {"matched_echo_ms": 8}
+                                if self.app == "websocket" and self.fail != "missing-echo"
+                                else {},
                             }
                         ],
                     }
@@ -298,10 +307,15 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
     assert len(json.loads((work / "evidence.json").read_text())["sessions"]) == 2
 
 
-def test_w0_keeps_a_failed_report_and_tears_down_without_repeating(frozen):
-    runner = SimulatedRun(*frozen, fail="websocket")
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [("websocket", "session failed"), ("missing-echo", "exact tagged echo")],
+)
+def test_w0_keeps_a_failed_report_and_tears_down_without_repeating(frozen, failure, message):
+    runner = SimulatedRun(*frozen, fail=failure)
     report = runner.execute()
     assert report["status"] == "fail" and report["failure"].startswith("websocket:")
+    assert message in report["failure"]
     assert report["teardown"]["verified_empty"]
     assert (runner.work / "w0-websocket-report.json").exists()
     assert not (runner.work / "w0-webrtc-report.json").exists()

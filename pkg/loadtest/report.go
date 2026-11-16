@@ -87,14 +87,16 @@ type Cost struct {
 
 // Report is the harness output, bound to the exact workload by its hash.
 type Report struct {
-	WorkloadSHA256 string     `json:"workload_sha256"`
-	StartedAt      time.Time  `json:"started_at"`
-	EndedAt        time.Time  `json:"ended_at"`
-	Summary        Summary    `json:"summary"`
-	Usage          UsageCheck `json:"usage"`
-	Cost           *Cost      `json:"cost,omitempty"`
-	Sessions       []Result   `json:"sessions"`
-	Generator      Generator  `json:"generator"`
+	WorkloadSHA256  string                     `json:"workload_sha256"`
+	StartedAt       time.Time                  `json:"started_at"`
+	EndedAt         time.Time                  `json:"ended_at"`
+	Summary         Summary                    `json:"summary"`
+	Usage           UsageCheck                 `json:"usage"`
+	Cost            *Cost                      `json:"cost,omitempty"`
+	Sessions        []Result                   `json:"sessions"`
+	Generator       Generator                  `json:"generator"`
+	Timing          *TimingSummary             `json:"timing,omitempty"`
+	DirectWebSocket *DirectWebSocketComparison `json:"direct_websocket,omitempty"`
 }
 
 func percentile(values []float64, p float64) float64 {
@@ -185,6 +187,7 @@ func Build(w Workload, sha string, start, end time.Time, results []Result, usage
 	s.FirstMediaP50MS, s.FirstMediaP95MS = percentile(firsts, 0.5), percentile(firsts, 0.95)
 	s.MaxReceiveGapP95 = percentile(gaps, 0.95)
 	rep.Summary = s
+	rep.Timing = summarizeTiming(results)
 
 	// Every connected session (whatever its outcome) must be metered exactly once; usage the
 	// harness did not create inside its window is unattributed. Nothing is dropped.

@@ -134,6 +134,9 @@ async function attempt(job) {
     const serviceEnd = Math.min(milliseconds(), deadline);
     r.service_ended_at = stamp(serviceEnd);
     r.decoded_colors = [...observedColors];
+    if (r.received > 1) {
+      r.timing = {presented_frame_interval_mean_ms: (lastFrame - firstFrame) / (r.received - 1)};
+    }
     try {
       const stats = await result.peer.getStats();
       for (const transport of stats.values()) {
@@ -143,6 +146,9 @@ async function attempt(job) {
         if (local) {
           r.ice_local_candidate_type = local.candidateType;
           r.ice_relay_protocol = local.relayProtocol;
+          if (pair.responsesReceived > 0 && Number.isFinite(pair.currentRoundTripTime) && pair.currentRoundTripTime >= 0) {
+            (r.timing ??= {}).ice_pair_rtt_ms = pair.currentRoundTripTime * 1000;
+          }
           break;
         }
       }

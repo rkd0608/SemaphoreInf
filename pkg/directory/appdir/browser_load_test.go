@@ -80,6 +80,11 @@ func testBrowserLoadCLI(t *testing.T, ctx context.Context, store *Store, relay *
 		reconnect.Generator.SendSamples == 0 {
 		t.Fatalf("WebRTC load reconnect: %+v", reconnect)
 	}
+	if timing := reconnect.Timing; timing == nil || timing.ICEPairRTT.Samples != 2 ||
+		timing.FrameInterval.Samples != 2 || timing.ReconnectUseful.Samples != 1 ||
+		timing.WebSocketPeerRTT.Samples != 0 || timing.MatchedEcho.Samples != 0 {
+		t.Fatalf("browser timing mixed transport phases or lost samples: %+v", timing)
+	}
 	for _, session := range reconnect.Sessions {
 		stats, ok := relay.Stats(session.SessionID)
 		if session.ControlChanges <= 0 || session.Received < 3 || !ok || stats.PeerBytesIn == 0 || stats.PeerBytesOut == 0 {

@@ -92,6 +92,7 @@ func runLoad(args []string) error {
 	}
 	report := loadtest.Build(w, sha, start, end, results, usage, allocations)
 	report.Generator = generator
+	report.DirectWebSocket = loadtest.CompareDirectWebSocket(ctx, w, results, generator)
 	if usageErr != nil {
 		report.Usage.Clean = false
 		report.Usage.ReadFailed = true

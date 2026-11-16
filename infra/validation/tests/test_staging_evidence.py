@@ -23,6 +23,9 @@ def evidence():
                     "decoded_color_changes": int(transport == "webrtc"),
                     "ice_local_candidate_type": "relay" if transport == "webrtc" else "",
                     "ice_relay_protocol": "udp" if transport == "webrtc" else "",
+                    "timing": {"ice_pair_rtt_ms": 2}
+                    if transport == "webrtc"
+                    else {"matched_echo_ms": 19},
                 }
             ],
         }
@@ -67,6 +70,8 @@ def test_w0_joins_distinct_sessions_and_prices_worker_phases(evidence):
         "allocation-webrtc",
     }
     assert result["sessions"][0]["first_useful_ms"] == 21
+    assert result["sessions"][0]["client_timing"] == {"matched_echo_ms": 19}
+    assert result["sessions"][1]["client_timing"] == {"ice_pair_rtt_ms": 2}
     assert (
         result["allocation_startup_phases"]["allocation-webrtc"][0]["estimated_cost_micros"] == 50
     )

@@ -110,6 +110,7 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
         }
         if transport == "websocket":
             probe["first_media"] = {"text_contains": "w0-echo-tag"}
+            probe["echo_timing"] = True
         workload = write(
             f"{transport}-workload.json",
             {

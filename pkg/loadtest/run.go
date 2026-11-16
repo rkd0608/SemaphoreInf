@@ -3,6 +3,7 @@ package loadtest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -61,6 +62,7 @@ type Result struct {
 	ICERelayProtocol  string    `json:"ice_relay_protocol,omitempty"`
 	ExpectUnconnected bool      `json:"expect_unconnected,omitempty"`
 	AttachDelayMS     int       `json:"requested_attach_delay_ms,omitempty"`
+	Timing            *Timing   `json:"timing,omitempty"`
 	sendLateness      *lateness
 }
 
@@ -83,8 +85,12 @@ func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssu
 	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	headers := make(http.Header)
+	if key != "" {
+		headers.Set("Authorization", "Bearer "+key)
+	}
 	conn, response, err := websocket.Dial(ctx, w.GatewayURL, &websocket.DialOptions{
-		HTTPClient: &client, HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
+		HTTPClient: &client, HTTPHeader: headers,
 	})
 	if err == nil {
 		return conn, response.Header.Get("X-Semaphore-Session-ID"), nil
@@ -123,8 +129,10 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	}
 	defer conn.CloseNow()
 	r.UpgradedAt, r.SessionID = time.Now(), id
-	r.AdmittedAt = r.UpgradedAt
-	r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
+	if key != "" {
+		r.AdmittedAt = r.UpgradedAt
+		r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
+	}
 	if action == abandonSession {
 		r.ServiceEndedAt = time.Now()
 		_ = conn.Close(websocket.StatusNormalClosure, "planned load abandonment")
@@ -139,6 +147,12 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	var mu sync.Mutex
 	var readErr error
 	var lastUseful time.Time
+	var echoSentAt time.Time
+	var echoPayload []byte
+	var echoKind websocket.MessageType
+	if w.Probe.EchoTiming {
+		r.Timing = new(Timing)
+	}
 	serviceStop := serviceDeadline
 	readDone := make(chan struct{})
 	go func() {
@@ -154,6 +168,10 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 			}
 			if !now.After(serviceStop) {
 				r.Received++
+				if !echoSentAt.IsZero() && r.Timing.MatchedEchoMS == nil && kind == echoKind && bytes.Equal(data, echoPayload) {
+					sample := ms(now.Sub(echoSentAt))
+					r.Timing.MatchedEchoMS = &sample
+				}
 				if !r.FirstInputAt.IsZero() && matches(kind, data, prefix, w.Probe.FirstMedia.TextContains) {
 					if lastUseful.IsZero() {
 						r.FirstMediaAt = now
@@ -173,7 +191,23 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 		}
 	}()
 
-	send := func(m Message) error {
+	var pingDone chan *float64
+	var stopPing context.CancelFunc
+	if w.Probe.EchoTiming {
+		var ping context.Context
+		ping, stopPing = context.WithDeadline(ctx, minTime(time.Now().Add(time.Second), serviceDeadline))
+		pingDone = make(chan *float64, 1)
+		go func() {
+			at := time.Now()
+			var sample *float64
+			if conn.Ping(ping) == nil {
+				value := ms(time.Since(at))
+				sample = &value
+			}
+			pingDone <- sample
+		}()
+	}
+	send := func(m Message, media bool) error {
 		binary, data, _ := m.payload()
 		kind := websocket.MessageText
 		if binary {
@@ -182,6 +216,12 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 		call, cancel := context.WithDeadline(ctx, minTime(time.Now().Add(10*time.Second), serviceDeadline))
 		defer cancel()
 		mu.Lock()
+		if media && w.Probe.EchoTiming && echoSentAt.IsZero() {
+			// The first exact echo is unambiguous even if setup or untagged frames
+			// match the workload's generic useful-output marker.
+			data = append(data, ":"+rand.Text()...)
+			echoKind, echoPayload, echoSentAt = kind, data, time.Now()
+		}
 		if r.FirstInputAt.IsZero() {
 			r.FirstInputAt = time.Now()
 		}
@@ -194,7 +234,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	}
 	var sendErr error
 	for _, m := range w.Probe.Setup {
-		if sendErr = send(m); sendErr != nil {
+		if sendErr = send(m, false); sendErr != nil {
 			break
 		}
 	}
@@ -217,7 +257,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 				recordMissedSends(hist, &r, next, next.Add(time.Duration(missed)*step), now, step)
 				next = next.Add(time.Duration(missed) * step)
 				hist.record(now.Sub(next), 1)
-				sendErr = send(w.Probe.Media[i%len(w.Probe.Media)])
+				sendErr = send(w.Probe.Media[i%len(w.Probe.Media)], true)
 			}
 		}
 		timer.Stop()
@@ -244,12 +284,18 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	mu.Lock()
 	serviceStop = r.ServiceEndedAt
 	mu.Unlock()
+	if stopPing != nil {
+		stopPing()
+	}
 	if action == dropSession {
 		_ = conn.CloseNow()
 	} else {
 		_ = conn.Close(websocket.StatusNormalClosure, "load session complete")
 	}
 	<-readDone
+	if pingDone != nil {
+		r.Timing.WebSocketPeerRTTMS = <-pingDone
+	}
 	r.sendLateness = hist
 	if !lastUseful.IsZero() && serviceStop.After(lastUseful) {
 		gap := serviceStop.Sub(lastUseful)
