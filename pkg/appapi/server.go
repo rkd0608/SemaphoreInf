@@ -128,9 +128,16 @@ func (s *Server) Handler() http.Handler {
 	if releases, ok := s.store.(workerReleaseStore); ok {
 		s.workerReleaseRoutes(mux, releases)
 	}
+	timing, timingEnabled := s.store.(sessionTimingStore)
+	if timingEnabled {
+		s.sessionTimingOperatorRoute(mux, timing)
+	}
 	if s.orgs != nil {
 		orgMux := http.NewServeMux()
 		s.organizationRoutes(orgMux)
+		if timingEnabled {
+			s.sessionTimingTenantRoute(orgMux, timing)
+		}
 		organizations := withOrgRequestID(s.organizationAuth(orgMux))
 		mux.Handle("/v1/orgs", organizations)
 		mux.Handle("/v1/orgs/", organizations)

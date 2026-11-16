@@ -567,7 +567,28 @@ class StagingRun(Run):
             terminal_workers=self.terminal_workers,
         )
         (self.work / "evidence.json").write_text(json.dumps(joined, indent=2))
-        return "exact session, usage, worker and phase cost joins recorded"
+        observations = [
+            {
+                "session_id": row["session_id"],
+                "organization": self.organization,
+                "app": row["app"],
+                "revision_id": row["revision_id"],
+                "measurement": {
+                    "schema_version": 1,
+                    "transport": row["transport"],
+                    "workload_sha256": row["workload_sha256"],
+                    "first_useful_ms": row["first_useful_ms"],
+                    "max_receive_gap_ms": row["max_receive_gap_ms"],
+                    **row.get("client_timing", {}),
+                },
+            }
+            for row in joined["sessions"]
+        ]
+        stored = json.loads(self.operator("observe", json.dumps({"sessions": observations})))
+        if not stored["ok"] or stored["data"]["observations"] != len(observations):
+            raise RuntimeError("operator did not confirm all W0 session timing observations")
+        (self.work / "session-timing-receipt.json").write_text(json.dumps(stored, indent=2))
+        return "exact session, usage, worker, phase cost and tenant timing joins recorded"
 
     def teardown(self):
         """Remove owned AWS resources and verify cleanup."""

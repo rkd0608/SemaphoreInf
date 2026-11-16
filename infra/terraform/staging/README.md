@@ -42,9 +42,9 @@ repository via private ECR and S3 endpoints.
 [ECR private endpoints](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
 
 [`join_w0_observations`](../../validation/staging_evidence.py) validates the
-two client reports against exactly-once usage and worker launch observations.
-It prices the measured worker startup phases at the frozen regional worker
-rate. [AWS EC2 pricing example](https://docs.aws.amazon.com/prescriptive-guidance/latest/optimize-costs-microsoft-workloads/right-size-selection.html)
+two client reports against exactly-once usage and verified worker lifecycle observations.
+It prices the worker intervals at the frozen regional hourly estimate. The runner
+ingests the settled session timing observations and retains the receipt. [AWS EC2 pricing example](https://docs.aws.amazon.com/prescriptive-guidance/latest/optimize-costs-microsoft-workloads/right-size-selection.html)
 
 ## Run W0
 

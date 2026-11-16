@@ -32,5 +32,9 @@ case "$1" in
     safe "$2"
     request "$SEMA_API_URL/v1/worker-enrollment/$2/status"
     ;;
+  observe)
+    request -H 'Content-Type: application/json' --data-binary "$2" \
+      "$SEMA_API_URL/v1/operator/session-timing"
+    ;;
   *) echo 'unknown staging operator operation' >&2; exit 2 ;;
 esac

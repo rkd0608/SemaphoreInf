@@ -108,7 +108,7 @@ timeline from sign-in and clean deploy through client close and infrastructure r
 | W0-02 · Worker boot and readiness | A real private EC2 worker bootstraps, enrolls through SSM, verifies the pinned artifact, starts the exact container and passes the gateway-path mutual TLS probe before it admits a session. Record allocation and instance identities and phase times. |
 | W0-03 · WebSocket from client to worker | A scoped grant reaches the public gateway, the echo returns the matching tagged payload, and close settles one usage row. Confirm the worker can return to ready with the expected generation change. |
 | W0-04 · WebRTC through public TURN | A browser proves a relay-selected connection, decodes a frame, sends a distinct control and decodes the changed frame. Capture ICE path, timing and a sanitized visual record. Close the session, confirm relay teardown, and find exactly one settled usage row. |
-| W0-05 · Measurement and cleanup | Join each client attempt to its logical session, revision, replica and allocation, settled usage, and phase cost observation. Show the timing and estimate provenance. Confirm zero unsettled test sessions or holds and no unexpected owned AWS resources after teardown. |
+| W0-05 · Measurement and cleanup | Join each client attempt to its logical session, revision, replica and allocation, settled usage, and phase cost observation. Show the timing and estimate provenance and the tenant timing ingest receipt. Confirm zero unsettled test sessions or holds and no unexpected owned AWS resources after teardown. |
 
 ## W1 · CPU fleet stress test
 

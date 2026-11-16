@@ -381,6 +381,9 @@ while detached. Cloud and GPU faults await the approved hosted runs.
     - [x] **Local cold-start ledger, 2026-11-14.** The directory times every startup phase, readiness, gateway admission, first session and recycle per replica generation, and the allocation status reports them. Real compiled workers on Docker passed. The launch from recorded intent through enrollment to first admission is one chain, and recycles are split into stop, baseline, replacement and startup. App containers run under an init process, which cut the local recycle from about 6.3 s to 1.2 s. First output, download separated from verification and a per-revision summary remain open. No hosted or GPU timing exists. [Verification](../verification/local-cold-start-ledger.md)
   - [ ] **CORE-06d — Two-VM fleet proof.** Keep a live session on revision A while B warms and is promoted. Verify new traffic reaches B, saturation is refused, A’s connected and detached sessions stay pinned, and the old VM and owned attachments disappear after drain. Exercise both transports, demand scaling, and overlap cost. Retain exact identities, phase timings, usage, and cleanup.
 
+The [2026-11-16 desk review](../verification/provider-and-w2-desk-review-20261116.md)
+records the provider comparison, conformance gaps, and W2 preflight sequence.
+
 ### PROV — Provider-neutral workers
 
 Proposed 2026-11-14. The narrow machine boundary was accepted on 2026-11-16 in
@@ -431,6 +434,7 @@ and VPC route remain EC2 implementations.
 - [ ] **OPS-07 — Price idle and waste.** Extend the OPS-02 cost report and lifecycle ledger with allocation intervals for startup, warm idle, serving, surge, recycle, and unresolved or teardown time. Price each resource interval once and report surge overlap separately. Include cache volumes, other storage and network egress. Distinguish estimated, reserved and invoiced figures and reconcile them against the provider bill after settlement. Produce useful minutes per GPU-hour, cost per successful minute, and the warm-waste ratio from the same run.
   - [x] **Initial W0 worker estimate, 2026-11-16.** Local PostgreSQL and a simulated W0 run verified non-overlapping startup, warm idle, serving, recycle, teardown and unresolved intervals for each fixture worker. Shared infrastructure, storage, network, surge, GPU efficiency and invoice reconciliation remain open. [ADR-084](../adr/0084-observed-worker-phase-cost.md) · [Verification](../verification/local-worker-phase-cost.md)
 - [ ] **OPS-08 — Store tenant-scoped performance telemetry.** Start with a bounded, access-controlled store for versioned timing, usage, profile, and decision observations keyed by verified app/revision and session or allocation where applicable. Keep Prometheus labels bounded. Limit tenant access to its own rows, define retention and deletion, and exclude payloads and user media. Cross-tenant learning consumes only permissioned, anonymized aggregates. Test tenant boundaries, retention, and ingestion limits. Telemetry ingestion and analysis stay off the admission and media paths.
+  - [x] **Settled client timing, local, 2026-11-16.** The operator ingests bounded versioned observations after settlement. PostgreSQL binds each sample to the pinned app and revision. The tenant read uses app-scoped usage permission. Local tests verified isolation, replay, batch rollback and expiry. Allocation profiles, decisions, cross-tenant learning and live staging remain open. [ADR-085](../adr/0085-settled-session-timing-store.md) · [Verification](../verification/local-session-timing-store.md)
 - [ ] **OPS-09 — Measure GPU use during sessions.** Sample utilization and device memory with NVIDIA tooling from the trusted worker. Bind samples to device, allocation, replica generation, and session intervals. Keep shared-device samples at device or process scope unless per-session attribution is verified. Test sampling overhead and report coverage alongside startup and recycle measurements.
 - [ ] **OPS-10 — Record promise attainment and credits.** Version each agreed app promise and record its eligible samples, failure attribution, and per-session or per-minute attainment. Reconcile staging results in report-only mode. Before billed guarantees, issue automatic credits under the approved policy as idempotent audit records linked to the settled usage row and promise version. Prove repeated evaluation yields the same totals. [Pricing model](01-overview.md#10-pricing-structure) · [Usage export](../adr/0068-usage-export.md)
 
@@ -476,8 +480,8 @@ production shape in [plan 16 §5](16-production-backend.md).
 **First live test.** W0 runs one CPU session over each transport in the staging account.
 The [older hosted CPU draft](../verification/ec2-cpu-worker-run-draft-20261113.md)
 provides offline Terraform and a dry-run teardown baseline for the WebSocket path.
-W0 still needs the staging deployment and release, the public TURN and private UDP route,
-and the initial OPS-06/07/08 observation joins. Freeze the AWS account and region, Route 53
+The initial OPS-06/07/08 joins passed local or simulated checks. W0 still needs a
+fresh release and live proof of staging deployment, public TURN and the private UDP route. Freeze the AWS account and region, Route 53
 domain, PKCE S256 OIDC client and teardown plan before deployment. The user removed the
 spending cap for W0 on 2026-11-16. Record its cost as evidence. The GPU worker,
 GPU quota qualification and second provider have their own later windows.

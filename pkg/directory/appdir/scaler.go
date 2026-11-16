@@ -124,6 +124,9 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 				} else if purged > 0 {
 					cfg.Logger.Info("app output purged", "tails", purged)
 				}
+				if _, err := a.cfg.Store.PurgeSessionTiming(ctx); err != nil && ctx.Err() == nil {
+					cfg.Logger.Warn("session timing purge", "error", err)
+				}
 			}
 		}
 		select {

@@ -156,7 +156,7 @@ class SimulatedRun(StagingRun):
                     {
                         "usage": {"clean": True},
                         "generator": {"generator_bound": False},
-                        "workload_sha256": "simulated",
+                        "workload_sha256": "a" * 64,
                         "sessions": [
                             {
                                 "session_id": self.app,
@@ -236,6 +236,12 @@ class SimulatedRun(StagingRun):
         pass
 
     def operator(self, operation, *args):
+        if operation == "observe":
+            batch = json.loads(args[0])["sessions"]
+            assert [row["session_id"] for row in batch] == ["websocket", "webrtc"]
+            assert all(row["organization"] == "org-fixture" for row in batch)
+            assert all("decoded_colors" not in row["measurement"] for row in batch)
+            return json.dumps({"ok": True, "data": {"observations": len(batch)}})
         if operation == "status":
             return json.dumps(
                 {
@@ -334,6 +340,7 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
     assert len(json.loads((work / "evidence.json").read_text())["sessions"]) == 2
     assert runner.suspended == {"websocket", "webrtc"}
     assert (work / "w0-webrtc-terminal.json").exists()
+    assert (work / "session-timing-receipt.json").exists()
 
 
 @pytest.mark.parametrize(

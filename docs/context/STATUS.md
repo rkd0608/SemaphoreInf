@@ -10,10 +10,17 @@ joins the directory's verified terminal times to each W0 worker's usage and recy
 The intervals are mutually exclusive, and ambiguous gaps remain unresolved. Provider charges
 and shared infrastructure remain open.
 
+**Tenant timing evidence, 2026-11-16.** The operator can record settled session timing
+and the app's authorized usage reader can retrieve it. PostgreSQL verified tenant and app
+isolation, replay and expiry. The W0 runner records an ingest receipt. The first
+[telemetry slice](../verification/local-session-timing-store.md) is verified locally.
+The [provider and W2 desk review](../verification/provider-and-w2-desk-review-20261116.md)
+records open implementation and hardware gates.
+
 **First AWS rehearsal readiness, 2026-11-16:** W0 is the first production-shaped
 run, with one CPU session over WebSocket and one over WebRTC. The older operator-only
-WebSocket infrastructure and run orchestrator have offline proofs. W0 still needs
-STAGE-01 and the initial timing, waste and telemetry joins. The user supplied the
+WebSocket infrastructure and run orchestrator have offline proofs. The initial timing,
+worker cost and telemetry joins passed locally. Live W0 and broad STAGE-01 qualification remain open. The user supplied the
 staging AWS, Route 53 and Auth0 inputs. Public checks confirmed DNS delegation and
 the Auth0 issuer's PKCE S256 capability. The user authorized W0 without a
 spending cap. Freeze the release and collect process-only credentials at launch.
