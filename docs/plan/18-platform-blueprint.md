@@ -480,8 +480,9 @@ production shape in [plan 16 §5](16-production-backend.md).
 **First live test.** W0 runs one CPU session over each transport in the staging account.
 The [older hosted CPU draft](../verification/ec2-cpu-worker-run-draft-20261113.md)
 provides offline Terraform and a dry-run teardown baseline for the WebSocket path.
-The initial OPS-06/07/08 joins passed local or simulated checks. W0 still needs a
-fresh release and live proof of staging deployment, public TURN and the private UDP route. Freeze the AWS account and region, Route 53
+The initial OPS-06/07/08 joins passed local or simulated checks and the local CPU
+release was rebuilt. Freeze a new packet before collecting live proof of staging
+deployment, public TURN and the private UDP route. Freeze the AWS account and region, Route 53
 domain, PKCE S256 OIDC client and teardown plan before deployment. The user removed the
 spending cap for W0 on 2026-11-16. Record its cost as evidence. The GPU worker,
 GPU quota qualification and second provider have their own later windows.
