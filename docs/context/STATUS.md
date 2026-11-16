@@ -46,7 +46,7 @@ two gateways, private Multi-AZ PostgreSQL and ECR. Local checks covered IAM,
 network paths, role-scoped secrets and binary pins. The W0 runner passed simulated
 release, evidence joins and cleanup across both fixtures. A separate local
 Chrome test verified TURN path evidence and decoded frame changes. The packaged
-release is available in `dist/w0-assets-20261116-ops08`. The first AWS attempt
+release is available in `dist/w0-assets-20261116-provider`. The first AWS attempt
 stopped during provisioning. The rerun is pending the user’s quota update, temporary AWS access,
 and the Auth0 tester ID and runtime secret.
 [Staging root and checks](../../infra/terraform/staging/README.md)

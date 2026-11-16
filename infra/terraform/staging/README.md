@@ -48,7 +48,7 @@ ingests the settled session timing observations and retains the receipt. [AWS EC
 
 ## Run W0
 
-On this checkout, the current verified assets are in `dist/w0-assets-20261116-ops08`.
+On this checkout, the current verified assets are in `dist/w0-assets-20261116-provider`.
 The launcher defaults to that pack and accepts `W0_ARTIFACTS` for a later rebuild.
 The supplied staging settings are in `dist/w0-config-20261116.json`. The
 launch script needs a temporary AWS role session in the terminal.
