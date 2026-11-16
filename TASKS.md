@@ -16,6 +16,14 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
 
 ## Black-box base tier — ADR-056 (2026-11-07)
 
+- [x] **OPS-02 local load generation, 2026-11-15.** Seeded profiles, latency and capacity
+  reporting, scoped usage reconciliation and real WebSocket/WebRTC fixture runs passed.
+  Hosted capacity and provider costs remain open. [Verification](docs/verification/local-profiled-load.md)
+
+- [x] **CLI-08 local session lifecycle, 2026-11-15.** Scoped session end, settlement receipts,
+  WebSocket reference client and browser WebRTC video passed locally. The independent hosted
+  journey remains in the master blueprint. [Verification](docs/verification/local-cli-session-lifecycle.md)
+
 - [ ] **Backlog (2026-11-13): CORE-02 hosted CPU run.** Moved to the backlog at the user's
   request while they set up a Route 53 domain and an OIDC client that advertises PKCE S256.
   Infrastructure (P1), instance-role credentials (P4) and the orchestrator (P5) are built and
@@ -124,7 +132,7 @@ Next selected-path provider: deferred host-sample settlement with uncertainty/re
   - [x] Gate A local slice: organization and invite flow, scoped service keys, app-bound encrypted secret references, audit, and CPU echo registry deployment. [CLI walkthrough and PostgreSQL evidence](docs/verification/local-organization-onboarding.md).
   - [x] Gate B local slice: staging, promotion, rollback, pause, suspend and resume passed with real CPU sessions. Queued admission was fenced and suspension waited for worker stop confirmation. [Local evidence](docs/verification/local-deployment-staging.md) and [admission contract](docs/adr/0064-revision-promotion-and-admission.md).
   - [~] Gate C: organization-scoped app status, log snapshots, usage totals and UTC-window JSON/CSV passed local isolation and ledger reconciliation. Next backend work is live log capture and replay. [Local evidence](docs/verification/local-organization-operations.md).
-- [ ] **Deferred: local read-only web console.** The user prioritized backend implementation and hardening on 2026-11-11. [Console and live logs plan](docs/plan/15-web-console-and-live-logs.md).
+- [x] **Local web console (CONSOLE-01, 2026-11-15).** Verified in the browser against the live organization API, PostgreSQL, and a Docker echo worker. A second organization could not access the first organization's app, logs, or usage. Hosted console access remains in CONSOLE-02. [Plan 19](docs/plan/19-web-console.md) · [Verification](docs/verification/local-web-console.md)
 - [ ] S4.5 STOPPED for user scope review. Modal CPU rehearsal PASSED. GPU attempt 1 failed (image downloads at start-up; 30 min, not ready). Attempt 2 failed in the CPU prewarm with no GPU used (cause uncaptured, a launcher defect). Both attempts consumed; reservations total $254.31. [Attempt 1](docs/verification/s45-fleet-result-20261108.md), [attempt 2](docs/verification/s45-fleet-result-20261108b.md). Earlier proposal: [frozen proposal](docs/verification/s4-5-campaign-proposal.md), about $18.50, NOT approved. CPU blockers first: Modal provider adapter, advertised URL behind a tunnel, Opus input fixture, CPU rehearsal.
   - 2026-11-11: launcher step-output capture and JSON failure reporting implemented and verified with local CPU fakes. The original prewarm cause is unknown. Scope review and any future run authorization remain pending.
 - [x] S4.3 demand scaling (ADR-061): waiters, a scaler under the controller lease, Docker provider, `sema-app controller`. The real-container proof shows a queued session admitted in 0.8 s, max_replicas held with refusal at the 20 s queue timeout, safe idle scale-down, controller kill and restart, and delete. Full race regression passes. [Evidence](docs/verification/s4-3-demand-scaling.md).

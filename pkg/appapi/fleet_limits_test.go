@@ -42,7 +42,7 @@ func TestPgOperatorSetsAndReadsOrgFleetLimits(t *testing.T) {
 	// Only the operator may read or change fleet limits; an organization owner may not.
 	request(http.MethodPut, path, owner, map[string]any{"max_allocations": 2}, http.StatusUnauthorized)
 	request(http.MethodGet, path, owner, nil, http.StatusUnauthorized)
-	for _, invalid := range []map[string]any{{}, {"max_gpus": -1}, {"max_hourly_cost_micros": -5}, {"max_allocations": 1, "unknown": 1}} {
+	for _, invalid := range []map[string]any{{}, {"max_gpus": -1}, {"max_hourly_cost_micros": -5}, {"max_staged_deployments": -1}, {"max_allocations": 1, "unknown": 1}} {
 		request(http.MethodPut, path, admin, invalid, http.StatusBadRequest)
 	}
 	request(http.MethodPut, "/v1/operator/orgs/org_missing/fleet-limits", admin, map[string]any{"max_gpus": 1}, http.StatusNotFound)
@@ -53,14 +53,44 @@ func TestPgOperatorSetsAndReadsOrgFleetLimits(t *testing.T) {
 		t.Fatalf("limits after set: %v", set)
 	}
 	// Only supplied fields change.
-	request(http.MethodPut, path, admin, map[string]any{"max_gpus": 4}, http.StatusOK)
+	request(http.MethodPut, path, admin, map[string]any{"max_gpus": 4, "max_staged_deployments": 1}, http.StatusOK)
+	request(http.MethodPut, path, admin, map[string]any{"max_gpus_by_type": map[string]any{"H100": nil}}, http.StatusBadRequest)
+	request(http.MethodPut, path, admin, map[string]any{"max_gpus_by_type": map[string]int{"H100": 1, "L40S": 2}}, http.StatusOK)
+	request(http.MethodPut, path, admin, map[string]any{"max_gpus_by_type": map[string]int{"H100": 0}}, http.StatusOK)
 	read := request(http.MethodGet, path, admin, nil, http.StatusOK)
 	limits, usage := read["limits"].(map[string]any), read["usage"].(map[string]any)
-	if limits["max_allocations"] != float64(2) || limits["max_gpus"] != float64(4) || usage["allocations"] != float64(0) {
+	byType := limits["max_gpus_by_type"].(map[string]any)
+	if limits["max_allocations"] != float64(2) || limits["max_gpus"] != float64(4) ||
+		limits["max_staged_deployments"] != float64(1) || usage["staged_deployments"] != float64(0) ||
+		usage["allocations"] != float64(0) || len(byType) != 1 || byType["L40S"] != float64(2) {
 		t.Fatalf("limits after partial update: %v", read)
 	}
-	request(http.MethodPut, path, admin, map[string]any{"max_allocations": 0, "max_gpus": 0, "max_hourly_cost_micros": 0}, http.StatusOK)
+	request(http.MethodPut, path, admin, map[string]any{"max_allocations": 0, "max_gpus": 0, "max_hourly_cost_micros": 0, "max_staged_deployments": 0}, http.StatusOK)
 	if read := request(http.MethodGet, path, admin, nil, http.StatusOK); read["limits"].(map[string]any)["max_allocations"] != float64(0) {
 		t.Fatalf("limits were not cleared: %v", read)
+	}
+
+	request(http.MethodPut, "/v1/orgs/"+org+"/apps/echo", owner, map[string]any{"spec": echoSpec(t)}, http.StatusOK)
+	other := request(http.MethodPost, "/v1/orgs", owner, map[string]string{"name": "Other team"}, http.StatusCreated)["id"].(string)
+	appPath := "/v1/operator/orgs/" + org + "/apps/echo/fleet-limits"
+	request(http.MethodGet, appPath, owner, nil, http.StatusUnauthorized)
+	request(http.MethodPut, appPath, owner, map[string]int{"max_creates_per_minute": 1}, http.StatusUnauthorized)
+	request(http.MethodGet, "/v1/operator/orgs/"+other+"/apps/echo/fleet-limits", admin, nil, http.StatusNotFound)
+	request(http.MethodPut, "/v1/operator/orgs/"+other+"/apps/echo/fleet-limits", admin, map[string]int{"max_gpus": 1}, http.StatusNotFound)
+	request(http.MethodPut, appPath, admin, map[string]int{"max_staged_deployments": 1}, http.StatusBadRequest)
+
+	scoped := request(http.MethodPut, appPath, admin, map[string]any{
+		"max_creates_per_minute": 1,
+		"max_gpus_by_type":       map[string]int{"H100": 1},
+	}, http.StatusOK)["limits"].(map[string]any)
+	if scoped["max_creates_per_minute"] != float64(1) || scoped["max_gpus_by_type"].(map[string]any)["H100"] != float64(1) {
+		t.Fatalf("unexpected app policy: %v", scoped)
+	}
+	request(http.MethodPut, appPath, admin, map[string]int{"max_creates_per_minute": 0}, http.StatusOK)
+	scoped = request(http.MethodGet, appPath, admin, nil, http.StatusOK)["limits"].(map[string]any)
+	orgLimits := request(http.MethodGet, path, admin, nil, http.StatusOK)["limits"].(map[string]any)
+	if scoped["max_creates_per_minute"] != float64(0) || scoped["max_gpus_by_type"].(map[string]any)["H100"] != float64(1) ||
+		orgLimits["max_gpus_by_type"].(map[string]any)["L40S"] != float64(2) {
+		t.Fatalf("a patch affected another field or scope: app=%v org=%v", scoped, orgLimits)
 	}
 }

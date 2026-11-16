@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/agent"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
@@ -55,6 +56,12 @@ type browserReport struct {
 	} `json:"quiet"`
 	FramesAfterEnd int      `json:"framesAfterEnd"`
 	Steps          []string `json:"steps"`
+	Replacement    string   `json:"replacement"`
+	ResumeStatuses []int    `json:"resumeStatuses"`
+	FreshSession   string   `json:"freshSession"`
+	FreshPath      *struct {
+		RemoteAddress string
+	} `json:"freshPath"`
 }
 
 // TestPgBrowserWebRTCMediaThroughTheScopedRelay is the local CORE-03e acceptance: a real
@@ -104,8 +111,8 @@ func runBrowserMedia(t *testing.T, chrome, image string, isolate bool, mode stri
 		t.Fatalf("start fixture: %v", err)
 	}
 
-	s, org, issuer := mediaOrg(t, ctx, spec)
-	member, err := s.Join(ctx, KindAgent, "media-agent", "127.0.0.1", time.Minute)
+	s, org, issuer, owner := mediaOrg(t, ctx, spec)
+	member, err := s.Join(ctx, KindAgent, "media-agent", "127.0.0.1", 3*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,12 +126,26 @@ func runBrowserMedia(t *testing.T, chrome, image string, isolate bool, mode stri
 	}
 
 	relay, control := mediaRelay(t)
-	page, results := mediaPage(t)
-	g, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "media-gateway", TTL: time.Minute, SessionGrants: true, Relays: TURNRelays{Control: control}})
+	page, results := mediaPage(t, func(ctx context.Context) (string, error) {
+		grant, err := s.IssueSessionGrant(ctx, issuer, org, spec.Name, 600)
+		return grant.Token, err
+	}, func(ctx context.Context, id string) (OrgSessionEnd, error) {
+		return s.RequestOrgSessionEnd(ctx, owner, org, spec.Name, id)
+	})
+	g, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "media-gateway", TTL: time.Minute, Tick: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Control: control}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: g, Authenticator: g, GrantAuthority: g, WebRTC: g, AllowedOrigins: []string{page.URL}})
+	runDone := make(chan struct{})
+	go func() { defer close(runDone); _ = g.Run(ctx) }()
+	defer func() { cancel(); <-runDone }()
+	origins := []string{page.URL}
+	var loadListen string
+	if !isolate && os.Getenv("SEMA_TEST_APP_BINARY") != "" {
+		loadListen = net.JoinHostPort("127.0.0.1", strconv.Itoa(freeTCPPort(t)))
+		origins = append(origins, "http://"+loadListen)
+	}
+	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: g, Authenticator: g, GrantAuthority: g, WebRTC: g, AllowedOrigins: origins})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +156,7 @@ func runBrowserMedia(t *testing.T, chrome, image string, isolate bool, mode stri
 		_ = proxy.Close(closing)
 		gatewayServer.Close()
 	})
-	grant, err := s.IssueSessionGrant(ctx, issuer, org, spec.Name, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fragment := url.Values{"gateway": {gatewayServer.URL}, "grant": {grant.Token}, "app": {spec.Name}, "mode": {mode}, "idle_ms": {strconv.Itoa(idle * 1000)}}
+	fragment := url.Values{"gateway": {gatewayServer.URL}, "app": {spec.Name}, "mode": {mode}, "idle_ms": {strconv.Itoa(idle * 1000)}}
 	report := runChrome(t, ctx, chrome, page.URL+"/#"+fragment.Encode(), results)
 	t.Logf("browser report: %+v path=%+v", report, report.Path)
 
@@ -183,6 +200,23 @@ SELECT (SELECT count(*) FROM app_usage WHERE session_id=$1),
 	}
 	if usage != 1 || revoked != 1 || reason == "" {
 		t.Fatalf("settlement: usage=%d revoked=%d reason=%q", usage, revoked, reason)
+	}
+	if !isolate {
+		fragment.Set("reference", "1")
+		reference := runChrome(t, ctx, chrome, page.URL+"/#"+fragment.Encode(), results)
+		t.Logf("reference browser report: %+v", reference)
+		if !reference.OK || reference.FirstColor != "red" || reference.SecondColor != "blue" ||
+			!appcontrol.ValidSessionID(reference.Replacement) || reference.Replacement == reference.Session ||
+			strings.Join(reference.Steps, ",") != "ready,disconnected/ended_by_org,reconnecting,state_lost/new_session,ready" {
+			t.Fatalf("reference lifecycle: %+v", reference)
+		}
+		stats, ok := relay.Stats(reference.Session)
+		if !ok || !stats.Closed || stats.PeerBytesIn == 0 || stats.PeerBytesOut == 0 {
+			t.Fatalf("reference relay closure: %+v %t", stats, ok)
+		}
+		if loadListen != "" {
+			testBrowserLoadCLI(t, ctx, s, relay, org, owner, issuer, spec.Name, gatewayServer.URL, chrome, loadListen)
+		}
 	}
 }
 
@@ -234,7 +268,7 @@ func mediaSpec(t *testing.T, image string, idle int) appspec.Spec {
 	return spec
 }
 
-func mediaOrg(t *testing.T, ctx context.Context, spec appspec.Spec) (*Store, string, string) {
+func mediaOrg(t *testing.T, ctx context.Context, spec appspec.Spec) (*Store, string, string, string) {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
 	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
@@ -263,7 +297,7 @@ func mediaOrg(t *testing.T, ctx context.Context, spec appspec.Spec) (*Store, str
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, org.ID, key.Token
+	return s, org.ID, key.Token, owner
 }
 
 // mediaRelay runs the platform relay on loopback with a self-signed certificate for TURN over
@@ -293,7 +327,7 @@ func mediaRelay(t *testing.T) (*turnrelay.Relay, *turnrelay.Client) {
 	return relay, client
 }
 
-func mediaPage(t *testing.T) (*httptest.Server, chan browserReport) {
+func mediaPage(t *testing.T, grant func(context.Context) (string, error), end func(context.Context, string) (OrgSessionEnd, error)) (*httptest.Server, chan browserReport) {
 	t.Helper()
 	html, err := os.ReadFile("testdata/webrtc_media.html")
 	if err != nil {
@@ -305,6 +339,26 @@ func mediaPage(t *testing.T) (*httptest.Server, chan browserReport) {
 		case r.Method == http.MethodGet && r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(html)
+		case r.Method == http.MethodGet && (r.URL.Path == "/session.mjs" || r.URL.Path == "/fixture.mjs"):
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			http.ServeFile(w, r, "../../../apps/clients/webrtc"+r.URL.Path)
+		case r.Method == http.MethodPost && r.URL.Path == "/grant":
+			token, err := grant(r.Context())
+			if err != nil {
+				http.Error(w, "fixture grant failed", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = io.WriteString(w, token)
+		case r.Method == http.MethodPost && r.URL.Path == "/end":
+			id, _ := io.ReadAll(io.LimitReader(r.Body, 33))
+			receipt, err := end(r.Context(), string(id))
+			if err != nil {
+				http.Error(w, "fixture end failed", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(receipt)
 		case r.Method == http.MethodPost && r.URL.Path == "/result":
 			var report browserReport
 			data, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))

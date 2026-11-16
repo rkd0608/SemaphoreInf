@@ -316,8 +316,28 @@ func (s *Store) AddWaiter(ctx context.Context, m Member, app string, ttl time.Du
 	}
 	id := "w_" + hex.EncodeToString(raw[:])
 	err := s.inTx(ctx, m, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO app_waiters (waiter_id, app, gateway_id, expires_at)
-VALUES ($1,$2,$3, now() + make_interval(secs => $4::float8))`, id, app, m.ID, ttl.Seconds())
+		var tenant string
+		err := tx.QueryRow(ctx, "SELECT tenant_id FROM app_registry WHERE app=$1 AND state='active'", app).Scan(&tenant)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errAppUnavailable
+		}
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(tenant, "org_") {
+			var archiving bool
+			if err := tx.QueryRow(ctx, "SELECT archive_requested_at IS NOT NULL FROM app_organizations WHERE org_id=$1 FOR SHARE", tenant).Scan(&archiving); err != nil {
+				return err
+			}
+			if archiving {
+				return errAppUnavailable
+			}
+			if err := checkQueueLimit(ctx, tx, tenant, app, ""); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO app_waiters (waiter_id, app, gateway_id, expires_at)
+VALUES ($1,$2,$3, clock_timestamp() + make_interval(secs => $4::float8))`, id, app, m.ID, ttl.Seconds())
 		return err
 	})
 	return id, err

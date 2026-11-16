@@ -83,12 +83,15 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 				}
 				// A replica behind a mutual TLS ingress is admittable only after a gateway has
 				// probed its health path through that route at the current generation.
-				revisionFilter = " AND r.org_revision_id=$3 AND (r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
+				revisionFilter = " AND r.org_revision_id=$3 AND " + replicaIngressReady
 				args = append(args, revision)
 			}
 			if digest != specSHA256 {
 				return errRevisionChanged
 			}
+		}
+		if claim != nil && claim.resident {
+			revisionFilter += " AND r.ingress_identity IS NOT NULL"
 		}
 		if claim != nil {
 			if err := lockGrant(ctx, tx, claim, tenant, app); err != nil {
@@ -119,6 +122,9 @@ LIMIT 1
 `+replicaLock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity, &a.ICEAddress)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if claim != nil {
+				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
+					return err
+				}
 				waiting = true
 				return queueGrant(ctx, tx, claim, m, app)
 			}
@@ -130,10 +136,14 @@ LIMIT 1
 		if _, err := tx.Exec(ctx, `UPDATE app_replicas SET held = held + 1, updated_at=now() WHERE replica_id=$1`, a.ReplicaID); err != nil {
 			return err
 		}
+		var resumeHash string
+		if claim != nil && claim.resident {
+			resumeHash = hashKey(claim.resumeGrant)
+		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at, upstream_touched)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false)`,
-			a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch)
+INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at, upstream_touched, attachment_epoch, resume_hash)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false,CASE WHEN $8<>'' THEN 1 END,NULLIF($8,''))`,
+			a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch, resumeHash)
 		if err == nil && claim != nil {
 			err = consumeGrant(ctx, tx, m, claim, a, revision)
 			if err == nil && claim.attach != nil {
@@ -161,18 +171,20 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false)`,
 
 // Connected starts the usage clock once both client and upstream handshakes succeeded.
 func (s *Store) Connected(ctx context.Context, m Member, sessionID string) error {
-	return s.connected(ctx, m, sessionID, false)
+	return s.connected(ctx, m, sessionID, false, 0)
 }
 
 // beginUpstream records possible contact before the gateway sends anything to the replica.
 // A grant must have time left for the entire dial before the abandonment sweep can recycle it.
-func (s *Store) beginUpstream(ctx context.Context, m Member, sessionID string, granted bool, dialTimeout time.Duration) error {
+func (s *Store) beginUpstream(ctx context.Context, m Member, sessionID string, attachmentEpoch int64, granted bool, dialTimeout time.Duration) error {
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 UPDATE app_sessions SET upstream_touched=true
-WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'
-  AND (NOT $4 OR `+handshakeStart+`+make_interval(secs => $5)>clock_timestamp())`,
-			sessionID, m.ID, m.Epoch, granted, (grantHandshakeTimeout - dialTimeout).Seconds())
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND COALESCE(attachment_epoch,0)=$6
+  AND end_requested_at IS NULL AND (
+    (state='admitted' AND (NOT $4 OR `+handshakeStart+`+make_interval(secs => $5)>clock_timestamp()))
+    OR (state='connected' AND reattach_until>clock_timestamp())
+  )`, sessionID, m.ID, m.Epoch, granted, (grantHandshakeTimeout - dialTimeout).Seconds(), attachmentEpoch)
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrFenced
 		}
@@ -180,13 +192,14 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'
 	})
 }
 
-func (s *Store) connected(ctx context.Context, m Member, sessionID string, granted bool) error {
+func (s *Store) connected(ctx context.Context, m Member, sessionID string, granted bool, maxDuration time.Duration) error {
 	query := `
-UPDATE app_sessions SET state='connected', started_at=now(), upstream_touched=true
-WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`
-	args := []any{sessionID, m.ID, m.Epoch}
+UPDATE app_sessions SET state='connected', started_at=now(), upstream_touched=true,
+  resident_expires_at=CASE WHEN attachment_epoch IS NOT NULL THEN now()+make_interval(secs => $4) END
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted' AND end_requested_at IS NULL`
+	args := []any{sessionID, m.ID, m.Epoch, maxDuration.Seconds()}
 	if granted {
-		query += " AND " + handshakeStart + "+make_interval(secs => $4)>clock_timestamp()"
+		query += " AND " + handshakeStart + "+make_interval(secs => $5)>clock_timestamp()"
 		args = append(args, grantHandshakeTimeout.Seconds())
 	}
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
@@ -204,23 +217,34 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted'`
 // Release ends a session exactly once. After possible upstream contact, incomplete setup
 // requires a restart even under reuse. A completed setup follows the app's recycle policy.
 func (s *Store) Release(ctx context.Context, m Member, sessionID, reason string, touched bool) error {
+	return s.releaseAttachment(ctx, m, sessionID, 0, reason, touched)
+}
+
+func (s *Store) releaseAttachment(ctx context.Context, m Member, sessionID string, attachmentEpoch int64, reason string, touched bool) error {
 	if reason == "" {
 		return errors.New("appdir: release reason required")
 	}
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		var state, replica string
-		var recordedTouch bool
+		var recordedTouch, endRequested bool
 		err := tx.QueryRow(ctx, `
-SELECT state, replica_id, upstream_touched FROM app_sessions
-WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 FOR UPDATE`, sessionID, m.ID, m.Epoch).Scan(&state, &replica, &recordedTouch)
+SELECT state, replica_id, upstream_touched, end_requested_at IS NOT NULL FROM app_sessions
+WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND COALESCE(attachment_epoch,0)=$4
+  AND detached_until IS NULL FOR UPDATE`, sessionID, m.ID, m.Epoch, attachmentEpoch).
+			Scan(&state, &replica, &recordedTouch, &endRequested)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrFenced
 		}
 		if err != nil || state == "ended" {
 			return err
 		}
+		incomplete := state == "admitted" || reason == "handshake_failed"
+		if endRequested {
+			reason = appcontrol.EndedByOrg
+		}
 		if _, err := tx.Exec(ctx, `
-UPDATE app_sessions SET state='ended', ended_at=GREATEST(now(), COALESCE(started_at, admitted_at)), end_reason=$2
+UPDATE app_sessions SET state='ended', ended_at=GREATEST(LEAST(now(),reattach_until), COALESCE(started_at, admitted_at)),
+  end_reason=$2, detached_until=NULL, reattach_until=NULL
 WHERE session_id=$1`, sessionID, reason); err != nil {
 			return err
 		}
@@ -236,7 +260,7 @@ ON CONFLICT (session_id) DO NOTHING`, sessionID); err != nil {
 UPDATE app_replicas
 SET held = held - 1, updated_at = now(),
     state = CASE WHEN $2 AND (restart_after_session OR $3) AND state='ready' THEN 'draining' ELSE state END
-WHERE replica_id=$1 AND state NOT IN ('lost','removed')`, replica, touched || recordedTouch, state == "admitted" || reason == "handshake_failed")
+WHERE replica_id=$1 AND state NOT IN ('lost','removed')`, replica, touched || recordedTouch, incomplete)
 		return err
 	})
 }
@@ -244,13 +268,19 @@ WHERE replica_id=$1 AND state NOT IN ('lost','removed')`, replica, touched || re
 // Ended reports which of the gateway's sessions the directory has already ended (for example
 // replica_lost), so the gateway can close those client connections with an explicit reason.
 func (s *Store) Ended(ctx context.Context, m Member, sessionIDs []string) (map[string]string, error) {
+	return s.sessionClosures(ctx, m, sessionIDs, false)
+}
+
+// sessionClosures includes organization end requests when called by the owning gateway.
+func (s *Store) sessionClosures(ctx context.Context, m Member, sessionIDs []string, includeRequests bool) (map[string]string, error) {
 	out := map[string]string{}
 	if len(sessionIDs) == 0 {
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT session_id, end_reason FROM app_sessions
-WHERE gateway_id=$1 AND session_id = ANY($2) AND state='ended'`, m.ID, sessionIDs)
+SELECT session_id, CASE WHEN state='ended' THEN end_reason ELSE $5 END FROM app_sessions
+WHERE gateway_id=$1 AND gateway_epoch=$3 AND session_id = ANY($2)
+  AND (state='ended' OR ($4 AND end_requested_at IS NOT NULL))`, m.ID, sessionIDs, m.Epoch, includeRequests, appcontrol.EndedByOrg)
 	if err != nil {
 		return nil, err
 	}

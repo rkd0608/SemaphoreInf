@@ -125,6 +125,9 @@ func (s *Server) Handler() http.Handler {
 	if rs, ok := s.store.(ReportStore); ok {
 		s.reportRoutes(mux, rs)
 	}
+	if releases, ok := s.store.(workerReleaseStore); ok {
+		s.workerReleaseRoutes(mux, releases)
+	}
 	if s.orgs != nil {
 		orgMux := http.NewServeMux()
 		s.organizationRoutes(orgMux)
@@ -134,6 +137,8 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("PUT /v1/operator/orgs/{org}/session-limits", withOrgRequestID(http.HandlerFunc(s.setOrgSessionLimit)))
 		mux.Handle("PUT /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
 		mux.Handle("GET /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
+		mux.Handle("GET /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
 		if s.hosted == nil {
 			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
 		} else {

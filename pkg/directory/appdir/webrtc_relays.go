@@ -37,7 +37,7 @@ func (t TURNRelays) SetUp(ctx context.Context, lease appcontrol.Lease, expires t
 	if err != nil {
 		return appcontrol.ICEConfiguration{}, fmt.Errorf("replica has no IP ICE address: %q", lease.ICEAddress)
 	}
-	a, err := t.Control.Assign(ctx, turnrelay.AssignRequest{Session: lease.SessionID, Peer: peer.String(), Expires: expires})
+	a, err := t.Control.Assign(ctx, turnrelay.AssignRequest{Session: relayID(lease), Peer: peer.String(), Expires: expires})
 	if err != nil {
 		return appcontrol.ICEConfiguration{}, err
 	}
@@ -62,43 +62,61 @@ func relayExpiry(attachDeadline time.Time, maxDuration time.Duration) time.Time 
 	return attachDeadline.Add(grantHandshakeTimeout + maxDuration)
 }
 
+func relayID(lease appcontrol.Lease) string {
+	if lease.RelayID != "" {
+		return lease.RelayID
+	}
+	return lease.SessionID
+}
+
 // markRelayAssigned records the intent before the relay is requested, so a relay that might
 // exist is always revoked once its session ends.
-func (s *Store) markRelayAssigned(ctx context.Context, sessionID string) error {
+func (s *Store) markRelayAssigned(ctx context.Context, lease appcontrol.Lease) error {
 	tag, err := s.pool.Exec(ctx, `
-UPDATE app_webrtc_attachments SET relay_assigned_at=clock_timestamp()
-WHERE session_id=$1 AND relay_assigned_at IS NULL`, sessionID)
+WITH live AS (
+  SELECT session_id FROM app_sessions
+  WHERE session_id=$1 AND state<>'ended' AND end_requested_at IS NULL FOR UPDATE
+)
+UPDATE app_webrtc_attachments wa SET relay_assigned_at=clock_timestamp()
+FROM live WHERE live.session_id=wa.session_id
+  AND COALESCE(wa.relay_id,wa.session_id)=$2 AND wa.relay_assigned_at IS NULL
+  AND wa.attach_deadline>clock_timestamp()`, lease.SessionID, relayID(lease))
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("appdir: relay intent not recorded")
 	}
 	return err
 }
 
-func (s *Store) markRelayRevoked(ctx context.Context, sessionID string) error {
+func (s *Store) markRelayRevoked(ctx context.Context, lease appcontrol.Lease) error {
 	_, err := s.pool.Exec(ctx, `
 UPDATE app_webrtc_attachments SET relay_revoked_at=clock_timestamp()
-WHERE session_id=$1 AND relay_revoked_at IS NULL`, sessionID)
+WHERE session_id=$1 AND COALESCE(relay_id,session_id)=$2 AND relay_revoked_at IS NULL`, lease.SessionID, relayID(lease))
 	return err
 }
 
 // endedUnrevokedRelays lists ended sessions whose relay closure is not yet confirmed.
-func (s *Store) endedUnrevokedRelays(ctx context.Context, limit int) ([]string, error) {
+func (s *Store) endedUnrevokedRelays(ctx context.Context, limit int) ([]appcontrol.Lease, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT wa.session_id FROM app_webrtc_attachments wa JOIN app_sessions s USING (session_id)
+SELECT wa.session_id, COALESCE(wa.relay_id,wa.session_id)
+FROM app_webrtc_attachments wa JOIN app_sessions s USING (session_id)
 WHERE wa.relay_assigned_at IS NOT NULL AND wa.relay_revoked_at IS NULL AND s.state='ended'
 ORDER BY s.ended_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (appcontrol.Lease, error) {
+		var lease appcontrol.Lease
+		err := row.Scan(&lease.SessionID, &lease.RelayID)
+		return lease, err
+	})
 }
 
 // revokeRelay records a revocation only after the relay confirmed it.
-func (g *Gateway) revokeRelay(ctx context.Context, sessionID string) error {
-	if err := g.cfg.Relays.Revoke(ctx, sessionID); err != nil {
-		return fmt.Errorf("relay revocation for %s unconfirmed: %w", sessionID, err)
+func (g *Gateway) revokeRelay(ctx context.Context, lease appcontrol.Lease) error {
+	if err := g.cfg.Relays.Revoke(ctx, relayID(lease)); err != nil {
+		return fmt.Errorf("relay revocation for %s unconfirmed: %w", lease.SessionID, err)
 	}
-	return g.cfg.Store.markRelayRevoked(ctx, sessionID)
+	return g.cfg.Store.markRelayRevoked(ctx, lease)
 }
 
 // reconcileRelays revokes the relays of every ended session, whatever ended it (release,
@@ -107,13 +125,13 @@ func (g *Gateway) reconcileRelays(ctx context.Context) error {
 	if g.cfg.Relays == nil {
 		return nil
 	}
-	ids, err := g.cfg.Store.endedUnrevokedRelays(ctx, 100)
+	leases, err := g.cfg.Store.endedUnrevokedRelays(ctx, 100)
 	if err != nil {
 		return err
 	}
 	var first error
-	for _, id := range ids {
-		if err := g.revokeRelay(ctx, id); err != nil && first == nil {
+	for _, lease := range leases {
+		if err := g.revokeRelay(ctx, lease); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -124,10 +142,10 @@ func (g *Gateway) reconcileRelays(ctx context.Context) error {
 // signaling connection open.
 func (g *Gateway) LastActivity(ctx context.Context, lease appcontrol.Lease) (time.Time, bool) {
 	s, ok := g.session(lease.SessionID)
-	if !ok || !s.relayed {
+	if !ok || !s.relayed || s.attachmentEpoch != lease.AttachmentEpoch {
 		return time.Time{}, false
 	}
-	last, err := g.cfg.Relays.LastActivity(ctx, lease.SessionID)
+	last, err := g.cfg.Relays.LastActivity(ctx, relayID(lease))
 	if err != nil {
 		g.cfg.Logger.Warn("relay activity unavailable", "session", lease.SessionID, "error", err)
 		return time.Time{}, false

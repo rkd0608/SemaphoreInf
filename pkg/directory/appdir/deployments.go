@@ -17,6 +17,7 @@ var (
 	ErrCandidateUnready           = errors.New("appdir: the exact candidate revision is not ready")
 	ErrRevisionSecretsUnavailable = errors.New("appdir: a required secret version is unavailable")
 	ErrOrgImageProof              = errors.New("appdir: invalid exact image proof")
+	ErrStagedDeploymentQuota      = errors.New("organization staged deployment limit reached")
 )
 
 type OrgRevision struct {
@@ -202,6 +203,19 @@ SELECT request_hash,`+orgDeploymentColumns+` FROM app_org_deployment_operations 
 		if current.State != "active" || source == current.ActiveRevision {
 			return ErrOrgConflict
 		}
+		// orgTx holds the organization write lock. Superseding an existing
+		// candidate for the same app uses the same staged slot.
+		var full bool
+		if err := tx.QueryRow(ctx, `
+SELECT COALESCE((
+    SELECT max_staged_deployments FROM app_org_fleet_limits WHERE org_id=$1 AND app=''
+) <= count(*) AND NOT COALESCE(bool_or(app=$2),false),false)
+FROM app_org_deployment_operations WHERE org_id=$1 AND state='staged'`, org, app).Scan(&full); err != nil {
+			return err
+		}
+		if full {
+			return ErrStagedDeploymentQuota
+		}
 		if source != "" {
 			parsed, err := ParseLocalOrgSpec(app, spec)
 			if err != nil {
@@ -365,7 +379,7 @@ WHERE v.org_id=$1 AND v.app=$2 AND r.app=v.app AND v.revision_id=$3
  AND s.admission_mode<>'suspended' AND r.state='ready' AND m.expires_at>clock_timestamp()
  -- The same ingress gate as admission: a worker-bound replica needs a gateway-path probe at
  -- its current generation before it can become the target of new sessions.
- AND (r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)
+ AND ` + replicaIngressReady + `
 ORDER BY r.replica_id LIMIT 1`
 	if lock {
 		query += " FOR SHARE OF r"

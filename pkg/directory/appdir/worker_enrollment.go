@@ -76,7 +76,7 @@ FROM app_allocations WHERE allocation_id=$1 AND state='running' AND NOT orphan
 	}
 	var running bool
 	err = tx.QueryRow(ctx, `
-SELECT state='running' AND NOT orphan AND provider_ref=$2 FROM app_allocations
+SELECT state='running' AND NOT orphan AND provider_ref=$2 AND release_requested_at IS NULL FROM app_allocations
 WHERE allocation_id=$1 FOR UPDATE`, id, a.ref).Scan(&running)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !running) {
 		return a, ErrNotFound

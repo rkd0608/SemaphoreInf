@@ -11,8 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/url"
 	"os"
-	"strings"
 )
 
 // Message is one probe message: exactly one of Text or Base64 (binary).
@@ -56,34 +57,64 @@ type Prices struct {
 
 // Workload is one immutable, hashed load run definition.
 type Workload struct {
-	App               string  `json:"app"`
-	GatewayURL        string  `json:"gateway_url"`
-	Cluster           string  `json:"cluster"`
-	Sessions          int     `json:"sessions"`
-	Concurrency       int     `json:"concurrency"`
-	ArrivalIntervalMS int     `json:"arrival_interval_ms"`
-	SessionSeconds    float64 `json:"session_seconds"`
-	DialTimeoutS      int     `json:"dial_timeout_s"`
-	MinWarm           int     `json:"min_warm"`
-	Probe             Probe   `json:"probe"`
-	Prices            Prices  `json:"prices"`
+	App               string   `json:"app"`
+	Organization      string   `json:"org,omitempty"`
+	Transport         string   `json:"transport,omitempty"`
+	GatewayURL        string   `json:"gateway_url"`
+	Cluster           string   `json:"cluster"`
+	Sessions          int      `json:"sessions"`
+	Concurrency       int      `json:"concurrency"`
+	ArrivalIntervalMS int      `json:"arrival_interval_ms"`
+	SessionSeconds    float64  `json:"session_seconds"`
+	DialTimeoutS      int      `json:"dial_timeout_s"`
+	MinWarm           int      `json:"min_warm"`
+	Probe             Probe    `json:"probe"`
+	Prices            Prices   `json:"prices"`
+	Profile           *Profile `json:"profile,omitempty"`
 }
 
 // Validate refuses incomplete or unbounded workloads.
 func (w Workload) Validate() error {
+	endpoint, err := url.Parse(w.GatewayURL)
 	switch {
-	case w.App == "" || !strings.HasPrefix(w.GatewayURL, "ws"):
-		return errors.New("workload: app and a ws:// or wss:// gateway_url required")
+	case w.App == "" || err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "":
+		return errors.New("workload: app and a valid gateway_url required")
+	case w.Transport != "" && w.Transport != "websocket" && w.Transport != "webrtc":
+		return errors.New("workload: transport must be websocket or webrtc")
+	case w.Transport == "webrtc" && (w.Organization == "" || !browserGatewayOrigin(endpoint)):
+		return errors.New("workload: WebRTC requires org and an HTTPS or numeric loopback HTTP gateway origin")
+	case w.Transport != "webrtc" && endpoint.Scheme != "ws" && endpoint.Scheme != "wss":
+		return errors.New("workload: WebSocket requires a ws:// or wss:// gateway_url")
 	case w.Sessions < 1 || w.Sessions > 10000 || w.Concurrency < 1 || w.Concurrency > 1000:
 		return errors.New("workload: sessions 1-10000 and concurrency 1-1000 required")
-	case w.SessionSeconds <= 0 || w.SessionSeconds > 24*3600 || w.DialTimeoutS < 1 || w.ArrivalIntervalMS < 0:
+	case (w.SessionSeconds < .001 && (w.Profile == nil || w.Profile.Length == nil)) || w.SessionSeconds < 0 ||
+		w.SessionSeconds > 24*3600 || math.IsNaN(w.SessionSeconds) || w.DialTimeoutS < 1 || w.DialTimeoutS > 3600 ||
+		w.ArrivalIntervalMS < 0 || w.ArrivalIntervalMS > 24*3600*1000:
 		return errors.New("workload: positive bounded session_seconds and dial_timeout_s required")
-	case len(w.Probe.Media) == 0 || w.Probe.CadenceMS < 1:
+	case len(w.Probe.Media) == 0 || w.Probe.CadenceMS < 1 || w.Probe.CadenceMS > 24*3600*1000 ||
+		w.Probe.MaxGapMS < 0 || w.Probe.MaxGapMS > 24*3600*1000:
 		return errors.New("workload: probe media and a positive cadence_ms required")
-	case (w.Probe.FirstMedia.BinaryPrefixHex == "") == (w.Probe.FirstMedia.TextContains == ""):
-		return errors.New("workload: first_media needs exactly one matcher")
 	case w.Prices.GPUHourUSD < 0 || w.Prices.ControlPlaneHourUSD < 0 || w.MinWarm < 0:
 		return errors.New("workload: prices and min_warm must be non-negative")
+	}
+	if w.Profile != nil {
+		if err := w.Profile.validate(w); err != nil {
+			return err
+		}
+	}
+	if w.Transport == "webrtc" {
+		if len(w.Probe.Setup) != 0 || w.Probe.FirstMedia != (FirstMedia{}) {
+			return errors.New("workload: the WebRTC video fixture uses decoded frames and takes no setup or first_media")
+		}
+		for _, control := range w.Probe.Media {
+			if control.Base64 != "" || (control.Text != "red" && control.Text != "blue") {
+				return errors.New("workload: WebRTC fixture controls must be red or blue text")
+			}
+		}
+		return nil
+	}
+	if (w.Probe.FirstMedia.BinaryPrefixHex == "") == (w.Probe.FirstMedia.TextContains == "") {
+		return errors.New("workload: first_media needs exactly one matcher")
 	}
 	if _, err := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex); err != nil {
 		return fmt.Errorf("workload: binary_prefix_hex: %w", err)

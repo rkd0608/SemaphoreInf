@@ -29,8 +29,15 @@ func (s *Store) SetOrgSessionLimit(ctx context.Context, org, app string, maxHeld
 
 // UpdateOrgSessionLimits changes only the supplied limits. A zero value clears that limit.
 func (s *Store) UpdateOrgSessionLimits(ctx context.Context, org, app string, maxHeld, maxDuration *int) error {
-	if (maxHeld == nil && maxDuration == nil) ||
+	return s.UpdateOrgAdmissionLimits(ctx, org, app, maxHeld, maxDuration, nil)
+}
+
+// UpdateOrgAdmissionLimits changes the supplied held, duration, and queue limits.
+// Zero clears a limit. A lower queue limit applies to new waiters.
+func (s *Store) UpdateOrgAdmissionLimits(ctx context.Context, org, app string, maxHeld, maxDuration, maxQueued *int) error {
+	if (maxHeld == nil && maxDuration == nil && maxQueued == nil) ||
 		(maxHeld != nil && (*maxHeld < 0 || *maxHeld > math.MaxInt32)) ||
+		(maxQueued != nil && (*maxQueued < 0 || *maxQueued > math.MaxInt32)) ||
 		(maxDuration != nil && (*maxDuration < 0 || *maxDuration > 86400)) {
 		return ErrOrgConflict
 	}
@@ -61,16 +68,18 @@ func (s *Store) UpdateOrgSessionLimits(ctx context.Context, org, app string, max
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO app_org_session_limits (org_id,app,max_held,max_duration_s)
-VALUES ($1,$2,NULLIF($3::integer,0),NULLIF($4::integer,0))
+INSERT INTO app_org_session_limits (org_id,app,max_held,max_duration_s,max_queued)
+VALUES ($1,$2,NULLIF($3::integer,0),NULLIF($4::integer,0),NULLIF($5::integer,0))
 ON CONFLICT (org_id,app) DO UPDATE SET
     max_held=CASE WHEN $3::integer IS NULL THEN app_org_session_limits.max_held ELSE EXCLUDED.max_held END,
-    max_duration_s=CASE WHEN $4::integer IS NULL THEN app_org_session_limits.max_duration_s ELSE EXCLUDED.max_duration_s END`,
-		org, app, maxHeld, maxDuration); err != nil {
+    max_duration_s=CASE WHEN $4::integer IS NULL THEN app_org_session_limits.max_duration_s ELSE EXCLUDED.max_duration_s END,
+    max_queued=CASE WHEN $5::integer IS NULL THEN app_org_session_limits.max_queued ELSE EXCLUDED.max_queued END`,
+		org, app, maxHeld, maxDuration, maxQueued); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-DELETE FROM app_org_session_limits WHERE org_id=$1 AND app=$2 AND max_held IS NULL AND max_duration_s IS NULL`, org, app); err != nil {
+DELETE FROM app_org_session_limits WHERE org_id=$1 AND app=$2
+  AND max_held IS NULL AND max_duration_s IS NULL AND max_queued IS NULL`, org, app); err != nil {
 		return err
 	}
 	target := app
@@ -159,6 +168,8 @@ type grantClaim struct {
 	hash, requestID string
 	queueUntil      time.Time
 	maxDuration     time.Duration
+	resident        bool
+	resumeGrant     string
 	// attach is set for a WebRTC admission: the ticket is stored in the same transaction.
 	attach *attachTerms
 }
@@ -196,6 +207,10 @@ AND EXISTS (SELECT 1 FROM app_session_grants g WHERE g.session_id=s.session_id)`
 			return err
 		}
 		if err := sweepAbandonedAttachments(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := settleGatewaySessions(ctx, tx, appcontrol.ResidentReattachFailed, `
+s.gateway_id=$2 AND s.gateway_epoch=$3 AND s.state='connected' AND s.reattach_until<=clock_timestamp()`, m.ID, m.Epoch); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM app_waiters WHERE grant_hash IS NOT NULL AND expires_at<=clock_timestamp()`)

@@ -25,7 +25,7 @@ import (
 // probeFixture is a fixture app behind a real worker ingress, reachable only over mutual TLS.
 func probeFixture(t *testing.T, reply func([]byte) (websocket.MessageType, []byte, bool), healthy bool) (string, *ingress.GatewayClient, string) {
 	t.Helper()
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return ingressFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
 			if !healthy {
@@ -52,36 +52,58 @@ func probeFixture(t *testing.T, reply func([]byte) (websocket.MessageType, []byt
 			http.NotFound(w, r)
 		}
 	}))
+}
+
+func ingressFixture(t *testing.T, appHandler http.Handler) (string, *ingress.GatewayClient, string) {
+	t.Helper()
+	app := httptest.NewServer(appHandler)
 	t.Cleanup(app.Close)
 	_, portText, _ := net.SplitHostPort(strings.TrimPrefix(app.URL, "http://"))
 	port, _ := strconv.Atoi(portText)
-	worker, err := ingress.NewWorker(port, func(context.Context, string, int64) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
+	return ingressForPort(t, port)
+}
+
+func ingressForPort(t *testing.T, port int) (string, *ingress.GatewayClient, string) {
+	t.Helper()
+	workers, client := ingressForPorts(t, port)
+	return workers[0].endpoint, client, workers[0].identity
+}
+
+type testWorkerIngress struct{ endpoint, identity string }
+
+func ingressForPorts(t *testing.T, ports ...int) ([]testWorkerIngress, *ingress.GatewayClient) {
+	t.Helper()
 	authority, caPEM, _, err := ingress.GenerateAuthority(time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity := ingress.WorkerIdentity("alloc-probe", 1)
-	csr, err := worker.NewCSR()
-	if err != nil {
-		t.Fatal(err)
+	var targets []testWorkerIngress
+	for i, port := range ports {
+		worker, err := ingress.NewWorker(port, func(context.Context, string, int64) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity := ingress.WorkerIdentity("alloc-probe-"+strconv.Itoa(i), 1)
+		csr, err := worker.NewCSR()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := authority.IssueWorker(csr, identity, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.Install(identity, cert, authority.CA()); err != nil {
+			t.Fatal(err)
+		}
+		listener, err := tls.Listen("tcp", "127.0.0.1:0", worker.TLSConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: worker, ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(func() { _ = server.Close() })
+		targets = append(targets, testWorkerIngress{"https://" + listener.Addr().String() + "/echo", identity})
 	}
-	cert, err := authority.IssueWorker(csr, identity, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := worker.Install(identity, cert, authority.CA()); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", worker.TLSConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &http.Server{Handler: worker, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +121,7 @@ func probeFixture(t *testing.T, reply func([]byte) (websocket.MessageType, []byt
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "https://" + listener.Addr().String() + "/echo", client, identity
+	return targets, client
 }
 
 func TestGatewayProbesHealthAndNativeExchangeThroughIngress(t *testing.T) {

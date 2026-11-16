@@ -22,7 +22,7 @@ func TestPgOrganizationServiceKeyRotation(t *testing.T) {
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0024_app_revision_image_identity.sql",
 		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
-		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql"); err != nil {
+		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql"); err != nil {
 		t.Fatal(err)
 	}
 	api, err := New(store, admin, nil, nil)

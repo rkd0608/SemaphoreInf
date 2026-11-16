@@ -170,7 +170,7 @@ func (s *Store) orgTx(ctx context.Context, token, org, permission string, write 
 			return ErrForbidden
 		}
 	}
-	if archiving && (write || permission == OrgMintSessions) && permission != orgArchive && permission != orgRevokeKey {
+	if archiving && (write || permission == OrgMintSessions) && permission != orgArchive && permission != orgRevokeKey && permission != OrgEndSessions {
 		return ErrOrgArchiving
 	}
 	if err := run(tx, actor); err != nil {
@@ -455,6 +455,7 @@ type OrgApp struct {
 	OrgAppStatus
 	SecretVersions []string               `json:"secret_versions"`
 	ResolvedImage  *appspec.ResolvedImage `json:"resolved_image,omitempty"`
+	Runtime        *OrgAppRuntime         `json:"runtime,omitempty"`
 }
 
 func (s *Store) DeployOrgApp(ctx context.Context, token, org, app string, spec json.RawMessage, digest string, refs []string) (OrgApp, error) {
@@ -520,10 +521,29 @@ SELECT $1,$2,unnest($3::text[])`, org, app, refs); err != nil {
 }
 
 func (s *Store) OrgApp(ctx context.Context, token, org, app string) (OrgApp, error) {
+	return s.orgApp(ctx, token, org, app, false)
+}
+
+func (s *Store) OrgAppRuntimeStatus(ctx context.Context, token, org, app string) (OrgApp, error) {
+	return s.orgApp(ctx, token, org, app, true)
+}
+
+func (s *Store) orgApp(ctx context.Context, token, org, app string, includeRuntime bool) (OrgApp, error) {
 	var result OrgApp
-	err := s.orgTx(ctx, token, org, OrgReadApps, false, func(tx pgx.Tx, _ orgActor) error {
-		var err error
+	err := s.orgTx(ctx, token, org, OrgReadApps, false, func(tx pgx.Tx, actor orgActor) error {
+		app, err := actor.scopedApp(app)
+		if err != nil {
+			return err
+		}
 		result, err = readOrgApp(ctx, tx, org, app)
+		if err == nil && includeRuntime {
+			result.Runtime, err = readOrgAppRuntime(ctx, tx, org, app)
+			// A replica may already have stopped while its provider allocation
+			// is still being cleaned up. Suspension remains pending in that case.
+			if err == nil && result.TrafficPhase == "suspended" && len(result.Runtime.Allocations) > 0 {
+				result.TrafficPhase = "cleanup_pending"
+			}
+		}
 		return err
 	})
 	return result, err

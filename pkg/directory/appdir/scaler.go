@@ -39,6 +39,8 @@ type ScalerConfig struct {
 // ScaleReport counts one pass's decisions.
 type ScaleReport struct {
 	Allocated, Retired, ReleasedDead, ReleasedStale int
+	// ReleasedOperator counts graceful release requests that reached provider termination.
+	ReleasedOperator int
 	// Unallocatable counts prepared revisions skipped this pass because their artifacts
 	// are unprepared or their pinned secrets are unavailable. It is not logged per pass.
 	Unallocatable int
@@ -110,9 +112,9 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 {
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
-					"released_stale", report.ReleasedStale, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
+					"released_stale", report.ReleasedStale, "released_operator", report.ReleasedOperator, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
 					"quota_refused", report.QuotaRefused)
 			}
 			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
@@ -145,7 +147,7 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 	var report ScaleReport
 	var result error
 	// 1. Allocations whose agent never produced a usable replica, or whose app/version is gone.
-	dead, stale, err := a.releasable(ctx)
+	dead, retiring, err := a.releasable(ctx)
 	if err != nil {
 		return report, err
 	}
@@ -156,16 +158,23 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 			result = errors.Join(result, err)
 		}
 	}
-	if err := a.clearStaleMarks(ctx, stale); err != nil {
+	retiringIDs := make([]string, 0, len(retiring))
+	for _, worker := range retiring {
+		retiringIDs = append(retiringIDs, worker.id)
+	}
+	if err := a.clearStaleMarks(ctx, retiringIDs); err != nil {
 		result = errors.Join(result, err)
 	}
-	for _, id := range stale {
-		if a.retireStale(ctx, id, cfg.StaleGrace) {
-			if err := a.release(ctx, id, ReleaseStale); err == nil {
-				report.ReleasedStale++
-			} else {
-				result = errors.Join(result, err)
-			}
+	for _, worker := range retiring {
+		if !a.retireStale(ctx, worker.id, cfg.StaleGrace) {
+			continue
+		}
+		if err := a.release(ctx, worker.id, worker.reason); err != nil {
+			result = errors.Join(result, err)
+		} else if worker.reason == ReleaseOperator {
+			report.ReleasedOperator++
+		} else {
+			report.ReleasedStale++
 		}
 	}
 	// 2. Demand per active app.
@@ -249,11 +258,14 @@ WHERE cluster=$1 AND ($2='' OR app=$2) AND state IN ('intent','running','unknown
 	return n, err
 }
 
-// releasable finds running allocations that are dead (no usable replica after the app's
-// startup timeout) or stale (app deleted or redeployed with another digest).
-func (a *Allocator) releasable(ctx context.Context) (dead, stale []string, err error) {
+type allocationRetirement struct {
+	id, reason string
+}
+
+// releasable separates startup failures from workers that must drain before release.
+func (a *Allocator) releasable(ctx context.Context) (dead []string, retiring []allocationRetirement, err error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
-SELECT x.allocation_id,
+SELECT x.allocation_id,x.release_requested_at IS NOT NULL,
   CASE WHEN x.org_revision_id IS NULL THEN (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256)
   -- A prepared worker is stale once its revision is neither active nor the staged candidate
   -- (promoted away, cancelled or superseded), or its app is gone, inactive or suspended.
@@ -271,21 +283,23 @@ WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster)
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var isStale, isDead bool
-		if err := rows.Scan(&id, &isStale, &isDead); err != nil {
+		var operatorRelease, isStale, isDead bool
+		if err := rows.Scan(&id, &operatorRelease, &isStale, &isDead); err != nil {
 			return nil, nil, err
 		}
 		switch {
+		case operatorRelease:
+			retiring = append(retiring, allocationRetirement{id, ReleaseOperator})
 		case isStale:
-			stale = append(stale, id)
+			retiring = append(retiring, allocationRetirement{id, ReleaseStale})
 		case isDead:
 			dead = append(dead, id)
 		}
 	}
-	return dead, stale, rows.Err()
+	return dead, retiring, rows.Err()
 }
 
-// retireStale releases a stale allocation's worker once it holds no session. A live prepared
+// retireStale retires a stale or operator-released worker once it holds no session. A live prepared
 // worker first gets up to grace, counted from when the allocation became empty, to stop and
 // confirm its own replicas, so its cleanup is observed. After that, or once its lease has
 // lapsed, the controller retires the replicas itself.
@@ -347,7 +361,7 @@ SELECT held FROM app_replicas WHERE agent_id=$1 AND state NOT IN ('lost','remove
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE app_replicas SET state='removed', updated_at=now()
-WHERE agent_id=$1 AND state IN ('starting','ready','draining','failed') AND held=0`, allocationID)
+WHERE agent_id=$1 AND state IN ('starting','ready','draining','recycling','failed','retiring') AND held=0`, allocationID)
 		empty = err == nil
 		return err
 	})

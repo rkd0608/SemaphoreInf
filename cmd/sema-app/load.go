@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,23 +14,23 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/loadtest"
 )
 
-// runLoad executes an immutable workload and writes a report (ADR-062). Credentials come from
-// the environment: SEMA_API_KEY (sessions and usage), SEMA_API_URL, and optionally
-// SEMA_APP_ADMIN_TOKEN for the operator allocation ledger (cost).
 func runLoad(args []string) error {
 	flags := flag.NewFlagSet("sema-app load", flag.ContinueOnError)
 	path := flags.String("workload", "", "workload JSON")
 	out := flags.String("out", "", "report path")
 	settle := flags.Duration("settle", 30*time.Second, "wait for usage rows of ended sessions")
-	if err := flags.Parse(args); err != nil {
+	browser := flags.String("browser", "", "Chrome or Chromium executable for WebRTC load")
+	browserListen := flags.String("browser-listen", "127.0.0.1:8783", "numeric loopback WebRTC driver origin, allowed on the gateway")
+	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
 	key, api := os.Getenv("SEMA_API_KEY"), strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
-	if *path == "" || *out == "" || key == "" || api == "" {
-		return errors.New("--workload, --out, SEMA_API_KEY and SEMA_API_URL are required")
+	if *path == "" || *out == "" || key == "" || api == "" || *settle < 0 || flags.NArg() != 0 {
+		return usageError("--workload, --out, SEMA_API_KEY and SEMA_API_URL are required and --settle must be nonnegative")
 	}
 	w, sha, err := loadtest.Load(*path)
 	if err != nil {
@@ -39,81 +38,174 @@ func runLoad(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	client := hostedHTTPClient() // Both API paths refuse redirects.
+	defer func() { client.CloseIdleConnections() }()
+	var issue loadtest.GrantIssuer
+	var usageURL string
+	if w.Organization != "" {
+		mintKey := os.Getenv("SEMA_LOAD_SESSION_KEY")
+		if mintKey == "" || mintKey == key {
+			return usageError("organization load requires a separate app-bound SEMA_LOAD_SESSION_KEY")
+		}
+		client, key, err = organizationAPIClient(ctx, api, key, osCLICredentials{})
+		if err != nil {
+			return err
+		}
+		root := api + "/v1/orgs/" + url.PathEscape(w.Organization)
+		grantURL := root + "/apps/" + url.PathEscape(w.App) + "/session-grants"
+		issue = func(ctx context.Context) (string, error) {
+			var grant appdir.SessionGrant
+			err := loadJSON(ctx, client, http.MethodPost, grantURL, mintKey, struct{}{}, &grant)
+			return grant.Token, err
+		}
+		usageURL = root + "/usage/report"
+	} else {
+		usageURL = api + "/v1/usage/sessions?app=" + url.QueryEscape(w.App)
+	}
+
 	start := time.Now()
-	results := loadtest.Run(ctx, w, key)
+	var results []loadtest.Result
+	var generator loadtest.Generator
+	var generatorErr error
+	if w.Transport == "webrtc" {
+		results, generator, generatorErr = loadtest.ExecuteBrowser(ctx, w, issue, loadtest.BrowserOptions{Executable: *browser, Listen: *browserListen})
+		if generatorErr != nil && results == nil {
+			return generatorErr
+		}
+	} else {
+		results, generator = loadtest.Execute(ctx, w, key, issue)
+	}
 	end := time.Now()
-	connected := 0
-	for _, r := range results {
-		if r.SessionID != "" {
-			connected++
-		}
-	}
-	var usage []loadtest.UsageRow
-	deadline := time.Now().Add(*settle)
-	for {
-		usage = nil
-		if err := getJSON(ctx, api+"/v1/usage/sessions?app="+url.QueryEscape(w.App), key, &usage); err != nil {
-			return fmt.Errorf("usage: %w", err)
-		}
-		if loadtest.Build(w, sha, start, end, results, usage, nil).Usage.Matched >= connected || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Second)
-	}
+	usage, usageErr := waitLoadUsage(ctx, client, w, sha, start, end, results, usageURL, key, *settle)
+
 	var allocations []loadtest.Allocation
+	var allocationErr error
 	if admin := os.Getenv("SEMA_APP_ADMIN_TOKEN"); admin != "" && w.Cluster != "" {
-		if err := getJSON(ctx, api+"/v1/operator/allocations?cluster="+url.QueryEscape(w.Cluster), admin, &allocations); err != nil {
-			return fmt.Errorf("allocations: %w", err)
-		}
-		if allocations == nil {
+		allocations = []loadtest.Allocation{}
+		allocationErr = loadJSON(ctx, client, http.MethodGet, api+"/v1/operator/allocations?cluster="+url.QueryEscape(w.Cluster), admin, nil, &allocations)
+		if allocationErr != nil {
+			allocations = nil
+		} else if allocations == nil {
 			allocations = []loadtest.Allocation{}
 		}
 	}
 	report := loadtest.Build(w, sha, start, end, results, usage, allocations)
+	report.Generator = generator
+	if usageErr != nil {
+		report.Usage.Clean = false
+		report.Usage.ReadFailed = true
+	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(*out, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	s := report.Summary
-	fmt.Printf("sessions=%d ok=%d failures=%v success_rate=%.3f queue_wait_p95_ms=%.0f first_media_p95_ms=%.0f usage_clean=%v\n",
-		s.Total, s.OK, s.Failures, s.SuccessRate, s.QueueWaitP95MS, s.FirstMediaP95MS, report.Usage.Clean)
+	fmt.Printf("sessions=%d ok=%d failures=%v success_rate=%.3f queue_wait_p95_ms=%.0f first_media_p95_ms=%.0f admission_p99_ms=%.1f first_useful_p99_ms=%.1f failed_minutes=%.3f denied_minutes=%.3f generator_bound=%v usage_clean=%v\n",
+		s.Total, s.OK, s.Failures, s.SuccessRate, s.QueueWaitP95MS, s.FirstMediaP95MS, s.Admission.P99, s.FirstUseful.P99,
+		s.FailedMinutes, s.DeniedMinutes, generator.GeneratorBound, report.Usage.Clean)
 	if report.Cost != nil {
 		fmt.Printf("estimated_usd=%.4f replica_hours=%.4f usd_per_successful_session_minute=%.4f (estimate, not billing)\n",
 			report.Cost.EstimatedUSD, report.Cost.ReplicaHours, report.Cost.USDPerSuccessfulSessionMinute)
 	}
+	if usageErr != nil {
+		return fmt.Errorf("usage: %w", usageErr)
+	}
+	if allocationErr != nil {
+		return fmt.Errorf("allocations: %w", allocationErr)
+	}
+	if generatorErr != nil {
+		return generatorErr
+	}
 	if !report.Usage.Clean {
 		return errors.New("usage reconciliation is not clean; see report")
 	}
-	return nil
+	return ctx.Err()
 }
 
-func getJSON(ctx context.Context, target, token string, out any) error {
+func waitLoadUsage(ctx context.Context, client *http.Client, w loadtest.Workload, sha string,
+	start, end time.Time, results []loadtest.Result, endpoint, key string, settle time.Duration) ([]loadtest.UsageRow, error) {
+	expected := make(map[string]struct{})
+	for _, r := range results {
+		if r.SessionID != "" {
+			expected[r.SessionID] = struct{}{}
+		}
+	}
+	deadline := time.Now().Add(settle)
+	var last []loadtest.UsageRow
+	for {
+		var rows []loadtest.UsageRow
+		var err error
+		if w.Organization == "" {
+			err = loadJSON(ctx, client, http.MethodGet, endpoint, key, nil, &rows)
+		} else {
+			rows, err = loadOrgUsage(ctx, client, endpoint, key, w.App, start.UTC().Truncate(time.Microsecond),
+				time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond))
+		}
+		if err != nil {
+			return last, err
+		}
+		last = rows
+		if loadtest.Build(w, sha, start, end, results, rows, nil).Usage.Matched >= len(expected) || !time.Now().Before(deadline) {
+			return last, nil
+		}
+		timer := time.NewTimer(min(time.Second, max(0, time.Until(deadline))))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return last, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func loadOrgUsage(ctx context.Context, client *http.Client, endpoint, key, app string, from, to time.Time) ([]loadtest.UsageRow, error) {
+	q := url.Values{"app": {app}, "from": {from.Format(time.RFC3339Nano)}, "to": {to.Format(time.RFC3339Nano)}}
+	var data appdir.OrgUsageReport
+	err := loadJSON(ctx, client, http.MethodGet, endpoint+"?"+q.Encode(), key, nil, &data)
+	var status cliHTTPError
+	if errors.As(err, &status) && status.status == http.StatusUnprocessableEntity && to.Sub(from) >= 2*time.Microsecond {
+		// The existing report caps each half-open window. Subdivide it without losing
+		// rows or double-counting boundary timestamps.
+		mid := from.Add(to.Sub(from) / 2).Truncate(time.Microsecond)
+		first, err := loadOrgUsage(ctx, client, endpoint, key, app, from, mid)
+		if err != nil {
+			return nil, err
+		}
+		second, err := loadOrgUsage(ctx, client, endpoint, key, app, mid, to)
+		return append(first, second...), err
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]loadtest.UsageRow, 0, len(data.Sessions)+len(data.Unconnected))
+	for _, s := range data.Sessions {
+		rows = append(rows, loadtest.UsageRow{SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
+			SessionMinutes: s.SessionMinutes, StartedAt: s.StartedAt, EndedAt: s.EndedAt})
+	}
+	for _, s := range data.Unconnected {
+		rows = append(rows, loadtest.UsageRow{SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
+			StartedAt: s.AdmittedAt, EndedAt: s.EndedAt, Unconnected: true})
+	}
+	return rows, nil
+}
+
+func loadJSON(ctx context.Context, client *http.Client, method, target, token string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	data, err := requestCLIAPI(ctx, client, method, target, token, body, "", true)
 	if err != nil {
 		return err
 	}
 	var env struct {
-		OK    bool            `json:"ok"`
-		Data  json.RawMessage `json:"data"`
-		Error string          `json:"error"`
+		OK   bool            `json:"ok"`
+		Data json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(body, &env); err != nil || !env.OK {
-		return fmt.Errorf("%s: %s %s", target, resp.Status, env.Error)
+	if json.Unmarshal(data, &env) != nil || !env.OK || json.Unmarshal(env.Data, out) != nil {
+		return errors.New("load API returned an invalid response")
 	}
-	return json.Unmarshal(env.Data, out)
+	return nil
 }

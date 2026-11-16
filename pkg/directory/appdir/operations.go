@@ -22,15 +22,17 @@ const orgAppStatusColumns = `g.app,g.version,g.spec_sha256,g.state,s.active_revi
        counts.held,counts.ready,counts.starting,
        CASE WHEN g.state='active' AND s.admission_mode='open' THEN counts.free_slots ELSE 0 END`
 
+const replicaIngressReady = "(r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
+
 const orgAppStatusFrom = `
 FROM app_registry g
 JOIN app_org_revision_state s ON s.org_id=g.tenant_id AND s.app=g.app
 JOIN app_org_revisions v ON v.org_id=s.org_id AND v.app=s.app AND v.revision_id=s.active_revision_id
 CROSS JOIN LATERAL (
   SELECT COALESCE(sum(r.held),0)::int AS held,count(*)::int AS unreleased,
-         count(*) FILTER (WHERE eligible AND r.state='ready')::int AS ready,
+         count(*) FILTER (WHERE eligible AND r.state='ready' AND ` + replicaIngressReady + `)::int AS ready,
          count(*) FILTER (WHERE eligible AND r.state IN ('starting','recycling'))::int AS starting,
-         COALESCE(sum(r.capacity-r.held) FILTER (WHERE eligible AND r.state='ready'),0)::int AS free_slots
+         COALESCE(sum(r.capacity-r.held) FILTER (WHERE eligible AND r.state='ready' AND ` + replicaIngressReady + `),0)::int AS free_slots
   FROM app_replicas r LEFT JOIN app_members m ON m.member_id=r.agent_id AND m.epoch=r.agent_epoch
   CROSS JOIN LATERAL (SELECT r.org_revision_id=s.active_revision_id AND r.spec_sha256=g.spec_sha256
                          AND m.expires_at>statement_timestamp() AS eligible) active_replica

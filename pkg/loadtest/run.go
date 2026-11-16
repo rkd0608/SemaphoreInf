@@ -5,100 +5,141 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
-// Outcomes. Every non-ok outcome carries a reason (ADR-062).
 const (
-	OutcomeOK           = "ok"
-	OutcomeRefused      = "refused"
-	OutcomeConnectError = "connect_error"
-	OutcomeNoMedia      = "no_media"
-	OutcomeMediaStall   = "media_stall"
-	OutcomeDisconnected = "disconnected"
+	OutcomeOK               = "ok"
+	OutcomeRefused          = "refused"
+	OutcomeConnectError     = "connect_error"
+	OutcomeNoMedia          = "no_media"
+	OutcomeMediaStall       = "media_stall"
+	OutcomeDisconnected     = "disconnected"
+	OutcomeAbandoned        = "planned_abandon"
+	OutcomePlannedDrop      = "planned_drop"
+	OutcomeGeneratorLimited = "generator_limited"
+	OutcomeCancelled        = "cancelled"
 )
 
-// Result is one session's measured lifecycle.
+// Result is one transport attempt. A fresh reconnect has the same index and a new attempt number.
 type Result struct {
-	Index        int       `json:"index"`
-	SessionID    string    `json:"session_id,omitempty"`
-	Outcome      string    `json:"outcome"`
-	Reason       string    `json:"reason,omitempty"`
-	RequestedAt  time.Time `json:"requested_at"`
-	UpgradedAt   time.Time `json:"upgraded_at,omitzero"`
-	FirstMediaAt time.Time `json:"first_media_at,omitzero"`
-	EndedAt      time.Time `json:"ended_at"`
-	QueueWaitMS  float64   `json:"queue_wait_ms"`
-	FirstMediaMS float64   `json:"first_media_ms"`
-	Sent         int       `json:"sent"`
-	Received     int       `json:"received"`
-	MaxGapMS     float64   `json:"max_gap_ms"`
+	Index             int       `json:"index"`
+	Attempt           int       `json:"attempt"`
+	SessionID         string    `json:"session_id,omitempty"`
+	ReplacementOf     string    `json:"replacement_of,omitempty"`
+	StateLost         bool      `json:"state_lost,omitempty"`
+	Outcome           string    `json:"outcome"`
+	Reason            string    `json:"reason,omitempty"`
+	ScheduledAt       time.Time `json:"scheduled_at,omitzero"`
+	RequestedAt       time.Time `json:"requested_at,omitzero"`
+	AdmittedAt        time.Time `json:"admitted_at,omitzero"`
+	UpgradedAt        time.Time `json:"upgraded_at,omitzero"`
+	PeerReadyAt       time.Time `json:"peer_ready_at,omitzero"`
+	FirstInputAt      time.Time `json:"first_input_at,omitzero"`
+	FirstMediaAt      time.Time `json:"first_media_at,omitzero"`
+	ServiceEndedAt    time.Time `json:"service_ended_at,omitzero"`
+	EndedAt           time.Time `json:"ended_at"`
+	QueueWaitMS       float64   `json:"queue_wait_ms"`
+	FirstMediaMS      float64   `json:"first_media_ms"`
+	FirstUsefulMS     float64   `json:"first_useful_ms"`
+	Sent              int       `json:"sent"`
+	Received          int       `json:"received"`
+	MaxGapMS          float64   `json:"max_gap_ms"`
+	PlannedSeconds    float64   `json:"planned_seconds"`
+	HealthySeconds    float64   `json:"healthy_seconds"`
+	MissedSendTicks   int       `json:"missed_send_ticks,omitempty"`
+	ControlChanges    int       `json:"decoded_color_changes,omitempty"`
+	ExpectUnconnected bool      `json:"expect_unconnected,omitempty"`
+	AttachDelayMS     int       `json:"requested_attach_delay_ms,omitempty"`
+	sendLateness      *lateness
 }
 
-// Run executes the workload with bounded concurrency and a fixed arrival interval.
+func (r Result) finish(outcome, reason string) Result {
+	r.Outcome, r.Reason, r.EndedAt = outcome, reason, time.Now()
+	return r
+}
+
+// Run preserves the legacy tenant workload entry point.
 func Run(ctx context.Context, w Workload, key string) []Result {
-	results := make([]Result, w.Sessions)
-	slots := make(chan struct{}, w.Concurrency)
-	var wg sync.WaitGroup
-	for i := 0; i < w.Sessions; i++ {
-		select {
-		case <-ctx.Done():
-			for j := i; j < w.Sessions; j++ {
-				results[j] = Result{Index: j, Outcome: OutcomeConnectError, Reason: "run cancelled before start"}
-			}
-			wg.Wait()
-			return results
-		case slots <- struct{}{}:
-		}
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			defer func() { <-slots }()
-			results[i] = session(ctx, w, key, i)
-		}(i)
-		if w.ArrivalIntervalMS > 0 && i < w.Sessions-1 {
-			time.Sleep(time.Duration(w.ArrivalIntervalMS) * time.Millisecond)
-		}
-	}
-	wg.Wait()
+	results, _ := Execute(ctx, w, key, nil)
 	return results
 }
 
-func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-func session(ctx context.Context, w Workload, key string, index int) Result {
-	r := Result{Index: index, RequestedAt: time.Now()}
-	finish := func(outcome, reason string) Result {
-		r.Outcome, r.Reason, r.EndedAt = outcome, reason, time.Now()
-		return r
+func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssuer) (*websocket.Conn, string, error) {
+	if issue != nil {
+		return sessionclient.DialWebSocket(ctx, w.GatewayURL, key)
 	}
+	client := *http.DefaultClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	conn, response, err := websocket.Dial(ctx, w.GatewayURL, &websocket.DialOptions{
+		HTTPClient: &client, HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
+	})
+	if err == nil {
+		return conn, response.Header.Get("X-Semaphore-Session-ID"), nil
+	}
+	if response != nil {
+		if response.Body != nil {
+			_ = response.Body.Close()
+		}
+		return nil, "", sessionclient.UpgradeError{Status: response.StatusCode}
+	}
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
+	return nil, "", errors.New("WebSocket connection failed")
+}
+
+func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, duration time.Duration, action behavior) Result {
 	dial, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
-	conn, resp, err := websocket.Dial(dial, w.GatewayURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + key}}})
+	defer cancel()
+	if issue != nil {
+		var err error
+		key, err = issue(dial)
+		if err != nil {
+			return r.finish(OutcomeConnectError, "session grant issuance failed")
+		}
+	}
+	r.RequestedAt = time.Now()
+	conn, id, err := dialLoadSocket(dial, w, key, issue)
 	cancel()
 	if err != nil {
-		if resp != nil && (resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests) {
-			return finish(OutcomeRefused, resp.Status)
+		var upgrade sessionclient.UpgradeError
+		if errors.As(err, &upgrade) && (upgrade.Status == http.StatusServiceUnavailable || upgrade.Status == http.StatusTooManyRequests) {
+			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
 		}
-		return finish(OutcomeConnectError, err.Error())
+		return r.finish(OutcomeConnectError, err.Error())
 	}
-	defer func() { _ = conn.CloseNow() }()
-	conn.SetReadLimit(64 << 20)
-	r.UpgradedAt, r.SessionID = time.Now(), resp.Header.Get("X-Semaphore-Session-ID")
+	defer conn.CloseNow()
+	r.UpgradedAt, r.SessionID = time.Now(), id
+	r.AdmittedAt = r.UpgradedAt
 	r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
-	prefix, _ := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex)
+	if action == abandonSession {
+		r.ServiceEndedAt = time.Now()
+		_ = conn.Close(websocket.StatusNormalClosure, "planned load abandonment")
+		return r.finish(OutcomeAbandoned, "client closed before sending probe input")
+	}
 
+	conn.SetReadLimit(64 << 20)
+	prefix, _ := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex)
+	step := time.Duration(w.Probe.CadenceMS) * time.Millisecond
+	maxGap := time.Duration(w.Probe.MaxGapMS) * time.Millisecond
+	serviceDeadline := r.UpgradedAt.Add(duration)
 	var mu sync.Mutex
 	var readErr error
-	var lastRecv time.Time
+	var lastUseful time.Time
+	serviceStop := serviceDeadline
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
-		var last time.Time
 		for {
 			kind, data, err := conn.Read(ctx)
 			now := time.Now()
@@ -108,15 +149,23 @@ func session(ctx context.Context, w Workload, key string, index int) Result {
 				mu.Unlock()
 				return
 			}
-			r.Received++
-			if r.FirstMediaAt.IsZero() && matches(kind, data, prefix, w.Probe.FirstMedia.TextContains) {
-				r.FirstMediaAt = now
-				r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
+			if !now.After(serviceStop) {
+				r.Received++
+				if !r.FirstInputAt.IsZero() && matches(kind, data, prefix, w.Probe.FirstMedia.TextContains) {
+					if lastUseful.IsZero() {
+						r.FirstMediaAt = now
+						r.FirstUsefulMS = max(0, ms(now.Sub(r.FirstInputAt)))
+						r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
+					} else {
+						gap := now.Sub(lastUseful)
+						r.MaxGapMS = max(r.MaxGapMS, ms(gap))
+						if maxGap == 0 || gap <= maxGap {
+							r.HealthySeconds += gap.Seconds()
+						}
+					}
+					lastUseful = now
+				}
 			}
-			if !r.FirstMediaAt.IsZero() && !last.IsZero() {
-				r.MaxGapMS = max(r.MaxGapMS, ms(now.Sub(last)))
-			}
-			last, lastRecv = now, now
 			mu.Unlock()
 		}
 	}()
@@ -127,13 +176,16 @@ func session(ctx context.Context, w Workload, key string, index int) Result {
 		if binary {
 			kind = websocket.MessageBinary
 		}
-		call, cancel := context.WithTimeout(ctx, 10*time.Second)
+		call, cancel := context.WithDeadline(ctx, minTime(time.Now().Add(10*time.Second), serviceDeadline))
 		defer cancel()
+		mu.Lock()
+		if r.FirstInputAt.IsZero() {
+			r.FirstInputAt = time.Now()
+		}
+		mu.Unlock()
 		err := conn.Write(call, kind, data)
 		if err == nil {
-			mu.Lock()
 			r.Sent++
-			mu.Unlock()
 		}
 		return err
 	}
@@ -143,47 +195,99 @@ func session(ctx context.Context, w Workload, key string, index int) Result {
 			break
 		}
 	}
-	deadline := r.UpgradedAt.Add(time.Duration(w.SessionSeconds * float64(time.Second)))
-	ticker := time.NewTicker(time.Duration(w.Probe.CadenceMS) * time.Millisecond)
-	defer ticker.Stop()
-	for i := 0; sendErr == nil && time.Now().Before(deadline); i++ {
+	hist := new(lateness)
+	next := r.UpgradedAt.Add(step)
+	for i := 0; sendErr == nil && next.Before(serviceDeadline); i++ {
+		timer := time.NewTimer(max(0, time.Until(next)))
 		select {
 		case <-readDone:
-			sendErr = errors.New("server closed the session")
+			sendErr = errors.New("peer closed during load")
 		case <-ctx.Done():
 			sendErr = ctx.Err()
-		case <-ticker.C:
-			sendErr = send(w.Probe.Media[i%len(w.Probe.Media)])
+		case <-timer.C:
+			now := time.Now()
+			if !now.Before(serviceDeadline) {
+				recordMissedSends(hist, &r, next, serviceDeadline, now, step)
+			} else {
+				// Count missed ticks and issue only the most recent due send.
+				missed := int(now.Sub(next) / step)
+				recordMissedSends(hist, &r, next, next.Add(time.Duration(missed)*step), now, step)
+				next = next.Add(time.Duration(missed) * step)
+				hist.record(now.Sub(next), 1)
+				sendErr = send(w.Probe.Media[i%len(w.Probe.Media)])
+			}
 		}
+		timer.Stop()
+		if !time.Now().Before(serviceDeadline) && sendErr == nil {
+			break
+		}
+		next = next.Add(step)
 	}
-	sendingStopped := time.Now()
-	_ = conn.Close(websocket.StatusNormalClosure, "load session complete")
-	select {
-	case <-readDone:
-	case <-time.After(3 * time.Second):
+
+	// A final partial cadence is part of the trial. Wait through it, unless the
+	// peer already closed. The service timing excludes the close handshake.
+	if sendErr == nil && time.Now().Before(serviceDeadline) {
+		timer := time.NewTimer(time.Until(serviceDeadline))
+		select {
+		case <-readDone:
+			sendErr = errors.New("peer closed during load")
+		case <-ctx.Done():
+			sendErr = ctx.Err()
+		case <-timer.C:
+		}
+		timer.Stop()
 	}
+	r.ServiceEndedAt = minTime(time.Now(), serviceDeadline)
 	mu.Lock()
-	defer mu.Unlock()
-	// Trailing silence counts: a model that stops sending before the session ends has stalled
-	// even though no later frame arrives to close the gap.
-	if !r.FirstMediaAt.IsZero() && sendingStopped.After(lastRecv) {
-		r.MaxGapMS = max(r.MaxGapMS, ms(sendingStopped.Sub(lastRecv)))
+	serviceStop = r.ServiceEndedAt
+	mu.Unlock()
+	if action == dropSession {
+		_ = conn.CloseNow()
+	} else {
+		_ = conn.Close(websocket.StatusNormalClosure, "load session complete")
 	}
-	early := sendErr != nil
-	if early {
-		reason := sendErr.Error()
-		if readErr != nil && websocket.CloseStatus(readErr) != -1 {
-			reason = "closed by peer: " + websocket.CloseStatus(readErr).String()
+	<-readDone
+	r.sendLateness = hist
+	if !lastUseful.IsZero() && serviceStop.After(lastUseful) {
+		gap := serviceStop.Sub(lastUseful)
+		r.MaxGapMS = max(r.MaxGapMS, ms(gap))
+		if maxGap == 0 || gap <= maxGap {
+			r.HealthySeconds += gap.Seconds()
 		}
-		return finish(OutcomeDisconnected, reason)
 	}
-	if r.FirstMediaAt.IsZero() {
-		return finish(OutcomeNoMedia, "no frame matched first_media")
+
+	switch {
+	case sendErr != nil:
+		_, reason := sessionclient.CloseOutcome(readErr)
+		return r.finish(OutcomeDisconnected, reason)
+	case r.FirstMediaAt.IsZero():
+		return r.finish(OutcomeNoMedia, "no frame matched first_media after input")
+	case maxGap > 0 && r.MaxGapMS > float64(w.Probe.MaxGapMS):
+		return r.finish(OutcomeMediaStall, "useful media gap exceeded max_gap_ms")
+	case action == dropSession:
+		r.PlannedSeconds = duration.Seconds()
+		return r.finish(OutcomePlannedDrop, "client dropped transport before fresh reconnect")
+	default:
+		return r.finish(OutcomeOK, "")
 	}
-	if w.Probe.MaxGapMS > 0 && r.MaxGapMS > float64(w.Probe.MaxGapMS) {
-		return finish(OutcomeMediaStall, "receive gap exceeded max_gap_ms")
+}
+
+// Count scheduled sends that were skipped while the generator was late. Aggregate all
+// delays above the histogram's ceiling without visiting every overdue tick.
+func recordMissedSends(hist *lateness, r *Result, next, end, now time.Time, cadence time.Duration) {
+	if !next.Before(end) {
+		return
 	}
-	return finish(OutcomeOK, "")
+	n := int((end.Sub(next)-1)/cadence) + 1
+	bulk := 0
+	if delay := now.Sub(next); delay >= time.Second {
+		bulk = min(n, int((delay-time.Second)/cadence)+1)
+	}
+	hist.record(time.Second, bulk)
+	for i := bulk; i < n; i++ {
+		hist.record(now.Sub(next.Add(time.Duration(i)*cadence)), 1)
+	}
+	r.MissedSendTicks += n
 }
 
 func matches(kind websocket.MessageType, data, prefix []byte, text string) bool {

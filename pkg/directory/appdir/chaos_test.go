@@ -28,7 +28,7 @@ const (
 	chaosGatewayA  = "127.0.0.1:18080"
 	chaosGatewayB  = "127.0.0.1:18081"
 	chaosEchoSpec  = "../../../apps/examples/echo.json"
-	chaosMigration = "../../../infra/migrations/0004_app_directory.sql,../../../infra/migrations/0005_app_registry.sql,../../../infra/migrations/0037_webrtc_attachments.sql"
+	chaosMigration = "../../../infra/migrations/0004_app_directory.sql,../../../infra/migrations/0005_app_registry.sql,../../../infra/migrations/0037_webrtc_attachments.sql,../../../infra/migrations/0048_org_session_end.sql,../../../infra/migrations/0049_resident_session_detach.sql,../../../infra/migrations/0050_resident_webrtc_relays.sql"
 )
 
 // sessionKey is the tenant key the customer flow issued; clients connect with it.

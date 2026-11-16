@@ -1,5 +1,61 @@
 # Implementation and evidence snapshot
 
+**Resident reconnect (CORE-04 local gate), 2026-11-16:** opt-in WebSocket and
+WebRTC sessions retain one worker slot and usage clock during confirmed detach. Chrome
+negotiated fresh ICE with a second gateway after the old TURN relay closed. A fresh
+follow-up changed decoded video using state retained on the same CPU worker generation.
+Concurrent resumes admitted one replacement. During promotion, the detached session
+kept its original worker while a fresh grant reached the new revision. The opt-in
+WebSocket runtime preserved the acknowledged playback prefix, using a simulated player.
+Hosted proof and real-model playout remain open.
+[WebRTC and rollout](../verification/local-resident-webrtc.md) · [Playback](../verification/local-resident-playback.md)
+
+**Profiled load (OPS-02 local slice), 2026-11-15:** the compiled command generated seeded
+workloads for both transports, reconciled usage by session ID, and reported p99 latency,
+failed and denied minutes and generator saturation. Chrome decoded controlled WebRTC video
+through TURN and verified fresh reconnect, unmetered abandonment and late attachment.
+Hosted capacity and phase-level cost reconciliation remain open. [Verification](../verification/local-profiled-load.md)
+
+**Organization session lifecycle (CLI-08 local slice), 2026-11-15:** `session end` takes an
+app-scoped credential or organization administrator and confirms settlement and TURN closure.
+The compiled CLI ended a live WebSocket. Chrome decoded video, observed organization end
+and connected to a different session with a fresh grant. Public ingress and independent
+onboarding remain open. [Verification](../verification/local-cli-session-lifecycle.md)
+
+**Organization app status (CLI-07 local slice), 2026-11-15:** `app status --org --name`
+reports revision preparation, replica and allocation phases, slots that can admit a session,
+safe failure details, and pending provider cleanup. PostgreSQL and the compiled CLI with
+Docker CPU workers verified the status during a drain. [Verification](../verification/local-cli-app-status.md)
+
+**Graceful operator worker release (CORE-05d, local), 2026-11-15:** the operator API drains
+one prepared worker without interrupting its pinned session. PostgreSQL scenarios verified
+new admission refusal, controller restart and ambiguous create. Compiled CPU workers verified
+live WebSocket behavior and worker and provider cleanup. Real GPU recycle remains open.
+[Verification](../verification/local-graceful-worker-release.md)
+
+**App fleet budgets (CORE-05b local closeout), 2026-11-15:** the prepared allocator checks
+app and organization budgets in the same intent transaction. PostgreSQL and an injected
+provider verified independent GPU, hourly cost, and rate limits across clusters. The operator
+API supports app policy updates and scoped usage. [Verification](../verification/local-app-fleet-budgets.md)
+
+**GPU type quotas and prepared fleet fairness (CORE-05b, local), 2026-11-15:** PostgreSQL
+and an injected provider verified per-type quota across clusters, reservation retention until
+confirmed termination, and assignment of free slots by organization after a controller restart.
+The GPU revision was seeded in the test directory. Hosted GPU deployment remains open.
+[Verification](../verification/local-gpu-type-quotas-and-fleet-fairness.md)
+
+**Organization admission and deployment limits (CORE-05b, local), 2026-11-15:** durable
+waitlists honor operator-set app and organization caps across gateways. An organization can
+cap concurrent staged deployments while preserving idempotent retries and same-app candidate
+replacement. Concurrent PostgreSQL checks, the full Go race suite, and vet passed.
+[Verification](../verification/local-org-admission-and-deployment-limits.md)
+
+**Web console (CONSOLE-01, local), 2026-11-15:** the browser displayed a ready Docker echo worker
+and seven settled sessions through the live organization API and PostgreSQL. Direct browser and API
+client checks verified separation between two organizations. Type checking, the production build,
+and the offline and live contract tests passed. The local test resources were removed.
+Hosted routing and OIDC sign-in remain in CONSOLE-02. [Verification](../verification/local-web-console.md)
+
 **Checkpoint commit, 2026-11-14:** `7fb87e5` on `checkpoint/2026-11-08-black-box-platform` holds
 the cold-start ledger, the recycle fix, the artifact file store, the CORE-03b WebRTC contract and
 the CORE-05e acceptance matrix. Entries below that say "Not committed" predate it. It was not

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Semaphore WebRTC reference client</title>
+<h1>WebRTC reference client</h1>
+<form id="connect" method="post">
+  <p><label>Gateway origin <input name="gateway" type="url" required></label></p>
+  <p><label>App <input name="app" value="media" pattern="[a-z0-9\-]{1,64}" required></label></p>
+  <p><label>Fresh session grant <input id="grant" type="password" autocomplete="off" required></label></p>
+  <button disabled>Connect</button>
+</form>
+<p><button id="disconnect" disabled>Disconnect</button> <button id="switch-color" disabled>Switch video color</button></p>
+<video autoplay muted playsinline width="320" aria-label="Fixture video"></video>
+<p id="session"></p>
+<output aria-live="polite" id="status">Disconnected</output>
+<script type="module">
+  import {connectWebRTC} from "./session.mjs";
+  import {negotiateFixture, prepareFixtureOffer} from "./fixture.mjs";
+  const form = document.querySelector("form"), video = document.querySelector("video");
+  const status = document.querySelector("output"), connect = form.querySelector("button");
+  const disconnect = document.querySelector("#disconnect"), control = document.querySelector("#switch-color");
+  let connection, previousSessionID, channel, color;
+  function show({state, reason, sessionID}) {
+    status.textContent = [state.replaceAll("_", " "), reason?.replaceAll("_", " ")].filter(Boolean).join(" · ");
+    if (sessionID) document.querySelector("#session").textContent = `Session ${sessionID}`;
+    control.disabled = state !== "ready" || channel?.readyState !== "open";
+  }
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    connect.disabled = true;
+    connection?.close();
+    disconnect.disabled = true;
+    video.srcObject = null;
+    const grant = form.elements.grant.value;
+    form.elements.grant.value = "";
+    try {
+      connection = await connectWebRTC({gateway: form.elements.gateway.value, app: form.elements.app.value,
+        grant, previousSessionID, onState: show, negotiate: negotiateFixture,
+        async configurePeer(peer, signal) {
+          peer.addTransceiver("video", {direction: "recvonly"});
+          channel = peer.createDataChannel("control");
+          channel.onopen = () => { control.disabled = peer.connectionState !== "connected"; };
+          channel.onclose = () => { control.disabled = true; };
+          peer.ontrack = event => { video.srcObject = event.streams[0] || new MediaStream([event.track]); };
+          await prepareFixtureOffer(peer, signal);
+        },
+      });
+      previousSessionID = connection.sessionID;
+      color = "red";
+      disconnect.disabled = false;
+      connect.textContent = "Reconnect";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      connect.disabled = false;
+    }
+  });
+  disconnect.onclick = () => { connection?.close(); disconnect.disabled = true; };
+  control.onclick = () => {
+    if (channel?.readyState !== "open") return;
+    color = color === "red" ? "blue" : "red";
+    channel.send(color);
+  };
+  connect.disabled = false;
+</script>
+</html>

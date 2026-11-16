@@ -31,6 +31,7 @@ import (
 
 func runArtifact(action string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
+	jsonOutputFlag(flags)
 	org := flags.String("org", "", "organization ID")
 	var specPath, source, app, id string
 	var restart bool
@@ -42,16 +43,16 @@ func runArtifact(action string, args []string, out io.Writer) error {
 		flags.StringVar(&app, "app", "", "app name")
 		flags.StringVar(&id, "artifact", "", "artifact ID")
 	}
-	if err := flags.Parse(args); err != nil {
+	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *org == "" {
-		return errors.New("--org is required and positional arguments are unsupported")
+		return usageError("--org is required and positional arguments are unsupported")
 	}
 	var spec appspec.Spec
 	if action == "upload" {
 		if source == "" || specPath == "" {
-			return errors.New("artifact upload requires --spec and --source")
+			return usageError("artifact upload requires --spec and --source")
 		}
 		var err error
 		spec, err = appspec.Load(specPath)
@@ -59,11 +60,11 @@ func runArtifact(action string, args []string, out io.Writer) error {
 			return err
 		}
 		if spec.Artifacts == nil {
-			return errors.New("artifact upload requires an artifact manifest in the app spec")
+			return usageError("artifact upload requires an artifact manifest in the app spec")
 		}
 		app = spec.Name
 	} else if !appspec.ValidName(app) || id == "" {
-		return errors.New("artifact status requires --app and --artifact")
+		return usageError("artifact status requires --app and --artifact")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -114,6 +115,9 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 	}
 	resp, err := api.http.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errors.New("artifact API request failed; rerun upload to resume")
 	}
 	defer resp.Body.Close()
@@ -131,11 +135,22 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 		Data  json.RawMessage `json:"data"`
 		Error string          `json:"error"`
 	}
+	if resp.StatusCode != http.StatusOK {
+		failure := cliHTTPError{api: "artifact API", status: resp.StatusCode}
+		if resp.StatusCode == http.StatusConflict && len(raw) <= maxReply && json.Unmarshal(raw, &envelope) == nil {
+			for _, known := range []error{appartifact.ErrUploadIntegrity, appartifact.ErrObjectUploadIntegrity} {
+				if envelope.Error == known.Error() {
+					return fmt.Errorf("%w: %s", failure, known)
+				}
+			}
+		}
+		return failure
+	}
 	if err != nil || int64(len(raw)) > limit || json.Unmarshal(raw, &envelope) != nil {
 		return fmt.Errorf("invalid artifact API response (HTTP %d)", resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusOK || !envelope.OK {
-		return fmt.Errorf("artifact API HTTP %d: %q", resp.StatusCode, envelope.Error)
+	if !envelope.OK {
+		return errors.New("artifact API did not confirm the request")
 	}
 	if result != nil && json.Unmarshal(envelope.Data, result) != nil {
 		return errors.New("invalid artifact API response data")
@@ -277,6 +292,9 @@ func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byt
 	req.Header = grant.Headers.Clone()
 	resp, err := objectClient.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errors.New("object upload failed; rerun upload to resume")
 	}
 	defer resp.Body.Close()

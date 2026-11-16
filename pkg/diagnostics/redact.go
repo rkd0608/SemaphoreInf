@@ -27,9 +27,9 @@ var rules = []rule{
 	{regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}`), "${1}" + Redacted},
 	// JSON Web Tokens.
 	{regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}`), Redacted},
-	// The platform's own credentials: session grants, attach tickets, agent tokens, tenant
+	// The platform's own credentials: session and resume grants, attach tickets, agent tokens, tenant
 	// keys, service keys and CLI tokens.
-	{regexp.MustCompile(`\b(sg|wa|at|sk|svc|cli)_[A-Za-z0-9]{16,}`), "${1}_" + Redacted},
+	{regexp.MustCompile(`\b(sg|rs|wa|at|sk|svc|cli)_[A-Za-z0-9]{16,}`), "${1}_" + Redacted},
 	// AWS access key IDs.
 	{regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), Redacted},
 	// key=value and key: value pairs whose key names a credential.

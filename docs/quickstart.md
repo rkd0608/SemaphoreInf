@@ -154,6 +154,16 @@ sema-app app status --name my-model
 
 `replicas.ready` counts loaded replicas that are accepting sessions.
 
+For an organization app, add the organization ID.
+
+```bash
+sema-app app status --org "$SEMA_ORG" --name my-model
+```
+
+`data.available_slots` counts slots that can take a new session. `data.runtime` shows
+the active and desired revisions, preparation and probe state, recent failure codes,
+and how many worker allocations are still pending cleanup.
+
 ```bash
 sema-app app logs --name my-model
 ```
@@ -190,6 +200,7 @@ When the platform ends a session, the client receives a close frame with the rea
 
 | Code | Reason | Meaning |
 | --- | --- | --- |
+| 1000 | `ended_by_org` | The organization ended the session. |
 | 1008 | `idle_timeout`, `max_duration` | A session limit was reached. |
 | 1001 | `gateway_shutdown` | The gateway is restarting. Reconnect. |
 | 1014 | `upstream_disconnected` | Your server's connection was lost without a close frame. |
@@ -203,6 +214,26 @@ finish within 15 seconds.
 **If no replica is free**, the gateway waits briefly. It then refuses with HTTP 503 and
 `Retry-After`. It never puts two sessions into one slot.
 
+For organization apps, use `sema-app session grant --org "$ORG" --app my-model --output json`
+from your backend with an app-bound `sessions:mint` service key. The grant can authenticate
+either the WebSocket handshake or a WebRTC admission request. The [reference clients](../apps/clients/README.md)
+show a WebSocket echo exchange and how to admit a browser, attach signaling and decode WebRTC
+video. A fresh connection creates a new session and reports state loss when replacing one.
+
+An organization owner, admin or app-scoped `sessions:end` service key can end a session using
+its ID. Use the WebSocket response header or the WebRTC admission response to get the ID.
+
+```bash
+sema-app session end --org "$ORG" --app my-model --session "$SESSION_ID" --wait 40s --output json
+```
+
+With `--wait`, the command returns the final receipt after usage settlement and any TURN
+revocation. With the default immediate response, `data.phase` can be `ending`. Repeat the
+command with the same session ID to read its current phase. A timed-out wait can be retried.
+The CLI uses exit 2 for usage errors, 3 for authorization, 4 for retryable capacity, 5 for
+wait timeouts, 130 for interruption and 1 for other failures. An explicit failed deployment
+status still returns its JSON receipt and exits 1. Keep grants and service-key results private.
+
 ## 6. See usage
 
 ```bash
@@ -211,6 +242,8 @@ sema-app app usage
 
 This shows sessions and session-minutes per app. A session is metered from the moment both sides
 are connected until it ends.
+
+For load and per-session usage reconciliation, see [profiled WebSocket and WebRTC load](verification/local-profiled-load.md).
 
 **If our infrastructure fails mid-session**, the session ends explicitly and you are billed only
 up to the last moment we could vouch for it. You are never billed twice.
@@ -226,5 +259,5 @@ New sessions are refused at once, and replicas are removed once their sessions e
 ## What is not here yet
 
 - Automatic scaling on demand. `min_warm` is a fixed count today.
-- WebRTC and HTTP-stream protocols.
+- HTTP streaming.
 - A web dashboard, billing integration and SSO.

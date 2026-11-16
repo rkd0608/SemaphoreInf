@@ -30,6 +30,7 @@ import (
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/pion/webrtc/v4/pkg/media/ivfreader"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
 var (
@@ -47,10 +48,12 @@ type signal struct {
 }
 
 type fixture struct {
-	api     *webrtc.API
-	address string
-	port    int
-	frames  map[string][][]byte
+	api        *webrtc.API
+	address    string
+	port       int
+	frames     map[string][][]byte
+	residentMu sync.Mutex
+	resident   residentSession
 }
 
 func main() {
@@ -67,6 +70,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /signal", f.signal)
+	mux.HandleFunc("POST "+appcontrol.ResidentControlPath, f.lifecycle)
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -116,6 +120,17 @@ func readIVF(raw []byte) ([][]byte, error) {
 
 // signal answers one offer per WebSocket. The session lasts as long as the signaling socket.
 func (f *fixture) signal(w http.ResponseWriter, r *http.Request) {
+	id := r.Header.Get(appcontrol.ResidentSessionHeader)
+	var epoch int64
+	if id != "" {
+		epoch, _ = strconv.ParseInt(r.Header.Get(appcontrol.ResidentEpochHeader), 10, 64)
+		done := f.openResident(id, epoch)
+		if done == nil {
+			http.Error(w, "stale attachment", http.StatusConflict)
+			return
+		}
+		defer close(done)
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -146,6 +161,9 @@ func (f *fixture) signal(w http.ResponseWriter, r *http.Request) {
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 			want := string(msg.Data)
+			if id != "" {
+				want = f.residentColor(id, epoch, want)
+			}
 			if _, ok := f.frames[want]; ok {
 				color.Store(want)
 				_ = dc.SendText("ack:" + want)
@@ -183,7 +201,7 @@ func (f *fixture) signal(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if os.Getenv("MEDIA_OUTLIVES_SIGNALING") == "1" {
+	if id == "" && os.Getenv("MEDIA_OUTLIVES_SIGNALING") == "1" {
 		select {
 		case <-time.After(30 * time.Second):
 		case <-pcFailed(pc):

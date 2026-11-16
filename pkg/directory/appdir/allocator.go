@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -171,7 +172,15 @@ func (a *Allocator) reservationFor(req CreateRequest) (string, reservationUnits,
 	if spec, err := appspec.Parse(req.Spec); err == nil {
 		units.GPUCount, units.GPUType = spec.GPU.Count, spec.GPU.Type
 	}
-	units.HourlyCostMicros = a.cfg.Pricing.InstanceMicrosPerHour + int64(units.GPUCount)*a.cfg.Pricing.GPUMicrosPerHour
+	price := a.cfg.Pricing
+	if price.InstanceMicrosPerHour < 0 || price.GPUMicrosPerHour < 0 {
+		return "", reservationUnits{}, errors.New("appdir: allocation prices must be non-negative")
+	}
+	gpus := int64(units.GPUCount)
+	if gpus > 0 && price.GPUMicrosPerHour > (math.MaxInt64-price.InstanceMicrosPerHour)/gpus {
+		return "", reservationUnits{}, errors.New("appdir: allocation hourly price overflows")
+	}
+	units.HourlyCostMicros = price.InstanceMicrosPerHour + gpus*price.GPUMicrosPerHour
 	raw, err := json.Marshal(units)
 	return string(raw), units, err
 }
@@ -412,12 +421,8 @@ WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminat
 			if err != nil {
 				return err
 			}
-			fleet, err := orgFleet(ctx, tx, rec.TenantID)
-			if err != nil {
+			if err := checkFleetQuotas(ctx, tx, rec.TenantID, rec.App, units); err != nil {
 				return err
-			}
-			if reason := quotaRefusal(fleet.Limits, fleet.Usage, units); reason != "" {
-				return fmt.Errorf("%w: %s", ErrOrgQuota, reason)
 			}
 			// Under the organization fleet lock taken above.
 			request.CacheVolume, cacheExisting, err = a.pickCacheVolume(ctx, tx, rec.TenantID)

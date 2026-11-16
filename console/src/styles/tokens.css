@@ -1,0 +1,92 @@
+/* Design tokens. Dark is the default surface; light is a selected palette, not an inversion. */
+:root {
+  color-scheme: dark;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+
+  --bg: #0a0b0d;
+  --bg-sunken: #070809;
+  --surface: #111316;
+  --surface-2: #171a1e;
+  --surface-3: #1e2227;
+  --hover: rgba(255, 255, 255, 0.045);
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #edebe5;
+  --text-2: #a9a79f;
+  --text-3: #74736d;
+  --brand: #f2b544;
+  --brand-2: #e5533d;
+  --primary-bg: #edebe5;
+  --primary-fg: #0a0b0d;
+  --focus: #f2b544;
+
+  --good: #45bd82;
+  --good-bg: rgba(69, 189, 130, 0.12);
+  --warn: #e3a341;
+  --warn-bg: rgba(227, 163, 65, 0.12);
+  --bad: #f0705f;
+  --bad-bg: rgba(240, 112, 95, 0.12);
+  --info: #6ea8f2;
+  --info-bg: rgba(110, 168, 242, 0.12);
+  --neutral-bg: rgba(255, 255, 255, 0.06);
+
+  /* Chart series: validated categorical order (blue, orange, aqua, yellow) for the dark surface. */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-other: #6b6f76;
+  --grid: rgba(255, 255, 255, 0.06);
+
+  --shadow-pop: 0 24px 60px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-strong);
+  --glow: radial-gradient(900px 480px at 12% -8%, rgba(242, 181, 68, 0.07), transparent 60%),
+    radial-gradient(700px 420px at 96% 0%, rgba(57, 135, 229, 0.06), transparent 62%);
+
+  --radius-sm: 7px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --sidebar: 252px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f3ee;
+  --bg-sunken: #eceae4;
+  --surface: #ffffff;
+  --surface-2: #faf9f6;
+  --surface-3: #f1efe9;
+  --hover: rgba(22, 21, 15, 0.045);
+  --border: rgba(22, 21, 15, 0.09);
+  --border-strong: rgba(22, 21, 15, 0.17);
+  --text: #16150f;
+  --text-2: #57554d;
+  --text-3: #8a887f;
+  --brand: #c98a12;
+  --brand-2: #d2432e;
+  --primary-bg: #16150f;
+  --primary-fg: #ffffff;
+  --focus: #b9790a;
+
+  --good: #18834f;
+  --good-bg: rgba(24, 131, 79, 0.1);
+  --warn: #a8650a;
+  --warn-bg: rgba(168, 101, 10, 0.1);
+  --bad: #c93a30;
+  --bad-bg: rgba(201, 58, 48, 0.09);
+  --info: #2468c6;
+  --info-bg: rgba(36, 104, 198, 0.09);
+  --neutral-bg: rgba(22, 21, 15, 0.055);
+
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-other: #9a9891;
+  --grid: rgba(22, 21, 15, 0.07);
+
+  --shadow-pop: 0 24px 60px -16px rgba(22, 21, 15, 0.28), 0 0 0 1px var(--border-strong);
+  --glow: radial-gradient(900px 480px at 12% -8%, rgba(201, 138, 18, 0.08), transparent 60%),
+    radial-gradient(700px 420px at 96% 0%, rgba(42, 120, 214, 0.05), transparent 62%);
+}

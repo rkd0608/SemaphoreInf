@@ -229,7 +229,8 @@ func preparedEndpoint(ctx context.Context, tx pgx.Tx, id string, claim SlotClaim
 func (d PreparedWorkerDirectory) Replicas(ctx context.Context, m Member) ([]Replica, error) {
 	rows, err := d.pool.Query(ctx, `
 SELECT r.replica_id,r.app,r.spec_sha256,r.endpoint,r.state,r.capacity,r.held,r.generation,
- COALESCE(a.state='running' AND NOT a.orphan AND g.state='active' AND s.admission_mode<>'suspended'
+ COALESCE(a.state='running' AND NOT a.orphan AND a.release_requested_at IS NULL
+   AND g.state='active' AND s.admission_mode<>'suspended'
    AND r.org_revision_id=a.org_revision_id AND r.org_revision_id IN (s.active_revision_id,s.desired_revision_id),false)
 FROM app_replicas r
 JOIN app_allocations a ON a.allocation_id=r.agent_id

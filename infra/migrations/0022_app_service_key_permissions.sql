@@ -8,7 +8,10 @@ ALTER TABLE app_org_service_keys
     DROP CONSTRAINT IF EXISTS app_org_service_keys_app_fkey,
     ADD CONSTRAINT app_org_service_keys_app_fkey FOREIGN KEY (org_id, app) REFERENCES app_registry(tenant_id, app),
     DROP CONSTRAINT IF EXISTS app_org_service_keys_app_scopes_check,
-    ADD CONSTRAINT app_org_service_keys_app_scopes_check CHECK (app IS NULL OR scopes <@ ARRAY['logs:read','usage:read']),
+    ADD CONSTRAINT app_org_service_keys_app_scopes_check CHECK (
+        CASE WHEN scopes = ARRAY['sessions:end'] THEN app IS NOT NULL
+             ELSE app IS NULL OR scopes <@ ARRAY['logs:read','usage:read'] END),
     DROP CONSTRAINT IF EXISTS app_org_service_keys_scopes_check,
     ADD CONSTRAINT app_org_service_keys_scopes_check CHECK (cardinality(scopes) > 0 AND
-        (scopes <@ ARRAY['apps:read','deploy:write','secrets:bind','logs:read','usage:read'] OR scopes = ARRAY['sessions:mint']));
+        (scopes <@ ARRAY['apps:read','deploy:write','secrets:bind','logs:read','usage:read'] OR
+         scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end'])));

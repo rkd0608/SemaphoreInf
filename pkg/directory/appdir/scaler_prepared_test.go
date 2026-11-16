@@ -62,7 +62,7 @@ func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *prep
 	ctx := t.Context()
 	const migrations = "../../../infra/migrations/"
 	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
-		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql"); err != nil {
+		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql", migrations+"0045_prepared_fleet_order.sql"); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := s.IssueLocalIdentity(ctx, "fleet-owner", "fleet-owner@example.test")
@@ -156,6 +156,80 @@ func (f *preparedFleet) stage(name string) OrgDeployment {
 	return op
 }
 
+func (f *preparedFleet) deployPreparedApp(key, org, app, gpuType string) string {
+	f.t.Helper()
+	spec := f.spec
+	spec.Name = app
+	deployed, err := f.s.DeployOrgAppWithImageProof(f.ctx, key, org, app, f.specJSON(spec), f.digest(spec), nil, f.proof)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if gpuType != "" {
+		// The organization deploy API is CPU-only. Seed an exact GPU spec in the
+		// disposable directory before its preparation, for the fake provider only.
+		spec.GPU = appspec.GPU{Type: gpuType, Count: 1}
+		raw, digest := f.specJSON(spec), f.digest(spec)
+		f.exec("UPDATE app_org_revisions SET spec=$2,spec_sha256=$3 WHERE revision_id=$1", deployed.ActiveRevision, raw, digest)
+		f.exec("UPDATE app_registry SET spec=$2,spec_sha256=$3 WHERE app=$1", app, raw, digest)
+	}
+	f.prepare(deployed.ActiveRevision)
+	return deployed.ActiveRevision
+}
+
+func TestPgPreparedScalerSharesCapacityAcrossOrganizations(t *testing.T) {
+	f := newPreparedFleet(t)
+	f.deployPreparedApp(f.key, f.org, "alpha", "")
+	// Seed the last-turn ledger for the first organization before the newcomer exists.
+	f.cfg.MaxAllocations = 1
+	f.scale(ScaleReport{Allocated: 1})
+	var firstID string
+	if err := f.s.pool.QueryRow(f.ctx, "SELECT allocation_id FROM app_allocations WHERE state='running'").Scan(&firstID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.alloc.Release(f.ctx, firstID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := f.s.IssueLocalIdentity(f.ctx, "new-fleet-owner", "new-fleet-owner@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := f.s.CreateOrganization(f.ctx, key, "new fleet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.deployPreparedApp(key, org.ID, "zulu", "")
+	// Rejoin the same controller after a restart. The newly competing organization
+	// gets the only available slot, even though the incumbent owns both earlier app names.
+	f.alloc = newAllocator(t, f.s, f.provider)
+	f.cfg.Allocator = f.alloc
+	f.scale(ScaleReport{Allocated: 1})
+	var allocatedOrg string
+	if err := f.s.pool.QueryRow(f.ctx, "SELECT org_id FROM app_allocations WHERE state='running'").Scan(&allocatedOrg); err != nil || allocatedOrg != org.ID {
+		t.Fatalf("the older turn should win after restart: %q %v", allocatedOrg, err)
+	}
+	// Both organizations want more room. The next two slots go to different
+	// organizations, even though the first could use both for its two apps.
+	gateway, err := f.s.Join(f.ctx, KindGateway, "fairness-gateway", "127.0.0.1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := f.s.AddWaiter(f.ctx, gateway, "zulu", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.cfg.MaxAllocations = 3
+	f.scale(ScaleReport{Allocated: 2})
+	var incumbent, newcomer int
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE org_id=$1), count(*) FILTER (WHERE org_id=$2)
+FROM app_allocations WHERE state='running'`, f.org, org.ID).Scan(&incumbent, &newcomer); err != nil || incumbent != 1 || newcomer != 2 {
+		t.Fatalf("expected one new worker per organization: incumbent=%d newcomer=%d err=%v", incumbent, newcomer, err)
+	}
+}
+
 // scale runs one scaler pass, then reconciles as RunScaler's next pass would, so a released
 // worker's row moves from terminating to terminated only once the provider confirms it.
 func (f *preparedFleet) scale(want ScaleReport) {
@@ -191,7 +265,7 @@ WHERE state IN ('intent','running','unknown','terminating') ORDER BY created_at`
 
 // ready enrolls the allocation's worker and brings its replica to ready through the
 // readiness trigger, as a joined, artifact-verified epoch would.
-func (f *preparedFleet) ready(allocation, replica string) {
+func (f *preparedFleet) ready(allocation, replica string) Member {
 	f.t.Helper()
 	var ref, revision, specSHA string
 	if err := f.s.pool.QueryRow(f.ctx, `SELECT provider_ref,org_revision_id,spec_sha256 FROM app_allocations WHERE allocation_id=$1`,
@@ -214,6 +288,7 @@ VALUES ($1,$2,$3,$4,$5,'https://127.0.0.1:18443',1,false,'ready',$6,$7,now()-int
 	if err != nil || tag.RowsAffected() != 1 {
 		f.t.Fatalf("readiness trigger refused the replica: %v", err)
 	}
+	return m
 }
 
 func (f *preparedFleet) exec(sql string, args ...any) {

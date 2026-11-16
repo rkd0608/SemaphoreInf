@@ -23,7 +23,7 @@ type OrgServiceKey struct {
 }
 
 func (s *Store) IssueOrgServiceKey(ctx context.Context, token, org, name string, scopes []string, ttlSeconds int) (OrgServiceKey, error) {
-	if slices.Contains(scopes, OrgMintSessions) {
+	if slices.Contains(scopes, OrgMintSessions) || slices.Contains(scopes, OrgEndSessions) {
 		return OrgServiceKey{}, ErrForbidden
 	}
 	return s.issueOrgServiceKey(ctx, token, org, "", name, scopes, ttlSeconds)

@@ -13,6 +13,8 @@ type UsageRow struct {
 	Reason         string    `json:"reason"`
 	SessionMinutes float64   `json:"session_minutes"`
 	StartedAt      time.Time `json:"started_at"`
+	EndedAt        time.Time `json:"ended_at"`
+	Unconnected    bool      `json:"unconnected,omitempty"`
 }
 
 // Allocation is one provider allocation from the ledger (operator view).
@@ -26,23 +28,50 @@ type Allocation struct {
 
 // Summary aggregates outcomes and latencies.
 type Summary struct {
-	Total, OK        int
-	Failures         map[string]int `json:"failures"`
-	SuccessRate      float64        `json:"success_rate"`
-	QueueWaitP50MS   float64        `json:"queue_wait_p50_ms"`
-	QueueWaitP95MS   float64        `json:"queue_wait_p95_ms"`
-	FirstMediaP50MS  float64        `json:"first_media_p50_ms"`
-	FirstMediaP95MS  float64        `json:"first_media_p95_ms"`
-	MaxReceiveGapP95 float64        `json:"max_receive_gap_p95_ms"`
+	Total, OK           int
+	Failures            map[string]int `json:"failures"`
+	SuccessRate         float64        `json:"success_rate"`
+	Offered             int            `json:"offered"`
+	Admitted            int            `json:"admitted"`
+	AdmittedSuccessRate float64        `json:"admitted_success_rate"`
+	PlannedAbandons     int            `json:"planned_abandons"`
+	PlannedDrops        int            `json:"planned_drops"`
+	StateLosses         int            `json:"state_losses"`
+	FailedMinutes       float64        `json:"failed_minutes"`
+	DeniedMinutes       float64        `json:"denied_minutes"`
+	Admission           Distribution   `json:"admission_ms"`
+	SignalingAttach     Distribution   `json:"signaling_attach_ms"`
+	PeerReady           Distribution   `json:"peer_ready_ms"`
+	FirstUseful         Distribution   `json:"first_useful_ms"`
+	ReceiveGap          Distribution   `json:"max_receive_gap_ms"`
+	QueueWaitP50MS      float64        `json:"queue_wait_p50_ms"`
+	QueueWaitP95MS      float64        `json:"queue_wait_p95_ms"`
+	FirstMediaP50MS     float64        `json:"first_media_p50_ms"`
+	FirstMediaP95MS     float64        `json:"first_media_p95_ms"`
+	MaxReceiveGapP95    float64        `json:"max_receive_gap_p95_ms"`
+}
+
+type Distribution struct {
+	Samples int     `json:"samples"`
+	P50     float64 `json:"p50"`
+	P95     float64 `json:"p95"`
+	P99     float64 `json:"p99"`
+	Max     float64 `json:"max"`
 }
 
 // UsageCheck is the exactly-once reconciliation of harness sessions against metered usage.
 type UsageCheck struct {
-	Matched      int      `json:"matched"`
-	Missing      []string `json:"missing"`
-	Duplicate    []string `json:"duplicate"`
-	Unattributed []string `json:"unattributed"`
-	Clean        bool     `json:"clean"`
+	ReadFailed                 bool               `json:"read_failed,omitempty"`
+	Matched                    int                `json:"matched"`
+	Missing                    []string           `json:"missing"`
+	Duplicate                  []string           `json:"duplicate"`
+	DuplicateAttemptIDs        []string           `json:"duplicate_attempt_ids"`
+	Unattributed               []string           `json:"unattributed"`
+	UnexpectedUnconnected      []string           `json:"unexpected_unconnected"`
+	UnexpectedConnected        []string           `json:"unexpected_connected"`
+	ClientDurationDeltaSeconds map[string]float64 `json:"client_duration_delta_seconds,omitempty"`
+	EndReasons                 map[string]string  `json:"end_reasons,omitempty"`
+	Clean                      bool               `json:"clean"`
 }
 
 // Cost is an estimate from declared prices and the allocation ledger, never billing.
@@ -65,6 +94,7 @@ type Report struct {
 	Usage          UsageCheck `json:"usage"`
 	Cost           *Cost      `json:"cost,omitempty"`
 	Sessions       []Result   `json:"sessions"`
+	Generator      Generator  `json:"generator"`
 }
 
 func percentile(values []float64, p float64) float64 {
@@ -76,37 +106,89 @@ func percentile(values []float64, p float64) float64 {
 	return sorted[int(math.Ceil(p*float64(len(sorted))))-1]
 }
 
+func distribution(values []float64) Distribution {
+	if len(values) == 0 {
+		return Distribution{}
+	}
+	sort.Float64s(values)
+	at := func(p float64) float64 { return values[int(math.Ceil(p*float64(len(values))))-1] }
+	return Distribution{Samples: len(values), P50: at(.50), P95: at(.95), P99: at(.99), Max: values[len(values)-1]}
+}
+
 // Build aggregates results, reconciles usage, and (when allocations are given) estimates cost.
 func Build(w Workload, sha string, start, end time.Time, results []Result, usage []UsageRow, allocations []Allocation) Report {
-	rep := Report{WorkloadSHA256: sha, StartedAt: start, EndedAt: end, Sessions: results}
+	rep := Report{WorkloadSHA256: sha, StartedAt: start, EndedAt: end, Sessions: results, Generator: generatorStats(results, nil)}
 	s := Summary{Total: len(results), Failures: map[string]int{}}
-	var waits, firsts, gaps []float64
-	connected := map[string]bool{}
-	ok := map[string]bool{}
+	var firsts, gaps, admission, attach, peerReady, useful, observedGaps []float64
+	connected := map[string]Result{}
+	duplicateAttempts := map[string]bool{}
 	for _, r := range results {
 		if r.SessionID != "" {
-			connected[r.SessionID] = true
-			waits = append(waits, r.QueueWaitMS)
+			if _, seen := connected[r.SessionID]; seen {
+				duplicateAttempts[r.SessionID] = true
+			}
+			connected[r.SessionID] = r
+			admission = append(admission, r.QueueWaitMS)
+		}
+		if w.Transport == "webrtc" && !r.AdmittedAt.IsZero() && !r.UpgradedAt.IsZero() {
+			attach = append(attach, ms(r.UpgradedAt.Sub(r.AdmittedAt)))
+			if !r.PeerReadyAt.IsZero() {
+				peerReady = append(peerReady, ms(r.PeerReadyAt.Sub(r.UpgradedAt)))
+			}
+		}
+		if !r.FirstMediaAt.IsZero() {
+			if !r.FirstInputAt.IsZero() {
+				useful = append(useful, r.FirstUsefulMS)
+			}
+			observedGaps = append(observedGaps, r.MaxGapMS)
+		}
+		if r.StateLost {
+			s.StateLosses++
+		}
+		switch r.Outcome {
+		case OutcomeAbandoned:
+			s.PlannedAbandons++
+			continue
+		case OutcomePlannedDrop:
+			s.PlannedDrops++
+			continue
+		case OutcomeGeneratorLimited, OutcomeCancelled:
+			s.Failures[r.Outcome]++
+			continue
+		}
+		s.Offered++
+		if r.SessionID != "" {
+			s.Admitted++
 		}
 		if r.Outcome == OutcomeOK {
 			s.OK++
-			ok[r.SessionID] = true
 			firsts = append(firsts, r.FirstMediaMS)
 			gaps = append(gaps, r.MaxGapMS)
 		} else {
 			s.Failures[r.Outcome]++
+			if r.Outcome == OutcomeRefused {
+				s.DeniedMinutes += r.PlannedSeconds / 60
+			} else if r.SessionID != "" {
+				s.FailedMinutes += max(0, r.PlannedSeconds-r.HealthySeconds) / 60
+			}
 		}
 	}
-	if s.Total > 0 {
-		s.SuccessRate = float64(s.OK) / float64(s.Total)
+	if s.Offered > 0 {
+		s.SuccessRate = float64(s.OK) / float64(s.Offered)
 	}
-	s.QueueWaitP50MS, s.QueueWaitP95MS = percentile(waits, 0.5), percentile(waits, 0.95)
+	if s.Admitted > 0 {
+		s.AdmittedSuccessRate = float64(s.OK) / float64(s.Admitted)
+	}
+	s.Admission, s.FirstUseful, s.ReceiveGap = distribution(admission), distribution(useful), distribution(observedGaps)
+	s.SignalingAttach, s.PeerReady = distribution(attach), distribution(peerReady)
+	s.QueueWaitP50MS, s.QueueWaitP95MS = s.Admission.P50, s.Admission.P95
 	s.FirstMediaP50MS, s.FirstMediaP95MS = percentile(firsts, 0.5), percentile(firsts, 0.95)
 	s.MaxReceiveGapP95 = percentile(gaps, 0.95)
 	rep.Summary = s
 
 	// Every connected session (whatever its outcome) must be metered exactly once; usage the
 	// harness did not create inside its window is unattributed. Nothing is dropped.
+	rows := map[string]UsageRow{}
 	counts := map[string]int{}
 	successMinutes := 0.0
 	for _, u := range usage {
@@ -114,27 +196,56 @@ func Build(w Workload, sha string, start, end time.Time, results []Result, usage
 			continue
 		}
 		counts[u.SessionID]++
-		if !connected[u.SessionID] && !u.StartedAt.Before(start) && !u.StartedAt.After(end) {
+		rows[u.SessionID] = u
+		if _, offered := connected[u.SessionID]; !offered && !u.StartedAt.Before(start) && !u.StartedAt.After(end) {
 			rep.Usage.Unattributed = append(rep.Usage.Unattributed, u.SessionID)
 		}
-		if ok[u.SessionID] && counts[u.SessionID] == 1 {
-			successMinutes += u.SessionMinutes
-		}
 	}
-	for id := range connected {
+	for id, r := range connected {
 		switch counts[id] {
 		case 0:
 			rep.Usage.Missing = append(rep.Usage.Missing, id)
 		case 1:
+			u := rows[id]
+			if r.ExpectUnconnected && !u.Unconnected {
+				rep.Usage.UnexpectedConnected = append(rep.Usage.UnexpectedConnected, id)
+				continue
+			}
+			if u.Unconnected && (r.Outcome == OutcomeOK || r.Outcome == OutcomePlannedDrop || !r.FirstMediaAt.IsZero()) {
+				rep.Usage.UnexpectedUnconnected = append(rep.Usage.UnexpectedUnconnected, id)
+				continue
+			}
 			rep.Usage.Matched++
+			if u.Reason != "" {
+				if rep.Usage.EndReasons == nil {
+					rep.Usage.EndReasons = map[string]string{}
+				}
+				rep.Usage.EndReasons[id] = u.Reason
+			}
+			if !u.Unconnected && !r.UpgradedAt.IsZero() && !r.ServiceEndedAt.IsZero() {
+				if rep.Usage.ClientDurationDeltaSeconds == nil {
+					rep.Usage.ClientDurationDeltaSeconds = map[string]float64{}
+				}
+				rep.Usage.ClientDurationDeltaSeconds[id] = math.Abs(u.SessionMinutes*60 - r.ServiceEndedAt.Sub(r.UpgradedAt).Seconds())
+			}
+			if r.Outcome == OutcomeOK {
+				successMinutes += u.SessionMinutes
+			}
 		default:
 			rep.Usage.Duplicate = append(rep.Usage.Duplicate, id)
 		}
 	}
+	for id := range duplicateAttempts {
+		rep.Usage.DuplicateAttemptIDs = append(rep.Usage.DuplicateAttemptIDs, id)
+	}
 	sort.Strings(rep.Usage.Missing)
 	sort.Strings(rep.Usage.Duplicate)
+	sort.Strings(rep.Usage.DuplicateAttemptIDs)
 	sort.Strings(rep.Usage.Unattributed)
-	rep.Usage.Clean = len(rep.Usage.Missing)+len(rep.Usage.Duplicate)+len(rep.Usage.Unattributed) == 0
+	sort.Strings(rep.Usage.UnexpectedUnconnected)
+	sort.Strings(rep.Usage.UnexpectedConnected)
+	rep.Usage.Clean = len(rep.Usage.Missing)+len(rep.Usage.Duplicate)+len(rep.Usage.DuplicateAttemptIDs)+len(rep.Usage.Unattributed)+
+		len(rep.Usage.UnexpectedUnconnected)+len(rep.Usage.UnexpectedConnected) == 0
 
 	if allocations != nil {
 		window := end.Sub(start).Hours()

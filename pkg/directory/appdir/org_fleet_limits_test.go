@@ -2,6 +2,8 @@ package appdir
 
 import (
 	"errors"
+	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ func TestQuotaRefusalBoundsEveryLimit(t *testing.T) {
 		{"GPUs exceed", FleetLimits{MaxGPUs: 3}, FleetUsage{GPUs: 2}, "GPUs"},
 		{"cost exactly fits", FleetLimits{MaxHourlyCostMicros: 10_000_000}, FleetUsage{HourlyCostMicros: 5_000_000}, ""},
 		{"cost exceeds", FleetLimits{MaxHourlyCostMicros: 9_999_999}, FleetUsage{HourlyCostMicros: 5_000_000}, "hourly cost"},
+		{"cost sum overflows", FleetLimits{MaxHourlyCostMicros: math.MaxInt64}, FleetUsage{HourlyCostMicros: math.MaxInt64 - 1}, "hourly cost"},
 		{"create rate reached", FleetLimits{MaxCreatesPerMinute: 3}, FleetUsage{CreatesLastMinute: 3}, "creates"},
 		{"create rate below", FleetLimits{MaxCreatesPerMinute: 3}, FleetUsage{CreatesLastMinute: 2}, ""},
 	}
@@ -107,8 +110,70 @@ func TestPgOrgFleetLimitsBoundCreatesIncludingUnsettledAllocations(t *testing.T)
 	}
 	// Clearing every limit removes the row.
 	f.setFleetLimits(FleetLimitsUpdate{MaxAllocations: intp(0), MaxCreatesPerMinute: intp(0)})
-	if fleet, _ := f.s.OrgFleet(f.ctx, f.org); fleet.Limits != (FleetLimits{}) {
+	if fleet, _ := f.s.OrgFleet(f.ctx, f.org); !reflect.DeepEqual(fleet.Limits, FleetLimits{}) {
 		t.Fatalf("cleared limits remain: %+v", fleet.Limits)
+	}
+}
+
+func TestPgGPUTypeLimitIncludesUnsettledAllocationsAcrossClusters(t *testing.T) {
+	f := newPreparedFleet(t)
+	h100 := f.deployPreparedApp(f.key, f.org, "h100-app", "H100")
+	l40s := f.deployPreparedApp(f.key, f.org, "l40s-app", "L40S")
+	f.setFleetLimits(FleetLimitsUpdate{MaxGPUsByType: map[string]*int{"H100": intp(1), "L40S": intp(2)}})
+	cfg := f.alloc.cfg
+	cfg.Cluster = "c2"
+	cfg.ID = "ctl-c2"
+	other, err := NewAllocator(f.ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.provider.mode = "ambiguous_created"
+	first, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, "h100-app", h100, 2)
+	if err != nil || first.State != AllocUnknown {
+		t.Fatalf("ambiguous create: %+v %v", first, err)
+	}
+	creates := f.provider.creates
+	if _, err := other.AllocatePreparedRevision(f.ctx, f.org, "h100-app", h100, 2); !errors.Is(err, ErrOrgQuota) {
+		t.Fatalf("unknown H100 should use quota across clusters: %v", err)
+	}
+	if f.provider.creates != creates {
+		t.Fatal("a quota refusal reached the provider")
+	}
+	f.provider.mode = "ok"
+	if _, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, "l40s-app", l40s, 2); err != nil {
+		t.Fatalf("the H100 cap should allow the other GPU type: %v", err)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.provider.termFails = 1
+	if err := f.alloc.Release(f.ctx, first.ID); err == nil {
+		t.Fatal("expected incomplete H100 termination")
+	}
+	if _, err := other.AllocatePreparedRevision(f.ctx, f.org, "h100-app", h100, 2); !errors.Is(err, ErrOrgQuota) {
+		t.Fatalf("terminating H100 should still use quota: %v", err)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.AllocatePreparedRevision(f.ctx, f.org, "h100-app", h100, 2); !errors.Is(err, ErrOrgQuota) {
+		t.Fatalf("successful terminate request should hold quota until observed: %v", err)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if allocation := state(t, f.alloc, first.ID); allocation.State != AllocTerminated {
+		t.Fatalf("expected provider-confirmed termination, got %+v", allocation)
+	}
+	if _, err := other.AllocatePreparedRevision(f.ctx, f.org, "h100-app", h100, 2); err != nil {
+		t.Fatalf("confirmed release should free quota: %v", err)
+	}
+	f.setFleetLimits(FleetLimitsUpdate{MaxGPUsByType: map[string]*int{"H100": intp(0)}})
+	fleet, err := f.s.OrgFleet(f.ctx, f.org)
+	if err != nil || !reflect.DeepEqual(fleet.Limits.MaxGPUsByType, map[string]int{"L40S": 2}) ||
+		!reflect.DeepEqual(fleet.Usage.GPUsByType, map[string]int{"H100": 1, "L40S": 1}) {
+		t.Fatalf("unexpected operator fleet view: %+v %v", fleet, err)
 	}
 }
 

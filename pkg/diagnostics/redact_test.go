@@ -9,6 +9,7 @@ func TestRedactRemovesKnownCredentials(t *testing.T) {
 	hex64 := strings.Repeat("ab", 32)
 	for _, tc := range []struct{ name, in, leaked string }{
 		{"session grant", "dial with sg_" + hex64 + " now", "sg_" + hex64},
+		{"resume grant", "reattach with rs_" + hex64 + " now", "rs_" + hex64},
 		{"attach ticket", "ticket=wa_" + hex64, hex64},
 		{"agent token", "SEMA_AGENT_TOKEN=at_" + hex64, hex64},
 		{"tenant key", "key sk_" + hex64 + ".", hex64},

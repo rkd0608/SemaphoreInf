@@ -28,7 +28,7 @@ var cliCommands = []cliCommand{
 	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
 	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status"},
 	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
-	{name: "session", summary: "Manage session access", actions: "grant"},
+	{name: "session", summary: "Manage session access and termination", actions: "grant end"},
 	{name: "org", summary: "Manage organizations and membership", actions: "create list members rename member-role member-remove transfer-ownership audit archive archive-status"},
 	{name: "invite", summary: "Manage organization invitations", actions: "create redeem"},
 	{name: "org-key", summary: "Manage organization service keys", actions: "create list revoke"},
@@ -67,7 +67,7 @@ func run(args []string) error {
 	}
 	command := lookupCLICommand(name)
 	if command == nil {
-		return fmt.Errorf("unknown command %q. Run sema-app help", name)
+		return usageError(fmt.Sprintf("unknown command %q. Run sema-app help", name))
 	}
 	options := args[1:]
 	if name == "help" {
@@ -91,7 +91,7 @@ func run(args []string) error {
 			return err
 		}
 		if !slices.Contains(strings.Fields(command.actions), options[0]) {
-			return fmt.Errorf("unknown action %q. Run sema-app help %s", options[0], name)
+			return usageError(fmt.Sprintf("unknown action %q. Run sema-app help %s", options[0], name))
 		}
 	}
 	var err error

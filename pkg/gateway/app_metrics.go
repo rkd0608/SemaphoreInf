@@ -17,8 +17,10 @@ import (
 // organization, app, revision, replica or session identifier.
 const (
 	transportWebSocket        = "websocket"
+	transportResidentResume   = "websocket_resume"
 	transportWebRTCCreate     = "webrtc_create"
 	transportWebRTCSignaling  = "webrtc_signaling"
+	transportWebRTCResume     = "webrtc_resume"
 	outcomeAdmitted           = "admitted"
 	outcomeOther              = "other"
 	setupStageEndpoint        = "endpoint"
@@ -40,7 +42,9 @@ var endReasons = map[string]bool{
 	"closed": true, "client_disconnected": true, "upstream_disconnected": true,
 	"idle_timeout": true, "max_duration": true, "gateway_shutdown": true, "handshake_failed": true,
 	"authority_lost": true, "gateway_lost": true, "replica_lost": true,
-	"attach_timeout": true, "relay_setup_failed": true,
+	"attach_timeout": true, "relay_setup_failed": true, appcontrol.EndedByOrg: true,
+	appcontrol.ResidentClientLost:      true,
+	appcontrol.ResidentPlaybackInvalid: true,
 }
 
 func endReasonLabel(reason string) string {
@@ -74,6 +78,10 @@ func admissionOutcome(err error) string {
 		return "unsupported_protocol"
 	case errors.Is(err, appcontrol.ErrWrongTransport):
 		return "wrong_transport"
+	case errors.Is(err, appcontrol.ErrResidentNotDetached):
+		return "resident_not_detached"
+	case errors.Is(err, appcontrol.ErrResidentStateLost):
+		return "resident_state_lost"
 	case errors.Is(err, appcontrol.ErrRelayUnavailable):
 		return "relay_unavailable"
 	case errors.Is(err, appcontrol.ErrClosed):

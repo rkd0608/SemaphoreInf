@@ -42,7 +42,8 @@ func runCLIAuth(args []string) error {
 	}
 	flags := flag.NewFlagSet("sema-app "+action, flag.ContinueOnError)
 	origin := flags.String("origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL)")
-	if err := flags.Parse(flagsArgs); err != nil {
+	jsonOutput := jsonOutputFlag(flags)
+	if err := parseAutomationFlags(flags, flagsArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -52,7 +53,7 @@ func runCLIAuth(args []string) error {
 		*origin = os.Getenv("SEMA_API_URL")
 	}
 	if flags.NArg() != 0 || !appauth.HTTPSOrigin(*origin) {
-		return errors.New("set --origin or SEMA_API_URL to an exact HTTPS origin")
+		return usageError("set --origin or SEMA_API_URL to an exact HTTPS origin")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -65,11 +66,11 @@ func runCLIAuth(args []string) error {
 	}
 	client := hostedHTTPClient()
 	defer client.CloseIdleConnections()
-	return executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr)
+	return executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr, *jsonOutput)
 }
 
 func executeCLIAuth(ctx context.Context, action, origin string, client *http.Client, credentials cliCredentialStore,
-	openBrowser func(context.Context, string) error, stdout, stderr io.Writer) error {
+	openBrowser func(context.Context, string) error, stdout, stderr io.Writer, jsonOutput bool) error {
 	token, err := credentials.load(ctx, origin)
 	if err != nil && !errors.Is(err, errNoCLICredential) {
 		return err
@@ -90,6 +91,9 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 				return fmt.Errorf("new CLI session saved but revoking the previous session failed: %w", err)
 			}
 		}
+		if jsonOutput {
+			return json.NewEncoder(stdout).Encode(map[string]string{"origin": origin, "status": "signed_in"})
+		}
 		_, err = fmt.Fprintln(stdout, "Signed in to", origin)
 		return err
 	case "logout":
@@ -100,6 +104,9 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 			if err := credentials.remove(ctx, origin); err != nil {
 				return err
 			}
+		}
+		if jsonOutput {
+			return json.NewEncoder(stdout).Encode(map[string]string{"origin": origin, "status": "signed_out"})
 		}
 		_, err = fmt.Fprintln(stdout, "Signed out of", origin)
 		return err
@@ -241,11 +248,14 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errors.New("could not reach the hosted authentication API")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("hosted authentication API returned HTTP %d", resp.StatusCode)
+		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode}
 	}
 	if data != nil {
 		envelope := struct {

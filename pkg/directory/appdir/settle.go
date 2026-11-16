@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
 // settleGatewaySessions ends open sessions owned by gateways matched by where (alias s for the
@@ -15,8 +16,15 @@ func settleGatewaySessions(ctx context.Context, tx pgx.Tx, reason, where string,
 	err := tx.QueryRow(ctx, `
 WITH ended AS (
   UPDATE app_sessions s
-  SET state='ended', end_reason=$1,
-      ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at), LEAST(now(), m.renewed_at))
+  SET state='ended', end_reason=CASE
+        WHEN s.detached_until IS NOT NULL AND s.end_requested_at<=s.detached_until THEN '`+appcontrol.EndedByOrg+`'
+        WHEN s.detached_until=s.resident_expires_at AND $1='`+appcontrol.ResidentGraceExpired+`' THEN 'max_duration'
+        WHEN s.end_requested_at IS NOT NULL AND $1 IN ('attach_timeout','handshake_timeout') THEN '`+appcontrol.EndedByOrg+`'
+        ELSE $1 END,
+      ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at),
+        CASE WHEN s.detached_until IS NOT NULL THEN LEAST(s.detached_until,s.end_requested_at)
+             ELSE LEAST(now(), m.renewed_at, s.reattach_until) END),
+      detached_until=NULL,reattach_until=NULL
   FROM app_members m
   WHERE m.member_id = s.gateway_id AND s.state <> 'ended' AND (`+where+`)
   RETURNING s.session_id, s.tenant_id, s.app, s.replica_id, s.started_at, s.ended_at, s.end_reason, s.upstream_touched
@@ -50,7 +58,9 @@ func settleAgentReplicas(ctx context.Context, tx pgx.Tx, where string, args ...a
 WITH ended AS (
   UPDATE app_sessions s
   SET state='ended', end_reason='replica_lost',
-      ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at), LEAST(now(), a.renewed_at))
+      ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at),
+        LEAST(now(), a.renewed_at, s.detached_until, s.reattach_until, CASE WHEN s.detached_until IS NOT NULL THEN s.end_requested_at END)),
+      detached_until=NULL,reattach_until=NULL
   FROM app_replicas r JOIN app_members a ON a.member_id = r.agent_id
   WHERE s.replica_id = r.replica_id AND s.state <> 'ended' AND (`+where+`)
   RETURNING s.session_id, s.tenant_id, s.app, s.replica_id, s.started_at, s.ended_at, s.end_reason
@@ -91,7 +101,7 @@ func (s *Store) Sweep(ctx context.Context) (SweepResult, error) {
 		return SweepResult{}, err
 	}
 	result.GatewayLost, err = settleGatewaySessions(ctx, tx, "gateway_lost",
-		`(s.gateway_epoch <> m.epoch OR m.expires_at <= now()) AND NOT `+unclaimedAttachment)
+		`(s.gateway_epoch <> m.epoch OR m.expires_at <= now()) AND s.detached_until IS NULL AND NOT `+unclaimedAttachment)
 	if err != nil {
 		return SweepResult{}, err
 	}

@@ -24,8 +24,8 @@ import (
 
 const (
 	realm = "semaphore"
-	// maxGrant bounds one relay's lifetime, matching the longest session.
-	maxGrant = 24 * time.Hour
+	// maxGrant includes the longest session and the initial attach and handshake windows.
+	maxGrant = 24*time.Hour + time.Minute
 	// closedRetention keeps a revoked session's final stats readable for confirmation.
 	closedRetention = 10 * time.Minute
 )
@@ -83,6 +83,7 @@ type Relay struct {
 	closed   bool
 	sessions map[string]*session
 	ports    map[int]string
+	revoked  map[string]time.Time
 }
 
 func New(cfg Config) (*Relay, error) {
@@ -97,7 +98,8 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Relay{cfg: cfg, totals: &relayTotals{}, sessions: map[string]*session{}, ports: map[int]string{}}, nil
+	return &Relay{cfg: cfg, totals: &relayTotals{}, sessions: map[string]*session{}, ports: map[int]string{},
+		revoked: map[string]time.Time{}}, nil
 }
 
 func validSession(id string) bool {
@@ -136,8 +138,13 @@ func (r *Relay) Assign(g Grant) (Assignment, error) {
 		r.totals.closed.Add(1)
 		return Assignment{}, ErrClosed
 	}
+	now = time.Now()
+	if err := validGrant(g, now); err != nil {
+		r.totals.invalidGrant.Add(1)
+		return Assignment{}, err
+	}
 	r.pruneLocked(now)
-	if _, ok := r.sessions[g.Session]; ok {
+	if _, ok := r.sessions[g.Session]; ok || r.revoked[g.Session].After(now) {
 		r.totals.exists.Add(1)
 		return Assignment{}, ErrExists
 	}
@@ -195,6 +202,11 @@ func (r *Relay) pruneLocked(now time.Time) {
 			delete(r.sessions, id)
 		}
 	}
+	for id, deadline := range r.revoked {
+		if !deadline.After(now) {
+			delete(r.revoked, id)
+		}
+	}
 }
 
 // Revoke closes the session's relay and confirms that its listeners, relay sockets and client
@@ -202,6 +214,17 @@ func (r *Relay) pruneLocked(now time.Time) {
 func (r *Relay) Revoke(id string) error {
 	r.mu.Lock()
 	s, ok := r.sessions[id]
+	// A gateway may revoke a potentially assigned relay before a delayed Assign
+	// request arrives. Fence that ID for the maximum lifetime of such a grant.
+	if !ok && validSession(id) {
+		now := time.Now()
+		r.pruneLocked(now)
+		if _, exists := r.revoked[id]; !exists {
+			r.revoked[id] = now.Add(maxGrant)
+		}
+	} else if ok {
+		r.revoked[id] = s.grant.Expires
+	}
 	r.mu.Unlock()
 	if !ok {
 		return nil

@@ -11,10 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/semaphoreinf/platform/pkg/appauth"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 func runOrganizationClient(command string, args []string) error {
@@ -29,6 +34,12 @@ func runOrganizationClient(command string, args []string) error {
 	scopes := flags.String("scopes", "", "comma-separated service key scopes")
 	ttl := flags.Int("ttl-seconds", 0, "service key lifetime, default one day")
 	maxDuration := flags.Int("max-duration-s", 0, "maximum connected session duration for a session grant")
+	sessionID := flags.String("session", "", "session ID for termination")
+	output := jsonOutputFlag(flags)
+	var sessionEndWait time.Duration
+	if command == "session" && verb == "end" {
+		flags.DurationVar(&sessionEndWait, "wait", 0, "maximum wait for session and relay cleanup (e.g. 30s)")
+	}
 	app := flags.String("app", "", "app name allowed to reference the secret")
 	spec := flags.String("spec", "", "spec file for deployment stage")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for deployment stage")
@@ -38,15 +49,18 @@ func runOrganizationClient(command string, args []string) error {
 	operation := flags.String("operation", "", "deployment operation ID")
 	revision := flags.String("revision", "", "app revision ID")
 	secretVersion := flags.String("version", "", "secret version ID to disable")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseAutomationFlags(flags, args[1:]); err != nil {
 		return err
 	}
+	if sessionEndWait < 0 {
+		return usageError("--wait must be nonnegative")
+	}
 	if *artifactID != "" && (command != "deployment" || verb != "stage") {
-		return errors.New("--artifact requires deployment stage")
+		return usageError("--artifact requires deployment stage")
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
 	if base == "" {
-		return errors.New("SEMA_API_URL is required")
+		return usageError("SEMA_API_URL is required")
 	}
 	token := os.Getenv("SEMA_API_KEY")
 	if command == "local-identity" {
@@ -56,7 +70,7 @@ func runOrganizationClient(command string, args []string) error {
 	if *org != "" {
 		root += "/" + url.PathEscape(*org)
 	} else if command != "local-identity" && (command != "org" || (verb != "create" && verb != "list")) {
-		return errors.New("--org is required")
+		return usageError("--org is required")
 	}
 	var method, path string
 	var body any
@@ -71,22 +85,22 @@ func runOrganizationClient(command string, args []string) error {
 		method, path = "GET", root+"/members"
 	case "org rename":
 		if *name == "" {
-			return errors.New("--name is required")
+			return usageError("--name is required")
 		}
 		method, path, body = "PATCH", root, map[string]string{"name": *name}
 	case "org member-role":
 		if *subject == "" || *role == "" {
-			return errors.New("--subject and --role are required")
+			return usageError("--subject and --role are required")
 		}
 		method, path, body = "PUT", root+"/members/"+url.PathEscape(*subject)+"/role", map[string]string{"role": *role}
 	case "org member-remove":
 		if *subject == "" {
-			return errors.New("--subject is required")
+			return usageError("--subject is required")
 		}
 		method, path = "DELETE", root+"/members/"+url.PathEscape(*subject)
 	case "org transfer-ownership":
 		if *subject == "" {
-			return errors.New("--subject is required")
+			return usageError("--subject is required")
 		}
 		method, path, body = "POST", root+"/ownership-transfer", map[string]string{"subject": *subject}
 	case "org audit":
@@ -110,21 +124,26 @@ func runOrganizationClient(command string, args []string) error {
 		}
 		body = key
 	case "session grant":
-		if *app == "" || *maxDuration < 0 || *maxDuration > 86400 {
-			return errors.New("session grant requires --app and an optional --max-duration-s from 1 to 86400")
+		if !appspec.ValidName(*app) || *maxDuration < 0 || *maxDuration > 86400 || flags.NArg() != 0 {
+			return usageError("session grant requires --app and an optional --max-duration-s from 1 to 86400")
 		}
 		method, path = "POST", root+"/apps/"+url.PathEscape(*app)+"/session-grants"
 		body = map[string]int{"max_duration_s": *maxDuration}
+	case "session end":
+		if !appspec.ValidName(*app) || !appcontrol.ValidSessionID(*sessionID) || flags.NArg() != 0 {
+			return usageError("session end requires --app and --session with a 32-character session ID")
+		}
+		method, path = "POST", root+"/apps/"+url.PathEscape(*app)+"/sessions/"+*sessionID+"/end"
 	case "org-key list":
 		method, path = "GET", root+"/keys"
 	case "org-key revoke":
 		if *keyID == "" {
-			return errors.New("--key is required")
+			return usageError("--key is required")
 		}
 		method, path = "DELETE", root+"/keys/"+url.PathEscape(*keyID)
 	case "org-secret create":
 		if *app == "" || *name == "" {
-			return errors.New("--app and --name are required")
+			return usageError("--app and --name are required")
 		}
 		const maxValue = 16 << 10
 		value, err := io.ReadAll(io.LimitReader(os.Stdin, maxValue+1))
@@ -138,12 +157,12 @@ func runOrganizationClient(command string, args []string) error {
 		body = map[string]string{"app": *app, "value": string(value)}
 	case "org-secret disable":
 		if *app == "" || *secretVersion == "" {
-			return errors.New("--app and --version are required")
+			return usageError("--app and --version are required")
 		}
 		method, path = "POST", root+"/apps/"+url.PathEscape(*app)+"/secret-versions/"+url.PathEscape(*secretVersion)+"/disable"
 	case "deployment stage":
 		if *spec == "" || *idempotencyKey == "" {
-			return errors.New("--spec and --idempotency-key are required")
+			return usageError("--spec and --idempotency-key are required")
 		}
 		data, err := os.ReadFile(*spec)
 		if err != nil {
@@ -153,7 +172,7 @@ func runOrganizationClient(command string, args []string) error {
 			Name string `json:"name"`
 		}
 		if err := json.Unmarshal(data, &parsed); err != nil || parsed.Name == "" {
-			return errors.New("spec must be JSON with a name")
+			return usageError("spec must be JSON with a name")
 		}
 		payload := map[string]any{"spec": json.RawMessage(data)}
 		if *artifactID != "" {
@@ -168,13 +187,13 @@ func runOrganizationClient(command string, args []string) error {
 		method, path, body = "POST", root+"/apps/"+url.PathEscape(parsed.Name)+"/deployments", payload
 	case "deployment list", "deployment status", "deployment cancel", "deployment promote", "deployment revision", "deployment rollback":
 		if *app == "" {
-			return errors.New("--app is required")
+			return usageError("--app is required")
 		}
 		method, path = "GET", root+"/apps/"+url.PathEscape(*app)+"/deployments"
 		switch verb {
 		case "status", "cancel", "promote":
 			if *operation == "" {
-				return errors.New("--operation is required")
+				return usageError("--operation is required")
 			}
 			path += "/" + url.PathEscape(*operation)
 			if verb != "status" {
@@ -182,12 +201,12 @@ func runOrganizationClient(command string, args []string) error {
 			}
 		case "revision", "rollback":
 			if *revision == "" {
-				return errors.New("--revision is required")
+				return usageError("--revision is required")
 			}
 			path = root + "/apps/" + url.PathEscape(*app) + "/revisions/" + url.PathEscape(*revision)
 			if verb == "rollback" {
 				if *idempotencyKey == "" {
-					return errors.New("--idempotency-key is required")
+					return usageError("--idempotency-key is required")
 				}
 				method, path = "POST", path+"/rollback"
 			}
@@ -201,29 +220,95 @@ func runOrganizationClient(command string, args []string) error {
 		}
 		return callLocalOrganizationAPI(method, base, path, token, body, *idempotencyKey)
 	}
-	return callOrganizationAPI(method, base, path, token, body, *idempotencyKey, osCLICredentials{})
+	return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{
+		json: *output, deploymentStatus: command == "deployment" && verb == "status",
+		sessionEndWait: sessionEndWait, idempotencyKey: *idempotencyKey,
+	}, osCLICredentials{})
 }
 
-func callOrganizationAPI(method, base, path, token string, body any, idempotencyKey string, credentials cliCredentialStore) error {
-	client, token, err := organizationAPIClient(context.Background(), base, token, credentials)
+type orgAPIOptions struct {
+	json, deploymentStatus bool
+	sessionEndWait         time.Duration
+	idempotencyKey         string
+}
+
+func callOrganizationAPI(method, base, path, token string, body any, opts orgAPIOptions, credentials cliCredentialStore) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	timeout := opts.sessionEndWait
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, token, err := organizationAPIClient(ctx, base, token, credentials)
 	if err != nil {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	return apiCallWithClient(client, method, base+path, token, body, idempotencyKey)
+	for {
+		data, err := requestCLIAPI(ctx, client, method, base+path, token, body, opts.idempotencyKey, true)
+		if err != nil {
+			return err
+		}
+		if opts.json && !json.Valid(data) {
+			return errors.New("organization API did not return JSON")
+		}
+		if opts.sessionEndWait > 0 {
+			var receipt struct {
+				Data struct {
+					Phase string `json:"phase"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(data, &receipt) != nil || (receipt.Data.Phase != "ending" && receipt.Data.Phase != "ended") {
+				return errors.New("organization API did not return a session end receipt")
+			}
+			if receipt.Data.Phase == "ending" {
+				if err := waitForSessionEndPoll(ctx); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if err := printCLIResult(data); err != nil {
+			return err
+		}
+		if opts.deploymentStatus {
+			var result struct {
+				Data struct {
+					State string `json:"state"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(data, &result) == nil && result.Data.State == "failed" {
+				return errors.New("deployment operation failed")
+			}
+		}
+		return nil
+	}
+}
+
+func waitForSessionEndPoll(ctx context.Context) error {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for session end: %w", ctx.Err())
+	}
 }
 
 func organizationAPIClient(ctx context.Context, base, token string, credentials cliCredentialStore) (*http.Client, string, error) {
 	u, err := url.Parse(base)
 	if err == nil && net.ParseIP(u.Hostname()).IsLoopback() && (u.Scheme == "http" || token != "") {
 		if token == "" {
-			return nil, "", errors.New("SEMA_API_KEY is required for local organization commands")
+			return nil, "", fmt.Errorf("%w: SEMA_API_KEY is required for local organization commands", errNoOrganizationCredential)
 		}
 		client, err := localOrganizationHTTPClient(base)
 		return client, token, err
 	}
 	if !appauth.HTTPSOrigin(base) {
-		return nil, "", errors.New("organization commands require a hosted HTTPS origin or a numeric loopback SEMA_API_URL")
+		return nil, "", usageError("organization commands require a hosted HTTPS origin or a numeric loopback SEMA_API_URL")
 	}
 	if token == "" {
 		token, err = credentials.load(ctx, base)
@@ -231,7 +316,7 @@ func organizationAPIClient(ctx context.Context, base, token string, credentials 
 			return nil, "", err
 		}
 	} else if !strings.HasPrefix(token, "svc_") {
-		return nil, "", errors.New("hosted SEMA_API_KEY must be a scoped organization service key")
+		return nil, "", fmt.Errorf("%w: hosted SEMA_API_KEY must be a scoped organization service key", errNoOrganizationCredential)
 	}
 	return hostedHTTPClient(), token, nil
 }

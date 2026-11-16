@@ -41,6 +41,14 @@ type Lease struct {
 	Ingress *IngressTarget
 	// ICEAddress is the worker WebRTC ICE address (host:port, UDP), the only media relay peer.
 	ICEAddress string
+	// RelayID identifies a replacement WebRTC attachment's relay.
+	RelayID string
+	// AttachmentEpoch is set only for an opt-in resident session.
+	AttachmentEpoch    int64
+	ResumeGrant        string `json:"-"`
+	ResidentExpiresAt  time.Time
+	PlaybackAccounting bool
+	PlaybackBoundary   *ResidentPlaybackBoundary `json:"-"`
 }
 
 // IngressTarget binds the gateway-to-worker hop to the admitted allocation epoch and replica

@@ -162,7 +162,7 @@ func joinTx(ctx context.Context, tx pgx.Tx, kind, id, address string, ttl time.D
 	case oldKind != kind:
 		return Member{}, errors.New("appdir: member id registered with another kind")
 	case kind == KindGateway:
-		if _, err := settleGatewaySessions(ctx, tx, "gateway_lost", `s.gateway_id=$2 AND NOT `+unclaimedAttachment, id); err != nil {
+		if _, err := settleGatewaySessions(ctx, tx, "gateway_lost", `s.gateway_id=$2 AND s.detached_until IS NULL AND NOT `+unclaimedAttachment, id); err != nil {
 			return Member{}, err
 		}
 	case kind == KindAgent:

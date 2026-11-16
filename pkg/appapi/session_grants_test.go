@@ -20,8 +20,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
+	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
 func TestSessionGrantGatewayFixture(t *testing.T) {
@@ -91,7 +93,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql",
 		migrations+"0011_app_deployment_revisions.sql", migrations+"0024_app_revision_image_identity.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
-		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql"); err != nil {
+		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -189,7 +191,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 		return owner, root
 	}
 	owner, root := setup("grant-echo")
-	_, foreign := setup("foreign-echo")
+	foreignOwner, foreign := setup("foreign-echo")
 	const app = "grant-echo"
 	appPath := root + "/apps/" + app
 	grantPath := appPath + "/session-grants"
@@ -329,8 +331,14 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 	object(http.MethodDelete, root+"/keys/"+revokingKey["id"].(string), owner, nil, http.StatusOK)
 	expect(<-results, http.StatusUnauthorized)
 	awaitCount("SELECT count(*) FROM app_waiters", 0)
+	object(http.MethodPut, limitsPath, owner, map[string]int{"max_queued": 1}, http.StatusUnauthorized)
+	object(http.MethodPut, limitsPath, admin, map[string]int{"max_queued": -1}, http.StatusBadRequest)
+	object(http.MethodPut, limitsPath, admin, map[string]int{"max_queued": 1}, http.StatusOK)
 	go func() { results <- dial(gateways[1], path, bearer(reusable)) }()
 	awaitCount("SELECT count(*) FROM app_waiters", 1)
+	expect(dial(gateways[0], path, bearer(mint(issuer))), http.StatusTooManyRequests)
+	awaitCount("SELECT count(*) FROM app_waiters", 1)
+	object(http.MethodPut, limitsPath, admin, map[string]int{"max_queued": 0}, http.StatusOK)
 	object(http.MethodPost, appPath+"/pause", owner, nil, http.StatusOK)
 	expect(<-results, http.StatusServiceUnavailable)
 	object(http.MethodPost, appPath+"/resume", owner, nil, http.StatusOK)
@@ -479,6 +487,77 @@ SELECT (SELECT replica_id FROM app_sessions WHERE session_id=$1),
 	object(http.MethodPut, limitsPath, admin, map[string]any{"app": app, "max_duration_s": 0}, http.StatusOK)
 	object(http.MethodPut, limitsPath, admin, map[string]int{"max_duration_s": 0}, http.StatusOK)
 	awaitCount("SELECT count(*) FROM app_org_session_limits", 0)
+
+	// The control API may be served separately from the gateway that owns the session.
+	// Revoking its app-scoped issuer, or having an ID, never gives permission to kill it.
+	endKey := object(http.MethodPost, root+"/keys", owner, map[string]any{
+		"name": "session supervisor", "scopes": []string{"sessions:end"}, "app": app,
+	}, http.StatusCreated)["token"].(string)
+	object(http.MethodPost, root+"/keys", owner, map[string]any{
+		"name": "unbound", "scopes": []string{"sessions:end"},
+	}, http.StatusBadRequest)
+	object(http.MethodPost, grantPath, endKey, map[string]any{}, http.StatusForbidden)
+	if err := store.Migrate(ctx, migrations+"0017_app_session_grants.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0048_org_session_end.sql"); err != nil {
+		t.Fatalf("replay migrations with a session end key: %v", err)
+	}
+	active, activeID, err := sessionclient.DialWebSocket(ctx, gateways[1]+path, mint(issuer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.CloseNow()
+	endSuffix := "/sessions/" + activeID + "/end"
+	endPath := appPath + endSuffix
+	object(http.MethodPost, endPath, issuer, nil, http.StatusForbidden)
+	object(http.MethodPost, endPath, foreignOwner, nil, http.StatusNotFound)
+	object(http.MethodPost, foreign+"/apps/foreign-echo"+endSuffix, endKey, nil, http.StatusNotFound)
+	object(http.MethodPost, root+"/apps/foreign-echo"+endSuffix, endKey, nil, http.StatusNotFound)
+	echo(active, "candidate:echo")
+
+	var requested map[string]any
+	if binary := os.Getenv("SEMA_TEST_APP_BINARY"); binary != "" {
+		api := httptest.NewServer(handler)
+		defer api.Close()
+		cmd := exec.CommandContext(ctx, binary, "session", "end", "--org", strings.TrimPrefix(root, "/v1/orgs/"),
+			"--app", app, "--session", activeID, "--output", "json")
+		cmd.Env = append(os.Environ(), "SEMA_API_URL="+api.URL, "SEMA_API_KEY="+endKey)
+		var receipt struct {
+			Data map[string]any `json:"data"`
+		}
+		if out, err := cmd.Output(); err != nil || json.Unmarshal(out, &receipt) != nil {
+			t.Fatalf("compiled session end failed: %v", err)
+		}
+		requested = receipt.Data
+	} else {
+		requested = object(http.MethodPost, endPath, endKey, nil, http.StatusAccepted)
+	}
+	if requested["phase"] != "ending" || requested["session_id"] != activeID || requested["requested_at"] == nil {
+		t.Fatalf("end request: %v", requested)
+	}
+	closing, done := context.WithTimeout(ctx, 3*time.Second)
+	_, _, readErr = active.Read(closing)
+	done()
+	var ended websocket.CloseError
+	if !errors.As(readErr, &ended) || ended.Code != websocket.StatusNormalClosure || ended.Reason != appcontrol.EndedByOrg {
+		t.Fatalf("session did not receive organization close: %v", readErr)
+	}
+	if state, reason := sessionclient.CloseOutcome(readErr); state != sessionclient.Disconnected || reason != appcontrol.EndedByOrg {
+		t.Fatalf("reference client reported %s/%s", state, reason)
+	}
+	awaitCount("SELECT count(*) FROM app_usage WHERE reason='ended_by_org'", 1)
+	finished := object(http.MethodPost, endPath, owner, nil, http.StatusOK)
+	if finished["phase"] != "ended" || finished["end_reason"] != appcontrol.EndedByOrg || finished["requested_at"] != requested["requested_at"] {
+		t.Fatalf("end retry: %v", finished)
+	}
+	awaitCount("SELECT count(*) FROM app_org_audit WHERE action='session.end_requested'", 1)
+	awaitCount("SELECT coalesce(sum(held),0)::int FROM app_replicas", 0)
+	if binary := os.Getenv("SEMA_TEST_APP_BINARY"); binary != "" {
+		org := strings.TrimPrefix(root, "/v1/orgs/")
+		reader, err := store.IssueOrgAppReadKey(ctx, owner, org, app, "load usage reader", []string{appdir.OrgReadUsage}, 600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testCompiledWebSocketLoad(t, ctx, handler, binary, gateways[1]+path, org, app, issuer, reader.Token)
+	}
 
 	if _, err := store.Sweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)

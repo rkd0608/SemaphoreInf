@@ -32,24 +32,32 @@ type GatewayConfig struct {
 }
 
 type gatewaySession struct {
-	member  Member
-	granted bool
+	member          Member
+	granted         bool
+	attachmentEpoch int64
 	// relayed sessions have a WebRTC media relay to revoke when they end.
 	relayed bool
 	cancel  context.CancelCauseFunc
+	pending *gatewayRelease // guarded by Gateway.mu
+}
+
+type gatewayRelease struct {
+	reason  string
+	touched bool
 }
 
 // Gateway implements the proxy's AppAuthority against the durable directory. Session
 // liveness is the gateway's lease: if it cannot renew in time, it closes every client itself.
 type Gateway struct {
-	cfg         GatewayConfig
-	probing     atomic.Bool
-	reconciling atomic.Bool
-	mu          sync.Mutex
-	member      Member
-	fenced      bool
-	sessions    map[string]*gatewaySession
-	keys        map[string]cachedKey
+	cfg          GatewayConfig
+	probing      atomic.Bool
+	reconciling  atomic.Bool
+	residentEnds atomic.Bool
+	mu           sync.Mutex
+	member       Member
+	fenced       bool
+	sessions     map[string]*gatewaySession
+	keys         map[string]cachedKey
 }
 
 type cachedKey struct {
@@ -170,6 +178,9 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 	if err == nil {
 		err = checkTransport(spec, claim)
 	}
+	if err == nil {
+		err = g.checkResident(spec, claim)
+	}
 	if err != nil {
 		return appcontrol.Lease{}, Member{}, err
 	}
@@ -196,7 +207,7 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 				a, err = g.cfg.Store.admit(ctx, member, tenant, app, rec.SpecSHA256, true, claim)
 			}
 		}
-		if errors.Is(err, appcontrol.ErrSessionGrant) || errors.Is(err, appcontrol.ErrSessionQuota) {
+		if errors.Is(err, appcontrol.ErrSessionGrant) || errors.Is(err, appcontrol.ErrSessionQuota) || errors.Is(err, appcontrol.ErrQueueFull) {
 			return appcontrol.Lease{}, Member{}, err
 		}
 		if errors.Is(err, errAppUnavailable) {
@@ -213,6 +224,9 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			if err == nil {
 				err = checkTransport(spec, claim)
 			}
+			if err == nil {
+				err = g.checkResident(spec, claim)
+			}
 			if err != nil {
 				return appcontrol.Lease{}, Member{}, err
 			}
@@ -220,10 +234,14 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		}
 		if err == nil {
 			attach := claim != nil && claim.attach != nil
+			var attachmentEpoch int64
+			if spec.Session.ResidentReconnect {
+				attachmentEpoch = 1
+			}
 			if !attach {
 				// An unattached WebRTC session is relayed by the gateway that claims it.
 				g.mu.Lock()
-				g.sessions[a.SessionID] = &gatewaySession{member: member, granted: claim != nil}
+				g.sessions[a.SessionID] = &gatewaySession{member: member, granted: claim != nil, attachmentEpoch: attachmentEpoch}
 				g.mu.Unlock()
 			}
 			maxDuration := time.Duration(spec.Session.MaxDurationS) * time.Second
@@ -231,7 +249,12 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 				maxDuration = min(maxDuration, claim.maxDuration)
 			}
 			a.TenantID, a.App = tenant, app
-			return leaseFor(a, time.Duration(spec.Session.IdleTimeoutS)*time.Second, maxDuration), member, nil
+			lease := leaseFor(a, time.Duration(spec.Session.IdleTimeoutS)*time.Second, maxDuration)
+			lease.PlaybackAccounting = spec.Session.PlaybackAccounting
+			if spec.Session.ResidentReconnect {
+				lease.AttachmentEpoch, lease.ResumeGrant = attachmentEpoch, claim.resumeGrant
+			}
+			return lease, member, nil
 		}
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
 			return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", err)
@@ -241,8 +264,16 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		}
 		// Record demand once, so the scaler can add capacity while this session waits.
 		if waiter == "" && ok && errors.Is(err, ErrNoCapacity) {
-			if id, werr := g.cfg.Store.AddWaiter(ctx, member, app, g.cfg.QueueTimeout+5*time.Second); werr == nil {
+			id, werr := g.cfg.Store.AddWaiter(ctx, member, app, g.cfg.QueueTimeout+5*time.Second)
+			switch {
+			case errors.Is(werr, appcontrol.ErrQueueFull):
+				return appcontrol.Lease{}, Member{}, werr
+			case errors.Is(werr, errAppUnavailable):
+				return appcontrol.Lease{}, Member{}, appcontrol.ErrUnknownApp
+			case werr == nil:
 				waiter = id
+			case !errors.Is(werr, ErrFenced):
+				return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", werr)
 			}
 		}
 		select {
@@ -263,38 +294,91 @@ func (g *Gateway) session(id string) (*gatewaySession, bool) {
 // BeginUpstream fences and records a dial before it can reach a replica.
 func (g *Gateway) BeginUpstream(ctx context.Context, lease appcontrol.Lease, dialTimeout time.Duration) error {
 	s, ok := g.session(lease.SessionID)
-	if !ok {
+	if !ok || s.attachmentEpoch != lease.AttachmentEpoch {
 		return ErrFenced
 	}
-	return g.cfg.Store.beginUpstream(ctx, s.member, lease.SessionID, s.granted, dialTimeout)
+	return g.cfg.Store.beginUpstream(ctx, s.member, lease.SessionID, s.attachmentEpoch, s.granted, dialTimeout)
 }
 
 // Connected starts the usage clock.
 func (g *Gateway) Connected(ctx context.Context, lease appcontrol.Lease) error {
 	s, ok := g.session(lease.SessionID)
-	if !ok {
+	if !ok || s.attachmentEpoch != lease.AttachmentEpoch {
 		return ErrFenced
 	}
-	return g.cfg.Store.connected(ctx, s.member, lease.SessionID, s.granted)
+	if lease.AttachmentEpoch > 1 {
+		return g.cfg.Store.confirmReattach(ctx, s.member, lease)
+	}
+	return g.cfg.Store.connected(ctx, s.member, lease.SessionID, s.granted, lease.MaxDuration)
 }
 
 // Release ends the session exactly once in the directory.
 func (g *Gateway) Release(ctx context.Context, lease appcontrol.Lease, reason string, touched bool) error {
 	s, ok := g.session(lease.SessionID)
-	if !ok {
+	if !ok || s.attachmentEpoch != lease.AttachmentEpoch {
 		return nil
 	}
-	err := g.cfg.Store.Release(ctx, s.member, lease.SessionID, reason, touched)
+	relayClosed := false
+	if lease.AttachmentEpoch > 0 && (touched || lease.AttachmentEpoch > 1) {
+		var detachErr error
+		if reason == appcontrol.ResidentClientLost {
+			if s.relayed {
+				if err := g.revokeRelay(ctx, lease); err != nil {
+					g.cfg.Logger.Warn("resident relay closure unconfirmed", "session", lease.SessionID, "error", err)
+				} else {
+					relayClosed = true
+				}
+			}
+			var detached bool
+			if !s.relayed || relayClosed {
+				detached, detachErr = g.detachResident(ctx, lease, s.member)
+			}
+			if detached {
+				g.mu.Lock()
+				if g.sessions[lease.SessionID] == s {
+					delete(g.sessions, lease.SessionID)
+				}
+				g.mu.Unlock()
+				return nil
+			}
+			reason = appcontrol.ResidentDetachFailed
+		}
+		if detachErr == nil {
+			reason = g.endResident(ctx, lease, reason)
+		}
+	}
+	err := g.cfg.Store.releaseAttachment(ctx, s.member, lease.SessionID, s.attachmentEpoch, reason, touched)
 	g.mu.Lock()
-	delete(g.sessions, lease.SessionID)
+	if err == nil || errors.Is(err, ErrFenced) {
+		if g.sessions[lease.SessionID] == s {
+			delete(g.sessions, lease.SessionID)
+		}
+	} else {
+		// The proxy has closed both connections. Preserve the settlement intent until
+		// a renewal tick can retry it, or the directory fences this gateway.
+		s.pending = &gatewayRelease{reason: reason, touched: touched}
+	}
 	g.mu.Unlock()
-	if err == nil && s.relayed {
+	if err == nil && s.relayed && !relayClosed {
 		// Revoke at once; if the relay cannot confirm, reconciliation retries.
-		if rerr := g.revokeRelay(ctx, lease.SessionID); rerr != nil {
+		if rerr := g.revokeRelay(ctx, lease); rerr != nil {
 			g.cfg.Logger.Warn("relay revocation deferred to reconciliation", "session", lease.SessionID, "error", rerr)
 		}
 	}
+	if errors.Is(err, ErrFenced) && lease.AttachmentEpoch > 0 {
+		return nil
+	}
 	return err
+}
+
+func (g *Gateway) endResident(ctx context.Context, lease appcontrol.Lease, reason string) string {
+	if err := g.residentCommand(ctx, lease, appcontrol.ResidentEnd); err != nil {
+		g.cfg.Logger.Warn("resident end unconfirmed; recycle required", "session", lease.SessionID)
+		if reason != appcontrol.ResidentDetachFailed && reason != appcontrol.ResidentReattachFailed && reason != "handshake_failed" {
+			return appcontrol.ResidentEndFailed
+		}
+	}
+	return reason
 }
 
 // Watch derives the relay context; the directory can end it with an explicit reason.
@@ -302,9 +386,11 @@ func (g *Gateway) Watch(ctx context.Context, lease appcontrol.Lease) (context.Co
 	watched, cancel := context.WithCancelCause(ctx)
 	g.mu.Lock()
 	fenced := g.fenced
-	if s, ok := g.sessions[lease.SessionID]; ok {
+	if s, ok := g.sessions[lease.SessionID]; ok && s.attachmentEpoch == lease.AttachmentEpoch {
 		s.cancel = cancel
 		fenced = fenced || s.member.Epoch != g.member.Epoch
+	} else if lease.AttachmentEpoch > 0 {
+		fenced = true
 	}
 	g.mu.Unlock()
 	if fenced {
@@ -357,6 +443,15 @@ func (g *Gateway) Run(ctx context.Context) error {
 			}
 		}
 		g.closeEnded(ctx, member)
+		g.retryReleases(ctx)
+		if g.cfg.SessionGrants && g.cfg.Ingress != nil && g.residentEnds.CompareAndSwap(false, true) {
+			go func() {
+				defer g.residentEnds.Store(false)
+				if err := g.finishDetached(ctx); err != nil && ctx.Err() == nil {
+					g.cfg.Logger.Warn("resident detached settlement incomplete", "error", err)
+				}
+			}()
+		}
 		if g.cfg.Relays != nil && g.reconciling.CompareAndSwap(false, true) {
 			// Relay calls go over the network; they must never delay lease renewal.
 			go func() {
@@ -405,12 +500,12 @@ func (g *Gateway) closeEnded(ctx context.Context, member Member) {
 	g.mu.Lock()
 	ids := make([]string, 0, len(g.sessions))
 	for id, s := range g.sessions {
-		if s.member.Epoch == member.Epoch {
+		if s.member.Epoch == member.Epoch && s.pending == nil {
 			ids = append(ids, id)
 		}
 	}
 	g.mu.Unlock()
-	ended, err := g.cfg.Store.Ended(ctx, member, ids)
+	ended, err := g.cfg.Store.sessionClosures(ctx, member, ids, true)
 	if err != nil {
 		return
 	}
@@ -420,6 +515,41 @@ func (g *Gateway) closeEnded(ctx context.Context, member Member) {
 		if s, ok := g.sessions[id]; ok && s.cancel != nil {
 			s.cancel(appcontrol.SessionEnded{Reason: reason})
 		}
+	}
+}
+
+func (g *Gateway) retryReleases(ctx context.Context) {
+	type releaseAttempt struct {
+		session *gatewaySession
+		gatewayRelease
+	}
+	g.mu.Lock()
+	var pending map[string]releaseAttempt
+	for id, session := range g.sessions {
+		if session.pending != nil {
+			if pending == nil {
+				pending = make(map[string]releaseAttempt)
+			}
+			pending[id] = releaseAttempt{session: session, gatewayRelease: *session.pending}
+		}
+	}
+	g.mu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	call, cancel := context.WithTimeout(ctx, g.cfg.TTL/3)
+	defer cancel()
+	for id, attempt := range pending {
+		err := g.cfg.Store.releaseAttachment(call, attempt.session.member, id, attempt.session.attachmentEpoch, attempt.reason, attempt.touched)
+		if err != nil && !errors.Is(err, ErrFenced) {
+			g.cfg.Logger.Warn("session settlement retry failed", "session", id, "error", err)
+			return
+		}
+		g.mu.Lock()
+		if g.sessions[id] == attempt.session {
+			delete(g.sessions, id)
+		}
+		g.mu.Unlock()
 	}
 }
 

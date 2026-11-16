@@ -84,7 +84,8 @@ UPDATE app_replicas r SET state='retiring',updated_at=now()
 WHERE r.replica_id=$1 AND r.agent_id=$2 AND r.agent_epoch=$3 AND r.org_revision_id IS NOT NULL
  AND r.held=0 AND r.state IN ('starting','ready','draining','recycling')
  AND NOT COALESCE((
-  SELECT a.state='running' AND NOT a.orphan AND g.state='active' AND s.admission_mode<>'suspended'
+  SELECT a.state='running' AND NOT a.orphan AND a.release_requested_at IS NULL
+     AND g.state='active' AND s.admission_mode<>'suspended'
      AND r.org_revision_id=a.org_revision_id AND r.org_revision_id IN (s.active_revision_id,s.desired_revision_id)
   FROM app_allocations a
   JOIN app_registry g ON g.app=r.app AND g.tenant_id=a.org_id
@@ -136,6 +137,7 @@ type PreparedWorkerStatus struct {
 	Phase               string                  `json:"phase"`
 	AllocationState     string                  `json:"allocation_state"`
 	AllocationUpdatedAt time.Time               `json:"allocation_updated_at"`
+	ReleaseRequestedAt  *time.Time              `json:"release_requested_at,omitempty"`
 	ChallengeExpiresAt  *time.Time              `json:"challenge_expires_at,omitempty"`
 	CredentialExpiresAt *time.Time              `json:"credential_expires_at,omitempty"`
 	ArtifactGrantsAt    *time.Time              `json:"artifact_grants_issued_at,omitempty"`
@@ -175,7 +177,7 @@ func (s *Store) PreparedWorkerStatus(ctx context.Context, id string) (PreparedWo
 	st := PreparedWorkerStatus{Allocation: id, Replicas: []PreparedReplicaStatus{}}
 	var redeemed bool
 	err := s.pool.QueryRow(ctx, `
-SELECT a.org_id,a.app,a.org_revision_id,a.state,a.updated_at,a.inner_cleanup,
+SELECT a.org_id,a.app,a.org_revision_id,a.state,a.updated_at,a.inner_cleanup,a.release_requested_at,
  e.challenge_expires_at,e.credential_expires_at,e.artifact_grants_issued_at,e.artifact_verified_at,
  e.agent_epoch,e.artifact_verified_epoch,e.credential_hash IS NOT NULL,
  CASE WHEN m.epoch=e.agent_epoch THEN m.expires_at END,
@@ -184,7 +186,7 @@ FROM app_allocations a
 LEFT JOIN app_worker_enrollment e ON e.allocation_id=a.allocation_id AND e.provider_ref=a.provider_ref
 LEFT JOIN app_members m ON m.member_id=a.allocation_id
 WHERE a.allocation_id=$1 AND a.org_revision_id IS NOT NULL`, id).Scan(
-		&st.Organization, &st.App, &st.Revision, &st.AllocationState, &st.AllocationUpdatedAt, &st.InnerCleanup,
+		&st.Organization, &st.App, &st.Revision, &st.AllocationState, &st.AllocationUpdatedAt, &st.InnerCleanup, &st.ReleaseRequestedAt,
 		&st.ChallengeExpiresAt, &st.CredentialExpiresAt, &st.ArtifactGrantsAt, &st.ArtifactVerifiedAt,
 		&st.AgentEpoch, &st.VerifiedEpoch, &redeemed, &st.LeaseExpiresAt, &st.LeaseLive)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -236,6 +238,9 @@ ORDER BY agent_epoch DESC,updated_at DESC,replica_id LIMIT 16`, id)
 func preparedPhase(st PreparedWorkerStatus, redeemed bool) string {
 	switch st.AllocationState {
 	case AllocIntent, AllocUnknown:
+		if st.ReleaseRequestedAt != nil {
+			return "release_requested"
+		}
 		return "booting"
 	case AllocTerminating:
 		return "cleanup_pending"
@@ -243,6 +248,9 @@ func preparedPhase(st PreparedWorkerStatus, redeemed bool) string {
 		return "stopped"
 	case AllocFailed:
 		return "failed"
+	}
+	if st.ReleaseRequestedAt != nil {
+		return "draining"
 	}
 	switch {
 	case !redeemed:

@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,12 +21,18 @@ type AppWebRTCAuthority interface {
 	AttachWebRTC(ctx context.Context, ticket, app, sessionID string) (appcontrol.Lease, error)
 }
 
+type appWebRTCResumeAuthority interface {
+	ResumeWebRTC(ctx context.Context, app, sessionID, grant string) (appcontrol.WebRTCSession, error)
+}
+
 type routeKind int
 
 const (
 	routeSessions routeKind = iota
 	routeWebRTCCreate
 	routeWebRTCSignaling
+	routeResidentResume
+	routeWebRTCResume
 )
 
 type appRoute struct {
@@ -54,15 +59,14 @@ func parseAppRoute(path string) (appRoute, bool) {
 		return appRoute{kind: routeSessions, app: parts[0]}, true
 	case len(parts) == 2 && parts[1] == "webrtc-sessions":
 		return appRoute{kind: routeWebRTCCreate, app: parts[0]}, true
-	case len(parts) == 4 && parts[1] == "webrtc-sessions" && parts[3] == "signaling" && validSessionID(parts[2]):
+	case len(parts) == 4 && parts[1] == "webrtc-sessions" && parts[3] == "signaling" && appcontrol.ValidSessionID(parts[2]):
 		return appRoute{kind: routeWebRTCSignaling, app: parts[0], session: parts[2]}, true
+	case len(parts) == 4 && parts[1] == "webrtc-sessions" && parts[3] == "resume" && appcontrol.ValidSessionID(parts[2]):
+		return appRoute{kind: routeWebRTCResume, app: parts[0], session: parts[2]}, true
+	case len(parts) == 4 && parts[1] == "sessions" && parts[3] == "resume" && appcontrol.ValidSessionID(parts[2]):
+		return appRoute{kind: routeResidentResume, app: parts[0], session: parts[2]}, true
 	}
 	return appRoute{}, false
-}
-
-func validSessionID(id string) bool {
-	_, err := hex.DecodeString(id)
-	return len(id) == 32 && err == nil && strings.ToLower(id) == id
 }
 
 func signalingPath(app, session string) string {
@@ -76,12 +80,18 @@ type webrtcSessionResponse struct {
 	AttachExpiresAt time.Time                   `json:"attach_expires_at"`
 	ICE             appcontrol.ICEConfiguration `json:"ice_configuration"`
 	MaxDurationS    int                         `json:"max_duration_s"`
+	ResumeGrant     string                      `json:"resume_grant,omitempty"`
 }
 
 // serveWebRTCCreate redeems a session grant (bearer header only) for a WebRTC app. Every
 // check runs before the grant is redeemed. The response carries a bearer credential, so it
 // is never cached.
-func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter, r *http.Request, app string) {
+func (p *AppProxy) serveWebRTCAdmission(ctx context.Context, w http.ResponseWriter, r *http.Request, route appRoute) {
+	transport := transportWebRTCCreate
+	credentialPrefix := appcontrol.SessionGrantPrefix
+	if route.kind == routeWebRTCResume {
+		transport, credentialPrefix = transportWebRTCResume, appcontrol.ResumeGrantPrefix
+	}
 	if r.Method == http.MethodOptions {
 		p.webrtcPreflight(w, r)
 		return
@@ -92,7 +102,7 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 	if err := validateOrigin(r, p.allowed, false); err != nil {
-		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, err.status)
+		p.cfg.Metrics.refusedRequest(transport, err.status)
 		http.Error(w, err.reason, err.status)
 		return
 	}
@@ -101,31 +111,42 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 		w.Header().Set("Vary", "Origin")
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, http.StatusBadRequest)
+		p.cfg.Metrics.refusedRequest(transport, http.StatusBadRequest)
 		http.Error(w, "query not accepted", http.StatusBadRequest)
 		return
 	}
 	grant, refused := bearerCredential(r.Header.Values("Authorization"))
-	if refused == nil && !strings.HasPrefix(grant, appcontrol.SessionGrantPrefix) {
+	if refused == nil && !strings.HasPrefix(grant, credentialPrefix) {
 		refused = refuse(http.StatusUnauthorized, "session grant required")
 	}
 	if refused != nil {
-		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, refused.status)
+		p.cfg.Metrics.refusedRequest(transport, refused.status)
 		http.Error(w, refused.reason, refused.status)
 		return
 	}
 	if status, reason := readEmptyObject(r.Body); status != 0 {
-		p.cfg.Metrics.refusedRequest(transportWebRTCCreate, status)
+		p.cfg.Metrics.refusedRequest(transport, status)
 		http.Error(w, reason, status)
 		return
 	}
 	admit, done := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer done()
 	requested := p.cfg.Metrics.startAdmission()
-	session, err := p.cfg.WebRTC.CreateWebRTCSession(admit, grant, app)
-	p.cfg.Metrics.admitted(transportWebRTCCreate, err, requested)
+	var session appcontrol.WebRTCSession
+	var err error
+	if route.kind == routeWebRTCResume {
+		resume, ok := p.cfg.WebRTC.(appWebRTCResumeAuthority)
+		if !ok {
+			err = appcontrol.ErrUnsupportedProtocol
+		} else {
+			session, err = resume.ResumeWebRTC(admit, route.app, route.session, grant)
+		}
+	} else {
+		session, err = p.cfg.WebRTC.CreateWebRTCSession(admit, grant, route.app)
+	}
+	p.cfg.Metrics.admitted(transport, err, requested)
 	if err != nil {
-		p.cfg.Logger.Warn("webrtc admission refused", "app", app, "error", err)
+		p.cfg.Logger.Warn("webrtc admission refused", "app", route.app, "error", err)
 		writeAdmissionError(w, err, publicAdmissionError(err))
 		return
 	}
@@ -134,9 +155,9 @@ func (p *AppProxy) serveWebRTCCreate(ctx context.Context, w http.ResponseWriter,
 	w.Header().Set("X-Semaphore-Session-ID", session.SessionID)
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(webrtcSessionResponse{
-		SessionID: session.SessionID, SignalingURL: signalingPath(app, session.SessionID),
+		SessionID: session.SessionID, SignalingURL: signalingPath(route.app, session.SessionID),
 		AttachTicket: session.AttachTicket, AttachExpiresAt: session.AttachExpiresAt.UTC(),
-		ICE: session.ICE, MaxDurationS: int(session.MaxDuration / time.Second),
+		ICE: session.ICE, MaxDurationS: max(1, int(session.MaxDuration/time.Second)), ResumeGrant: session.ResumeGrant,
 	})
 }
 
@@ -170,6 +191,7 @@ func publicAdmissionError(err error) string {
 		appcontrol.ErrSessionGrant, appcontrol.ErrSessionQuota, appcontrol.ErrQueueFull, appcontrol.ErrUnknownApp,
 		appcontrol.ErrWrongTransport, appcontrol.ErrUnsupportedProtocol, appcontrol.ErrRelayUnavailable,
 		appcontrol.ErrAppPaused, appcontrol.ErrAppSuspended, appcontrol.ErrCapacity,
+		appcontrol.ErrResidentNotDetached, appcontrol.ErrResidentStateLost,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()

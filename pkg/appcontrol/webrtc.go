@@ -40,4 +40,5 @@ type WebRTCSession struct {
 	AttachExpiresAt time.Time
 	ICE             ICEConfiguration
 	MaxDuration     time.Duration
+	ResumeGrant     string
 }

@@ -27,14 +27,14 @@ const (
 )
 
 // reservedQueryNames would carry a credential to the app if accepted, so they are refused.
-var reservedQueryNames = map[string]bool{"session_grant": true, "sema_grant": true, "access_token": true}
+var reservedQueryNames = map[string]bool{"session_grant": true, "sema_grant": true, "access_token": true, "resume_grant": true}
 
 // appHandshake is a validated upgrade request: exactly one credential and the app's own
 // subprotocol offer with every platform element removed.
 type appHandshake struct {
 	grant    string // session grant from either carrier
 	ticket   string // WebRTC attach ticket from either carrier
-	key      string // long-lived API key, bearer header only
+	key      string // API key or resident resume grant, bearer header only
 	browser  bool   // the credential came in the reserved subprotocol element
 	reserved string // that element as offered, answered when the app selects none
 	offered  []string

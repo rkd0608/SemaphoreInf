@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -31,6 +33,12 @@ type AppAuthority interface {
 // AppUpstreamAuthority persists possible upstream contact before the proxy starts a dial.
 type AppUpstreamAuthority interface {
 	BeginUpstream(context.Context, appcontrol.Lease, time.Duration) error
+}
+
+// AppResidentAuthority acknowledges runtime ownership before the first resident attachment.
+type AppResidentAuthority interface {
+	StartResident(context.Context, appcontrol.Lease) error
+	ResumeResident(context.Context, string, string, string) (appcontrol.Lease, error)
 }
 
 // AppSessionWatcher is optional: a durable authority can end a live session (for example
@@ -180,12 +188,12 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
 	route, ok := parseAppRoute(r.URL.Path)
-	if !ok || (route.kind != routeSessions && p.cfg.WebRTC == nil) {
+	if !ok || ((route.kind == routeWebRTCCreate || route.kind == routeWebRTCSignaling || route.kind == routeWebRTCResume) && p.cfg.WebRTC == nil) {
 		http.NotFound(w, r)
 		return
 	}
-	if route.kind == routeWebRTCCreate {
-		p.serveWebRTCCreate(ctx, w, r, route.app)
+	if route.kind == routeWebRTCCreate || route.kind == routeWebRTCResume {
+		p.serveWebRTCAdmission(ctx, w, r, route)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -193,8 +201,11 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	transport := transportWebSocket
-	if route.kind == routeWebRTCSignaling {
+	switch route.kind {
+	case routeWebRTCSignaling:
 		transport = transportWebRTCSignaling
+	case routeResidentResume:
+		transport = transportResidentResume
 	}
 	handshake, refused := parseAppHandshake(r, p.allowed)
 	if refused != nil {
@@ -220,9 +231,15 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var stopWatch context.CancelFunc
 		ctx, stopWatch = watcher.Watch(ctx, lease)
 		defer stopWatch()
+		stopAdmitWatch := context.AfterFunc(ctx, admitDone)
+		defer stopAdmitWatch()
 	}
 	touched := false
 	reason := "handshake_failed"
+	resuming := lease.AttachmentEpoch > 1
+	if resuming {
+		reason = appcontrol.ResidentReattachFailed
+	}
 	defer func() {
 		cleanup, done := context.WithTimeout(context.Background(), p.cfg.CleanupTimeout)
 		defer done()
@@ -266,11 +283,29 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
 		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
 			p.cfg.Metrics.setupFailed(setupStageAuthority)
+			if resuming {
+				http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
+				return
+			}
 			http.Error(w, "session authority unavailable", http.StatusServiceUnavailable)
 			return
 		}
 	}
 	touched = true
+	if lease.AttachmentEpoch > 0 {
+		resident, ok := p.cfg.Authority.(AppResidentAuthority)
+		if !ok || lease.Ingress == nil || resident.StartResident(dialCtx, lease) != nil {
+			p.cfg.Metrics.setupFailed(setupStageAuthority)
+			if resuming {
+				http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
+				return
+			}
+			http.Error(w, "resident session unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		dialOptions.HTTPHeader.Set(appcontrol.ResidentSessionHeader, lease.SessionID)
+		dialOptions.HTTPHeader.Set(appcontrol.ResidentEpochHeader, strconv.FormatInt(lease.AttachmentEpoch, 10))
+	}
 	upstream, response, err := websocket.Dial(dialCtx, upstreamURL.String(), dialOptions)
 	dialCancel()
 	if err != nil {
@@ -278,6 +313,10 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = response.Body.Close()
 		}
 		p.cfg.Metrics.setupFailed(setupStageDial)
+		if resuming {
+			http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
+			return
+		}
 		http.Error(w, "app connection unavailable", http.StatusBadGateway)
 		return
 	}
@@ -293,6 +332,10 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selected = []string{handshake.reserved}
 	}
 	w.Header().Set("X-Semaphore-Session-ID", lease.SessionID)
+	if lease.ResumeGrant != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(appcontrol.ResumeGrantHeader, lease.ResumeGrant)
+	}
 	// The origin was already checked above; Accept repeats it as defense in depth.
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: selected, OriginPatterns: p.originPatterns})
 	if err != nil {
@@ -302,11 +345,15 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = client.CloseNow() }()
 	if err := p.cfg.Authority.Connected(admit, lease); err != nil {
 		p.cfg.Metrics.setupFailed(setupStageConnectedCommit)
+		if resuming {
+			_ = client.Close(websocket.StatusInternalError, appcontrol.ResidentReattachFailed)
+			return
+		}
 		_ = client.Close(websocket.StatusInternalError, "session authority unavailable")
 		return
 	}
 	timeline := p.cfg.Metrics.sessionStarted()
-	reason = p.relay(ctx, client, upstream, lease, timeline)
+	reason, lease.PlaybackBoundary = p.relay(ctx, client, upstream, lease, timeline)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
 }
 
@@ -316,6 +363,12 @@ var errUnauthorized = errors.New("unauthorized")
 // on the WebRTC signaling route, a grant or API key on the WebSocket session route.
 func (p *AppProxy) admitSession(ctx context.Context, route appRoute, h appHandshake) (appcontrol.Lease, error) {
 	switch {
+	case route.kind == routeResidentResume:
+		resident, ok := p.cfg.Authority.(AppResidentAuthority)
+		if !ok || !appcontrol.ValidResumeGrant(h.key) {
+			return appcontrol.Lease{}, errUnauthorized
+		}
+		return resident.ResumeResident(ctx, route.app, route.session, h.key)
 	case route.kind == routeWebRTCSignaling:
 		if h.ticket == "" {
 			return appcontrol.Lease{}, errUnauthorized
@@ -350,6 +403,10 @@ func writeAdmissionError(w http.ResponseWriter, err error, message string) {
 		code = http.StatusNotImplemented
 	case errors.Is(err, appcontrol.ErrWrongTransport):
 		code = http.StatusConflict
+	case errors.Is(err, appcontrol.ErrResidentNotDetached):
+		code = http.StatusConflict
+	case errors.Is(err, appcontrol.ErrResidentStateLost):
+		code = http.StatusGone
 	}
 	if code == http.StatusServiceUnavailable || code == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "1")
@@ -407,7 +464,7 @@ const statusUpstreamUnavailable = websocket.StatusBadGateway
 // session. Memory per session is bounded by the read limit and one copy buffer per direction;
 // a slow reader applies backpressure instead of growing a queue. A peer's close frame (code
 // and reason) is forwarded to the other side; platform endings send a close with the reason.
-func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease, timeline *relayTimeline) string {
+func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease, timeline *relayTimeline) (string, *appcontrol.ResidentPlaybackBoundary) {
 	// Cancelling a read context drops a coder/websocket connection without a close frame, so
 	// the copiers run on their own context and stop only after the close handshakes.
 	copyCtx, stopCopy := context.WithCancel(context.WithoutCancel(parent))
@@ -428,6 +485,10 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 	// source on copyCtx, so a later close handshake on that source is answered and can be
 	// forced by cancelling copyCtx.
 	done := make(chan relayEnd, 2)
+	var playback *residentPlayback
+	if lease.PlaybackAccounting {
+		playback = &residentPlayback{epoch: lease.AttachmentEpoch}
+	}
 	var copiers sync.WaitGroup
 	copyMessages := func(side string, source *websocket.Conn, destSide string, dest *websocket.Conn) {
 		defer copiers.Done()
@@ -437,6 +498,14 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 			if !failed {
 				failed = true
 				done <- end
+			}
+		}
+		noteActivity := func() {
+			touch()
+			if side == "client" {
+				timeline.clientMessage(time.Now())
+			} else {
+				timeline.appMessage(time.Now())
 			}
 		}
 		for {
@@ -451,12 +520,26 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 				}
 				continue
 			}
-			touch()
-			if side == "client" {
-				timeline.clientMessage(time.Now())
-			} else {
-				timeline.appMessage(time.Now())
+			if playback != nil && kind == websocket.MessageText {
+				data, err := io.ReadAll(reader)
+				if err != nil {
+					report(relayEnd{side: side, err: err})
+					return
+				}
+				active, err := playback.writeText(copyCtx, dest, side, data)
+				if active {
+					noteActivity()
+				}
+				if errors.Is(err, errResidentPlaybackOutput) {
+					report(relayEnd{side: side, err: err})
+					return
+				}
+				if err != nil {
+					report(relayEnd{side: destSide, err: err, write: true})
+				}
+				continue
 			}
+			noteActivity()
 			writer, err := dest.Writer(copyCtx, kind)
 			if err != nil {
 				report(relayEnd{side: destSide, err: err, write: true})
@@ -494,6 +577,10 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 		var code websocket.StatusCode
 		var text string
 		reason, code, text = peerClose(*end)
+		if lease.AttachmentEpoch > 0 && parent.Err() == nil && end.side == "client" && !end.write &&
+			(errors.Is(end.err, io.EOF) || errors.Is(end.err, net.ErrClosed) || errors.Is(end.err, syscall.ECONNRESET)) {
+			reason = appcontrol.ResidentClientLost
+		}
 		peer := upstream
 		if end.side == "upstream" {
 			peer = client
@@ -502,6 +589,8 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 	} else {
 		code := websocket.StatusInternalError
 		switch reason {
+		case appcontrol.EndedByOrg:
+			code = websocket.StatusNormalClosure
 		case "idle_timeout", "max_duration":
 			code = websocket.StatusPolicyViolation
 		case "gateway_shutdown":
@@ -513,14 +602,21 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 	_ = client.CloseNow()
 	_ = upstream.CloseNow()
 	copiers.Wait()
-	return reason
+	if playback != nil {
+		return reason, &playback.ResidentPlaybackBoundary
+	}
+	return reason, nil
 }
 
 // awaitRelayEnd returns the first direction to end, or the platform reason that ended it.
 func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, activity <-chan struct{}, last *atomic.Int64, started time.Time, lease appcontrol.Lease) (string, *relayEnd) {
 	idle := time.NewTimer(lease.IdleTimeout)
 	defer idle.Stop()
-	maximum := time.NewTimer(lease.MaxDuration)
+	maxDuration := lease.MaxDuration
+	if !lease.ResidentExpiresAt.IsZero() {
+		maxDuration = min(maxDuration, time.Until(lease.ResidentExpiresAt))
+	}
+	maximum := time.NewTimer(maxDuration)
 	defer maximum.Stop()
 	for {
 		select {
@@ -577,6 +673,9 @@ func (p *AppProxy) externalIdleRemaining(ctx context.Context, lease appcontrol.L
 // side: the peer's own code and reason when it sent a close frame, otherwise 1001 to the app
 // for a lost client or 1014 to the client for a lost app.
 func peerClose(end relayEnd) (string, websocket.StatusCode, string) {
+	if errors.Is(end.err, errResidentPlaybackOutput) {
+		return appcontrol.ResidentPlaybackInvalid, websocket.StatusBadGateway, appcontrol.ResidentPlaybackInvalid
+	}
 	code, text := websocket.StatusGoingAway, "client_disconnected"
 	if end.side == "upstream" {
 		code, text = statusUpstreamUnavailable, "upstream_disconnected"

@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-15, session claude-92dd2553-stressplan-20261114 (Claude Code). Committed on checkpoint/2026-11-08-black-box-platform, not pushed, main not fast-forwarded (see git log for the hash; made without /verify at the user's request): OPS-04 platform metrics in three slices (ADR-066; docs/verification/local-gateway-metrics.md, local-controller-metrics.md, local-relay-agent-alert-metrics.md; infra/monitoring/alerts.yml); OPS-03 diagnostics, checked at local scope (ADR-067; migrations 0039 opt-in app output, 0040 recycle failure reports; local-diagnostics-output.md, local-diagnostics-view.md); OPS-01 settled usage export (ADR-068; migration 0041; local-usage-export.md); CORE-02c container part (ADR-069; local-container-restrictions.md). Each item: tests first; PostgreSQL, MinIO and Docker through the job wrapper; mutations caught; full go test -race ./... passed (for CORE-02c the agent and cmd packages were rerun after a test-fake fix). Behavior changes: organization app output is opt-in; every app container gets the launch profile and per-slot limits; EC2 workers require userns-remap. Pushed earlier (28bd293, main and checkpoint): plan 18 direction decisions (§1) and the PROV, STAGE and INTEL tracks. Older verified history (CORE-01 to CORE-05, CORE-03 WebRTC, cold-start ledger, cache volumes) lives in plan 18 progress notes, the verification reports and packet e429ecea840ec03ee844fd9c.",
+  "status": "2026-11-16: CORE-04 local gate and subitems a–d are checked in plan 18. Chrome confirmed cross-gateway WebRTC reconnect through a detached rollout on two Docker workers, fresh sessions on the promoted worker and retirement only after the old hold settled. Optional WebSocket playback preserved only the acknowledged prefix on the original generation using a simulated player. A stale gateway before confirmed detach and missing runtime frontier both forced terminal settlement. Full serialized Go race suite and vet passed with PostgreSQL, MinIO, Docker, Chrome and the compiled CLI. The parallel run hit a warm-pool HTTP 503; three isolated runs and the full serialized run passed at unchanged thresholds. All resources settled. Next PROV-01 and PROV-02, with the provider contract decision before PROV-03/04. Hosted qualification and real-model playout remain open. 2026-11-16 user direction: plan 18 now records proposed table-stakes, differentiation and moat metrics and separates platform overhead from client-observed performance. No targets are qualified by this planning change. 2026-11-15: OPS-02 local profiled load passed the full Go race suite and vet with PostgreSQL, MinIO, Docker, Chrome and the compiled CLI. The latest focused runs passed the WebSocket burst, usage identity guard, browser reconnect, unmetered abandonment and 25–29 second late attachment. The legacy Docker fleet passed saturation, return to warm floor with normal cooldowns, worker loss and cleanup after the fixture adopted the default migration bundle. All registered jobs settled and the fixture's anonymous volumes were confirmed removed. See ADR-076 and docs/verification/local-profiled-load.md. Hosted capacity, phase-level provider costs, storage, egress and billing reconciliation remain open. Earlier 2026-11-15 local proofs: CLI-08 scoped session end and reference clients (ADR-075), CLI-07 organization app runtime status (ADR-074), CORE-05d graceful operator release (ADR-073), CORE-05b queue and staged deployment limits and fleet budgets/fairness (ADRs 070–072), and CONSOLE-01 local multi-organization isolation. See docs/context/STATUS.md and the dated evidence. Hosted onboarding, public ingress, GPU recycle, and CONSOLE-02 remain open. Commit 1ad39ce records OPS-03, OPS-04, OPS-01 and CORE-02c container work from the Claude writer; 28bd293 records the STAGE, PROV and INTEL direction. Immutable packets a624d9c19c8cae68372582cb and e7ee3c2d048046265e7660e9 preserve earlier detail.",
   "blocker": "No blocker for local building. Hosted work waits on the user: the staging AWS account and region, a Route 53 domain, a PKCE-S256 OIDC client, an EC2 P-instance quota, and a budget per staging window. Environment finding: /tmp/semaphore-engine-v032-review lost its .git metadata and some pinned files, and /tmp/sema-app-b5-amd64 and /tmp/semaphore-pinned-processing_minicpmo.py are gone, so two engine-source Python tests fail. This matters only if the paused MiniCPM-o work resumes. Also on the backlog: the S5 Moshi rehearsal and the S4.5 scope decision; independent S3 onboarding is open.",
   "next_steps": [
-    "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: §1 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (open: reconnect as one record needs CORE-04; the pilot must confirm the ADR-068 billing table); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). Remaining order: CORE-05b rest (queue, operation and per-GPU-type limits, cross-organization fairness); CORE-05d graceful operator release; CLI-07 status (slots, failures, cleanup pending); CLI-08 session end and WebSocket/WebRTC reference clients; OPS-02 extend sema-app load on those clients (profiles, Poisson and burst arrivals, length distributions, abandon and reconnect, both transports, p99, failed and denied minutes, generator-saturation flag); CORE-04 resident reconnect; PROV-01..07 (the provider-contract scope, cloud features versus a narrow 'machine only' contract as Modal uses, is an OPEN user decision: ask before PROV-03/04); STAGE-01 staging Terraform; worker images and GPU pieces (CORE-06a desk review early, CORE-02a, CORE-02b GPU AMI, CORE-02c GPU part, the voice-model package); then INTEL-01..07. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md.",
-    "Older tracks now folded into plan 18 STAGE: CORE-03d hosted relay host and worker security-group rule (STAGE-01); EC2 cache-volume provider and worker mount (optional, ADR-065); closing CORE-01a/c/d; test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker).",
-    "Continue in this order unless the user chooses otherwise: commit rules: run /verify, '<type>: <description>' message, no attribution lines, fast-forward main only when asked with 'git fetch . HEAD:main' without switching branches, push only with approval, never force; CORE-03c is done locally (15176e5); CORE-03d part 1 is done locally (15176e5; pion/turn relay); remaining CORE-03d: hosted relay host and worker SG rule at the hosted-run re-freeze; CORE-03e passed locally (15176e5; relay loss mid-session, real UDP blocking and hosted media remain); the rest of CORE-05b (queue and operation limits, cross-organization fairness), closing CORE-01a/c/d, test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker). Remaining CORE-05d: GPU recycle evidence (needs an approved GPU run) and graceful operator release. Backlog: the hosted CPU run.",
-    "Cold-start and moat track (user direction 2026-11-14, after or alongside the CORE-03 order as the user chooses): (1) ledger follow-ups: a per-revision p50/p95 summary and CLI view, download separated from verification, first session output, timeline retention; (2) recycle stop time is fixed with --init; a spec opt-out for images that must be PID 1 is open; (3) the file store is built; remaining levers: an organization cache volume or snapshot attached at worker launch (needs an EC2 design decision from the user), parallel ranged downloads, stored-file pruning, image pre-pull at candidate warm, baked AMI layers; (4) CORE-04 resident reconnect; (5) opt-in same-organization multi-session packing with measured capacity profiles and ECON-03, which need an approved GPU run packet. No custom low-level runtime, no cross-customer GPU sharing.",
+    "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: §1 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (local reconnect as one record verified, pilot confirmation of ADR-068 billing treatment remains open); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). CORE-05b local gate passed (queue, staging, per-app and organization fleet budgets, and prepared-scaler fairness). CORE-05d graceful operator release passed locally. CLI-07 status and CLI-08 session lifecycle, reference clients and automation passed locally. Public ingress and independent CLI-08 onboarding remain part of REL-06. OPS-02 local load generation passed for both transports (ADR-076). Provider-phase costs and hosted stress proof remain in staging. CORE-04 a–d passed locally, including detached rollout and optional WebSocket playback. See local-resident-webrtc.md and local-resident-playback.md. Next PROV-01..07 (provider-contract scope is an OPEN user decision: ask before PROV-03/04). Before W0/W1 add OPS-06 per-hop/client timing, OPS-07 phase/waste costs and the initial OPS-08 tenant-scoped telemetry store alongside STAGE-01; start CORE-06a desk review early. Before W2 complete CORE-02a, CORE-02b GPU AMI, CORE-02c GPU work and the pinned voice canary package, plus ADR-065 EC2 cache-volume attach/mount, OPS-09 GPU telemetry, and initial INTEL-01 capacity discovery, INTEL-03 warm forecasting and INTEL-08 outcome joins. W3 compares those policies against baselines. The lead customer workload is open. Complete remaining INTEL and OPS-10 promise/credit work per the amended plan. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md.",
+    "Older tracks now folded into plan 18 STAGE: CORE-03d hosted relay host and worker security-group rule (STAGE-01); EC2 cache-volume provider and worker mount before W2 (ADR-065, 2026-11-16 update); closing CORE-01a/c/d; test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker).",
+    "Continue in this order unless the user chooses otherwise: commit rules: run /verify, '<type>: <description>' message, no attribution lines, fast-forward main only when asked with 'git fetch . HEAD:main' without switching branches, push only with approval, never force; CORE-03c is done locally (15176e5); CORE-03d part 1 is done locally (15176e5; pion/turn relay); remaining CORE-03d: hosted relay host and worker SG rule at the hosted-run re-freeze; CORE-03e passed locally (15176e5; relay loss mid-session, real UDP blocking and hosted media remain); closing CORE-01a/c/d, test hygiene (older golangci-lint and ruff findings; a CI lane for PostgreSQL, MinIO and Docker). Remaining CORE-05d: GPU recycle evidence under an approved GPU run. Backlog: the hosted CPU run.",
+    "Cold-start and moat track (user direction 2026-11-14, after or alongside the CORE-03 order as the user chooses): (1) ledger follow-ups: a per-revision p50/p95 summary and CLI view, download separated from verification, first session output, timeline retention; (2) recycle stop time is fixed with --init; a spec opt-out for images that must be PID 1 is open; (3) the file store is built; remaining levers: the ADR-065 EC2 organization cache-volume path before W2, later snapshots, parallel ranged downloads, stored-file pruning, image pre-pull at candidate warm, baked AMI layers; (4) CORE-04 resident reconnect; (5) opt-in same-organization multi-session packing with measured capacity profiles and ECON-03, which need an approved GPU run packet. No custom low-level runtime, no cross-customer GPU sharing.",
     "Continue organization lifecycle and credentials, the CLI and exact worker path, both transports and resident continuity in blueprint order. EC2 first with a private dedicated GPU VM per replica. Preserve base ADR-056 compatibility.",
-    "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs and console remain deferred. Stop before switching to paid credits after exhausting the five-hour limit.",
+    "Hosted CPU, single GPU, and two-VM fleet proofs need separate approved run packets. General live logs (LOG-02) remain deferred. CONSOLE-01 passed locally with browser and direct API isolation. In STAGE-01, serve the versioned console bundle from the API's HTTPS ingress and route /v1 to sema-app. CONSOLE-02 still needs the browser OIDC callback redirect and hosted verification under an approved plan. Stop before switching to paid credits after exhausting the five-hour limit.",
     "S5.2: implement only gaps tied to the named pilot and verify locally before any deployment. S5.3 requires a one-week accepted pilot plan, SLOs, budget and explicit run approval. No unsolicited outreach.",
     "Backlog: resume the internal Moshi H100 rehearsal only when the user reopens it. Preserve docs/verification/s5-moshi-plan-20261111.json as historical. Rebuild and re-freeze against current sources, then obtain explicit plan-specific approval and process-only credentials. Reconcile the registered sandbox and settle the exact reservation. Stop and report on failure without retry.",
     "S3 independent acceptance and the S4.5 scope decision remain open. Preserve both failed S4.5 attempts and reservations. No cloud or GPU run without fresh user approval and fresh process-only credentials. The user authorized starting local S5 preparation ahead of those pending decisions."
@@ -524,7 +524,7 @@
     },
     {
       "path": "infra/migrations/0017_app_session_grants.sql",
-      "sha256": "ec8f1623ce01ed4c47816e14f68312a1c71e78ee3eb4aa6e320663925117de53",
+      "sha256": "d0d6cd29277f002b6e712e1c16ba08b328c7352db4bc2b54f81225115741e5c1",
       "claim": "Schema for one-use session grants, waiter deduplication, and operator-held limits."
     },
     {
@@ -560,7 +560,7 @@
     {
       "path": "infra/migrations/0022_app_service_key_permissions.sql",
       "claim": "Adds app-bound log and usage scopes and last-use metadata while retaining legacy read access across replays.",
-      "sha256": "41941c34f73838c6862e852a59176355e367ab35dbcb3d2c0f2aa6bf90ff77d4"
+      "sha256": "3d85e3f3549cb8816b21d57a7e0dd9133c8721a3d78111205b4aa49149685e63"
     },
     {
       "path": "infra/migrations/0023_app_session_duration_policy.sql",
@@ -821,6 +821,116 @@
       "path": "docs/verification/local-webrtc-signaling.md",
       "sha256": "e7f1d69aa5764fbbc561a516d27d13b634f9a8803b27166fa27bf61a7f18a4e1",
       "claim": "CORE-03b WebRTC signaling contract: optional ICE UDP spec section, hosted requirement, launch values, UDP publication on real Docker (direct and isolated) and gateway signaling admission, 2026-11-14."
+    },
+    {
+      "path": "docs/verification/local-web-console.md",
+      "claim": "CONSOLE-01 local browser and live API proof with PostgreSQL, a Docker echo worker, two organizations and verified cleanup.",
+      "sha256": "d612f92508aa444b5dad7648c066c9a458bda22f7fbfbccee32073705eadeeac"
+    },
+    {
+      "path": "docs/adr/0070-admission-and-staged-deployment-limits.md",
+      "claim": "CORE-05b queue and staging policy, serialisation and operator API.",
+      "sha256": "6170d1fe1b48daf441332afa245d8612e35ff244fd74fe55fd90ff5577dc21cc"
+    },
+    {
+      "path": "docs/verification/local-org-admission-and-deployment-limits.md",
+      "claim": "Concurrent PostgreSQL and gateway evidence for queue and staged-deployment limits with verified cleanup.",
+      "sha256": "0a4f9aa567738e69a730de1fb5d940367fc3619949db366ec7259348408a851a"
+    },
+    {
+      "path": "docs/adr/0071-gpu-type-quotas-and-fleet-fairness.md",
+      "claim": "CORE-05b operator GPU type patch contract and durable round-robin prepared worker scheduling.",
+      "sha256": "d2775d80b0d540d0d7c2928be022f99a23baa04d5ce868a635324d6c2695f375"
+    },
+    {
+      "path": "docs/verification/local-gpu-type-quotas-and-fleet-fairness.md",
+      "claim": "PostgreSQL and injected provider proof of typed quota retention across clusters and scheduling after controller restart.",
+      "sha256": "ff0c8c5d4a2ac4fbd4a5b84c2adc4acaee19feacab1997842d35e6d9a52f9a39"
+    },
+    {
+      "path": "docs/adr/0072-app-fleet-budgets.md",
+      "claim": "App-level operator budget API contract, reservation scope, and allocation transaction.",
+      "sha256": "5581da37b656e3ca0b8bdc97bc195e2b51068fe1ff99df2d75e052008ed32d40"
+    },
+    {
+      "path": "docs/verification/local-app-fleet-budgets.md",
+      "claim": "PostgreSQL and injected provider proof of independent app and organization budgets, with verified cleanup.",
+      "sha256": "1d01c62b25c112ad11d19133b9fe456a4b7ef658f836b0e9f01af97b86518a56"
+    },
+    {
+      "path": "docs/adr/0073-graceful-operator-worker-release.md",
+      "claim": "Durable graceful operator release contract, status, session drain and provider cleanup semantics.",
+      "sha256": "f55622ef61c6adab6b2d738ff312ecb412eb36f132eba132b7840d6f314fda09"
+    },
+    {
+      "path": "docs/verification/local-graceful-worker-release.md",
+      "claim": "PostgreSQL fault scenarios and compiled CPU worker live WebSocket drain through confirmed cleanup.",
+      "sha256": "5a2feed7d62932d4303708510bb0f8476a2c6812b2005cfc78b38dacda095bf7"
+    },
+    {
+      "path": "docs/adr/0074-app-runtime-status.md",
+      "claim": "CLI-07 runtime status, slot eligibility, current instances and safe failure contract.",
+      "sha256": "57a1c7928b0880673c0ae25f3127d0a56080b92236491916f63c25cfd6c41687"
+    },
+    {
+      "path": "docs/verification/local-cli-app-status.md",
+      "claim": "PostgreSQL status proof and compiled CLI read during real local CPU worker drain, with verified cleanup.",
+      "sha256": "0012d6d77f76386342c9b5295a46ca592b0c9e4ddd8cb04e72e7ac98108f78c1"
+    },
+    {
+      "path": "docs/adr/0075-organization-session-end.md",
+      "claim": "Authorized, idempotent session termination and client lifecycle contract.",
+      "sha256": "e647405752debc4ce0560760aee1c9bfbd6797859519fe25354cb23d5b8fa170"
+    },
+    {
+      "path": "docs/verification/local-cli-session-lifecycle.md",
+      "claim": "Compiled CLI, live WebSocket, PostgreSQL cleanup and Chrome WebRTC end and fresh reconnect proof.",
+      "sha256": "5a7683924fb6a750b6149b576554064009f8652f701eb19e75698637d0587477"
+    },
+    {
+      "path": "infra/migrations/0048_org_session_end.sql",
+      "claim": "Durable organization session end request timestamp.",
+      "sha256": "9567400b1a9e81accfb3c319b05791e3e360273b65b7266ccba5cd3c14adb793"
+    },
+    {
+      "path": "docs/adr/0076-profiled-load-and-decoded-media.md",
+      "claim": "Seeded load, exact usage reconciliation, and decoded CPU browser probe contract.",
+      "sha256": "0078f6bd8fe9bb1a1857360108f4ca05c54f06e1319f1089beea30be51e20742"
+    },
+    {
+      "path": "docs/verification/local-profiled-load.md",
+      "claim": "Compiled WebSocket burst and Chrome WebRTC load with PostgreSQL and TURN.",
+      "sha256": "ce229a52c67645b2b1de677b43014de53b9b0efa87d9a8d9ebb8c61de2ecd3e9"
+    },
+    {
+      "path": "docs/adr/0077-websocket-resident-reattach.md",
+      "claim": "Accepted contract for opt-in WebSocket resident reconnect.",
+      "sha256": "30aaa8550b6b19e202cf659ed2b229b937a7b0f236df0485d4d76c9f881c2252"
+    },
+    {
+      "path": "docs/adr/0078-webrtc-resident-reattach.md",
+      "claim": "Accepted WebRTC resume endpoint, epoch-specific TURN relay and worker lifecycle contract.",
+      "sha256": "a74576a9d3652229c2d78f4b00889b0b5896ccdff69ddca84b4b252768f6ee31"
+    },
+    {
+      "path": "docs/verification/local-resident-websocket.md",
+      "claim": "Local PostgreSQL and two-gateway same-worker WebSocket evidence.",
+      "sha256": "f96f153e8540989a123defc466bccc14e0cbf5acae77b6dba7d1fd08e7323601"
+    },
+    {
+      "path": "docs/verification/local-resident-webrtc.md",
+      "claim": "Local WebRTC resident reattach with decoded Chrome media and separate TURN relays, plus two-worker promotion during detach and fresh admission to the promoted revision.",
+      "sha256": "b6d67d7cf3c00b93a9b054ba9561f6269edbbf1869689aa68b3bdbd53e6e3ff6"
+    },
+    {
+      "path": "docs/adr/0079-resident-websocket-playback.md",
+      "claim": "Optional WebSocket playback metadata and trusted detach frontier contract.",
+      "sha256": "726d50bb17f917908cd4ca1488d4d8029790f8d962ea77eae79a756f87ce3ef6"
+    },
+    {
+      "path": "docs/verification/local-resident-playback.md",
+      "claim": "Verified optional acknowledged-prefix recovery on WebSocket and stale gateway refusal. Includes passing full serialized race suite, vet, and parallel warm-pool failure disposition.",
+      "sha256": "62f11a89c792e78c8416a8bb5bb3b6fa1cb9094778282773b9eef3949fb1b78d"
     }
   ]
 }

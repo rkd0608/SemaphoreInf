@@ -69,25 +69,31 @@ RETURNING attach_deadline`, sessionID, terms.ticketHash, appcontrol.WebRTCAttach
 
 // claimAttachment lets one live gateway take an unclaimed, unexpired WebRTC session exactly
 // once. The session moves to the claiming gateway, whose handshake clock starts now.
-func (s *Store) claimAttachment(ctx context.Context, m Member, ticket, app, sessionID string) (Admission, time.Duration, time.Duration, error) {
+func (s *Store) claimAttachment(ctx context.Context, m Member, ticket, app, sessionID string, residentReady bool) (appcontrol.Lease, error) {
 	if m.Kind != KindGateway || !validAttachTicket(ticket) || app == "" || len(sessionID) != 32 {
-		return Admission{}, 0, 0, appcontrol.ErrSessionGrant
+		return appcontrol.Lease{}, appcontrol.ErrSessionGrant
 	}
 	a := Admission{SessionID: sessionID, App: app}
 	var maxSeconds, idleSeconds int
+	var epoch int64
+	var expires *time.Time
+	var relay string
 	err := s.inTx(ctx, m, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 SELECT s.tenant_id, s.replica_id, s.generation, r.endpoint, COALESCE(r.ingress_identity,''),
-       COALESCE(r.ice_address,''), wa.max_duration_s, wa.idle_timeout_s
-FROM app_webrtc_attachments wa
-JOIN app_sessions s ON s.session_id=wa.session_id
+       COALESCE(r.ice_address,''), wa.max_duration_s, wa.idle_timeout_s,
+       COALESCE(s.attachment_epoch,0), s.resident_expires_at, COALESCE(wa.relay_id,'')
+FROM app_sessions s JOIN app_webrtc_attachments wa USING (session_id)
 JOIN app_replicas r ON r.replica_id=s.replica_id AND r.generation=s.generation
 JOIN app_members ag ON ag.member_id=r.agent_id AND ag.epoch=r.agent_epoch AND ag.expires_at>clock_timestamp()
 WHERE wa.ticket_hash=$1 AND wa.session_id=$2 AND s.app=$3
   AND wa.claimed_at IS NULL AND wa.attach_deadline>clock_timestamp()
-  AND s.state='admitted' AND r.state IN ('ready','draining')
-FOR UPDATE OF wa, s`, hashKey(ticket), sessionID, app).Scan(
-			&a.TenantID, &a.ReplicaID, &a.Generation, &a.Endpoint, &a.IngressIdentity, &a.ICEAddress, &maxSeconds, &idleSeconds)
+  AND (s.state='admitted' OR (s.state='connected' AND s.reattach_until>clock_timestamp()))
+  AND s.end_requested_at IS NULL AND r.state IN ('ready','draining')
+  AND (s.attachment_epoch IS NULL OR ($4 AND wa.relay_assigned_at IS NOT NULL AND wa.relay_revoked_at IS NULL))
+FOR UPDATE OF s, wa`, hashKey(ticket), sessionID, app, residentReady).Scan(
+			&a.TenantID, &a.ReplicaID, &a.Generation, &a.Endpoint, &a.IngressIdentity, &a.ICEAddress,
+			&maxSeconds, &idleSeconds, &epoch, &expires, &relay)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return appcontrol.ErrSessionGrant
 		}
@@ -104,9 +110,14 @@ WHERE session_id=$1`, sessionID, m.ID, m.Epoch); err != nil {
 		return err
 	})
 	if err != nil {
-		return Admission{}, 0, 0, err
+		return appcontrol.Lease{}, err
 	}
-	return a, time.Duration(maxSeconds) * time.Second, time.Duration(idleSeconds) * time.Second, nil
+	lease := leaseFor(a, time.Duration(idleSeconds)*time.Second, time.Duration(maxSeconds)*time.Second)
+	lease.AttachmentEpoch, lease.RelayID = epoch, relay
+	if expires != nil {
+		lease.ResidentExpiresAt = *expires
+	}
+	return lease, nil
 }
 
 // sweepAbandonedAttachments settles WebRTC sessions whose window passed unclaimed, whichever
@@ -141,6 +152,7 @@ func (g *Gateway) CreateWebRTCSession(ctx context.Context, grant, app string) (a
 	session := appcontrol.WebRTCSession{
 		SessionID: lease.SessionID, AttachTicket: ticket, AttachExpiresAt: claim.attach.deadline,
 		MaxDuration: claim.attach.maxDuration, ICE: appcontrol.ICEConfiguration{ICEServers: []appcontrol.ICEServer{}},
+		ResumeGrant: lease.ResumeGrant,
 	}
 	if g.cfg.Relays != nil {
 		ice, err := g.setUpRelay(ctx, lease, relayExpiry(session.AttachExpiresAt, session.MaxDuration))
@@ -159,14 +171,14 @@ func (g *Gateway) CreateWebRTCSession(ctx context.Context, grant, app string) (a
 // setUpRelay records the intent, then requests the relay. A failed request is revoked at
 // once, in case the relay was created before the error; the reconciler retries otherwise.
 func (g *Gateway) setUpRelay(ctx context.Context, lease appcontrol.Lease, expires time.Time) (appcontrol.ICEConfiguration, error) {
-	if err := g.cfg.Store.markRelayAssigned(ctx, lease.SessionID); err != nil {
+	if err := g.cfg.Store.markRelayAssigned(ctx, lease); err != nil {
 		return appcontrol.ICEConfiguration{}, err
 	}
 	ice, err := g.cfg.Relays.SetUp(ctx, lease, expires)
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if rerr := g.revokeRelay(cleanup, lease.SessionID); rerr != nil {
+		if rerr := g.revokeRelay(cleanup, lease); rerr != nil {
 			g.cfg.Logger.Warn("relay revocation after failed setup deferred to reconciliation", "error", rerr)
 		}
 		return appcontrol.ICEConfiguration{}, err
@@ -177,10 +189,37 @@ func (g *Gateway) setUpRelay(ctx context.Context, lease appcontrol.Lease, expire
 func (g *Gateway) releaseUnattached(member Member, lease appcontrol.Lease, cause error) {
 	cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := g.cfg.Store.Release(cleanup, member, lease.SessionID, "relay_setup_failed", false); err != nil {
+	if err := g.cfg.Store.releaseAttachment(cleanup, member, lease.SessionID, lease.AttachmentEpoch, "relay_setup_failed", false); err != nil {
 		g.cfg.Logger.Error("webrtc session release unconfirmed after relay failure",
 			"session", lease.SessionID, "relay_error", cause, "error", err)
 	}
+}
+
+// ResumeWebRTC claims a detached logical session and prepares a new signaling ticket and relay.
+func (g *Gateway) ResumeWebRTC(ctx context.Context, app, id, token string) (appcontrol.WebRTCSession, error) {
+	if !g.cfg.SessionGrants || g.cfg.Ingress == nil || g.cfg.Relays == nil ||
+		!appcontrol.ValidSessionID(id) || !appcontrol.ValidResumeGrant(token) {
+		return appcontrol.WebRTCSession{}, appcontrol.ErrSessionGrant
+	}
+	ticket, err := newAttachTicket()
+	if err != nil {
+		return appcontrol.WebRTCSession{}, err
+	}
+	lease, member, attachDeadline, err := g.claimResident(ctx, app, id, token, ticket)
+	if err != nil {
+		return appcontrol.WebRTCSession{}, err
+	}
+	setup, cancel := context.WithDeadline(ctx, attachDeadline)
+	defer cancel()
+	ice, err := g.setUpRelay(setup, lease, lease.ResidentExpiresAt)
+	if err != nil {
+		g.releaseUnattached(member, lease, err)
+		return appcontrol.WebRTCSession{}, appcontrol.ErrResidentStateLost
+	}
+	return appcontrol.WebRTCSession{
+		SessionID: id, AttachTicket: ticket, AttachExpiresAt: attachDeadline,
+		MaxDuration: lease.MaxDuration, ICE: ice, ResumeGrant: lease.ResumeGrant,
+	}, nil
 }
 
 // AttachWebRTC claims an admitted WebRTC session for this gateway with its one-use ticket.
@@ -193,7 +232,7 @@ func (g *Gateway) AttachWebRTC(ctx context.Context, ticket, app, sessionID strin
 	if !ok {
 		return appcontrol.Lease{}, fmt.Errorf("app authority unavailable: %w", ErrFenced)
 	}
-	a, maxDuration, idle, err := g.cfg.Store.claimAttachment(ctx, member, ticket, app, sessionID)
+	lease, err := g.cfg.Store.claimAttachment(ctx, member, ticket, app, sessionID, g.cfg.Ingress != nil && g.cfg.Relays != nil)
 	if errors.Is(err, appcontrol.ErrSessionGrant) {
 		return appcontrol.Lease{}, err
 	}
@@ -201,9 +240,9 @@ func (g *Gateway) AttachWebRTC(ctx context.Context, ticket, app, sessionID strin
 		return appcontrol.Lease{}, fmt.Errorf("app authority unavailable: %w", err)
 	}
 	g.mu.Lock()
-	g.sessions[a.SessionID] = &gatewaySession{member: member, granted: true, relayed: g.cfg.Relays != nil}
+	g.sessions[lease.SessionID] = &gatewaySession{member: member, granted: true, relayed: g.cfg.Relays != nil, attachmentEpoch: lease.AttachmentEpoch}
 	g.mu.Unlock()
-	return leaseFor(a, idle, maxDuration), nil
+	return lease, nil
 }
 
 func leaseFor(a Admission, idle, maxDuration time.Duration) appcontrol.Lease {

@@ -150,7 +150,7 @@ func (r *realFleet) scale(want appdir.ScaleReport) {
 
 // scaleUntilReleased runs passes until one releases the stale allocation. Passes before it
 // change nothing while the live worker stops and confirms its own replicas.
-func (r *realFleet) scaleUntilReleased() {
+func (r *realFleet) scaleUntilReleased(want appdir.ScaleReport) {
 	r.t.Helper()
 	deadline := time.Now().Add(time.Minute)
 	for {
@@ -158,7 +158,7 @@ func (r *realFleet) scaleUntilReleased() {
 		if err != nil {
 			r.t.Fatalf("scale pass: %v", err)
 		}
-		if got == (appdir.ScaleReport{ReleasedStale: 1}) {
+		if got == want {
 			break
 		}
 		if got != (appdir.ScaleReport{}) || time.Now().After(deadline) {
@@ -460,7 +460,7 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	// 5. The A session ends. Within the grace period the live A worker stops and confirms its
 	// own replica; only then is A released, and its process and containers are confirmed gone.
 	r.endSession(connA, sessionA)
-	r.scaleUntilReleased()
+	r.scaleUntilReleased(appdir.ScaleReport{ReleasedStale: 1})
 	r.requireConfirmedStop(allocA, "confirmed")
 	requireEcho(t, ctx, connB, "B-2 after A drained")
 
@@ -480,19 +480,60 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	if routed != replicaB2 {
 		t.Fatalf("later session reached %s, want B replica %s", routed, replicaB2)
 	}
-	r.endSession(connB2, sessionB2)
 	r.scale(appdir.ScaleReport{})
 	r.requireTimedStarts(allocB, replicaB2)
 
 	// 7. Exactly two creates, one per revision, and no orphan or duplicate ledger rows.
 	r.requireExactCreates(map[string]string{allocA: revA, allocB: revB})
 
-	// 8. The operator releases the last worker; it too stops cleanly with nothing left behind.
-	if err := alloc.Release(ctx, allocB); err != nil {
+	// 8. Operator release closes admission while the pinned B session keeps echoing,
+	// then waits for the worker's stop receipt and the provider's terminal observation.
+	r.cfg.MaxAllocations = 1
+	statusPath := "/v1/operator/allocations/" + allocB
+	f.request(http.MethodPost, statusPath+"/release", f.writer.Token, nil, nil, http.StatusUnauthorized)
+	var release, retry appdir.WorkerRelease
+	f.request(http.MethodPost, statusPath+"/release", admin, nil, &release, http.StatusAccepted)
+	f.request(http.MethodPost, statusPath+"/release", admin, nil, &retry, http.StatusAccepted)
+	if release.RequestedAt.IsZero() || !release.RequestedAt.Equal(retry.RequestedAt) {
+		t.Fatalf("release receipt did not survive a retry: %+v %+v", release, retry)
+	}
+	var releaseStatus appdir.PreparedWorkerStatus
+	f.request(http.MethodGet, statusPath, admin, nil, &releaseStatus, http.StatusOK)
+	if releaseStatus.Phase != "draining" || releaseStatus.ReleaseRequestedAt == nil {
+		t.Fatalf("release status: %+v", releaseStatus)
+	}
+	statusCLI := exec.CommandContext(ctx, binary, "app", "status", "--org", f.org.ID, "--name", app)
+	statusCLI.Env = append(os.Environ(), "SEMA_API_URL="+loopback.URL, "SEMA_API_KEY="+f.viewer.Token)
+	statusJSON, err := statusCLI.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("compiled app status: %v: %s", err, exit.Stderr)
+		}
+		t.Fatalf("compiled app status: %v", err)
+	}
+	var cliStatus struct {
+		Data appdir.OrgApp
+	}
+	if err := json.Unmarshal(statusJSON, &cliStatus); err != nil {
 		t.Fatal(err)
 	}
-	// A forced release revokes the worker before it can confirm: only the outer termination is seen.
-	r.requireConfirmedStop(allocB, "unobserved")
+	detail := cliStatus.Data
+	if detail.ActiveRevision != revB || detail.OpenSessions != 1 || detail.AvailableSlots != 0 || detail.Runtime == nil ||
+		len(detail.Runtime.Allocations) != 1 || detail.Runtime.Allocations[0].AllocationID != allocB ||
+		detail.Runtime.Allocations[0].Phase != "draining" || len(detail.Runtime.Replicas) != 1 ||
+		detail.Runtime.Replicas[0].HeldSlots != 1 || detail.Runtime.Replicas[0].AvailableSlots != 0 {
+		t.Fatalf("compiled status did not show the pinned session and drain: %+v %+v", detail, detail.Runtime)
+	}
+	r.scale(appdir.ScaleReport{})
+	requireEcho(t, ctx, connB2, "still serving while the operator drains")
+	r.endSession(connB2, sessionB2)
+	r.scaleUntilReleased(appdir.ScaleReport{ReleasedOperator: 1})
+	r.requireConfirmedStop(allocB, "confirmed")
+	f.request(http.MethodGet, statusPath, admin, nil, &releaseStatus, http.StatusOK)
+	if releaseStatus.Phase != "stopped" {
+		t.Fatalf("final release status: %+v", releaseStatus)
+	}
 	r.gw.close()
 }
 

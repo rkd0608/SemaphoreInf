@@ -27,7 +27,7 @@ var clientCommands = map[string]bool{
 
 func runClient(command string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: sema-app app|tenant|local-identity|org|invite|org-key|org-secret|deployment|session <action>")
+		return usageError("usage: sema-app app|tenant|local-identity|org|invite|org-key|org-secret|deployment|session <action>")
 	}
 	switch command {
 	case "local-identity", "org", "invite", "org-key", "org-secret", "deployment", "session":
@@ -57,24 +57,28 @@ func runClient(command string, args []string) error {
 	windowFrom := flags.String("from", "", "app usage: settled export window start, RFC 3339 UTC (with --to)")
 	windowTo := flags.String("to", "", "app usage: settled export window end, exclusive, RFC 3339 UTC (with --from)")
 	exportCSV := flags.Bool("csv", false, "app usage: the settled export as CSV (needs --from and --to)")
-	if err := flags.Parse(args[1:]); err != nil {
+	jsonOutput := jsonOutputFlag(flags)
+	if err := parseAutomationFlags(flags, args[1:]); err != nil {
 		return err
+	}
+	if *jsonOutput && (*textView || *exportCSV) {
+		return usageError("--output json cannot be combined with --text or --csv")
 	}
 	retentionSet := false
 	flags.Visit(func(f *flag.Flag) { retentionSet = retentionSet || f.Name == "retention-hours" })
 	if retentionSet && command+" "+verb != "app output" {
-		return errors.New("--retention-hours applies only to app output")
+		return usageError("--retention-hours applies only to app output")
 	}
 	if *textView && command+" "+verb != "app diagnostics" {
-		return errors.New("--text applies only to app diagnostics")
+		return usageError("--text applies only to app diagnostics")
 	}
 	exportWindow := *windowFrom != "" || *windowTo != ""
 	if (exportWindow || *exportCSV) && command+" "+verb != "app usage" {
-		return errors.New("--from, --to and --csv apply only to app usage")
+		return usageError("--from, --to and --csv apply only to app usage")
 	}
 	if exportWindow || *exportCSV {
 		if *windowFrom == "" || *windowTo == "" || *org == "" {
-			return errors.New("the usage export needs --org, --from and --to")
+			return usageError("the usage export needs --org, --from and --to")
 		}
 		for _, value := range []string{*windowFrom, *windowTo} {
 			if _, err := time.Parse(time.RFC3339Nano, value); err != nil || !strings.HasSuffix(value, "Z") {
@@ -82,12 +86,12 @@ func runClient(command string, args []string) error {
 			}
 		}
 		if *after != "" {
-			return errors.New("--after pages usage; the export window takes no cursor")
+			return usageError("--after pages usage; the export window takes no cursor")
 		}
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
 	if base == "" {
-		return errors.New("SEMA_API_URL is required")
+		return usageError("SEMA_API_URL is required")
 	}
 	token := os.Getenv("SEMA_API_KEY")
 	var method, path string
@@ -98,20 +102,20 @@ func runClient(command string, args []string) error {
 		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend":
 			orgRoot = "/v1/orgs/" + url.PathEscape(*org)
 		default:
-			return errors.New("--org is unsupported for this command")
+			return usageError("--org is unsupported for this command")
 		}
 	}
 	if *after != "" && (orgRoot == "" || (verb != "list" && verb != "usage") || (verb == "usage" && *name != "")) {
-		return errors.New("--after requires app list --org or app usage --org without --name")
+		return usageError("--after requires app list --org or app usage --org without --name")
 	}
 	if *refs != "" && (*org == "" || verb != "deploy") {
-		return errors.New("--secret-versions requires app deploy --org")
+		return usageError("--secret-versions requires app deploy --org")
 	}
 	if *imageProof != "" && (orgRoot == "" || verb != "deploy") {
-		return errors.New("--image-proof requires app deploy --org")
+		return usageError("--image-proof requires app deploy --org")
 	}
 	if *artifactID != "" && (orgRoot == "" || command != "app" || verb != "deploy") {
-		return errors.New("--artifact requires app deploy --org")
+		return usageError("--artifact requires app deploy --org")
 	}
 	switch command + " " + verb {
 	case "tenant create":
@@ -119,6 +123,9 @@ func runClient(command string, args []string) error {
 	case "agent-token create":
 		token, method, path, body = os.Getenv("SEMA_APP_ADMIN_TOKEN"), "POST", "/v1/agent-tokens", map[string]string{"agent_id": *name}
 	case "app deploy":
+		if *spec == "" {
+			return usageError("app deploy requires --spec")
+		}
 		data, err := os.ReadFile(*spec)
 		if err != nil {
 			return err
@@ -127,12 +134,12 @@ func runClient(command string, args []string) error {
 			Name string `json:"name"`
 		}
 		if err := json.Unmarshal(data, &parsed); err != nil || parsed.Name == "" {
-			return errors.New("spec must be JSON with a name")
+			return usageError("spec must be JSON with a name")
 		}
 		payload := map[string]any{"spec": json.RawMessage(data)}
 		if *org != "" {
 			if *server != "" || *user != "" {
-				return errors.New("local organization deployments support prebuilt public CPU images")
+				return usageError("local organization deployments support prebuilt public CPU images")
 			}
 			if *refs != "" {
 				payload["secret_versions"] = strings.Split(*refs, ",")
@@ -153,39 +160,42 @@ func runClient(command string, args []string) error {
 	case "app list":
 		method, path = "GET", orgRoot+"/apps"
 	case "app status":
+		if *name == "" {
+			return usageError("app status requires --name")
+		}
 		method, path = "GET", "/v1/apps/"+*name
 		if *org != "" {
-			path = orgRoot + "/apps/" + url.PathEscape(*name)
+			path = orgRoot + "/apps/" + url.PathEscape(*name) + "?view=runtime"
 		}
 	case "app pause", "app resume", "app suspend":
 		if *org == "" || *name == "" {
-			return errors.New("--org and --name are required")
+			return usageError("--org and --name are required")
 		}
 		method, path = "POST", orgRoot+"/apps/"+url.PathEscape(*name)+"/"+verb
 	case "app logs":
 		method, path = "GET", "/v1/apps/"+*name+"/logs"
 		if orgRoot != "" {
 			if *name == "" {
-				return errors.New("--name is required for app logs --org")
+				return usageError("--name is required for app logs --org")
 			}
 			path = orgRoot + "/apps/" + url.PathEscape(*name) + "/logs"
 		}
 	case "app output":
 		// Opt-in, retained app output (ADR-067): read the setting, or set it with --retention-hours.
 		if orgRoot == "" || *name == "" {
-			return errors.New("app output requires --org and --name")
+			return usageError("app output requires --org and --name")
 		}
 		method, path = "GET", orgRoot+"/apps/"+url.PathEscape(*name)+"/app-output"
 		if retentionSet {
 			if *retentionHours < 0 || *retentionHours > 720 {
-				return errors.New("--retention-hours must be 0-720")
+				return usageError("--retention-hours must be 0-720")
 			}
 			method, body = "PUT", map[string]int{"retention_hours": *retentionHours}
 		}
 	case "app diagnostics":
 		// Platform events and failure reports (ADR-067); app output in them is marked untrusted.
 		if orgRoot == "" || *name == "" {
-			return errors.New("app diagnostics requires --org and --name")
+			return usageError("app diagnostics requires --org and --name")
 		}
 		method, path = "GET", orgRoot+"/apps/"+url.PathEscape(*name)+"/diagnostics"
 		if *textView {
@@ -216,7 +226,7 @@ func runClient(command string, args []string) error {
 		if *after != "" {
 			path += "?after=" + url.QueryEscape(*after)
 		}
-		return callOrganizationAPI(method, base, path, token, body, "", osCLICredentials{})
+		return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput}, osCLICredentials{})
 	}
 	if token == "" {
 		return errors.New("credentials missing: set SEMA_API_KEY (or SEMA_APP_ADMIN_TOKEN for tenant create)")
@@ -229,19 +239,30 @@ func apiCall(method, url, token string, body any) error {
 }
 
 func apiCallWithClient(client *http.Client, method, url, token string, body any, idempotencyKey string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	data, err := requestCLIAPI(ctx, client, method, url, token, body, idempotencyKey, false)
+	if data != nil {
+		return errors.Join(err, printCLIResult(data))
+	}
+	return err
+}
+
+func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, token string, body any, idempotencyKey string, scoped bool) ([]byte, error) {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		reader = bytes.NewReader(data)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, url, reader)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
-		return err
+		if !scoped {
+			return nil, err
+		}
+		return nil, errors.New("invalid organization API URL")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -250,25 +271,45 @@ func apiCallWithClient(client *http.Client, method, url, token string, body any,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		if !scoped {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("could not reach the organization API")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if scoped && resp.StatusCode >= 300 {
+		return nil, cliHTTPError{api: "organization API", status: resp.StatusCode,
+			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != ""}
+	}
 	// Twenty 64 KiB log tails can expand up to sixfold when JSON-escaped.
 	const maxResponse = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return err
+		if scoped {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errors.New("could not read the organization API response")
+		}
+		return nil, err
 	}
 	if len(data) > maxResponse {
-		return errors.New("API response exceeded the local CLI limit")
+		return nil, errors.New("API response exceeded the local CLI limit")
 	}
+	if resp.StatusCode >= 300 {
+		return data, fmt.Errorf("api returned %s", resp.Status)
+	}
+	return data, nil
+}
+
+func printCLIResult(data []byte) error {
 	var pretty bytes.Buffer
 	if json.Indent(&pretty, data, "", "  ") == nil {
 		data = pretty.Bytes()
 	}
-	fmt.Println(string(data))
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("api returned %s", resp.Status)
-	}
-	return nil
+	_, err := fmt.Println(string(data))
+	return err
 }

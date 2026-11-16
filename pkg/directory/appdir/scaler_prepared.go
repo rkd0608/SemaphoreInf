@@ -30,21 +30,26 @@ func (a *Allocator) preparedDemand(ctx context.Context) ([]preparedDemand, error
 SELECT g.app,g.tenant_id,g.spec,g.spec_sha256,s.active_revision_id,
   (SELECT COALESCE(sum(r.held),0)::int FROM app_replicas r
      WHERE r.app=g.app AND r.org_revision_id=s.active_revision_id
-       AND r.state IN ('starting','ready','draining','recycling')),
+       AND r.state IN ('starting','ready','draining','recycling')
+       AND NOT EXISTS (SELECT 1 FROM app_allocations a WHERE a.allocation_id=r.agent_id AND a.release_requested_at IS NOT NULL)),
   (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at>now()),
   (SELECT count(*)::int FROM app_allocations x
      WHERE x.cluster=$1 AND x.app=g.app AND x.org_revision_id=s.active_revision_id
-       AND x.state IN ('intent','running','unknown')),
+       AND x.release_requested_at IS NULL AND x.state IN ('intent','running','unknown')),
   CASE WHEN s.desired_revision_id<>s.active_revision_id AND EXISTS(
          SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=s.org_id AND o.app=s.app
            AND o.revision_id=s.desired_revision_id AND o.state='staged')
        THEN s.desired_revision_id ELSE '' END,
   (SELECT count(*)::int FROM app_allocations x
      WHERE x.cluster=$1 AND x.app=g.app AND x.org_revision_id=s.desired_revision_id
-       AND s.desired_revision_id<>s.active_revision_id AND x.state IN ('intent','running','unknown'))
+       AND s.desired_revision_id<>s.active_revision_id AND x.release_requested_at IS NULL
+       AND x.state IN ('intent','running','unknown'))
 FROM app_registry g JOIN app_org_revision_state s ON s.org_id=g.tenant_id AND s.app=g.app
 WHERE g.state='active' AND left(g.tenant_id,4)='org_' AND s.admission_mode IN ('open','paused')
-ORDER BY g.app`, a.cfg.Cluster)
+ORDER BY (SELECT x.created_at FROM app_allocations x
+          WHERE x.cluster=$1 AND x.org_id=g.tenant_id AND NOT x.orphan
+          ORDER BY x.created_at DESC LIMIT 1) NULLS FIRST,
+         g.tenant_id,g.app`, a.cfg.Cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +71,17 @@ ORDER BY g.app`, a.cfg.Cluster)
 	return out, rows.Err()
 }
 
+type preparedStart struct {
+	demand    preparedDemand
+	remaining int
+	surge     bool
+}
+
+type preparedOrgTurn struct {
+	org    string
+	starts []preparedStart
+}
+
 // scalePrepared allocates dedicated workers up to demand and retires idle ones. A revision
 // whose artifacts are unprepared or whose pinned secrets are unavailable is skipped until it
 // becomes allocatable; that is a release state, not a controller error.
@@ -77,65 +93,114 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 	if err != nil {
 		return err
 	}
-	var result error
+	var turns []preparedOrgTurn
+	var surplus []preparedDemand
 	for _, d := range apps {
 		capacity := d.spec.Capacity()
 		replicas := (d.held + d.waiters + capacity - 1) / capacity
 		desired := min(max(d.spec.Scaling.MinWarm, replicas), d.spec.Scaling.MaxReplicas)
-		for supply := d.alive; supply < desired && *clusterOpen < cfg.MaxAllocations; supply++ {
-			_, err := a.AllocatePreparedRevision(ctx, d.rec.TenantID, d.rec.App, d.revision, d.spec.Scaling.MaxReplicas)
-			switch {
-			case err == nil:
-				report.Allocated++
-				*clusterOpen++
-				continue
-			case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable), errors.Is(err, ErrNotFound):
-				report.Unallocatable++
-			case errors.Is(err, ErrOrgQuota):
-				report.QuotaRefused++
-			case !errors.Is(err, ErrNoCapacity):
-				result = errors.Join(result, fmt.Errorf("allocate prepared %s: %w", d.rec.App, err))
-			}
-			break
-		}
-		if d.candidate != "" && d.candidateAlive == 0 {
-			a.warmCandidate(ctx, cfg, d, clusterOpen, report, &result)
-		}
 		if d.waiters == 0 && d.alive > desired {
-			if id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown); ok {
-				if err := a.release(ctx, id, ReleaseIdle); err == nil {
-					report.Retired++
-				} else {
-					result = errors.Join(result, err)
-				}
+			surplus = append(surplus, d)
+		}
+		warmCandidate := d.candidate != "" && d.candidateAlive == 0
+		if desired <= d.alive && !warmCandidate {
+			continue
+		}
+		if len(turns) == 0 || turns[len(turns)-1].org != d.rec.TenantID {
+			turns = append(turns, preparedOrgTurn{org: d.rec.TenantID})
+		}
+		turn := &turns[len(turns)-1]
+		if desired > d.alive {
+			turn.starts = append(turn.starts, preparedStart{demand: d, remaining: desired - d.alive})
+		}
+		if warmCandidate {
+			turn.starts = append(turn.starts, preparedStart{demand: d, remaining: 1, surge: true})
+		}
+	}
+	result := a.startPreparedTurns(ctx, turns, cfg.MaxAllocations, clusterOpen, report)
+	for _, d := range surplus {
+		if id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown); ok {
+			if err := a.release(ctx, id, ReleaseIdle); err == nil {
+				report.Retired++
+			} else {
+				result = errors.Join(result, err)
 			}
 		}
 	}
 	return result
 }
 
-// warmCandidate allocates the staged candidate's one surge worker. The cluster budget bound
-// is never exceeded for a surge: without room it is refused and counted, and the operator
-// can promote only after capacity frees or by choosing a maintenance window.
-func (a *Allocator) warmCandidate(ctx context.Context, cfg ScalerConfig, d preparedDemand, clusterOpen *int, report *ScaleReport, result *error) {
-	if *clusterOpen >= cfg.MaxAllocations {
-		report.SurgeRefused++
-		return
+// startPreparedTurns gives each organization one recorded create per round.
+// The first round starts with the organization that waited longest since its last
+// intent. Refusals use no cluster slot, so the next eligible request can proceed.
+func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgTurn, limit int, clusterOpen *int, report *ScaleReport) error {
+	for *clusterOpen < limit {
+		progress := false
+		for i := range turns {
+			turn := &turns[i]
+			for len(turn.starts) > 0 && *clusterOpen < limit {
+				start := &turn.starts[0]
+				recorded, err := a.startPrepared(ctx, *start, report)
+				if err != nil {
+					// The intent may have committed before the error. Read the
+					// ledger again next pass before spending any remaining slots.
+					return err
+				}
+				start.remaining--
+				if !recorded || start.remaining == 0 {
+					turn.starts = turn.starts[1:]
+				}
+				if recorded {
+					*clusterOpen++
+					progress = true
+					break
+				}
+			}
+		}
+		if !progress {
+			break
+		}
 	}
-	_, err := a.AllocateCandidateSurge(ctx, d.rec.TenantID, d.rec.App, d.candidate, d.spec.Scaling.MaxReplicas)
+	if *clusterOpen >= limit {
+		for _, turn := range turns {
+			for _, start := range turn.starts {
+				if start.surge {
+					report.SurgeRefused++
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, report *ScaleReport) (bool, error) {
+	d := start.demand
+	var err error
+	if start.surge {
+		_, err = a.AllocateCandidateSurge(ctx, d.rec.TenantID, d.rec.App, d.candidate, d.spec.Scaling.MaxReplicas)
+	} else {
+		_, err = a.AllocatePreparedRevision(ctx, d.rec.TenantID, d.rec.App, d.revision, d.spec.Scaling.MaxReplicas)
+	}
 	switch {
 	case err == nil:
-		report.CandidateAllocated++
-		*clusterOpen++
+		if start.surge {
+			report.CandidateAllocated++
+		} else {
+			report.Allocated++
+		}
+		return true, nil
 	case errors.Is(err, ErrNoCapacity):
-		report.SurgeRefused++
+		if start.surge {
+			report.SurgeRefused++
+		}
 	case errors.Is(err, ErrOrgQuota):
 		report.QuotaRefused++
 	case errors.Is(err, ErrArtifactUnprepared), errors.Is(err, ErrRevisionSecretsUnavailable), errors.Is(err, ErrNotFound):
 		report.Unallocatable++
 	default:
-		*result = errors.Join(*result, fmt.Errorf("warm candidate %s: %w", d.rec.App, err))
+		return false, fmt.Errorf("allocate prepared %s: %w", d.rec.App, err)
 	}
+	return false, nil
 }
 
 // retireIdleRevision atomically retires one replica of revision that has been ready and empty
@@ -148,6 +213,7 @@ UPDATE app_replicas SET state='removed', updated_at=now()
 WHERE replica_id = (
   SELECT r.replica_id FROM app_replicas r
   JOIN app_allocations x ON x.allocation_id = r.agent_id AND x.cluster=$1 AND x.state='running'
+    AND x.release_requested_at IS NULL
     AND x.org_revision_id=$3
   WHERE r.app=$2 AND r.org_revision_id=$3 AND r.state='ready' AND r.held=0
     AND r.updated_at < now() - make_interval(secs => $4::float8)

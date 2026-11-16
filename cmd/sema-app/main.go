@@ -27,7 +27,7 @@ import (
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "sema-app:", err)
-		os.Exit(1)
+		os.Exit(cliExitCode(err))
 	}
 }
 

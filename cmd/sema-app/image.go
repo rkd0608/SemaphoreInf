@@ -40,12 +40,13 @@ func runImage(action string, args []string, out io.Writer) error {
 	case "publish":
 		return runImagePublish(args, out)
 	default:
-		return errors.New("usage: sema-app image build|publish")
+		return usageError("usage: sema-app image build|publish")
 	}
 }
 
 func runImageBuild(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app image build", flag.ContinueOnError)
+	jsonOutputFlag(flags)
 	tagText := flags.String("tag", "", "local image tag, including a registry host and explicit tag")
 	directory := flags.String("context", ".", "local project directory")
 	dockerfile := flags.String("file", "Dockerfile", "Dockerfile path relative to the project directory")
@@ -54,17 +55,17 @@ func runImageBuild(args []string, out io.Writer) error {
 	flags.Func("secret", "BuildKit secret ID=ENV_VAR (repeatable)", func(raw string) error {
 		id, env, ok := strings.Cut(raw, "=")
 		if !ok || !buildSecretName.MatchString(id) || !buildSecretName.MatchString(env) || seenSecrets[id] {
-			return errors.New("build secrets require unique ID=ENV_VAR mappings using letters, digits and underscores")
+			return usageError("build secrets require unique ID=ENV_VAR mappings using letters, digits and underscores")
 		}
 		seenSecrets[id] = true
 		secretArgs = append(secretArgs, "--secret", "type=env,id="+id+",env="+env)
 		return nil
 	})
-	if err := flags.Parse(args); err != nil {
+	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("image build accepts options only")
+		return usageError("image build accepts options only")
 	}
 	for _, value := range secretArgs {
 		if _, env, ok := strings.Cut(value, ",env="); ok && os.Getenv(env) == "" {
@@ -84,17 +85,17 @@ func runImageBuild(args []string, out io.Writer) error {
 		return fmt.Errorf("resolve local build context: %w", err)
 	}
 	if filepath.IsAbs(*dockerfile) {
-		return errors.New("Dockerfile must be relative to the local build context")
+		return usageError("Dockerfile must be relative to the local build context")
 	}
 	file, err := filepath.EvalSymlinks(filepath.Join(root, *dockerfile))
 	if err != nil {
 		return fmt.Errorf("resolve Dockerfile: %w", err)
 	}
 	if rel, err := filepath.Rel(root, file); err != nil || !filepath.IsLocal(rel) {
-		return errors.New("Dockerfile must be inside the local build context")
+		return usageError("Dockerfile must be inside the local build context")
 	}
 	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
-		return errors.New("Dockerfile must be a regular file")
+		return usageError("Dockerfile must be a regular file")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -124,15 +125,16 @@ func runImageBuild(args []string, out io.Writer) error {
 
 func runImagePublish(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app image publish", flag.ContinueOnError)
+	jsonOutputFlag(flags)
 	tagText := flags.String("tag", "", "explicit local registry tag to push using Docker credentials")
 	existing := flags.String("image", "", "existing OCI digest to verify without pushing")
 	proofPath := flags.String("proof-out", "image-proof.json", "path for the verified image proof (must not exist)")
 	caPath := flags.String("ca-cert", "", "PEM certificate for the registry's private CA")
-	if err := flags.Parse(args); err != nil {
+	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || (*tagText == "") == (*existing == "") || *proofPath == "" {
-		return errors.New("image publish requires exactly one of --tag or --image and a proof output path")
+		return usageError("image publish requires exactly one of --tag or --image and a proof output path")
 	}
 	if err := checkImageProofOutput(*proofPath); err != nil {
 		return err

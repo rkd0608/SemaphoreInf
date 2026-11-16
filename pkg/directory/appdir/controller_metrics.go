@@ -182,6 +182,7 @@ func (m *ControllerMetrics) observeScale(r ScaleReport, err error, took time.Dur
 	}
 	for decision, n := range map[string]int{
 		"allocated": r.Allocated, "retired": r.Retired, "released_dead": r.ReleasedDead, "released_stale": r.ReleasedStale,
+		"released_operator":   r.ReleasedOperator,
 		"candidate_allocated": r.CandidateAllocated, "surge_refused": r.SurgeRefused, "quota_refused": r.QuotaRefused,
 		"unallocatable": r.Unallocatable,
 	} {

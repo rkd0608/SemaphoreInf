@@ -1,7 +1,7 @@
 # Stress-testing campaign in staging: plan (2026-11-14)
 
 **Status: direction approved by the user on 2026-11-14; no window is approved or priced.** The
-campaign runs only after the build listed in [plan 18, STAGE](../plan/18-platform-blueprint.md#stage--staging-environment-and-stress-campaign). Each window
+campaign runs after the prerequisites for its window in [plan 18, STAGE](../plan/18-platform-blueprint.md#stage--staging-environment-and-stress-campaign). Each window
 needs its own frozen plan, cost estimate, explicit approval and fresh process-only credentials.
 Writer: `claude-92dd2553-stressplan-20261114`.
 
@@ -22,7 +22,14 @@ account; GPU profile after the CORE-06a review.
   without approval.
 - Credentials only in process environment; never in files, reports or handovers.
 
-## 2. Metrics (all from the platform)
+## 2. Metrics from the platform and reference clients
+
+The [plan 18 performance targets](../plan/18-platform-blueprint.md#performance-targets) were
+added on 2026-11-16. Freeze the applicable proposals and workload-specific thresholds with
+each window. Report a proposed product target separately from the window's pass criteria.
+Short windows measure controlled admission behavior. Monthly availability needs a longer
+observation period. Keep raw client timing, platform-added timing and policy-adjusted billing
+reconciliation as separate measurements.
 
 | Metric | Definition | Platform source |
 |---|---|---|
@@ -34,9 +41,12 @@ account; GPU profile after the CORE-06a review.
 | Media continuity | Longest receive gap after first output (trailing silence included), per 10 s window | Reference clients |
 | Session success | ok / admitted and ok / offered, every failure with a reason; planned abandons excluded | `sema-app load` |
 | Failed and denied minutes | Σ (planned − healthy delivered) for admitted failures; refused demand reported separately | `sema-app load` |
-| Relay overhead | Added RTT and jitter versus direct; relay CPU, memory, ports and bytes per session | Relay metrics, reference clients |
-| Metering accuracy | Exactly one settled row per connected session; per-session \|metered − client-observed\| | Usage export (OPS-01) |
-| Cost per session-minute | Ledger replica-hours × declared price ÷ successful session-minutes, plus warm-idle cost; reconciled with the AWS bill after settlement | Ledger, AWS Cost Explorer |
+| Platform and relay overhead | Paired direct and platform measurements with RTT, per-hop timing and added frame-gap variation. Include timing uncertainty for one-way latency. Record relay CPU, memory, ports and bytes. | OPS-06, gateway, relay and reference clients |
+| Metering accuracy | One settled row per connected logical session. Report raw client-observed duration, reconnect or lease-policy adjustments, and the remaining absolute difference. | Usage export (OPS-01), reference clients |
+| Cost per successful session-minute and warm waste | Price allocation phases including idle, surge, failures and recycle once per resource interval. Include storage and network. Divide total cost by successful minutes. Report idle GPU-minutes per served minute and reconcile actual costs after settlement. | OPS-07, ledger and provider bill |
+| Useful minutes per GPU-hour and GPU use | Count useful minutes at the fixed workload SLO. Report memory and utilization for each device and replica generation, with session scope where attributable. | OPS-09, client observations and lifecycle ledger |
+| Forecasts and measured outcomes | Join capacity and warm-floor predictions to measured results. Track error by horizon and evaluate against declared capacity or a static floor. | OPS-08, INTEL-01, INTEL-03, INTEL-08 |
+| Target attainment | Where a run freezes a latency or cadence proposal, report eligible sessions and observed misses at that version of the target. Use report-only mode during staging. | OPS-10, reference clients and usage export |
 | Leaks after cleanup | Holds, non-terminal sessions, unrevoked relays, non-terminal allocations, pending cleanup; tagged AWS resources after teardown | Status (CLI-07), teardown listing |
 | Control-plane health | CPU, memory, goroutines, DB connections, lock waits, replication lag | OPS-04, managed database metrics |
 | Generator health | Generator CPU and send-tick lateness; above 70 % CPU or 10 ms p99 lateness marks the run generator-bound | `sema-app load` |
@@ -60,14 +70,15 @@ throughout, one of them abusive in the noisy-tenant test.
 
 ### W0 — bring-up rehearsal (STAGE-02)
 
-No load. Bring staging up from code and the kept snapshot, run one session per transport, tear
-down, verify teardown by tag. Proves the window procedure and times it.
+No load. Bring staging up from code and the kept snapshot. Run one session per transport,
+join client observations to usage and allocation telemetry, then verify teardown by tag.
 
 ### W1 — CPU fleet (CORE-06b, REL-04 and OPS-05 on CPU)
 
 | Test | Pass criteria (proposed) |
 |---|---|
-| Admission throughput, warm pool | Below saturation: admission p99 ≤ 500 ms, success ≥ 99.9 %, no media gap above 500 ms |
+| Admission throughput, warm pool | Below saturation: admission p99 ≤ 500 ms, success ≥ 99.9 %, no media gap above 500 ms. Also report attainment of the separate 100 ms warm admission proposal. |
+| Paired transport timing | Run same-region direct and platform comparisons for WebSocket and TURN. Report added latency and jitter against the plan 18 proposals, with sample count and timing uncertainty. |
 | Production-shaped day, 2 h | Success ≥ 99.5 % of admitted; exactly-once metering; zero leaks |
 | Overload to 2 C | Zero oversubscription; excess queued then served or refused with a documented reason; goodput ≥ 95 % of C; recovery to baseline within 60 s |
 | Scaling | Cold start under load recorded; no scale-down while sessions wait; no thrash |
@@ -81,13 +92,17 @@ down, verify teardown by tag. Proves the window procedure and times it.
 Device visibility, exact image and weights, idle baseline, two fresh generations, then 10
 sequential voice sessions, three clients on one slot, one 10-minute sustained session. Measures
 boot, preparation and transfer, model load, first audio, recycle with the device-baseline check,
-cleanup and cost per session-minute.
+cleanup and cost per session-minute. Collect GPU utilization and memory, compare empty and
+populated organization cache paths if included in the frozen run, and verify the prediction and
+outcome records on an exact canary profile.
 
 ### W3 — two-VM GPU fleet (CORE-06d)
 
 Revision A live while B warms and is promoted; pinning on both transports; saturation refused;
 demand scale-up and idle scale-down; worker loss under load; old VM and attachments gone after
-drain; overlap cost.
+drain; overlap cost. Compare capacity discovery and predictive warm capacity against the frozen
+declared-capacity and static-floor baselines at matched workload and quality. Report useful minutes
+per GPU-hour, forecast error and warm waste saved.
 
 ### W4 — competitor comparisons
 

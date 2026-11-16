@@ -64,11 +64,19 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 		migrations+"0007_agent_tokens.sql",
 		migrations+"0008_app_waiters.sql",
 		migrations+"0009_allocation_endpoint.sql",
+		migrations+"0030_app_replica_ingress.sql",
 		migrations+"0031_allocation_intent.sql",
 		migrations+"0032_allocation_children.sql",
 		migrations+"0033_worker_stop_receipts.sql",
 		migrations+"0034_org_fleet_limits.sql",
+		migrations+"0043_org_staged_deployment_limits.sql",
+		migrations+"0044_org_gpu_type_limits.sql",
+		migrations+"0046_app_fleet_budgets.sql",
+		migrations+"0047_operator_worker_release.sql",
 		migrations+"0037_webrtc_attachments.sql",
+		migrations+"0048_org_session_end.sql",
+		migrations+"0049_resident_session_detach.sql",
+		migrations+"0050_resident_webrtc_relays.sql",
 	); err != nil {
 		t.Fatal(err)
 	}

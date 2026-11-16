@@ -1,0 +1,2 @@
+-- An empty app is the existing organization-wide policy.
+DO $$ BEGIN ALTER TABLE app_org_fleet_limits ADD COLUMN IF NOT EXISTS app TEXT NOT NULL DEFAULT ''; IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='app_org_fleet_limits'::regclass AND contype='p' AND cardinality(conkey)=1) THEN ALTER TABLE app_org_fleet_limits DROP CONSTRAINT app_org_fleet_limits_pkey, ADD PRIMARY KEY (org_id, app), ADD CONSTRAINT app_org_fleet_staging_scope CHECK (app='' OR max_staged_deployments IS NULL); END IF; END; $$;

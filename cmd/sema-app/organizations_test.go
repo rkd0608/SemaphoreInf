@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"maps"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestOrganizationMembershipClient(t *testing.T) {
@@ -69,6 +72,86 @@ func TestSessionGrantClient(t *testing.T) {
 	t.Setenv("SEMA_API_KEY", "fixture-key")
 	if err := runClient("session", []string{"grant", "--org", "org_fixture", "--app", "echo", "--max-duration-s", "17"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionEndClient(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/orgs/org_fixture/apps/echo/sessions/"+id+"/end" ||
+			r.Header.Get("Authorization") != "Bearer fixture-key" || r.ContentLength != 0 {
+			t.Error("session end used the wrong route, method, credential or body")
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"ok":true,"data":{"phase":"ending"}}`)
+	}))
+	defer server.Close()
+	t.Setenv("SEMA_API_URL", server.URL)
+	t.Setenv("SEMA_API_KEY", "fixture-key")
+	args := []string{"end", "--org", "org_fixture", "--app", "echo", "--session"}
+	if err := runClient("session", append(args, "invalid")); err == nil {
+		t.Fatal("accepted a malformed session ID")
+	}
+	if err := runClient("session", append(args, id, "--output", "json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionEndClientWaitsForSettlement(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 2 {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"ok":true,"data":{"phase":"ending"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"data":{"phase":"ended"}}`)
+	}))
+	defer server.Close()
+	t.Setenv("SEMA_API_URL", server.URL)
+	t.Setenv("SEMA_API_KEY", "fixture-key")
+	args := []string{"end", "--org", "org_fixture", "--app", "echo", "--session", strings.Repeat("a", 32), "--output", "json", "--wait"}
+	if err := runClient("session", append(args, "100ms")); cliExitCode(err) != 5 {
+		t.Fatalf("expected wait timeout, got %v", err)
+	}
+	calls.Store(0)
+	if err := runClient("session", append(args, "4s")); err != nil || calls.Load() != 2 {
+		t.Fatalf("expected two requests and settlement, got %d requests and %v", calls.Load(), err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := waitForSessionEndPoll(ctx); cliExitCode(err) != 130 {
+		t.Fatalf("expected canceled wait, got %v", err)
+	}
+}
+
+func TestOrganizationAutomationKeepsHTTPErrorsOutOfResults(t *testing.T) {
+	const private = "fixture-secret-response"
+	var redirected atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirected.Store(true)
+	}))
+	defer target.Close()
+	for _, status := range []struct{ http, exit int }{
+		{http.StatusTemporaryRedirect, 1}, {http.StatusUnauthorized, 3}, {http.StatusForbidden, 3},
+		{http.StatusTooManyRequests, 4}, {http.StatusServiceUnavailable, 1},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", target.URL+"/"+private)
+			w.WriteHeader(status.http)
+			_, _ = io.WriteString(w, private)
+		}))
+		client, err := localOrganizationHTTPClient(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		data, err := requestCLIAPI(ctx, client, http.MethodGet, server.URL, "fixture-key", nil, "", true)
+		cancel()
+		server.Close()
+		if err == nil || cliExitCode(err) != status.exit || data != nil || strings.Contains(err.Error(), private) || redirected.Load() {
+			t.Fatalf("unexpected automation result for HTTP %d", status.http)
+		}
 	}
 }
 
@@ -160,6 +243,7 @@ func TestOrganizationOperationsClient(t *testing.T) {
 		uri  string
 	}{
 		{[]string{"list", "--after", "echo"}, "/apps?after=echo"},
+		{[]string{"status", "--name", "echo"}, "/apps/echo?view=runtime"},
 		{[]string{"logs", "--name", "echo"}, "/apps/echo/logs"},
 		{[]string{"usage", "--name", "echo"}, "/usage?app=echo"},
 	} {

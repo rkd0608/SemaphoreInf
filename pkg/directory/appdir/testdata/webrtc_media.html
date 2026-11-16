@@ -3,7 +3,9 @@
 <title>WebRTC media acceptance</title>
 <video id="v" autoplay muted playsinline width="64" height="64"></video>
 <canvas id="c" width="64" height="64"></canvas>
-<script>
+<script type="module">
+import {connectWebRTC} from "./session.mjs";
+import {negotiateFixture, prepareFixtureOffer} from "./fixture.mjs";
 // Browser side of the CORE-03e acceptance: create the session through the gateway, attach the
 // signaling WebSocket with the ticket, receive the fixture's video through the session relay,
 // switch its color over the data channel, and report what was decoded and which path was used.
@@ -30,6 +32,11 @@ function color() {
 }
 
 const frames = () => document.getElementById("v").getVideoPlaybackQuality().totalVideoFrames;
+const grant = async () => {
+  const response = await fetch("/grant", {method: "POST"});
+  if (!response.ok) throw new Error("fixture grant failed");
+  return response.text();
+};
 
 async function selectedPath(pc) {
   const stats = await pc.getStats();
@@ -44,7 +51,7 @@ async function selectedPath(pc) {
 
 async function run() {
   const created = await fetch(gateway + "/v1/apps/" + app + "/webrtc-sessions", {
-    method: "POST", headers: {Authorization: "Bearer " + p.get("grant")}});
+    method: "POST", headers: {Authorization: "Bearer " + await grant()}});
   report.createStatus = created.status;
   const session = await created.json();
   report.session = session.session_id;
@@ -90,6 +97,104 @@ async function run() {
   report.ok = true;
 }
 
-run().catch(e => { report.ok = false; report.error = String(e); }).finally(() =>
+async function runReference() {
+  const video = document.getElementById("v");
+  let channel;
+  const connect = async previousSessionID => connectWebRTC({gateway, app, previousSessionID, grant: await grant(),
+    onState: ({state, reason}) => step(reason ? `${state}/${reason}` : state),
+    async configurePeer(peer, signal) {
+      if (peer.getConfiguration().iceTransportPolicy !== "relay") throw new Error("expected relay-only config");
+      peer.addTransceiver("video", {direction: "recvonly"});
+      channel = peer.createDataChannel("control");
+      peer.ontrack = e => { video.srcObject = e.streams[0] || new MediaStream([e.track]); };
+      await prepareFixtureOffer(peer, signal);
+    },
+    negotiate: negotiateFixture,
+  });
+  const first = await connect();
+  report.session = first.sessionID;
+  report.firstColor = await until(() => color() === "red" && "red", 10000, "reference first frame");
+  await until(() => channel.readyState === "open", 10000, "reference data channel");
+  channel.send("blue");
+  report.secondColor = await until(() => color() === "blue" && "blue", 10000, "reference changed frame");
+  await until(async () => {
+    const response = await fetch("/end", {method: "POST", body: first.sessionID});
+    if (!response.ok) throw new Error("fixture session end failed");
+    return (await response.json()).phase === "ended";
+  }, 10000, "organization end settlement");
+  await until(() => report.steps.includes("disconnected/ended_by_org"), 10000, "reference close reason");
+  video.srcObject = null;
+  const replacement = await connect(first.sessionID);
+  report.replacement = replacement.sessionID;
+  await until(() => color() === "red", 10000, "replacement decoded media");
+  report.ok = true;
+  // Capture the lifecycle through the replacement's first usable frame.
+  const steps = [...report.steps];
+  replacement.close();
+  report.steps = steps;
+}
+
+async function runResident() {
+  const video = document.getElementById("v");
+  const otherGateway = p.get("resume_gateway");
+  let control;
+  const connect = options => connectWebRTC({app,
+    ...options,
+    async configurePeer(peer, signal) {
+      peer.addTransceiver("video", {direction: "recvonly"});
+      control = peer.createDataChannel("control");
+      peer.ontrack = e => { video.srcObject = e.streams[0] || new MediaStream([e.track]); };
+      await prepareFixtureOffer(peer, signal);
+    },
+    negotiate: negotiateFixture,
+  });
+  const first = await connect({gateway, grant: await grant()});
+  report.session = first.sessionID;
+  const resume = token => fetch(otherGateway + "/v1/apps/" + app + "/webrtc-sessions/" + first.sessionID + "/resume", {
+    method: "POST", headers: {Authorization: "Bearer " + token},
+  });
+  report.resumeStatuses = [(await resume(first.resumeGrant)).status];
+  report.firstColor = await until(() => color() === "red" && "red", 10000, "initial decoded frame");
+  await until(() => control.readyState === "open", 10000, "initial data channel");
+  control.send("retain:blue");
+  await until(() => color() === "blue", 10000, "worker retained state");
+
+  const dropped = await fetch(gateway + "/drop/" + first.sessionID, {method: "POST"});
+  if (dropped.status !== 204) throw new Error("drop or old relay fencing failed: " + dropped.status);
+  video.srcObject = null;
+  const options = {gateway: otherGateway, previousSessionID: first.sessionID, resumeGrant: first.resumeGrant};
+  const attempts = await Promise.allSettled([connect(options), connect(options)]);
+  const accepted = attempts.filter(a => a.status === "fulfilled");
+  const refused = attempts.filter(a => a.status === "rejected");
+  if (accepted.length !== 1) throw new Error("expected one reconnect " + refused.map(a => a.reason));
+  report.resumeStatuses.push(refused[0].reason.admissionStatus);
+  const second = accepted[0].value;
+  report.replacement = second.sessionID;
+  if (first.resumeGrant === second.resumeGrant ||
+      first.peer.getConfiguration().iceServers[0].username === second.peer.getConfiguration().iceServers[0].username) {
+    throw new Error("attachment credentials were reused");
+  }
+  await until(() => color() === "red", 10000, "fresh decoded frame after ICE renegotiation");
+  await until(() => control.readyState === "open", 10000, "replacement data channel");
+  control.send("followup");
+  report.secondColor = await until(() => color() === "blue" && "blue", 10000, "decoded retained state after followup");
+  report.path = await selectedPath(second.peer);
+  video.srcObject = null;
+  const fresh = await connect({gateway: otherGateway, grant: await grant()});
+  if (fresh.sessionID === second.sessionID) throw new Error("fresh connection reused the resident session");
+  report.freshSession = fresh.sessionID;
+  await until(() => color() === "red", 10000, "fresh revision decoded media");
+  report.freshPath = await selectedPath(fresh.peer);
+  for (const session of [second, fresh]) {
+    await until(async () => {
+      const response = await fetch("/end", {method: "POST", body: session.sessionID});
+      return response.ok && (await response.json()).phase === "ended";
+    }, 10000, "session and relay end");
+  }
+  report.resumeStatuses.push((await resume(second.resumeGrant)).status);
+  report.ok = true;
+}
+
+(p.has("resume_gateway") ? runResident() : p.has("reference") ? runReference() : run()).catch(e => { report.ok = false; report.error = String(e); }).finally(() =>
   fetch("/result", {method: "POST", body: JSON.stringify(report)}));
 </script>

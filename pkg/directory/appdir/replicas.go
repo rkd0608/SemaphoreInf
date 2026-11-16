@@ -48,7 +48,10 @@ SET state=$5, updated_at=now(),
     -- Only the replica's own agent epoch reaches this update: it closed the replica itself.
     stop_confirmed = stop_confirmed OR $5='removed'
 WHERE replica_id=$1 AND agent_id=$2 AND agent_epoch=$3 AND state=$4
-  AND ($5 NOT IN ('recycling','removed') OR held = 0)`, replicaID, m.ID, m.Epoch, from, to)
+  AND ($5 NOT IN ('recycling','removed') OR held = 0)
+  AND ($5 NOT IN ('ready','recycling') OR NOT EXISTS (
+    SELECT 1 FROM app_allocations WHERE allocation_id=$2 AND release_requested_at IS NOT NULL
+  ))`, replicaID, m.ID, m.Epoch, from, to)
 		if err != nil {
 			return err
 		}

@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
 // Headers the gateway sets on the worker hop. The ingress consumes and removes them.
@@ -148,10 +150,27 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "replica generation is not serving here", http.StatusConflict)
 		return
 	}
+	sessionIDs := r.Header.Values(appcontrol.ResidentSessionHeader)
+	epochs := r.Header.Values(appcontrol.ResidentEpochHeader)
+	if len(sessionIDs) != 0 || len(epochs) != 0 {
+		if len(sessionIDs) != 1 || len(epochs) != 1 || !appcontrol.ValidSessionID(sessionIDs[0]) ||
+			r.Method != http.MethodGet || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(rw, "invalid resident attachment headers", http.StatusBadRequest)
+			return
+		}
+		if epoch, err := strconv.ParseInt(epochs[0], 10, 64); err != nil || epoch < 1 {
+			http.Error(rw, "invalid resident attachment epoch", http.StatusBadRequest)
+			return
+		}
+	}
 	for name := range r.Header {
 		if strings.HasPrefix(strings.ToLower(name), "x-semaphore-") {
 			r.Header.Del(name)
 		}
+	}
+	if len(sessionIDs) == 1 {
+		r.Header.Set(appcontrol.ResidentSessionHeader, sessionIDs[0])
+		r.Header.Set(appcontrol.ResidentEpochHeader, epochs[0])
 	}
 	w.proxy.ServeHTTP(rw, r)
 }

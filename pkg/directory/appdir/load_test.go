@@ -47,6 +47,11 @@ func TestS44LoadHarnessAgainstScaledFleet(t *testing.T) {
 		if c.cmd != nil && c.cmd.ProcessState == nil {
 			c.kill()
 		}
+		if t.Failed() {
+			if data, err := os.ReadFile(c.log); err == nil {
+				t.Logf("---- controller log ----\n%s", tail(string(data), 4000))
+			}
+		}
 		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=semaphore.cluster="+c.cluster).Output()
 		for _, id := range strings.Fields(string(ids)) {
 			_ = exec.Command("docker", "rm", "-f", id).Run()
@@ -93,7 +98,9 @@ func TestS44LoadHarnessAgainstScaledFleet(t *testing.T) {
 		t.Logf("saturation: %s", strings.TrimSpace(out))
 	})
 
-	p.wait("scaled back to the warm floor", 90*time.Second, func() bool { return c.allocations("running") == 1 })
+	// Retiring two excess allocations takes two passes through the controller's
+	// default two-minute cooldown. Wait for the real policy before injecting loss.
+	p.wait("scaled back to the warm floor", 5*time.Minute, func() bool { return c.allocations("running") == 1 })
 
 	t.Run("an agent lost mid-session is attributed and still metered once", func(t *testing.T) {
 		done := make(chan struct{})

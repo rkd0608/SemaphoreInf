@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -42,17 +43,20 @@ type organizationStore interface {
 	IssueOrgServiceKey(context.Context, string, string, string, []string, int) (appdir.OrgServiceKey, error)
 	IssueOrgAppReadKey(context.Context, string, string, string, string, []string, int) (appdir.OrgServiceKey, error)
 	IssueOrgAppSessionKey(context.Context, string, string, string, string, int) (appdir.OrgServiceKey, error)
+	IssueOrgAppSessionEndKey(context.Context, string, string, string, string, int) (appdir.OrgServiceKey, error)
 	RotateOrgServiceKey(context.Context, string, string, string, int, int) (appdir.OrgServiceKey, error)
 	IssueSessionGrant(context.Context, string, string, string, int) (appdir.SessionGrant, error)
-	UpdateOrgSessionLimits(context.Context, string, string, *int, *int) error
-	UpdateOrgFleetLimits(context.Context, string, appdir.FleetLimitsUpdate) error
-	OrgFleet(context.Context, string) (appdir.OrgFleet, error)
+	RequestOrgSessionEnd(context.Context, string, string, string, string) (appdir.OrgSessionEnd, error)
+	UpdateOrgAdmissionLimits(context.Context, string, string, *int, *int, *int) error
+	UpdateFleetLimits(context.Context, string, string, appdir.FleetLimitsUpdate) error
+	Fleet(context.Context, string, string) (appdir.OrgFleet, error)
 	OrgServiceKeys(context.Context, string, string) ([]appdir.OrgServiceKey, error)
 	RevokeOrgServiceKey(context.Context, string, string, string) error
 	CreateOrgSecretVersion(context.Context, string, string, string, string, func(appdir.OrgSecretVersion) ([]byte, error)) (appdir.OrgSecretVersion, error)
 	DisableOrgSecretVersion(context.Context, string, string, string, string) error
 	DeployOrgAppWithImageProof(context.Context, string, string, string, json.RawMessage, string, []string, *appspec.ImageProof) (appdir.OrgApp, error)
 	OrgApp(context.Context, string, string, string) (appdir.OrgApp, error)
+	OrgAppRuntimeStatus(context.Context, string, string, string) (appdir.OrgApp, error)
 	OrgApps(context.Context, string, string, string) (appdir.OrgAppPage, error)
 	OrgAppLogs(context.Context, string, string, string) ([]appdir.ReplicaLog, error)
 	OrgAppOutput(context.Context, string, string, string) (appdir.AppOutputSetting, error)
@@ -129,6 +133,7 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs/{org}/keys", s.issueOrgKey)
 	mux.HandleFunc("POST /v1/orgs/{org}/keys/{key}/rotate", s.rotateOrgKey)
 	mux.HandleFunc("POST /v1/orgs/{org}/apps/{app}/session-grants", s.issueSessionGrant)
+	mux.HandleFunc("POST /v1/orgs/{org}/apps/{app}/sessions/{session}/end", s.endOrgSession)
 	mux.HandleFunc("GET /v1/orgs/{org}/keys", func(w http.ResponseWriter, r *http.Request) {
 		data, err := s.orgs.OrgServiceKeys(r.Context(), bearer(r), r.PathValue("org"))
 		s.orgReply(w, http.StatusOK, data, err)
@@ -141,7 +146,11 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orgs/{org}/apps/{app}/secret-versions/{version}/disable", s.disableOrgSecretVersion)
 	mux.HandleFunc("PUT /v1/orgs/{org}/apps/{app}", s.deployOrgApp)
 	mux.HandleFunc("GET /v1/orgs/{org}/apps/{app}", func(w http.ResponseWriter, r *http.Request) {
-		data, err := s.orgs.OrgApp(r.Context(), bearer(r), r.PathValue("org"), r.PathValue("app"))
+		read := s.orgs.OrgApp
+		if r.URL.Query().Get("view") == "runtime" {
+			read = s.orgs.OrgAppRuntimeStatus
+		}
+		data, err := read(r.Context(), bearer(r), r.PathValue("org"), r.PathValue("app"))
 		s.orgReply(w, http.StatusOK, data, err)
 	})
 	for _, action := range []string{"pause", "resume", "suspend"} {
@@ -180,6 +189,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusNotFound, nil, "organization resource not found")
 	case errors.Is(err, appdir.ErrOrgConflict):
 		reply(w, http.StatusConflict, nil, "organization resource conflict")
+	case errors.Is(err, appdir.ErrStagedDeploymentQuota):
+		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrOrgArchiving):
@@ -391,6 +402,15 @@ func (s *Server) issueOrgKey(w http.ResponseWriter, r *http.Request) {
 		s.orgReply(w, http.StatusCreated, key, err)
 		return
 	}
+	if slices.Contains(body.Scopes, appdir.OrgEndSessions) {
+		if !validName(body.App) || len(body.Scopes) != 1 {
+			reply(w, http.StatusBadRequest, nil, "session termination keys require one app and only sessions:end scope")
+			return
+		}
+		key, err := s.orgs.IssueOrgAppSessionEndKey(r.Context(), bearer(r), r.PathValue("org"), body.App, body.Name, body.TTLSeconds)
+		s.orgReply(w, http.StatusCreated, key, err)
+		return
+	}
 	slices.Sort(body.Scopes)
 	for i, scope := range body.Scopes {
 		if !slices.Contains(allowed, scope) || (i > 0 && scope == body.Scopes[i-1]) {
@@ -430,6 +450,22 @@ func (s *Server) issueSessionGrant(w http.ResponseWriter, r *http.Request) {
 	s.orgReply(w, http.StatusCreated, grant, err)
 }
 
+func (s *Server) endOrgSession(w http.ResponseWriter, r *http.Request) {
+	app, id := r.PathValue("app"), r.PathValue("session")
+	if !validName(app) || !appcontrol.ValidSessionID(id) {
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusBadRequest, nil, "valid app name and session ID required")
+		return
+	}
+	result, err := s.orgs.RequestOrgSessionEnd(r.Context(), bearer(r), r.PathValue("org"), app, id)
+	code := http.StatusOK
+	if err == nil && result.Phase == "ending" {
+		code = http.StatusAccepted
+		w.Header().Set("Retry-After", "1")
+	}
+	s.orgReply(w, code, result, err)
+}
+
 func (s *Server) rotateOrgKey(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("key")
 	var body struct {
@@ -460,49 +496,55 @@ func (s *Server) setOrgSessionLimit(w http.ResponseWriter, r *http.Request) {
 		App         string `json:"app"`
 		MaxHeld     *int   `json:"max_held"`
 		MaxDuration *int   `json:"max_duration_s"`
+		MaxQueued   *int   `json:"max_queued"`
 	}
-	if !decodeOrgBody(r, &body) || (body.MaxHeld == nil && body.MaxDuration == nil) ||
+	if !decodeOrgBody(r, &body) || (body.MaxHeld == nil && body.MaxDuration == nil && body.MaxQueued == nil) ||
 		(body.MaxHeld != nil && (*body.MaxHeld < 0 || *body.MaxHeld > 2147483647)) ||
+		(body.MaxQueued != nil && (*body.MaxQueued < 0 || *body.MaxQueued > 2147483647)) ||
 		(body.MaxDuration != nil && (*body.MaxDuration < 0 || *body.MaxDuration > 86400)) ||
 		(body.App != "" && !validName(body.App)) {
-		reply(w, http.StatusBadRequest, nil, "provide max_held from 0 to 2147483647 or max_duration_s from 0 to 86400, with an optional app name")
+		reply(w, http.StatusBadRequest, nil, "provide max_held or max_queued from 0 to 2147483647, or max_duration_s from 0 to 86400, with an optional app name")
 		return
 	}
-	err := s.orgs.UpdateOrgSessionLimits(r.Context(), r.PathValue("org"), body.App, body.MaxHeld, body.MaxDuration)
+	err := s.orgs.UpdateOrgAdmissionLimits(r.Context(), r.PathValue("org"), body.App, body.MaxHeld, body.MaxDuration, body.MaxQueued)
 	s.orgReply(w, http.StatusOK, nil, err)
 }
 
-// setOrgFleetLimits sets operator-owned organization fleet limits; zero clears one.
+// setOrgFleetLimits sets operator-owned fleet limits for the route's scope.
 func (s *Server) setOrgFleetLimits(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
 		s.orgReply(w, http.StatusOK, nil, appdir.ErrUnauthorized)
 		return
 	}
 	var body appdir.FleetLimitsUpdate
-	small := func(v *int) bool { return v == nil || (*v >= 0 && *v <= 2147483647) }
-	if !decodeOrgBody(r, &body) ||
-		(body.MaxAllocations == nil && body.MaxGPUs == nil && body.MaxHourlyCostMicros == nil && body.MaxCreatesPerMinute == nil) ||
-		!small(body.MaxAllocations) || !small(body.MaxGPUs) || !small(body.MaxCreatesPerMinute) ||
-		(body.MaxHourlyCostMicros != nil && *body.MaxHourlyCostMicros < 0) {
-		reply(w, http.StatusBadRequest, nil, "provide max_allocations, max_gpus or max_creates_per_minute from 0 to 2147483647, or a non-negative max_hourly_cost_micros")
+	if !decodeOrgBody(r, &body) {
+		reply(w, http.StatusBadRequest, nil, "invalid fleet limit update")
 		return
 	}
-	org := r.PathValue("org")
-	if err := s.orgs.UpdateOrgFleetLimits(r.Context(), org, body); err != nil {
+	org, app := r.PathValue("org"), r.PathValue("app")
+	if app != "" && body.MaxStagedDeployments != nil {
+		reply(w, http.StatusBadRequest, nil, "max_staged_deployments applies only to the organization")
+		return
+	}
+	if err := s.orgs.UpdateFleetLimits(r.Context(), org, app, body); err != nil {
+		if errors.Is(err, appdir.ErrOrgConflict) {
+			reply(w, http.StatusBadRequest, nil, "provide valid non-negative fleet limits")
+			return
+		}
 		s.orgReply(w, http.StatusOK, nil, err)
 		return
 	}
-	fleet, err := s.orgs.OrgFleet(r.Context(), org)
+	fleet, err := s.orgs.Fleet(r.Context(), org, app)
 	s.orgReply(w, http.StatusOK, fleet, err)
 }
 
-// orgFleet reports an organization's fleet limits and current usage to the operator.
+// orgFleet reports fleet limits and usage for the route's scope.
 func (s *Server) orgFleet(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
 		s.orgReply(w, http.StatusOK, nil, appdir.ErrUnauthorized)
 		return
 	}
-	fleet, err := s.orgs.OrgFleet(r.Context(), r.PathValue("org"))
+	fleet, err := s.orgs.Fleet(r.Context(), r.PathValue("org"), r.PathValue("app"))
 	s.orgReply(w, http.StatusOK, fleet, err)
 }
 

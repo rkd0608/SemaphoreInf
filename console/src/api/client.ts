@@ -1,0 +1,134 @@
+import type { z } from "zod";
+
+export type Transport = (url: string, init?: RequestInit) => Promise<Response>;
+
+export type ErrorKind =
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "invalid"
+  | "too_large"
+  | "server"
+  | "network"
+  | "invalid_response";
+
+const KIND_BY_STATUS: Readonly<Record<number, ErrorKind>> = {
+  400: "invalid",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  409: "conflict",
+  422: "too_large",
+};
+
+const FALLBACK: Readonly<Record<ErrorKind, string>> = {
+  unauthorized: "Your session has ended. Sign in again.",
+  forbidden: "Your role does not allow this action.",
+  not_found: "That resource was not found.",
+  conflict: "The request conflicts with the current state.",
+  invalid: "The request was not valid.",
+  too_large: "The request covers too much data.",
+  server: "The API could not complete the request.",
+  network: "The API could not be reached.",
+  invalid_response: "The API returned a response this console does not understand.",
+};
+
+export class ApiError extends Error {
+  readonly kind: ErrorKind;
+  readonly status: number;
+  readonly requestId: string | undefined;
+
+  constructor(kind: ErrorKind, status: number, message?: string, requestId?: string) {
+    super(message && message !== "" ? message : FALLBACK[kind]);
+    this.name = "ApiError";
+    this.kind = kind;
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+export interface SendOptions {
+  readonly body?: unknown;
+  readonly idempotencyKey?: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface Client {
+  get<S extends z.ZodType>(path: string, schema: S, signal?: AbortSignal): Promise<z.output<S>>;
+  send<S extends z.ZodType>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, schema: S, options?: SendOptions): Promise<z.output<S>>;
+  /** Fetches a non-JSON download such as the usage CSV. */
+  download(path: string): Promise<Blob>;
+}
+
+interface Envelope {
+  ok?: unknown;
+  data?: unknown;
+  error?: unknown;
+}
+
+async function readEnvelope(response: Response): Promise<Envelope | null> {
+  try {
+    const parsed: unknown = await response.json();
+    return typeof parsed === "object" && parsed !== null ? (parsed as Envelope) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The console never attaches a credential itself. Hosted, the browser sends the HttpOnly session
+ * cookie; locally, the dev server adds the Authorization header on its side of the proxy.
+ */
+export function createClient(transport: Transport = (url, init) => fetch(url, init)): Client {
+  async function call(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await transport(path, { ...init, credentials: "same-origin", cache: "no-store" });
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+      throw new ApiError("network", 0);
+    }
+  }
+
+  function failure(response: Response, message?: string): ApiError {
+    const kind = KIND_BY_STATUS[response.status] ?? "server";
+    return new ApiError(kind, response.status, message, response.headers.get("X-Request-ID") ?? undefined);
+  }
+
+  async function request<S extends z.ZodType>(path: string, init: RequestInit, schema: S): Promise<z.output<S>> {
+    const response = await call(path, init);
+    const envelope = await readEnvelope(response);
+    if (!response.ok || envelope === null || envelope.ok !== true) {
+      if (response.ok) throw new ApiError("invalid_response", response.status);
+      throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+    }
+    const parsed = schema.safeParse(envelope.data);
+    if (!parsed.success) {
+      console.error(`Unexpected response from ${path}`, parsed.error.issues);
+      throw new ApiError("invalid_response", response.status, undefined, response.headers.get("X-Request-ID") ?? undefined);
+    }
+    return parsed.data;
+  }
+
+  return {
+    get: (path, schema, signal) => request(path, { method: "GET", signal }, schema),
+    send: (method, path, schema, options = {}) => {
+      const headers = new Headers();
+      if (options.body !== undefined) headers.set("Content-Type", "application/json");
+      if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
+      const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+      return request(path, { method, headers, body, signal: options.signal }, schema);
+    },
+    download: async (path) => {
+      const response = await call(path, { method: "GET" });
+      if (!response.ok) {
+        const envelope = await readEnvelope(response);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+      }
+      return response.blob();
+    },
+  };
+}
+
+/** One path segment. Dot segments are escaped so a value can never climb out of its place in the path. */
+export const seg = (value: string): string => (value === "." || value === ".." ? value.replace(/\./g, "%2E") : encodeURIComponent(value));

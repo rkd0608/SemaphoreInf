@@ -3,6 +3,43 @@
 The [master platform blueprint](../plan/18-platform-blueprint.md) is the active build and proof
 checklist. Earlier plans retain their design context and evidence.
 
+**Measurement direction, 2026-11-16:** plan 18 separates [table stakes, differentiators, and moat metrics](../plan/18-platform-blueprint.md#performance-targets).
+The staging proposals distinguish platform overhead from client experience. The build order
+brings timing, cost accounting, and tenant-scoped telemetry forward, then adds cache-volume
+work and the first capacity discovery and warm-floor forecasting slices before the GPU windows.
+
+**Current resident continuity proof, 2026-11-16:** a [stateful WebSocket fixture](../verification/local-resident-websocket.md)
+and a [Chrome WebRTC fixture through TURN](../verification/local-resident-webrtc.md) each resumed
+through a second local gateway with the same logical session, worker generation, and usage row.
+The rollout kept the detached session pinned while fresh media reached the new revision.
+[Opt-in WebSocket playback](../verification/local-resident-playback.md) verified the acknowledged
+prefix with a simulated player.
+
+**Current workload proof, 2026-11-15:** [profiled WebSocket and WebRTC load](../verification/local-profiled-load.md)
+verified a compiled CLI burst against a single WebSocket slot and decoded Chrome video through TURN.
+The report reconciles exact attempt IDs and flags generator saturation.
+
+**Current session lifecycle proof, 2026-11-15:** [organization session end and reference clients](../verification/local-cli-session-lifecycle.md)
+verified a compiled CLI ending a live WebSocket and Chrome receiving controlled video through TURN,
+then creating a new session after the organization ended it.
+
+**Current CLI status proof, 2026-11-15:** [organization app status](../verification/local-cli-app-status.md)
+shows preparation, eligible slots, safe failure codes, and provider cleanup. The compiled CLI
+reported the pinned session and allocation during a real local CPU worker drain.
+
+**Current worker release proof, 2026-11-15:** [graceful operator release](../verification/local-graceful-worker-release.md)
+kept a pinned WebSocket serving on a compiled CPU worker until it closed. Worker and provider
+cleanup were confirmed before quota released.
+
+**Current quota proof, 2026-11-15:** [organization queue and staging limits](../verification/local-org-admission-and-deployment-limits.md)
+held under competing requests against PostgreSQL. [GPU type quota and scheduling checks](../verification/local-gpu-type-quotas-and-fleet-fairness.md)
+verified quota across clusters and turn order after a controller restart with an injected provider.
+[App fleet budgets](../verification/local-app-fleet-budgets.md) complete CORE-05b at local scope.
+
+**Current console proof, 2026-11-15:** [the local web console](../verification/local-web-console.md)
+displayed a live Docker echo worker and seven settled sessions from PostgreSQL. A second
+organization could not access the first organization's data. Hosted routing and sign-in remain open.
+
 **Current worker enrollment proof, 2026-11-13:** [allocation-bound enrollment, artifact delivery and epoch-bound readiness](../verification/local-worker-enrollment.md)
 passed locally with MinIO and PostgreSQL. Readiness requires the current worker epoch, its own
 verification record and the exact prepared revision. The `prepared-worker` bootstrap ran one exact

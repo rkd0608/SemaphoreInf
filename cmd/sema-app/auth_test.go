@@ -128,7 +128,7 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 	credentials := fixtureCLICredentials{entries: map[string]string{}}
 	var stdout, stderr bytes.Buffer
 	run := func(action, origin string) error {
-		return executeCLIAuth(ctx, action, origin, client, credentials, open, &stdout, &stderr)
+		return executeCLIAuth(ctx, action, origin, client, credentials, open, &stdout, &stderr, true)
 	}
 	if err := run("login", api.URL); err != nil {
 		t.Fatal(err)

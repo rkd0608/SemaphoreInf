@@ -17,6 +17,8 @@ import (
 
 const maxSpecBytes = 64 * 1024
 
+const ResidentControlPath = "/_semaphore/resident/v1"
+
 // Digest binds an operator's container receipt to the validated, defaulted spec.
 func (s Spec) Digest() (string, error) {
 	if err := s.Validate(); err != nil {
@@ -44,8 +46,10 @@ type GPU struct {
 }
 
 type Session struct {
-	IdleTimeoutS int `json:"idle_timeout_s"`
-	MaxDurationS int `json:"max_duration_s"`
+	IdleTimeoutS       int  `json:"idle_timeout_s"`
+	MaxDurationS       int  `json:"max_duration_s"`
+	ResidentReconnect  bool `json:"resident_reconnect,omitempty"`
+	PlaybackAccounting bool `json:"playback_accounting,omitempty"`
 }
 
 type Scaling struct {
@@ -218,6 +222,13 @@ func (s Spec) Validate() error {
 	}
 	if s.Recycle != "restart_after_session" && s.Recycle != "reuse" {
 		return errors.New("app spec: recycle must be restart_after_session or reuse")
+	}
+	if s.Session.ResidentReconnect && (s.Recycle != "restart_after_session" ||
+		s.Path == ResidentControlPath || s.Health.Path == ResidentControlPath) {
+		return errors.New("app spec: resident reconnect requires restart_after_session and separate data and lifecycle paths")
+	}
+	if s.Session.PlaybackAccounting && (!s.Session.ResidentReconnect || s.Protocol != "websocket") {
+		return errors.New("app spec: playback accounting requires resident WebSocket reconnect")
 	}
 	if s.Scaling.MaxReplicas < 1 || s.Scaling.MaxReplicas > 64 || s.Scaling.MinWarm < 0 || s.Scaling.MinWarm > s.Scaling.MaxReplicas {
 		return errors.New("app spec: scaling requires 0 <= min_warm <= max_replicas and max_replicas of 1-64")

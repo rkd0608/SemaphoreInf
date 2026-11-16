@@ -71,6 +71,10 @@ func TestControlAPIAssignsRevokesAndReports(t *testing.T) {
 	if _, err := client.Stats(ctx, strings.Repeat("cd", 16)); !errors.Is(err, ErrUnknownSession) {
 		t.Fatalf("unknown stats: %v", err)
 	}
+	req.Session = strings.Repeat("cd", 16)
+	if _, err := client.Assign(ctx, req); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("an assignment arriving after revocation was accepted: %v", err)
+	}
 }
 
 func TestControlAPIRequiresTheToken(t *testing.T) {

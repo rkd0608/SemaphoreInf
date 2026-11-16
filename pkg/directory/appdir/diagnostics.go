@@ -216,7 +216,7 @@ func (s *Store) OrgAppDiagnostics(ctx context.Context, token, org, app string) (
 		if d.Events, err = diagnosticEvents(ctx, tx, org, scoped); err != nil {
 			return err
 		}
-		d.Failures, err = diagnosticFailures(ctx, tx, org, scoped)
+		d.Failures, err = diagnosticFailures(ctx, tx, org, scoped, true)
 		return err
 	})
 	return d, err
@@ -265,21 +265,21 @@ WHERE v.org_id = $1 AND v.app = $2 ORDER BY t.seq DESC LIMIT $3`)
 	return events, nil
 }
 
-func diagnosticFailures(ctx context.Context, tx pgx.Tx, org, app string) ([]DiagnosticFailure, error) {
+func diagnosticFailures(ctx context.Context, tx pgx.Tx, org, app string, withOutput bool) ([]DiagnosticFailure, error) {
 	rows, err := tx.Query(ctx, `
 SELECT kind, revision, replica, generation, phase, reason, at, output FROM (
   SELECT 'startup' AS kind, r.org_revision_id AS revision, r.replica_id AS replica, r.generation,
          COALESCE(r.org_start_phase, '') AS phase, COALESCE(r.org_start_reason, '') AS reason,
-         r.org_start_failed_at AS at, COALESCE(r.org_start_tail, '') AS output
+         r.org_start_failed_at AS at, CASE WHEN $4 THEN COALESCE(r.org_start_tail, '') ELSE '' END AS output
   FROM app_replicas r JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
   WHERE v.org_id = $1 AND v.app = $2 AND r.org_start_failed_at IS NOT NULL
   UNION ALL
   SELECT 'recycle', r.org_revision_id, r.replica_id, r.generation,
          COALESCE(r.org_recycle_failed_phase, ''), COALESCE(r.org_recycle_reason, ''),
-         r.org_recycle_failed_at, COALESCE(r.org_recycle_tail, '')
+         r.org_recycle_failed_at, CASE WHEN $4 THEN COALESCE(r.org_recycle_tail, '') ELSE '' END
   FROM app_replicas r JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
   WHERE v.org_id = $1 AND v.app = $2 AND r.org_recycle_failed_at IS NOT NULL
-) f ORDER BY at DESC, replica LIMIT $3`, org, app, maxDiagnosticFailures)
+) f ORDER BY at DESC, replica LIMIT $3`, org, app, maxDiagnosticFailures, withOutput)
 	if err != nil {
 		return nil, err
 	}

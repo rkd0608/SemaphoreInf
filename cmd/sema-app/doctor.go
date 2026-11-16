@@ -41,21 +41,22 @@ func runDoctor(args []string, out io.Writer) error {
 	flags.StringVar(&opts.origin, "origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL when HTTPS)")
 	flags.BoolVar(&opts.gpu, "gpu", false, "check NVIDIA GPU visibility with nvidia-smi")
 	jsonOutput := flags.Bool("json", false, "write machine-readable checks")
+	output := jsonOutputFlag(flags)
 	flags.Func("port", "loopback TCP port to check (repeatable, defaults to 8080 and 8097)", func(raw string) error {
 		port, err := strconv.Atoi(raw)
 		if err != nil || port < 1 || port > 65535 {
-			return errors.New("port must be an integer from 1 to 65535")
+			return usageError("port must be an integer from 1 to 65535")
 		}
 		if !slices.Contains(opts.ports, port) {
 			opts.ports = append(opts.ports, port)
 		}
 		return nil
 	})
-	if err := flags.Parse(args); err != nil {
+	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("doctor accepts options only")
+		return usageError("doctor accepts options only")
 	}
 	if len(opts.ports) == 0 {
 		opts.ports = []int{8080, 8097}
@@ -68,12 +69,12 @@ func runDoctor(args []string, out io.Writer) error {
 		}
 	}
 	if opts.origin != "" && !appauth.HTTPSOrigin(opts.origin) {
-		return errors.New("doctor requires an exact hosted HTTPS origin for its API check")
+		return usageError("doctor requires an exact hosted HTTPS origin for its API check")
 	}
 	client := hostedHTTPClient()
 	defer client.CloseIdleConnections()
 	checks := checkDoctor(context.Background(), opts, os.Getenv("SEMA_API_KEY"), client, osCLICredentials{})
-	if *jsonOutput {
+	if *jsonOutput || *output {
 		if err := json.NewEncoder(out).Encode(struct {
 			Checks []doctorCheck `json:"checks"`
 		}{Checks: checks}); err != nil {
