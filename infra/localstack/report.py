@@ -79,6 +79,20 @@ def platform_metrics(stack, start, end):
     return summary
 
 
+def container_samples(samples):
+    """Summarize sampled CPU and memory per container; worker app containers grouped."""
+    out = {}
+    for name in sorted({s["name"] for s in samples}):
+        rows = [s for s in samples if s["name"] == name]
+        out[name] = {
+            "avg_cpu_percent": round(statistics.fmean(r["cpu_percent"] for r in rows), 2),
+            "peak_cpu_percent": max(r["cpu_percent"] for r in rows),
+            "peak_mib": max(r["mem_mib"] for r in rows),
+            "samples": len(rows),
+        }
+    return out
+
+
 def container_metrics(stack, start, end):
     """CPU seconds and peak memory per container, grouped by role."""
     seconds = max(1, int((end - start).total_seconds()))
@@ -138,12 +152,21 @@ def client_metrics(report_path):
     outcomes = {}
     for s in sessions:
         outcomes[s.get("outcome", "unknown")] = outcomes.get(s.get("outcome", "unknown"), 0) + 1
-    timing = [s.get("timing") or {} for s in sessions]
+    # Latencies describe served sessions only; refused sessions are counted in outcomes.
+    served = [s for s in sessions if s.get("outcome") == "ok"]
+    timing = [s.get("timing") or {} for s in served]
+    refusals = {}
+    for s in sessions:
+        if s.get("outcome") != "ok":
+            key = s.get("reason", "unknown")
+            refusals[key] = refusals.get(key, 0) + 1
     return {
         "sessions": len(sessions),
         "outcomes": outcomes,
-        "first_useful_ms": percentiles(s.get("first_useful_ms") for s in sessions),
-        "max_gap_ms": percentiles(s.get("max_gap_ms") for s in sessions),
+        "refusal_reasons": refusals,
+        "queue_wait_ms": percentiles(s.get("queue_wait_ms") for s in served),
+        "first_useful_ms": percentiles(s.get("first_useful_ms") for s in served),
+        "max_gap_ms": percentiles(s.get("max_gap_ms") for s in served),
         "matched_echo_ms": percentiles(t.get("matched_echo_ms") for t in timing),
         "timing_fields": sorted({k for t in timing for k in t}),
         "usage_clean": report.get("usage", {}).get("clean"),
@@ -194,7 +217,7 @@ def write_report(stack, outcome):
         "steps": outcome.get("steps", {}),
         "client": client_metrics(outcome["load_report"]) if outcome.get("load_report") else None,
         "platform": platform_metrics(stack, start, end),
-        "containers": container_metrics(stack, start, end),
+        "containers": container_samples(outcome.get("container_samples", [])),
         "processes": process_metrics(outcome.get("process_samples", [])),
         "postgres_top": postgres_top(stack),
     }
@@ -229,7 +252,10 @@ def markdown(r):
             "| Measure | n | p50 | p95 | p99 | max |",
             "| --- | --- | --- | --- | --- | --- |",
         ]
-        for key in ("first_useful_ms", "matched_echo_ms", "max_gap_ms"):
+        if c.get("refusal_reasons"):
+            lines.insert(-2, f"Refusals: {c['refusal_reasons']}")
+            lines.insert(-2, "")
+        for key in ("queue_wait_ms", "first_useful_ms", "matched_echo_ms", "max_gap_ms"):
             p = c[key]
             if p:
                 lines.append(
@@ -252,9 +278,17 @@ def markdown(r):
             f"| {name} | {row['avg_cpu_percent']} | {row['peak_cpu_percent']} "
             f"| {row['peak_rss_mib']} |"
         )
-    lines += ["", "## Containers", "", "| Container | CPU s | peak MiB |", "| --- | --- | --- |"]
+    lines += [
+        "",
+        "## Containers",
+        "",
+        "| Container | avg CPU % | peak CPU % | peak MiB |",
+        "| --- | --- | --- | --- |",
+    ]
     for name, row in r["containers"].items():
-        lines.append(f"| {name} | {row.get('cpu_seconds')} | {row.get('peak_mib')} |")
+        lines.append(
+            f"| {name} | {row['avg_cpu_percent']} | {row['peak_cpu_percent']} | {row['peak_mib']} |"
+        )
     lines += ["", "## Slowest PostgreSQL statements (total time)", ""]
     if isinstance(r["postgres_top"], list):
         lines += [

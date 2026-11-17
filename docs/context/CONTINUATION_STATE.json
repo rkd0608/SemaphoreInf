@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-17: writer claude-648ee823-3951-49b5-9cec-dba4d86e98d3. Local stack harness runs (infra/localstack). Fixed: CPU-only org deploys, unbounded relaunch on unexpected exits, local enrollment route. Committed to main.",
+  "status": "2026-11-17: writer claude-648ee823-3951-49b5-9cec-dba4d86e98d3. First full local run complete (local-steady-20261117.md): 16/30 refused, gateway 2s queue timeout shorter than recycle.",
   "blocker": "No paid W0 until the local full-platform rehearsal (Plan 20) passes.",
   "next_steps": [
-    "USER DIRECTION 2026-11-17: observe the whole platform locally (docs/plan/20-local-end-to-end.md). Next: rerun `python3 infra/localstack/stack.py run --workload steady` (user signs in) to get the first full report; then phase 2 workloads.",
+    "USER DIRECTION 2026-11-17: observe the whole platform locally (docs/plan/20-local-end-to-end.md). Awaiting user decision on admission wait vs recycle (see local-steady-20261117.md); then rerun steady and phase 2 workloads.",
     "Build Nebius support alongside AWS. Use the frozen private worker Terraform smoke to validate VM/disk lifecycle and teardown, then implement an allocation-bound prepared worker and provider-neutral W0 ingress in Nebius. Qualify both transports, usage, and cleanup before the H100 run.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
     "USER DIRECTION 2026-11-15: Codex takes over and finishes building everything in plan 18's STAGE build order (docs/plan/18-platform-blueprint.md: \u00a71 direction decisions, STAGE section). Done: OPS-04 (open only for CORE-04 reconnect/state-loss counts, CORE-02c GPU health, INTEL-01 useful output, request IDs on non-organization API routes); OPS-03 (checked, local); OPS-01 (local reconnect as one record verified, pilot confirmation of ADR-068 billing treatment remains open); CORE-02c container part (open: userns-remap proven on a real worker, a bounded writable layer, the GPU part). CORE-05b local gate passed (queue, staging, per-app and organization fleet budgets, and prepared-scaler fairness). CORE-05d graceful operator release passed locally. CLI-07 status and CLI-08 session lifecycle, reference clients and automation passed locally. Public ingress and independent CLI-08 onboarding remain part of REL-06. OPS-02 local load generation passed for both transports (ADR-076). Provider-phase costs and hosted stress proof remain in staging. CORE-04 a\u2013d passed locally, including detached rollout and optional WebSocket playback. See local-resident-webrtc.md and local-resident-playback.md. PROV-01 passed locally after pushing ddae5d4 to main. PROV-02 passed locally. User chose the narrow machine contract (ADR-082). PROV-03 recorded-profile verifier routing and EC2 SSM channel passed locally. PROV-04 EC2 route binding passed locally. Live VPC reachability remains in W0. ADR-082 defines portable bootstrap and route requirements for the second provider. Next PROV-05/06/07 and staging preparation. Before W0/W1 add OPS-06 per-hop/client timing, OPS-07 phase/waste costs and the initial OPS-08 tenant-scoped telemetry store alongside STAGE-01; start CORE-06a desk review early. Before W2 complete CORE-02a, CORE-02b GPU AMI, CORE-02c GPU work and the pinned voice canary package, plus ADR-065 EC2 cache-volume attach/mount, OPS-09 GPU telemetry, and initial INTEL-01 capacity discovery, INTEL-03 warm forecasting and INTEL-08 outcome joins. W3 compares those policies against baselines. The lead customer workload is open. Complete remaining INTEL and OPS-10 promise/credit work per the amended plan. Method so far: an ADR per decision; tests first; the job wrapper for PostgreSQL, MinIO, Docker and browser runs; mutations with a single-file backup and byte-for-byte restore (never loop over an unquoted file list in zsh: it once left mutations in the source); the full race suite; one dated verification report and a plan 18 progress line per item. No paid staging window, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials; reservations already equal the $254.31 ceiling. Stress campaign: docs/verification/stress-campaign-plan-20261114.md. Run and record each staging attempt using docs/plan/testing-18.md. Freeze approved workload, release, fault schedule, criteria and budget first. STAGE-01 staging network, TURN integration and bootstrap passed offline. API edge, managed data, ECR, role startup, and W0 evidence join are verified offline. Next is the owning W0 runner for fixture release, collection, and verified teardown. Wire the measured CPU AWS path with no spending cap as instructed, preserving the strict observation rules. W0 launch helper is ready at dist/start-w0-20261116.sh with current local release under dist/w0-assets-20261116-provider. Use fresh AWS credentials, the Auth0 test user ID, and the masked client secret. Record all AWS test steps, strict observations, teardown and invoice reconciliation in Testing 18.",
@@ -898,11 +898,6 @@
       "sha256": "20db4f7eb2da0fc3f88846f8cf3b39af81ff8ec287b15cfcc641e9add29fa418"
     },
     {
-      "path": "docs/verification/staging-w0-20261117-1921.md",
-      "note": "W0 1921 org passed; Docker down.",
-      "sha256": "1ce6441d200d77aa5bf8db0448890849b3d940eec9f2af9a420e9b8c3712f131"
-    },
-    {
       "path": "docs/verification/staging-w0-20261117-1958.md",
       "note": "W0 1958 worker relaunch loop.",
       "sha256": "2a660c737d7a1ad443ba7ea15b25af16a25f1fc56469c42af9973e98c178a430"
@@ -916,6 +911,11 @@
       "path": "docs/verification/w0-run-fault-fixes-20261117.md",
       "note": "Phase 0 fixes.",
       "sha256": "461a50b1971020b464171d6aa48ae6fd217a59b9bedf4e2bb9570578b2879680"
+    },
+    {
+      "path": "docs/verification/local-steady-20261117.md",
+      "note": "First local run report.",
+      "sha256": "68e99ffca340bb87214de15c386d84c9a4fe190bd2ba0b24a1bf981f491fd35e"
     }
   ]
 }

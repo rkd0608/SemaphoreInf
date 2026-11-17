@@ -15,33 +15,90 @@ ECHO_TAG = "local-echo-tag"
 
 
 class ProcessSampler(threading.Thread):
-    """Samples the platform processes' CPU and resident memory every two seconds."""
+    """Samples platform processes and Docker containers every two seconds.
+
+    Containers are sampled with docker stats: cAdvisor under Docker Desktop reports no
+    container names. Worker app containers carry the semaphore.agent label.
+    """
 
     def __init__(self, stack):
-        """Prepare to sample the stack's processes."""
+        """Prepare to sample the stack's processes and containers."""
         super().__init__(daemon=True)
-        self.stack, self.samples, self.stopped = stack, [], threading.Event()
+        self.stack, self.samples, self.containers = stack, [], []
+        self.stopped = threading.Event()
 
     def run(self):
         """Sample until stopped."""
         while not self.stopped.wait(2):
-            pids = {
-                str(p.pid): name for name, p in self.stack.processes.items() if p.poll() is None
-            }
-            if not pids:
-                continue
-            out = subprocess.run(
-                ["ps", "-o", "pid=,rss=,%cpu=", "-p", ",".join(pids)],
+            self.sample_processes()
+            self.sample_containers()
+
+    def sample_processes(self):
+        """Record CPU and resident memory of each running platform process."""
+        pids = {str(p.pid): n for n, p in self.stack.processes.items() if p.poll() is None}
+        if not pids:
+            return
+        out = subprocess.run(
+            ["ps", "-o", "pid=,rss=,%cpu=", "-p", ",".join(pids)],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        at = time.time()
+        for line in out.splitlines():
+            pid, rss, cpu = line.split()
+            self.samples.append(
+                {"at": at, "process": pids[pid], "rss_kib": int(rss), "cpu_percent": float(cpu)}
+            )
+
+    def sample_containers(self):
+        """Record CPU and memory of this run's containers and every worker app container."""
+        ids = set()
+        for label in (f"com.docker.compose.project={self.stack.project}", "semaphore.agent"):
+            listed = subprocess.run(
+                ["docker", "ps", "-q", "--filter", f"label={label}"],
                 capture_output=True,
                 text=True,
                 check=False,
             ).stdout
-            at = time.time()
-            for line in out.splitlines():
-                pid, rss, cpu = line.split()
-                self.samples.append(
-                    {"at": at, "process": pids[pid], "rss_kib": int(rss), "cpu_percent": float(cpu)}
-                )
+            ids.update(listed.split())
+        if not ids:
+            return
+        out = subprocess.run(
+            ["docker", "stats", "--no-stream", "--format", "{{json .}}", *sorted(ids)],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        at = time.time()
+        for line in out.splitlines():
+            row = json.loads(line)
+            used = row.get("MemUsage", "0B / 0B").split("/")[0].strip()
+            self.containers.append(
+                {
+                    "at": at,
+                    "name": row.get("Name", "?"),
+                    "cpu_percent": float(row.get("CPUPerc", "0%").rstrip("%") or 0),
+                    "mem_mib": mebibytes(used),
+                }
+            )
+
+
+def mebibytes(text):
+    """Convert a docker stats size such as 12.5MiB or 1.2GiB to MiB."""
+    units = {
+        "B": 1 / 2**20,
+        "KiB": 1 / 1024,
+        "kB": 1 / 1024,
+        "MiB": 1,
+        "MB": 1,
+        "GiB": 1024,
+        "GB": 1024,
+    }
+    for unit in sorted(units, key=len, reverse=True):
+        if text.endswith(unit):
+            return round(float(text[: -len(unit)]) * units[unit], 2)
+    return 0.0
 
 
 def sign_in_and_create_org(stack):
@@ -236,6 +293,7 @@ def steady(stack, outcome):
         sampler.stopped.set()
         sampler.join()
         outcome["process_samples"] = sampler.samples
+        outcome["container_samples"] = sampler.containers
 
 
 WORKLOADS = {"steady": steady}
