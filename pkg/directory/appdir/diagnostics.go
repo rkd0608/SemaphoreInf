@@ -181,6 +181,7 @@ type DiagnosticFailure struct {
 	Reason     string    `json:"reason"`
 	At         time.Time `json:"at"`
 	Output     string    `json:"untrusted_app_output,omitempty"`
+	Allocation string    `json:"allocation,omitempty"`
 }
 
 // AppDiagnostics is an organization app's diagnostics view (OPS-03).
@@ -266,20 +267,32 @@ WHERE v.org_id = $1 AND v.app = $2 ORDER BY t.seq DESC LIMIT $3`)
 }
 
 func diagnosticFailures(ctx context.Context, tx pgx.Tx, org, app string, withOutput bool) ([]DiagnosticFailure, error) {
+	// Dedicated-worker failures need revision-bound allocations (migration 0027). A directory
+	// without them has only local replicas, so it reports start and recycle failures alone.
+	var dedicated bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = 'app_allocations' AND column_name = 'org_revision_id')`).Scan(&dedicated); err != nil {
+		return nil, err
+	}
+	workers := ""
+	if dedicated {
+		workers = workerFailures
+	}
 	rows, err := tx.Query(ctx, `
-SELECT kind, revision, replica, generation, phase, reason, at, output FROM (
+SELECT kind, revision, replica, generation, phase, reason, at, output, allocation FROM (
   SELECT 'startup' AS kind, r.org_revision_id AS revision, r.replica_id AS replica, r.generation,
          COALESCE(r.org_start_phase, '') AS phase, COALESCE(r.org_start_reason, '') AS reason,
-         r.org_start_failed_at AS at, CASE WHEN $4 THEN COALESCE(r.org_start_tail, '') ELSE '' END AS output
+         r.org_start_failed_at AS at, CASE WHEN $4 THEN COALESCE(r.org_start_tail, '') ELSE '' END AS output,
+         '' AS allocation
   FROM app_replicas r JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
   WHERE v.org_id = $1 AND v.app = $2 AND r.org_start_failed_at IS NOT NULL
   UNION ALL
   SELECT 'recycle', r.org_revision_id, r.replica_id, r.generation,
          COALESCE(r.org_recycle_failed_phase, ''), COALESCE(r.org_recycle_reason, ''),
-         r.org_recycle_failed_at, CASE WHEN $4 THEN COALESCE(r.org_recycle_tail, '') ELSE '' END
+         r.org_recycle_failed_at, CASE WHEN $4 THEN COALESCE(r.org_recycle_tail, '') ELSE '' END, ''
   FROM app_replicas r JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
   WHERE v.org_id = $1 AND v.app = $2 AND r.org_recycle_failed_at IS NOT NULL
-) f ORDER BY at DESC, replica LIMIT $3`, org, app, maxDiagnosticFailures, withOutput)
+`+workers+`) f ORDER BY at DESC, replica, allocation LIMIT $3`, org, app, maxDiagnosticFailures, withOutput)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +308,16 @@ SELECT kind, revision, replica, generation, phase, reason, at, output FROM (
 	}
 	return failures, nil
 }
+
+// workerFailures adds dedicated workers that ended without ever having had a replica:
+// never_ready when released as dead, exited_before_ready when they ended on their own.
+const workerFailures = `  UNION ALL
+  SELECT 'worker', x.org_revision_id, '', 0, 'provisioning',
+         CASE WHEN x.release_reason = 'dead' THEN 'never_ready' ELSE 'exited_before_ready' END,
+         COALESCE(x.released_at, x.updated_at), '', x.allocation_id
+  FROM app_allocations x
+  WHERE x.org_id = $1 AND x.app = $2 AND x.org_revision_id IS NOT NULL AND ` + failedStartCondition + `
+`
 
 // Text renders the view as plain text: platform events and failures first, each failure's app
 // output after it, marked untrusted and escaped so it cannot rewrite the reader's terminal.
@@ -319,8 +342,13 @@ func (d AppDiagnostics) Text() string {
 	}
 	fmt.Fprintf(&b, "\nfailures (%d, newest first):\n", len(d.Failures))
 	for _, f := range d.Failures {
-		fmt.Fprintf(&b, "  %s  %s failure  revision %s  replica %s  generation %d  step %s  reason %s\n",
-			f.At.UTC().Format(time.RFC3339Nano), f.Kind, f.Revision, f.Replica, f.Generation, f.Phase, f.Reason)
+		if f.Allocation != "" {
+			fmt.Fprintf(&b, "  %s  %s failure  revision %s  allocation %s  step %s  reason %s\n",
+				f.At.UTC().Format(time.RFC3339Nano), f.Kind, f.Revision, f.Allocation, f.Phase, f.Reason)
+		} else {
+			fmt.Fprintf(&b, "  %s  %s failure  revision %s  replica %s  generation %d  step %s  reason %s\n",
+				f.At.UTC().Format(time.RFC3339Nano), f.Kind, f.Revision, f.Replica, f.Generation, f.Phase, f.Reason)
+		}
 		if f.Output != "" {
 			b.WriteString("    untrusted app output:\n")
 			for _, line := range strings.Split(strings.TrimRight(f.Output, "\n"), "\n") {

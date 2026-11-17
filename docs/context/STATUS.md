@@ -1,5 +1,26 @@
 # Implementation and evidence snapshot
 
+**Second provider, 2026-11-17.** Nebius is selected for PROV-08, now in
+parallel with AWS qualification. The read-only profile checker validates an
+exact project, subnet and CPU or H100 preset. Both shapes passed project checks
+in Finland, and the capacity advisor showed on-demand single-H100 inventory.
+Direct observation of a running worker's private IPv4 is locally tested.
+Provisioning, enrollment, private reachability, and provider teardown need live
+proof. [Decision](../adr/0088-nebius-second-provider.md) ·
+[Preflight](../verification/nebius-provider-preflight-20261117.md)
+
+**Parameterized AWS staging, 2026-11-16 local (2026-11-17 UTC).** The W0
+launcher can size the same topology for 8 or 12 Standard On-Demand vCPUs.
+The first 8-vCPU attempt provisioned all six initial EC2 hosts and built the
+worker AMI, then stopped before sign-in at the SSM secret-upload boundary.
+Direct AWS checks confirmed teardown. The retry passed provisioning, AMI
+build and all service startup checks, then timed out at browser sign-in.
+Both fixtures remain open. The launcher now checks the public auth redirect
+before opening the browser. GPU capacity preview is separate from the
+still-open GPU run path.
+[First 8-vCPU attempt](../verification/staging-w0-20261117-0102.md) ·
+[Retry](../verification/staging-w0-20261117-0134.md)
+
 **Provider contracts, 2026-11-16.** PROV-06 is checked. The EC2 adapter, scaler
 and metrics distinguish provider rejection and ambiguity through the ownership ledger.
 PROV-05 has a shared Docker preflight and a simulated GPU profile check. PROV-07

@@ -106,6 +106,33 @@ run "public_edge_private_control_and_database" {
   }
 }
 
+run "compact_uses_same_roles_and_keeps_builder_size" {
+  command = apply
+
+  variables {
+    service_instance_type = "t2.small"
+    builder_instance_type = "t3.small"
+  }
+
+  assert {
+    condition     = length(aws_instance.service) == 4 && alltrue([for host in aws_instance.service : host.instance_type == "t2.small"]) && aws_instance.builder.instance_type == "t3.small"
+    error_message = "Compact staging keeps all four service hosts and a separately sized builder."
+  }
+}
+
+run "single_gateway_has_one_target" {
+  command = apply
+
+  variables {
+    gateway_count = 1
+  }
+
+  assert {
+    condition     = length(aws_instance.service) == 3 && !contains(keys(aws_instance.service), "gateway-b") && length(aws_lb_target_group_attachment.service) == 3
+    error_message = "A one-gateway topology provisions only the enabled host and target."
+  }
+}
+
 run "w0_staging_turn_foundation" {
   command = apply
 

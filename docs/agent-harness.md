@@ -83,6 +83,13 @@ python3 tools/agent_harness.py prepare --session CURRENT_WRITER_ID
 python3 tools/agent_harness.py release --handover ID --session CURRENT_WRITER_ID
 ```
 
+When the user explicitly requests a manual transfer with cleanup still open,
+mark each affected job `cleanup_only: true` after verifying that its runner
+has exited. Use `release --carry-cleanup` with the fresh packet. The successor
+claims the same checkout and inherits the unresolved cleanup records. Keep
+`safe_to_handoff` false until cleanup is verified. Native automatic transfer
+still requires settled resources.
+
 Give the new agent the resulting absolute path to `CLAUDE.md` and the existing checkout. It must read
 the packet, then claim using a distinct stable session identifier before editing:
 

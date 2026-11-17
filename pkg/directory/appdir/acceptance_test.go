@@ -246,8 +246,8 @@ func TestPgAcceptanceFailedCandidateAndRollbackOnDedicatedWorkers(t *testing.T) 
 	x.exec(`UPDATE app_replicas SET held=1 WHERE replica_id=$1`, replicaA)
 
 	// The candidate's surge worker never becomes ready: promotion is refused, and once past
-	// its startup bound the worker is released as dead. Its unconfirmed release still holds
-	// the candidate's one surge slot; once confirmed, a fresh surge worker replaces it.
+	// its startup bound the worker is released as dead. Its replacement waits out the
+	// dead-start backoff; then, once the release is confirmed, a fresh surge worker replaces it.
 	opB := x.stage("b")
 	x.pass(ScaleReport{CandidateAllocated: 1})
 	failed := x.only(opB.RevisionID)
@@ -255,11 +255,13 @@ func TestPgAcceptanceFailedCandidateAndRollbackOnDedicatedWorkers(t *testing.T) 
 		t.Fatal("promoted a failed candidate")
 	}
 	x.exec(`UPDATE app_allocations SET created_at=created_at-interval '2 minutes' WHERE allocation_id=$1`, failed)
-	if got, err := ScaleOnce(x.ctx, x.cfg); err != nil || got != (ScaleReport{ReleasedDead: 1, SurgeRefused: 1}) {
+	if got, err := ScaleOnce(x.ctx, x.cfg); err != nil || got != (ScaleReport{ReleasedDead: 1, StartBackoff: 1}) {
 		t.Fatalf("dead candidate pass: %+v %v", got, err)
 	}
 	x.invariants()
 	x.settle()
+	x.pass(ScaleReport{StartBackoff: 1})
+	x.ageDeadReleases(opB.RevisionID, deadStartBackoff(1))
 	x.pass(ScaleReport{CandidateAllocated: 1})
 	retry := x.only(opB.RevisionID)
 	if retry == failed {

@@ -66,17 +66,21 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
     def put_secret(name: str, value: str) -> None:
         if len(value.encode()) > 4096:
             raise ValueError(f"staging parameter exceeds the standard tier limit: {name}")
-        payload = json.dumps(
-            {
-                "Name": f"/semaphore/{run_id}/{name}",
-                "Value": value,
-                "Type": "SecureString",
-                "Overwrite": False,
-                "Tags": [{"Key": "semaphore:run", "Value": run_id}],
-            }
-        ).encode()
         try:
-            run.aws("ssm", "put-parameter", "--cli-input-json", "file:///dev/stdin", stdin=payload)
+            run.aws(
+                "ssm",
+                "put-parameter",
+                "--name",
+                f"/semaphore/{run_id}/{name}",
+                "--type",
+                "SecureString",
+                "--no-overwrite",
+                "--tags",
+                f"Key=semaphore:run,Value={run_id}",
+                "--value",
+                "file:///dev/stdin",
+                stdin=value.encode(),
+            )
         except Exception:
             raise RuntimeError(f"failed to store staging parameter: {name}") from None
 
@@ -164,7 +168,10 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
             "TURN_CERTIFICATE_ARN": relay["certificate_arn"],
         },
     )
-    for name in ("api", "gateway-a", "gateway-b", "controller"):
+    gateways = sorted(name for name in outputs["services"] if name.startswith("gateway-"))
+    if len(gateways) != inputs["capacity"]["gateway_count"]:
+        raise ValueError("provisioned gateway count differs from the frozen staging capacity")
+    for name in ("api", *gateways, "controller"):
         host = outputs["services"][name]
         start(
             host["instance_id"],

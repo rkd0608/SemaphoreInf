@@ -1,0 +1,21 @@
+# The hosted ALB's routing (infra/terraform/staging/edge.tf): one hostname over TLS, session
+# paths to the gateways, everything else to the API. Host processes are reached through Docker
+# Desktop's host gateway.
+{
+	auto_https off
+	admin off
+}
+
+https://{$SEMA_LOCAL_HOSTNAME}:8443 {
+	tls /certs/edge.pem /certs/edge-key.pem
+
+	@sessions path_regexp ^/v1/apps/[^/]+/(sessions|sessions/[^/]+/resume|webrtc-sessions|webrtc-sessions/.*)$
+	handle @sessions {
+		reverse_proxy {$SEMA_LOCAL_GATEWAYS} {
+			lb_policy round_robin
+		}
+	}
+	handle {
+		reverse_proxy host.docker.internal:{$SEMA_LOCAL_API_PORT}
+	}
+}

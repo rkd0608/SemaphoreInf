@@ -160,6 +160,15 @@ IDs in the shared record and preserve the attempt-to-session join.
 | --- | --- | --- | --- | --- |
 
 | w0-20261116-1821-d15c | 2026-11-16, 18:22–18:42 UTC | W0 · `4ac9d14a8d14ecf24cb471210b0fa01e11a25c70710d1878fc8f7cb60fb05131` | Failed during AWS provisioning. EC2 denied the controller launch because of the regional Standard On-Demand vCPU quota. | Terraform state empty. The AWS tagging index still returned deleted resources when the runner wrote its report. Direct AWS checks later confirmed teardown. |
+| w0-20261117-0102-595c | 2026-11-17, 01:03–01:31 UTC | W0 · 8 Standard vCPUs · `dd6c3c7dccb692985b3e685111d49ff39776ebbe58e4ba779b425a9b012aa16a` | Provisioning and worker AMI passed. Role startup failed writing the API runtime parameter. No fixture ran. | Teardown confirmed with direct RDS and EC2 snapshot checks. [Resolved configuration and observations](../verification/staging-w0-20261117-0102.md). |
+| w0-20261117-0134-bc5b | 2026-11-17, 01:34–02:08 UTC | W0 · 8 Standard vCPUs · `0b5c1376d38c83abeba2b7ff2f5f9e3250c1088402988146220a883af82b3266` | Infrastructure, AMI and role startup passed. Browser sign-in timed out before either fixture. | Teardown verified with direct RDS checks. [Retry measurements and configuration](../verification/staging-w0-20261117-0134.md). |
+| w0-20261117-0409-6f79 | 2026-11-17, 04:12 UTC | W0 · 8 Standard vCPUs | Hosted role startup passed. The public CLI login request failed before browser sign-in. | Subnet absence verified directly. [Configuration and result](../verification/staging-w0-20261117-0409.md). |
+| w0-20261117-0446-aba9 | 2026-11-17, 04:46–05:12 UTC | W0 · 8 Standard vCPUs · `aaa687805a865887364b4b39e879a58f1ccbb029a67686900043506ecca48128` | Hosted role startup passed. The public CLI login preflight failed the TLS handshake (`curl` 35). Later diagnosis found a web filter on the launcher's network blocking the staging domain by name; it also explains the two previous sign-in failures. The domain checks pass from the launcher after the change. | Teardown verified: the exact RDS snapshot lookup returned `DBSnapshotNotFound` at 17:40 UTC, with no retained backups or run-tagged resources. [Result and network diagnosis](../verification/staging-w0-20261117-0446.md). |
+| Not frozen | 2026-11-17, 17:43 UTC | W0 · default 12-vCPU profile | Freeze refused: the profile needs 12 Standard vCPUs and the applied quota is 8. The operator had omitted `--standard-vcpus 8`. | No plan, resources or registration created. |
+| w0-20261117-1745-3d6a | 2026-11-17, 17:45–18:25 UTC | W0 · 8 Standard vCPUs · `202a49a00b8cd4e4bd4bbd18383cb5a386570e388a54b89df9391599dd4b49ee` | Login preflight passed for the first time. Auth0 recorded a successful code exchange by the API, then the API callback refused the sign-in (HTTP 401) and the CLI timed out. The tester's email was unverified in Auth0 at the time and has since been verified. | Teardown verified directly, including the RDS snapshot (`DBSnapshotNotFound` at 18:26 UTC). [Result, sign-in diagnosis and teardown](../verification/staging-w0-20261117-1745.md). |
+| w0-20261117-1833-b196 | 2026-11-17, 18:33–19:07 UTC | W0 · 8 Standard vCPUs · `23450009740020454cf0feab5f65a951ff8c3be431c65cbe70853b07cd76ac35` | First hosted browser sign-in passed, confirming the earlier unverified-email cause. Organization creation then failed: the runner passes `--json`, which the frozen CLI rejects (exit 2); its option is `--output json`. Runner execution error; no request reached the API. Corrected with a real-CLI argument test, which also found and fixed a usage-window timestamp format the CLI would have rejected. | Runner teardown verified; direct checks confirmed instances terminated and listed resources absent. [Result, runner fault and teardown](../verification/staging-w0-20261117-1833.md). |
+| w0-20261117-1921-c878 | 2026-11-17, 19:22–19:54 UTC | W0 · 8 Standard vCPUs · `ec7a6fd5f7c2ec5d4abb3e33c99be8f11965b405322ebde5fc8eb199f848b960` | Hosted sign-in and organization creation passed with the corrected runner. The WebSocket fixture was blocked before a session: the launcher's Docker daemon was not running, so the image load failed (`docker image exited 1`). Docker is now running. | Runner teardown verified; direct reads at 19:55 UTC found no remaining resources. [Result and teardown](../verification/staging-w0-20261117-1921.md). |
+| w0-20261117-1958-b78f | 2026-11-17, 19:58–21:28 UTC | W0 · 8 Standard vCPUs · `ab755da920b6e49f052ccac09b04d402be2cdc5c51be6d7b06c44a1c3df008c4` | Sign-in, organization, image publish and deploy passed. WebSocket failed: each worker was terminated by a service instance about 60 s after launch and relaunched in a loop (36 workers, no reported failure); the runner waited on the first, terminated worker. Stopped with Ctrl-C at about 21:15. | The credential wrapper killed the runner during teardown. The runner's teardown was rerun against the packet and returned verified empty at 21:27; direct reads found no remaining resources. [Result and teardown](../verification/staging-w0-20261117-1958.md). |
 
 ### W0 attempt 1 · provisioning failure
 
@@ -178,6 +187,14 @@ starting WebRTC. The builder is also confirmed terminated before the fixture
 workers start. The revised run fits within 12 vCPUs. Both sessions still join to
 the final usage export. The cleanup verifier checks the owning EC2 APIs when
 the tagging index still lists resource types observed in the first teardown.
+
+The parameterized launcher adds an 8-vCPU option. It keeps the two gateways
+and separate API and controller roles on four one-vCPU `t2.small` hosts.
+The relay and the builder or fixture worker use `t3.small`. The 12-vCPU option
+uses `t3.small` for all roles. AWS offering checks happen when freezing either
+option. Record the resolved configuration from `run/result.json` for every
+attempt and label any timing comparison by instance type.
+[Launch parameters](../../infra/terraform/staging/README.md#capacity-parameters)
 
 The new packet also captures the WebRTC worker's terminal status after recycle
 and relay closure. The [phase cost join](../verification/local-worker-phase-cost.md)

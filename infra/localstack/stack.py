@@ -1,0 +1,721 @@
+"""Run the whole platform locally, drive a workload through the real CLI, and report (Plan 20).
+
+    python3 infra/localstack/stack.py up                   # start, then wait for Ctrl-C
+    python3 infra/localstack/stack.py run --workload steady
+
+Everything the run starts carries its run ID: Docker resources through the Compose project and
+the workers' allocation labels, processes through this supervisor. Teardown runs on exit, on
+Ctrl-C and on SIGTERM, and verifies that nothing is left. Credentials stay in this process's
+memory and its children's environments; only the throwaway test CA and certificates are files.
+"""
+
+import argparse
+import base64
+import contextlib
+import getpass
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+
+from report import write_report  # noqa: E402
+from workloads import WORKLOADS  # noqa: E402
+
+HOSTNAME = "api.sema.localhost"
+PORTS = {
+    "api": 8080,
+    "gateway-a": 8081,
+    "gateway-b": 8082,
+    "edge": 8443,
+    "postgres": 55432,
+    "minio": 9200,
+    "minio-console": 9201,
+    "registry": 5001,
+    "prometheus": 9090,
+    "grafana": 3000,
+}
+METRICS = {"api": 9101, "gateway-a": 9102, "gateway-b": 9103, "controller": 9104}
+ASSETS = ROOT / "dist/w0-assets-20261116-provider"
+AUTH0_CONFIG = ROOT / "dist/w0-config-20261116.json"
+AWS_CLI = ROOT / "dist/w0-aws-cli/aws"
+MINIO = ROOT / "dist/localstack/bin/minio"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+BUCKET = "sema-local-artifacts"
+
+
+def quiet(command, **options):
+    """Run a helper command; on failure, raise with the end of its error output."""
+    result = subprocess.run([str(c) for c in command], capture_output=True, **options)
+    if result.returncode:
+        tail = result.stderr or result.stdout or b""
+        tail = tail.decode(errors="replace") if isinstance(tail, bytes) else tail
+        raise RuntimeError(
+            f"{Path(str(command[0])).name} {command[1] if len(command) > 1 else ''} "
+            f"exited {result.returncode}: {tail.strip()[-800:]}"
+        )
+    return result
+
+
+def log(message):
+    """Progress goes to stderr; a closed terminal must not stop teardown."""
+    with contextlib.suppress(OSError):
+        print(f"[{datetime.now(UTC):%H:%M:%S}] {message}", file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def shielded():
+    """Let teardown finish through repeated Ctrl-C, SIGTERM or a closed terminal."""
+    names = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {
+        n: signal.signal(
+            n, lambda n, _f: log(f"teardown running; ignoring {signal.Signals(n).name}")
+        )
+        for n in names
+    }
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+class Stack:
+    """One local stack: its run directory, generated secrets, containers and processes."""
+
+    def __init__(self, run_id):
+        """Name the run and generate its throwaway secrets in memory."""
+        self.run_id = run_id
+        self.dir = ROOT / "dist/localstack/runs" / run_id
+        self.tls = self.dir / "tls"
+        self.bin = self.dir / "bin/sema-app"
+        self.project = f"sema-local-{run_id}"
+        self.processes = {}
+        self.origin = f"https://{HOSTNAME}:{PORTS['edge']}"
+        self.api_url = f"http://127.0.0.1:{PORTS['api']}"
+        # Throwaway local values, never written to disk.
+        self.admin_token = secrets.token_hex(32)
+        self.pg_password = secrets.token_hex(16)
+        self.minio_user, self.minio_password = "sema" + secrets.token_hex(4), secrets.token_hex(20)
+        self.app_key, self.org_key = secrets.token_hex(32), secrets.token_hex(32)
+        self.started = False
+
+    # -- helpers ----------------------------------------------------------------------------
+    @property
+    def dsn(self):
+        """The platform's PostgreSQL connection string."""
+        return f"postgresql://sema:{self.pg_password}@127.0.0.1:{PORTS['postgres']}/sema?sslmode=disable"
+
+    def compose_env(self):
+        """Variables the Compose file and Caddyfile read."""
+        return {
+            **os.environ,
+            "SEMA_LOCAL_PROJECT": self.project,
+            "SEMA_LOCAL_PG_PASSWORD": self.pg_password,
+            "SEMA_LOCAL_HOSTNAME": HOSTNAME,
+            "SEMA_LOCAL_GATEWAYS": " ".join(
+                f"host.docker.internal:{PORTS[g]}" for g in ("gateway-a", "gateway-b")
+            ),
+            "SEMA_LOCAL_TLS_DIR": str(self.tls),
+            "SEMA_LOCAL_PROMETHEUS_CONFIG": str(self.dir / "prometheus.yml"),
+            **{f"SEMA_LOCAL_{k.upper().replace('-', '_')}_PORT": str(v) for k, v in PORTS.items()},
+        }
+
+    def compose(self, *args, check=True):
+        """Run docker compose for this run's project."""
+        return subprocess.run(
+            ["docker", "compose", "-f", str(HERE / "compose.yml"), *args],
+            env=self.compose_env(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
+
+    def service_env(self, **extra):
+        """Environment for a platform process, without the caller's SEMA_ or AWS_ settings."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SEMA_", "AWS_"))}
+        env.update(SEMA_APP_DSN=self.dsn, SEMA_APP_ADMIN_TOKEN=self.admin_token, **extra)
+        return env
+
+    def start(self, name, *args, env):
+        """Start one platform process in its own session, logging to logs/<name>.log."""
+        log_file = (self.dir / "logs" / f"{name}.log").open("ab")
+        process = subprocess.Popen(
+            [str(self.bin), *args],
+            cwd=ROOT,
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.processes[name] = process
+        return process
+
+    def wait(self, label, ready, timeout=120):
+        """Wait until ready() is true, failing early if a platform process exits."""
+        deadline = time.monotonic() + timeout
+        while not ready():
+            for name, process in self.processes.items():
+                if process.poll() is not None:
+                    raise RuntimeError(f"{name} exited ({process.returncode}); see logs/{name}.log")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{label} not ready in {timeout}s")
+            time.sleep(0.5)
+
+    def tls_context(self):
+        """A TLS context that trusts only the run's test CA."""
+        return ssl.create_default_context(cafile=str(self.tls / "ca.pem"))
+
+    def reachable(self, url, context=None):
+        """Report whether the URL answers HTTP at all."""
+        try:
+            with urllib.request.urlopen(url, timeout=3, context=context):
+                return True
+        except urllib.error.HTTPError:
+            return True
+        except OSError:
+            return False
+
+    # -- up ---------------------------------------------------------------------------------
+    def up(self, auth0):
+        """Build sema-app and start every component, in dependency order."""
+        for directory in ("logs", "tls", "bin", "ingress", "workers", "minio"):
+            (self.dir / directory).mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        self.started = True
+        log(f"run {self.run_id} in {self.dir.relative_to(ROOT)}")
+        log("building sema-app")
+        subprocess.run(["go", "build", "-o", str(self.bin), "./cmd/sema-app"], cwd=ROOT, check=True)
+        self.certificates()
+        self.prometheus_config()
+        log("starting PostgreSQL and the registry")
+        self.compose("up", "-d", "--wait", "postgres", "registry")
+        self.minio()
+        log("applying migrations")
+        quiet([self.bin, "migrate"], cwd=ROOT, env=self.service_env())
+        self.platform(auth0)
+        log("starting the edge, Prometheus, Grafana and cAdvisor")
+        self.compose("up", "-d", "edge", "prometheus", "grafana", "cadvisor")
+        self.wait("edge", lambda: self.reachable(self.origin + "/", self.tls_context()))
+        log(f"stack ready: API {self.origin}  Grafana http://127.0.0.1:{PORTS['grafana']}")
+
+    def certificates(self):
+        """A throwaway CA for the edge hostname, and the platform's worker ingress CA."""
+        log("generating the local test CA and certificates")
+        t = self.tls
+        ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+        quiet(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                *ec,
+                "-days",
+                "2",
+                "-subj",
+                f"/CN=Semaphore local test CA {self.run_id}",
+                "-keyout",
+                t / "ca-key.pem",
+                "-out",
+                t / "ca.pem",
+            ]
+        )
+        quiet(
+            [
+                "openssl",
+                "req",
+                *ec,
+                "-subj",
+                f"/CN={HOSTNAME}",
+                "-keyout",
+                t / "edge-key.pem",
+                "-out",
+                t / "edge.csr",
+            ]
+        )
+        (t / "edge.ext").write_text(f"subjectAltName=DNS:{HOSTNAME}\nextendedKeyUsage=serverAuth\n")
+        quiet(
+            [
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                t / "edge.csr",
+                "-CA",
+                t / "ca.pem",
+                "-CAkey",
+                t / "ca-key.pem",
+                "-CAcreateserial",
+                "-days",
+                "2",
+                "-extfile",
+                t / "edge.ext",
+                "-out",
+                t / "edge.pem",
+            ]
+        )
+        os.chmod(t / "edge-key.pem", 0o644)  # read by the edge container's own user
+        public = quiet(["openssl", "x509", "-in", t / "edge.pem", "-pubkey", "-noout"]).stdout
+        spki = quiet(["openssl", "pkey", "-pubin", "-outform", "der"], input=public).stdout
+        self.spki = base64.b64encode(hashlib.sha256(spki).digest()).decode()
+        ingress = self.dir / "ingress"
+        quiet([self.bin, "ingress-ca", "init", "--dir", ingress / "ca", "--days", "2"])
+        quiet(
+            [
+                self.bin,
+                "ingress-ca",
+                "gateway-cert",
+                "--ca-dir",
+                ingress / "ca",
+                "--out-dir",
+                ingress / "gateway",
+                "--days",
+                "2",
+            ]
+        )
+
+    def prometheus_config(self):
+        """Write the scrape configuration for the platform processes and cAdvisor."""
+        targets = [f"host.docker.internal:{port}" for port in METRICS.values()]
+        (self.dir / "prometheus.yml").write_text(
+            "global:\n  scrape_interval: 2s\n  evaluation_interval: 2s\n"
+            "scrape_configs:\n"
+            "  - job_name: platform\n    static_configs:\n"
+            + "".join(
+                f"      - targets: ['host.docker.internal:{port}']\n"
+                f"        labels: {{component: {name}}}\n"
+                for name, port in METRICS.items()
+            )
+            + "  - job_name: containers\n    static_configs:\n      - targets: ['cadvisor:8080']\n"
+        )
+        del targets
+
+    def minio(self):
+        """Start MinIO on loopback and create the versioned artifact bucket."""
+        log("starting MinIO")
+        env = {
+            **os.environ,
+            "MINIO_ROOT_USER": self.minio_user,
+            "MINIO_ROOT_PASSWORD": self.minio_password,
+            "MINIO_BROWSER": "off",
+        }
+        log_file = (self.dir / "logs/minio.log").open("ab")
+        self.processes["minio"] = subprocess.Popen(
+            [
+                str(MINIO),
+                "server",
+                str(self.dir / "minio"),
+                "--address",
+                f"127.0.0.1:{PORTS['minio']}",
+                "--console-address",
+                f"127.0.0.1:{PORTS['minio-console']}",
+            ],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        endpoint = f"http://127.0.0.1:{PORTS['minio']}"
+        self.wait("MinIO", lambda: self.reachable(endpoint + "/minio/health/live"))
+        aws = {
+            **os.environ,
+            "AWS_ACCESS_KEY_ID": self.minio_user,
+            "AWS_SECRET_ACCESS_KEY": self.minio_password,
+            "AWS_DEFAULT_REGION": "us-east-1",
+            "AWS_EC2_METADATA_DISABLED": "true",
+        }
+        for name in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE"):
+            aws.pop(name, None)
+        base = [str(AWS_CLI), "--endpoint-url", endpoint, "s3api"]
+        quiet([*base, "create-bucket", "--bucket", BUCKET], env=aws)
+        quiet(
+            [
+                *base,
+                "put-bucket-versioning",
+                "--bucket",
+                BUCKET,
+                "--versioning-configuration",
+                "Status=Enabled",
+            ],
+            env=aws,
+        )
+
+    def platform(self, auth0):
+        """Start the API, both gateways and the controller as staging configures them."""
+        ingress = self.dir / "ingress"
+        api_env = self.service_env(
+            SEMA_APP_SECRET_KEY=self.app_key,
+            SEMA_APP_ORG_SECRET_KEY=self.org_key,
+            SEMA_OIDC_ISSUER=auth0["issuer"],
+            SEMA_OIDC_CLIENT_ID=auth0["client_id"],
+            SEMA_OIDC_CLIENT_SECRET=auth0["client_secret"],
+            SEMA_OIDC_PILOT_SUBJECTS=json.dumps([auth0["subject"]]),
+            SEMA_PUBLIC_ORIGIN=self.origin,
+            SEMA_ARTIFACT_S3_BUCKET=BUCKET,
+            SEMA_ARTIFACT_S3_REGION="us-east-1",
+            SEMA_ARTIFACT_S3_ENDPOINT=f"http://127.0.0.1:{PORTS['minio']}",
+            SEMA_ARTIFACT_S3_CREDENTIALS="keys",
+            SEMA_ARTIFACT_S3_ACCESS_KEY=self.minio_user,
+            SEMA_ARTIFACT_S3_SECRET_KEY=self.minio_password,
+            SEMA_WORKER_LOCAL_IDENTITY="1",
+            SEMA_WORKER_INGRESS_CA_CERT=str(ingress / "ca/ca.pem"),
+            SEMA_WORKER_INGRESS_CA_KEY=str(ingress / "ca/ca-key.pem"),
+        )
+        log("starting the API")
+        self.start(
+            "api",
+            "api",
+            "--listen",
+            f"127.0.0.1:{PORTS['api']}",
+            "--hosted-organizations",
+            "--metrics-listen",
+            f"127.0.0.1:{METRICS['api']}",
+            env=api_env,
+        )
+        self.wait("API", lambda: self.reachable(self.api_url + "/"))
+        for name in ("gateway-a", "gateway-b"):
+            log(f"starting {name}")
+            self.start(
+                name,
+                "durable-gateway",
+                "--id",
+                f"{name}-{self.run_id}",
+                "--listen",
+                f"127.0.0.1:{PORTS[name]}",
+                "--session-grants",
+                "--metrics-listen",
+                f"127.0.0.1:{METRICS[name]}",
+                env=self.service_env(
+                    SEMA_GATEWAY_INGRESS_CA=str(ingress / "gateway/ca.pem"),
+                    SEMA_GATEWAY_INGRESS_CERT=str(ingress / "gateway/gateway.pem"),
+                    SEMA_GATEWAY_INGRESS_KEY=str(ingress / "gateway/gateway-key.pem"),
+                ),
+            )
+        log("starting the controller with local workers")
+        self.start(
+            "controller",
+            "controller",
+            "--id",
+            f"controller-{self.run_id}",
+            "--cluster",
+            self.run_id,
+            "--provider",
+            "local",
+            "--work-dir",
+            str(self.dir / "workers"),
+            "--max-allocations",
+            "4",
+            "--metrics-listen",
+            f"127.0.0.1:{METRICS['controller']}",
+            env=self.service_env(SEMA_API_URL=self.api_url),
+        )
+        self.wait(
+            "platform metrics",
+            lambda: all(
+                self.reachable(f"http://127.0.0.1:{port}/metrics") for port in METRICS.values()
+            ),
+        )
+
+    def check(self):
+        """Confirm the edge reaches the API and Prometheus scrapes every component."""
+        from report import prometheus
+
+        # Without its PKCE parameters the API answers 400: proof the edge reached the API over TLS.
+        try:
+            with urllib.request.urlopen(
+                self.origin + "/v1/auth/cli/login", timeout=10, context=self.tls_context()
+            ) as response:
+                edge = response.status
+        except urllib.error.HTTPError as error:
+            edge = error.code
+        if edge != 400:
+            raise RuntimeError(f"the edge returned HTTP {edge} for the API, want 400")
+        deadline = time.monotonic() + 60
+        while True:
+            up = {
+                row["metric"].get("component") or row["metric"]["job"]: row["value"][1]
+                for row in prometheus(self, "up", time.time())
+            }
+            if len(up) == len(METRICS) + 1 and all(v == "1" for v in up.values()):
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Prometheus targets not all up after 60s: {up}")
+            time.sleep(2)
+        log(f"check passed: edge HTTP {edge}, scrape targets {sorted(up)}")
+        return {"edge_status": edge, "scrape_targets": up}
+
+    # -- the customer and operator sides ------------------------------------------------------
+    def cli_env(self, **extra):
+        """Environment for the customer's CLI: the hosted origin, test CA and sign-in browser."""
+        browser = self.dir / "chrome-signin.sh"
+        if not browser.exists():
+            browser.write_text(
+                "#!/bin/sh\n"
+                f'exec "{CHROME}" --user-data-dir="{self.dir}/chrome" --no-first-run '
+                "--no-default-browser-check "
+                f'--ignore-certificate-errors-spki-list={self.spki} "$1"\n'
+            )
+            browser.chmod(0o700)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SEMA_", "AWS_"))}
+        env.update(
+            SEMA_API_URL=self.origin,
+            SEMA_CA_BUNDLE=str(self.tls / "ca.pem"),
+            BROWSER=str(browser),
+            **extra,
+        )
+        return env
+
+    def cli(self, *args, env=None, timeout=600):
+        """Run the CLI and return its standard output, or raise with its error output."""
+        result = subprocess.run(
+            [str(self.bin), *args],
+            cwd=self.dir,
+            env=env or self.cli_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"sema-app {args[0]} {args[1] if len(args) > 1 else ''} exited "
+                f"{result.returncode}: {result.stderr.strip()[-600:]}"
+            )
+        return result.stdout
+
+    def api(self, *args):
+        """Run a CLI command with JSON output and return its data."""
+        return json.loads(self.cli(*args, "--output", "json"))["data"]
+
+    def operator(self, method, path, body=None):
+        """Call the API's operator endpoint with the admin token."""
+        request = urllib.request.Request(
+            self.api_url + path,
+            method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={
+                "Authorization": f"Bearer {self.admin_token}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())["data"]
+
+    def prepare(self, org, app, revision):
+        """The operator's artifact preparation, as infra/staging/operator.sh does it."""
+        job = self.operator(
+            "POST",
+            "/v1/artifact-preparation/jobs",
+            {"organization": org, "app": app, "revision": revision},
+        )
+        root = self.dir / "prepare" / revision
+        root.mkdir(parents=True, mode=0o700)  # as operator.sh's install -d -m 0700
+        env = self.service_env(SEMA_API_URL=self.api_url, SEMA_ARTIFACT_JOB_TOKEN=job["token"])
+        quiet(
+            [self.bin, "prepare-artifacts", "--job", job["id"], "--artifact-root", root],
+            cwd=ROOT,
+            env=env,
+            timeout=600,
+        )
+
+    # -- down -------------------------------------------------------------------------------
+    def down(self):
+        """Stop everything this run started and verify nothing is left."""
+        if not self.started:
+            return {"verified_empty": True, "left": {}}
+        with shielded():
+            log("tearing down")
+            for name in ("controller", "gateway-a", "gateway-b", "api", "minio"):
+                process = self.processes.get(name)
+                if process and process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+            allocations = [
+                p.name.removeprefix("local-") for p in (self.dir / "workers").glob("local-*")
+            ]
+            for allocation in allocations:
+                self.remove_labelled(f"label=semaphore.agent={allocation}")
+            self.compose("down", "-v", "--remove-orphans", check=False)
+            left = {
+                "processes": [n for n, p in self.processes.items() if p.poll() is None],
+                "containers": self.docker_ids(
+                    "ps", "-aq", "--filter", f"label=com.docker.compose.project={self.project}"
+                )
+                + [
+                    c
+                    for a in allocations
+                    for c in self.docker_ids("ps", "-aq", "--filter", f"label=semaphore.agent={a}")
+                ],
+                "volumes": self.docker_ids(
+                    "volume",
+                    "ls",
+                    "-q",
+                    "--filter",
+                    f"label=com.docker.compose.project={self.project}",
+                )
+                + [
+                    v
+                    for a in allocations
+                    for v in self.docker_ids(
+                        "volume", "ls", "-q", "--filter", f"label=semaphore.agent={a}"
+                    )
+                ],
+                "networks": self.docker_ids(
+                    "network",
+                    "ls",
+                    "-q",
+                    "--filter",
+                    f"label=com.docker.compose.project={self.project}",
+                )
+                + [
+                    n
+                    for a in allocations
+                    for n in self.docker_ids(
+                        "network", "ls", "-q", "--filter", f"label=semaphore.agent={a}"
+                    )
+                ],
+            }
+            shutil.rmtree(self.dir / "minio", ignore_errors=True)
+            verified = not any(left.values())
+            log(
+                "teardown verified: nothing left"
+                if verified
+                else f"teardown left resources: {left}"
+            )
+            return {"verified_empty": verified, "left": left}
+
+    def docker_ids(self, *args):
+        """Return the IDs a docker listing command prints."""
+        result = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+        return result.stdout.split()
+
+    def remove_labelled(self, label):
+        """Remove containers, volumes and networks with the label."""
+        for container in self.docker_ids("ps", "-aq", "--filter", label):
+            subprocess.run(["docker", "rm", "-f", container], capture_output=True, check=False)
+        for volume in self.docker_ids("volume", "ls", "-q", "--filter", label):
+            subprocess.run(
+                ["docker", "volume", "rm", "-f", volume], capture_output=True, check=False
+            )
+        for network in self.docker_ids("network", "ls", "-q", "--filter", label):
+            subprocess.run(["docker", "network", "rm", network], capture_output=True, check=False)
+
+
+def auth0_inputs():
+    """Read the Auth0 settings, test user ID and masked client secret."""
+    config = json.loads(AUTH0_CONFIG.read_text())
+    subject = (
+        os.environ.get("SEMA_LOCAL_AUTH0_SUBJECT")
+        or input("Auth0 test user ID (User Management → Users): ").strip()
+    )
+    secret = getpass.getpass("Auth0 client secret: ")
+    if not subject or not secret:
+        raise SystemExit("the Auth0 test user ID and client secret are required")
+    return {
+        "issuer": config["oidc_issuer"],
+        "client_id": config["oidc_client_id"],
+        "client_secret": secret,
+        "subject": subject,
+    }
+
+
+def preflight():
+    """Refuse to start when a prerequisite is missing or a port is taken."""
+    problems = []
+    if subprocess.run(["docker", "info"], capture_output=True).returncode:
+        problems.append("Docker is not running")
+    for path in (ASSETS / "websocket.tar", AUTH0_CONFIG, AWS_CLI, MINIO, Path(CHROME)):
+        if not path.exists():
+            problems.append(f"missing {path}")
+    for name, port in {**PORTS, **{f"{k} metrics": v for k, v in METRICS.items()}}.items():
+        with contextlib.closing(__import__("socket").socket()) as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                problems.append(f"port {port} ({name}) is already in use")
+    if problems:
+        raise SystemExit("preflight failed:\n  " + "\n  ".join(problems))
+
+
+def main():
+    """Parse the command, run it, and always tear down."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "command",
+        choices=("check", "up", "run"),
+        help="check: start everything with a placeholder Auth0 secret, verify, tear down",
+    )
+    parser.add_argument("--workload", choices=sorted(WORKLOADS), default="steady")
+    args = parser.parse_args()
+    preflight()
+    if args.command == "check":
+        # Sign-in cannot work with this value; every service can still start and be measured.
+        config = json.loads(AUTH0_CONFIG.read_text())
+        auth0 = {
+            "issuer": config["oidc_issuer"],
+            "client_id": config["oidc_client_id"],
+            "client_secret": "placeholder-not-a-secret",
+            "subject": "auth0|placeholder",
+        }
+    elif not sys.stdin.isatty():
+        raise SystemExit("run from a terminal: the Auth0 secret is typed at a masked prompt")
+    else:
+        auth0 = auth0_inputs()
+    run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
+    stack = Stack(run_id)
+
+    def interrupt(_number, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
+    outcome, teardown = {"status": "not run"}, None
+    try:
+        stack.up(auth0)
+        if args.command == "check":
+            outcome.update(status="complete", check=stack.check())
+        elif args.command == "up":
+            log("press Ctrl-C to tear down")
+            while all(p.poll() is None for p in stack.processes.values()):
+                time.sleep(1)
+            raise RuntimeError("a platform process exited; see the run logs")
+        else:
+            WORKLOADS[args.workload](stack, outcome)
+    except KeyboardInterrupt:
+        outcome["status"] = "interrupted"
+        log("interrupted")
+    except Exception as error:
+        outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
+        log(f"failed: {outcome['error']}")
+    finally:
+        with shielded():
+            if args.command == "run" and stack.started and "window" in outcome:
+                try:
+                    outcome["report"] = write_report(stack, outcome)
+                except Exception as error:
+                    outcome["report_error"] = f"{type(error).__name__}: {error}"
+            teardown = stack.down()
+    result = {"run_id": run_id, "workload": args.workload, **outcome, "teardown": teardown}
+    (stack.dir / "result.json").write_text(json.dumps(result, indent=2, default=str))
+    log(f"result: {stack.dir.relative_to(ROOT)}/result.json")
+    raise SystemExit(0 if outcome.get("status") == "complete" and teardown["verified_empty"] else 1)
+
+
+if __name__ == "__main__":
+    main()

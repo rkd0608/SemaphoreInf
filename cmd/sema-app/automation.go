@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
+	"unicode"
 )
 
 var (
@@ -39,10 +43,39 @@ type cliHTTPError struct {
 	api       string
 	status    int
 	retryable bool
+	// reason is the API's own fixed error message, bounded and without control characters.
+	reason string
 }
 
 func (e cliHTTPError) Error() string {
+	if e.reason != "" {
+		return fmt.Sprintf("%s returned HTTP %d: %s", e.api, e.status, e.reason)
+	}
 	return fmt.Sprintf("%s returned HTTP %d", e.api, e.status)
+}
+
+const maxAPIErrorReason = 300
+
+// apiErrorReason reads the error field of an API error envelope for display. Control
+// characters become spaces so a response cannot rewrite the terminal.
+func apiErrorReason(body io.Reader) string {
+	var envelope struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(body, 16<<10)).Decode(&envelope) != nil {
+		return ""
+	}
+	reason := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, envelope.Error)
+	reason = strings.Join(strings.Fields(reason), " ")
+	if runes := []rune(reason); len(runes) > maxAPIErrorReason {
+		reason = string(runes[:maxAPIErrorReason]) + "…"
+	}
+	return reason
 }
 
 func cliExitCode(err error) int {

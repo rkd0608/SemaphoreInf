@@ -25,6 +25,10 @@ import (
 )
 
 func main() {
+	if err := trustCABundle(os.Getenv("SEMA_CA_BUNDLE")); err != nil {
+		fmt.Fprintln(os.Stderr, "sema-app:", err)
+		os.Exit(2)
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "sema-app:", err)
 		os.Exit(cliExitCode(err))

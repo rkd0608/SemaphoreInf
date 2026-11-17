@@ -34,6 +34,10 @@ type ScalerConfig struct {
 	// OutputPurgeEvery spaces the purge of expired or opted-out app output (OPS-03).
 	// RunScaler defaults it to one minute.
 	OutputPurgeEvery time.Duration
+	// ProvisionGrace is how long a provider may take to boot and enroll a worker before the
+	// app's own startup timeout begins. A worker with no usable replica after both is dead.
+	// Zero suits workers that start at once, such as local containers.
+	ProvisionGrace time.Duration
 }
 
 // ScaleReport counts one pass's decisions.
@@ -49,6 +53,9 @@ type ScaleReport struct {
 	CandidateAllocated, SurgeRefused int
 	// QuotaRefused counts creates an organization's fleet limits refused this pass.
 	QuotaRefused int
+	// StartBackoff counts starts deferred after a revision's recent dead starts. StartsHalted
+	// counts starts refused because the revision reached its bound of consecutive dead starts.
+	StartBackoff, StartsHalted int
 	// ProviderFailures counts provider-side outcomes separately from directory quota refusal.
 	ProviderFailures ProviderCreateFailures
 }
@@ -142,11 +149,12 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused > 0 ||
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused+report.StartBackoff+report.StartsHalted > 0 ||
 				report.ProviderFailures != (ProviderCreateFailures{}) {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
 					"released_stale", report.ReleasedStale, "released_operator", report.ReleasedOperator, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
-					"quota_refused", report.QuotaRefused, "provider_failures", report.ProviderFailures)
+					"quota_refused", report.QuotaRefused, "start_backoff", report.StartBackoff, "starts_halted", report.StartsHalted,
+					"provider_failures", report.ProviderFailures)
 			}
 			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
 				lastPurge = time.Now()
@@ -181,7 +189,7 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 	var report ScaleReport
 	var result error
 	// 1. Allocations whose agent never produced a usable replica, or whose app/version is gone.
-	dead, retiring, err := a.releasable(ctx)
+	dead, retiring, err := a.releasable(ctx, cfg.ProvisionGrace)
 	if err != nil {
 		return report, err
 	}
@@ -300,7 +308,7 @@ type allocationRetirement struct {
 }
 
 // releasable separates startup failures from workers that must drain before release.
-func (a *Allocator) releasable(ctx context.Context) (dead []string, retiring []allocationRetirement, err error) {
+func (a *Allocator) releasable(ctx context.Context, grace time.Duration) (dead []string, retiring []allocationRetirement, err error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT x.allocation_id,x.release_requested_at IS NOT NULL,
   CASE WHEN x.org_revision_id IS NULL THEN (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256)
@@ -308,12 +316,12 @@ SELECT x.allocation_id,x.release_requested_at IS NOT NULL,
   -- (promoted away, cancelled or superseded), or its app is gone, inactive or suspended.
   ELSE (g.app IS NULL OR g.state<>'active' OR s.org_id IS NULL OR s.admission_mode='suspended'
         OR x.org_revision_id NOT IN (s.active_revision_id,s.desired_revision_id)) END AS stale,
-  x.created_at < now() - make_interval(secs => COALESCE((g.spec->'health'->>'startup_timeout_s')::float8, 900) + 30)
+  x.created_at < now() - make_interval(secs => COALESCE((g.spec->'health'->>'startup_timeout_s')::float8, 900) + 30 + $2::float8)
     AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id
                     AND r.state IN ('starting','ready','draining','recycling')) AS dead
 FROM app_allocations x LEFT JOIN app_registry g ON g.app=x.app
 LEFT JOIN app_org_revision_state s ON s.org_id=x.org_id AND s.app=x.app
-WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster)
+WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster, grace.Seconds())
 	if err != nil {
 		return nil, nil, err
 	}

@@ -50,6 +50,20 @@ variable "service_instance_type" {
   type = string
 }
 
+variable "builder_instance_type" {
+  type    = string
+  default = "t3.small"
+}
+
+variable "gateway_count" {
+  type    = number
+  default = 2
+  validation {
+    condition     = contains([1, 2], var.gateway_count)
+    error_message = "Staging supports one or two gateways."
+  }
+}
+
 variable "operator_cidr" {
   type        = string
   description = "Approved staging browser and operator CIDR for W0."

@@ -26,6 +26,15 @@ func controllerProviderAdapters(docker dockerprov.Config, command []string) map[
 	return map[string]controllerProviderAdapter{
 		"docker": {legacy: func() (appdir.Provider, error) { return dockerprov.New(docker) }},
 		"exec":   {legacy: func() (appdir.Provider, error) { return execprov.New(command) }},
+		"local": {legacy: func() (appdir.Provider, error) {
+			binary, err := os.Executable()
+			if err != nil {
+				return nil, err
+			}
+			return newLocalWorkerProvider(localWorkerConfig{
+				Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), AdminToken: os.Getenv("SEMA_APP_ADMIN_TOKEN"), WorkDir: docker.WorkDir,
+			})
+		}},
 		"ec2": {
 			legacy:    func() (appdir.Provider, error) { return ec2Launcher() },
 			configure: configureEC2Provider,

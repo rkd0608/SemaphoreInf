@@ -418,7 +418,11 @@ and VPC route remain EC2 implementations.
 - [x] **PROV-06 — Typed provider errors.** Verified 2026-11-16 from base `e9a2d9c906b0` with working-tree changes. The EC2 adapter, PostgreSQL ownership ledger, scaler, and Prometheus distinguish capacity, provider quota, invalid profile, and ambiguous outcome. Definite refusal leaves capacity available and an ambiguous create holds the slot until reconciliation. [ADR-087](../adr/0087-provider-create-outcomes.md) · [Verification](../verification/local-provider-preflight-and-conformance.md)
 - [ ] **PROV-07 — Provider conformance kit.** Reusable contract tests and the CORE-05e fault matrix against each adapter's recorded fake, plus a scripted live smoke (create, list, inspect, terminate, teardown by tag) for paid windows.
   - [x] **EC2 lifecycle contract and scripted W0 machine receipts, local, 2026-11-16.** The shared test verifies accepted and lost create replies, complete listing, exact inspection, terminal state and child cleanup using EC2 responses. Simulated W0 records direct inspection and provider termination per instance. Live EC2 smoke and equivalent fixtures for a second adapter remain open. [Verification](../verification/local-provider-preflight-and-conformance.md)
-- [ ] **PROV-08 — Second adapter.** Nebius or Lambda after a CORE-06a-style review, built after the single-GPU canary passes on EC2. Proves the layer and enables a provider comparison.
+- [ ] **PROV-08 — Second adapter.** Implement Nebius in parallel with AWS
+  qualification, starting with an independent CPU staging lane and then a
+  pinned on-demand GPU profile. Prove enrollment, both session transports,
+  usage and cleanup on the second provider. Compare exact profiles across
+  clouds once both are qualified. [ADR-088](../adr/0088-nebius-second-provider.md)
 
 ## 5. Usage, diagnostics, reliability, and release qualification
 

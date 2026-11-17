@@ -595,9 +595,12 @@ func (s *Server) parseOrgDeployment(w http.ResponseWriter, r *http.Request) (org
 		}
 	}
 	app := r.PathValue("app")
-	spec, err := appdir.ParseLocalOrgSpec(app, body.Spec)
+	// Hosted organizations run on dedicated workers: GPUs and warm floors are allowed. A local
+	// organization API's only executor is the two-slot CPU rollout agent.
+	parse, refusal := orgSpecParser(s.hosted != nil)
+	spec, err := parse(app, body.Spec)
 	if err != nil {
-		reply(w, http.StatusBadRequest, nil, "valid CPU WebSocket app with matching name and min_warm at most one required")
+		reply(w, http.StatusBadRequest, nil, refusal)
 		return body, "", false
 	}
 	if body.ArtifactID != "" || (s.objects != nil && spec.Artifacts != nil) {
@@ -639,4 +642,12 @@ func (s *Server) deployOrgApp(w http.ResponseWriter, r *http.Request) {
 	}
 	deployed, err := s.orgs.DeployOrgAppWithImageProof(r.Context(), bearer(r), r.PathValue("org"), r.PathValue("app"), body.Spec, digest, body.Refs, body.ImageProof)
 	s.orgReply(w, http.StatusOK, deployed, err)
+}
+
+// orgSpecParser selects the deploy-time spec check and its refusal message.
+func orgSpecParser(hosted bool) (func(string, []byte) (appspec.Spec, error), string) {
+	if hosted {
+		return appdir.ParseOrgSpec, "valid WebSocket or WebRTC app spec with matching name required"
+	}
+	return appdir.ParseLocalOrgSpec, "valid CPU WebSocket app with matching name and min_warm at most one required"
 }

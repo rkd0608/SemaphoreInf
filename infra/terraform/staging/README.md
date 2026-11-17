@@ -82,7 +82,38 @@ and freeze the packet, then prompts securely for the Auth0 secret. Complete
 browser sign-in when the staged API is healthy. The runner drives the pinned
 fixture release, both sessions, usage and worker evidence, and teardown.
 The session directory contains the packet, client and relay observations,
-and the teardown verdict.
+and the teardown verdict. `run/result.json` records the resolved configuration,
+including the EC2 types, gateway count, peak vCPU requirement, observed quota,
+availability zones, database class and version, and worker AMI when built.
+
+### Capacity parameters
+
+Pass the same flags to the local launcher or directly to
+`infra/validation/staging_freeze.py`. Both modes use the same Terraform root
+and W0 fixture assertions.
+
+```sh
+AWS_PROFILE=w0-console ./dist/start-w0-20261116.sh --standard-vcpus 8
+AWS_PROFILE=w0-console ./dist/start-w0-20261116.sh --standard-vcpus 12
+python3 infra/validation/staging_capacity.py --window w2
+python3 infra/validation/staging_capacity.py --window w3 --worker-count 2
+```
+
+The 8-vCPU setting uses four `t2.small` service hosts, a `t3.small` TURN
+host, and a `t3.small` builder or fixture worker. The 12-vCPU setting uses
+`t3.small` throughout. In both cases the builder terminates before fixture
+workers start, and the fixture workers run sequentially. Freeze checks the
+applied Standard quota and the selected instance offerings in the chosen zones.
+An offering check establishes catalog placement eligibility, while the launch
+still depends on available capacity. Compare timings with instance types labeled.
+
+Override the defaults with `--gateway-count`, `--service-type`, `--relay-type`,
+`--builder-type`, and `--worker-type`. For a non-default fixture worker, pass
+`--worker-hourly-cost-micros` to freeze the cost rate. Capacity preview computes
+Standard and P-family vCPU requirements separately. For the H100 profile,
+W2 previews one `p5.4xlarge` and W3 previews two. The W0 launcher runs CPU
+fixtures only. W1-W3 preview values currently size a proposed run, and the
+respective load and GPU launch paths need their own qualification.
 
 ## Offline verification
 

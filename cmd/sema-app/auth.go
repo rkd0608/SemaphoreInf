@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -202,15 +203,19 @@ func browserCLILogin(ctx context.Context, origin string, client *http.Client, op
 	return session.Token, nil
 }
 
+// openCLIAuthBrowser opens sign-in. BROWSER, when set, names an absolute program that receives
+// the URL as its only argument, with no shell; the local stack uses it for a separate Chrome
+// profile that trusts its test CA. Otherwise the system opener runs.
 func openCLIAuthBrowser(ctx context.Context, target string) error {
-	var program string
-	switch runtime.GOOS {
-	case "darwin":
-		program = "/usr/bin/open"
-	case "linux":
-		program = "xdg-open"
-	default:
-		return errors.New("automatic browser launch is unavailable")
+	program := os.Getenv("BROWSER")
+	if program != "" && !filepath.IsAbs(program) {
+		return errors.New("BROWSER must be an absolute program path")
+	}
+	if program == "" {
+		var err error
+		if program, err = systemBrowserOpener(); err != nil {
+			return err
+		}
 	}
 	cmd := exec.CommandContext(ctx, program, target)
 	if err := cmd.Start(); err != nil {
@@ -218,6 +223,16 @@ func openCLIAuthBrowser(ctx context.Context, target string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func systemBrowserOpener() (string, error) {
+	switch runtime.GOOS {
+	case "darwin":
+		return "/usr/bin/open", nil
+	case "linux":
+		return "xdg-open", nil
+	}
+	return "", errors.New("automatic browser launch is unavailable")
 }
 
 func hostedHTTPClient() *http.Client {

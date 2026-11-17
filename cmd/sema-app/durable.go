@@ -69,11 +69,12 @@ func runDurable(command string, args []string) error {
 	workDir := flags.String("work-dir", "", "controller: per-allocation receipt directory")
 	agentTTL := flags.Duration("agent-ttl", 10*time.Second, "controller: lease of allocated agents")
 	idleAfter := flags.Duration("idle-after", time.Minute, "controller: ready-and-empty time before a replica may be scaled away")
-	providerKind := flags.String("provider", "docker", "controller: docker | exec | ec2 (prepared organization revisions)")
+	providerKind := flags.String("provider", "docker", "controller: docker | exec | local | ec2 (local and ec2 run prepared organization revisions)")
 	providerCatalog := flags.String("provider-catalog", "", "controller: credential-free JSON worker profile catalog")
 	providerProfile := flags.String("provider-profile", "", "controller: exact worker profile selected from the catalog")
 	providerCommand := flags.String("provider-command", "", "controller: exec provider program and args, space separated (no secrets)")
 	maxAllocations := flags.Int("max-allocations", 4, "controller: cluster-wide allocation cap (budget bound)")
+	provisionGrace := flags.Duration("worker-provision-grace", -1, "controller: boot and enrollment time before the app's startup timeout begins (negative: provider default, 0 for docker, 2m for local, 10m otherwise)")
 	instanceCost := flags.Int64("instance-hourly-cost-micros", 0, "controller: hourly price of one allocation, in micro-units, recorded for organization cost limits")
 	gpuCost := flags.Int64("gpu-hourly-cost-micros", 0, "controller: hourly price of one GPU, in micro-units, recorded for organization cost limits")
 	controlURL := flags.String("control-url", "", "remote agent: control-plane API URL (token from SEMA_AGENT_TOKEN; no database access)")
@@ -216,7 +217,9 @@ func runDurable(command string, args []string) error {
 				return err
 			}
 		}
-		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, *maxAllocations, pricing, controllerMetrics)
+		grace := workerProvisionGrace(provider, *provisionGrace)
+		slog.Info("worker provision grace", "cluster", *cluster, "grace", grace)
+		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, grace, *maxAllocations, pricing, controllerMetrics)
 	}
 	relays, err := gatewayRelays(*turnControl, os.Getenv)
 	if err != nil {
@@ -478,7 +481,7 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 
 // runController owns provider allocations for one cluster and scales them to session demand
 // (ADR-059, ADR-061). A lost lease rejoins as a new controller epoch, resuming from the ledger.
-func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl, idleAfter time.Duration,
+func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl, idleAfter, provisionGrace time.Duration,
 	maxAllocations int, pricing appdir.Pricing, controllerMetrics *appdir.ControllerMetrics,
 ) error {
 	for {
@@ -488,7 +491,7 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 		})
 		if err == nil {
 			slog.Info("controller joined", "cluster", cluster, "epoch", alloc.Member().Epoch)
-			err = appdir.RunScaler(ctx, appdir.ScalerConfig{Allocator: alloc, Tick: time.Second, IdleAfter: idleAfter, MaxAllocations: maxAllocations, Metrics: controllerMetrics})
+			err = appdir.RunScaler(ctx, appdir.ScalerConfig{Allocator: alloc, Tick: time.Second, IdleAfter: idleAfter, ProvisionGrace: provisionGrace, MaxAllocations: maxAllocations, Metrics: controllerMetrics})
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -544,11 +547,11 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 			if err := server.EnableHostedArtifactUploads(objects); err != nil {
 				return err
 			}
-			if region := os.Getenv("SEMA_WORKER_EC2_REGION"); region != "" {
-				verifier, err := ec2WorkerVerifier(region)
-				if err != nil {
-					return err
-				}
+			verifier, err := workerVerifiers(listen, os.Getenv)
+			if err != nil {
+				return err
+			}
+			if verifier != nil {
 				authority, err := workerIngressAuthority()
 				if err != nil {
 					return err
@@ -556,11 +559,7 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 				if err := server.EnableWorkerIngress(authority); err != nil {
 					return err
 				}
-				registry, err := appapi.NewWorkerIdentityRegistry(map[string]appapi.WorkerIdentityVerifier{"ec2": verifier})
-				if err != nil {
-					return err
-				}
-				if err := server.EnableWorkerEnrollment(registry); err != nil {
+				if err := server.EnableWorkerEnrollment(verifier); err != nil {
 					return err
 				}
 			}
@@ -816,4 +815,53 @@ func serveHTTP(ctx context.Context, listen string, handler http.Handler, ready s
 		}
 		return fmt.Errorf("server: %w", err)
 	}
+}
+
+// workerProvisionGrace is the boot-and-enrollment time a worker gets before the app's startup
+// timeout begins. A negative flag selects the provider default: none for local containers,
+// ten minutes for a remote VM (EC2 or an exec-provider cloud), which must boot and enroll.
+func workerProvisionGrace(provider any, flag time.Duration) time.Duration {
+	if flag >= 0 {
+		return flag
+	}
+	switch provider.(type) {
+	case *dockerprov.Provider:
+		return 0
+	case *localWorkerProvider:
+		// A local prepared worker still enrolls and pulls the app image before it starts.
+		return localWorkerProvisionGrace
+	}
+	return defaultWorkerProvisionGrace
+}
+
+const (
+	defaultWorkerProvisionGrace = 10 * time.Minute
+	localWorkerProvisionGrace   = 2 * time.Minute
+)
+
+// workerVerifiers selects the worker identity verifier. EC2 workers prove their signed instance
+// identity, keyed by launch profile. The local stack's workers (Plan 20) are unprofiled and
+// prove only their provider reference, so that verifier needs a loopback API and loopback
+// object storage, and is never combined with EC2. Nil means worker enrollment is off.
+func workerVerifiers(listen string, getenv func(string) string) (appapi.WorkerIdentityVerifier, error) {
+	region, local := getenv("SEMA_WORKER_EC2_REGION"), getenv("SEMA_WORKER_LOCAL_IDENTITY")
+	switch {
+	case local != "" && local != "1":
+		return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY must be 1 or unset")
+	case local == "1" && region != "":
+		return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY cannot be combined with EC2 workers")
+	case local == "1":
+		endpoint, err := url.Parse(getenv("SEMA_ARTIFACT_S3_ENDPOINT"))
+		if !isLoopbackListen(listen) || err != nil || endpoint.Scheme != "http" || !net.ParseIP(endpoint.Hostname()).IsLoopback() {
+			return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY requires a numeric loopback API listen address and object storage")
+		}
+		return appapi.LocalWorkerIdentity{}, nil
+	case region != "":
+		verifier, err := ec2WorkerVerifier(region)
+		if err != nil {
+			return nil, err
+		}
+		return appapi.NewWorkerIdentityRegistry(map[string]appapi.WorkerIdentityVerifier{"ec2": verifier})
+	}
+	return nil, nil
 }

@@ -46,7 +46,7 @@ resource "aws_iam_instance_profile" "builder" {
 
 resource "aws_instance" "builder" {
   ami                         = var.relay_ami
-  instance_type               = var.service_instance_type
+  instance_type               = var.builder_instance_type
   subnet_id                   = aws_subnet.services[0].id
   vpc_security_group_ids      = [aws_security_group.builder.id]
   iam_instance_profile        = aws_iam_instance_profile.builder.name

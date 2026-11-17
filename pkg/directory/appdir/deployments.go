@@ -113,7 +113,7 @@ func resolveOrgImage(app string, spec json.RawMessage, digest string, proof *app
 		}
 		return nil, nil
 	}
-	parsed, err := ParseLocalOrgSpec(app, spec)
+	parsed, err := ParseOrgSpec(app, spec)
 	if err != nil {
 		return nil, ErrOrgImageProof
 	}
@@ -217,7 +217,7 @@ FROM app_org_deployment_operations WHERE org_id=$1 AND state='staged'`, org, app
 			return ErrStagedDeploymentQuota
 		}
 		if source != "" {
-			parsed, err := ParseLocalOrgSpec(app, spec)
+			parsed, err := ParseOrgSpec(app, spec)
 			if err != nil {
 				return ErrOrgConflict
 			}

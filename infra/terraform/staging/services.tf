@@ -1,11 +1,13 @@
 locals {
   service_roles = toset(["api", "gateway", "controller"])
-  services = {
-    api        = { role = "api", zone = 0 }
-    gateway-a  = { role = "gateway", zone = 0 }
-    gateway-b  = { role = "gateway", zone = 1 }
-    controller = { role = "controller", zone = 0 }
+  gateways = {
+    for index, name in slice(["gateway-a", "gateway-b"], 0, var.gateway_count) :
+    name => { role = "gateway", zone = index }
   }
+  services = merge({
+    api        = { role = "api", zone = 0 }
+    controller = { role = "controller", zone = 0 }
+  }, local.gateways)
 }
 
 resource "aws_security_group" "control" {
@@ -50,12 +52,12 @@ resource "aws_instance" "service" {
 }
 
 locals {
-  attachments = {
+  attachments = merge({
     public-api   = { group = "public-api", service = "api" }
     internal-api = { group = "internal-api", service = "api" }
-    gateway-a    = { group = "public-gateway", service = "gateway-a" }
-    gateway-b    = { group = "public-gateway", service = "gateway-b" }
-  }
+    }, {
+    for name, gateway in local.gateways : name => { group = "public-gateway", service = name }
+  })
 }
 
 resource "aws_lb_target_group_attachment" "service" {

@@ -266,7 +266,8 @@ def brief(packet: dict, agent: str) -> str:
         ]
     )
     lines.extend(
-        f"- {item['path']} — {item['claim']} — SHA256 {item['sha256']}" for item in task["evidence"]
+        f"- {item['path']} — {item.get('claim') or item.get('note', '')} — SHA256 {item['sha256']}"
+        for item in task["evidence"]
     )
     lines.extend(
         [
@@ -413,7 +414,6 @@ def claim(root: Path, identity: str, session: str, agent: str = "codex") -> dict
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", session) or session == packet["source_session"]:
         raise HandoverError("claim_requires_distinct_valid_successor_session")
     verify(root, packet)
-    require_safe_transfer(packet)
     with locked(root) as control:
         transfer = control["transfers"].get(packet["source_session"], {})
         allowed = (
@@ -426,16 +426,23 @@ def claim(root: Path, identity: str, session: str, agent: str = "codex") -> dict
         )
         if transfer.get("id") != identity or not (allowed or released):
             raise HandoverError("successor_not_registered_or_another_writer_owns_checkout")
+        if not (released and transfer.get("carry_cleanup")):
+            require_safe_transfer(packet)
         transfer.update(phase="claimed", successor=session, agent=agent)
         control["owner"] = session
     return {"writer": session, "agent": agent, "handover": identity}
 
 
-def release(root: Path, identity: str, session: str) -> dict:
+def release(root: Path, identity: str, session: str, *, carry_cleanup: bool = False) -> dict:
     """Permit an explicitly chosen alternate agent only after the current writer releases."""
     packet = read_packet(root, identity)
     verify(root, packet)
-    require_safe_transfer(packet)
+    if carry_cleanup:
+        jobs = packet["task"]["active_resources"]
+        if not jobs or any(job.get("cleanup_only") is not True for job in jobs):
+            raise HandoverError("cleanup_transfer_requires_finished_jobs")
+    else:
+        require_safe_transfer(packet)
     with locked(root) as control:
         transfer = control["transfers"].get(packet["source_session"], {})
         if transfer.get("id") != identity or control["owner"] != session:
@@ -443,6 +450,8 @@ def release(root: Path, identity: str, session: str) -> dict:
         if transfer.get("phase") in {"dispatching", "handed_off"}:
             raise HandoverError("release_refused_transfer_pending")
         transfer["phase"] = "released"
+        if carry_cleanup:
+            transfer["carry_cleanup"] = True
         control["owner"] = None
     return {"released": session, "handover": identity}
 
@@ -853,6 +862,7 @@ def main() -> None:
     parser.add_argument("--wait-seconds", type=int, default=0)
     parser.add_argument("--expected-owner", default="")
     parser.add_argument("--confirm-stopped", action="store_true")
+    parser.add_argument("--carry-cleanup", action="store_true")
     parser.add_argument("--job")
     args = parser.parse_args()
     root = repository(args.root)
@@ -912,7 +922,7 @@ def main() -> None:
         elif args.action == "register":
             result = register(root, args.handover, args.session, args.successor)
         else:
-            result = release(root, args.handover, args.session)
+            result = release(root, args.handover, args.session, carry_cleanup=args.carry_cleanup)
     except CHECKPOINT_ERRORS as exc:
         if args.action == "hook":
             if event.get("hook_event_name") == "PreToolUse":

@@ -1,0 +1,272 @@
+"""Build one run's report from Prometheus, the load report, process samples and PostgreSQL."""
+
+import json
+import statistics
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+PG_TOP = """
+SELECT round(total_exec_time::numeric, 1) AS total_ms, calls,
+       round(mean_exec_time::numeric, 3) AS mean_ms, round(max_exec_time::numeric, 1) AS max_ms,
+       left(regexp_replace(query, '\\s+', ' ', 'g'), 160) AS query
+FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'sema')
+ORDER BY total_exec_time DESC LIMIT 15
+"""
+
+
+def prometheus(stack, query, at):
+    """Run one instant PromQL query at a Unix time."""
+    from stack import PORTS
+
+    params = urllib.parse.urlencode({"query": query, "time": at})
+    url = f"http://127.0.0.1:{PORTS['prometheus']}/api/v1/query?{params}"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return json.loads(response.read())["data"]["result"]
+
+
+def metadata(stack):
+    """Return Prometheus metric metadata by metric name."""
+    from stack import PORTS
+
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{PORTS['prometheus']}/api/v1/metadata", timeout=30
+    ) as r:
+        return json.loads(r.read())["data"]
+
+
+def scalar(rows):
+    """Sum a query's sample values, ignoring NaN; None when empty."""
+    values = [float(row["value"][1]) for row in rows]
+    values = [v for v in values if v == v]  # drop NaN
+    return round(sum(values), 6) if values else None
+
+
+def platform_metrics(stack, start, end):
+    """Summarize every semaphore_* series over the window, by its declared type."""
+    seconds = max(1, int((end - start).total_seconds()))
+    at, window = end.timestamp(), f"{seconds}s"
+    summary = {}
+    for name, entries in sorted(metadata(stack).items()):
+        if not name.startswith("semaphore_"):
+            continue
+        kind = entries[0]["type"]
+        if kind == "histogram":
+            count = scalar(prometheus(stack, f"sum(increase({name}_count[{window}]))", at))
+            row = {"type": kind, "count": count}
+            if count:
+                for q in (0.5, 0.95, 0.99):
+                    row[f"p{int(q * 100)}"] = scalar(
+                        prometheus(
+                            stack,
+                            f"histogram_quantile({q}, "
+                            f"sum by (le) (increase({name}_bucket[{window}])))",
+                            at,
+                        )
+                    )
+            summary[name] = row
+        elif kind == "counter":
+            summary[name] = {
+                "type": kind,
+                "increase": scalar(prometheus(stack, f"sum(increase({name}[{window}]))", at)),
+            }
+        else:
+            summary[name] = {
+                "type": kind,
+                "avg": scalar(prometheus(stack, f"avg_over_time(sum({name})[{window}:2s])", at)),
+                "max": scalar(prometheus(stack, f"max_over_time(sum({name})[{window}:2s])", at)),
+            }
+    return summary
+
+
+def container_metrics(stack, start, end):
+    """CPU seconds and peak memory per container, grouped by role."""
+    seconds = max(1, int((end - start).total_seconds()))
+    at, window = end.timestamp(), f"{seconds}s"
+    cpu = prometheus(
+        stack,
+        f'sum by (name) (increase(container_cpu_usage_seconds_total{{name!=""}}[{window}]))',
+        at,
+    )
+    mem = prometheus(
+        stack,
+        f'max by (name) (max_over_time(container_memory_working_set_bytes{{name!=""}}[{window}]))',
+        at,
+    )
+    rows = {}
+    for row in cpu:
+        rows.setdefault(row["metric"]["name"], {})["cpu_seconds"] = round(float(row["value"][1]), 3)
+    for row in mem:
+        rows.setdefault(row["metric"]["name"], {})["peak_mib"] = round(
+            float(row["value"][1]) / 2**20, 1
+        )
+    return dict(sorted(rows.items()))
+
+
+def process_metrics(samples):
+    """Summarize sampled CPU and memory per platform process."""
+    out = {}
+    for name in sorted({s["process"] for s in samples}):
+        rows = [s for s in samples if s["process"] == name]
+        out[name] = {
+            "avg_cpu_percent": round(statistics.fmean(r["cpu_percent"] for r in rows), 2),
+            "peak_cpu_percent": max(r["cpu_percent"] for r in rows),
+            "peak_rss_mib": round(max(r["rss_kib"] for r in rows) / 1024, 1),
+        }
+    return out
+
+
+def percentiles(values):
+    """Return n, p50, p95, p99 and max of the values that are present."""
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    pick = lambda q: values[min(len(values) - 1, int(q * len(values)))]  # noqa: E731
+    return {
+        "n": len(values),
+        "p50": pick(0.5),
+        "p95": pick(0.95),
+        "p99": pick(0.99),
+        "max": values[-1],
+    }
+
+
+def client_metrics(report_path):
+    """Summarize the load generator's per-session report."""
+    report = json.loads(open(report_path).read())
+    sessions = report.get("sessions", [])
+    outcomes = {}
+    for s in sessions:
+        outcomes[s.get("outcome", "unknown")] = outcomes.get(s.get("outcome", "unknown"), 0) + 1
+    timing = [s.get("timing") or {} for s in sessions]
+    return {
+        "sessions": len(sessions),
+        "outcomes": outcomes,
+        "first_useful_ms": percentiles(s.get("first_useful_ms") for s in sessions),
+        "max_gap_ms": percentiles(s.get("max_gap_ms") for s in sessions),
+        "matched_echo_ms": percentiles(t.get("matched_echo_ms") for t in timing),
+        "timing_fields": sorted({k for t in timing for k in t}),
+        "usage_clean": report.get("usage", {}).get("clean"),
+    }
+
+
+def postgres_top(stack):
+    """Return the statements with the most total execution time."""
+    result = stack.compose(
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "sema",
+        "-d",
+        "sema",
+        "-A",
+        "-F",
+        "\t",
+        "-c",
+        "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
+        "-c",
+        PG_TOP,
+        check=False,
+    )
+    lines = [line for line in result.stdout.splitlines() if "\t" in line]
+    if not lines:
+        return {"error": result.stderr.strip()[-300:]}
+    header, *rows = lines
+    keys = header.split("\t")
+    return [dict(zip(keys, row.split("\t"), strict=False)) for row in rows]
+
+
+def write_report(stack, outcome):
+    """Write report.json and report.md into the run directory; return their paths."""
+    start = datetime.fromisoformat(outcome["window"]["start"])
+    end = datetime.fromisoformat(
+        outcome["window"].get("end") or datetime.now(start.tzinfo).isoformat()
+    )
+    report = {
+        "run_id": stack.run_id,
+        "window": {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "seconds": round((end - start).total_seconds(), 1),
+        },
+        "steps": outcome.get("steps", {}),
+        "client": client_metrics(outcome["load_report"]) if outcome.get("load_report") else None,
+        "platform": platform_metrics(stack, start, end),
+        "containers": container_metrics(stack, start, end),
+        "processes": process_metrics(outcome.get("process_samples", [])),
+        "postgres_top": postgres_top(stack),
+    }
+    for step in report["steps"].values():
+        step.pop("status", None)
+    path = stack.dir / "report.json"
+    path.write_text(json.dumps(report, indent=2, default=str))
+    (stack.dir / "report.md").write_text(markdown(report))
+    return {"json": str(path), "markdown": str(stack.dir / "report.md")}
+
+
+def markdown(r):
+    """Render the report as Markdown tables."""
+    lines = [
+        f"# Local run {r['run_id']}",
+        "",
+        f"Window: {r['window']['start']} to {r['window']['end']} ({r['window']['seconds']} s)",
+        "",
+    ]
+    for name, step in r["steps"].items():
+        lines.append(
+            f"- {name}: " + ", ".join(f"{k} {v}" for k, v in step.items() if k.endswith("_s"))
+        )
+    if r["client"]:
+        c = r["client"]
+        lines += [
+            "",
+            "## Client",
+            "",
+            f"Sessions {c['sessions']}, outcomes {c['outcomes']}",
+            "",
+            "| Measure | n | p50 | p95 | p99 | max |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for key in ("first_useful_ms", "matched_echo_ms", "max_gap_ms"):
+            p = c[key]
+            if p:
+                lines.append(
+                    f"| {key} | {p['n']} | {p['p50']} | {p['p95']} | {p['p99']} | {p['max']} |"
+                )
+    lines += ["", "## Platform metrics", "", "| Metric | Type | Values |", "| --- | --- | --- |"]
+    for name, row in r["platform"].items():
+        values = ", ".join(f"{k} {v}" for k, v in row.items() if k != "type" and v is not None)
+        if values and not values.endswith(" 0.0"):
+            lines.append(f"| `{name}` | {row['type']} | {values} |")
+    lines += [
+        "",
+        "## Processes",
+        "",
+        "| Process | avg CPU % | peak CPU % | peak RSS MiB |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name, row in r["processes"].items():
+        lines.append(
+            f"| {name} | {row['avg_cpu_percent']} | {row['peak_cpu_percent']} "
+            f"| {row['peak_rss_mib']} |"
+        )
+    lines += ["", "## Containers", "", "| Container | CPU s | peak MiB |", "| --- | --- | --- |"]
+    for name, row in r["containers"].items():
+        lines.append(f"| {name} | {row.get('cpu_seconds')} | {row.get('peak_mib')} |")
+    lines += ["", "## Slowest PostgreSQL statements (total time)", ""]
+    if isinstance(r["postgres_top"], list):
+        lines += [
+            "| total ms | calls | mean ms | max ms | query |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for row in r["postgres_top"]:
+            query = row.get("query", "").replace("|", "\\|")
+            lines.append(
+                f"| {row.get('total_ms')} | {row.get('calls')} | {row.get('mean_ms')} "
+                f"| {row.get('max_ms')} | `{query}` |"
+            )
+    else:
+        lines.append(f"Unavailable: {r['postgres_top']}")
+    return "\n".join(lines) + "\n"

@@ -1,10 +1,12 @@
 """Run the frozen W0 AWS rehearsal once, from staging creation to verified teardown."""
 
 import argparse
+import contextlib
 import getpass
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -13,9 +15,11 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 from ec2_run import ROOT, Run, Shell, plan_digest, register
 from staging_boot import bootstrap_staging, digest
+from staging_capacity import resolve
 from staging_evidence import join_w0_observations
 
 TRANSPORTS = ("websocket", "webrtc")
@@ -52,6 +56,20 @@ def validate(plan: dict, inputs: Path) -> None:
         config["terraform"][key] != config[key] for key in ("account_id", "region")
     ):
         raise ValueError("Terraform identity and window must match the packet")
+    tf = config["terraform"]
+    capacity = config["capacity"]
+    expected_capacity = resolve(
+        standard_vcpus=capacity["standard_vcpu_budget"],
+        gateway_count=tf["gateway_count"],
+        service_type=tf["service_instance_type"],
+        relay_type=tf["relay_instance_type"],
+        builder_type=tf["builder_instance_type"],
+        worker_type=config["worker_instance_type"],
+    )
+    if capacity != expected_capacity or (
+        config["applied_standard_vcpu_quota"] < capacity["required_standard_vcpus"]
+    ):
+        raise ValueError("frozen W0 capacity does not match the topology and quota")
     if set(plan["fixtures"]) != set(TRANSPORTS):
         raise ValueError("W0 requires both fixtures")
     if not re.fullmatch(r"ami-[a-f0-9]{17}", config["terraform"]["relay_ami"]):
@@ -109,12 +127,41 @@ def validate(plan: dict, inputs: Path) -> None:
         not {
             "infra/validation/staging_w0.py",
             "infra/validation/staging_boot.py",
+            "infra/validation/staging_capacity.py",
             "infra/validation/staging_evidence.py",
             "infra/validation/ec2_run.py",
         }
         <= plan["sources"].keys()
     ):
         raise ValueError("the runner sources must be pinned")
+
+
+def cli_utc(moment: datetime) -> str:
+    """Format an aware time as the CLI's RFC 3339 UTC form ending in Z."""
+    if moment.utcoffset() is None:
+        raise ValueError("CLI timestamps must be timezone-aware")
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+GONE_STATES = ("shutting-down", "terminated", "stopping", "stopped")
+SHIELDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+@contextlib.contextmanager
+def shielded_from_interrupts():
+    """Let teardown finish through repeated Ctrl-C, SIGTERM or a closed terminal."""
+
+    def ignore(number, _frame):
+        name = signal.Signals(number).name
+        with contextlib.suppress(OSError):
+            print(f"W0 teardown in progress; ignoring {name}", file=sys.stderr, flush=True)
+
+    previous = {number: signal.signal(number, ignore) for number in SHIELDED_SIGNALS}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 class StagingRun(Run):
@@ -135,7 +182,7 @@ class StagingRun(Run):
             plan, artifacts / plan["files"]["agent"], cloud, sign_in=sign_in, poll_s=poll_s
         )
 
-    def process(self, *argv, env=None, stdin=None, timeout=600):
+    def process(self, *argv, env=None, stdin=None, timeout=600, check=True):
         """Run a local CLI with process-only credentials and bounded diagnostics."""
         self.check_clock()
         left = max(1, int(self.deadline - time.monotonic()))
@@ -152,7 +199,7 @@ class StagingRun(Run):
             timeout=min(timeout, left),
             check=False,
         )
-        if result.returncode:
+        if check and result.returncode:
             raise RuntimeError(f"{Path(argv[0]).name} {argv[1]} exited {result.returncode}")
         return result.stdout.decode()
 
@@ -162,7 +209,7 @@ class StagingRun(Run):
 
     def api(self, *args):
         """Decode the normal API response envelope."""
-        return json.loads(self.client(*args, "--json"))["data"]
+        return json.loads(self.client(*args, "--output", "json"))["data"]
 
     def tf(self, *args):
         """Use isolated local state and frozen Terraform variables."""
@@ -192,7 +239,7 @@ class StagingRun(Run):
         return "AWS staging resources applied"
 
     def wait_online(self, instance):
-        """Wait for Systems Manager to register the exact instance."""
+        """Wait for Systems Manager to register the exact instance, while it still exists."""
         while True:
             self.check_clock()
             nodes = json.loads(
@@ -205,7 +252,25 @@ class StagingRun(Run):
             )["InstanceInformationList"]
             if any(node["PingStatus"] == "Online" for node in nodes):
                 return
+            # A worker the platform or EC2 stopped never comes online. Fail now, not at the
+            # run's deadline (2026-11-17 W0 polled a terminated worker for over 45 minutes).
+            state = self.instance_state(instance)
+            if state in GONE_STATES:
+                raise RuntimeError(f"worker {instance} is {state} before it came online")
             time.sleep(self.poll_s)
+
+    def instance_state(self, instance):
+        """Return the instance's EC2 state, or None when the lookup fails transiently."""
+        try:
+            listed = json.loads(self.aws("ec2", "describe-instances", "--instance-ids", instance))
+        except (RuntimeError, subprocess.TimeoutExpired):
+            return None
+        states = [
+            item["State"]["Name"]
+            for reservation in listed["Reservations"]
+            for item in reservation["Instances"]
+        ]
+        return states[0] if states else None
 
     def boot(self):
         """Start the pinned relay and control-plane roles in order."""
@@ -229,14 +294,16 @@ class StagingRun(Run):
                 observations = json.loads(
                     self.aws("elbv2", "describe-target-health", "--target-group-arn", arn)
                 )["TargetHealthDescriptions"]
-                expected = 2 if name == "public-gateway" else 1
+                expected = (
+                    self.inputs["capacity"]["gateway_count"] if name == "public-gateway" else 1
+                )
                 if len(observations) == expected and all(
                     item["TargetHealth"]["State"] == "healthy" for item in observations
                 ):
                     del pending[name]
             if pending:
                 time.sleep(self.poll_s)
-        return "TURN, API, two gateways and controller boot scripts completed"
+        return "TURN, API, gateway and controller boot scripts completed"
 
     def ami(self):
         """Bake the exact pinned worker binary and Docker recipe on the build host."""
@@ -341,6 +408,68 @@ class StagingRun(Run):
 
     def sign_in_and_create_org(self):
         """Use hosted OIDC for the disposable organization."""
+        query = urlencode(
+            {
+                "code_challenge": secrets.token_urlsafe(32),
+                "code_challenge_method": "S256",
+                "redirect_uri": "http://127.0.0.1:49152/callback",
+                "state": secrets.token_urlsafe(32),
+            }
+        )
+        try:
+            response = self.process(
+                "curl",
+                "--silent",
+                "--show-error",
+                "--max-time",
+                "15",
+                "--output",
+                "/dev/null",
+                "--write-out",
+                "%{exitcode}\n%{http_code}\n%{redirect_url}",
+                f"{self.origin}/v1/auth/cli/login?{query}",
+                timeout=20,
+                check=False,
+            )
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError(
+                "public CLI sign-in endpoint unreachable from the launcher"
+            ) from error
+        exit_code, _, remainder = response.partition("\n")
+        status, _, redirect = remainder.partition("\n")
+        target = urlsplit(redirect.strip())
+        transport_failure = {
+            "5": "proxy DNS resolution failed",
+            "6": "staging hostname DNS resolution failed",
+            "7": "TCP connection failed",
+            "28": "connection or response timed out",
+            "35": "TLS handshake failed",
+            "60": "TLS certificate verification failed",
+        }.get(exit_code)
+        (self.work / "auth-preflight.json").write_text(
+            json.dumps(
+                {
+                    "http_status": status,
+                    "redirect_host": target.hostname,
+                    "curl_exit_code": exit_code,
+                    "transport_failure": transport_failure,
+                }
+            )
+        )
+        if exit_code != "0":
+            raise RuntimeError(
+                f"public CLI sign-in endpoint unreachable from the launcher "
+                f"(curl {exit_code}: {transport_failure or 'request failed'})"
+            )
+        if status != "302" or target.scheme != "https" or not target.hostname:
+            raise RuntimeError(
+                f"public CLI sign-in did not return an HTTPS redirect (HTTP {status})"
+            )
+        print(
+            "W0 sign-in ready. Complete Auth0 sign-in in the browser on this Mac.",
+            file=sys.stderr,
+            flush=True,
+        )
         self.sign_in(self.origin)
         org = self.api("org", "create", "--name", self.run_id)
         self.organization = org["id"]
@@ -582,9 +711,9 @@ class StagingRun(Run):
             "--org",
             self.organization,
             "--from",
-            self.start.isoformat(),
+            cli_utc(self.start),
             "--to",
-            now.isoformat(),
+            cli_utc(now),
         )
         (self.work / "usage.json").write_text(json.dumps(usage, indent=2))
         joined = join_w0_observations(
@@ -656,10 +785,43 @@ class StagingRun(Run):
             ]
             if result["listings"]["tagged"]:
                 self.verify_tagged_ec2(result["listings"])
+                self.verify_tagged_backups(result["listings"])
         except Exception:
             result["errors"].append("staging parameter or Terraform state verification failed")
         result["verified_empty"] = not result["errors"] and not any(result["listings"].values())
         return result
+
+    def verify_tagged_backups(self, listings):
+        """Discard snapshot index records only after checking their owning APIs."""
+        remaining = []
+        for entry in listings["tagged"]:
+            arn = entry["ResourceARN"]
+            if ":ec2:" in arn and ":snapshot/" in arn:
+                snapshot = arn.split(":snapshot/", 1)[1]
+                if snapshot not in listings["snapshots"]:
+                    continue
+            prefix = f":snapshot:rds:{self.run_id}-db-"
+            if ":rds:" in arn and prefix in arn:
+                snapshot = arn.split(":snapshot:", 1)[1]
+                try:
+                    result = json.loads(
+                        self.aws(
+                            "rds",
+                            "describe-db-snapshots",
+                            "--db-snapshot-identifier",
+                            snapshot,
+                            "--snapshot-type",
+                            "automated",
+                        )
+                    )
+                except RuntimeError as error:
+                    if "DBSnapshotNotFound" not in str(error):
+                        raise
+                    continue
+                if not result["DBSnapshots"]:
+                    continue
+            remaining.append(entry)
+        listings["tagged"] = remaining
 
     def verify_tagged_ec2(self, listings):
         """Confirm stale tagging-index entries against the owning EC2 APIs."""
@@ -673,6 +835,7 @@ class StagingRun(Run):
                 "--filters",
             ),
             "vpc-endpoint": ("describe-vpc-endpoints", "VpcEndpoints", "--filters"),
+            "subnet": ("describe-subnets", "Subnets", "--filters"),
             "natgateway": ("describe-nat-gateways", "NatGateways", "--filter"),
         }
         entries = listings["tagged"]
@@ -721,12 +884,30 @@ class StagingRun(Run):
         finally:
             print("W0 cleaning up AWS resources", file=sys.stderr, flush=True)
             try:
-                teardown = self.teardown()
+                with shielded_from_interrupts():
+                    teardown = self.teardown()
             finally:
                 if self.docker.is_dir():
                     shutil.rmtree(self.docker)
         return {
             "plan_sha256": plan_digest(self.plan),
+            "run_id": self.inputs["run_id"],
+            "configuration": {
+                **self.inputs["capacity"],
+                "region": self.inputs["region"],
+                "applied_standard_vcpu_quota": self.inputs["applied_standard_vcpu_quota"],
+                "worker_hourly_cost_micros": self.inputs["worker_hourly_cost_micros"],
+                "worker_ami": getattr(self, "outputs", {}).get("worker_ami"),
+                **{
+                    key: self.inputs["terraform"][key]
+                    for key in (
+                        "availability_zones",
+                        "relay_ami",
+                        "postgres_instance_class",
+                        "postgres_version",
+                    )
+                },
+            },
             "started_at": self.start.isoformat(),
             "status": "fail" if failure or not teardown["verified_empty"] else "pass",
             "failure": failure,
@@ -778,7 +959,7 @@ def main():
         subprocess.run(
             [str(assets / plan["files"]["cli"]), "auth", "login", "--origin", origin],
             check=True,
-            timeout=180,
+            timeout=320,
         )
 
     register(registry, plan, args.owner)
@@ -788,6 +969,8 @@ def main():
         raise KeyboardInterrupt("W0 process interrupted")
 
     signal.signal(signal.SIGTERM, interrupt)
+    # Closing the terminal must still tear down, not kill the runner outright.
+    signal.signal(signal.SIGHUP, interrupt)
     report = runner.execute()
     (work / "result.json").write_text(json.dumps(report, indent=2))
     if report["teardown"]["verified_empty"]:

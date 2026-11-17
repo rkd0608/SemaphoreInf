@@ -11,10 +11,20 @@ from pathlib import Path
 
 from ec2_run import ROOT, Shell, plan_digest
 from staging_boot import digest
+from staging_capacity import capacity_args, resolve
 from staging_w0 import temporary_aws_session, validate
 
 
-def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, cloud) -> dict:
+def freeze(
+    config: dict,
+    assets: Path,
+    *,
+    subject: str,
+    operator_cidr: str,
+    cloud,
+    worker_hourly_cost_micros=None,
+    **capacity_options,
+) -> dict:
     """Pin the release and choose a supported AWS topology without mutations."""
     if not subject or any(c in subject for c in "\r\n\0"):
         raise ValueError("supply the Auth0 test user's exact user_id")
@@ -22,6 +32,11 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
     region, account = config["region"], config["account_id"]
     if region != "us-east-1":
         raise ValueError("this rehearsal packet uses the supplied us-east-1 staging region")
+    capacity = resolve(window="w0", **capacity_options)
+    if worker_hourly_cost_micros is None and capacity["worker_instance_type"] == "t3.small":
+        worker_hourly_cost_micros = 20800
+    if type(worker_hourly_cost_micros) is not int or worker_hourly_cost_micros <= 0:
+        raise ValueError("supply a positive hourly price in micros for the selected worker")
 
     def aws(*args):
         return json.loads(
@@ -30,9 +45,7 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
 
     if aws("sts", "get-caller-identity")["Account"] != account:
         raise ValueError("temporary AWS credentials point to the wrong account")
-    # Four control-plane instances, TURN, and one builder or fixture worker.
-    # Each t3.small uses 2 vCPUs.
-    required_vcpus = 12
+    required_vcpus = capacity["required_standard_vcpus"]
     quota = aws(
         "service-quotas",
         "get-service-quota",
@@ -56,6 +69,25 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
             "Name=zone-type,Values=availability-zone",
         )["AvailabilityZones"]
     }
+    service_type = capacity["service_instance_type"]
+    primary_types = {
+        service_type,
+        capacity["builder_instance_type"],
+        capacity["relay_instance_type"],
+        capacity["worker_instance_type"],
+    }
+    offerings = aws(
+        "ec2",
+        "describe-instance-type-offerings",
+        "--location-type",
+        "availability-zone",
+        "--filters",
+        f"Name=instance-type,Values={','.join(sorted(primary_types))}",
+    )["InstanceTypeOfferings"]
+    by_zone = {
+        zone: {item["InstanceType"] for item in offerings if item["Location"] == zone}
+        for zone in zones
+    }
     database_class = "db.t4g.medium"
     database = aws(
         "rds",
@@ -71,15 +103,21 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
         eligible = sorted(zones & {item["Name"] for item in option["AvailabilityZones"]})
         if (
             match
-            and len(eligible) >= 2
             and option["MultiAZCapable"]
             and option["StorageType"] == "gp3"
             and option["SupportsStorageEncryption"]
         ):
-            choices.append((int(match[1]), eligible[:2]))
+            for primary in eligible:
+                if not primary_types <= by_zone[primary]:
+                    continue
+                for secondary in eligible:
+                    if secondary != primary and (
+                        capacity["gateway_count"] == 1 or service_type in by_zone[secondary]
+                    ):
+                        choices.append((int(match[1]), [primary, secondary]))
     if not choices:
-        raise ValueError("no Multi-AZ PostgreSQL 17 option was found in two available zones")
-    minor, selected_zones = max(choices)
+        raise ValueError("no zone pair offers the selected EC2 types and Multi-AZ PostgreSQL 17")
+    minor, selected_zones = min(choices, key=lambda entry: (-entry[0], entry[1]))
     ami = aws(
         "ssm",
         "get-parameter",
@@ -107,6 +145,7 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
         for name in (
             "staging_w0.py",
             "staging_boot.py",
+            "staging_capacity.py",
             "staging_evidence.py",
             "ec2_run.py",
         )
@@ -121,8 +160,15 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
         "turn_hostname": config["turn_hostname"],
         "api_hostname": config["api_hostname"],
         "relay_ami": ami,
-        "relay_instance_type": "t3.small",
-        "service_instance_type": "t3.small",
+        **{
+            key: capacity[key]
+            for key in (
+                "relay_instance_type",
+                "service_instance_type",
+                "builder_instance_type",
+                "gateway_count",
+            )
+        },
         "postgres_instance_class": database_class,
         "postgres_version": f"17.{minor}",
         "worker_ice_port": 50000,
@@ -138,9 +184,11 @@ def freeze(config: dict, assets: Path, *, subject: str, operator_cidr: str, clou
         "oidc_client_id": config["oidc_client_id"],
         "oidc_pilot_subjects": [subject],
         "worker_app_port": 18080,
-        "worker_instance_type": "t3.small",
+        "worker_instance_type": capacity["worker_instance_type"],
+        "capacity": capacity,
+        "applied_standard_vcpu_quota": quota,
         "browser_executable": config["browser_executable"],
-        "worker_hourly_cost_micros": 20800,
+        "worker_hourly_cost_micros": worker_hourly_cost_micros,
     }
     for name, path in release["files"].items():
         inputs[f"{name}_sha256"] = release["artifacts"][path]
@@ -164,6 +212,8 @@ def main():
     parser.add_argument("--auth0-subject", required=True)
     parser.add_argument("--operator-cidr", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--worker-hourly-cost-micros", type=int)
+    capacity_args(parser)
     args = parser.parse_args()
     if not temporary_aws_session():
         parser.error("load temporary AWS credentials in this terminal first")
@@ -173,6 +223,19 @@ def main():
         subject=args.auth0_subject,
         operator_cidr=args.operator_cidr,
         cloud=Shell(),
+        worker_hourly_cost_micros=args.worker_hourly_cost_micros,
+        **{
+            key: vars(args)[key]
+            for key in (
+                "standard_vcpus",
+                "gateway_count",
+                "service_type",
+                "relay_type",
+                "builder_type",
+                "worker_type",
+                "worker_count",
+            )
+        },
     )
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:

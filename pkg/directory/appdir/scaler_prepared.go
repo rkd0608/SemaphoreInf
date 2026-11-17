@@ -175,6 +175,13 @@ func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgT
 
 func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, report *ScaleReport) (bool, error) {
 	d := start.demand
+	revision := d.revision
+	if start.surge {
+		revision = d.candidate
+	}
+	if deferred, err := a.deferDeadStart(ctx, revision, report); deferred {
+		return false, err
+	}
 	var result Allocation
 	var err error
 	if start.surge {

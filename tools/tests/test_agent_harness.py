@@ -325,6 +325,25 @@ def test_manual_release_cannot_abandon_active_jobs(checkout):
     packet = prepared(checkout)
     with pytest.raises(harness.HandoverError, match="active_resources"):
         harness.release(checkout, packet["id"], "source-session")
+    with pytest.raises(harness.HandoverError, match="requires_finished_jobs"):
+        harness.release(checkout, packet["id"], "source-session", carry_cleanup=True)
+
+
+def test_manual_release_can_transfer_cleanup_for_finished_jobs(checkout):
+    state_path = checkout / harness.STATE
+    state = json.loads(state_path.read_text())
+    job = {"id": "finished-run", "owner": "source-session", "cleanup_only": True}
+    state["active_resources"] = [job]
+    state["safe_to_handoff"] = False
+    state_path.write_text(json.dumps(state))
+    packet = harness.prepare(checkout, "source-session", "manual")
+    with pytest.raises(harness.HandoverError, match="active_resources"):
+        harness.dispatch_claim(checkout, packet["id"], "source-session")
+    harness.release(checkout, packet["id"], "source-session", carry_cleanup=True)
+    assert harness.claim(checkout, packet["id"], "claude-session", "claude")["agent"] == "claude"
+    assert harness.load_state(checkout)["active_resources"] == [job]
+    with pytest.raises(harness.HandoverError, match="another_writer"):
+        harness.claim(checkout, packet["id"], "another-session", "claude")
 
 
 def test_reclaimed_writer_can_edit_and_prepare_a_fresh_packet(checkout):

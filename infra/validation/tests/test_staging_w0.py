@@ -1,14 +1,19 @@
 """Drive every W0 stage against simulated SDK, CLI and browser boundaries."""
 
 import json
-from datetime import UTC, datetime, timedelta
+import os
+import signal
+import subprocess
+import time
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from ec2_run import ROOT, plan_digest
 from staging_boot import digest
+from staging_capacity import resolve
 from staging_freeze import freeze
-from staging_w0 import StagingRun, validate
+from staging_w0 import StagingRun, cli_utc, validate
 
 
 @pytest.fixture
@@ -50,12 +55,25 @@ def frozen(tmp_path):
             "workload": f"{transport}-workload.json",
             "artifact_source": "bundle",
         }
+    capacity = resolve()
     terraform = {
         "run_id": "w0-test",
         "region": "us-east-1",
         "account_id": "012345678901",
         "api_hostname": "api.example.test",
         "relay_ami": "ami-0123456789abcdef0",
+        "availability_zones": ["us-east-1a", "us-east-1b"],
+        "postgres_instance_class": "db.t4g.medium",
+        "postgres_version": "17.10",
+        **{
+            key: capacity[key]
+            for key in (
+                "service_instance_type",
+                "relay_instance_type",
+                "builder_instance_type",
+                "gateway_count",
+            )
+        },
     }
     sources = {}
     for area in (
@@ -74,6 +92,9 @@ def frozen(tmp_path):
         "inputs": {
             **terraform,
             "terraform": terraform,
+            "capacity": capacity,
+            "applied_standard_vcpu_quota": 12,
+            "worker_instance_type": capacity["worker_instance_type"],
             "agent_sha256": digest(assets / "sema-linux"),
             "cli_sha256": digest(assets / "sema-client"),
             "rds_ca_sha256": digest(assets / "rds-ca.pem"),
@@ -111,6 +132,7 @@ class SimulatedRun(StagingRun):
         self.fail = fail
         self.app = ""
         self.commands = []
+        self.api_calls = []
         self.suspended = set()
 
     @staticmethod
@@ -138,6 +160,10 @@ class SimulatedRun(StagingRun):
         return "simulated worker AMI build"
 
     def process(self, *argv, **_):
+        if argv[0] == "curl":
+            if self.fail == "unreachable-auth":
+                return "6\n000\n"
+            return "0\n302\nhttps://auth.example.test/authorize"
         if argv[:3] == ("docker", "image", "load"):
             return f"Loaded image: fixture/{Path(argv[-1]).stem}:w0\n"
         return ""
@@ -177,6 +203,7 @@ class SimulatedRun(StagingRun):
         return ""
 
     def api(self, *args):
+        self.api_calls.append(args)
         match args[:2]:
             case ("org", "create"):
                 return {"id": "org-fixture"}
@@ -313,6 +340,10 @@ class SimulatedRun(StagingRun):
             )
         if args[:2] == ("ssm", "describe-parameters"):
             return '{"Parameters":[]}'
+        if args[:2] == ("rds", "describe-db-snapshots"):
+            if self.fail == "snapshot-still-present":
+                return '{"DBSnapshots":[{"Status":"available"}]}'
+            raise RuntimeError("DBSnapshotNotFound")
         for label, empty in {
             "describe-instances": "Reservations",
             "describe-volumes": "Volumes",
@@ -320,6 +351,7 @@ class SimulatedRun(StagingRun):
             "describe-images": "Images",
             "describe-snapshots": "Snapshots",
             "describe-vpc-endpoints": "VpcEndpoints",
+            "describe-subnets": "Subnets",
         }.items():
             if args[1] == label:
                 return json.dumps({empty: []})
@@ -331,7 +363,18 @@ class SimulatedRun(StagingRun):
                             "ResourceARN": (
                                 "arn:aws:ec2:us-east-1:012345678901:vpc-endpoint/vpce-deleted"
                             )
-                        }
+                        },
+                        {
+                            "ResourceARN": (
+                                "arn:aws:ec2:us-east-1:012345678901:snapshot/snap-deleted"
+                            )
+                        },
+                        {
+                            "ResourceARN": (
+                                "arn:aws:rds:us-east-1:012345678901:"
+                                "snapshot:rds:w0-test-db-2026-11-16-22-00"
+                            )
+                        },
                     ]
                 }
             )
@@ -354,6 +397,14 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
         "evidence",
     ]
     assert report["teardown"]["verified_empty"]
+    assert report["configuration"]["required_standard_vcpus"] == 12
+    assert report["configuration"]["gateway_count"] == 2
+    assert json.loads((work / "auth-preflight.json").read_text()) == {
+        "http_status": "302",
+        "curl_exit_code": "0",
+        "transport_failure": None,
+        "redirect_host": "auth.example.test",
+    }
     assert ("destroy",) in runner.commands
     assert (
         "ec2",
@@ -373,11 +424,92 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
         assert machine["terminated_confirmed_at"] >= machine["running_inspected_at"]
 
 
+# Every command pair the runner sends through api(), one per call site kind.
+API_COMMANDS = {
+    ("org", "create"),
+    ("app", "deploy"),
+    ("app", "status"),
+    ("org-key", "create"),
+    ("app", "suspend"),
+    ("app", "usage"),
+}
+
+
+def real_api_argv(runner, args):
+    """Return the exact CLI argv the unpatched api() helper sends for args."""
+    sent = []
+
+    def capture(*argv, **_):
+        sent.append(argv)
+        return json.dumps({"ok": True, "data": {"id": "captured"}})
+
+    runner.client = capture
+    assert StagingRun.api(runner, *args) == {"id": "captured"}
+    return sent[-1]
+
+
+def test_w0_api_requests_the_cli_json_output_option(frozen):
+    runner = SimulatedRun(*frozen)
+    argv = real_api_argv(runner, ("org", "create", "--name", "w0-test"))
+    assert argv == ("org", "create", "--name", "w0-test", "--output", "json")
+
+
+def test_w0_usage_window_uses_the_cli_utc_form():
+    moment = datetime(2026, 11, 17, 19, 15, 19, 28967, tzinfo=UTC)
+    assert cli_utc(moment) == "2026-11-17T19:15:19.028967Z"
+    eastern = moment.astimezone(timezone(timedelta(hours=-5)))
+    assert cli_utc(eastern) == "2026-11-17T19:15:19.028967Z"
+    with pytest.raises(ValueError):
+        cli_utc(moment.replace(tzinfo=None))
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SEMA_TEST_CLI"),
+    reason="set SEMA_TEST_CLI to the frozen release CLI to check its flag parser",
+)
+def test_w0_api_arguments_parse_with_the_real_cli(frozen):
+    runner = SimulatedRun(*frozen)
+    assert runner.execute()["status"] == "pass"
+    assert {args[:2] for args in runner.api_calls} == API_COMMANDS
+    # A plain-HTTP origin passes flag parsing, then stops before any network
+    # request or credential-store read.
+    env = {"PATH": os.environ["PATH"], "SEMA_API_URL": "http://cli-flag-check.invalid"}
+    for args in runner.api_calls:
+        argv = real_api_argv(SimulatedRun(*frozen), args)
+        result = subprocess.run(
+            [os.environ["SEMA_TEST_CLI"], *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode != 0, argv
+        assert "flag provided but not defined" not in result.stderr, (argv, result.stderr)
+        assert "hosted HTTPS origin" in result.stderr, (argv, result.stderr)
+
+
 def test_w0_refuses_a_worker_with_mismatched_provider_tags(frozen):
     runner = SimulatedRun(*frozen, fail="wrong-machine")
     report = runner.execute()
     assert report["status"] == "fail" and "did not confirm the listed worker" in report["failure"]
     assert not (runner.work / "w0-websocket-report.json").exists()
+    assert report["teardown"]["verified_empty"]
+
+
+def test_w0_keeps_a_snapshot_that_rds_still_reports(frozen):
+    report = SimulatedRun(*frozen, fail="snapshot-still-present").execute()
+    assert not report["teardown"]["verified_empty"]
+    assert len(report["teardown"]["listings"]["tagged"]) == 1
+
+
+def test_w0_reports_unreachable_public_auth_before_opening_browser(frozen):
+    runner = SimulatedRun(*frozen, fail="unreachable-auth")
+    runner.sign_in = lambda _: pytest.fail("browser opened before auth preflight passed")
+    report = runner.execute()
+    assert "public CLI sign-in endpoint unreachable" in report["failure"]
+    assert "DNS resolution failed" in report["failure"]
+    assert json.loads((runner.work / "auth-preflight.json").read_text())["curl_exit_code"] == "6"
     assert report["teardown"]["verified_empty"]
 
 
@@ -403,7 +535,8 @@ def test_w0_refuses_drift_before_provisioning(frozen):
         validate(plan, assets)
 
 
-def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen):
+@pytest.mark.parametrize(("budget", "service"), [(8, "t2.small"), (12, "t3.small")])
+def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, service):
     plan, assets, _ = frozen
     (assets / "release.json").write_text(
         json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
@@ -423,11 +556,18 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen):
         def run(self, argv, **_):
             responses = {
                 "get-caller-identity": {"Account": config["account_id"]},
-                "get-service-quota": {"Quota": {"Value": 12}},
+                "get-service-quota": {"Quota": {"Value": budget}},
                 "describe-availability-zones": {
                     "AvailabilityZones": [
                         {"ZoneName": zone} for zone in ("us-east-1a", "us-east-1b")
                     ]
+                },
+                "describe-instance-type-offerings": {
+                    "InstanceTypeOfferings": [
+                        {"InstanceType": kind, "Location": zone}
+                        for kind in {"t3.small", service}
+                        for zone in ("us-east-1a", "us-east-1b")
+                    ],
                 },
                 "describe-orderable-db-instance-options": {
                     "OrderableDBInstanceOptions": [
@@ -447,8 +587,117 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen):
             return json.dumps(responses[argv[6]])
 
     settled = freeze(
-        config, assets, subject="auth0|fixture", operator_cidr="192.0.2.1/32", cloud=ReadOnly()
+        config,
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=ReadOnly(),
+        standard_vcpus=budget,
     )
     assert settled["inputs"]["terraform"]["postgres_version"] == "17.10"
     assert settled["inputs"]["oidc_pilot_subjects"] == ["auth0|fixture"]
+    assert settled["inputs"]["capacity"]["required_standard_vcpus"] == budget
+    assert settled["inputs"]["terraform"]["service_instance_type"] == service
+    assert settled["inputs"]["terraform"]["builder_instance_type"] == "t3.small"
     assert "budget" not in settled and settled["plan_sha256"] == plan_digest(settled)
+
+
+def test_capacity_rejects_overbudget_and_keeps_gpu_quota_separate():
+    with pytest.raises(ValueError, match="requires 12 Standard vCPUs"):
+        resolve(standard_vcpus=8, service_type="t3.small")
+    with pytest.raises(ValueError, match="choose a CPU worker"):
+        resolve(worker_type="p5.4xlarge")
+    assert resolve(window="w2")["required_p_family_vcpus"] == 16
+    capacity = resolve(window="w3", standard_vcpus=8)
+    assert capacity["required_standard_vcpus"] == 8
+    assert capacity["required_p_family_vcpus"] == 32
+    assert capacity["h100_count"] == 2
+
+
+class InstanceStateRun(SimulatedRun):
+    """Use the runner's real wait for a worker, with EC2 and SSM answers scripted."""
+
+    def __init__(self, *frozen, state):
+        super().__init__(*frozen)
+        self.state = state
+
+    wait_online = StagingRun.wait_online
+
+    def aws(self, *args, **_):
+        if args[:2] == ("ssm", "describe-instance-information"):
+            return json.dumps({"InstanceInformationList": []})
+        if args[:3] == ("ec2", "describe-instances", "--instance-ids"):
+            return json.dumps(
+                {
+                    "Reservations": [
+                        {"Instances": [{"InstanceId": args[-1], "State": {"Name": self.state}}]}
+                    ]
+                }
+            )
+        return super().aws(*args)
+
+
+@pytest.mark.parametrize("state", ["shutting-down", "terminated", "stopping", "stopped"])
+def test_w0_worker_wait_stops_when_the_worker_is_gone(frozen, state):
+    # 2026-11-17 W0: the platform terminated the worker, and the runner kept polling SSM for
+    # it until the 3-hour deadline.
+    runner = InstanceStateRun(*frozen, state=state)
+    runner.deadline = time.monotonic() + 2
+    with pytest.raises(RuntimeError, match=f"worker i-gone is {state} before it came online"):
+        runner.wait_online("i-gone")
+
+
+def test_w0_worker_wait_keeps_polling_a_booting_worker(frozen):
+    runner = InstanceStateRun(*frozen, state="pending")
+    runner.deadline = time.monotonic() + 0.2
+    with pytest.raises(TimeoutError, match="max_wall_clock_exceeded"):
+        runner.wait_online("i-booting")
+
+
+class InterruptedTeardownRun(SimulatedRun):
+    """A second Ctrl-C and a closed terminal arrive while teardown runs."""
+
+    def teardown(self):
+        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGHUP)
+        return super().teardown()
+
+
+def test_w0_teardown_finishes_through_repeated_interrupts(frozen):
+    previous = signal.signal(signal.SIGHUP, signal.default_int_handler)
+    try:
+        report = InterruptedTeardownRun(*frozen).execute()
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+    assert report["teardown"]["verified_empty"], report
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_w0_treats_a_closed_terminal_as_an_interrupt():
+    source = (ROOT / "infra/validation/staging_w0.py").read_text()
+    assert "signal.signal(signal.SIGHUP, interrupt)" in source
+
+
+class FlakyLookupRun(InstanceStateRun):
+    """The EC2 lookup fails transiently once, then the worker comes online."""
+
+    def __init__(self, *frozen):
+        super().__init__(*frozen, state="pending")
+        self.lookups = 0
+
+    def aws(self, *args, **_):
+        if args[:2] == ("ssm", "describe-instance-information"):
+            online = [{"PingStatus": "Online"}] if self.lookups >= 2 else []
+            return json.dumps({"InstanceInformationList": online})
+        if args[:3] == ("ec2", "describe-instances", "--instance-ids"):
+            self.lookups += 1
+            if self.lookups == 1:
+                raise RuntimeError("RequestLimitExceeded")
+        return super().aws(*args)
+
+
+def test_w0_worker_wait_survives_a_transient_state_lookup_error(frozen):
+    runner = FlakyLookupRun(*frozen)
+    runner.deadline = time.monotonic() + 5
+    runner.wait_online("i-booting")
+    assert runner.lookups == 2
