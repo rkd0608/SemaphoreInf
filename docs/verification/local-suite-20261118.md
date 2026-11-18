@@ -79,3 +79,41 @@ the single pass at 20:04:23, the moment the cooldown ended. The fleet reached it
 **87 s** after measurement resumed, against 321 s before. Teardown verified nothing left.
 The remaining wait is the cooldown itself; lowering `--retire-cooldown` trades it against the
 risk of retiring capacity a returning burst would reuse.
+
+## Rollout under load and mixed tenants, 2026-11-18
+
+Run `20261118-0108-c20f`, both workloads behind one sign-in, warm reuse throughout.
+Teardown verified nothing left.
+
+### Rollout under load
+
+Forty 6 s sessions, two at a time. About 20 s in, a second revision (an environment change)
+was staged, prepared and promoted; 20 s later the original was rolled back the same way.
+
+| Measure | Result |
+| --- | --- |
+| Sessions served | 40 of 40, none dropped or refused |
+| Stage to promoted, new revision | 4.7 s (candidate ready after 4.6 s) |
+| Stage to promoted, rollback | 4.9 s |
+| Sessions by serving revision | original 9, new 7, rollback candidate 24 |
+| Queue wait p50 / p95 / max | 64 ms / 4.0 s / 6.4 s |
+
+Every session completed on one revision, so live sessions stayed pinned through both
+switches. The queue-wait tail comes from the switches: while the candidate warms on its surge
+worker and the old worker drains, the app has fewer free slots than its steady two.
+
+### Mixed tenants
+
+Tenant B (its own organization, one warm worker) ran 15 sessions alone, then the same 15
+while tenant A burst 16 sessions on the same cluster (cluster cap 4 workers; A allowed up
+to 4).
+
+| Phase | Served | Queue wait p50 / p95 | First echo p50 / p95 |
+| --- | --- | --- | --- |
+| B alone | 15 of 15 | 67 / 91 ms | 4.0 / 7.5 ms |
+| B during A's burst | 15 of 15 | 57 / 106 ms | 3.4 / 7.2 ms |
+| A's burst | 16 of 16 | 20.8 / 41.7 s | 3.1 / 9.2 ms |
+
+B was unaffected by A's burst. A grew to 3 workers, the cluster cap of 4 less B's one, and
+queued the rest, as designed: one tenant's spike consumed shared headroom but never B's own
+capacity. A's 42 s worst wait is the cap; a production cluster sizes it from demand.

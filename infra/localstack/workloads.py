@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime
 
 ECHO_TAG = "local-echo-tag"
-SUITE = ["cold-start", "ramp", "burst", "churn", "long-sessions"]
+SUITE = ["cold-start", "ramp", "burst", "churn", "long-sessions", "rollout", "tenants"]
 
 
 class ProcessSampler(threading.Thread):
@@ -165,6 +165,11 @@ class Suite:
             self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
         return self.org
 
+    def extra_organization(self, label):
+        """Create another organization for the signed-in tester (a second tenant)."""
+        self.organization()
+        return self.stack.api("org", "create", "--name", f"{self.stack.run_id}-{label}")["id"]
+
     def publish(self):
         """Publish the echo fixture image once; every workload's app reuses it."""
         if self.image is None:
@@ -192,28 +197,48 @@ class Suite:
 class Run:
     """One workload's app, keys, load runs and timing window."""
 
-    def __init__(self, suite, name, outcome):
-        """Bind the workload to the suite and its output directory."""
+    def __init__(self, suite, name, outcome, *, org=None, app=None):
+        """Bind the workload to the suite, an organization and its output directory."""
         self.suite, self.stack, self.name, self.outcome = suite, suite.stack, name, outcome
         self.dir = self.stack.dir / name
         self.dir.mkdir(exist_ok=True)
-        self.app = re.sub(r"[^a-z0-9]", "", name)[:20] or "app"
-        self.keys = {}
+        self.app = app or re.sub(r"[^a-z0-9]", "", name)[:20] or "app"
+        self.keys, self._org = {}, org
+
+    @property
+    def org(self):
+        """The run's organization: the suite's own unless another was given."""
+        return self._org or self.suite.organization()
+
+    def spec(self, *, warm, max_replicas, sessions_per_replica=1, max_duration_s=None, env=()):
+        """Write an echo app spec for this run and return its path."""
+        from stack import ASSETS
+
+        _, image = self.suite.publish()
+        spec = json.loads((ASSETS / "websocket-spec.json").read_text())
+        spec.update(name=self.app, image=image, recycle="reuse")
+        spec["sessions_per_replica"] = sessions_per_replica
+        spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
+        spec["env"] = [*spec.get("env", []), *env]
+        if max_duration_s:
+            spec["session"]["max_duration_s"] = max_duration_s
+        suffix = "-".join(e.split("=", 1)[1] for e in env) if env else ""
+        spec_path = self.dir / (f"spec-{suffix}.json" if suffix else "spec.json")
+        spec_path.write_text(json.dumps(spec))
+        return spec_path
 
     def deploy(self, *, warm, max_replicas, sessions_per_replica=1, max_duration_s=None):
         """Publish, upload, deploy, prepare and wait for the warm floor. Apps keep warm."""
         from stack import ASSETS
 
-        org = self.suite.organization()
-        proof, image = self.suite.publish()
-        spec = json.loads((ASSETS / "websocket-spec.json").read_text())
-        spec.update(name=self.app, image=image, recycle="reuse")
-        spec["sessions_per_replica"] = sessions_per_replica
-        spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
-        if max_duration_s:
-            spec["session"]["max_duration_s"] = max_duration_s
-        spec_path = self.dir / "spec.json"
-        spec_path.write_text(json.dumps(spec))
+        org = self.org
+        proof, _ = self.suite.publish()
+        spec_path = self.spec(
+            warm=warm,
+            max_replicas=max_replicas,
+            sessions_per_replica=sessions_per_replica,
+            max_duration_s=max_duration_s,
+        )
         uploaded = json.loads(
             self.stack.cli(
                 "artifact",
@@ -244,6 +269,7 @@ class Run:
         self.wait_slots(warm * sessions_per_replica, timeout=600)
         self.outcome["steps"]["deploy"] = {
             "revision": revision,
+            "artifact_id": uploaded["artifact_id"],
             "deploy_to_ready_s": round(time.time() - deployed_at, 2),
         }
         for scope in ("sessions:mint", "usage:read"):
@@ -262,7 +288,7 @@ class Run:
 
     def status(self):
         """Return the app's runtime status."""
-        return self.stack.api("app", "status", "--org", self.suite.org, "--name", self.app)
+        return self.stack.api("app", "status", "--org", self.org, "--name", self.app)
 
     def wait_slots(self, slots, timeout):
         """Wait until the app has the available slots, failing on worker failures."""
@@ -299,7 +325,7 @@ class Run:
                 "echo_timing": True,
             },
             "app": self.app,
-            "org": self.suite.org,
+            "org": self.org,
             "transport": "websocket",
             "gateway_url": (
                 f"wss://{self.stack.origin.removeprefix('https://')}/v1/apps/{self.app}/sessions"
@@ -324,6 +350,7 @@ class Run:
             timeout=3600,
         )
         self.outcome.setdefault("load_reports", []).append(str(report_path))
+        self.outcome.setdefault("load_labels", []).append(label)
         return report_path
 
     def begin(self):
@@ -339,7 +366,7 @@ class Run:
             "app",
             "usage",
             "--org",
-            self.suite.org,
+            self.org,
             "--name",
             self.app,
             "--from",
@@ -352,7 +379,7 @@ class Run:
         """Suspend the app and wait until its workers are gone."""
         if self.suite.org is None or "deploy" not in self.outcome.get("steps", {}):
             return
-        self.stack.api("app", "suspend", "--org", self.suite.org, "--name", self.app)
+        self.stack.api("app", "suspend", "--org", self.org, "--name", self.app)
         started, deadline = time.monotonic(), time.monotonic() + 300
         while self.allocations():
             if time.monotonic() > deadline:
@@ -443,6 +470,163 @@ def long_sessions(run):
     run.end()
 
 
+class Background(threading.Thread):
+    """Runs one load phase alongside platform actions and keeps its error."""
+
+    def __init__(self, action):
+        """Prepare to run action in the background."""
+        super().__init__(daemon=True)
+        self.action, self.error = action, None
+
+    def run(self):
+        """Run the action, recording any failure."""
+        try:
+            self.action()
+        except Exception as error:
+            self.error = error
+
+    def finish(self):
+        """Wait for the action and raise its failure, if any."""
+        self.join()
+        if self.error is not None:
+            raise self.error
+
+
+def promote(run, operation, timeout=300):
+    """Promote a staged candidate as soon as it is ready; return seconds waited."""
+    started, deadline = time.monotonic(), time.monotonic() + timeout
+    while True:
+        try:
+            run.stack.api(
+                "deployment",
+                "promote",
+                "--org",
+                run.org,
+                "--app",
+                run.app,
+                "--operation",
+                operation,
+            )
+            return round(time.monotonic() - started, 2)
+        except RuntimeError as error:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"candidate {operation} not promotable in {timeout}s") from error
+            status = run.stack.api(
+                "deployment", "status", "--org", run.org, "--app", run.app, "--operation", operation
+            )
+            if status.get("startup_failure"):
+                raise RuntimeError(
+                    f"candidate failed to start: {status['startup_failure']}"
+                ) from error
+            time.sleep(1)
+
+
+def sessions_by_revision(usage):
+    """Count the window's sessions by the revision that served them."""
+    counts = {}
+    for row in (usage or {}).get("sessions", []):
+        counts[row.get("revision_id", "")] = counts.get(row.get("revision_id", ""), 0) + 1
+    return counts
+
+
+def rollout(run):
+    """Stage, promote and roll back a revision while sessions keep arriving."""
+    run.deploy(warm=1, max_replicas=2)
+    steps = run.outcome["steps"]
+    original = steps["deploy"]["revision"]
+    proof, _ = run.suite.publish()
+    run.begin()
+    loader = Background(
+        lambda: run.load("load", sessions=40, concurrency=2, session_seconds=6, dial_timeout_s=180)
+    )
+    loader.start()
+    time.sleep(20)
+    staged_at = time.monotonic()
+    staged = run.stack.api(
+        "deployment",
+        "stage",
+        "--org",
+        run.org,
+        "--spec",
+        str(run.spec(warm=1, max_replicas=2, env=("ROLLOUT=v2",))),
+        "--image-proof",
+        str(proof),
+        "--artifact",
+        steps["deploy"]["artifact_id"],
+        "--idempotency-key",
+        f"{run.stack.run_id}-{run.app}-v2",
+    )
+    run.stack.prepare(run.org, run.app, staged["revision_id"])
+    waited = promote(run, staged["id"])
+    steps["promote"] = {
+        "revision": staged["revision_id"],
+        "stage_to_promoted_s": round(time.monotonic() - staged_at, 2),
+        "promote_wait_s": waited,
+    }
+    time.sleep(20)
+    rolled_at = time.monotonic()
+    back = run.stack.api(
+        "deployment",
+        "rollback",
+        "--org",
+        run.org,
+        "--app",
+        run.app,
+        "--revision",
+        original,
+        "--idempotency-key",
+        f"{run.stack.run_id}-{run.app}-rollback",
+    )
+    run.stack.prepare(run.org, run.app, back["revision_id"])
+    waited = promote(run, back["id"])
+    steps["rollback"] = {
+        "revision": back["revision_id"],
+        "stage_to_promoted_s": round(time.monotonic() - rolled_at, 2),
+        "promote_wait_s": waited,
+    }
+    loader.finish()
+    run.end()
+    run.outcome["sessions_by_revision"] = sessions_by_revision(run.outcome.get("usage"))
+
+
+def tenants(run):
+    """Measure tenant B's sessions alone, then while tenant A bursts on the same cluster."""
+    from stack import log
+
+    second = {"steps": {}}
+    run.outcome["tenant_b"] = second
+    b = Run(run.suite, run.name, second, org=run.suite.extra_organization("b"), app="tenantb")
+    try:
+        run.deploy(warm=1, max_replicas=4)
+        b.deploy(warm=1, max_replicas=2)
+        steady_b = {"sessions": 15, "concurrency": 1, "session_seconds": 4, "dial_timeout_s": 180}
+        run.begin()
+        log("tenant B alone")
+        b.load("b-alone", **steady_b)
+        burst_a = Background(
+            lambda: run.load(
+                "a-burst",
+                sessions=16,
+                concurrency=16,
+                session_seconds=8,
+                dial_timeout_s=240,
+                arrival_interval_ms=1000,
+                profile={"seed": 16, "arrival": "burst", "burst_size": 16},
+            )
+        )
+        burst_a.start()
+        time.sleep(2)
+        log("tenant B while tenant A bursts")
+        b.load("b-during-a-burst", **steady_b)
+        burst_a.finish()
+        run.end()
+        run.outcome["peak_workers_a"] = len(run.allocations())
+        for key in ("load_reports", "load_labels"):
+            run.outcome.setdefault(key, []).extend(second.get(key, []))
+    finally:
+        b.release()
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -450,6 +634,8 @@ WORKLOADS = {
     "burst": burst,
     "churn": churn,
     "long-sessions": long_sessions,
+    "rollout": rollout,
+    "tenants": tenants,
 }
 
 

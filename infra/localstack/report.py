@@ -232,6 +232,15 @@ def write_report(stack, outcome, out_dir, name):
         "client": client_metrics(outcome["load_reports"][0])
         if outcome.get("load_reports")
         else None,
+        "clients": {
+            label: client_metrics(path)
+            for label, path in zip(
+                outcome.get("load_labels", []), outcome.get("load_reports", []), strict=False
+            )
+        },
+        "extra": {
+            k: outcome[k] for k in ("sessions_by_revision", "peak_workers_a") if k in outcome
+        },
         "platform": platform_metrics(stack, start, end),
         "containers": container_samples(outcome.get("container_samples", [])),
         "processes": process_metrics(outcome.get("process_samples", [])),
@@ -259,11 +268,13 @@ def markdown(r):
         lines.append(
             f"- {name}: " + ", ".join(f"{k} {v}" for k, v in step.items() if k.endswith("_s"))
         )
-    if r["client"]:
-        c = r["client"]
+    for name, step in r.get("extra", {}).items():
+        lines.append(f"- {name}: {step}")
+    phases = r.get("clients") or ({"load": r["client"]} if r["client"] else {})
+    for label, c in phases.items():
         lines += [
             "",
-            "## Client",
+            f"## Client: {label}",
             "",
             f"Sessions {c['sessions']}, outcomes {c['outcomes']}",
             "",
