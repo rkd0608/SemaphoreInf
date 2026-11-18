@@ -15,6 +15,7 @@ const (
 	CLICallbackPath = "/callback"
 	SessionPath     = "/v1/auth/session"
 	LogoutPath      = "/v1/auth/logout"
+	SessionsPath    = "/v1/auth/sessions"
 	CLITokenPrefix  = "cli_"
 	CLISignInDenied = "sign_in_denied"
 )
@@ -23,6 +24,8 @@ type CLIExchange struct {
 	Code        string `json:"code"`
 	Verifier    string `json:"code_verifier"`
 	RedirectURI string `json:"redirect_uri"`
+	// Device optionally labels the session for `auth sessions` (ADR-097).
+	Device string `json:"device,omitempty"`
 }
 
 type CLISession struct {

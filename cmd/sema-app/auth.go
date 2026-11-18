@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -33,16 +34,27 @@ type cliCredentialStore interface {
 	remove(context.Context, string) error
 }
 
+const cliAuthUsage = "usage: sema-app auth login [--device NAME]|logout|sessions [revoke ID|revoke --others] [--origin HTTPS_ORIGIN]"
+
 func runCLIAuth(args []string) error {
 	action, flagsArgs := "whoami", args[1:]
 	if args[0] == "auth" {
-		if len(args) < 2 || (args[1] != "login" && args[1] != "logout") {
-			return errors.New("usage: sema-app auth login|logout [--origin HTTPS_ORIGIN]")
+		if len(args) < 2 || (args[1] != "login" && args[1] != "logout" && args[1] != "sessions") {
+			return errors.New(cliAuthUsage)
 		}
 		action, flagsArgs = args[1], args[2:]
 	}
+	var sessions cliSessionsRequest
+	if action == "sessions" && len(flagsArgs) > 0 && flagsArgs[0] == "revoke" {
+		sessions.revoke, flagsArgs = true, flagsArgs[1:]
+		if len(flagsArgs) > 0 && !strings.HasPrefix(flagsArgs[0], "-") {
+			sessions.id, flagsArgs = flagsArgs[0], flagsArgs[1:]
+		}
+	}
 	flags := flag.NewFlagSet("sema-app "+action, flag.ContinueOnError)
 	origin := flags.String("origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL)")
+	device := flags.String("device", "", "login: a label for this session in `auth sessions` (default: this CLI's OS/architecture)")
+	others := flags.Bool("others", false, "sessions revoke: end every session except this one")
 	jsonOutput := jsonOutputFlag(flags)
 	if err := parseAutomationFlags(flags, flagsArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -56,6 +68,16 @@ func runCLIAuth(args []string) error {
 	if flags.NArg() != 0 || !appauth.HTTPSOrigin(*origin) {
 		return usageError("set --origin or SEMA_API_URL to an exact HTTPS origin")
 	}
+	sessions.others = *others
+	if err := sessions.validate(action); err != nil {
+		return err
+	}
+	if *device != "" && action != "login" {
+		return usageError("--device applies to auth login only")
+	}
+	if *device != "" && !validDeviceLabel(*device) {
+		return usageError("--device takes 1 to 64 letters, digits, spaces or ._/-")
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if action != "whoami" {
@@ -67,18 +89,21 @@ func runCLIAuth(args []string) error {
 	}
 	client := hostedHTTPClient()
 	defer client.CloseIdleConnections()
-	return executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr, *jsonOutput)
+	if action == "sessions" {
+		return executeCLISessions(ctx, *origin, client, osCLICredentials{}, sessions, os.Stdout, *jsonOutput)
+	}
+	return executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr, *jsonOutput, *device)
 }
 
 func executeCLIAuth(ctx context.Context, action, origin string, client *http.Client, credentials cliCredentialStore,
-	openBrowser func(context.Context, string) error, stdout, stderr io.Writer, jsonOutput bool) error {
+	openBrowser func(context.Context, string) error, stdout, stderr io.Writer, jsonOutput bool, device string) error {
 	token, err := credentials.load(ctx, origin)
 	if err != nil && !errors.Is(err, errNoCLICredential) {
 		return err
 	}
 	switch action {
 	case "login":
-		fresh, err := browserCLILogin(ctx, origin, client, openBrowser, stderr)
+		fresh, err := browserCLILogin(ctx, origin, client, openBrowser, stderr, deviceLabel(device))
 		if err != nil {
 			return err
 		}
@@ -133,7 +158,7 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 	}
 }
 
-func browserCLILogin(ctx context.Context, origin string, client *http.Client, openBrowser func(context.Context, string) error, stderr io.Writer) (string, error) {
+func browserCLILogin(ctx context.Context, origin string, client *http.Client, openBrowser func(context.Context, string) error, stderr io.Writer, device string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
@@ -194,7 +219,7 @@ func browserCLILogin(ctx context.Context, origin string, client *http.Client, op
 	}
 	var session appauth.CLISession
 	if err := authRequest(ctx, client, http.MethodPost, origin+appauth.CLIExchangePath, "",
-		appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: redirect}, &session); err != nil {
+		appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: redirect, Device: device}, &session); err != nil {
 		return "", err
 	}
 	if !appauth.ValidCLIToken(session.Token) || !session.ExpiresAt.After(time.Now()) {
@@ -276,8 +301,8 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 		envelope := struct {
 			Data any `json:"data"`
 		}{Data: data}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8193))
-		if err != nil || len(raw) > 8192 || json.Unmarshal(raw, &envelope) != nil {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAuthResponse+1))
+		if err != nil || len(raw) > maxAuthResponse || json.Unmarshal(raw, &envelope) != nil {
 			return errors.New("invalid response from the hosted authentication API")
 		}
 	}

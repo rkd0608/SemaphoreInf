@@ -21,7 +21,7 @@ type cliCommand struct {
 }
 
 var cliCommands = []cliCommand{
-	{name: "auth", summary: "Sign in or out of a hosted origin", actions: "login logout"},
+	{name: "auth", summary: "Sign in or out of a hosted origin, and manage your sessions", actions: "login logout sessions"},
 	{name: "whoami", summary: "Show the current hosted identity"},
 	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs output diagnostics usage pause resume suspend delete"},
 	{name: "init", summary: "Scaffold a realtime app project"},

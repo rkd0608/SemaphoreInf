@@ -61,6 +61,7 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 			q := attempt.Load().Query()
 			if err := json.NewDecoder(r.Body).Decode(&exchange); err != nil || exchange.Code != code ||
 				exchange.RedirectURI != q.Get("redirect_uri") || oauth2.S256ChallengeFromVerifier(exchange.Verifier) != q.Get("code_challenge") ||
+				exchange.Device != runtime.GOOS+"/"+runtime.GOARCH ||
 				r.Header.Get("Authorization") != "" {
 				t.Error("invalid CLI code exchange")
 				w.WriteHeader(http.StatusBadRequest)
@@ -128,7 +129,7 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 	credentials := fixtureCLICredentials{entries: map[string]string{}}
 	var stdout, stderr bytes.Buffer
 	run := func(action, origin string) error {
-		return executeCLIAuth(ctx, action, origin, client, credentials, open, &stdout, &stderr, true)
+		return executeCLIAuth(ctx, action, origin, client, credentials, open, &stdout, &stderr, true, "")
 	}
 	if err := run("login", api.URL); err != nil {
 		t.Fatal(err)
@@ -177,7 +178,7 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := browserCLILogin(ctx, api.URL, client, denied, io.Discard); err == nil || err.Error() != "browser sign-in was declined" || valid.Load() {
+	if _, err := browserCLILogin(ctx, api.URL, client, denied, io.Discard, ""); err == nil || err.Error() != "browser sign-in was declined" || valid.Load() {
 		t.Fatalf("browser denial did not end sign-in without a session: %v", err)
 	}
 }

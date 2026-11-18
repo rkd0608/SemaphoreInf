@@ -77,7 +77,8 @@ VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '60 seconds')`,
 }
 
 // ExchangeCLILoginCode consumes the code and issues a session in the same transaction.
-func (s *Store) ExchangeCLILoginCode(ctx context.Context, scope, code, redirect, challenge, credential string) (time.Time, error) {
+// label is the CLI's device label (ADR-097); it must pass ValidSessionLabel.
+func (s *Store) ExchangeCLILoginCode(ctx context.Context, scope, code, redirect, challenge, credential, label string) (time.Time, error) {
 	var expires time.Time
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -95,7 +96,7 @@ AND challenge=$4 AND expires_at>clock_timestamp() RETURNING subject`,
 	if err != nil {
 		return expires, err
 	}
-	expires, err = issueHostedSession(ctx, tx, id, credential, SessionCLI)
+	expires, err = issueHostedSession(ctx, tx, id, credential, SessionCLI, label)
 	if err != nil {
 		return expires, err
 	}
@@ -114,7 +115,7 @@ func (s *Store) IssueHostedIdentity(ctx context.Context, issuer, subject, email,
 	if err != nil {
 		return expires, err
 	}
-	expires, err = issueHostedSession(ctx, tx, id, credential, SessionBrowser)
+	expires, err = issueHostedSession(ctx, tx, id, credential, SessionBrowser, "")
 	if err != nil {
 		return expires, err
 	}
@@ -150,10 +151,13 @@ const (
 // pgInterval renders a duration as a Postgres interval.
 func pgInterval(d time.Duration) string { return fmt.Sprintf("%d seconds", int64(d/time.Second)) }
 
-func issueHostedSession(ctx context.Context, tx pgx.Tx, id, credential, kind string) (time.Time, error) {
+func issueHostedSession(ctx context.Context, tx pgx.Tx, id, credential, kind, label string) (time.Time, error) {
 	var expires time.Time
 	if !strings.HasPrefix(credential, "hss_") {
 		return expires, ErrUnauthorized
+	}
+	if label != "" && !ValidSessionLabel(label) {
+		return expires, ErrInvalidSessionLabel
 	}
 	idle, absolute := 30*time.Minute, any(nil)
 	switch kind {
@@ -164,9 +168,9 @@ func issueHostedSession(ctx context.Context, tx pgx.Tx, id, credential, kind str
 		return expires, fmt.Errorf("unknown hosted session kind %q", kind)
 	}
 	err := tx.QueryRow(ctx, `
-INSERT INTO app_hosted_human_sessions (token_hash,subject,kind,expires_at,absolute_expires_at)
-VALUES ($1,$2,$3,clock_timestamp()+$4::interval,clock_timestamp()+$5::interval) RETURNING expires_at`,
-		hashKey(credential), id, kind, pgInterval(idle), absolute).Scan(&expires)
+INSERT INTO app_hosted_human_sessions (token_hash,subject,kind,expires_at,absolute_expires_at,label,last_used_at)
+VALUES ($1,$2,$3,clock_timestamp()+$4::interval,clock_timestamp()+$5::interval,NULLIF($6,''),clock_timestamp()) RETURNING expires_at`,
+		hashKey(credential), id, kind, pgInterval(idle), absolute, label).Scan(&expires)
 	return expires, err
 }
 

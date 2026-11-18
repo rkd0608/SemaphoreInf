@@ -48,13 +48,14 @@ func (s *Server) exchangeCLICode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Pragma", "no-cache")
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var data appauth.CLIExchange
-	if !decodeOrgBody(r, &data) || !appauth.ValidNonce(data.Code) || !appauth.ValidNonce(data.Verifier) || !appauth.LoopbackRedirect(data.RedirectURI) {
+	if !decodeOrgBody(r, &data) || !appauth.ValidNonce(data.Code) || !appauth.ValidNonce(data.Verifier) || !appauth.LoopbackRedirect(data.RedirectURI) ||
+		(data.Device != "" && !appdir.ValidSessionLabel(data.Device)) {
 		reply(w, http.StatusBadRequest, nil, "invalid CLI code exchange")
 		return
 	}
 	h := s.hosted
 	token := appauth.CLITokenPrefix + oauth2.GenerateVerifier()
 	expires, err := h.store.ExchangeCLILoginCode(r.Context(), h.scope, data.Code, data.RedirectURI,
-		oauth2.S256ChallengeFromVerifier(data.Verifier), h.cliCredential(token))
+		oauth2.S256ChallengeFromVerifier(data.Verifier), h.cliCredential(token), data.Device)
 	s.orgReply(w, http.StatusOK, appauth.CLISession{Token: token, ExpiresAt: expires}, err)
 }

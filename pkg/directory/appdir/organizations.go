@@ -101,7 +101,7 @@ WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()`, hashKey(token)).Scan(
 		err = tx.QueryRow(ctx, `
 WITH renewed AS (
   UPDATE app_hosted_human_sessions
-  SET expires_at=LEAST(clock_timestamp()+$2::interval, absolute_expires_at)
+  SET expires_at=LEAST(clock_timestamp()+$2::interval, absolute_expires_at), last_used_at=clock_timestamp()
   WHERE token_hash=$1 AND kind='cli' AND expires_at>clock_timestamp()
     AND expires_at<LEAST(clock_timestamp()+$2::interval-$3::interval, absolute_expires_at)
   RETURNING token_hash)

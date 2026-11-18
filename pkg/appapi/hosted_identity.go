@@ -37,10 +37,14 @@ type hostedIdentityStore interface {
 	StartOIDCLogin(ctx context.Context, scope, state, browser, verifier, nonce string, cli appdir.CLILogin) error
 	ConsumeOIDCLogin(ctx context.Context, scope, state, browser string) (verifier, nonce string, cli appdir.CLILogin, err error)
 	IssueCLILoginCode(ctx context.Context, scope, code string, cli appdir.CLILogin, issuer, subject, email string) error
-	ExchangeCLILoginCode(ctx context.Context, scope, code, redirect, challenge, credential string) (time.Time, error)
+	ExchangeCLILoginCode(ctx context.Context, scope, code, redirect, challenge, credential, label string) (time.Time, error)
 	IssueHostedIdentity(ctx context.Context, issuer, subject, email, credential string) (time.Time, error)
 	HostedSession(context.Context, string) (appdir.HostedIdentity, error)
 	RevokeHostedSession(context.Context, string) error
+	ListHostedSessions(ctx context.Context, credential string) ([]appdir.HostedSessionInfo, error)
+	RevokeOwnHostedSession(ctx context.Context, credential, id string) (bool, error)
+	RevokeOtherHostedSessions(ctx context.Context, credential string) (int, error)
+	RevokeSubjectHostedSessions(ctx context.Context, subject, email string) (appdir.RevokedHostedSessions, error)
 	CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string) (appdir.Organization, error)
 }
 
@@ -194,6 +198,7 @@ func (s *Server) hostedIdentityRoutes(mux *http.ServeMux) {
 		identity, err := s.hosted.store.HostedSession(r.Context(), credential)
 		s.orgReply(w, http.StatusOK, identity, err)
 	})
+	s.hostedSessionRoutes(mux)
 	mux.HandleFunc("POST "+appauth.LogoutPath, func(w http.ResponseWriter, r *http.Request) {
 		browser := len(r.Header.Values("Authorization")) == 0
 		if browser && !s.hosted.sameOrigin(r) {

@@ -43,7 +43,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0055_cli_session_lifetime.sql"); err != nil {
+	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql"); err != nil {
 		t.Fatal(err)
 	}
 	db, err := pgx.Connect(t.Context(), dsn)
@@ -234,13 +234,27 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	request(http.MethodPost, appauth.CLIExchangePath, "", "", nil, badVerifier, http.StatusUnauthorized)
 	wrongLoopback := appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: "http://127.0.0.1:42311/callback"}
 	request(http.MethodPost, appauth.CLIExchangePath, "", "", nil, wrongLoopback, http.StatusUnauthorized)
-	boundExchange := appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: cliRedirect}
+	// A device label outside the ADR-097 form is refused before the code is spent.
+	badDevice := appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: cliRedirect, Device: "bad\nlabel"}
+	request(http.MethodPost, appauth.CLIExchangePath, "", "", nil, badDevice, http.StatusBadRequest)
+	boundExchange := appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: cliRedirect, Device: "work laptop"}
 	cliReply, cliData := request(http.MethodPost, appauth.CLIExchangePath, "", "", nil, boundExchange, http.StatusOK)
 	token, ok := cliData.(map[string]any)["token"].(string)
 	if !ok || !appauth.ValidCLIToken(token) || cliReply.Header.Get("Cache-Control") != "no-store" || len(cliReply.Cookies()) != 0 {
 		t.Fatal("invalid CLI token response")
 	}
 	request(http.MethodPost, appauth.CLIExchangePath, "", "", nil, boundExchange, http.StatusUnauthorized)
+	_, listed := request(http.MethodGet, appauth.SessionsPath, "", token, nil, nil, http.StatusOK)
+	rows, _ := listed.([]any)
+	labelled := 0
+	for _, row := range rows {
+		if session := row.(map[string]any); session["current"] == true && session["kind"] == "cli" && session["label"] == "work laptop" {
+			labelled++
+		}
+	}
+	if labelled != 1 {
+		t.Fatalf("CLI session list %v", listed)
+	}
 	_, cliIdentity := request(http.MethodGet, hostedSessionPath, "", token, nil, nil, http.StatusOK)
 	if cliIdentity.(map[string]any)["subject"] != pilotID["subject"] {
 		t.Fatal("CLI session did not resolve the existing provider identity")

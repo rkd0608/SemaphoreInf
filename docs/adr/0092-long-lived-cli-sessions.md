@@ -44,7 +44,7 @@ Migration 0055 adds `kind`, `issued_at` and `absolute_expires_at` to
 - Long harness runs no longer need a session refresh. The suite still signs in again after
   15 minutes for a target running an older API.
 - Disabling a person at the identity provider does not end an existing CLI session. Removing
-  them from the organization does. Still to build:
+  them from the organization does. Built since in [ADR-097](0097-hosted-session-revocation.md):
   - an operator route that revokes every session of a subject;
-  - `auth sessions` to list sessions per device.
+  - `auth sessions` to list and revoke sessions per device.
 - Prefer service keys for unattended automation; a CLI session belongs to a person.
