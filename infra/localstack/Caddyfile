@@ -11,8 +11,18 @@ https://{$SEMA_LOCAL_HOSTNAME}:8443 {
 
 	@sessions path_regexp ^/v1/apps/[^/]+/(sessions|sessions/[^/]+/resume|webrtc-sessions|webrtc-sessions/.*)$
 	handle @sessions {
+		# Like the ALB's target health checks: a gateway that refuses connections is taken out
+		# for 10 s and the connection tried on another for up to 3 s. Only failed connections are
+		# retried, never a request a gateway received: replaying a session upgrade would reuse its
+		# one-use grant after it may already have been admitted (2026-11-18 fault run).
 		reverse_proxy {$SEMA_LOCAL_GATEWAYS} {
 			lb_policy round_robin
+			lb_try_duration 3s
+			lb_try_interval 250ms
+			lb_retry_match {
+				method SEMA_NEVER_RETRY
+			}
+			fail_duration 10s
 		}
 	}
 	handle /v1/* {

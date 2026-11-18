@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-from workloads import SUITE, WORKLOADS, run_suite  # noqa: E402
+from workloads import FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
 
 HOSTNAME = "api.sema.localhost"
 PORTS = {
@@ -112,7 +112,7 @@ class Stack:
         self.tls = self.dir / "tls"
         self.bin = self.dir / "bin/sema-app"
         self.project = f"sema-local-{run_id}"
-        self.processes = {}
+        self.processes, self.launch = {}, {}
         self.origin = f"https://{HOSTNAME}:{PORTS['edge']}"
         self.api_url = f"http://127.0.0.1:{PORTS['api']}"
         # Throwaway local values, never written to disk.
@@ -162,6 +162,7 @@ class Stack:
 
     def start(self, name, *args, env):
         """Start one platform process in its own session, logging to logs/<name>.log."""
+        self.launch[name] = (args, env)
         log_file = (self.dir / "logs" / f"{name}.log").open("ab")
         process = subprocess.Popen(
             [str(self.bin), *args],
@@ -174,12 +175,46 @@ class Stack:
         self.processes[name] = process
         return process
 
+    def kill(self, name):
+        """Kill a platform process at once, as a crashed host would lose it (fault workloads)."""
+        process = self.processes[name]
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+    def restart(self, name):
+        """Start a killed platform process again with its original arguments."""
+        args, env = self.launch[name]
+        return self.start(name, *args, env=env)
+
+    def sql(self, query):
+        """Run one read query in the platform database and return its rows as tuples."""
+        result = quiet(
+            [
+                "docker",
+                "exec",
+                f"{self.project}-postgres-1",
+                "psql",
+                "-U",
+                "sema",
+                "-d",
+                "sema",
+                "-At",
+                "-F",
+                "\t",
+                "-c",
+                query,
+            ],
+            text=True,
+        )
+        return [tuple(line.split("\t")) for line in result.stdout.splitlines() if line]
+
     def wait(self, label, ready, timeout=120):
         """Wait until ready() is true, failing early if a platform process exits."""
         deadline = time.monotonic() + timeout
         while not ready():
             for name, process in self.processes.items():
-                if process.poll() is not None:
+                if process.poll() is not None and not getattr(self, "faulting", False):
                     raise RuntimeError(f"{name} exited ({process.returncode}); see logs/{name}.log")
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{label} not ready in {timeout}s")
@@ -716,11 +751,12 @@ def main():
     parser.add_argument(
         "--workload",
         default="steady-reuse",
-        help=f"one workload, a comma-separated list, or 'suite' ({','.join(SUITE)}); "
+        help=f"one workload, a comma-separated list, 'suite' ({','.join(SUITE)}) "
+        f"or 'faults' ({','.join(FAULTS)}); "
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
-    names = SUITE if args.workload == "suite" else args.workload.split(",")
+    names = {"suite": SUITE, "faults": FAULTS}.get(args.workload) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}; choose from {sorted(WORKLOADS)} or suite")

@@ -242,3 +242,42 @@ order directly: four sessions in pairs under a one-session quota were all served
 queue waits 78 ms, 4.19 s, 4.16 s and 4.15 s (one session's length each), with **no client
 retries**, against one session retrying twelve times and waiting 12.5 s before. Teardown
 verified.
+
+## Fault workloads (Plan 20 phase 4), 2026-11-18
+
+Each fault is injected mid-load (40 six-second sessions, four at a time; a 12-at-once burst
+for the controller), with warm reuse and capacity-aware admission. After each fault the
+harness checks that every session ended with an outcome, no session or slot hold is left open,
+no provider resource has two live allocations, and usage matches the sessions clients saw.
+
+### First run `20261118-0526-c554`: three problems
+
+- **Restarted controller lost its local workers.** The local provider kept its workers only
+  in memory. A restarted controller listed none, concluded they were gone and started four
+  more, while sessions on the orphaned workers failed. Four clients got HTTP 502, yet four
+  sessions were billed (`unattributed` in the usage reconciliation). A cloud provider lists
+  its instances, so this was the local stand-in's defect. Fixed: each worker's process ID is
+  recorded in its directory and a new provider adopts live workers;
+  `TestLocalWorkerProviderRediscoversWorkersAfterRestart`.
+- **The edge could replay a session upgrade.** The health settings added this phase let
+  Caddy retry any failed GET, which includes a WebSocket upgrade a gateway may already have
+  admitted and billed. Fixed: only failed connections are retried
+  (`lb_retry_match` matches nothing), as the ALB fails over only for unhealthy targets.
+- **Harness:** the replica check read `state` instead of `phase`, so two checks failed while
+  the platform had recovered (the worker-kill replacement was allocated about 1 s after the
+  kill). A flagged usage mismatch now becomes a check instead of aborting the workload.
+
+### Rerun `20261118-0539-818c`: 30 of 30 checks passed
+
+| Fault | Result |
+| --- | --- |
+| Worker killed (one of two) | Allocation released in 1.6 s; replacement ready in 5.1 s. The 2 sessions on the lost worker ended `connection_lost`; all 32 later sessions served |
+| Gateway A killed for 8 s | The 2 in-flight sessions on it ended `connection_lost`; all 32 later sessions served through gateway B; the restarted gateway runs |
+| Controller killed 2 s into a 12-session burst, restarted after 5 s | All 40 sessions served; the new controller joined a new epoch and adopted the 4 existing workers; never more than 4 |
+| PostgreSQL restarted (0.5 s) | All platform processes survived; all 40 sessions served, including the 4 in flight |
+
+In every case usage matched exactly what clients saw, nothing was left open or held, and no
+resource had two live owners. Teardown verified.
+
+Not yet covered: the EC2-timing simulator, MinIO and registry outages, the edge or TURN
+going down, and a worker that never enrolls.

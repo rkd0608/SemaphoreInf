@@ -27,8 +27,10 @@ import (
 // which Systems Manager carries on EC2. Its workers prove only their provider reference, so
 // the API accepts them only with SEMA_WORKER_LOCAL_IDENTITY on a loopback stack.
 //
-// Workers are children of the controller. One that outlives a controller restart cannot be
-// enrolled or listed again, and the dead-start rules release its allocation.
+// Each worker's process ID is recorded in its directory, so a restarted controller lists and
+// terminates the workers an earlier one started, as a cloud provider lists its instances. A
+// worker that had not finished enrolling cannot be enrolled again; it exits on its own enrollment
+// timeout, and the listing then reports it gone.
 type localWorkerProvider struct {
 	cfg     localWorkerConfig
 	mu      sync.Mutex
@@ -54,8 +56,10 @@ const localRelayWindow = 2 * time.Minute
 
 type localWorker struct {
 	allocation string
-	cmd        *exec.Cmd
-	done       chan struct{}
+	pid        int
+	// cmd and done are set for workers this provider started; an adopted worker has neither.
+	cmd  *exec.Cmd
+	done chan struct{}
 }
 
 func newLocalWorkerProvider(cfg localWorkerConfig) (*localWorkerProvider, error) {
@@ -74,7 +78,41 @@ func newLocalWorkerProvider(cfg localWorkerConfig) (*localWorkerProvider, error)
 	if err := os.MkdirAll(cfg.WorkDir, 0o700); err != nil {
 		return nil, err
 	}
-	return &localWorkerProvider{cfg: cfg, workers: map[string]*localWorker{}}, nil
+	p := &localWorkerProvider{cfg: cfg, workers: map[string]*localWorker{}}
+	p.adopt()
+	return p, nil
+}
+
+// adopt registers the live workers an earlier provider on this directory started.
+func (p *localWorkerProvider) adopt() {
+	entries, err := os.ReadDir(p.cfg.WorkDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		ref := entry.Name()
+		allocation, ok := strings.CutPrefix(ref, "local-")
+		if !ok || !entry.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(p.cfg.WorkDir, ref, "pid"))
+		if err != nil {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || pid < 2 || !workerAlive(pid, allocation) {
+			continue
+		}
+		p.workers[ref] = &localWorker{allocation: allocation, pid: pid}
+		slog.Info("adopted local worker", "allocation", allocation, "pid", pid)
+	}
+}
+
+// workerAlive reports whether pid is still this allocation's prepared-worker process, so a
+// reused process ID is never mistaken for the worker.
+func workerAlive(pid int, allocation string) bool {
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	return err == nil && strings.Contains(string(out), "prepared-worker --allocation "+allocation+" ")
 }
 
 // PreparedWorkerCapabilities declares the hosted placement contract so organization revisions
@@ -149,7 +187,10 @@ func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, io.Wr
 		_ = log.Close()
 		return nil, nil, nil, err
 	}
-	w := &localWorker{allocation: allocation, cmd: cmd, done: make(chan struct{})}
+	w := &localWorker{allocation: allocation, pid: cmd.Process.Pid, cmd: cmd, done: make(chan struct{})}
+	if err := os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(w.pid)), 0o600); err != nil {
+		slog.Warn("record local worker pid", "allocation", allocation, "error", err)
+	}
 	go func() {
 		_ = cmd.Wait()
 		_ = log.Close()
@@ -252,13 +293,16 @@ func (p *localWorkerProvider) Terminate(_ context.Context, ref string) error {
 	if !ok || exited(w) {
 		return nil
 	}
-	if err := w.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+	if err := syscall.Kill(w.pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
 	return nil
 }
 
 func exited(w *localWorker) bool {
+	if w.done == nil {
+		return !workerAlive(w.pid, w.allocation)
+	}
 	select {
 	case <-w.done:
 		return true

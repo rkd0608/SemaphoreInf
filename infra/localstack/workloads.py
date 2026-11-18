@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 ECHO_TAG = "local-echo-tag"
 SUITE = [
@@ -326,8 +327,22 @@ class Run:
         """Return the app's live worker allocations."""
         return (self.status().get("runtime") or {}).get("allocations") or []
 
-    def load(self, label, *, sessions, concurrency, session_seconds, dial_timeout_s, **extra):
-        """Run one load phase through the gateway and return its client report path."""
+    def load(
+        self,
+        label,
+        *,
+        sessions,
+        concurrency,
+        session_seconds,
+        dial_timeout_s,
+        report_unclean=False,
+        **extra,
+    ):
+        """Run one load phase through the gateway and return its client report path.
+
+        With report_unclean, a usage reconciliation the load generator flags is recorded rather
+        than raised, so a fault workload reports its billing effect with its other checks.
+        """
         from stack import log
 
         if self.kind == "webrtc":
@@ -366,21 +381,28 @@ class Run:
         workload_path.write_text(json.dumps(workload))
         log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
         browser = ["--browser", str(self.stack.load_browser())] if self.kind == "webrtc" else []
-        self.stack.cli(
-            "load",
-            "--workload",
-            str(workload_path),
-            "--out",
-            str(report_path),
-            "--settle",
-            "45s",
-            *browser,
-            env=self.stack.cli_env(
-                SEMA_API_KEY=self.keys["usage:read"],
-                SEMA_LOAD_SESSION_KEY=self.keys["sessions:mint"],
-            ),
-            timeout=3600,
-        )
+        try:
+            self.stack.cli(
+                "load",
+                "--workload",
+                str(workload_path),
+                "--out",
+                str(report_path),
+                "--settle",
+                "45s",
+                *browser,
+                env=self.stack.cli_env(
+                    SEMA_API_KEY=self.keys["usage:read"],
+                    SEMA_LOAD_SESSION_KEY=self.keys["sessions:mint"],
+                ),
+                timeout=3600,
+            )
+        except RuntimeError as error:
+            if not (
+                report_unclean and "usage reconciliation" in str(error) and report_path.exists()
+            ):
+                raise
+            self.outcome.setdefault("load_errors", []).append(str(error)[-300:])
         self.outcome.setdefault("load_reports", []).append(str(report_path))
         self.outcome.setdefault("load_labels", []).append(label)
         return report_path
@@ -1053,6 +1075,225 @@ def team(run):
     run.outcome["failed_checks"] = failed
 
 
+# -- fault workloads (Plan 20 phase 4) ------------------------------------------------------
+
+FAULT_LOAD = {
+    "sessions": 40,
+    "concurrency": 4,
+    "session_seconds": 6,
+    "dial_timeout_s": 180,
+    "report_unclean": True,
+}
+
+
+def kill_worker(stack, allocation):
+    """Lose a local worker at once, as a VM that dies takes its agent and app with it."""
+    subprocess.run(
+        ["pkill", "-9", "-f", f"prepared-worker --allocation {allocation} "], check=False
+    )
+    ids = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", f"label=semaphore.agent={allocation}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, check=False)
+
+
+def ready_replicas(run):
+    """Count the app's ready replicas."""
+    replicas = (run.status().get("runtime") or {}).get("replicas") or []
+    return sum(1 for r in replicas if r.get("phase") == "ready")
+
+
+def settle_checks(run, j, fault_at):
+    """Shared after-fault checks: sessions accounted for, no stuck state, no duplicates."""
+    report = json.loads(Path(run.outcome["load_reports"][0]).read_text())
+    sessions = report["sessions"]
+    run.outcome["fault_sessions"] = classify(sessions, fault_at)
+    usage = report.get("usage") or {}
+    billing = {
+        k: usage.get(k)
+        for k in ("missing", "duplicate", "unattributed", "unexpected_connected")
+        if usage.get(k)
+    }
+    j.expect(
+        "usage matches the sessions clients saw (none billed unseen, none missing)",
+        not billing,
+        billing or None,
+    )
+    j.expect("every session ended with an outcome", len(sessions) == FAULT_LOAD["sessions"])
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        open_sessions = int(
+            run.stack.sql("SELECT count(*) FROM app_sessions WHERE state<>'ended'")[0][0]
+        )
+        held = int(
+            run.stack.sql(
+                "SELECT COALESCE(sum(held),0) FROM app_replicas "
+                "WHERE state NOT IN ('lost','removed')"
+            )[0][0]
+        )
+        if open_sessions == 0 and held == 0:
+            break
+        time.sleep(2)
+    j.expect("no session is left open", open_sessions == 0, open_sessions)
+    j.expect("no slot is left held", held == 0, held)
+    duplicates = int(
+        run.stack.sql(
+            "SELECT count(*) FROM (SELECT provider_ref FROM app_allocations "
+            "WHERE provider_ref IS NOT NULL AND state IN ('running','terminating') "
+            "GROUP BY provider_ref HAVING count(*)>1) d"
+        )[0][0]
+    )
+    j.expect("no provider resource has two live allocations", duplicates == 0, duplicates)
+
+
+def classify(sessions, fault_at):
+    """Summarize outcomes before the fault, across it, and after it."""
+    from datetime import datetime as dt
+
+    out = {}
+    for row in sessions:
+        requested = (
+            dt.fromisoformat(row["requested_at"]).timestamp() if row.get("requested_at") else 0
+        )
+        ended = dt.fromisoformat(row["ended_at"]).timestamp() if row.get("ended_at") else 0
+        phase = "after" if requested >= fault_at else ("across" if ended >= fault_at else "before")
+        bucket = out.setdefault(phase, {})
+        key = (
+            row["outcome"]
+            if row["outcome"] == "ok"
+            else f"{row['outcome']}: {row.get('reason', '')}"
+        )
+        bucket[key] = bucket.get(key, 0) + 1
+    return out
+
+
+def worker_kill(run):
+    """Lose one of two workers mid-load; sessions on it end, a replacement is started."""
+    j = Journey(run)
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
+    victim = sorted(a["allocation_id"] for a in run.allocations())[0]
+    run.begin()
+    load = Background(lambda: run.load("load", **FAULT_LOAD))
+    load.start()
+    time.sleep(10)
+    fault_at = time.time()
+    started = time.monotonic()
+    kill_worker(run.stack, victim)
+    gone = replaced = None
+    while time.monotonic() - started < 240 and replaced is None:
+        live = {a["allocation_id"] for a in run.allocations()}
+        if gone is None and victim not in live:
+            gone = round(time.monotonic() - started, 1)
+        if victim not in live and len(live) >= 2 and ready_replicas(run) >= 2:
+            replaced = round(time.monotonic() - started, 1)
+        time.sleep(1)
+    run.outcome["steps"]["fault"] = {"victim_released_s": gone, "replacement_ready_s": replaced}
+    j.expect("the lost worker's allocation is released", gone is not None, gone)
+    j.expect("a replacement worker becomes ready", replaced is not None, replaced)
+    load.finish()
+    run.end()
+    settle_checks(run, j, fault_at)
+    after = run.outcome["fault_sessions"].get("after", {})
+    j.expect("sessions requested after the fault are served", set(after) <= {"ok"}, after)
+
+
+def gateway_restart(run):
+    """Kill one of two gateways mid-load, restart it 8 s later."""
+    j = Journey(run)
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
+    run.begin()
+    load = Background(lambda: run.load("load", **FAULT_LOAD))
+    load.start()
+    time.sleep(10)
+    fault_at = time.time()
+    run.stack.kill("gateway-a")
+    time.sleep(8)
+    run.stack.restart("gateway-a")
+    run.outcome["steps"]["fault"] = {"gateway_down_s": 8}
+    load.finish()
+    run.end()
+    settle_checks(run, j, fault_at)
+    after = run.outcome["fault_sessions"].get("after", {})
+    j.expect(
+        "sessions requested after the kill are served by the other gateway",
+        set(after) <= {"ok"},
+        after,
+    )
+    j.expect("the restarted gateway is running", run.stack.processes["gateway-a"].poll() is None)
+
+
+def controller_restart(run):
+    """Kill the controller two seconds into a burst and restart it five seconds later."""
+    j = Journey(run)
+    run.deploy(warm=1, max_replicas=4)
+    run.begin()
+    load = Background(
+        lambda: run.load(
+            "load",
+            sessions=FAULT_LOAD["sessions"],
+            concurrency=12,
+            session_seconds=6,
+            dial_timeout_s=240,
+            report_unclean=True,
+        )
+    )
+    load.start()
+    time.sleep(2)
+    fault_at = time.time()
+    run.stack.kill("controller")
+    time.sleep(5)
+    run.stack.restart("controller")
+    load.finish()
+    run.end()
+    settle_checks(run, j, fault_at)
+    sessions = run.outcome["fault_sessions"]
+    j.expect(
+        "every session is served through the controller restart",
+        all(set(v) <= {"ok"} for v in sessions.values()),
+        sessions,
+    )
+    created = int(
+        run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
+    )
+    j.expect("the fleet never exceeds the app's four workers", created <= 4, created)
+    log = (run.stack.dir / "logs" / "controller.log").read_text()
+    epochs = re.findall(r"controller joined .*epoch=(\d+)", log)
+    j.expect(
+        "the restarted controller joins a new epoch",
+        len(epochs) >= 2 and epochs[-1] != epochs[0],
+        epochs,
+    )
+
+
+def postgres_restart(run):
+    """Restart PostgreSQL mid-load; the platform rides through and recovers."""
+    j = Journey(run)
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
+    run.begin()
+    load = Background(lambda: run.load("load", **FAULT_LOAD))
+    load.start()
+    time.sleep(10)
+    fault_at = time.time()
+    started = time.monotonic()
+    quiet_restart = subprocess.run(
+        ["docker", "restart", f"{run.stack.project}-postgres-1"], capture_output=True, check=False
+    )
+    run.outcome["steps"]["fault"] = {
+        "postgres_restart_s": round(time.monotonic() - started, 1),
+        "restart_exit": quiet_restart.returncode,
+    }
+    load.finish()
+    run.end()
+    alive = {n: p.poll() is None for n, p in run.stack.processes.items()}
+    j.expect("every platform process survives the restart", all(alive.values()), alive)
+    settle_checks(run, j, fault_at)
+    j.expect("the app serves again", ready_replicas(run) >= 2)
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -1066,7 +1307,12 @@ WORKLOADS = {
     "webrtc-burst": webrtc_burst,
     "console": console,
     "team": team,
+    "worker-kill": worker_kill,
+    "gateway-restart": gateway_restart,
+    "controller-restart": controller_restart,
+    "postgres-restart": postgres_restart,
 }
+FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 
 
 def run_suite(stack, names, outcome):

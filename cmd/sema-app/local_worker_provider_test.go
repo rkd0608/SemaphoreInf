@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -150,4 +151,43 @@ func waitFor(t *testing.T, ok func() bool) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// A controller restart must not lose its workers: a cloud provider finds them by listing the
+// cloud. The local provider records each worker on disk, so a new provider on the same
+// directory lists and terminates workers an earlier one started (2026-11-18 fault run: the
+// restarted controller saw none and started four more).
+func TestLocalWorkerProviderRediscoversWorkersAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "sema-app")
+	if err := os.WriteFile(binary, []byte(fakeWorker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := localWorkerConfig{
+		Binary: binary, APIURL: "http://127.0.0.1:9", AdminToken: strings.Repeat("a", 32),
+		WorkDir: filepath.Join(dir, "workers"), Docker: "true", RelayRetry: 20 * time.Millisecond,
+	}
+	first, err := newLocalWorkerProvider(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := appdir.CreateRequest{AllocationID: "alloc-r", Revision: "rev-1", ResolvedImage: &appspec.ResolvedImage{}}
+	if _, err := first.CreatePreparedRevision(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Terminate(context.Background(), "local-alloc-r") })
+	second, err := newLocalWorkerProvider(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !running(t, second, "local-alloc-r") {
+		t.Fatal("a restarted provider does not list the running worker")
+	}
+	if _, err := second.CreatePreparedRevision(t.Context(), req); err == nil {
+		t.Fatal("a restarted provider started a second worker for the same allocation")
+	}
+	if err := second.Terminate(t.Context(), "local-alloc-r"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !running(t, second, "local-alloc-r") })
 }
