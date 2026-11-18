@@ -1026,6 +1026,8 @@ def settle_checks(run, j, fault_at, expected=None, recovered_at=None):
     report = json.loads(Path(run.outcome["load_reports"][0]).read_text())
     sessions = report["sessions"]
     run.outcome["fault_sessions"] = classify(sessions, fault_at, recovered_at)
+    # Upgrades refused before any session existed and retried at once (ADR-095).
+    run.outcome["edge_retries"] = sum(row.get("edge_retries", 0) for row in sessions)
     usage = report.get("usage") or {}
     billing = {
         k: usage.get(k)

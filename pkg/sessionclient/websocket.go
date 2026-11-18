@@ -30,6 +30,8 @@ type UpgradeError struct {
 	Status     int
 	Code       string
 	RetryAfter time.Duration
+	// SessionID names the session a refusal after admission ended; empty when none existed.
+	SessionID string
 }
 
 func (e UpgradeError) Error() string {
@@ -143,6 +145,9 @@ const admissionMargin = 500 * time.Millisecond
 // code and the server's Retry-After. It closes the response body.
 func RefusalFrom(response *http.Response) UpgradeError {
 	refused := UpgradeError{Status: response.StatusCode}
+	if id := response.Header.Get("X-Semaphore-Session-ID"); appcontrol.ValidSessionID(id) {
+		refused.SessionID = id
+	}
 	if seconds, err := strconv.Atoi(strings.TrimSpace(response.Header.Get("Retry-After"))); err == nil && seconds > 0 && seconds <= 3600 {
 		refused.RetryAfter = time.Duration(seconds) * time.Second
 	}

@@ -35,6 +35,12 @@ type Result struct {
 	Attempt int `json:"attempt"`
 	// CapacityRetries counts capacity refusals retried after their Retry-After (ADR-090).
 	CapacityRetries int `json:"capacity_retries,omitempty"`
+	// EdgeRetries counts upgrades refused before any session existed and retried at once with a
+	// fresh grant (ADR-095).
+	EdgeRetries int `json:"edge_retries,omitempty"`
+	// AdmissionStatus is the HTTP status of a refused browser admission, when the page could
+	// read it.
+	AdmissionStatus int `json:"admission_status,omitempty"`
 	// RetryAfterMS is a capacity refusal's suggested wait, reported by the browser client.
 	RetryAfterMS      int64     `json:"retry_after_ms,omitempty"`
 	SessionID         string    `json:"session_id,omitempty"`
@@ -114,6 +120,8 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	r.RequestedAt = time.Now()
 	var conn *websocket.Conn
 	var id string
+	edge := sessionclient.DefaultUpgradeRetry()
+	var firstEdgeRefusal time.Time
 	for {
 		// A one-use grant is spent by a refused attempt, so each attempt issues its own.
 		credential := key
@@ -130,6 +138,25 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 			break
 		}
 		var upgrade sessionclient.UpgradeError
+		if sessionclient.TransientRefusal(err) {
+			// No session exists for this refusal (ADR-095): retry at once with a fresh grant.
+			if firstEdgeRefusal.IsZero() {
+				firstEdgeRefusal = time.Now()
+			}
+			_ = errors.As(err, &upgrade)
+			deadline, _ := dial.Deadline()
+			if wait, ok := edge.Next(r.EdgeRetries, time.Since(firstEdgeRefusal), upgrade.RetryAfter, time.Until(deadline)); ok {
+				r.EdgeRetries++
+				select {
+				case <-dial.Done():
+					return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+				case <-time.After(wait):
+				}
+				continue
+			}
+			// The quick retries are spent: this is not a capacity refusal to wait out.
+			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+		}
 		if !errors.As(err, &upgrade) || (upgrade.Status != http.StatusServiceUnavailable && upgrade.Status != http.StatusTooManyRequests) {
 			return r.finish(OutcomeConnectError, err.Error())
 		}

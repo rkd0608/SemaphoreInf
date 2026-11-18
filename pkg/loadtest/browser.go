@@ -18,6 +18,7 @@ import (
 
 	webrtcclient "github.com/semaphoreinf/platform/apps/clients/webrtc"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
 type BrowserOptions struct {
@@ -316,33 +317,67 @@ func applyBrowserReply(r Result, reply browserReply) Result {
 	return result
 }
 
-// retryBrowserAttempt runs one browser session attempt with a fresh one-use grant and retries a
-// capacity refusal after its Retry-After while ctx's deadline allows (ADR-090). The queue wait
-// covers every attempt.
+// retryBrowserAttempt runs one browser session attempt with a fresh one-use grant. A refusal
+// before any session existed is retried at once, about 3 times in 5 s (ADR-095); a capacity
+// refusal is retried after its Retry-After while ctx's deadline allows (ADR-090). The queue
+// wait covers every attempt.
 func retryBrowserAttempt(ctx context.Context, r Result, issue GrantIssuer, attempt func(context.Context, string, Result) Result) Result {
 	first := time.Now()
-	retries := 0
+	retries, edgeRetries := 0, 0
+	edge := sessionclient.DefaultUpgradeRetry()
+	var firstEdgeRefusal time.Time
 	for {
 		grant, err := issue(ctx)
 		if err != nil {
 			return r.finish(OutcomeConnectError, "session grant issuance failed")
 		}
 		result := attempt(ctx, grant, r)
-		result.CapacityRetries = retries
-		wait := time.Duration(result.RetryAfterMS) * time.Millisecond
+		result.CapacityRetries, result.EdgeRetries = retries, edgeRetries
 		deadline, ok := ctx.Deadline()
-		if result.Outcome != OutcomeRefused || wait <= 0 || !ok || time.Until(deadline) <= wait {
-			if retries > 0 && !result.AdmittedAt.IsZero() {
-				result.RequestedAt = first
-				result.QueueWaitMS = ms(result.AdmittedAt.Sub(first))
+		var wait time.Duration
+		switch {
+		case browserEdgeRefusal(result):
+			if firstEdgeRefusal.IsZero() {
+				firstEdgeRefusal = time.Now()
 			}
-			return result
+			left := time.Duration(0)
+			if ok {
+				left = time.Until(deadline)
+			}
+			next, fits := edge.Next(edgeRetries, time.Since(firstEdgeRefusal), time.Duration(result.RetryAfterMS)*time.Millisecond, left)
+			if !fits {
+				return finishBrowserAttempt(result, first, retries+edgeRetries)
+			}
+			edgeRetries++
+			wait = next
+		default:
+			wait = time.Duration(result.RetryAfterMS) * time.Millisecond
+			if result.Outcome != OutcomeRefused || wait <= 0 || !ok || time.Until(deadline) <= wait {
+				return finishBrowserAttempt(result, first, retries+edgeRetries)
+			}
+			retries++
 		}
-		retries++
 		select {
 		case <-ctx.Done():
 			return result
 		case <-time.After(wait):
 		}
 	}
+}
+
+// browserEdgeRefusal is a browser admission refused 502 or 503 with no session and no
+// capacity code: no session exists, so a fresh grant may try again (ADR-095).
+func browserEdgeRefusal(r Result) bool {
+	return r.Outcome == OutcomeRefused && r.SessionID == "" &&
+		(r.AdmissionStatus == http.StatusBadGateway || r.AdmissionStatus == http.StatusServiceUnavailable) &&
+		r.Reason == fmt.Sprintf("HTTP %d", r.AdmissionStatus)
+}
+
+// finishBrowserAttempt reports the queue wait from the first attempt once any retry happened.
+func finishBrowserAttempt(result Result, first time.Time, retried int) Result {
+	if retried > 0 && !result.AdmittedAt.IsZero() {
+		result.RequestedAt = first
+		result.QueueWaitMS = ms(result.AdmittedAt.Sub(first))
+	}
+	return result
 }

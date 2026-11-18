@@ -177,8 +177,11 @@ async function attempt(job) {
       r.outcome = "planned_abandon";
       r.reason = "client stopped after admission before attaching signaling";
       r.expect_unconnected = true;
-    } else if (error.admissionStatus === 429 || error.admissionStatus === 503) {
+    } else if (error.admissionStatus === 429 || error.admissionStatus === 502 || error.admissionStatus === 503) {
+      // A 502 or 503 without a session ID or capacity code is retried with a fresh grant
+      // (ADR-095); the driver reads the status here.
       r.outcome = "refused";
+      r.admission_status = error.admissionStatus;
       r.reason = `HTTP ${error.admissionStatus}` + (error.refusalCode ? ` ${error.refusalCode}` : "");
       if (error.retryAfterSeconds) r.retry_after_ms = error.retryAfterSeconds * 1000;
       // Admitted, then refused: the usage export lists it as unconnected under this ID.

@@ -19,13 +19,22 @@ import (
 func fakeGateway(t *testing.T, capacity int32, mode string) (string, *atomic.Int32) {
 	t.Helper()
 	var held, seq atomic.Int32
+	var edgeRefusals atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A balancer in front of a dead gateway: no session, no capacity code (ADR-095).
+		if mode == "edge" && edgeRefusals.Add(1) <= 2 {
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+			return
+		}
 		if held.Add(1) > capacity {
 			held.Add(-1)
+			// A gateway capacity refusal always names its reason (ADR-090).
 			if mode == "retry_after" {
 				w.Header().Set("Retry-After", "1")
 			}
-			http.Error(w, "app capacity unavailable", http.StatusServiceUnavailable)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"app capacity unavailable","code":"capacity_busy"}`))
 			return
 		}
 		defer held.Add(-1)
@@ -219,5 +228,17 @@ func TestUsageReconciliationMatchesRefusalAfterAdmission(t *testing.T) {
 	}
 	if rep.Summary.Admission.Samples != 0 {
 		t.Fatalf("a refused session's zero wait counted as an admission: %+v", rep.Summary.Admission)
+	}
+}
+
+// ADR-095: an upgrade refused before any session existed is retried at once with a fresh
+// credential, and counted apart from capacity retries.
+func TestEdgeRefusalsAreRetriedQuickly(t *testing.T) {
+	url, _ := fakeGateway(t, 4, "edge")
+	w := workload(url)
+	w.Sessions, w.Concurrency = 1, 1
+	rs := Run(context.Background(), w, "key")
+	if len(rs) != 1 || rs[0].Outcome != OutcomeOK || rs[0].EdgeRetries != 2 || rs[0].CapacityRetries != 0 {
+		t.Fatalf("results %+v", rs)
 	}
 }
