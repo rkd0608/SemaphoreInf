@@ -42,10 +42,6 @@ def utc_stamp(moment):
     return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-# Hosted CLI sessions expire 30 minutes after sign-in (appdir.issueHostedSession).
-SESSION_RENEW_S = 15 * 60
-
-
 class Suite:
     """One signed-in tester and organization shared by every workload in a run."""
 
@@ -61,12 +57,18 @@ class Suite:
         self.signed_in_at = self.clock()
 
     def refresh(self):
-        """Sign in again before a workload once the session is past half its life.
+        """Sign in again before a workload only if the hosted session is refused.
 
-        No workload runs longer than 15 minutes, so a session renewed here outlives the next
-        one. Auth0 remembers the Chrome profile, so a renewal normally needs no input.
+        A CLI session renews while it is used (ADR-092). A target running an older API still
+        ends it 30 minutes after sign-in, so a refused probe signs the tester in again.
         """
-        if self.signed_in_at is not None and self.clock() - self.signed_in_at >= SESSION_RENEW_S:
+        if self.signed_in_at is None:
+            return
+        try:
+            self.stack.api("org", "list")
+        except RuntimeError as error:
+            if "401" not in str(error):
+                raise
             self.sign_in()
 
     def organization(self):

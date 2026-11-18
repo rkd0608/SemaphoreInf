@@ -381,3 +381,64 @@ The capacity workloads took 28 minutes, so the first call after that failed.
 [ADR-092](../adr/0092-long-lived-cli-sessions.md) gives a CLI session a 14-day idle window that
 renews on use, with a 90-day cap. As a guard for older targets, the suite signs in again after
 15 minutes.
+
+## Second staging suite run, resumed after a network loss, 2026-11-18
+
+Run `s5-20261118-1555-2ffd`, packet `2d02c46004aa…`, the same hardware as the first run, and a
+release pack with ADR-092. The run took three attempts on one staging stack. Teardown was
+verified empty after the third, and the harness registration is resolved.
+
+1. **Attempt 1:** rollout passed (40 sessions). At 16:39 UTC the Mac lost its network, and
+   tenants failed on `app suspend`. Every later workload waited 5 minutes on a forced browser
+   sign-in and failed. Teardown also failed: every AWS call needed a credential refresh that
+   could not reach the sign-in endpoint. **Nothing was deleted**, and the registration stayed
+   open.
+2. **Network back with a new public address.** The edge admits only the operator's /32, so
+   the API was unreachable from the new one.
+3. **Attempt 2:** `staging_suite.py --attach` resumed the stack still up. It moved the three
+   operator rules to the new address with a targeted Terraform apply, so destroy still owns
+   them. It skipped create and boot, and kept the registered deadline.
+
+| Workload | Result | Measure or failure |
+| --- | --- | --- |
+| rollout | complete (attempt 1) | 40 sessions |
+| tenants | failed twice | first the network loss; then the first attempt's image proof blocked a new one (`--proof-out` never overwrites) |
+| webrtc-steady | complete | 12 browser sessions through TURN |
+| webrtc-burst | complete | 6 at once |
+| worker-kill | 1 check failed | lost worker released in 63 s, replacement ready in 87 s; **2 sessions admitted to the dead worker** 3 s after the kill, lost before connecting |
+| gateway-restart | 1 check failed | **the load balancer kept routing to the killed gateway for about 6 s**: 5 upgrades got HTTP 502, and 2 admitted sessions were lost |
+| controller-restart | 1 check failed | all 40 sessions served through the restart and the fleet stayed within its cap; the epoch check found one join line (harness, below) |
+| postgres-restart | complete | RDS reboot with failover; every process survived and the app served again |
+| turn-outage | complete | refused with 503 while down, served after |
+| console | complete, no console | `/` returned 404: **the staging topology does not host the console**. Contract 11 passed and 8 failed, the same 8 owner-only reads as locally |
+| team | failed | a stray Enter answered the second user's email prompt |
+
+**CPU is not the limit.** Service hosts averaged 2 to 3.5% CPU, and the t2 credit balances
+never fell below 36 and kept rising. RDS peaked at 10%. The 8 vCPU quota limits the fleet to
+three workers, which is why burst admission p95 reached 26 s.
+
+### Platform findings
+
+1. **A session attempt that never connected is not retried.**
+   - The gateway admits onto a worker that died seconds ago; detection took 63 s on EC2.
+   - The client does not retry a WebSocket upgrade refused with 502 by a gateway that just
+     died.
+   - Both are safe to retry: no application data was exchanged. Locally the single edge
+     proxy hid this.
+2. **The staging deployment does not serve the console.** Locally Caddy serves `console/dist`
+   on the API origin. AWS has no equivalent, so a production deploy would have no console.
+3. **Gateway health checks take several seconds to remove a dead gateway.** A planned
+   restart should deregister first.
+
+### Harness findings
+
+- It does not notice it is offline. It should wait for the network, not fail each workload.
+- Teardown gives up after one credential failure. It should wait for the network and
+  refreshed credentials, keeping the run registered until then.
+- On staging the controller epoch check reads `tail -n 5000` through Systems Manager, whose
+  output is capped (24 KB). The restart's join line was cut off; grep on the host instead.
+- A resumed run must release the apps the interrupted attempt left holding workers. Two held
+  2 of the 3 workers until they were suspended by hand.
+- Interactive prompts read stray keypresses. Take the second user's email at launch.
+- Fixed in this change: `--attach`; earlier proofs set aside; sign-in again only when the
+  session is refused.

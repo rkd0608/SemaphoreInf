@@ -46,11 +46,17 @@ def temporary_aws_session() -> bool:
 # A W0 packet runs its two fixtures on one worker; a suite packet runs the load harness's
 # workloads on several (Plan 20 phase 5). Each kind has its own run prefix and window.
 KINDS = {"aws-staging-w0": ("w0", "w0"), "aws-staging-suite": ("s5", "w1")}
+RUNNER_CODE = ("infra/localstack/", "infra/validation/")
 HARNESS_SOURCES = {"infra/localstack/target.py", "infra/localstack/staging_target.py"}
 
 
-def validate(plan: dict, inputs: Path) -> None:
-    """Refuse drift before obtaining credentials or creating resources."""
+def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> None:
+    """Refuse drift before obtaining credentials or creating resources.
+
+    A resumed suite run deploys nothing new, so only the runner's own code (infra/localstack
+    and infra/validation, never deployed) may differ from the packet; the deployed sources
+    and artifacts must still match.
+    """
     if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
         raise ValueError("a frozen W0 or suite packet is required")
     suite = plan["kind"] == "aws-staging-suite"
@@ -103,7 +109,11 @@ def validate(plan: dict, inputs: Path) -> None:
     for root, pinned in ((inputs, plan["artifacts"]), (ROOT, plan["sources"])):
         for name, expected in pinned.items():
             path = (root / name).resolve()
-            if not path.is_relative_to(root.resolve()) or digest(path) != expected:
+            if not path.is_relative_to(root.resolve()):
+                raise ValueError(f"W0 source or artifact drift: {name}")
+            if digest(path) != expected and not (
+                harness_may_drift and root is ROOT and name.startswith(RUNNER_CODE)
+            ):
                 raise ValueError(f"W0 source or artifact drift: {name}")
     names = set()
     for transport, fixture in plan["fixtures"].items():

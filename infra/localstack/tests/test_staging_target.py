@@ -200,3 +200,30 @@ def test_operator_script_passes_an_allowed_call_to_the_local_api():
         check=False,
     )
     assert done.returncode not in (0, 2) and "curl" in done.stderr, done.stderr
+
+
+def test_a_resumed_run_picks_up_the_workloads_not_yet_complete(tmp_path):
+    import staging_suite
+
+    (tmp_path / "result.json").write_text(json.dumps({"workloads": {
+        "steady-reuse": {"status": "complete"}, "rollout": {"status": "failed"},
+        "storage-outage": {"status": "skipped"},
+    }}))
+    (tmp_path / "result-resumed-1830.json").write_text(json.dumps({"workloads": {
+        "rollout": {"status": "complete"}, "tenants": {"status": "failed"},
+    }}))
+    names = staging_suite.unfinished(tmp_path)
+    assert names[0] == "cold-start" and "rollout" not in names and "tenants" in names
+    assert "steady-reuse" not in names and names[-1] == "turn-outage"
+
+
+def test_a_resumed_run_sets_the_earlier_image_proofs_aside(tmp_path):
+    import staging_suite
+
+    (tmp_path / "attempt-1").mkdir()
+    (tmp_path / "s5-x-websocket-proof.json").write_text("{}")
+    staging_suite.set_aside_proofs(tmp_path)
+    assert not list(tmp_path.glob("*-proof.json"))
+    assert (tmp_path / "attempt-2" / "s5-x-websocket-proof.json").exists()
+    staging_suite.set_aside_proofs(tmp_path)
+    assert not (tmp_path / "attempt-3").exists()

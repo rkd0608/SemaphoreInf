@@ -219,7 +219,14 @@ its recorded machine and its key, then redeems the challenge as before.
   the hosted CLI session had expired (HTTP 401). Fixed in
   [ADR-092](../adr/0092-long-lived-cli-sessions.md): a CLI session lasts 14 idle days, renews
   while it is used, and is capped at 90 days. The suite also signs in again after 15 minutes.
-- Next: rebuild the release pack and rerun the eleven workloads (`--workload`).
+- Rerun the same day (`s5-20261118-1555-2ffd`): 7 more workloads ran, with the network lost
+  mid-run and the run resumed with `--attach`. Findings are in the
+  [verification record](../verification/local-suite-20261118.md).
+- **Next:**
+  1. Retry never-connected session attempts in the gateway and the client.
+  2. Serve the console from the deployment itself.
+  3. Make the harness survive the network and finish its teardown.
+  4. Rerun tenants and team, and the three faults with failed checks.
 
 ### Build first (free, local): the original plan
 
