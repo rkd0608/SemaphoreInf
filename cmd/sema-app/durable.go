@@ -71,6 +71,7 @@ func runDurable(command string, args []string) error {
 	workDir := flags.String("work-dir", "", "controller: per-allocation receipt directory")
 	agentTTL := flags.Duration("agent-ttl", 10*time.Second, "controller: lease of allocated agents")
 	idleAfter := flags.Duration("idle-after", time.Minute, "controller: ready-and-empty time before a replica may be scaled away")
+	retireCooldown := flags.Duration("retire-cooldown", 2*time.Minute, "controller: time after an app's last scale-up before idle surplus is retired")
 	providerKind := flags.String("provider", "docker", "controller: docker | exec | local | ec2 (local and ec2 run prepared organization revisions)")
 	providerCatalog := flags.String("provider-catalog", "", "controller: credential-free JSON worker profile catalog")
 	providerProfile := flags.String("provider-profile", "", "controller: exact worker profile selected from the catalog")
@@ -221,7 +222,11 @@ func runDurable(command string, args []string) error {
 		}
 		grace := workerProvisionGrace(provider, *provisionGrace)
 		slog.Info("worker provision grace", "cluster", *cluster, "grace", grace)
-		return runController(ctx, store, provider, *id, *cluster, *ttl, *idleAfter, grace, *maxAllocations, pricing, controllerMetrics)
+		if *retireCooldown <= 0 {
+			return errors.New("--retire-cooldown must be positive")
+		}
+		return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace},
+			*maxAllocations, pricing, controllerMetrics)
 	}
 	relays, err := gatewayRelays(*turnControl, os.Getenv)
 	if err != nil {
@@ -483,7 +488,10 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 
 // runController owns provider allocations for one cluster and scales them to session demand
 // (ADR-059, ADR-061). A lost lease rejoins as a new controller epoch, resuming from the ledger.
-func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl, idleAfter, provisionGrace time.Duration,
+// scaleTiming is the controller's scale-down and worker start timing.
+type scaleTiming struct{ idleAfter, retireCooldown, provisionGrace time.Duration }
+
+func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl time.Duration, timing scaleTiming,
 	maxAllocations int, pricing appdir.Pricing, controllerMetrics *appdir.ControllerMetrics,
 ) error {
 	for {
@@ -493,7 +501,10 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 		})
 		if err == nil {
 			slog.Info("controller joined", "cluster", cluster, "epoch", alloc.Member().Epoch)
-			err = appdir.RunScaler(ctx, appdir.ScalerConfig{Allocator: alloc, Tick: time.Second, IdleAfter: idleAfter, ProvisionGrace: provisionGrace, MaxAllocations: maxAllocations, Metrics: controllerMetrics})
+			err = appdir.RunScaler(ctx, appdir.ScalerConfig{
+				Allocator: alloc, Tick: time.Second, IdleAfter: timing.idleAfter, ProvisionGrace: timing.provisionGrace,
+				MaxAllocations: maxAllocations, Metrics: controllerMetrics, RetireCooldown: timing.retireCooldown,
+			})
 		}
 		if ctx.Err() != nil {
 			return nil

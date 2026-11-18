@@ -360,9 +360,9 @@ WHERE state IN ('intent','running','unknown','terminating') ORDER BY created_at`
 // readiness trigger, as a joined, artifact-verified epoch would.
 func (f *preparedFleet) ready(allocation, replica string) Member {
 	f.t.Helper()
-	var ref, revision, specSHA string
-	if err := f.s.pool.QueryRow(f.ctx, `SELECT provider_ref,org_revision_id,spec_sha256 FROM app_allocations WHERE allocation_id=$1`,
-		allocation).Scan(&ref, &revision, &specSHA); err != nil {
+	var ref, revision, specSHA, app string
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT provider_ref,org_revision_id,spec_sha256,app FROM app_allocations WHERE allocation_id=$1`,
+		allocation).Scan(&ref, &revision, &specSHA, &app); err != nil {
 		f.t.Fatal(err)
 	}
 	m, err := f.s.Join(f.ctx, KindAgent, allocation, "127.0.0.1", time.Hour)
@@ -377,7 +377,7 @@ VALUES ($1,$2,'wn_'||$1,now(),'key-'||$1,$3,$3,now())`, allocation, ref, m.Epoch
 	tag, err := f.s.pool.Exec(f.ctx, `
 INSERT INTO app_replicas (replica_id,app,spec_sha256,agent_id,agent_epoch,endpoint,capacity,restart_after_session,state,org_revision_id,ingress_identity,updated_at)
 VALUES ($1,$2,$3,$4,$5,'https://127.0.0.1:18443',1,false,'ready',$6,$7,now()-interval '1 day')`,
-		replica, fleetApp, specSHA, allocation, m.Epoch, revision, ingress.WorkerIdentity(allocation, m.Epoch))
+		replica, app, specSHA, allocation, m.Epoch, revision, ingress.WorkerIdentity(allocation, m.Epoch))
 	if err != nil || tag.RowsAffected() != 1 {
 		f.t.Fatalf("readiness trigger refused the replica: %v", err)
 	}

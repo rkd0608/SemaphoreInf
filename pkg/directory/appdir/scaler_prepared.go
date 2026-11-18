@@ -20,6 +20,8 @@ type preparedDemand struct {
 	// candidate is the staged desired revision when it differs from the active one.
 	candidate      string
 	candidateAlive int
+	// desired is the pass's computed replica count; retirement stops there.
+	desired int
 }
 
 // preparedDemand reads demand for organization apps that are open or paused. Held sessions
@@ -100,6 +102,7 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 		replicas := (d.held + d.waiters + capacity - 1) / capacity
 		desired := min(max(d.spec.Scaling.MinWarm, replicas), d.spec.Scaling.MaxReplicas)
 		if d.waiters == 0 && d.alive > desired {
+			d.desired = desired
 			surplus = append(surplus, d)
 		}
 		warmCandidate := d.candidate != "" && d.candidateAlive == 0
@@ -119,7 +122,12 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 	}
 	result := a.startPreparedTurns(ctx, turns, cfg.MaxAllocations, clusterOpen, report)
 	for _, d := range surplus {
-		if id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown); ok {
+		// Retire every idle surplus worker in one pass, down to the desired count.
+		for n := d.alive - d.desired; n > 0; n-- {
+			id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown)
+			if !ok {
+				break
+			}
 			if err := a.release(ctx, id, ReleaseIdle); err == nil {
 				report.Retired++
 			} else {

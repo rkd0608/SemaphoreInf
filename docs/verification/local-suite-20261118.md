@@ -63,3 +63,19 @@ on EC2 boot and image pull add to this.
 3. **Cold start is dominated by the app's own start (1.6 s of 2.5 s)**; enrollment and
    artifact checks take under 0.2 s together. On GPUs the app start (weight loading) will
    dominate even more.
+
+## Scale-down fix, 2026-11-18
+
+Finding 1 is fixed. Idle surplus workers are now all retired in one scaler pass, down to the
+desired count, once each has been idle for the idle period. The retire cooldown (now
+`controller --retire-cooldown`, default 2 min) only follows a scale-up: a recent idle
+retirement no longer delays the next. Tests: `TestPgIdleSurplusIsRetiredTogether` (4 workers,
+nothing retired inside the cooldown, then 3 in one pass, warm floor kept) and the updated
+`TestPgIdleRetirementWaitsForTheCooldown`.
+
+Burst rerun `20261118-0101-d0e6`: 12 of 12 served, queue wait p50 17.9 s and max 28.0 s as
+before. The three burst workers were created at 20:02:22 local time and all three retired in
+the single pass at 20:04:23, the moment the cooldown ended. The fleet reached its warm floor
+**87 s** after measurement resumed, against 321 s before. Teardown verified nothing left.
+The remaining wait is the cooldown itself; lowering `--retire-cooldown` trades it against the
+risk of retiring capacity a returning burst would reuse.

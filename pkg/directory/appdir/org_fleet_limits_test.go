@@ -2,6 +2,7 @@ package appdir
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -217,16 +218,61 @@ func TestPgIdleRetirementWaitsForTheCooldown(t *testing.T) {
 	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_allocations WHERE release_reason='idle' AND released_at IS NOT NULL`).Scan(&idle); err != nil || idle != 1 {
 		t.Fatalf("idle release not recorded: %d %v", idle, err)
 	}
-	// Demand returns and goes again: a recent idle retirement also holds the next one back.
+	// Demand returns and goes again. A recent idle retirement does not hold the next one back;
+	// only recently created capacity does.
 	queue()
 	f.scale(ScaleReport{Allocated: 1})
 	readyAll()
 	f.exec(`DELETE FROM app_waiters`)
-	f.exec(`UPDATE app_allocations SET created_at=created_at-interval '2 minutes'`)
 	f.scale(ScaleReport{})
-	f.exec(`UPDATE app_allocations SET released_at=released_at-interval '2 minutes'`)
+	f.exec(`UPDATE app_allocations SET created_at=created_at-interval '2 minutes'`)
 	f.scale(ScaleReport{Retired: 1})
 	if open := f.open()[f.active()]; len(open) != 1 {
 		t.Fatalf("retirement went below the warm floor: %v", open)
 	}
+}
+
+// 2026-11-18 local burst: three idle surplus workers were retired one per two-minute cooldown,
+// 321 s in all. Once idle past the idle period and the post-scale-up cooldown, every surplus
+// worker is retired in the same pass, never below the warm floor.
+func TestPgIdleSurplusIsRetiredTogether(t *testing.T) {
+	f := newPreparedFleet(t)
+	spec := f.spec
+	spec.Name = "wide"
+	spec.Scaling.MinWarm, spec.Scaling.MaxReplicas = 1, 4
+	deployed, err := f.s.DeployOrgAppWithImageProof(f.ctx, f.key, f.org, "wide", f.specJSON(spec), f.digest(spec), nil, f.proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.prepare(deployed.ActiveRevision)
+	f.exec(`UPDATE app_org_revision_state SET admission_mode='suspended' WHERE app=$1`, fleetApp)
+	f.cfg.IdleAfter, f.cfg.RetireCooldown = time.Second, time.Minute
+	gateway, err := f.s.Join(f.ctx, KindGateway, "wide-gateway", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := f.s.AddWaiter(f.ctx, gateway, "wide", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.scale(ScaleReport{Allocated: 4})
+	ids := f.open()[deployed.ActiveRevision]
+	if len(ids) != 4 {
+		t.Fatalf("burst scaled to %d workers, want 4", len(ids))
+	}
+	for i, id := range ids {
+		f.ready(id, fmt.Sprintf("wide-replica-%d", i))
+	}
+	f.exec(`DELETE FROM app_waiters`)
+	// Inside the post-scale-up cooldown nothing is retired.
+	f.exec(`UPDATE app_replicas SET updated_at=updated_at-interval '5 seconds'`)
+	f.scale(ScaleReport{})
+	// Past it, the three surplus workers go in one pass and the warm floor stays.
+	f.exec(`UPDATE app_allocations SET created_at=created_at-interval '2 minutes'`)
+	f.scale(ScaleReport{Retired: 3})
+	if open := f.open()[deployed.ActiveRevision]; len(open) != 1 {
+		t.Fatalf("after retirement %d workers remain, want the warm floor of 1", len(open))
+	}
+	f.scale(ScaleReport{})
 }

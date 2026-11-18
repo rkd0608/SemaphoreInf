@@ -24,9 +24,9 @@ type ScalerConfig struct {
 	// stop and confirm its own replicas before the controller retires them and releases it.
 	// Zero releases at once. RunScaler defaults it to two minutes.
 	StaleGrace time.Duration
-	// RetireCooldown is how long after an app's last create or idle retirement no further
-	// idle replica is retired, so demand that comes and goes does not flap capacity. Zero
-	// disables it. RunScaler defaults it to two minutes.
+	// RetireCooldown is how long after an app's last create no idle replica is retired, so
+	// capacity added for a burst is not torn down at once. RunScaler defaults it to two
+	// minutes; ScaleOnce treats zero as none.
 	RetireCooldown time.Duration
 	Logger         *slog.Logger
 	// Metrics, when set, records every pass and the cluster's fleet each tick (OPS-04).
@@ -247,14 +247,17 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 			}
 			clusterOpen++
 		}
-		// Scale down only empty capacity, one replica per pass, never while sessions wait.
-		if d.waiters == 0 && d.alive > desired {
-			if id, ok := a.retireIdle(ctx, d.rec, cfg.IdleAfter, cfg.RetireCooldown); ok {
-				if err := a.release(ctx, id, ReleaseIdle); err == nil {
-					report.Retired++
-				} else {
-					result = errors.Join(result, err)
-				}
+		// Scale down only empty capacity, never while sessions wait: every idle surplus replica
+		// in one pass, down to the desired count.
+		for surplus := d.alive - desired; d.waiters == 0 && surplus > 0; surplus-- {
+			id, ok := a.retireIdle(ctx, d.rec, cfg.IdleAfter, cfg.RetireCooldown)
+			if !ok {
+				break
+			}
+			if err := a.release(ctx, id, ReleaseIdle); err == nil {
+				report.Retired++
+			} else {
+				result = errors.Join(result, err)
 			}
 		}
 	}
@@ -413,11 +416,12 @@ WHERE agent_id=$1 AND state IN ('starting','ready','draining','recycling','faile
 	return err == nil && empty
 }
 
-// retireCooldownClear is true when no allocation of app $2 in cluster $1 was created, or
-// released as idle, within the last $5 seconds.
+// retireCooldownClear is true when no allocation of app $2 in cluster $1 was created within
+// the last $5 seconds, so capacity just added for demand is not torn down at once. A recent
+// idle retirement does not delay the next: each retired worker has been idle for the full
+// idle period already (2026-11-18 local burst: retiring one per cooldown took 321 s).
 const retireCooldownClear = `NOT EXISTS (SELECT 1 FROM app_allocations y WHERE y.cluster=$1 AND y.app=$2 AND NOT y.orphan
-      AND (y.created_at > now() - make_interval(secs => $5::float8)
-           OR (y.release_reason='idle' AND y.released_at > now() - make_interval(secs => $5::float8))))`
+      AND y.created_at > now() - make_interval(secs => $5::float8))`
 
 // retireIdle atomically retires one current-version replica that has been ready and empty for
 // the idle period, so admission can never race it, and returns its allocation.
