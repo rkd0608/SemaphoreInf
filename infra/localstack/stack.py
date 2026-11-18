@@ -493,13 +493,18 @@ class Stack:
         return {"edge_status": edge, "scrape_targets": up}
 
     # -- the customer and operator sides ------------------------------------------------------
-    def cli_env(self, **extra):
-        """Environment for the customer's CLI: the hosted origin, test CA and sign-in browser."""
-        browser = self.dir / "chrome-signin.sh"
+    def cli_env(self, profile="", **extra):
+        """Environment for a person's CLI: the hosted origin, test CA and sign-in browser.
+
+        A profile is a second person: their own stored CLI session (SEMA_CLI_PROFILE) and
+        their own Chrome profile, so their Auth0 sign-in does not reuse the first person's.
+        """
+        suffix = f"-{profile}" if profile else ""
+        browser = self.dir / f"chrome-signin{suffix}.sh"
         if not browser.exists():
             browser.write_text(
                 "#!/bin/sh\n"
-                f'exec "{CHROME}" --user-data-dir="{self.dir}/chrome" --no-first-run '
+                f'exec "{CHROME}" --user-data-dir="{self.dir}/chrome{suffix}" --no-first-run '
                 "--no-default-browser-check "
                 f'--ignore-certificate-errors-spki-list={self.spki} "$1"\n'
             )
@@ -509,6 +514,7 @@ class Stack:
             SEMA_API_URL=self.origin,
             SEMA_CA_BUNDLE=str(self.tls / "ca.pem"),
             BROWSER=str(browser),
+            **({"SEMA_CLI_PROFILE": profile} if profile else {}),
             **extra,
         )
         return env
@@ -541,9 +547,9 @@ class Stack:
             )
         return result.stdout
 
-    def api(self, *args):
+    def api(self, *args, env=None):
         """Run a CLI command with JSON output and return its data."""
-        return json.loads(self.cli(*args, "--output", "json"))["data"]
+        return json.loads(self.cli(*args, "--output", "json", env=env))["data"]
 
     def operator(self, method, path, body=None):
         """Call the API's operator endpoint with the admin token."""

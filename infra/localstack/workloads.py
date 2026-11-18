@@ -793,6 +793,259 @@ def console(run):
     run.outcome["manual_review_s"] = round(time.monotonic() - started, 1)
 
 
+class Journey:
+    """Named checks of one organization journey; a failed step is recorded, not raised."""
+
+    def __init__(self, run):
+        """Record checks into the run's outcome."""
+        self.run, self.checks = run, {}
+        run.outcome["checks"] = self.checks
+
+    def check(self, name, action, *, refused=False):
+        """Run action; record whether it succeeded or, when refused is set, was refused."""
+        from stack import log
+
+        try:
+            result = action()
+            ok, detail = not refused, None
+        except Exception as error:
+            result, ok = None, refused
+            detail = str(error)[-240:]
+        self.checks[name] = {"pass": ok, "expected": "refused" if refused else "allowed"}
+        if detail:
+            self.checks[name]["detail"] = detail
+        log(f"  {'PASS' if ok else 'FAIL'} {name}")
+        return result
+
+    def expect(self, name, condition, detail=None):
+        """Record a plain condition."""
+        from stack import log
+
+        self.checks[name] = {"pass": bool(condition), "expected": "true"}
+        if detail is not None:
+            self.checks[name]["detail"] = detail
+        log(f"  {'PASS' if condition else 'FAIL'} {name}")
+
+
+def second_person(stack):
+    """Sign in the second test user in their own CLI profile and Chrome profile."""
+    email = (
+        os.environ.get("SEMA_LOCAL_SECOND_EMAIL")
+        or input("Second Auth0 test user's verified email: ").strip()
+    )
+    if not email:
+        raise RuntimeError("the team journey needs a second Auth0 test user")
+    env = stack.cli_env(profile="second")
+    print("\nA second Chrome window opens. Sign in there as the SECOND test user.\n", flush=True)
+    subprocess.run(
+        [str(stack.bin), "auth", "login", "--origin", stack.origin],
+        cwd=stack.dir,
+        env=env,
+        check=True,
+        timeout=320,
+    )
+    return email, env
+
+
+def team(run):
+    """Invitations, roles, ownership transfer, removal, keys, quotas, audit and archive.
+
+    Two people: the signed-in tester (owner) and a second Auth0 test user. Every step runs
+    through the real CLI as the right person and records whether it was allowed or refused.
+    """
+    stack, j = run.stack, Journey(run)
+    org = run.org
+    run.deploy(warm=1, max_replicas=1)
+    run.begin()
+    email, b = second_person(stack)
+    who = j.check(
+        "second person signs in",
+        lambda: json.loads(stack.cli("whoami", "--output", "json", env=b)),
+    )
+    run.outcome["second_subject"] = (who or {}).get("subject")
+
+    # Invitation and roles.
+    invite = j.check(
+        "owner invites the second person as viewer",
+        lambda: stack.api("invite", "create", "--org", org, "--email", email, "--role", "viewer"),
+    )
+    j.check(
+        "second person cannot read the organization before joining",
+        lambda: stack.api("app", "status", "--org", org, "--name", run.app, env=b),
+        refused=True,
+    )
+    if invite:
+        j.check(
+            "second person redeems the invitation",
+            lambda: stack.api(
+                "invite", "redeem", "--org", org, env={**b, "SEMA_INVITE_TOKEN": invite["token"]}
+            ),
+        )
+        j.check(
+            "the invitation cannot be redeemed twice",
+            lambda: stack.api(
+                "invite", "redeem", "--org", org, env={**b, "SEMA_INVITE_TOKEN": invite["token"]}
+            ),
+            refused=True,
+        )
+    members = (
+        j.check("owner lists members", lambda: stack.api("org", "members", "--org", org)) or []
+    )
+    if isinstance(members, dict):
+        members = next((v for v in members.values() if isinstance(v, list)), [])
+    rows = members
+    second = next((m for m in rows if m.get("email") == email), {})
+    subject = second.get("subject", "")
+    j.expect("the second person is a viewer", second.get("role") == "viewer", second.get("role"))
+    j.check(
+        "viewer reads the app",
+        lambda: stack.api("app", "status", "--org", org, "--name", run.app, env=b),
+    )
+    j.check(
+        "viewer cannot create a key",
+        lambda: stack.api(
+            "org-key",
+            "create",
+            "--org",
+            org,
+            "--name",
+            "viewer-key",
+            "--scopes",
+            "apps:read",
+            env=b,
+        ),
+        refused=True,
+    )
+    j.check(
+        "viewer cannot suspend the app",
+        lambda: stack.api("app", "suspend", "--org", org, "--name", run.app, env=b),
+        refused=True,
+    )
+    j.check(
+        "owner makes the second person an admin",
+        lambda: stack.api(
+            "org", "member-role", "--org", org, "--subject", subject, "--role", "admin"
+        ),
+    )
+    j.check(
+        "admin creates a key",
+        lambda: stack.api(
+            "org-key", "create", "--org", org, "--name", "admin-key", "--scopes", "apps:read", env=b
+        ),
+    )
+    j.check(
+        "admin cannot transfer ownership",
+        lambda: stack.api("org", "transfer-ownership", "--org", org, "--subject", subject, env=b),
+        refused=True,
+    )
+
+    # Ownership transfer and back, then removal.
+    j.check(
+        "owner transfers ownership to the second person",
+        lambda: stack.api("org", "transfer-ownership", "--org", org, "--subject", subject),
+    )
+    mine = json.loads(stack.cli("whoami", "--output", "json"))
+    j.check(
+        "new owner transfers it back",
+        lambda: stack.api(
+            "org", "transfer-ownership", "--org", org, "--subject", mine["subject"], env=b
+        ),
+    )
+    j.check(
+        "owner removes the second person",
+        lambda: stack.api("org", "member-remove", "--org", org, "--subject", subject),
+    )
+    j.check(
+        "removed person can no longer read the app",
+        lambda: stack.api("app", "status", "--org", org, "--name", run.app, env=b),
+        refused=True,
+    )
+
+    # Service keys: use, then revoke.
+    key = j.check(
+        "owner creates a read-only key",
+        lambda: stack.api(
+            "org-key", "create", "--org", org, "--name", "ro", "--scopes", "apps:read"
+        ),
+    )
+    if key:
+        with_key = stack.cli_env(SEMA_API_KEY=key["token"])
+        j.check(
+            "the key reads the app",
+            lambda: stack.api("app", "status", "--org", org, "--name", run.app, env=with_key),
+        )
+        j.check(
+            "the read-only key cannot suspend the app",
+            lambda: stack.api("app", "suspend", "--org", org, "--name", run.app, env=with_key),
+            refused=True,
+        )
+        j.check(
+            "owner revokes the key",
+            lambda: stack.api("org-key", "revoke", "--org", org, "--key", key["id"]),
+        )
+        j.check(
+            "the revoked key is refused",
+            lambda: stack.api("app", "status", "--org", org, "--name", run.app, env=with_key),
+            refused=True,
+        )
+
+    # Session quota: one held session at a time for this app.
+    j.check(
+        "operator limits the app to one held session",
+        lambda: stack.operator(
+            "PUT", f"/v1/operator/orgs/{org}/session-limits", {"app": run.app, "max_held": 1}
+        ),
+    )
+    report = run.load("quota", sessions=4, concurrency=2, session_seconds=4, dial_timeout_s=120)
+    sessions = json.loads(report.read_text())["sessions"]
+    j.expect(
+        "quota: every session served, the second of each pair after a retry",
+        all(s["outcome"] == "ok" for s in sessions)
+        and sum(s.get("capacity_retries", 0) for s in sessions) > 0,
+        {
+            "outcomes": [s["outcome"] for s in sessions],
+            "retries": [s.get("capacity_retries", 0) for s in sessions],
+        },
+    )
+
+    # Audit.
+    audit = j.check("owner reads the audit log", lambda: stack.api("org", "audit", "--org", org))
+    if isinstance(audit, dict):
+        audit = next((v for v in audit.values() if isinstance(v, list)), [])
+    entries = audit or []
+    actions = sorted({e.get("action", "") for e in entries})
+    run.outcome["audit_actions"] = actions
+    j.expect("the audit log records the journey", len(actions) >= 5, actions)
+
+    # Archive a separate organization with a live worker.
+    third = run.suite.extra_organization("archive")
+    archived = Run(run.suite, run.name, {"steps": {}}, org=third, app="toarchive")
+    archived.deploy(warm=1, max_replicas=1)
+    started = time.monotonic()
+    j.check("owner archives an organization", lambda: stack.api("org", "archive", "--org", third))
+    deadline = time.monotonic() + 300
+    status = {}
+    while time.monotonic() < deadline:
+        status = stack.api("org", "archive-status", "--org", third)
+        if status.get("archived_at"):
+            break
+        time.sleep(2)
+    j.expect(
+        "the archive completes after its worker is released",
+        bool(status.get("archived_at")),
+        {"seconds": round(time.monotonic() - started, 1)},
+    )
+    run.outcome["steps"]["archive_s"] = round(time.monotonic() - started, 1)
+    j.check(
+        "the archived organization refuses new work",
+        lambda: archived.deploy(warm=1, max_replicas=1),
+        refused=True,
+    )
+    run.end()
+    failed = [name for name, c in j.checks.items() if not c["pass"]]
+    run.outcome["failed_checks"] = failed
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -805,6 +1058,7 @@ WORKLOADS = {
     "webrtc-steady": webrtc_steady,
     "webrtc-burst": webrtc_burst,
     "console": console,
+    "team": team,
 }
 
 

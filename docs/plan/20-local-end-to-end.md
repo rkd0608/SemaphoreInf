@@ -147,7 +147,7 @@ anything that depends on Mac hardware. Those come from cloud runs with the same 
 | 0 | **Done.** Fix the faults the 2026-11-17 W0 runs found. |
 | 1 | The local stack with one command up and down, signed in through the real Auth0 tenant; Prometheus, Grafana and container stats; the steady workload; the first run report |
 | 2 | The remaining workloads and both transports; PostgreSQL statistics; the console against the stack. **Done 2026-11-18** ([results](../verification/local-suite-20261118.md)): every workload over WebSocket and WebRTC, and the console on the API's origin (every page reviewed by the tester). |
-| 3 | The organization and team journeys, with more Auth0 test users |
+| 3 | The organization and team journeys, with more Auth0 test users. **Done 2026-11-18:** 29 of 29 checks ([results](../verification/local-suite-20261118.md)); one finding, quota refusals lose their place |
 | 4 | Fault workloads and the EC2-timing simulator |
 | 5 | The same workloads and report on AWS staging, then a side-by-side comparison |
 

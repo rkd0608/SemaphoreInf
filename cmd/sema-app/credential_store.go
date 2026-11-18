@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -20,8 +19,9 @@ const cliKeychainService = "com.semaphoreinf.cli"
 
 type osCLICredentials struct{}
 
+// keychainAccount names the stored session for origin under the current SEMA_CLI_PROFILE.
 func keychainAccount(origin string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(origin)))
+	return credentialAccount(origin, cliProfile())
 }
 
 // Login and logout both read and modify one OS entry. Serialize those commands per origin.

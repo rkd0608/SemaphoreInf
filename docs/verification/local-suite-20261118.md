@@ -197,3 +197,33 @@ Running the remaining 8 needs a hosted browser session in the test process.
 
 Harness: Chrome's diagnostics flooded the run terminal and hid the "press Enter" prompt; they
 now go to `console/chrome.log`.
+
+## Organization and team journeys (Plan 20 phase 3), 2026-11-18
+
+Run `20261118-0154-3b9d`. Two people through the real CLI: the tester as owner and a second
+Auth0 test user, kept apart with the new `SEMA_CLI_PROFILE` (a separate stored CLI session
+per profile) and a separate Chrome profile. **29 of 29 checks passed**; teardown verified.
+
+| Area | Checks |
+| --- | --- |
+| Invitation | Owner invites as viewer; the invitee cannot read the organization before joining (404, existence not revealed); redeems; cannot redeem twice (404) |
+| Roles | Viewer reads the app; viewer cannot create a key or suspend the app (403); promoted to admin, creates a key; admin cannot transfer ownership (403) |
+| Ownership | Owner transfers to the second person, who transfers it back; owner removes them; the removed person cannot read the app (404) |
+| Service keys | A read-only key reads the app, cannot suspend it (403), and is refused after revocation (401) |
+| Quota | Operator limits the app to one held session; all 4 sessions served |
+| Audit | Records `app.deploy`, `invitation.create`, `invitation.redeem`, `membership.role_change`, `organization.transfer_ownership`, `membership.remove`, `service_key.create`, `service_key.revoke`, `session_limit.set`, `organization.create` |
+| Archive | A third organization with a live worker archived in 4.3 s, after its worker was released; it then refuses new work (409) |
+
+Every refusal came from the platform's authorization with the expected status. These steps
+also cover what the 8 console contract cases needed an owner credential for: organization
+listing, members, invitations, keys, audit and archive status.
+
+### Finding: quota refusals lose their place
+
+With one held session allowed and sessions arriving in pairs, session 1 was refused at 0 s
+and retried twelve times before admission at 12.5 s. Sessions 2 and 3 arrived later, at 4.1 s
+and 8.1 s, and were admitted at once, each taking the slot as it freed. A session-quota
+refusal is answered immediately with `Retry-After: 1`, so the client leaves the queue and any
+new arrival between its retries goes first. Under sustained load a client can starve. Capacity
+waits (ADR-090) hold the session server-side instead; quota limits should too, admitting in
+arrival order.
