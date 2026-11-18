@@ -1,7 +1,7 @@
 """Run the whole platform locally, drive a workload through the real CLI, and report (Plan 20).
 
     python3 infra/localstack/stack.py up                   # start, then wait for Ctrl-C
-    python3 infra/localstack/stack.py run --workload steady
+    python3 infra/localstack/stack.py run --workload suite   # every phase 2 workload, one sign-in
 
 Everything the run starts carries its run ID: Docker resources through the Compose project and
 the workers' allocation labels, processes through this supervisor. Teardown runs on exit, on
@@ -32,8 +32,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-from report import write_report  # noqa: E402
-from workloads import WORKLOADS  # noqa: E402
+from workloads import SUITE, WORKLOADS, run_suite  # noqa: E402
 
 HOSTNAME = "api.sema.localhost"
 PORTS = {
@@ -661,8 +660,17 @@ def main():
         choices=("check", "up", "run"),
         help="check: start everything with a placeholder Auth0 secret, verify, tear down",
     )
-    parser.add_argument("--workload", choices=sorted(WORKLOADS), default="steady")
+    parser.add_argument(
+        "--workload",
+        default="steady-reuse",
+        help=f"one workload, a comma-separated list, or 'suite' ({','.join(SUITE)}); "
+        f"choices: {', '.join(sorted(WORKLOADS))}",
+    )
     args = parser.parse_args()
+    names = SUITE if args.workload == "suite" else args.workload.split(",")
+    unknown = [n for n in names if n not in WORKLOADS]
+    if unknown:
+        parser.error(f"unknown workloads {unknown}; choose from {sorted(WORKLOADS)} or suite")
     preflight()
     if args.command == "check":
         # Sign-in cannot work with this value; every service can still start and be measured.
@@ -696,7 +704,7 @@ def main():
                 time.sleep(1)
             raise RuntimeError("a platform process exited; see the run logs")
         else:
-            WORKLOADS[args.workload](stack, outcome)
+            run_suite(stack, names, outcome)
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
         log("interrupted")
@@ -705,13 +713,8 @@ def main():
         log(f"failed: {outcome['error']}")
     finally:
         with shielded():
-            if args.command == "run" and stack.started and "window" in outcome:
-                try:
-                    outcome["report"] = write_report(stack, outcome)
-                except Exception as error:
-                    outcome["report_error"] = f"{type(error).__name__}: {error}"
             teardown = stack.down()
-    result = {"run_id": run_id, "workload": args.workload, **outcome, "teardown": teardown}
+    result = {"run_id": run_id, "workloads_requested": names, **outcome, "teardown": teardown}
     (stack.dir / "result.json").write_text(json.dumps(result, indent=2, default=str))
     log(f"result: {stack.dir.relative_to(ROOT)}/result.json")
     raise SystemExit(0 if outcome.get("status") == "complete" and teardown["verified_empty"] else 1)

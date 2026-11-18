@@ -1,0 +1,65 @@
+# Local phase 2 suite: cold start, ramp, burst, churn, long sessions (Plan 20)
+
+Run `20261118-0042-09d9`, 00:42–01:12 UTC on 2026-11-18, commit `c46ff8a` plus the suite
+harness, on the user's Mac. One Auth0 sign-in served every workload. Each workload deployed
+its own echo app with `recycle: reuse` (ADR-089) and capacity-aware admission (ADR-090), and
+its app was suspended and its workers confirmed gone before the next began. All five
+completed with no session refused, and teardown verified nothing left. Reports:
+`dist/localstack/runs/20261118-0042-09d9/<workload>/report.md`.
+
+These are local numbers: platform overhead and behavior, not VM boot, network distance or GPU
+work.
+
+## Results
+
+| Workload | Sessions | Queue wait p50 / p95 / max | First echo p50 | Notes |
+| --- | --- | --- | --- | --- |
+| Cold start (0 warm) | 1 of 1 | 2.8 s | 2 ms | Request to serving worker from nothing |
+| Ramp (Poisson, ~1 per 2.5 s, cap 4) | 24 of 24 | 2.3 / 15.3 / 16.1 s | 4 ms | Scaled to the cap of 4 |
+| Burst (12 at once, 1 warm, cap 4) | 12 of 12 | 16.4 / 29.4 / 29.4 s | 4 ms | 3 workers added within 4 s; three 10 s waves |
+| Churn (200 × 1 s, 8 at a time) | 200 of 200 | 45 / 175 / 316 ms | 3 ms | ~7 sessions per second |
+| Long sessions (8 × 3 min) | 8 of 8 | 227 / 442 / 442 ms | 3 ms | No gaps above 284 ms |
+
+### Cold start, by step
+
+From allocation intent to admittable, 2.50 s:
+
+| Step | Seconds |
+| --- | --- |
+| Worker process running | 0.006 |
+| Enrollment challenge issued | 0.030 |
+| Credential redeemed | 0.009 |
+| Agent joined | 0.731 |
+| Artifact grants issued and verified | 0.032 |
+| Replica claimed | 0.129 |
+| App started and gateway path admittable | 1.561 |
+
+The client waited 2.8 s in all. Locally the worker is a process, not a VM, so boot is absent;
+on EC2 boot and image pull add to this.
+
+### Platform cost
+
+- **PostgreSQL is not a bottleneck.** No lock waits in any workload; at most 4 active
+  queries; 25 connections. The busiest statements are member lease renewals (0.17–0.26 ms
+  mean) and the session-end replica update (0.69 ms mean under churn).
+- **Platform processes stay small.** Each under 2.3% average CPU and 40 MiB; the controller
+  is the busiest, at 2.3% during long sessions. Controller pass p95 0.02–0.44 s.
+- Gateway admission p50 16 ms with free capacity (churn), rising to 2–4 s when sessions
+  queue for capacity (ramp, burst), as ADR-090 intends.
+
+## Findings
+
+1. **Scale-down is slow: one idle worker retired every two minutes.** After the burst the
+   fleet stayed at 4 workers and retired one at 19:46:57, 19:48:57 and 19:50:57 local time,
+   reaching the warm floor 321 s after the load ended. The pacing is the scaler's idle
+   period (1 min) plus its retire cooldown (2 min, not configurable). On GPUs that is three
+   idle GPUs for over five minutes after every burst. Options: retire all surplus at once
+   after the idle period, shorten or make the cooldown configurable, or size the cooldown
+   from observed demand.
+2. **Bursts queue behind full capacity, as designed.** With a cap of 4 workers and one
+   session each, 12 simultaneous sessions ran in three waves; the last waited 29 s. No
+   session was refused, because capacity was always coming. Faster scale-up does not help
+   at the cap; more slots per worker or a higher cap does.
+3. **Cold start is dominated by the app's own start (1.6 s of 2.5 s)**; enrollment and
+   artifact checks take under 0.2 s together. On GPUs the app start (weight loading) will
+   dominate even more.

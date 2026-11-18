@@ -201,38 +201,56 @@ def postgres_top(stack):
     return [dict(zip(keys, row.split("\t"), strict=False)) for row in rows]
 
 
-def write_report(stack, outcome):
-    """Write report.json and report.md into the run directory; return their paths."""
+def postgres_samples(samples):
+    """Summarize sampled database connections, active queries and lock waits."""
+    if not samples:
+        return None
+    return {
+        key: {
+            "avg": round(statistics.fmean(s[key] for s in samples), 2),
+            "max": max(s[key] for s in samples),
+        }
+        for key in ("connections", "active", "lock_waits")
+    }
+
+
+def write_report(stack, outcome, out_dir, name):
+    """Write report.json and report.md into out_dir; return their paths."""
     start = datetime.fromisoformat(outcome["window"]["start"])
     end = datetime.fromisoformat(
         outcome["window"].get("end") or datetime.now(start.tzinfo).isoformat()
     )
     report = {
         "run_id": stack.run_id,
+        "workload": name,
         "window": {
             "start": start.isoformat(),
             "end": end.isoformat(),
             "seconds": round((end - start).total_seconds(), 1),
         },
         "steps": outcome.get("steps", {}),
-        "client": client_metrics(outcome["load_report"]) if outcome.get("load_report") else None,
+        "client": client_metrics(outcome["load_reports"][0])
+        if outcome.get("load_reports")
+        else None,
         "platform": platform_metrics(stack, start, end),
         "containers": container_samples(outcome.get("container_samples", [])),
         "processes": process_metrics(outcome.get("process_samples", [])),
         "postgres_top": postgres_top(stack),
+        "postgres_activity": postgres_samples(outcome.get("postgres_samples", [])),
+        "worker": outcome.get("worker"),
     }
     for step in report["steps"].values():
         step.pop("status", None)
-    path = stack.dir / "report.json"
+    path = out_dir / "report.json"
     path.write_text(json.dumps(report, indent=2, default=str))
-    (stack.dir / "report.md").write_text(markdown(report))
-    return {"json": str(path), "markdown": str(stack.dir / "report.md")}
+    (out_dir / "report.md").write_text(markdown(report))
+    return {"json": str(path), "markdown": str(out_dir / "report.md")}
 
 
 def markdown(r):
     """Render the report as Markdown tables."""
     lines = [
-        f"# Local run {r['run_id']}",
+        f"# Local run {r['run_id']}: {r.get('workload', '')}",
         "",
         f"Window: {r['window']['start']} to {r['window']['end']} ({r['window']['seconds']} s)",
         "",
@@ -289,6 +307,16 @@ def markdown(r):
         lines.append(
             f"| {name} | {row['avg_cpu_percent']} | {row['peak_cpu_percent']} | {row['peak_mib']} |"
         )
+    if r.get("postgres_activity"):
+        lines += [
+            "",
+            "## PostgreSQL activity",
+            "",
+            "| Measure | avg | max |",
+            "| --- | --- | --- |",
+        ]
+        for key, row in r["postgres_activity"].items():
+            lines.append(f"| {key} | {row['avg']} | {row['max']} |")
     lines += ["", "## Slowest PostgreSQL statements (total time)", ""]
     if isinstance(r["postgres_top"], list):
         lines += [

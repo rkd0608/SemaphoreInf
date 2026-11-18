@@ -1,7 +1,9 @@
 """Workloads for the local stack (Plan 20).
 
-Each drives the platform through the real CLI and fills the run's outcome, including the time
-window the report measures.
+A suite signs in once and runs workloads in order. Each workload deploys its own echo app,
+drives sessions through the real CLI, and writes its own report into a subdirectory of the
+run. Its app is then suspended and its workers confirmed gone, so the next workload starts
+from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
 import json
@@ -12,19 +14,20 @@ import time
 from datetime import UTC, datetime
 
 ECHO_TAG = "local-echo-tag"
+SUITE = ["cold-start", "ramp", "burst", "churn", "long-sessions"]
 
 
 class ProcessSampler(threading.Thread):
-    """Samples platform processes and Docker containers every two seconds.
+    """Samples platform processes, Docker containers and PostgreSQL every two seconds.
 
     Containers are sampled with docker stats: cAdvisor under Docker Desktop reports no
     container names. Worker app containers carry the semaphore.agent label.
     """
 
     def __init__(self, stack):
-        """Prepare to sample the stack's processes and containers."""
+        """Prepare to sample the stack's processes, containers and database."""
         super().__init__(daemon=True)
-        self.stack, self.samples, self.containers = stack, [], []
+        self.stack, self.samples, self.containers, self.postgres = stack, [], [], []
         self.stopped = threading.Event()
 
     def run(self):
@@ -32,6 +35,7 @@ class ProcessSampler(threading.Thread):
         while not self.stopped.wait(2):
             self.sample_processes()
             self.sample_containers()
+            self.sample_postgres()
 
     def sample_processes(self):
         """Record CPU and resident memory of each running platform process."""
@@ -83,6 +87,40 @@ class ProcessSampler(threading.Thread):
                 }
             )
 
+    def sample_postgres(self):
+        """Record the platform's database connections, active queries and lock waits."""
+        query = (
+            "SELECT count(*), count(*) FILTER (WHERE state='active'), "
+            "count(*) FILTER (WHERE wait_event_type='Lock') "
+            "FROM pg_stat_activity WHERE datname='sema'"
+        )
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                f"{self.stack.project}-postgres-1",
+                "psql",
+                "-U",
+                "sema",
+                "-d",
+                "sema",
+                "-At",
+                "-F",
+                ",",
+                "-c",
+                query,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        parts = result.stdout.strip().split(",")
+        if result.returncode == 0 and len(parts) == 3:
+            total, active, waiting = (int(p) for p in parts)
+            self.postgres.append(
+                {"at": time.time(), "connections": total, "active": active, "lock_waits": waiting}
+            )
+
 
 def mebibytes(text):
     """Convert a docker stats size such as 12.5MiB or 1.2GiB to MiB."""
@@ -101,155 +139,158 @@ def mebibytes(text):
     return 0.0
 
 
-def sign_in_and_create_org(stack):
-    """The tester signs in through Auth0 in a separate Chrome profile that trusts the test CA."""
-    stack.log_step = time.time()
-    print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
-    subprocess.run(
-        [str(stack.bin), "auth", "login", "--origin", stack.origin],
-        cwd=stack.dir,
-        env=stack.cli_env(),
-        check=True,
-        timeout=320,
-    )
-    return stack.api("org", "create", "--name", stack.run_id)["id"]
+def utc_stamp(moment):
+    """Format a time as the CLI's RFC 3339 UTC form ending in Z."""
+    return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def publish_echo(stack, name):
-    """Load the echo fixture image and publish it to the local registry."""
-    from stack import ASSETS, PORTS
+class Suite:
+    """One signed-in tester and organization shared by every workload in a run."""
 
-    loaded = subprocess.run(
-        ["docker", "image", "load", "--input", str(ASSETS / "websocket.tar")],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    images = re.findall(r"^Loaded image: (.+)$", loaded, re.M)
-    if len(images) != 1:
-        raise RuntimeError(f"fixture archive loaded {images}")
-    target = f"127.0.0.1:{PORTS['registry']}/local/{name}:{stack.run_id}"
-    subprocess.run(["docker", "image", "tag", images[0], target], check=True)
-    proof = stack.dir / f"{name}-image-proof.json"
-    published = json.loads(
-        stack.cli("image", "publish", "--tag", target, "--proof-out", str(proof))
-    )
-    return proof, published["image"]
+    def __init__(self, stack):
+        """Prepare a suite for the stack; sign-in happens on first use."""
+        self.stack, self.org, self.image = stack, None, None
+
+    def organization(self):
+        """Sign in through Auth0 once, in a Chrome profile trusting the test CA."""
+        if self.org is None:
+            print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
+            subprocess.run(
+                [str(self.stack.bin), "auth", "login", "--origin", self.stack.origin],
+                cwd=self.stack.dir,
+                env=self.stack.cli_env(),
+                check=True,
+                timeout=320,
+            )
+            self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
+        return self.org
+
+    def publish(self):
+        """Publish the echo fixture image once; every workload's app reuses it."""
+        if self.image is None:
+            from stack import ASSETS, PORTS
+
+            loaded = subprocess.run(
+                ["docker", "image", "load", "--input", str(ASSETS / "websocket.tar")],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            images = re.findall(r"^Loaded image: (.+)$", loaded, re.M)
+            if len(images) != 1:
+                raise RuntimeError(f"fixture archive loaded {images}")
+            target = f"127.0.0.1:{PORTS['registry']}/local/echo:{self.stack.run_id}"
+            subprocess.run(["docker", "image", "tag", images[0], target], check=True)
+            proof = self.stack.dir / "echo-image-proof.json"
+            published = json.loads(
+                self.stack.cli("image", "publish", "--tag", target, "--proof-out", str(proof))
+            )
+            self.image = (proof, published["image"])
+        return self.image
 
 
-def deploy(stack, org, name, warm, max_replicas, recycle=None):
-    """Publish, upload, deploy, prepare and wait for the warm floor."""
-    from stack import ASSETS
+class Run:
+    """One workload's app, keys, load runs and timing window."""
 
-    proof, image = publish_echo(stack, name)
-    spec = json.loads((ASSETS / "websocket-spec.json").read_text())
-    spec.update(name=name, image=image)
-    if recycle:
-        spec["recycle"] = recycle
-    spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
-    spec_path = stack.dir / f"{name}-spec.json"
-    spec_path.write_text(json.dumps(spec))
-    uploaded = json.loads(
-        stack.cli(
-            "artifact",
-            "upload",
+    def __init__(self, suite, name, outcome):
+        """Bind the workload to the suite and its output directory."""
+        self.suite, self.stack, self.name, self.outcome = suite, suite.stack, name, outcome
+        self.dir = self.stack.dir / name
+        self.dir.mkdir(exist_ok=True)
+        self.app = re.sub(r"[^a-z0-9]", "", name)[:20] or "app"
+        self.keys = {}
+
+    def deploy(self, *, warm, max_replicas, sessions_per_replica=1, max_duration_s=None):
+        """Publish, upload, deploy, prepare and wait for the warm floor. Apps keep warm."""
+        from stack import ASSETS
+
+        org = self.suite.organization()
+        proof, image = self.suite.publish()
+        spec = json.loads((ASSETS / "websocket-spec.json").read_text())
+        spec.update(name=self.app, image=image, recycle="reuse")
+        spec["sessions_per_replica"] = sessions_per_replica
+        spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
+        if max_duration_s:
+            spec["session"]["max_duration_s"] = max_duration_s
+        spec_path = self.dir / "spec.json"
+        spec_path.write_text(json.dumps(spec))
+        uploaded = json.loads(
+            self.stack.cli(
+                "artifact",
+                "upload",
+                "--org",
+                org,
+                "--spec",
+                str(spec_path),
+                "--source",
+                str(ASSETS / "bundle"),
+            )
+        )
+        deployed_at = time.time()
+        deployment = self.stack.api(
+            "app",
+            "deploy",
             "--org",
             org,
             "--spec",
             str(spec_path),
-            "--source",
-            str(ASSETS / "bundle"),
+            "--image-proof",
+            str(proof),
+            "--artifact",
+            uploaded["artifact_id"],
         )
-    )
-    deployed_at = time.time()
-    deployment = stack.api(
-        "app",
-        "deploy",
-        "--org",
-        org,
-        "--spec",
-        str(spec_path),
-        "--image-proof",
-        str(proof),
-        "--artifact",
-        uploaded["artifact_id"],
-    )
-    revision = deployment["active_revision_id"]
-    stack.prepare(org, name, revision)
-    status = wait_slots(stack, org, name, warm, timeout=600)
-    return {
-        "revision": revision,
-        "deployed_at": deployed_at,
-        "ready_at": time.time(),
-        "deploy_to_ready_s": round(time.time() - deployed_at, 2),
-        "status": status,
-    }
+        revision = deployment["active_revision_id"]
+        self.stack.prepare(org, self.app, revision)
+        self.wait_slots(warm * sessions_per_replica, timeout=600)
+        self.outcome["steps"]["deploy"] = {
+            "revision": revision,
+            "deploy_to_ready_s": round(time.time() - deployed_at, 2),
+        }
+        for scope in ("sessions:mint", "usage:read"):
+            self.keys[scope] = self.stack.api(
+                "org-key",
+                "create",
+                "--org",
+                org,
+                "--app",
+                self.app,
+                "--name",
+                f"{self.app}-{scope.split(':')[0]}",
+                "--scopes",
+                scope,
+            )["token"]
 
+    def status(self):
+        """Return the app's runtime status."""
+        return self.stack.api("app", "status", "--org", self.suite.org, "--name", self.app)
 
-def wait_slots(stack, org, app, slots, timeout):
-    """Wait until the app has the available slots, failing on worker failures."""
-    deadline = time.monotonic() + timeout
-    while True:
-        status = stack.api("app", "status", "--org", org, "--name", app)
-        failures = status.get("runtime", {}).get("recent_failures") or []
-        if failures:
-            raise RuntimeError(f"{app} reported worker failures: {failures[:3]}")
-        if status.get("available_slots", 0) >= slots:
-            return status
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"{app} did not reach {slots} available slots in {timeout}s")
-        time.sleep(2)
+    def wait_slots(self, slots, timeout):
+        """Wait until the app has the available slots, failing on worker failures."""
+        deadline = time.monotonic() + timeout
+        while True:
+            status = self.status()
+            failures = (status.get("runtime") or {}).get("recent_failures") or []
+            if failures:
+                raise RuntimeError(f"{self.app} reported worker failures: {failures[:3]}")
+            if status.get("available_slots", 0) >= slots:
+                return status
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{self.app} did not reach {slots} slots in {timeout}s")
+            time.sleep(2)
 
+    def allocations(self):
+        """Return the app's live worker allocations."""
+        return (self.status().get("runtime") or {}).get("allocations") or []
 
-def steady(stack, outcome, recycle=None):
-    """Run short WebSocket sessions two at a time on one warm worker that must scale to two.
+    def load(self, label, *, sessions, concurrency, session_seconds, dial_timeout_s, **extra):
+        """Run one load phase through the gateway and return its client report path."""
+        from stack import log
 
-    Each worker recycles after every session.
-
-    Fills outcome in place, so a failure part way still reports what ran.
-    """
-    from stack import log
-
-    sampler = ProcessSampler(stack)
-    sampler.start()
-    outcome.update(status="running", steps={})
-    try:
-        org = sign_in_and_create_org(stack)
-        app = "steady"
-        log("deploying the echo app: one warm local worker, up to two")
-        outcome["steps"]["deploy"] = deploy(
-            stack, org, app, warm=1, max_replicas=2, recycle=recycle
-        )
-        log(f"first worker serving {outcome['steps']['deploy']['deploy_to_ready_s']}s after deploy")
-        mint = stack.api(
-            "org-key",
-            "create",
-            "--org",
-            org,
-            "--app",
-            app,
-            "--name",
-            "steady-mint",
-            "--scopes",
-            "sessions:mint",
-        )["token"]
-        read = stack.api(
-            "org-key",
-            "create",
-            "--org",
-            org,
-            "--app",
-            app,
-            "--name",
-            "steady-usage",
-            "--scopes",
-            "usage:read",
-        )["token"]
         workload = {
-            "sessions": 30,
-            "concurrency": 2,
-            "session_seconds": 8,
-            "dial_timeout_s": 60,
+            "sessions": sessions,
+            "concurrency": concurrency,
+            "session_seconds": session_seconds,
+            "dial_timeout_s": dial_timeout_s,
             "probe": {
                 "cadence_ms": 250,
                 "max_gap_ms": 1000,
@@ -257,20 +298,18 @@ def steady(stack, outcome, recycle=None):
                 "first_media": {"text_contains": ECHO_TAG},
                 "echo_timing": True,
             },
-            "app": app,
-            "org": org,
+            "app": self.app,
+            "org": self.suite.org,
             "transport": "websocket",
-            "gateway_url": f"wss://{stack.origin.removeprefix('https://')}/v1/apps/{app}/sessions",
+            "gateway_url": (
+                f"wss://{self.stack.origin.removeprefix('https://')}/v1/apps/{self.app}/sessions"
+            ),
+            **extra,
         }
-        workload_path, report_path = (
-            stack.dir / "steady-workload.json",
-            stack.dir / "steady-load.json",
-        )
+        workload_path, report_path = self.dir / f"{label}-workload.json", self.dir / f"{label}.json"
         workload_path.write_text(json.dumps(workload))
-        start = datetime.now(UTC)
-        outcome["window"] = {"start": start.isoformat()}
-        log("running 30 sessions, two at a time")
-        stack.cli(
+        log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
+        self.stack.cli(
             "load",
             "--workload",
             str(workload_path),
@@ -278,32 +317,204 @@ def steady(stack, outcome, recycle=None):
             str(report_path),
             "--settle",
             "45s",
-            env=stack.cli_env(SEMA_API_KEY=read, SEMA_LOAD_SESSION_KEY=mint),
-            timeout=1800,
+            env=self.stack.cli_env(
+                SEMA_API_KEY=self.keys["usage:read"],
+                SEMA_LOAD_SESSION_KEY=self.keys["sessions:mint"],
+            ),
+            timeout=3600,
         )
+        self.outcome.setdefault("load_reports", []).append(str(report_path))
+        return report_path
+
+    def begin(self):
+        """Start the measured window."""
+        self.outcome["window"] = {"start": datetime.now(UTC).isoformat()}
+
+    def end(self):
+        """Close the measured window and record usage over it."""
         end = datetime.now(UTC)
-        outcome["window"]["end"] = end.isoformat()
-        outcome["load_report"] = str(report_path)
-
-        def stamp(moment):
-            return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-        outcome["usage"] = stack.api(
-            "app", "usage", "--org", org, "--name", app, "--from", stamp(start), "--to", stamp(end)
+        self.outcome["window"]["end"] = end.isoformat()
+        start = datetime.fromisoformat(self.outcome["window"]["start"])
+        self.outcome["usage"] = self.stack.api(
+            "app",
+            "usage",
+            "--org",
+            self.suite.org,
+            "--name",
+            self.app,
+            "--from",
+            utc_stamp(start),
+            "--to",
+            utc_stamp(end),
         )
-        outcome["final_status"] = stack.api("app", "status", "--org", org, "--name", app)
-        outcome["status"] = "complete"
-    finally:
-        sampler.stopped.set()
-        sampler.join()
-        outcome["process_samples"] = sampler.samples
-        outcome["container_samples"] = sampler.containers
+
+    def release(self):
+        """Suspend the app and wait until its workers are gone."""
+        if self.suite.org is None or "deploy" not in self.outcome.get("steps", {}):
+            return
+        self.stack.api("app", "suspend", "--org", self.suite.org, "--name", self.app)
+        started, deadline = time.monotonic(), time.monotonic() + 300
+        while self.allocations():
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{self.app} workers still live 300 s after suspend")
+            time.sleep(2)
+        self.outcome["steps"]["suspend_to_released_s"] = round(time.monotonic() - started, 1)
 
 
-def steady_reuse(stack, outcome):
-    """Run the steady workload with the app kept warm between sessions (ADR-089)."""
-    outcome["recycle"] = "reuse"
-    steady(stack, outcome, recycle="reuse")
+# -- workloads ------------------------------------------------------------------------------
 
 
-WORKLOADS = {"steady": steady, "steady-reuse": steady_reuse}
+def steady(run):
+    """Run 30 short sessions two at a time on one warm worker that must scale to two."""
+    run.deploy(warm=1, max_replicas=2)
+    run.begin()
+    run.load("load", sessions=30, concurrency=2, session_seconds=8, dial_timeout_s=60)
+    run.end()
+
+
+def cold_start(run):
+    """From zero workers, time one session's wait for a worker to launch, enroll and start."""
+    run.deploy(warm=0, max_replicas=1)
+    run.begin()
+    run.load("load", sessions=1, concurrency=1, session_seconds=5, dial_timeout_s=300)
+    run.end()
+    allocations = run.allocations()
+    if allocations:
+        run.outcome["worker"] = run.stack.operator(
+            "GET", f"/v1/worker-enrollment/{allocations[0]['allocation_id']}/status"
+        )
+
+
+def ramp(run):
+    """Random arrivals averaging about four concurrent sessions, against a cap of four."""
+    run.deploy(warm=1, max_replicas=4)
+    run.begin()
+    run.load(
+        "load",
+        sessions=24,
+        concurrency=16,
+        session_seconds=10,
+        dial_timeout_s=180,
+        arrival_interval_ms=2500,
+        profile={"seed": 20, "arrival": "poisson"},
+    )
+    run.end()
+
+
+def burst(run):
+    """Twelve sessions at once against one warm worker and a cap of four, then scale-down."""
+    run.deploy(warm=1, max_replicas=4)
+    run.begin()
+    run.load(
+        "load",
+        sessions=12,
+        concurrency=12,
+        session_seconds=10,
+        dial_timeout_s=180,
+        arrival_interval_ms=1000,
+        profile={"seed": 12, "arrival": "burst", "burst_size": 12},
+    )
+    run.end()
+    peak = len(run.allocations())
+    started, deadline = time.monotonic(), time.monotonic() + 600
+    while len(run.allocations()) > 1 and time.monotonic() < deadline:
+        time.sleep(5)
+    remaining = len(run.allocations())
+    run.outcome["steps"]["scale_down"] = {
+        "workers_after_load": peak,
+        "workers_after_wait": remaining,
+        "seconds_to_warm_floor": round(time.monotonic() - started, 1) if remaining <= 1 else None,
+    }
+
+
+def churn(run):
+    """Two hundred one-second sessions, eight at a time, on two workers of four slots."""
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=4)
+    run.begin()
+    run.load("load", sessions=200, concurrency=8, session_seconds=1, dial_timeout_s=60)
+    run.end()
+
+
+def long_sessions(run):
+    """Eight three-minute sessions held together on two workers of four slots."""
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=4, max_duration_s=600)
+    run.begin()
+    run.load("load", sessions=8, concurrency=8, session_seconds=180, dial_timeout_s=60)
+    run.end()
+
+
+WORKLOADS = {
+    "steady-reuse": steady,
+    "cold-start": cold_start,
+    "ramp": ramp,
+    "burst": burst,
+    "churn": churn,
+    "long-sessions": long_sessions,
+}
+
+
+def run_suite(stack, names, outcome):
+    """Run each named workload in order behind one sign-in; fill outcome in place."""
+    from report import write_report
+    from stack import log, shielded
+
+    suite = Suite(stack)
+    outcome.update(status="running", workloads={})
+    for name in names:
+        result = {"status": "running", "steps": {}}
+        outcome["workloads"][name] = result
+        run = Run(suite, name, result)
+        sampler = ProcessSampler(stack)
+        reset_postgres_statistics(stack)
+        sampler.start()
+        log(f"workload {name} starting")
+        try:
+            WORKLOADS[name](run)
+            result["status"] = "complete"
+        except KeyboardInterrupt:
+            result["status"] = "interrupted"
+            raise
+        except Exception as error:
+            result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
+            log(f"workload {name} failed: {result['error']}")
+        finally:
+            sampler.stopped.set()
+            sampler.join()
+            result["process_samples"] = sampler.samples
+            result["container_samples"] = sampler.containers
+            result["postgres_samples"] = sampler.postgres
+            with shielded():
+                if "window" in result:
+                    try:
+                        result["report"] = write_report(stack, result, run.dir, name)
+                    except Exception as error:
+                        result["report_error"] = f"{type(error).__name__}: {error}"
+                try:
+                    run.release()
+                except Exception as error:
+                    result["release_error"] = f"{type(error).__name__}: {error}"
+        log(f"workload {name} {result['status']}")
+    statuses = {w["status"] for w in outcome["workloads"].values()}
+    outcome["status"] = "complete" if statuses == {"complete"} else "partial"
+
+
+def reset_postgres_statistics(stack):
+    """Start each workload's statement statistics from zero."""
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            f"{stack.project}-postgres-1",
+            "psql",
+            "-U",
+            "sema",
+            "-d",
+            "sema",
+            "-c",
+            "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
+            "-c",
+            "SELECT pg_stat_statements_reset()",
+        ],
+        capture_output=True,
+        check=False,
+    )
