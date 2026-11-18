@@ -142,7 +142,8 @@ func Parse(data []byte) (Spec, error) {
 	}
 	spec.Path = "/"
 	spec.SessionsPerReplica = 1
-	spec.Recycle = "restart_after_session"
+	// ADR-089: an omitted recycle policy keeps the process warm between sessions.
+	spec.Recycle = "reuse"
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&spec); err != nil {

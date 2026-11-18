@@ -22,6 +22,9 @@ func fakeGateway(t *testing.T, capacity int32, mode string) (string, *atomic.Int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if held.Add(1) > capacity {
 			held.Add(-1)
+			if mode == "retry_after" {
+				w.Header().Set("Retry-After", "1")
+			}
 			http.Error(w, "app capacity unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -175,5 +178,29 @@ func TestWorkloadIsValidatedAndHashed(t *testing.T) {
 		if _, _, err := Load(path); err == nil {
 			t.Fatalf("invalid workload accepted: %s", bad)
 		}
+	}
+}
+
+// ADR-090: a capacity refusal that names a retry time is retried within the dial deadline, as
+// a production client would; one without it is reported as a refusal.
+func TestCapacityRefusalsAreRetriedAfterTheirRetryAfter(t *testing.T) {
+	url, _ := fakeGateway(t, 2, "retry_after")
+	w := workload(url)
+	w.Sessions, w.Concurrency = 4, 4
+	rs := Run(context.Background(), w, "key")
+	if o := outcomes(rs); o[OutcomeOK] != 4 {
+		t.Fatalf("outcomes %v", o)
+	}
+	retried := 0
+	for _, r := range rs {
+		if r.CapacityRetries > 0 {
+			retried++
+			if r.QueueWaitMS < 900 {
+				t.Fatalf("retried session queue wait %.0f ms does not include the Retry-After wait", r.QueueWaitMS)
+			}
+		}
+	}
+	if retried != 2 {
+		t.Fatalf("%d sessions retried, want 2", retried)
 	}
 }

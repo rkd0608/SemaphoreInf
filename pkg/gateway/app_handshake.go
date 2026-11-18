@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
@@ -38,6 +40,51 @@ type appHandshake struct {
 	browser  bool   // the credential came in the reserved subprotocol element
 	reserved string // that element as offered, answered when the app selects none
 	offered  []string
+	// maxWait is the client's admission deadline (ADR-090), from the Sema-Max-Wait-Ms header
+	// or the sema_max_wait_ms query parameter, which is not forwarded to the app.
+	maxWait time.Duration
+}
+
+const (
+	maxWaitHeader = "Sema-Max-Wait-Ms"
+	maxWaitQuery  = "sema_max_wait_ms"
+)
+
+// clientMaxWait reads the client's admission deadline. Absent means none; a malformed value
+// is refused.
+func clientMaxWait(r *http.Request) (time.Duration, *handshakeError) {
+	values := r.Header.Values(maxWaitHeader)
+	if q, ok := r.URL.Query()[maxWaitQuery]; ok {
+		values = append(values, q...)
+	}
+	if len(values) == 0 {
+		return 0, nil
+	}
+	if len(values) != 1 {
+		return 0, refuse(http.StatusBadRequest, "one admission wait allowed")
+	}
+	ms, err := strconv.ParseInt(strings.TrimSpace(values[0]), 10, 64)
+	if err != nil || ms < 1 || time.Duration(ms)*time.Millisecond > appcontrol.MaxClientWait {
+		return 0, refuse(http.StatusBadRequest, "admission wait must be 1 ms to 24 h")
+	}
+	return time.Duration(ms) * time.Millisecond, nil
+}
+
+// withoutPlatformQuery removes the platform's own parameters before the query reaches the app.
+func withoutPlatformQuery(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	parts := strings.Split(raw, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		name, _, _ := strings.Cut(part, "=")
+		if decoded, err := url.QueryUnescape(name); err == nil && decoded == maxWaitQuery {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
 }
 
 type handshakeError struct {
@@ -127,6 +174,9 @@ func parseAppHandshake(r *http.Request, allowed map[string]bool) (appHandshake, 
 		h.key, credential = bearer, bearer
 	}
 	if err := validateQuery(r.URL.RawQuery, credential); err != nil {
+		return appHandshake{}, err
+	}
+	if h.maxWait, err = clientMaxWait(r); err != nil {
 		return appHandshake{}, err
 	}
 	for _, protocol := range offered {

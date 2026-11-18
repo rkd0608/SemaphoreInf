@@ -214,6 +214,18 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted' 
 	})
 }
 
+// normalSessionEnd reports an end that leaves the app's process in a known state: the client
+// closed or went away, a session limit was reached, the organization ended it, or the gateway
+// shut down. The app sees each as a client leaving. Any other reason, including one this
+// version does not know, restarts a reused replica: when in doubt, restart (ADR-089).
+func normalSessionEnd(reason string) bool {
+	switch reason {
+	case "closed", "client_disconnected", "idle_timeout", "max_duration", "gateway_shutdown", appcontrol.EndedByOrg:
+		return true
+	}
+	return false
+}
+
 // Release ends a session exactly once. After possible upstream contact, incomplete setup
 // requires a restart even under reuse. A completed setup follows the app's recycle policy.
 func (s *Store) Release(ctx context.Context, m Member, sessionID, reason string, touched bool) error {
@@ -238,7 +250,8 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND COALESCE(attachme
 		if err != nil || state == "ended" {
 			return err
 		}
-		incomplete := state == "admitted" || reason == "handshake_failed"
+		// A reused replica restarts after incomplete setup or any abnormal end (ADR-089).
+		incomplete := state == "admitted" || reason == "handshake_failed" || !normalSessionEnd(reason)
 		if endRequested {
 			reason = appcontrol.EndedByOrg
 		}

@@ -61,7 +61,9 @@ func runDurable(command string, args []string) error {
 	hostedOrganizations := flags.Bool("hosted-organizations", false, "enable OIDC organization sign-in behind a local HTTPS proxy")
 	localRolloutApp := flags.String("local-rollout-app", "", "run the two-slot local CPU rollout worker for this organization app")
 	artifactRoot := flags.String("artifact-root", "", "operator-owned artifact store for the local API or Docker rollout worker")
-	queue := flags.Duration("queue-timeout", 2*time.Second, "admission wait before refusing")
+	queue := flags.Duration("queue-timeout", 0, "durable-gateway: optional ceiling on any admission wait; 0 waits while capacity is coming, up to the client's deadline (ADR-090)")
+	scaleReaction := flags.Duration("scale-reaction", 0, "durable-gateway: with no capacity coming, how long to let the controller start some before refusing (0: 3s)")
+	admissionTimeout := flags.Duration("admission-timeout", 0, "durable-gateway: safety bound on the whole admission wait (0: none)")
 	receiptPath := flags.String("container-receipt", "", "contained mode: provider receipt binding this container to one image and spec")
 	cluster := flags.String("cluster", "", "controller: cluster name tagged on every provider allocation")
 	network := flags.String("network", "", "controller: Docker network for allocation containers")
@@ -228,7 +230,7 @@ func runDurable(command string, args []string) error {
 	if relays != nil && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, *queue, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
 }
 
 type slotPlan struct {
@@ -734,7 +736,10 @@ func splitOrigins(value string) []string {
 	return origins
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl, queue time.Duration, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
+// admissionBounds are the durable gateway's optional admission limits (ADR-090).
+type admissionBounds struct{ queue, scaleReaction, admission time.Duration }
+
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -749,7 +754,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	if err != nil {
 		return err
 	}
-	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: queue, SessionGrants: sessionGrants}
+	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: bounds.queue, ScaleReaction: bounds.scaleReaction, SessionGrants: sessionGrants}
 	if ingressClient != nil {
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
@@ -763,7 +768,8 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	}
 	cleanupTimeout := 30 * time.Second
 	proxyConfig := gateway.AppProxyConfig{
-		Authority: authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
+		AdmissionTimeout: bounds.admission,
+		Authority:        authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
 		AllowedOrigins: allowedOrigins, Logger: slog.Default(), Metrics: appMetrics,
 	}
 	if ingressClient != nil {

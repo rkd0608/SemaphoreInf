@@ -46,6 +46,7 @@ func TestValidSpecParses(t *testing.T) {
 
 func TestDigestBindsDefaultedMeaningAndCommand(t *testing.T) {
 	input := valid()
+	input["recycle"] = "reuse" // the default (ADR-089), so omitting it keeps the identity
 	spec, err := Parse(encode(t, input))
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +127,8 @@ func TestDefaultsAndOpaqueCommand(t *testing.T) {
 	s["command"] = []string{"custom-runtime", "", "--anything=value"}
 	s["env"] = []string{"LOG_LEVEL=debug", "EMPTY=", "VALUE=a=b"}
 	spec, err := Parse(encode(t, s))
-	if err != nil || spec.Path != "/" || spec.Capacity() != 1 || !spec.RestartAfterSession() {
+	// ADR-089: an omitted recycle policy keeps the process warm between sessions.
+	if err != nil || spec.Path != "/" || spec.Capacity() != 1 || spec.RestartAfterSession() || spec.Recycle != "reuse" {
 		t.Fatalf("defaults: %+v, %v", spec, err)
 	}
 }
@@ -226,5 +228,14 @@ func TestAppSpecCodeNamesNoModelOrEngine(t *testing.T) {
 		if strings.Contains(lower, name) {
 			t.Fatalf("appspec.go mentions %q", name)
 		}
+	}
+}
+
+func TestResidentReconnectMustOptIntoRestartExplicitly(t *testing.T) {
+	s := valid()
+	delete(s, "recycle")
+	s["session"] = map[string]any{"idle_timeout_s": 30, "max_duration_s": 600, "resident_reconnect": true}
+	if _, err := Parse(encode(t, s)); err == nil || !strings.Contains(err.Error(), "restart_after_session") {
+		t.Fatalf("resident reconnect accepted the reuse default: %v", err)
 	}
 }

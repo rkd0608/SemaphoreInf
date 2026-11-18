@@ -4,12 +4,16 @@ package sessionclient
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
@@ -22,7 +26,11 @@ const (
 	StateLost    = "state_lost"
 )
 
-type UpgradeError struct{ Status int }
+type UpgradeError struct {
+	Status     int
+	Code       string
+	RetryAfter time.Duration
+}
 
 func (e UpgradeError) Error() string {
 	return fmt.Sprintf("WebSocket upgrade returned HTTP %d", e.Status)
@@ -66,14 +74,11 @@ func dialGatewayWebSocket(ctx context.Context, endpoint, credential string, prot
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	conn, response, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{
-		HTTPClient: &client, HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}}, Subprotocols: protocols,
+		HTTPClient: &client, HTTPHeader: AdmissionHeaders(ctx, "Bearer "+credential), Subprotocols: protocols,
 	})
 	if err != nil {
 		if response != nil {
-			if response.Body != nil {
-				_ = response.Body.Close()
-			}
-			return nil, nil, UpgradeError{Status: response.StatusCode}
+			return nil, nil, RefusalFrom(response)
 		}
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
@@ -110,4 +115,49 @@ func CloseOutcome(err error) (state, reason string) {
 		}
 	}
 	return Disconnected, "connection_lost"
+}
+
+// MaxWaitHeader carries the client's admission deadline to the gateway (ADR-090).
+const MaxWaitHeader = "Sema-Max-Wait-Ms"
+
+// AdmissionHeaders returns the request headers for a session upgrade: the authorization, and
+// the time left on ctx as the admission deadline, so the gateway refuses before the client
+// gives up rather than admitting a session nobody is waiting for.
+func AdmissionHeaders(ctx context.Context, authorization string) http.Header {
+	headers := make(http.Header)
+	if authorization != "" {
+		headers.Set("Authorization", authorization)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if left := time.Until(deadline) - admissionMargin; left >= time.Millisecond {
+			headers.Set(MaxWaitHeader, strconv.FormatInt(left.Milliseconds(), 10))
+		}
+	}
+	return headers
+}
+
+// admissionMargin leaves time for the upgrade response to arrive before the client's deadline.
+const admissionMargin = 500 * time.Millisecond
+
+// RefusalFrom reads a refused upgrade: its status and, for a capacity refusal, the reason
+// code and the server's Retry-After. It closes the response body.
+func RefusalFrom(response *http.Response) UpgradeError {
+	refused := UpgradeError{Status: response.StatusCode}
+	if seconds, err := strconv.Atoi(strings.TrimSpace(response.Header.Get("Retry-After"))); err == nil && seconds > 0 && seconds <= 3600 {
+		refused.RetryAfter = time.Duration(seconds) * time.Second
+	}
+	if response.Body != nil {
+		var body struct {
+			Code string `json:"code"`
+		}
+		if json.NewDecoder(io.LimitReader(response.Body, 4<<10)).Decode(&body) == nil && validRefusalCode(body.Code) {
+			refused.Code = body.Code
+		}
+		_ = response.Body.Close()
+	}
+	return refused
+}
+
+func validRefusalCode(code string) bool {
+	return code == appcontrol.CapacityBusy || code == appcontrol.CapacityStarting
 }

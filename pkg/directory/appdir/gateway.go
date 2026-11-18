@@ -18,10 +18,16 @@ import (
 // GatewayConfig configures the durable admission authority for one gateway process. It
 // serves every app in the registry (ADR-058); nothing about an app is configured here.
 type GatewayConfig struct {
-	Store         *Store
-	ID, Address   string
-	TTL, Tick     time.Duration
-	QueueTimeout  time.Duration
+	Store       *Store
+	ID, Address string
+	TTL, Tick   time.Duration
+	// QueueTimeout is an optional operator ceiling on any admission wait; zero means none.
+	// Waits are otherwise bounded by capacity actually coming and the client's deadline
+	// (ADR-090).
+	QueueTimeout time.Duration
+	// ScaleReaction is how long a session waits, with nothing coming, for the controller to
+	// start capacity before it is refused. It measures controller latency, not a queue limit.
+	ScaleReaction time.Duration
 	SessionGrants bool
 	// Ingress, when set, lets this gateway probe replicas behind a mutual TLS ingress so they
 	// become admittable. It is the same credential the proxy dials them with.
@@ -98,8 +104,8 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	if cfg.Tick <= 0 {
 		cfg.Tick = cfg.TTL / 4
 	}
-	if cfg.QueueTimeout <= 0 {
-		cfg.QueueTimeout = 2 * time.Second
+	if cfg.ScaleReaction <= 0 {
+		cfg.ScaleReaction = defaultScaleReaction
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -184,10 +190,10 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 	if err != nil {
 		return appcontrol.Lease{}, Member{}, err
 	}
-	deadline := time.Now().Add(g.cfg.QueueTimeout)
+	wait := g.newAdmissionWait(ctx, app)
 	waiter := ""
 	if claim != nil {
-		waiter, claim.queueUntil = claim.requestID, deadline
+		waiter, claim.queueUntil = claim.requestID, wait.waiterUntil()
 	}
 	defer func() {
 		if waiter != "" {
@@ -196,7 +202,11 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			_ = g.cfg.Store.RemoveWaiter(cleanup, waiter)
 		}
 	}()
+	var waiterAdded time.Time
 	for {
+		if claim != nil {
+			claim.queueUntil = wait.waiterUntil()
+		}
 		member, ok := g.current()
 		var a Admission
 		err = ErrFenced
@@ -217,8 +227,8 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			return appcontrol.Lease{}, Member{}, err
 		}
 		if errors.Is(err, errRevisionChanged) {
-			if time.Now().After(deadline) {
-				return appcontrol.Lease{}, Member{}, appcontrol.ErrCapacity
+			if refusal := wait.expired(); refusal != nil {
+				return appcontrol.Lease{}, Member{}, refusal
 			}
 			rec, spec, err = g.servingApp(ctx, tenant, app)
 			if err == nil {
@@ -259,22 +269,30 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
 			return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", err)
 		}
-		if time.Now().After(deadline) {
-			return appcontrol.Lease{}, Member{}, appcontrol.ErrCapacity
+		if refusal := wait.expired(); refusal != nil {
+			return appcontrol.Lease{}, Member{}, refusal
 		}
-		// Record demand once, so the scaler can add capacity while this session waits.
-		if waiter == "" && ok && errors.Is(err, ErrNoCapacity) {
-			id, werr := g.cfg.Store.AddWaiter(ctx, member, app, g.cfg.QueueTimeout+5*time.Second)
+		// Record demand, so the scaler can add capacity while this session waits. A long wait
+		// refreshes it before it expires.
+		if claim == nil && ok && errors.Is(err, ErrNoCapacity) && time.Since(waiterAdded) > admissionWaiterWindow/2 {
+			if waiter != "" {
+				_ = g.cfg.Store.RemoveWaiter(ctx, waiter)
+				waiter = ""
+			}
+			id, werr := g.cfg.Store.AddWaiter(ctx, member, app, admissionWaiterWindow)
 			switch {
 			case errors.Is(werr, appcontrol.ErrQueueFull):
 				return appcontrol.Lease{}, Member{}, werr
 			case errors.Is(werr, errAppUnavailable):
 				return appcontrol.Lease{}, Member{}, appcontrol.ErrUnknownApp
 			case werr == nil:
-				waiter = id
+				waiter, waiterAdded = id, time.Now()
 			case !errors.Is(werr, ErrFenced):
 				return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", werr)
 			}
+		}
+		if refusal := wait.observe(ctx); refusal != nil {
+			return appcontrol.Lease{}, Member{}, refusal
 		}
 		select {
 		case <-ctx.Done():

@@ -31,8 +31,10 @@ const (
 
 // Result is one transport attempt. A fresh reconnect has the same index and a new attempt number.
 type Result struct {
-	Index             int       `json:"index"`
-	Attempt           int       `json:"attempt"`
+	Index   int `json:"index"`
+	Attempt int `json:"attempt"`
+	// CapacityRetries counts capacity refusals retried after their Retry-After (ADR-090).
+	CapacityRetries   int       `json:"capacity_retries,omitempty"`
 	SessionID         string    `json:"session_id,omitempty"`
 	ReplacementOf     string    `json:"replacement_of,omitempty"`
 	StateLost         bool      `json:"state_lost,omitempty"`
@@ -85,21 +87,18 @@ func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssu
 	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	headers := make(http.Header)
+	authorization := ""
 	if key != "" {
-		headers.Set("Authorization", "Bearer "+key)
+		authorization = "Bearer " + key
 	}
 	conn, response, err := websocket.Dial(ctx, w.GatewayURL, &websocket.DialOptions{
-		HTTPClient: &client, HTTPHeader: headers,
+		HTTPClient: &client, HTTPHeader: sessionclient.AdmissionHeaders(ctx, authorization),
 	})
 	if err == nil {
 		return conn, response.Header.Get("X-Semaphore-Session-ID"), nil
 	}
 	if response != nil {
-		if response.Body != nil {
-			_ = response.Body.Close()
-		}
-		return nil, "", sessionclient.UpgradeError{Status: response.StatusCode}
+		return nil, "", sessionclient.RefusalFrom(response)
 	}
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
@@ -110,23 +109,45 @@ func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssu
 func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, duration time.Duration, action behavior) Result {
 	dial, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
 	defer cancel()
-	if issue != nil {
-		var err error
-		key, err = issue(dial)
-		if err != nil {
-			return r.finish(OutcomeConnectError, "session grant issuance failed")
-		}
-	}
 	r.RequestedAt = time.Now()
-	conn, id, err := dialLoadSocket(dial, w, key, issue)
-	cancel()
-	if err != nil {
-		var upgrade sessionclient.UpgradeError
-		if errors.As(err, &upgrade) && (upgrade.Status == http.StatusServiceUnavailable || upgrade.Status == http.StatusTooManyRequests) {
-			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+	var conn *websocket.Conn
+	var id string
+	for {
+		// A one-use grant is spent by a refused attempt, so each attempt issues its own.
+		credential := key
+		if issue != nil {
+			var err error
+			if credential, err = issue(dial); err != nil {
+				return r.finish(OutcomeConnectError, "session grant issuance failed")
+			}
 		}
-		return r.finish(OutcomeConnectError, err.Error())
+		var err error
+		conn, id, err = dialLoadSocket(dial, w, credential, issue)
+		if err == nil {
+			key = credential
+			break
+		}
+		var upgrade sessionclient.UpgradeError
+		if !errors.As(err, &upgrade) || (upgrade.Status != http.StatusServiceUnavailable && upgrade.Status != http.StatusTooManyRequests) {
+			return r.finish(OutcomeConnectError, err.Error())
+		}
+		// Retry a capacity refusal after its Retry-After, while the dial deadline allows.
+		deadline, _ := dial.Deadline()
+		if upgrade.RetryAfter <= 0 || time.Until(deadline) <= upgrade.RetryAfter {
+			reason := fmt.Sprintf("HTTP %d", upgrade.Status)
+			if upgrade.Code != "" {
+				reason += " " + upgrade.Code
+			}
+			return r.finish(OutcomeRefused, reason)
+		}
+		r.CapacityRetries++
+		select {
+		case <-dial.Done():
+			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+		case <-time.After(upgrade.RetryAfter):
+		}
 	}
+	cancel()
 	defer conn.CloseNow()
 	r.UpgradedAt, r.SessionID = time.Now(), id
 	if key != "" {

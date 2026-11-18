@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -88,8 +90,12 @@ type AppProxyConfig struct {
 	// AllowedOrigins lists browser origins ("https://app.example.com") permitted besides the
 	// gateway's own. Origins are checked before admission for every credential carrier.
 	AllowedOrigins []string
-	// HandshakeTimeout bounds admission, the upstream dial and the connected receipt.
+	// HandshakeTimeout bounds the upstream dial and the connected receipt after admission.
 	HandshakeTimeout time.Duration
+	// AdmissionTimeout, when positive, is a safety bound on waiting for the authority to
+	// admit. Zero leaves admission to the authority, which waits only while capacity is coming
+	// and up to the client's deadline (ADR-090).
+	AdmissionTimeout time.Duration
 	// CloseHandshakeTimeout bounds waiting for a peer to answer a relayed close frame.
 	CloseHandshakeTimeout time.Duration
 	Logger                *slog.Logger
@@ -213,12 +219,23 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, refused.reason, refused.status)
 		return
 	}
-	// One deadline covers admission, the upstream dial and the connected receipt.
+	// Admission waits only while capacity is coming, up to the client's own deadline and any
+	// operator ceiling (ADR-090). A client that gives up cancels the request.
+	waiting := ctx
+	if handshake.maxWait > 0 {
+		waiting = appcontrol.WithMaxWait(ctx, handshake.maxWait)
+	}
+	if p.cfg.AdmissionTimeout > 0 {
+		var stop context.CancelFunc
+		waiting, stop = context.WithTimeout(waiting, p.cfg.AdmissionTimeout)
+		defer stop()
+	}
+	requested := p.cfg.Metrics.startAdmission()
+	lease, err := p.admitSession(waiting, route, handshake)
+	p.cfg.Metrics.admitted(transport, err, requested)
+	// One deadline covers the upstream dial and the connected receipt after admission.
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer admitDone()
-	requested := p.cfg.Metrics.startAdmission()
-	lease, err := p.admitSession(admit, route, handshake)
-	p.cfg.Metrics.admitted(transport, err, requested)
 	if errors.Is(err, errUnauthorized) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -259,7 +276,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		upstreamURL.Scheme = "wss"
 	}
-	upstreamURL.RawQuery = r.URL.RawQuery
+	upstreamURL.RawQuery = withoutPlatformQuery(r.URL.RawQuery)
 	// Only the app's own offer travels upstream: no Authorization, cookie or reserved element.
 	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered}
 	if lease.Ingress != nil {
@@ -392,8 +409,20 @@ func (p *AppProxy) admitSession(ctx context.Context, route appRoute, h appHandsh
 	return p.cfg.Authority.Acquire(ctx, tenant, route.app)
 }
 
-// writeAdmissionError maps an admission outcome to its status. Overload asks to retry.
+// writeAdmissionError maps an admission outcome to its status. Overload asks to retry. A
+// capacity refusal says why and when, in Retry-After and a JSON body (ADR-090).
 func writeAdmissionError(w http.ResponseWriter, err error, message string) {
+	var refusal *appcontrol.CapacityRefusal
+	if errors.As(err, &refusal) {
+		seconds := max(1, int(math.Ceil(refusal.RetryAfter.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": false, "error": "app capacity unavailable", "code": refusal.Code, "retry_after_seconds": seconds,
+		})
+		return
+	}
 	code := http.StatusServiceUnavailable
 	switch {
 	case errors.Is(err, appcontrol.ErrSessionGrant):

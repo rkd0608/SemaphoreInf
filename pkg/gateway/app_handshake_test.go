@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -439,7 +440,7 @@ func TestAppProxyReadLimitEndsSessionOnBothSides(t *testing.T) {
 	}
 }
 
-// blockingAuthority never admits; only the handshake deadline can end Acquire.
+// blockingAuthority never admits; only an admission bound can end Acquire.
 type blockingAuthority struct{ testAppAuthority }
 
 func (b *blockingAuthority) Acquire(ctx context.Context, _, _ string) (appcontrol.Lease, error) {
@@ -447,10 +448,61 @@ func (b *blockingAuthority) Acquire(ctx context.Context, _, _ string) (appcontro
 	return appcontrol.Lease{}, ctx.Err()
 }
 
-func TestAppProxyHandshakeDeadlineBoundsAdmission(t *testing.T) {
+// ADR-090: the handshake timeout no longer bounds admission. An authority that admits after
+// it has passed still gets its session served.
+func TestAppProxyAdmissionMayOutlastTheHandshakeTimeout(t *testing.T) {
+	_, ok := lateAdmission(t, 0)
+	if !ok {
+		t.Fatal("admission was cut off by the handshake timeout")
+	}
+}
+
+// lateAdmission admits 1.5 s after the request, with a 1 s handshake timeout.
+func lateAdmission(t *testing.T, admissionTimeout time.Duration) (time.Duration, bool) {
+	t.Helper()
+	late := &lateAuthority{delay: 1500 * time.Millisecond}
+	proxy, err := NewAppProxy(AppProxyConfig{
+		Authority: late, HandshakeTimeout: time.Second, AdmissionTimeout: admissionTimeout,
+		Policies: []AppPolicy{{TenantID: "tenant", Token: testKey, Apps: []string{"echo"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	started := time.Now()
+	r := upgradeRequest(t, server, "")
+	r.Header.Set("Authorization", "Bearer "+testKey)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	return time.Since(started), late.admitted.Load()
+}
+
+// lateAuthority reports whether Acquire ran to its delay, then refuses with capacity, so the
+// test needs no upstream app.
+type lateAuthority struct {
+	testAppAuthority
+	delay    time.Duration
+	admitted atomic.Bool
+}
+
+func (l *lateAuthority) Acquire(ctx context.Context, _, _ string) (appcontrol.Lease, error) {
+	select {
+	case <-ctx.Done():
+		return appcontrol.Lease{}, ctx.Err()
+	case <-time.After(l.delay):
+		l.admitted.Store(true)
+		return appcontrol.Lease{}, appcontrol.ErrCapacity
+	}
+}
+
+func TestAppProxyAdmissionTimeoutBoundsAdmission(t *testing.T) {
 	b := &blockingAuthority{}
 	proxy, err := NewAppProxy(AppProxyConfig{
-		Authority: b, HandshakeTimeout: time.Second,
+		Authority: b, HandshakeTimeout: time.Second, AdmissionTimeout: time.Second,
 		Policies: []AppPolicy{{TenantID: "tenant", Token: testKey, Apps: []string{"echo"}}},
 	})
 	if err != nil {
