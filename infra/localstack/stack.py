@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
+import target  # noqa: E402
 from workloads import FAULTS, MORE_FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
 
 HOSTNAME = "api.sema.localhost"
@@ -103,7 +104,15 @@ def shielded():
 
 
 class Stack:
-    """One local stack: its run directory, generated secrets, containers and processes."""
+    """One local stack: its run directory, generated secrets, containers and processes.
+
+    It is the local target (target.Target): it allows every fault, as nothing here is shared.
+    """
+
+    name = "local"
+    faults = target.FAULTS
+    max_workers = 8
+    boot_allowance_s = 0  # local workers start in seconds
 
     def __init__(self, run_id):
         """Name the run and generate its throwaway secrets in memory."""
@@ -114,6 +123,7 @@ class Stack:
         self.project = f"sema-local-{run_id}"
         self.processes, self.launch = {}, {}
         self.origin = f"https://{HOSTNAME}:{PORTS['edge']}"
+        self.ca_bundle = self.tls / "ca.pem"
         self.api_url = f"http://127.0.0.1:{PORTS['api']}"
         # Throwaway local values, never written to disk.
         self.admin_token = secrets.token_hex(32)
@@ -640,6 +650,133 @@ class Stack:
             env=env,
             timeout=600,
         )
+
+    # -- the rest of the target interface ----------------------------------------------------
+    def sign_in(self, env=None):
+        """Sign a person in through Auth0, in a Chrome profile trusting the test CA."""
+        subprocess.run(
+            [str(self.bin), "auth", "login", "--origin", self.origin],
+            cwd=self.dir,
+            env=env or self.cli_env(),
+            check=True,
+            timeout=320,
+        )
+
+    def image_tag(self, kind, suffix=""):
+        """A fixture image reference in the local registry."""
+        return f"127.0.0.1:{PORTS['registry']}/local/{kind}:{self.run_id}{suffix}"
+
+    def publish_image(self, kind):
+        """Load the pinned fixture archive, tag it into the local registry and publish it."""
+        import re
+
+        loaded = subprocess.run(
+            ["docker", "image", "load", "--input", str(ASSETS / f"{kind}.tar")],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        images = re.findall(r"^Loaded image: (.+)$", loaded, re.M)
+        if len(images) != 1:
+            raise RuntimeError(f"fixture archive loaded {images}")
+        tag = self.image_tag(kind)
+        subprocess.run(["docker", "image", "tag", images[0], tag], check=True)
+        proof = self.dir / f"{kind}-image-proof.json"
+        published = json.loads(
+            self.cli("image", "publish", "--tag", tag, "--proof-out", str(proof))
+        )
+        return proof, published["image"]
+
+    def retag_image(self, kind, suffix):
+        """Tag the published fixture under a second name; return the new reference."""
+        tag = self.image_tag(kind, suffix)
+        subprocess.run(["docker", "image", "tag", self.image_tag(kind), tag], check=True)
+        return tag
+
+    def integrity(self):
+        """Open sessions, held slots and doubly owned resources, from the operator API."""
+        return self.operator("GET", "/v1/operator/integrity")
+
+    def allocations(self):
+        """This cluster's allocation ledger, from the operator API."""
+        return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+
+    def logs(self, component):
+        """A platform process's log file."""
+        path = self.dir / "logs" / f"{component}.log"
+        return path.read_text() if path.exists() else None
+
+    def running(self, component):
+        """Whether a platform process is running."""
+        process = self.processes.get(component)
+        return process is not None and process.poll() is None
+
+    def kill_worker(self, allocation):
+        """Lose a local worker at once, as a VM that dies takes its agent and app with it."""
+        subprocess.run(
+            ["pkill", "-9", "-f", f"prepared-worker --allocation {allocation} "], check=False
+        )
+        ids = self.docker_ids("ps", "-aq", "--filter", f"label=semaphore.agent={allocation}")
+        if ids:
+            subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, check=False)
+
+    def restart_database(self):
+        """Restart the PostgreSQL container; return how long it took."""
+        started = time.monotonic()
+        subprocess.run(
+            ["docker", "restart", f"{self.project}-postgres-1"], capture_output=True, check=True
+        )
+        return round(time.monotonic() - started, 1)
+
+    def stop_dependency(self, name):
+        """Stop object storage, the registry or the edge."""
+        if name == "storage":
+            self.kill("minio")
+        elif name in ("registry", "edge"):
+            self.docker("stop", name)
+        else:
+            raise ValueError(f"unknown dependency {name}")
+
+    def start_dependency(self, name):
+        """Start a stopped dependency and wait until it answers."""
+        if name == "storage":
+            self.restart("minio")
+            url, context = f"http://127.0.0.1:{PORTS['minio']}/minio/health/live", None
+        elif name == "registry":
+            self.docker("start", "registry")
+            url, context = f"http://127.0.0.1:{PORTS['registry']}/v2/", None
+        elif name == "edge":
+            self.docker("start", "edge")
+            url, context = self.origin + "/", self.tls_context()
+        else:
+            raise ValueError(f"unknown dependency {name}")
+        self.wait(name, lambda: self.reachable(url, context), timeout=60)
+
+    def prometheus_url(self):
+        """The run's Prometheus."""
+        return f"http://127.0.0.1:{PORTS['prometheus']}"
+
+    def sampler(self):
+        """Samples of this run's processes, containers and PostgreSQL."""
+        from local_observe import ProcessSampler
+
+        return ProcessSampler(self)
+
+    def reset_database_statistics(self):
+        """Start statement statistics from zero, through the operator API."""
+        target.statements_reset(self)
+
+    def database_top(self):
+        """The statements with the most execution time, through the operator API."""
+        return target.statements_top(self)
+
+    def cloud_metrics(self, start, end):
+        """No cloud underneath the local stack."""
+        return None
+
+    def describe(self):
+        """The local machine: everything on this Mac, workers as local processes."""
+        return {"machine": "local Mac", "workers": "local processes, Docker apps"}
 
     # -- down -------------------------------------------------------------------------------
     def down(self):

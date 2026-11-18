@@ -247,4 +247,26 @@ func TestPgTenantSessionAndReportingIsolation(t *testing.T) {
 	if code, _, body := call(t, handler, http.MethodGet, allocations, admin, nil); code != http.StatusOK {
 		t.Fatalf("operator allocation query: %d %s", code, body)
 	}
+	// The integrity read is operator-only too: it counts sessions across every tenant.
+	const integrity = "/v1/operator/integrity"
+	if code, _, _ := call(t, handler, http.MethodGet, integrity, keys[0], nil); code != http.StatusUnauthorized {
+		t.Fatalf("tenant access to operator integrity: %d", code)
+	}
+	code, _, body := call(t, handler, http.MethodGet, integrity, admin, nil)
+	var settled struct{ Data appdir.PlatformIntegrity }
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &settled) != nil || settled.Data != (appdir.PlatformIntegrity{}) {
+		t.Fatalf("operator integrity after settled sessions: %d %s", code, body)
+	}
+	// Statement statistics are operator-only: query shapes describe every tenant's traffic.
+	const statements = "/v1/operator/database/statements"
+	for _, path := range []string{statements, statements + "/reset"} {
+		method := map[bool]string{true: http.MethodPost, false: http.MethodGet}[strings.HasSuffix(path, "/reset")]
+		if code, _, _ := call(t, handler, method, path, keys[0], nil); code != http.StatusUnauthorized {
+			t.Fatalf("tenant access to %s: %d", path, code)
+		}
+		// Either the extension answers, or the read says it is not loaded: never a 500.
+		if code, _, body := call(t, handler, method, path, admin, nil); code != http.StatusOK && code != http.StatusConflict {
+			t.Fatalf("operator %s: %d %s", path, code, body)
+		}
+	}
 }

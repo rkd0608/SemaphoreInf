@@ -43,13 +43,21 @@ def temporary_aws_session() -> bool:
     return result.returncode == 0 and bool(json.loads(result.stdout).get("SessionToken"))
 
 
+# A W0 packet runs its two fixtures on one worker; a suite packet runs the load harness's
+# workloads on several (Plan 20 phase 5). Each kind has its own run prefix and window.
+KINDS = {"aws-staging-w0": ("w0", "w0"), "aws-staging-suite": ("s5", "w1")}
+HARNESS_SOURCES = {"infra/localstack/target.py", "infra/localstack/staging_target.py"}
+
+
 def validate(plan: dict, inputs: Path) -> None:
     """Refuse drift before obtaining credentials or creating resources."""
-    if plan.get("kind") != "aws-staging-w0" or plan.get("plan_sha256") != plan_digest(plan):
-        raise ValueError("a frozen W0 packet is required")
+    if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
+        raise ValueError("a frozen W0 or suite packet is required")
+    suite = plan["kind"] == "aws-staging-suite"
+    prefix, window = KINDS[plan["kind"]]
     config = plan["inputs"]
-    if not re.fullmatch(r"w0-[a-z0-9-]{2,27}", config["run_id"]):
-        raise ValueError("use a unique W0 run identifier")
+    if not re.fullmatch(rf"{prefix}-[a-z0-9-]{{2,27}}", config["run_id"]):
+        raise ValueError("use a unique run identifier for the packet kind")
     if not 600 <= plan["max_wall_clock_s"] <= 4 * 3600:
         raise ValueError("set a W0 deadline from 10 minutes to four hours")
     if config["terraform"]["run_id"] != config["run_id"] or any(
@@ -58,7 +66,11 @@ def validate(plan: dict, inputs: Path) -> None:
         raise ValueError("Terraform identity and window must match the packet")
     tf = config["terraform"]
     capacity = config["capacity"]
+    if capacity.get("window") != window:
+        raise ValueError("frozen capacity window does not match the packet kind")
     expected_capacity = resolve(
+        window=window,
+        worker_count=capacity["peak_worker_count"] if suite else None,
         standard_vcpus=capacity["standard_vcpu_budget"],
         gateway_count=tf["gateway_count"],
         service_type=tf["service_instance_type"],
@@ -95,6 +107,8 @@ def validate(plan: dict, inputs: Path) -> None:
                 raise ValueError(f"W0 source or artifact drift: {name}")
     names = set()
     for transport, fixture in plan["fixtures"].items():
+        if suite:
+            break  # the suite's workloads write their own specs and load profiles
         workload = json.loads((inputs / fixture["workload"]).read_text())
         if workload["sessions"] != 1 or workload["concurrency"] != 1:
             raise ValueError("W0 accepts one client session per fixture")
@@ -132,7 +146,7 @@ def validate(plan: dict, inputs: Path) -> None:
             "infra/validation/ec2_run.py",
         }
         <= plan["sources"].keys()
-    ):
+    ) or (suite and not HARNESS_SOURCES <= plan["sources"].keys()):
         raise ValueError("the runner sources must be pinned")
 
 

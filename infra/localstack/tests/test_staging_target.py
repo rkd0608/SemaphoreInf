@@ -1,0 +1,193 @@
+"""The staging target against a recording runner: no AWS calls (Plan 20 phase 5)."""
+
+import json
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+import cloudwatch  # noqa: E402
+import target  # noqa: E402
+import workloads  # noqa: E402
+from staging_target import Enroller, StagingTarget  # noqa: E402
+
+ROOT = HERE.parents[1]
+
+
+class Runner:
+    """Records what the target asks of the W0 StagingRun."""
+
+    def __init__(self, work):
+        self.run_id, self.region, self.work = "s5-test", "us-east-1", work
+        self.origin = "https://api.example.test"
+        self.cli, self.docker = Path("/bin/false"), work / "docker"
+        self.inputs = {
+            "capacity": {
+                "peak_worker_count": 3,
+                "service_instance_type": "t2.small",
+                "relay_instance_type": "t2.small",
+                "worker_instance_type": "t2.small",
+                "gateway_count": 2,
+            },
+            "terraform": {"postgres_instance_class": "db.t4g.medium", "postgres_version": "17.10"},
+        }
+        self.outputs = {
+            "services": {
+                name: {"instance_id": f"i-{name}"}
+                for name in ("api", "controller", "gateway-a", "gateway-b")
+            },
+            "turn_instance_id": "i-turn",
+            "target_groups": {"public-gateway": "arn:tg"},
+        }
+        self.calls, self.ledger, self.instances = [], [], {}
+
+    def operator(self, *args):
+        self.calls.append(("operator", *args))
+        if args[0] == "call" and args[2].startswith("/v1/operator/allocations"):
+            return json.dumps({"ok": True, "data": self.ledger})
+        return json.dumps({"ok": True, "data": {"open_sessions": 0}})
+
+    def ssm(self, instance, command, timeout=900):
+        self.calls.append(("ssm", instance, command))
+        return "active\n"
+
+    def aws(self, *args, **_):
+        self.calls.append(("aws", *args))
+        return "{}"
+
+    def worker_instance(self, allocation):
+        return self.instances.get(allocation, "")
+
+    def wait_online(self, instance):
+        self.calls.append(("wait_online", instance))
+
+
+@pytest.fixture
+def staging(tmp_path):
+    return StagingTarget(Runner(tmp_path))
+
+
+def test_operator_calls_go_through_the_api_host_allowlist(staging):
+    assert staging.integrity() == {"open_sessions": 0}
+    staging.operator("PUT", "/v1/operator/orgs/o/session-limits", {"app": "a", "max_held": 1})
+    calls = [c for c in staging.runner.calls if c[0] == "operator"]
+    assert calls[0] == ("operator", "call", "GET", "/v1/operator/integrity")
+    assert calls[1][:4] == ("operator", "call", "PUT", "/v1/operator/orgs/o/session-limits")
+    assert json.loads(calls[1][4]) == {"app": "a", "max_held": 1}
+
+
+def test_faults_reach_the_right_host_unit_instance_and_database(staging):
+    runner = staging.runner
+    staging.kill(target.GATEWAY)
+    staging.restart(target.GATEWAY)
+    staging.kill(target.RELAY)
+    kill, start, relay = (c for c in runner.calls if c[0] == "ssm")
+    assert kill[1] == "i-gateway-a" and "kill -9" in kill[2] and "stop sema-stage" in kill[2]
+    assert start[1] == "i-gateway-a" and "systemctl start sema-stage.service" in start[2]
+    assert relay[1] == "i-turn" and "sema-turn.service" in relay[2]
+    with pytest.raises(target.Unsupported):
+        staging.restart(target.CONTROLLER, extra_env={"SEMA_LOCAL_WORKER_FAULTS": "no-enroll"})
+    runner.instances["alloc-1"] = "i-worker"
+    staging.kill_worker("alloc-1")
+    assert ("aws", "ec2", "terminate-instances", "--instance-ids", "i-worker") in runner.calls
+    with pytest.raises(RuntimeError):
+        staging.kill_worker("alloc-gone")
+    staging.restart_database()
+    reboot = next(c for c in runner.calls if c[:3] == ("aws", "rds", "reboot-db-instance"))
+    assert "--force-failover" in reboot and "s5-test-db" in reboot
+
+
+def test_staging_skips_the_faults_aws_runs_for_it(staging, monkeypatch):
+    for dependency in ("storage", "registry", "edge"):
+        with pytest.raises(target.Unsupported):
+            staging.stop_dependency(dependency)
+    outcome = {}
+    names = ["storage-outage", "registry-outage", "edge-outage", "ec2-timing", "never-enroll"]
+    monkeypatch.setattr(staging, "reset_database_statistics", lambda: None)
+    workloads.run_suite(staging, names, outcome)
+    assert {w["status"] for w in outcome["workloads"].values()} == {"skipped"}
+    assert not [c for c in staging.runner.calls if c[0] in ("ssm", "aws")]
+
+
+def test_enroller_relays_each_running_worker_once_and_times_it(staging):
+    runner = staging.runner
+    runner.ledger = [
+        {"allocation_id": "alloc-a", "app": "x", "state": "running"},
+        {"allocation_id": "alloc-b", "app": "x", "state": "intent"},
+    ]
+    runner.instances["alloc-a"] = "i-a"
+    enroller = Enroller(staging, poll_s=0.01)
+    enroller.start()
+    deadline = time.monotonic() + 5
+    while not enroller.handled.get("alloc-a", {}).get("enrolled_at"):
+        assert time.monotonic() < deadline, enroller.handled
+        time.sleep(0.01)
+    time.sleep(0.05)  # several more passes over the same ledger
+    enroller.stop()
+    enrolls = [c for c in runner.calls if c[:2] == ("operator", "enroll")]
+    assert enrolls == [("operator", "enroll", "alloc-a", "i-a")]
+    record = json.loads((staging.dir / "enrollments.json").read_text())[0]
+    assert record["instance_id"] == "i-a"
+    assert record["seen_at"] <= record["ssm_online_at"] <= record["enrolled_at"]
+    assert "alloc-b" not in enroller.handled
+
+
+def test_cloudwatch_summarises_each_series_and_says_when_there_is_none(staging):
+    runner = staging.runner
+    start = datetime(2026, 11, 18, tzinfo=UTC)
+
+    def aws(*args, **_):
+        if args[0] == "elbv2":
+            arn = "arn:aws:elasticloadbalancing:us-east-1:1:loadbalancer/app/s5/abc"
+            return json.dumps({"TargetGroups": [{"LoadBalancerArns": [arn]}]})
+        queries = json.loads(args[args.index("--metric-data-queries") + 1])
+        results = [
+            {"Label": q["Label"], "Values": [1.0, 3.0] if "rds" in q["Label"] else []}
+            for q in queries
+        ]
+        dimension = next(q for q in queries if q["Label"].startswith("alb"))
+        assert dimension["MetricStat"]["Metric"]["Dimensions"][0]["Value"] == "app/s5/abc"
+        return json.dumps({"MetricDataResults": results})
+
+    runner.aws = aws
+    out = cloudwatch.collect(runner, staging, start, start + timedelta(minutes=10))
+    assert out["rds CPUUtilization (Average)"] == {"avg": 2.0, "max": 3.0, "points": 2}
+    assert out["ec2 controller CPUCreditBalance (Minimum)"] == "no data points in the window"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["call", "DELETE", "/v1/operator/integrity"],
+        ["call", "GET", "/v1/orgs/o/apps"],
+        ["call", "GET", "/v1/operator/x;rm -rf /"],
+        ["call", "GET", "/v1/operator/$(id)"],
+    ],
+)
+def test_operator_script_refuses_calls_outside_the_operator_api(args):
+    done = subprocess.run(
+        ["sh", str(ROOT / "infra/staging/operator.sh"), *args],
+        capture_output=True,
+        text=True,
+        env={"SEMA_APP_ADMIN_TOKEN": "x" * 32, "PATH": "/usr/bin:/bin"},
+        check=False,
+    )
+    assert done.returncode == 2, done.stderr
+
+
+def test_operator_script_passes_an_allowed_call_to_the_local_api():
+    # Nothing listens on the API port here, so an allowed call fails in curl, not the checks.
+    done = subprocess.run(
+        ["sh", str(ROOT / "infra/staging/operator.sh"), "call", "GET", "/v1/operator/integrity"],
+        capture_output=True,
+        text=True,
+        env={"SEMA_APP_ADMIN_TOKEN": "x" * 32, "PATH": "/usr/bin:/bin"},
+        check=False,
+    )
+    assert done.returncode not in (0, 2) and "curl" in done.stderr, done.stderr

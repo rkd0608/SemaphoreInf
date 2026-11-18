@@ -1,0 +1,475 @@
+"""The AWS staging target: the same workloads against the hosted topology (Plan 20 phase 5).
+
+It drives a W0 StagingRun for the environment's life: Terraform apply, the worker image, the
+role boot, and verified teardown. Customer calls go through the public origin; operator calls
+run on the API host through Systems Manager (infra/staging/operator.sh). Faults are real cloud
+events: a worker instance terminated, a service killed on its host, RDS rebooted with failover.
+Outages of S3, ECR and the load balancer are not allowed: AWS runs those.
+
+Observation:
+- each service's own metrics, scraped by a local Prometheus through Systems Manager port
+  forwards (no infrastructure change);
+- CloudWatch for RDS, the load balancer and every instance (including t2 CPU credits);
+- the database's slowest statements through the operator API;
+- each worker's launch, Systems Manager registration and enrollment times.
+
+On EC2 nothing enrolls a new worker by itself: an operator runs worker-relay for it. The
+enroller here does that for every worker the controller starts, as the W0 runner does for its
+one worker (finding recorded in Plan 20).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import target as caps
+from target import Unsupported
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infra/validation"))
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PROMETHEUS_IMAGE = "prom/prometheus:v3.5.0"
+SERVICE_UNIT, RELAY_UNIT = "sema-stage.service", "sema-turn.service"
+SERVICE_METRICS_PORT = 9100
+# The services and the relay, by the component names workloads use on every target.
+SERVICES = ("api", "gateway-a", "gateway-b", "controller")
+
+
+def free_port() -> int:
+    """A free loopback TCP port for a port forward."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Enroller(threading.Thread):
+    """Relays enrollment for every worker the controller starts, and times each step."""
+
+    def __init__(self, staging: StagingTarget, poll_s: float = 5):
+        """Watch the staging ledger every poll_s seconds."""
+        super().__init__(daemon=True)
+        self.staging, self.poll_s = staging, poll_s
+        self.stopped = threading.Event()
+        self.handled: dict[str, dict] = {}
+        self.lock = threading.Lock()
+
+    def run(self):
+        """Watch the ledger; start one relay per new running allocation."""
+        while not self.stopped.wait(self.poll_s):
+            try:
+                ledger = self.staging.allocations()
+            except Exception as error:  # a transient operator call; try again next pass
+                self.note("ledger", {"error": f"{type(error).__name__}: {str(error)[-200:]}"})
+                continue
+            for row in ledger:
+                allocation = row["allocation_id"]
+                if row["state"] != "running" or allocation in self.handled:
+                    continue
+                record = {"allocation_id": allocation, "app": row["app"], "seen_at": now()}
+                with self.lock:
+                    self.handled[allocation] = record
+                threading.Thread(target=self.enroll, args=(record,), daemon=True).start()
+
+    def enroll(self, record):
+        """Find the worker's instance, wait for Systems Manager, then relay its enrollment."""
+        runner = self.staging.runner
+        allocation = record["allocation_id"]
+        try:
+            instance = ""
+            while not instance and not self.stopped.is_set():
+                instance = runner.worker_instance(allocation)
+                if not instance:
+                    time.sleep(self.poll_s)
+            record.update(instance_id=instance, instance_found_at=now())
+            runner.wait_online(instance)
+            record["ssm_online_at"] = now()
+            runner.operator("enroll", allocation, instance)
+            record["enrolled_at"] = now()
+        except Exception as error:
+            record["error"] = f"{type(error).__name__}: {str(error)[-300:]}"
+        self.save()
+
+    def note(self, key, value):
+        """Record a ledger read problem alongside the enrollments."""
+        with self.lock:
+            self.handled.setdefault(f"_{key}", {}).update(value)
+
+    def save(self):
+        """Write every worker's enrollment timeline into the run directory."""
+        with self.lock:
+            rows = [dict(v) for k, v in self.handled.items() if not k.startswith("_")]
+        (self.staging.dir / "enrollments.json").write_text(json.dumps(rows, indent=2))
+
+    def stop(self):
+        """Stop watching and write the final timelines."""
+        self.stopped.set()
+        self.save()
+
+
+class Metrics:
+    """A local Prometheus scraping each service through a Systems Manager port forward."""
+
+    def __init__(self, staging: StagingTarget):
+        """Choose the local Prometheus port and container name."""
+        self.staging = staging
+        self.forwards: dict[str, tuple[subprocess.Popen, int]] = {}
+        self.container = f"sema-staging-prometheus-{staging.run_id}"
+        self.port = free_port()
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def start(self):
+        """Open one forward per service host, then start Prometheus on them."""
+        if subprocess.run(["which", "session-manager-plugin"], capture_output=True).returncode:
+            raise RuntimeError(
+                "staging metrics need the AWS Session Manager plugin: "
+                "brew install --cask session-manager-plugin"
+            )
+        for name in SERVICES:
+            if name not in self.staging.runner.outputs["services"]:
+                continue  # one gateway
+            local = free_port()
+            parameters = json.dumps(
+                {"portNumber": [str(SERVICE_METRICS_PORT)], "localPortNumber": [str(local)]}
+            )
+            log = (self.staging.dir / f"forward-{name}.log").open("ab")
+            process = subprocess.Popen(
+                [
+                    "aws",
+                    "--region",
+                    self.staging.runner.region,
+                    "ssm",
+                    "start-session",
+                    "--target",
+                    self.staging.instance(name),
+                    "--document-name",
+                    "AWS-StartPortForwardingSession",
+                    "--parameters",
+                    parameters,
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            self.forwards[name] = (process, local)
+        config = self.staging.dir / "prometheus.yml"
+        config.write_text(
+            "global:\n  scrape_interval: 5s\n  evaluation_interval: 5s\n"
+            "scrape_configs:\n  - job_name: platform\n    static_configs:\n"
+            + "".join(
+                f"      - targets: ['host.docker.internal:{local}']\n"
+                f"        labels: {{component: {name}}}\n"
+                for name, (_, local) in self.forwards.items()
+            )
+        )
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                self.container,
+                "--label",
+                f"semaphore.staging={self.staging.run_id}",
+                "--add-host",
+                "host.docker.internal:host-gateway",
+                "-p",
+                f"127.0.0.1:{self.port}:9090",
+                "-v",
+                f"{config}:/etc/prometheus/prometheus.yml:ro",
+                PROMETHEUS_IMAGE,
+            ],
+            capture_output=True,
+            check=True,
+        )
+
+    def stop(self):
+        """Close the forwards and remove the Prometheus container."""
+        for process, _ in self.forwards.values():
+            if process.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, 15)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=10)
+        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
+
+    def left(self):
+        """What is still running: forwards and the container (empty after stop)."""
+        alive = [name for name, (process, _) in self.forwards.items() if process.poll() is None]
+        listed = subprocess.run(
+            ["docker", "ps", "-aq", "--filter", f"name={self.container}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+        return {"forwards": alive, "prometheus": listed}
+
+
+def now():
+    """The current UTC time in ISO form."""
+    return datetime.now(UTC).isoformat()
+
+
+class StagingTarget:
+    """The hosted staging topology as a target (target.Target)."""
+
+    name = "staging"
+    # EC2 boot, Systems Manager registration and enrollment: minutes, not seconds.
+    boot_allowance_s = 360
+    faults = frozenset(
+        {
+            caps.KILL_WORKER,
+            caps.RESTART_GATEWAY,
+            caps.RESTART_CONTROLLER,
+            caps.RESTART_DATABASE,
+            caps.RESTART_RELAY,
+        }
+    )
+
+    def __init__(self, runner):
+        """Wrap a StagingRun built from a frozen suite packet."""
+        self.runner = runner
+        self.run_id = runner.run_id
+        self.dir = runner.work
+        self.origin = runner.origin
+        self.ca_bundle = None  # the API certificate is public (ACM)
+        self.max_workers = runner.inputs["capacity"]["peak_worker_count"]
+        self.enroller = Enroller(self)
+        self.metrics = Metrics(self)
+        self.started = False
+
+    # -- lifecycle -------------------------------------------------------------------------
+    def up(self):
+        """Apply the topology, bake the worker image, boot the roles, start observing."""
+        print("staging: applying infrastructure", file=sys.stderr, flush=True)
+        self.runner.stage("infrastructure", self.runner.infrastructure)
+        self.started = True
+        print("staging: baking the worker image", file=sys.stderr, flush=True)
+        self.runner.stage("worker_ami", self.runner.ami)
+        print("staging: booting the relay, API, gateways and controller", file=sys.stderr)
+        self.runner.stage("role_startup", self.runner.boot)
+        self.enroller.start()
+        self.metrics.start()
+
+    def down(self):
+        """Stop observing, then the runner's verified teardown of every AWS resource."""
+        self.enroller.stop()
+        self.metrics.stop()
+        teardown = self.runner.teardown() if self.started else {"verified_empty": True}
+        left = self.metrics.left()
+        if any(left.values()):
+            teardown = {**teardown, "verified_empty": False, "local_left": left}
+        return teardown
+
+    # -- the customer side -----------------------------------------------------------------
+    def cli_env(self, profile="", **extra):
+        """A person's CLI environment: the public origin and a Chrome profile per person."""
+        suffix = f"-{profile}" if profile else ""
+        browser = self.dir / f"chrome-signin{suffix}.sh"
+        if not browser.exists():
+            browser.write_text(
+                "#!/bin/sh\n"
+                f'exec "{CHROME}" --user-data-dir="{self.dir}/chrome{suffix}" --no-first-run '
+                '--no-default-browser-check "$1"\n'
+            )
+            browser.chmod(0o700)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SEMA_", "TF_VAR_"))}
+        env.update(
+            SEMA_API_URL=self.origin,
+            BROWSER=str(browser),
+            DOCKER_CONFIG=str(self.runner.docker),
+            **({"SEMA_CLI_PROFILE": profile} if profile else {}),
+            **extra,
+        )
+        return env
+
+    def cli(self, *args, env=None, timeout=600):
+        """Run the frozen CLI against the public origin."""
+        result = subprocess.run(
+            [str(self.runner.cli), *args],
+            cwd=self.dir,
+            env=env or self.cli_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"sema-app {args[0]} {args[1] if len(args) > 1 else ''} exited "
+                f"{result.returncode}: {result.stderr.strip()[-600:]}"
+            )
+        return result.stdout
+
+    def api(self, *args, env=None):
+        """Run a CLI command with JSON output and return its data."""
+        return json.loads(self.cli(*args, "--output", "json", env=env))["data"]
+
+    def sign_in(self, env=None):
+        """Sign a person in through Auth0 in their own Chrome profile."""
+        subprocess.run(
+            [str(self.runner.cli), "auth", "login", "--origin", self.origin],
+            cwd=self.dir,
+            env=env or self.cli_env(),
+            check=True,
+            timeout=320,
+        )
+
+    def publish_image(self, kind):
+        """Push the pinned fixture to the run's ECR repository and publish it."""
+        fixture = self.runner.plan["fixtures"][kind]
+        return self.runner.publish(fixture, f"{self.run_id}-{kind}")
+
+    def load_browser(self):
+        """Chrome for the WebRTC load driver; the API certificate is public."""
+        wrapper = self.dir / "chrome-load.sh"
+        if not wrapper.exists():
+            wrapper.write_text(f'#!/bin/sh\nexec "{CHROME}" "$@"\n')
+            wrapper.chmod(0o700)
+        return wrapper
+
+    # -- the operator side -----------------------------------------------------------------
+    def operator(self, method, path, body=None):
+        """One operator endpoint, called on the API host with its admin token."""
+        args = ["call", method, path] + ([json.dumps(body)] if body is not None else [])
+        return json.loads(self.runner.operator(*args))["data"]
+
+    def prepare(self, org, app, revision):
+        """Prepare a revision on the API host, as the operator does."""
+        self.runner.operator("prepare", org, app, revision)
+
+    def integrity(self):
+        """Open sessions, held slots and doubly owned resources."""
+        return self.operator("GET", "/v1/operator/integrity")
+
+    def allocations(self):
+        """The run's allocation ledger, with release reasons."""
+        return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+
+    def instance(self, component):
+        """The EC2 instance that runs a component."""
+        if component == caps.RELAY:
+            return self.runner.outputs["turn_instance_id"]
+        return self.runner.outputs["services"][component]["instance_id"]
+
+    @staticmethod
+    def unit(component):
+        """The systemd unit that runs a component."""
+        return RELAY_UNIT if component == caps.RELAY else SERVICE_UNIT
+
+    def logs(self, component):
+        """The component's journal for this run, from its host."""
+        unit = self.unit(component)
+        return self.runner.ssm(
+            self.instance(component),
+            f"journalctl -u {unit} --no-pager -o cat | tail -n 5000",
+            timeout=120,
+        )
+
+    def running(self, component):
+        """Whether the component's unit is active on its host."""
+        out = self.runner.ssm(
+            self.instance(component),
+            f"systemctl is-active {self.unit(component)} || true",
+            timeout=60,
+        )
+        return out.strip() == "active"
+
+    # -- faults ----------------------------------------------------------------------------
+    def kill(self, component):
+        """Crash the component on its host (SIGKILL), and keep it down until restarted.
+
+        The unit restarts on failure, so it is stopped right after: either the pending
+        restart is cancelled or the restarted process is stopped. The first exit is a crash.
+        """
+        unit = self.unit(component)
+        script = (
+            f"pid=$(systemctl show -p MainPID --value {unit}); "
+            f'[ "$pid" -gt 0 ] && kill -9 "$pid"; systemctl stop {unit}'
+        )
+        self.runner.ssm(self.instance(component), script, timeout=120)
+
+    def restart(self, component, extra_args=(), extra_env=None):
+        """Start a killed component with its deployed settings and wait until active."""
+        if extra_args or extra_env:
+            raise Unsupported("staging services restart only with their deployed settings")
+        unit = self.unit(component)
+        self.runner.ssm(
+            self.instance(component),
+            f"systemctl start {unit} && for i in $(seq 60); do "
+            f"systemctl is-active --quiet {unit} && exit 0; sleep 1; done; exit 1",
+            timeout=120,
+        )
+
+    def kill_worker(self, allocation):
+        """Terminate the worker's instance, as a VM that dies takes its agent and app."""
+        instance = self.runner.worker_instance(allocation)
+        if not instance:
+            raise RuntimeError(f"no running instance for allocation {allocation}")
+        self.runner.aws("ec2", "terminate-instances", "--instance-ids", instance)
+
+    def restart_database(self):
+        """Reboot RDS with a Multi-AZ failover; return the time until it is available."""
+        started = time.monotonic()
+        identifier = f"{self.run_id}-db"
+        self.runner.aws(
+            "rds", "reboot-db-instance", "--db-instance-identifier", identifier, "--force-failover"
+        )
+        self.runner.aws(
+            "rds", "wait", "db-instance-available", "--db-instance-identifier", identifier
+        )
+        return round(time.monotonic() - started, 1)
+
+    def stop_dependency(self, name):
+        """Managed services cannot be stopped."""
+        raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+
+    def start_dependency(self, name):
+        """Managed services cannot be stopped."""
+        raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+
+    # -- observation -----------------------------------------------------------------------
+    def prometheus_url(self):
+        """The local Prometheus that scrapes the staging services."""
+        return self.metrics.url
+
+    def sampler(self):
+        """No host sampler: services and CloudWatch report resources."""
+        return None  # services report their own CPU and memory; CloudWatch has the hosts
+
+    def reset_database_statistics(self):
+        """Reset RDS statement statistics through the operator API."""
+        caps.statements_reset(self)
+
+    def database_top(self):
+        """RDS's slowest statements through the operator API."""
+        return caps.statements_top(self)
+
+    def cloud_metrics(self, start, end):
+        """CloudWatch over the window: RDS, the load balancer and every instance."""
+        from cloudwatch import collect
+
+        return collect(self.runner, self, start, end)
+
+    def describe(self):
+        """The instance types, counts and database the numbers ran on."""
+        capacity = self.runner.inputs["capacity"]
+        tf = self.runner.inputs["terraform"]
+        return {
+            "region": self.runner.region,
+            "service_type": capacity["service_instance_type"],
+            "relay_type": capacity["relay_instance_type"],
+            "worker_type": capacity["worker_instance_type"],
+            "workers": capacity["peak_worker_count"],
+            "gateways": capacity["gateway_count"],
+            "database": tf["postgres_instance_class"],
+            "postgres": tf["postgres_version"],
+        }

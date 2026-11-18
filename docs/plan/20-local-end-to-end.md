@@ -169,7 +169,40 @@ numbers compare directly. Every paid window needs the user's explicit approval f
 - **The workloads assume local access**: `stack.sql` reads PostgreSQL directly, and faults
   stop Docker containers and kill processes.
 
-### Build first (free, local)
+### Built 2026-11-18
+
+The harness runs against a **target** ([target.py](../../infra/localstack/target.py)). Local
+and staging are its two implementations. A later production target would allow load,
+the read-only checks and observation, but no faults.
+
+- Workloads call only the target. Each fault workload declares the capability it needs and is
+  skipped, with the reason, on a target that does not allow it. App caps are clamped to the
+  target's worker count, and waits get its boot allowance (6 minutes on staging).
+- The checks after load are operator reads that work without database access:
+  - `GET /v1/operator/integrity`: open sessions, held slots, doubly owned resources.
+  - `GET /v1/operator/database/statements` and `POST .../reset`: the slowest statements,
+    or 409 when `pg_stat_statements` is not loaded.
+  - The allocation listing also gives each allocation's release reason.
+- [staging_target.py](../../infra/localstack/staging_target.py) drives the W0 `StagingRun`
+  (apply, worker image, boot, verified teardown).
+  - Operator calls go through an allowlisted `call` in `operator.sh`.
+  - Faults: an instance terminated, a unit killed on its host, an RDS reboot with failover.
+  - Metrics: Prometheus through Systems Manager port forwards, which needs the Session
+    Manager plugin. CloudWatch covers RDS, the load balancer and every instance, including t2
+    CPU credits. Each worker's launch, registration and enrollment are timed.
+- `staging_freeze.py --suite` freezes a packet for three `t2.small` workers and two gateways in
+  8 vCPUs, pinning the harness. [staging_suite.py](../../infra/localstack/staging_suite.py)
+  validates the packet offline, and with `--run` creates staging, runs the workloads and tears
+  down.
+
+**Finding, 2026-11-18: nothing enrolls an EC2 worker by itself.** An operator runs
+`worker-relay` (Systems Manager) for each new worker. The local provider relays its own
+workers; the EC2 provider does not. In production a scale-up would wait unenrolled until the
+provision grace released it. This is how the W0 runs got stuck. The staging target relays in
+the background, as the W0 runner did by hand. The platform fix (the controller relays, or a
+cloud-neutral enrollment path) is open.
+
+### Build first (free, local): the original plan
 
 1. **A staging stack adapter.** It gives `workloads.py` the same interface as the local
    `Stack`, backed by staging:

@@ -1,4 +1,7 @@
-"""Build one run's report from Prometheus, the load report, process samples and PostgreSQL."""
+"""Build one run's report from Prometheus, the load report, samples and database statistics.
+
+Every source comes from the target, so local and staging reports have the same shape.
+"""
 
 import json
 import statistics
@@ -6,32 +9,18 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
-PG_TOP = """
-SELECT round(total_exec_time::numeric, 1) AS total_ms, calls,
-       round(mean_exec_time::numeric, 3) AS mean_ms, round(max_exec_time::numeric, 1) AS max_ms,
-       left(regexp_replace(query, '\\s+', ' ', 'g'), 160) AS query
-FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'sema')
-ORDER BY total_exec_time DESC LIMIT 15
-"""
-
 
 def prometheus(stack, query, at):
-    """Run one instant PromQL query at a Unix time."""
-    from stack import PORTS
-
+    """Run one instant PromQL query at a Unix time against the target's Prometheus."""
     params = urllib.parse.urlencode({"query": query, "time": at})
-    url = f"http://127.0.0.1:{PORTS['prometheus']}/api/v1/query?{params}"
+    url = f"{stack.prometheus_url()}/api/v1/query?{params}"
     with urllib.request.urlopen(url, timeout=30) as response:
         return json.loads(response.read())["data"]["result"]
 
 
 def metadata(stack):
     """Return Prometheus metric metadata by metric name."""
-    from stack import PORTS
-
-    with urllib.request.urlopen(
-        f"http://127.0.0.1:{PORTS['prometheus']}/api/v1/metadata", timeout=30
-    ) as r:
+    with urllib.request.urlopen(f"{stack.prometheus_url()}/api/v1/metadata", timeout=30) as r:
         return json.loads(r.read())["data"]
 
 
@@ -44,6 +33,8 @@ def scalar(rows):
 
 def platform_metrics(stack, start, end):
     """Summarize every semaphore_* series over the window, by its declared type."""
+    if stack.prometheus_url() is None:
+        return None
     seconds = max(1, int((end - start).total_seconds()))
     at, window = end.timestamp(), f"{seconds}s"
     summary = {}
@@ -77,6 +68,37 @@ def platform_metrics(stack, start, end):
                 "max": scalar(prometheus(stack, f"max_over_time(sum({name})[{window}:2s])", at)),
             }
     return summary
+
+
+def service_processes(stack, start, end):
+    """CPU and peak memory per platform service, from each service's own process metrics.
+
+    Every service exports process_cpu_seconds_total and process_resident_memory_bytes, so this
+    reads the same on every target, whatever the host.
+    """
+    if stack.prometheus_url() is None:
+        return None
+    seconds = max(1, int((end - start).total_seconds()))
+    at, window = end.timestamp(), f"{seconds}s"
+    cpu = prometheus(
+        stack,
+        f'sum by (component) (rate(process_cpu_seconds_total{{job="platform"}}[{window}]))',
+        at,
+    )
+    peak = prometheus(
+        stack,
+        "max by (component) (max_over_time("
+        f'process_resident_memory_bytes{{job="platform"}}[{window}]))',
+        at,
+    )
+    rows = {}
+    for row in cpu:
+        name = row["metric"].get("component", "?")
+        rows.setdefault(name, {})["avg_cpu_percent"] = round(float(row["value"][1]) * 100, 2)
+    for row in peak:
+        name = row["metric"].get("component", "?")
+        rows.setdefault(name, {})["peak_rss_mib"] = round(float(row["value"][1]) / 2**20, 1)
+    return dict(sorted(rows.items()))
 
 
 def container_samples(samples):
@@ -188,34 +210,6 @@ def client_metrics(report_path):
     }
 
 
-def postgres_top(stack):
-    """Return the statements with the most total execution time."""
-    result = stack.compose(
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "sema",
-        "-d",
-        "sema",
-        "-A",
-        "-F",
-        "\t",
-        "-c",
-        "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
-        "-c",
-        PG_TOP,
-        check=False,
-    )
-    lines = [line for line in result.stdout.splitlines() if "\t" in line]
-    if not lines:
-        return {"error": result.stderr.strip()[-300:]}
-    header, *rows = lines
-    keys = header.split("\t")
-    return [dict(zip(keys, row.split("\t"), strict=False)) for row in rows]
-
-
 def postgres_samples(samples):
     """Summarize sampled database connections, active queries and lock waits."""
     if not samples:
@@ -236,6 +230,7 @@ def write_report(stack, outcome, out_dir, name):
         outcome["window"].get("end") or datetime.now(start.tzinfo).isoformat()
     )
     report = {
+        "target": stack.name,
         "run_id": stack.run_id,
         "workload": name,
         "window": {
@@ -259,9 +254,12 @@ def write_report(stack, outcome, out_dir, name):
         "platform": platform_metrics(stack, start, end),
         "containers": container_samples(outcome.get("container_samples", [])),
         "processes": process_metrics(outcome.get("process_samples", [])),
-        "postgres_top": postgres_top(stack),
+        "postgres_top": stack.database_top(),
         "postgres_activity": postgres_samples(outcome.get("postgres_samples", [])),
         "worker": outcome.get("worker"),
+        "services": service_processes(stack, start, end),
+        "cloud": stack.cloud_metrics(start, end),
+        "environment": stack.describe(),
     }
     for step in report["steps"].values():
         step.pop("status", None)
@@ -274,11 +272,16 @@ def write_report(stack, outcome, out_dir, name):
 def markdown(r):
     """Render the report as Markdown tables."""
     lines = [
-        f"# Local run {r['run_id']}: {r.get('workload', '')}",
+        f"# {r.get('target', 'local').capitalize()} run {r['run_id']}: {r.get('workload', '')}",
         "",
         f"Window: {r['window']['start']} to {r['window']['end']} ({r['window']['seconds']} s)",
         "",
     ]
+    if r.get("environment"):
+        lines += [
+            "Environment: " + ", ".join(f"{k} {v}" for k, v in r["environment"].items()),
+            "",
+        ]
     for name, step in r["steps"].items():
         lines.append(
             f"- {name}: " + ", ".join(f"{k} {v}" for k, v in step.items() if k.endswith("_s"))
@@ -316,7 +319,7 @@ def markdown(r):
                     f"| {key} | {p['n']} | {p['p50']} | {p['p95']} | {p['p99']} | {p['max']} |"
                 )
     lines += ["", "## Platform metrics", "", "| Metric | Type | Values |", "| --- | --- | --- |"]
-    for name, row in r["platform"].items():
+    for name, row in (r["platform"] or {}).items():
         values = ", ".join(f"{k} {v}" for k, v in row.items() if k != "type" and v is not None)
         if values and not values.endswith(" 0.0"):
             lines.append(f"| `{name}` | {row['type']} | {values} |")
@@ -332,6 +335,23 @@ def markdown(r):
             f"| {name} | {row['avg_cpu_percent']} | {row['peak_cpu_percent']} "
             f"| {row['peak_rss_mib']} |"
         )
+    if r.get("services"):
+        lines += [
+            "",
+            "## Services (own process metrics)",
+            "",
+            "| Service | avg CPU % | peak RSS MiB |",
+            "| --- | --- | --- |",
+        ]
+        for name, row in r["services"].items():
+            lines.append(f"| {name} | {row.get('avg_cpu_percent')} | {row.get('peak_rss_mib')} |")
+    if r.get("cloud"):
+        lines += ["", "## Cloud metrics", "", "| Metric | avg | max |", "| --- | --- | --- |"]
+        for name, row in r["cloud"].items():
+            if isinstance(row, dict):
+                lines.append(f"| {name} | {row.get('avg')} | {row.get('max')} |")
+            else:
+                lines.append(f"| {name} | {row} | |")
     lines += [
         "",
         "## Containers",

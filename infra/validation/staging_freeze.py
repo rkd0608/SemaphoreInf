@@ -23,16 +23,21 @@ def freeze(
     operator_cidr: str,
     cloud,
     worker_hourly_cost_micros=None,
+    suite=False,
     **capacity_options,
 ) -> dict:
-    """Pin the release and choose a supported AWS topology without mutations."""
+    """Pin the release and choose a supported AWS topology without mutations.
+
+    A suite packet (Plan 20 phase 5) runs the load harness's workloads on several CPU workers
+    at once (window w1) and pins the harness sources; a W0 packet runs its two fixtures.
+    """
     if not subject or any(c in subject for c in "\r\n\0"):
         raise ValueError("supply the Auth0 test user's exact user_id")
     network = ipaddress.IPv4Network(operator_cidr)
     region, account = config["region"], config["account_id"]
     if region != "us-east-1":
         raise ValueError("this rehearsal packet uses the supplied us-east-1 staging region")
-    capacity = resolve(window="w0", **capacity_options)
+    capacity = resolve(window="w1" if suite else "w0", **capacity_options)
     if worker_hourly_cost_micros is None and capacity["worker_instance_type"] == "t3.small":
         worker_hourly_cost_micros = 20800
     if type(worker_hourly_cost_micros) is not int or worker_hourly_cost_micros <= 0:
@@ -124,7 +129,8 @@ def freeze(
         "--name",
         "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
     )["Parameter"]["Value"]
-    run_id = f"w0-{datetime.now(UTC):%Y%m%d-%H%M}-{secrets.token_hex(2)}"
+    prefix = "s5" if suite else "w0"
+    run_id = f"{prefix}-{datetime.now(UTC):%Y%m%d-%H%M}-{secrets.token_hex(2)}"
     release = json.loads((assets / "release.json").read_text())
     deployed_sources = (
         "infra/terraform/staging",
@@ -150,6 +156,12 @@ def freeze(
             "ec2_run.py",
         )
     )
+    if suite:
+        paths.update(
+            path
+            for path in (ROOT / "infra/localstack").iterdir()
+            if path.suffix == ".py" or path.name == "operator.sh"
+        )
     tf = {
         "run_id": run_id,
         "region": region,
@@ -194,8 +206,8 @@ def freeze(
         inputs[f"{name}_sha256"] = release["artifacts"][path]
     plan = {
         **release,
-        "kind": "aws-staging-w0",
-        "max_wall_clock_s": 3 * 3600,
+        "kind": "aws-staging-suite" if suite else "aws-staging-w0",
+        "max_wall_clock_s": (4 if suite else 3) * 3600,
         "inputs": inputs,
         "sources": {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)},
     }
@@ -214,6 +226,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--worker-hourly-cost-micros", type=int)
     capacity_args(parser)
+    parser.add_argument(
+        "--suite", action="store_true", help="a workload-suite packet (several workers, w1)"
+    )
     args = parser.parse_args()
     if not temporary_aws_session():
         parser.error("load temporary AWS credentials in this terminal first")
@@ -224,6 +239,7 @@ def main():
         operator_cidr=args.operator_cidr,
         cloud=Shell(),
         worker_hourly_cost_micros=args.worker_hourly_cost_micros,
+        suite=args.suite,
         **{
             key: vars(args)[key]
             for key in (

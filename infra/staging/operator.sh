@@ -36,5 +36,19 @@ case "$1" in
     request -H 'Content-Type: application/json' --data-binary "$2" \
       "$SEMA_API_URL/v1/operator/session-timing"
     ;;
+  call)
+    # One operator or worker-status endpoint, for the load harness's staging target.
+    case "$2" in GET|PUT|POST) ;; *) echo 'invalid operator method' >&2; exit 2 ;; esac
+    case "$3" in
+      /v1/operator/*|/v1/worker-enrollment/*) ;;
+      *) echo 'operator call outside the operator API' >&2; exit 2 ;;
+    esac
+    case "$3" in *[!A-Za-z0-9/_.?=\&-]*) echo 'invalid operator path' >&2; exit 2 ;; esac
+    if [ "$#" -ge 4 ]; then
+      request -X "$2" -H 'Content-Type: application/json' --data-binary "$4" "$SEMA_API_URL$3"
+    else
+      request -X "$2" "$SEMA_API_URL$3"
+    fi
+    ;;
   *) echo 'unknown staging operator operation' >&2; exit 2 ;;
 esac

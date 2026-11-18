@@ -1,4 +1,7 @@
-"""Workloads for the local stack (Plan 20).
+"""Workloads for any target: the local stack, staging, and later production (Plan 20).
+
+Workloads talk only to a target (target.py). A workload that needs a fault the target does not
+allow is skipped with the reason; app worker caps are clamped to what the target can run.
 
 A suite signs in once and runs workloads in order. Each workload deploys its own echo app,
 drives sessions through the real CLI, and writes its own report into a subdirectory of the
@@ -17,6 +20,9 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import target as caps
+from target import Unsupported, require
+
 ECHO_TAG = "local-echo-tag"
 SUITE = [
     "cold-start",
@@ -29,128 +35,6 @@ SUITE = [
     "webrtc-steady",
     "webrtc-burst",
 ]
-
-
-class ProcessSampler(threading.Thread):
-    """Samples platform processes, Docker containers and PostgreSQL every two seconds.
-
-    Containers are sampled with docker stats: cAdvisor under Docker Desktop reports no
-    container names. Worker app containers carry the semaphore.agent label.
-    """
-
-    def __init__(self, stack):
-        """Prepare to sample the stack's processes, containers and database."""
-        super().__init__(daemon=True)
-        self.stack, self.samples, self.containers, self.postgres = stack, [], [], []
-        self.stopped = threading.Event()
-
-    def run(self):
-        """Sample until stopped."""
-        while not self.stopped.wait(2):
-            self.sample_processes()
-            self.sample_containers()
-            self.sample_postgres()
-
-    def sample_processes(self):
-        """Record CPU and resident memory of each running platform process."""
-        pids = {str(p.pid): n for n, p in self.stack.processes.items() if p.poll() is None}
-        if not pids:
-            return
-        out = subprocess.run(
-            ["ps", "-o", "pid=,rss=,%cpu=", "-p", ",".join(pids)],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-        at = time.time()
-        for line in out.splitlines():
-            pid, rss, cpu = line.split()
-            self.samples.append(
-                {"at": at, "process": pids[pid], "rss_kib": int(rss), "cpu_percent": float(cpu)}
-            )
-
-    def sample_containers(self):
-        """Record CPU and memory of this run's containers and every worker app container."""
-        ids = set()
-        for label in (f"com.docker.compose.project={self.stack.project}", "semaphore.agent"):
-            listed = subprocess.run(
-                ["docker", "ps", "-q", "--filter", f"label={label}"],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout
-            ids.update(listed.split())
-        if not ids:
-            return
-        out = subprocess.run(
-            ["docker", "stats", "--no-stream", "--format", "{{json .}}", *sorted(ids)],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-        at = time.time()
-        for line in out.splitlines():
-            row = json.loads(line)
-            used = row.get("MemUsage", "0B / 0B").split("/")[0].strip()
-            self.containers.append(
-                {
-                    "at": at,
-                    "name": row.get("Name", "?"),
-                    "cpu_percent": float(row.get("CPUPerc", "0%").rstrip("%") or 0),
-                    "mem_mib": mebibytes(used),
-                }
-            )
-
-    def sample_postgres(self):
-        """Record the platform's database connections, active queries and lock waits."""
-        query = (
-            "SELECT count(*), count(*) FILTER (WHERE state='active'), "
-            "count(*) FILTER (WHERE wait_event_type='Lock') "
-            "FROM pg_stat_activity WHERE datname='sema'"
-        )
-        result = subprocess.run(
-            [
-                "docker",
-                "exec",
-                f"{self.stack.project}-postgres-1",
-                "psql",
-                "-U",
-                "sema",
-                "-d",
-                "sema",
-                "-At",
-                "-F",
-                ",",
-                "-c",
-                query,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        parts = result.stdout.strip().split(",")
-        if result.returncode == 0 and len(parts) == 3:
-            total, active, waiting = (int(p) for p in parts)
-            self.postgres.append(
-                {"at": time.time(), "connections": total, "active": active, "lock_waits": waiting}
-            )
-
-
-def mebibytes(text):
-    """Convert a docker stats size such as 12.5MiB or 1.2GiB to MiB."""
-    units = {
-        "B": 1 / 2**20,
-        "KiB": 1 / 1024,
-        "kB": 1 / 1024,
-        "MiB": 1,
-        "MB": 1,
-        "GiB": 1024,
-        "GB": 1024,
-    }
-    for unit in sorted(units, key=len, reverse=True):
-        if text.endswith(unit):
-            return round(float(text[: -len(unit)]) * units[unit], 2)
-    return 0.0
 
 
 def utc_stamp(moment):
@@ -166,16 +50,10 @@ class Suite:
         self.stack, self.org, self.images = stack, None, {}
 
     def organization(self):
-        """Sign in through Auth0 once, in a Chrome profile trusting the test CA."""
+        """Sign in through the hosted identity provider once, then create the organization."""
         if self.org is None:
             print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
-            subprocess.run(
-                [str(self.stack.bin), "auth", "login", "--origin", self.stack.origin],
-                cwd=self.stack.dir,
-                env=self.stack.cli_env(),
-                check=True,
-                timeout=320,
-            )
+            self.stack.sign_in()
             self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
         return self.org
 
@@ -187,24 +65,7 @@ class Suite:
     def publish(self, kind="websocket"):
         """Publish a fixture image once per kind; every workload's app of that kind reuses it."""
         if kind not in self.images:
-            from stack import ASSETS, PORTS
-
-            loaded = subprocess.run(
-                ["docker", "image", "load", "--input", str(ASSETS / f"{kind}.tar")],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
-            images = re.findall(r"^Loaded image: (.+)$", loaded, re.M)
-            if len(images) != 1:
-                raise RuntimeError(f"fixture archive loaded {images}")
-            target = f"127.0.0.1:{PORTS['registry']}/local/{kind}:{self.stack.run_id}"
-            subprocess.run(["docker", "image", "tag", images[0], target], check=True)
-            proof = self.stack.dir / f"{kind}-image-proof.json"
-            published = json.loads(
-                self.stack.cli("image", "publish", "--tag", target, "--proof-out", str(proof))
-            )
-            self.images[kind] = (proof, published["image"])
+            self.images[kind] = self.stack.publish_image(kind)
         return self.images[kind]
 
 
@@ -235,8 +96,19 @@ class Run:
         env=(),
         startup_timeout_s=None,
     ):
-        """Write an echo app spec for this run and return its path."""
+        """Write an echo app spec for this run and return its path.
+
+        The worker cap is clamped to what the target can run at once, and recorded.
+        """
         from stack import ASSETS
+
+        if max_replicas > self.stack.max_workers:
+            self.outcome["steps"].setdefault("capped", {})["max_replicas"] = {
+                "asked": max_replicas,
+                "ran": self.stack.max_workers,
+            }
+            max_replicas = self.stack.max_workers
+        warm = min(warm, max_replicas)
 
         _, image = self.suite.publish(self.kind)
         spec = json.loads((ASSETS / f"{self.kind}-spec.json").read_text())
@@ -328,8 +200,11 @@ class Run:
         return self.stack.api("app", "status", "--org", self.org, "--name", self.app)
 
     def wait_slots(self, slots, timeout):
-        """Wait until the app has the available slots, failing on worker failures."""
-        deadline = time.monotonic() + timeout
+        """Wait until the app has the available slots, failing on worker failures.
+
+        The target's boot allowance is added: a cloud worker takes minutes to boot and enroll.
+        """
+        deadline = time.monotonic() + timeout + self.stack.boot_allowance_s
         while True:
             status = self.status()
             runtime = status.get("runtime") or {}
@@ -395,7 +270,8 @@ class Run:
             "sessions": sessions,
             "concurrency": concurrency,
             "session_seconds": session_seconds,
-            "dial_timeout_s": dial_timeout_s,
+            # A session can wait for a worker to boot (ADR-090), so the target's allowance counts.
+            "dial_timeout_s": dial_timeout_s + self.stack.boot_allowance_s,
             "probe": probe,
             "app": self.app,
             "org": self.org,
@@ -679,8 +555,11 @@ def tenants(run):
     run.outcome["tenant_b"] = second
     b = Run(run.suite, run.name, second, org=run.suite.extra_organization("b"), app="tenantb")
     try:
-        run.deploy(warm=1, max_replicas=4)
-        b.deploy(warm=1, max_replicas=2)
+        # Both apps' caps fit the target together: 4 and 2 locally, 2 and 1 on three workers.
+        cap_a = max(1, min(4, run.stack.max_workers - 1))
+        cap_b = max(1, min(2, run.stack.max_workers - cap_a))
+        run.deploy(warm=1, max_replicas=cap_a)
+        b.deploy(warm=1, max_replicas=cap_b)
         steady_b = {"sessions": 15, "concurrency": 1, "session_seconds": 4, "dial_timeout_s": 180}
         run.begin()
         log("tenant B alone")
@@ -751,7 +630,8 @@ def console(run):
     run.begin()
     run.load("load", sessions=10, concurrency=1, session_seconds=3, dial_timeout_s=60)
     run.end()
-    context = ssl.create_default_context(cafile=str(run.stack.tls / "ca.pem"))
+    bundle = run.stack.ca_bundle
+    context = ssl.create_default_context(cafile=str(bundle) if bundle else None)
 
     def fetch(path):
         request = urllib.request.Request(run.stack.origin + path)
@@ -791,7 +671,7 @@ def console(run):
         "SEMA_LIVE_TOKEN": key(run.org, "console-all", every),
         "SEMA_LIVE_VIEWER_TOKEN": key(run.org, "console-viewer", "apps:read,logs:read,usage:read"),
         "SEMA_LIVE_OUTSIDER_TOKEN": key(outsider_org, "console-outsider", every),
-        "NODE_EXTRA_CA_CERTS": str(run.stack.tls / "ca.pem"),
+        **({"NODE_EXTRA_CA_CERTS": str(run.stack.ca_bundle)} if run.stack.ca_bundle else {}),
     }
     log("console: live API contract tests")
     result = subprocess.run(
@@ -888,13 +768,7 @@ def second_person(stack):
         raise RuntimeError("the team journey needs a second Auth0 test user")
     env = stack.cli_env(profile="second")
     print("\nA second Chrome window opens. Sign in there as the SECOND test user.\n", flush=True)
-    subprocess.run(
-        [str(stack.bin), "auth", "login", "--origin", stack.origin],
-        cwd=stack.dir,
-        env=env,
-        check=True,
-        timeout=320,
-    )
+    stack.sign_in(env)
     return email, env
 
 
@@ -1114,19 +988,14 @@ FAULT_LOAD = {
 }
 
 
-def kill_worker(stack, allocation):
-    """Lose a local worker at once, as a VM that dies takes its agent and app with it."""
-    subprocess.run(
-        ["pkill", "-9", "-f", f"prepared-worker --allocation {allocation} "], check=False
-    )
-    ids = subprocess.run(
-        ["docker", "ps", "-aq", "--filter", f"label=semaphore.agent={allocation}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
-    if ids:
-        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, check=False)
+def app_allocations(run, states=None, reason=None):
+    """Count the app's allocations in the ledger, optionally by state or release reason."""
+    rows = [a for a in run.stack.allocations() if a["app"] == run.app]
+    if states is not None:
+        rows = [a for a in rows if a["state"] in states]
+    if reason is not None:
+        rows = [a for a in rows if a.get("release_reason", "") == reason]
+    return len(rows)
 
 
 def ready_replicas(run):
@@ -1157,27 +1026,14 @@ def settle_checks(run, j, fault_at, expected=None, recovered_at=None):
     )
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        open_sessions = int(
-            run.stack.sql("SELECT count(*) FROM app_sessions WHERE state<>'ended'")[0][0]
-        )
-        held = int(
-            run.stack.sql(
-                "SELECT COALESCE(sum(held),0) FROM app_replicas "
-                "WHERE state NOT IN ('lost','removed')"
-            )[0][0]
-        )
+        counts = run.stack.integrity()
+        open_sessions, held = counts["open_sessions"], counts["held_slots"]
         if open_sessions == 0 and held == 0:
             break
         time.sleep(2)
     j.expect("no session is left open", open_sessions == 0, open_sessions)
     j.expect("no slot is left held", held == 0, held)
-    duplicates = int(
-        run.stack.sql(
-            "SELECT count(*) FROM (SELECT provider_ref FROM app_allocations "
-            "WHERE provider_ref IS NOT NULL AND state IN ('running','terminating') "
-            "GROUP BY provider_ref HAVING count(*)>1) d"
-        )[0][0]
-    )
+    duplicates = counts["duplicate_live_refs"]
     j.expect("no provider resource has two live allocations", duplicates == 0, duplicates)
 
 
@@ -1207,6 +1063,7 @@ def classify(sessions, fault_at, recovered_at=None):
 
 def worker_kill(run):
     """Lose one of two workers mid-load; sessions on it end, a replacement is started."""
+    require(run.stack, caps.KILL_WORKER)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
     victim = sorted(a["allocation_id"] for a in run.allocations())[0]
@@ -1216,9 +1073,9 @@ def worker_kill(run):
     time.sleep(10)
     fault_at = time.time()
     started = time.monotonic()
-    kill_worker(run.stack, victim)
+    run.stack.kill_worker(victim)
     gone = replaced = None
-    while time.monotonic() - started < 240 and replaced is None:
+    while time.monotonic() - started < 240 + run.stack.boot_allowance_s and replaced is None:
         live = {a["allocation_id"] for a in run.allocations()}
         if gone is None and victim not in live:
             gone = round(time.monotonic() - started, 1)
@@ -1237,6 +1094,7 @@ def worker_kill(run):
 
 def gateway_restart(run):
     """Kill one of two gateways mid-load, restart it 8 s later."""
+    require(run.stack, caps.RESTART_GATEWAY)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
     run.begin()
@@ -1244,9 +1102,9 @@ def gateway_restart(run):
     load.start()
     time.sleep(10)
     fault_at = time.time()
-    run.stack.kill("gateway-a")
+    run.stack.kill(caps.GATEWAY)
     time.sleep(8)
-    run.stack.restart("gateway-a")
+    run.stack.restart(caps.GATEWAY)
     run.outcome["steps"]["fault"] = {"gateway_down_s": 8}
     load.finish()
     run.end()
@@ -1257,11 +1115,12 @@ def gateway_restart(run):
         set(after) <= {"ok"},
         after,
     )
-    j.expect("the restarted gateway is running", run.stack.processes["gateway-a"].poll() is None)
+    j.expect("the restarted gateway is running", run.stack.running(caps.GATEWAY))
 
 
 def controller_restart(run):
     """Kill the controller two seconds into a burst and restart it five seconds later."""
+    require(run.stack, caps.RESTART_CONTROLLER)
     j = Journey(run)
     run.deploy(warm=1, max_replicas=4)
     run.begin()
@@ -1278,9 +1137,9 @@ def controller_restart(run):
     load.start()
     time.sleep(2)
     fault_at = time.time()
-    run.stack.kill("controller")
+    run.stack.kill(caps.CONTROLLER)
     time.sleep(5)
-    run.stack.restart("controller")
+    run.stack.restart(caps.CONTROLLER)
     load.finish()
     run.end()
     settle_checks(run, j, fault_at)
@@ -1290,11 +1149,10 @@ def controller_restart(run):
         all(set(v) <= {"ok"} for v in sessions.values()),
         sessions,
     )
-    created = int(
-        run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
-    )
-    j.expect("the fleet never exceeds the app's four workers", created <= 4, created)
-    log = (run.stack.dir / "logs" / "controller.log").read_text()
+    created = app_allocations(run)
+    cap = min(4, run.stack.max_workers)
+    j.expect(f"the fleet never exceeds the app's {cap} workers", created <= cap, created)
+    log = run.stack.logs(caps.CONTROLLER) or ""
     epochs = re.findall(r"controller joined .*epoch=(\d+)", log)
     j.expect(
         "the restarted controller joins a new epoch",
@@ -1305,6 +1163,7 @@ def controller_restart(run):
 
 def postgres_restart(run):
     """Restart PostgreSQL mid-load; the platform rides through and recovers."""
+    require(run.stack, caps.RESTART_DATABASE)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
     run.begin()
@@ -1312,17 +1171,13 @@ def postgres_restart(run):
     load.start()
     time.sleep(10)
     fault_at = time.time()
-    started = time.monotonic()
-    quiet_restart = subprocess.run(
-        ["docker", "restart", f"{run.stack.project}-postgres-1"], capture_output=True, check=False
-    )
-    run.outcome["steps"]["fault"] = {
-        "postgres_restart_s": round(time.monotonic() - started, 1),
-        "restart_exit": quiet_restart.returncode,
-    }
+    run.outcome["steps"]["fault"] = {"postgres_restart_s": run.stack.restart_database()}
     load.finish()
     run.end()
-    alive = {n: p.poll() is None for n, p in run.stack.processes.items()}
+    alive = {
+        n: run.stack.running(n)
+        for n in ("api", caps.GATEWAY, "gateway-b", caps.CONTROLLER, caps.RELAY)
+    }
     j.expect("every platform process survives the restart", all(alive.values()), alive)
     settle_checks(run, j, fault_at)
     j.expect("the app serves again", ready_replicas(run) >= 2)
@@ -1330,9 +1185,10 @@ def postgres_restart(run):
 
 def with_controller(stack, faults="", extra_args=()):
     """Restart the controller with local worker faults (empty restores the normal one)."""
-    stack.kill("controller")
+    require(stack, caps.SIMULATED_WORKERS)
+    stack.kill(caps.CONTROLLER)
     stack.restart(
-        "controller",
+        caps.CONTROLLER,
         extra_args=extra_args,
         extra_env={"SEMA_LOCAL_WORKER_FAULTS": faults} if faults else None,
     )
@@ -1340,12 +1196,7 @@ def with_controller(stack, faults="", extra_args=()):
 
 def live_allocations(run):
     """Count the app's allocations that are not yet terminated."""
-    return int(
-        run.stack.sql(
-            f"SELECT count(*) FROM app_allocations WHERE app='{run.app}' "
-            "AND state IN ('intent','running','unknown','terminating')"
-        )[0][0]
-    )
+    return app_allocations(run, states=("intent", "running", "unknown", "terminating"))
 
 
 def ec2_timing(run):
@@ -1371,16 +1222,9 @@ def ec2_timing(run):
             profile={"seed": 6, "arrival": "burst", "burst_size": 6},
         )
         run.end()
-        dead = int(
-            run.stack.sql(
-                f"SELECT count(*) FROM app_allocations WHERE app='{run.app}' "
-                "AND release_reason='dead'"
-            )[0][0]
-        )
+        dead = app_allocations(run, reason="dead")
         j.expect("no booting worker is released as dead", dead == 0, dead)
-        created = int(
-            run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
-        )
+        created = app_allocations(run)
         j.expect("the lagging listing causes no extra worker", created <= 3, created)
         report = json.loads(Path(run.outcome["load_reports"][0]).read_text())
         sessions = report["sessions"]
@@ -1419,9 +1263,7 @@ def never_enroll(run):
             [f.get("reason") for f in failures],
         )
         time.sleep(75)
-        created = int(
-            run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
-        )
+        created = app_allocations(run)
         j.expect("starts halt after three failures", created == 3, created)
         j.expect(
             "no failed worker is left running", live_allocations(run) == 0, live_allocations(run)
@@ -1454,6 +1296,7 @@ def storage_outage(run):
     """Object storage down: an artifact upload is refused clearly, then succeeds after."""
     from stack import ASSETS
 
+    require(run.stack, caps.OUTAGE_STORAGE)
     j = Journey(run)
     run.deploy(warm=1, max_replicas=1)
     run.begin()
@@ -1472,29 +1315,23 @@ def storage_outage(run):
             timeout=120,
         )
 
-    run.stack.kill("minio")
+    run.stack.stop_dependency("storage")
     try:
         j.check("artifact upload is refused while storage is down", upload, refused=True)
         j.check("the running app keeps serving", lambda: run.wait_slots(1, timeout=30))
     finally:
-        run.stack.restart("minio")
-        run.stack.wait(
-            "MinIO", lambda: run.stack.reachable("http://127.0.0.1:9200/minio/health/live")
-        )
+        run.stack.start_dependency("storage")
     j.check("artifact upload succeeds after storage returns", upload)
     run.end()
 
 
 def registry_outage(run):
     """Image registry down: publishing is refused clearly, then succeeds after."""
-    from stack import PORTS
-
+    require(run.stack, caps.OUTAGE_REGISTRY)
     j = Journey(run)
     run.suite.publish()
     run.begin()
-    source = f"127.0.0.1:{PORTS['registry']}/local/websocket:{run.stack.run_id}"
-    target = f"127.0.0.1:{PORTS['registry']}/local/websocket:{run.stack.run_id}-again"
-    subprocess.run(["docker", "image", "tag", source, target], check=True)
+    target = run.stack.retag_image("websocket", "-again")
 
     def publish():
         return run.stack.cli(
@@ -1507,18 +1344,18 @@ def registry_outage(run):
             timeout=180,
         )
 
-    run.stack.docker("stop", "registry")
+    run.stack.stop_dependency("registry")
     try:
         j.check("image publish is refused while the registry is down", publish, refused=True)
     finally:
-        run.stack.docker("start", "registry")
-        time.sleep(3)
+        run.stack.start_dependency("registry")
     j.check("image publish succeeds after the registry returns", publish)
     run.end()
 
 
 def edge_outage(run):
     """The public edge is down for 5 s mid-load: sessions resume once it returns."""
+    require(run.stack, caps.OUTAGE_EDGE)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
     run.begin()
@@ -1526,12 +1363,10 @@ def edge_outage(run):
     load.start()
     time.sleep(10)
     fault_at = time.time()
-    run.stack.docker("stop", "edge")
+    run.stack.stop_dependency("edge")
     time.sleep(5)
     started = time.monotonic()
-    run.stack.docker("start", "edge")
-    stack = run.stack
-    stack.wait("edge", lambda: stack.reachable(stack.origin + "/", stack.tls_context()), timeout=60)
+    run.stack.start_dependency("edge")
     run.outcome["steps"]["edge_start_to_serving_s"] = round(time.monotonic() - started, 1)
     recovered_at = time.time()
     load.finish()
@@ -1543,11 +1378,12 @@ def edge_outage(run):
 
 def turn_outage(run):
     """The TURN relay is down: browser sessions are refused clearly, then served after."""
+    require(run.stack, caps.RESTART_RELAY)
     j = Journey(run)
     run.kind = "webrtc"
     run.deploy(warm=1, max_replicas=1)
     run.begin()
-    run.stack.kill("turn")
+    run.stack.kill(caps.RELAY)
     try:
         report = run.load("down", sessions=2, concurrency=1, session_seconds=5, dial_timeout_s=60)
         down = json.loads(report.read_text())["sessions"]
@@ -1557,7 +1393,7 @@ def turn_outage(run):
             [f"{row['outcome']}: {row.get('reason', '')}" for row in down],
         )
     finally:
-        run.stack.restart("turn")
+        run.stack.restart(caps.RELAY)
         time.sleep(3)
     report = run.load("after", sessions=3, concurrency=1, session_seconds=5, dial_timeout_s=60)
     after = json.loads(report.read_text())["sessions"]
@@ -1615,13 +1451,17 @@ def run_suite(stack, names, outcome):
         result = {"status": "running", "steps": {}}
         outcome["workloads"][name] = result
         run = Run(suite, name, result)
-        sampler = ProcessSampler(stack)
-        reset_postgres_statistics(stack)
-        sampler.start()
+        sampler = stack.sampler()
+        stack.reset_database_statistics()
+        if sampler is not None:
+            sampler.start()
         log(f"workload {name} starting")
         try:
             WORKLOADS[name](run)
             result["status"] = "complete"
+        except Unsupported as reason:
+            result.update(status="skipped", reason=str(reason))
+            log(f"workload {name} skipped: {reason}")
         except KeyboardInterrupt:
             result["status"] = "interrupted"
             raise
@@ -1629,11 +1469,8 @@ def run_suite(stack, names, outcome):
             result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
             log(f"workload {name} failed: {result['error']}")
         finally:
-            sampler.stopped.set()
-            sampler.join()
-            result["process_samples"] = sampler.samples
-            result["container_samples"] = sampler.containers
-            result["postgres_samples"] = sampler.postgres
+            if sampler is not None:
+                result.update(sampler.stop())
             with shielded():
                 if "window" in result:
                     try:
@@ -1645,27 +1482,6 @@ def run_suite(stack, names, outcome):
                 except Exception as error:
                     result["release_error"] = f"{type(error).__name__}: {error}"
         log(f"workload {name} {result['status']}")
-    statuses = {w["status"] for w in outcome["workloads"].values()}
-    outcome["status"] = "complete" if statuses == {"complete"} else "partial"
-
-
-def reset_postgres_statistics(stack):
-    """Start each workload's statement statistics from zero."""
-    subprocess.run(
-        [
-            "docker",
-            "exec",
-            f"{stack.project}-postgres-1",
-            "psql",
-            "-U",
-            "sema",
-            "-d",
-            "sema",
-            "-c",
-            "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
-            "-c",
-            "SELECT pg_stat_statements_reset()",
-        ],
-        capture_output=True,
-        check=False,
-    )
+    # A skipped workload is one the target does not allow (a fault on a shared environment).
+    statuses = {w["status"] for w in outcome["workloads"].values()} - {"skipped"}
+    outcome["status"] = "complete" if statuses <= {"complete"} else "partial"

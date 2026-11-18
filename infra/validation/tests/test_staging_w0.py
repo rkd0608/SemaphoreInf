@@ -701,3 +701,103 @@ def test_w0_worker_wait_survives_a_transient_state_lookup_error(frozen):
     runner.deadline = time.monotonic() + 5
     runner.wait_online("i-booting")
     assert runner.lookups == 2
+
+
+def suite_cloud(config, budget):
+    """Read-only AWS answers for a freeze, with t2 and t3 types offered in both zones."""
+
+    class ReadOnly:
+        def run(self, argv, **_):
+            responses = {
+                "get-caller-identity": {"Account": config["account_id"]},
+                "get-service-quota": {"Quota": {"Value": budget}},
+                "describe-availability-zones": {
+                    "AvailabilityZones": [
+                        {"ZoneName": zone} for zone in ("us-east-1a", "us-east-1b")
+                    ]
+                },
+                "describe-instance-type-offerings": {
+                    "InstanceTypeOfferings": [
+                        {"InstanceType": kind, "Location": zone}
+                        for kind in ("t2.small", "t3.small")
+                        for zone in ("us-east-1a", "us-east-1b")
+                    ],
+                },
+                "describe-orderable-db-instance-options": {
+                    "OrderableDBInstanceOptions": [
+                        {
+                            "EngineVersion": "17.10",
+                            "MultiAZCapable": True,
+                            "StorageType": "gp3",
+                            "SupportsStorageEncryption": True,
+                            "AvailabilityZones": [
+                                {"Name": zone} for zone in ("us-east-1a", "us-east-1b")
+                            ],
+                        }
+                    ]
+                },
+                "get-parameter": {"Parameter": {"Value": "ami-0123456789abcdef0"}},
+            }
+            return json.dumps(responses[argv[6]])
+
+    return ReadOnly()
+
+
+# Plan 20 phase 5: the workload suite on staging. Three t2.small workers and two gateways fit
+# the applied 8 vCPU quota; the packet pins the harness that drives them.
+def test_suite_packet_fits_three_workers_in_eight_vcpus_and_pins_the_harness(frozen):
+    plan, assets, _ = frozen
+    (assets / "release.json").write_text(
+        json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
+    )
+    config = {
+        "account_id": plan["inputs"]["account_id"],
+        "region": "us-east-1",
+        "api_hostname": "api.example.test",
+        "turn_hostname": "turn.example.test",
+        "public_zone_id": "Z-example",
+        "oidc_issuer": "https://auth.example.test",
+        "oidc_client_id": "client",
+        "browser_executable": "/browser",
+    }
+    settled = freeze(
+        config,
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=suite_cloud(config, 8),
+        suite=True,
+        worker_hourly_cost_micros=23000,
+        standard_vcpus=8,
+        relay_type="t2.small",
+        worker_type="t2.small",
+        worker_count=3,
+    )
+    capacity = settled["inputs"]["capacity"]
+    assert settled["kind"] == "aws-staging-suite"
+    assert settled["inputs"]["run_id"].startswith("s5-")
+    assert capacity["window"] == "w1" and capacity["peak_worker_count"] == 3
+    assert capacity["required_standard_vcpus"] == 8 and capacity["gateway_count"] == 2
+    assert {"infra/localstack/target.py", "infra/localstack/staging_target.py"} <= set(
+        settled["sources"]
+    )
+    validate(settled, assets)
+    tampered = json.loads(json.dumps(settled))
+    tampered["inputs"]["capacity"]["peak_worker_count"] = 4
+    tampered["plan_sha256"] = plan_digest(tampered)
+    with pytest.raises(ValueError, match="capacity|requires 9 Standard vCPUs"):
+        validate(tampered, assets)
+    with pytest.raises(ValueError, match="requires 9 Standard vCPUs"):
+        freeze(
+            config,
+            assets,
+            subject="auth0|fixture",
+            operator_cidr="192.0.2.1/32",
+            cloud=suite_cloud(config, 8),
+            suite=True,
+            worker_hourly_cost_micros=23000,
+            standard_vcpus=8,
+            relay_type="t2.small",
+            worker_type="t2.small",
+            worker_count=4,
+        )

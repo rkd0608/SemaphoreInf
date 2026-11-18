@@ -325,3 +325,18 @@ never enrolls.
 
 Usage matched what clients saw in every workload, with nothing left open or held and no
 resource with two live owners. Phase 4 is complete.
+
+## The harness on a target interface (Plan 20 phase 5), 2026-11-18
+
+The workloads now run against a target (local or staging) and call nothing local directly.
+After-load checks read the new operator endpoints: integrity, release reasons and database
+statements. The refactor was checked on the local stack before any staging run.
+
+Run `20261118-0708-7a4b`: steady, tenants, every fault and outage workload. **All 12 completed,
+57 of 57 checks passed, teardown verified.** The report's new sections were filled:
+- per-service CPU and memory from each service's own metrics;
+- the 15 slowest statements, read through the operator API;
+- the target and environment the numbers ran on.
+
+One cosmetic fix followed: the service table counted cAdvisor's own process metrics as a
+service, so the query now reads only the platform's scrape job.
