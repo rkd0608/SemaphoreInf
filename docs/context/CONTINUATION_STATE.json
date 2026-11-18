@@ -489,17 +489,17 @@
     },
     {
       "path": "infra/validation/ec2_run.py",
-      "sha256": "43dbfb910b7924a96c983078a61e487e66550cd037423d2d6b7668adc12c48a6",
+      "sha256": "c3ed3bea0e863828e465a7f23244df141b00ce166155bd610d933ad4335c7bac",
       "claim": "Hosted run orchestrator: plan validation, single-use claim, registration, nine stages, tag-scoped teardown (including cluster-tagged worker volumes and interfaces) and verification."
     },
     {
       "path": "infra/validation/ec2_run_simulated.py",
-      "sha256": "f6ba4b908f15e3fa0d5727772ffc0c1684390af00f5b99d395d85f9d99219c15",
+      "sha256": "18aae1d8f0ebdbbb165fa5cac5177a2c81f937a8a16decaff8c744f130259339",
       "claim": "Simulated cloud for the orchestrator dry run and tests."
     },
     {
       "path": "infra/validation/tests/test_ec2_run.py",
-      "sha256": "86fd551f3f809c172cbd5a05f8228285a642deef2e78342c1e1a8c8b935ecec6",
+      "sha256": "31288a6614432c625469460313dcb3c78c189c30bf6bda1fd6435383789e68f0",
       "claim": "Orchestrator tests: full pass, per-stage failures, guards, leak, leaked or stuck worker children, wall clock, drift, claim and registry."
     },
     {
@@ -509,7 +509,7 @@
     },
     {
       "path": "infra/hosted-run/control-admin.sh",
-      "sha256": "149714f9d029ff7d730165d986282ce2fc1285e5124649ea4bb3f22b946c775e",
+      "sha256": "792156de5a881048ee145c38c9c061ac155ac8729c91310a8e644e41db9e802f",
       "claim": "On-instance admin steps (relay, artifact preparation) with the token on stdin."
     },
     {
@@ -780,12 +780,12 @@
     {
       "path": "infra/validation/staging_w0.py",
       "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
-      "sha256": "5d587efd2dc3480e1fe30e3f502ab37784236282e795b343c3993a591bc5d653"
+      "sha256": "67e06e7f0b5f38f0be3c9db3f26be363750f2517e03fc560817cd77b48e12e76"
     },
     {
       "path": "infra/validation/staging_freeze.py",
       "claim": "Read-only account and AWS topology resolution and frozen W0 packet.",
-      "sha256": "bf532c8fc2aeacad72dc0620a7b4110b494f11d9b19e5263a74760a355b57ba1"
+      "sha256": "2773fc9d549914ef7aa56f365c173eac79157eca243886e7859017caae8e448a"
     },
     {
       "path": "infra/validation/staging_pack.py",
@@ -795,7 +795,7 @@
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
-      "sha256": "cea9561f241cfb86c45c41e22e3a69e78697438d111b1d04b98c0bbe556ad34e"
+      "sha256": "8777dd468e1343c7c9c2f1ffde683edc90e4c7cf4ef44b4011a52f2a3879e3bf"
     },
     {
       "path": "docs/adr/0083-client-and-path-timing.md",
@@ -905,7 +905,7 @@
     {
       "path": "docs/plan/20-local-end-to-end.md",
       "note": "Proposed local full-platform test.",
-      "sha256": "5161cdadbaebb4fe631612ba5575e9a0401087830c7682bb8660fa378a1002c0"
+      "sha256": "b9f416cbe34a9a7df6d51ed53c64bd615955da7dc3249744c7ed6a1b76ea106d"
     },
     {
       "path": "docs/verification/w0-run-fault-fixes-20261117.md",
@@ -915,7 +915,7 @@
     {
       "path": "docs/verification/local-steady-20261117.md",
       "note": "First local run report.",
-      "sha256": "68e99ffca340bb87214de15c386d84c9a4fe190bd2ba0b24a1bf981f491fd35e"
+      "sha256": "5dd5620db7835b50b33adc87b89ecfe60fb3e83e27b3dec75c04f33f7e6770d6"
     },
     {
       "path": "docs/adr/0089-warm-reuse-by-default.md",
