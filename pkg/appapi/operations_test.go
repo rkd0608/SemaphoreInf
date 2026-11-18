@@ -22,7 +22,7 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	store := pilotTestStore(t)
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0024_app_revision_image_identity.sql",
-		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql",
+		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql",
 		migrations+"0014_local_traffic_controls.sql", migrations+"0015_org_usage_index.sql", migrations+"0016_org_usage_window.sql",
 		migrations+"0035_replica_timeline.sql", migrations+"0039_app_output_opt_in.sql", migrations+"0040_recycle_failure_reports.sql"); err != nil {
 		t.Fatal(err)

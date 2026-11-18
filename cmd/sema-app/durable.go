@@ -40,7 +40,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -64,6 +64,8 @@ func runDurable(command string, args []string) error {
 	queue := flags.Duration("queue-timeout", 0, "durable-gateway: optional ceiling on any admission wait; 0 waits while capacity is coming, up to the client's deadline (ADR-090)")
 	scaleReaction := flags.Duration("scale-reaction", 0, "durable-gateway: with no capacity coming, how long to let the controller start some before refusing (0: 3s)")
 	admissionTimeout := flags.Duration("admission-timeout", 0, "durable-gateway: safety bound on the whole admission wait (0: none)")
+	readinessWait := flags.Duration("readiness-wait", 0, "durable-gateway: after SIGTERM, how long /readyz fails while sessions are still served, so a load balancer stops routing first (ADR-094)")
+	drainTimeout := flags.Duration("drain-timeout", 0, "durable-gateway: after the readiness wait, how long relayed sessions may continue while new ones are refused (ADR-094)")
 	receiptPath := flags.String("container-receipt", "", "contained mode: provider receipt binding this container to one image and spec")
 	cluster := flags.String("cluster", "", "controller: cluster name tagged on every provider allocation")
 	network := flags.String("network", "", "controller: Docker network for allocation containers")
@@ -235,7 +237,11 @@ func runDurable(command string, args []string) error {
 	if relays != nil && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
+	drain := drainBounds{readinessWait: *readinessWait, drain: *drainTimeout}
+	if err := drain.validate(); err != nil {
+		return err
+	}
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, drain, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
 }
 
 type slotPlan struct {
@@ -750,7 +756,21 @@ func splitOrigins(value string) []string {
 // admissionBounds are the durable gateway's optional admission limits (ADR-090).
 type admissionBounds struct{ queue, scaleReaction, admission time.Duration }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
+// drainBounds is the durable gateway's planned stop (ADR-094): readiness fails for
+// readinessWait while sessions are still served, then new requests are refused while relayed
+// sessions continue for up to drain. Zero values stop at once.
+type drainBounds struct{ readinessWait, drain time.Duration }
+
+const maxDrainBound = 5 * time.Minute
+
+func (d drainBounds) validate() error {
+	if d.readinessWait < 0 || d.drain < 0 || d.readinessWait > maxDrainBound || d.drain > maxDrainBound {
+		return fmt.Errorf("--readiness-wait and --drain-timeout must be between 0 and %s", maxDrainBound)
+	}
+	return nil
+}
+
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -778,6 +798,10 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		return err
 	}
 	cleanupTimeout := 30 * time.Second
+	// The durable authority moves never-connected sessions and marks unreachable replicas
+	// (ADR-093); the proxy finds both by interface.
+	var _ gateway.AppRerouteAuthority = authority
+	var _ gateway.AppReplicaHealth = authority
 	proxyConfig := gateway.AppProxyConfig{
 		AdmissionTimeout: bounds.admission,
 		Authority:        authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
@@ -796,7 +820,9 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	if err != nil {
 		return err
 	}
-	lifetime, cancel := context.WithCancel(ctx)
+	// The directory lease outlives the signal: a draining gateway must keep renewing it, or the
+	// directory would sweep the sessions it is still relaying as gateway_lost (ADR-094).
+	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	runDone := make(chan error, 1)
 	go func() { runDone <- authority.Run(lifetime) }()
@@ -808,7 +834,71 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		result = errors.Join(result, <-runDone)
 		result = errors.Join(result, authority.Leave(cleanup))
 	}()
-	return serveHTTP(ctx, listen, proxy, "durable app gateway ready")
+	readiness := gateway.NewReadiness(authority.Serving)
+	return serveDraining(ctx, listen, proxy, readiness, drain, "durable app gateway ready")
+}
+
+// drainingProxy is the part of the proxy a planned stop uses.
+type drainingProxy interface {
+	http.Handler
+	Drain()
+	Idle(context.Context) error
+}
+
+// serveDraining serves the proxy and its readiness check until ctx ends, then stops in the
+// ADR-094 order: fail readiness, keep serving for the readiness wait, refuse new requests
+// while relayed sessions continue for up to the drain, then stop the listener. The caller
+// closes what is left.
+func serveDraining(ctx context.Context, listen string, proxy drainingProxy, readiness *gateway.Readiness, drain drainBounds, ready string) error {
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: gateway.WithReadiness(readiness, proxy), ReadHeaderTimeout: 5 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	slog.Info("server ready", "role", ready, "listen", listener.Addr().String())
+	select {
+	case err := <-served:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("server: %w", err)
+	case <-ctx.Done():
+	}
+	readiness.Fail()
+	slog.Info("gateway stopping: readiness failed", "readiness_wait", drain.readinessWait, "drain", drain.drain)
+	if err := waitOrServed(drain.readinessWait, served); err != nil {
+		return err
+	}
+	proxy.Drain()
+	if drain.drain > 0 {
+		idle, done := context.WithTimeout(context.Background(), drain.drain)
+		err := proxy.Idle(idle)
+		done()
+		slog.Info("gateway drained", "complete", err == nil)
+	}
+	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	return server.Shutdown(shutdown)
+}
+
+// waitOrServed waits d, returning early with an error only if the server stopped by itself.
+func waitOrServed(d time.Duration, served <-chan error) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case err := <-served:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("server: %w", err)
+	}
 }
 
 // serveHTTP serves until ctx ends. TLS terminates in front of these processes.

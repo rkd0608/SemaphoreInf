@@ -29,6 +29,10 @@ const (
 	setupStageDial            = "dial"
 	setupStageAccept          = "accept"
 	setupStageConnectedCommit = "connected"
+	rerouteMoved              = "moved"
+	rerouteNoReplica          = "no_replica"
+	rerouteNoTime             = "no_time"
+	rerouteRefused            = "refused"
 )
 
 var (
@@ -120,6 +124,8 @@ type AppMetrics struct {
 	maxAppGap          prometheus.Histogram
 	duration           prometheus.Histogram
 	releaseUnconfirmed prometheus.Counter
+	reroutes           *prometheus.CounterVec
+	suspects           *prometheus.CounterVec
 }
 
 // NewAppMetrics registers the gateway metrics on reg.
@@ -179,9 +185,17 @@ func NewAppMetrics(reg prometheus.Registerer) (*AppMetrics, error) {
 			Name: "semaphore_gateway_release_unconfirmed_total",
 			Help: "Session releases the authority did not confirm.",
 		}),
+		reroutes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "semaphore_gateway_session_reroutes_total",
+			Help: "Attempts to move a never-connected session after a dial that never reached the app (ADR-093), by outcome.",
+		}, []string{"outcome"}),
+		suspects: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "semaphore_gateway_replica_suspects_total",
+			Help: "Replicas this gateway marked suspect after a dial that never reached the app (ADR-093), by reason.",
+		}, []string{"reason"}),
 	}
 	for _, c := range []prometheus.Collector{m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.upstreamUpgrade, m.live, m.ended,
-		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed} {
+		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed, m.reroutes, m.suspects} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("gateway metrics: %w", err)
 		}
@@ -237,6 +251,20 @@ func (m *AppMetrics) setupFailed(stage string) {
 		return
 	}
 	m.setupFailures.WithLabelValues(stage).Inc()
+}
+
+func (m *AppMetrics) reroute(outcome string) {
+	if m == nil {
+		return
+	}
+	m.reroutes.WithLabelValues(outcome).Inc()
+}
+
+func (m *AppMetrics) replicaSuspect(reason string) {
+	if m == nil || !appcontrol.ValidSuspectReason(reason) {
+		return
+	}
+	m.suspects.WithLabelValues(reason).Inc()
 }
 
 func (m *AppMetrics) unconfirmedRelease() {

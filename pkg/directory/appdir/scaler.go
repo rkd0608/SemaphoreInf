@@ -139,6 +139,13 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("allocator reconcile", "error", err)
 			}
+			// A gateway's failed dial asks the provider now, not after the agent lease (ADR-093).
+			if lost, err := a.ConfirmSuspects(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logger.Warn("suspect worker confirmation", "error", err)
+			} else if lost > 0 {
+				cfg.Metrics.suspectsLost(lost)
+				cfg.Logger.Info("suspect workers confirmed lost", "workers", lost)
+			}
 			started = time.Now()
 			report, err := ScaleOnce(ctx, cfg)
 			if ctx.Err() == nil {

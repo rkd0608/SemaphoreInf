@@ -63,6 +63,7 @@ type ControllerMetrics struct {
 	passSeconds       *prometheus.HistogramVec
 	passErrors        *prometheus.CounterVec
 	leaseLosses       prometheus.Counter
+	suspectLosses     prometheus.Counter
 	allocations       *prometheus.GaugeVec
 	quarantined       prometheus.Gauge
 	oldestTerminating prometheus.Gauge
@@ -113,6 +114,10 @@ func NewControllerMetrics(reg prometheus.Registerer) (*ControllerMetrics, error)
 		passErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "semaphore_controller_pass_errors_total", Help: "Controller passes that returned an error.",
 		}, []string{"pass"}),
+		suspectLosses: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "semaphore_controller_suspect_workers_lost_total",
+			Help: "Workers a gateway marked suspect that the provider confirmed no longer run (ADR-093).",
+		}),
 		leaseLosses: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "semaphore_controller_lease_lost_total",
 			Help: "Times this controller was fenced or lost its lease and stopped scaling.",
@@ -164,7 +169,7 @@ func NewControllerMetrics(reg prometheus.Registerer) (*ControllerMetrics, error)
 		driftEvery: defaultDriftEvery,
 	}
 	for _, c := range []prometheus.Collector{m.scaleDecisions, m.providerFailures, m.reconcileOutcomes, m.uncertain, m.cleanupPending, m.passSeconds,
-		m.passErrors, m.leaseLosses, m.allocations, m.quarantined, m.oldestTerminating, m.replicas, m.readySlots,
+		m.passErrors, m.leaseLosses, m.suspectLosses, m.allocations, m.quarantined, m.oldestTerminating, m.replicas, m.readySlots,
 		m.heldSessions, m.warmIdle, m.startSeconds, m.launchSeconds, m.unsettled, m.usageMismatch, m.orphanedOpen} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("controller metrics: %w", err)
@@ -226,6 +231,13 @@ func (m *ControllerMetrics) renewFailed() {
 		return
 	}
 	m.passErrors.WithLabelValues(passRenew).Inc()
+}
+
+func (m *ControllerMetrics) suspectsLost(n int) {
+	if m == nil {
+		return
+	}
+	m.suspectLosses.Add(float64(n))
 }
 
 func (m *ControllerMetrics) leaseLost() {

@@ -29,6 +29,9 @@ type ingressProbeTarget struct {
 	replica, endpoint, identity string
 	spec                        appspec.Spec
 	generation, epoch           int64
+	// listedAt is the directory clock when the probe was chosen. A passing probe chosen before
+	// a later suspect mark cannot readmit the replica (ADR-093).
+	listedAt time.Time
 }
 
 // probeIngress checks each ready replica that has no passing probe at its generation. The
@@ -153,7 +156,7 @@ func (g *Gateway) probeNative(ctx context.Context, target ingressProbeTarget) st
 // generation, retrying a failed probe at most once per second.
 func (s *Store) pendingIngressProbes(ctx context.Context) ([]ingressProbeTarget, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT r.replica_id,r.endpoint,r.ingress_identity,v.spec,r.generation,r.agent_epoch
+SELECT r.replica_id,r.endpoint,r.ingress_identity,v.spec,r.generation,r.agent_epoch,clock_timestamp()
 FROM app_replicas r
 JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
 JOIN app_members ag ON ag.member_id=r.agent_id AND ag.epoch=r.agent_epoch AND ag.expires_at>clock_timestamp()
@@ -169,7 +172,7 @@ ORDER BY r.updated_at,r.replica_id LIMIT 8`)
 	for rows.Next() {
 		var t ingressProbeTarget
 		var raw []byte
-		if err := rows.Scan(&t.replica, &t.endpoint, &t.identity, &raw, &t.generation, &t.epoch); err != nil {
+		if err := rows.Scan(&t.replica, &t.endpoint, &t.identity, &raw, &t.generation, &t.epoch, &t.listedAt); err != nil {
 			return nil, err
 		}
 		if t.spec, err = appspec.Parse(raw); err != nil {
@@ -183,15 +186,19 @@ ORDER BY r.updated_at,r.replica_id LIMIT 8`)
 // recordGatewayPath stores the result only for the exact replica generation, epoch and
 // identity that was probed, and only while this gateway's lease is live.
 // A declared native probe must pass for admission; its own generation is recorded separately.
+// A pass clears a suspect mark only when the probe was chosen after that mark (ADR-093); an
+// older pass is recorded as a check without readmitting the replica.
 func (s *Store) recordGatewayPath(ctx context.Context, m Member, t ingressProbeTarget, reason string, native bool) error {
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 UPDATE app_replicas SET gateway_path_checked_at=clock_timestamp(),
- gateway_path_generation=CASE WHEN $5='' THEN generation ELSE gateway_path_generation END,
- native_probe_generation=CASE WHEN $6 THEN generation ELSE native_probe_generation END,
- gateway_path_failure=NULLIF($5,'')
+ gateway_path_generation=CASE WHEN $5='' AND (suspect_at IS NULL OR suspect_at<$7) THEN generation ELSE gateway_path_generation END,
+ native_probe_generation=CASE WHEN $6 AND (suspect_at IS NULL OR suspect_at<$7) THEN generation ELSE native_probe_generation END,
+ gateway_path_failure=CASE WHEN $5='' AND suspect_at>=$7 THEN gateway_path_failure ELSE NULLIF($5,'') END,
+ suspect_at=CASE WHEN $5='' AND suspect_at<$7 THEN NULL ELSE suspect_at END,
+ suspect_reason=CASE WHEN $5='' AND suspect_at<$7 THEN NULL ELSE suspect_reason END
 WHERE replica_id=$1 AND generation=$2 AND agent_epoch=$3 AND ingress_identity=$4 AND state='ready'`,
-			t.replica, t.generation, t.epoch, t.identity, reason, native)
+			t.replica, t.generation, t.epoch, t.identity, reason, native, t.listedAt)
 		return err
 	})
 }

@@ -36,6 +36,12 @@ import target  # noqa: E402
 from workloads import FAULTS, MORE_FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
 
 HOSTNAME = "api.sema.localhost"
+# A gateway stop as on staging (ADR-094): readiness fails for two edge checks, then live
+# sessions drain. STOP_TIMEOUT_S covers both before teardown falls back to SIGKILL.
+GATEWAY_READINESS_WAIT = "10s"
+GATEWAY_DRAIN = "30s"
+STOP_TIMEOUT_S = 60
+
 PORTS = {
     "api": 8080,
     "gateway-a": 8081,
@@ -500,6 +506,11 @@ class Stack:
                 f"http://127.0.0.1:{PORTS['turn-control']}",
                 "--allowed-origins",
                 f"http://127.0.0.1:{PORTS['browser-driver']}",
+                # The staging stop (ADR-094): the edge's checks see /readyz fail first.
+                "--readiness-wait",
+                GATEWAY_READINESS_WAIT,
+                "--drain-timeout",
+                GATEWAY_DRAIN,
                 "--metrics-listen",
                 f"127.0.0.1:{METRICS[name]}",
                 env=self.service_env(
@@ -786,12 +797,23 @@ class Stack:
             return {"verified_empty": True, "left": {}}
         with shielded():
             log("tearing down")
-            for name in ("controller", "gateway-a", "gateway-b", "turn", "api", "minio"):
-                process = self.processes.get(name)
-                if process and process.poll() is None:
-                    process.send_signal(signal.SIGTERM)
+            # Both gateways stop together: each fails readiness, waits and drains (ADR-094).
+            for group in (
+                ("controller",),
+                ("gateway-a", "gateway-b"),
+                ("turn",),
+                ("api",),
+                ("minio",),
+            ):
+                stopping = []
+                for name in group:
+                    process = self.processes.get(name)
+                    if process and process.poll() is None:
+                        process.send_signal(signal.SIGTERM)
+                        stopping.append(process)
+                for process in stopping:
                     try:
-                        process.wait(timeout=30)
+                        process.wait(timeout=STOP_TIMEOUT_S)
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()

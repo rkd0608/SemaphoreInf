@@ -117,6 +117,12 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}}, nil
 }
 
+// Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
+func (g *Gateway) Serving() bool {
+	_, ok := g.current()
+	return ok
+}
+
 func (g *Gateway) current() (Member, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -123,7 +123,7 @@ func TestPgOrganizationMembershipAndOwnership(t *testing.T) {
 func TestPgOrganizationOnboardingAndScopedDeployment(t *testing.T) {
 	store := pilotTestStore(t)
 	if err := store.Migrate(t.Context(), "../../infra/migrations/0010_app_organizations.sql", "../../infra/migrations/0019_app_organization_archive.sql", "../../infra/migrations/0021_app_service_key_rotation_audit.sql", "../../infra/migrations/0022_app_service_key_permissions.sql", "../../infra/migrations/0020_app_invitation_lifecycle.sql", "../../infra/migrations/0011_app_deployment_revisions.sql", "../../infra/migrations/0024_app_revision_image_identity.sql",
-		"../../infra/migrations/0012_local_rollout_workers.sql", "../../infra/migrations/0030_app_replica_ingress.sql", "../../infra/migrations/0025_local_startup_reports.sql", "../../infra/migrations/0013_local_rollback.sql",
+		"../../infra/migrations/0012_local_rollout_workers.sql", "../../infra/migrations/0030_app_replica_ingress.sql", "../../infra/migrations/0056_session_reroute.sql", "../../infra/migrations/0025_local_startup_reports.sql", "../../infra/migrations/0013_local_rollback.sql",
 		"../../infra/migrations/0014_local_traffic_controls.sql"); err != nil {
 		t.Fatal(err)
 	}

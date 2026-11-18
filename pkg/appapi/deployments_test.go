@@ -47,7 +47,7 @@ func TestPgStageDeploymentAndRetainServingRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Migrate(t.Context(), "../../infra/migrations/0012_local_rollout_workers.sql", "../../infra/migrations/0030_app_replica_ingress.sql", "../../infra/migrations/0025_local_startup_reports.sql", "../../infra/migrations/0013_local_rollback.sql",
+	if err := store.Migrate(t.Context(), "../../infra/migrations/0012_local_rollout_workers.sql", "../../infra/migrations/0030_app_replica_ingress.sql", "../../infra/migrations/0056_session_reroute.sql", "../../infra/migrations/0025_local_startup_reports.sql", "../../infra/migrations/0013_local_rollback.sql",
 		"../../infra/migrations/0014_local_traffic_controls.sql"); err != nil {
 		t.Fatal(err)
 	}

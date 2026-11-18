@@ -11,10 +11,11 @@ https://{$SEMA_LOCAL_HOSTNAME}:8443 {
 
 	@sessions path_regexp ^/v1/apps/[^/]+/(sessions|sessions/[^/]+/resume|webrtc-sessions|webrtc-sessions/.*)$
 	handle @sessions {
-		# Like the ALB's target health checks: a gateway that refuses connections is taken out
-		# for 10 s and the connection tried on another for up to 3 s. Only failed connections are
-		# retried, never a request a gateway received: replaying a session upgrade would reuse its
-		# one-use grant after it may already have been admitted (2026-11-18 fault run).
+		# Like the ALB's target health checks (ADR-094): /readyz every 5 s with a 2 s timeout,
+		# out after 2 failures and back after 2 passes. A gateway that refuses connections is
+		# also taken out for 10 s and the connection tried on another for up to 3 s. Only failed
+		# connections are retried, never a request a gateway received: replaying a session
+		# upgrade would reuse its one-use grant after it may already have been admitted.
 		reverse_proxy {$SEMA_LOCAL_GATEWAYS} {
 			lb_policy round_robin
 			lb_try_duration 3s
@@ -23,6 +24,12 @@ https://{$SEMA_LOCAL_HOSTNAME}:8443 {
 				method SEMA_NEVER_RETRY
 			}
 			fail_duration 10s
+			health_uri /readyz
+			health_status 200
+			health_interval 5s
+			health_timeout 2s
+			health_fails 2
+			health_passes 2
 		}
 	}
 	handle /v1/* {

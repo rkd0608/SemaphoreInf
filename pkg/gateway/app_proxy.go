@@ -43,6 +43,18 @@ type AppResidentAuthority interface {
 	ResumeResident(context.Context, string, string, string) (appcontrol.Lease, error)
 }
 
+// AppReplicaHealth is optional: it marks a replica suspect after a dial that never reached the
+// app, so no gateway admits to it until it proves reachable again (ADR-093).
+type AppReplicaHealth interface {
+	ReplicaUnreachable(ctx context.Context, lease appcontrol.Lease, reason string) (marked bool, err error)
+}
+
+// AppRerouteAuthority is optional: it moves a never-connected session to another replica,
+// keeping its session ID, grant and handshake clock (ADR-093).
+type AppRerouteAuthority interface {
+	Reroute(context.Context, appcontrol.Lease) (appcontrol.Lease, error)
+}
+
 // AppSessionWatcher is optional: a durable authority can end a live session (for example
 // replica_lost or authority_lost) by cancelling the context it returns, with SessionEnded as cause.
 type AppSessionWatcher interface {
@@ -110,6 +122,7 @@ type AppProxy struct {
 	cancel         context.CancelFunc
 	mu             sync.Mutex
 	closed         bool
+	draining       bool
 	wg             sync.WaitGroup
 }
 
@@ -179,11 +192,37 @@ func (p *AppProxy) Close(ctx context.Context) error {
 	}
 }
 
+// Drain refuses new requests with 503 and Retry-After, carrying no session ID, while requests
+// already in progress, including relayed sessions, continue (ADR-094).
+func (p *AppProxy) Drain() {
+	p.mu.Lock()
+	p.draining = true
+	p.mu.Unlock()
+}
+
+// Idle waits until no request is in progress, or ctx ends. Call it after Drain or Close, so
+// no request starts while it waits.
+func (p *AppProxy) Idle(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() { p.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
-	if p.closed {
+	if p.closed || p.draining {
+		message := "gateway closed"
+		if !p.closed {
+			message = "gateway draining"
+		}
 		p.mu.Unlock()
-		http.Error(w, "gateway closed", http.StatusServiceUnavailable)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, message, http.StatusServiceUnavailable)
 		return
 	}
 	p.wg.Add(1)
@@ -265,79 +304,28 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
 		}
 	}()
-	upstreamURL, err := url.Parse(lease.Endpoint)
-	if err != nil || (upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https") {
-		p.cfg.Metrics.setupFailed(setupStageEndpoint)
-		http.Error(w, "invalid app endpoint", http.StatusBadGateway)
-		return
-	}
-	if upstreamURL.Scheme == "http" {
-		upstreamURL.Scheme = "ws"
-	} else {
-		upstreamURL.Scheme = "wss"
-	}
-	upstreamURL.RawQuery = withoutPlatformQuery(r.URL.RawQuery)
-	// Only the app's own offer travels upstream: no Authorization, cookie or reserved element.
-	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered}
-	if lease.Ingress != nil {
-		// Never fall back to plaintext or to an unverified worker for a bound replica.
-		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
-			p.cfg.Metrics.setupFailed(setupStageIngress)
-			http.Error(w, "app ingress unavailable", http.StatusBadGateway)
+	// A dial that never reached the app moves a new session once to another replica, inside
+	// the same handshake deadline (ADR-093).
+	var upstream *websocket.Conn
+	var upstreamElapsed time.Duration
+	rerouted := false
+	for {
+		var failure *upstreamFailure
+		upstream, upstreamElapsed, failure = p.dialUpstream(admit, r, handshake, lease, &touched)
+		if failure == nil {
+			break
+		}
+		if failure.suspect != "" && ctx.Err() == nil {
+			p.markSuspect(admit, lease, failure.suspect)
+		}
+		next, moved := p.reroute(ctx, admit, route, lease, failure, rerouted)
+		if !moved {
+			p.cfg.Metrics.setupFailed(failure.stage)
+			http.Error(w, failure.message, failure.status)
 			return
 		}
-		transport := &http.Transport{TLSClientConfig: p.cfg.Ingress.TLSConfig(lease.Ingress.Identity), ForceAttemptHTTP2: false}
-		defer transport.CloseIdleConnections()
-		dialOptions.HTTPClient = &http.Client{Transport: transport}
-		dialOptions.HTTPHeader = http.Header{
-			ingress.ReplicaHeader:    {lease.Ingress.Replica},
-			ingress.GenerationHeader: {strconv.FormatInt(lease.Ingress.Generation, 10)},
-		}
-	}
-	const dialTimeout = 10 * time.Second
-	dialCtx, dialCancel := context.WithTimeout(admit, dialTimeout)
-	defer dialCancel()
-	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
-		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
-			p.cfg.Metrics.setupFailed(setupStageAuthority)
-			if resuming {
-				http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
-				return
-			}
-			http.Error(w, "session authority unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	}
-	touched = true
-	if lease.AttachmentEpoch > 0 {
-		resident, ok := p.cfg.Authority.(AppResidentAuthority)
-		if !ok || lease.Ingress == nil || resident.StartResident(dialCtx, lease) != nil {
-			p.cfg.Metrics.setupFailed(setupStageAuthority)
-			if resuming {
-				http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
-				return
-			}
-			http.Error(w, "resident session unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		dialOptions.HTTPHeader.Set(appcontrol.ResidentSessionHeader, lease.SessionID)
-		dialOptions.HTTPHeader.Set(appcontrol.ResidentEpochHeader, strconv.FormatInt(lease.AttachmentEpoch, 10))
-	}
-	upstreamStart := time.Now()
-	upstream, response, err := websocket.Dial(dialCtx, upstreamURL.String(), dialOptions)
-	upstreamElapsed := time.Since(upstreamStart)
-	dialCancel()
-	if err != nil {
-		if response != nil && response.Body != nil {
-			_ = response.Body.Close()
-		}
-		p.cfg.Metrics.setupFailed(setupStageDial)
-		if resuming {
-			http.Error(w, appcontrol.ErrResidentStateLost.Error(), http.StatusGone)
-			return
-		}
-		http.Error(w, "app connection unavailable", http.StatusBadGateway)
-		return
+		// The moved session has not touched its new replica yet.
+		lease, touched, rerouted = next, false, true
 	}
 	p.cfg.Metrics.upgradedUpstream(transport, lease.Ingress != nil, upstreamElapsed)
 	defer func() { _ = upstream.CloseNow() }()
@@ -764,4 +752,182 @@ func (p *AppProxy) closeWithin(force context.CancelFunc, frames ...closeFrame) {
 		force()
 		<-closed
 	}
+}
+
+// upstreamFailure is why an upstream WebSocket could not be opened, and what the client gets.
+type upstreamFailure struct {
+	status  int
+	message string
+	stage   string
+	// suspect is the fixed reason when the dial never reached the app; empty otherwise.
+	suspect string
+}
+
+const (
+	// upstreamDialTimeout bounds one upstream dial.
+	upstreamDialTimeout = 10 * time.Second
+	// minSuspectDial is the shortest dial whose timeout still says something about the
+	// replica rather than about a nearly spent handshake deadline.
+	minSuspectDial = 2 * time.Second
+	// minRerouteBudget is the handshake time a move needs: finding a replica and a dial.
+	minRerouteBudget = 3 * time.Second
+)
+
+// dialUpstream records possible contact and opens the upstream WebSocket for lease. touched
+// becomes true once the authority recorded that the dial may reach the replica.
+func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshake appHandshake, lease appcontrol.Lease, touched *bool) (*websocket.Conn, time.Duration, *upstreamFailure) {
+	resuming := lease.AttachmentEpoch > 1
+	unavailable := func(stage, message string) *upstreamFailure {
+		if resuming {
+			return &upstreamFailure{status: http.StatusGone, message: appcontrol.ErrResidentStateLost.Error(), stage: stage}
+		}
+		return &upstreamFailure{status: http.StatusServiceUnavailable, message: message, stage: stage}
+	}
+	upstreamURL, err := url.Parse(lease.Endpoint)
+	if err != nil || (upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https") {
+		return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "invalid app endpoint", stage: setupStageEndpoint}
+	}
+	if upstreamURL.Scheme == "http" {
+		upstreamURL.Scheme = "ws"
+	} else {
+		upstreamURL.Scheme = "wss"
+	}
+	upstreamURL.RawQuery = withoutPlatformQuery(r.URL.RawQuery)
+	// Only the app's own offer travels upstream: no Authorization, cookie or reserved element.
+	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered}
+	if lease.Ingress != nil {
+		// Never fall back to plaintext or to an unverified worker for a bound replica.
+		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
+			return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "app ingress unavailable", stage: setupStageIngress}
+		}
+		transport := &http.Transport{TLSClientConfig: p.cfg.Ingress.TLSConfig(lease.Ingress.Identity), ForceAttemptHTTP2: false}
+		defer transport.CloseIdleConnections()
+		dialOptions.HTTPClient = &http.Client{Transport: transport}
+		dialOptions.HTTPHeader = http.Header{
+			ingress.ReplicaHeader:    {lease.Ingress.Replica},
+			ingress.GenerationHeader: {strconv.FormatInt(lease.Ingress.Generation, 10)},
+		}
+	}
+	dialTimeout := upstreamDialTimeout
+	if deadline, ok := admit.Deadline(); ok {
+		dialTimeout = min(dialTimeout, time.Until(deadline))
+	}
+	if dialTimeout <= 0 {
+		return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
+	}
+	dialCtx, dialCancel := context.WithTimeout(admit, dialTimeout)
+	defer dialCancel()
+	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
+		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
+			return nil, 0, unavailable(setupStageAuthority, "session authority unavailable")
+		}
+	}
+	*touched = true
+	if lease.AttachmentEpoch > 0 {
+		resident, ok := p.cfg.Authority.(AppResidentAuthority)
+		if !ok || lease.Ingress == nil || resident.StartResident(dialCtx, lease) != nil {
+			return nil, 0, unavailable(setupStageAuthority, "resident session unavailable")
+		}
+		dialOptions.HTTPHeader.Set(appcontrol.ResidentSessionHeader, lease.SessionID)
+		dialOptions.HTTPHeader.Set(appcontrol.ResidentEpochHeader, strconv.FormatInt(lease.AttachmentEpoch, 10))
+	}
+	upstreamStart := time.Now()
+	upstream, response, err := websocket.Dial(dialCtx, upstreamURL.String(), dialOptions)
+	elapsed := time.Since(upstreamStart)
+	if err == nil {
+		return upstream, elapsed, nil
+	}
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	failure := &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
+	if resuming {
+		failure.status, failure.message = http.StatusGone, appcontrol.ErrResidentStateLost.Error()
+	}
+	failure.suspect = dialSuspect(dialCtx, admit, lease, response, dialTimeout)
+	return nil, elapsed, failure
+}
+
+// dialSuspect classifies a failed dial: a fixed suspect reason when it never reached the app,
+// or "" when the app answered, the caller gave up, or too little time was left to tell.
+func dialSuspect(dialCtx, admit context.Context, lease appcontrol.Lease, response *http.Response, dialTimeout time.Duration) string {
+	if response != nil {
+		// Only a bound worker ingress can mark a refusal as its own; the app cannot (it strips
+		// the header). Without an ingress, any response is the app's own answer.
+		if lease.Ingress == nil {
+			return ""
+		}
+		switch response.Header.Get(ingress.RefusalHeader) {
+		case ingress.RefusalAppUnavailable:
+			return appcontrol.SuspectAppUnavailable
+		case ingress.RefusalNotServing:
+			return appcontrol.SuspectNotServing
+		}
+		return ""
+	}
+	if admit.Err() != nil && !errors.Is(admit.Err(), context.DeadlineExceeded) {
+		return "" // the client left, the session ended or the gateway is closing
+	}
+	if errors.Is(dialCtx.Err(), context.DeadlineExceeded) {
+		if dialTimeout < minSuspectDial {
+			return ""
+		}
+		return appcontrol.SuspectTimeout
+	}
+	return appcontrol.SuspectUnreachable
+}
+
+// markSuspect reports the unreachable replica so no gateway admits to it (ADR-093). It is
+// bounded and never fails the session itself.
+func (p *AppProxy) markSuspect(admit context.Context, lease appcontrol.Lease, reason string) {
+	health, ok := p.cfg.Authority.(AppReplicaHealth)
+	if !ok {
+		return
+	}
+	call, cancel := context.WithTimeout(context.WithoutCancel(admit), time.Second)
+	defer cancel()
+	marked, err := health.ReplicaUnreachable(call, lease, reason)
+	if err != nil {
+		p.cfg.Logger.Warn("suspect replica not recorded", "session", lease.SessionID, "reason", reason, "error", err)
+		return
+	}
+	if marked {
+		p.cfg.Metrics.replicaSuspect(reason)
+	}
+}
+
+// reroute moves a new WebSocket session whose dial never reached the app, once, when enough of
+// the handshake deadline remains. Resident sessions, resume, WebRTC signaling, a session the
+// directory ended, a departed client and a closing gateway never move.
+func (p *AppProxy) reroute(ctx, admit context.Context, route appRoute, lease appcontrol.Lease, failure *upstreamFailure, already bool) (appcontrol.Lease, bool) {
+	authority, ok := p.cfg.Authority.(AppRerouteAuthority)
+	if !ok || already || failure.suspect == "" || route.kind != routeSessions || lease.AttachmentEpoch != 0 || ctx.Err() != nil {
+		return lease, false
+	}
+	deadline, ok := admit.Deadline()
+	if !ok || time.Until(deadline) < minRerouteBudget {
+		p.cfg.Metrics.reroute(rerouteNoTime)
+		return lease, false
+	}
+	// Leave the dial its minimum: finding a replica may use only the rest.
+	find, cancel := context.WithDeadline(admit, deadline.Add(-minSuspectDial))
+	defer cancel()
+	next, err := authority.Reroute(find, lease)
+	if err != nil {
+		outcome := rerouteRefused
+		if errors.Is(err, appcontrol.ErrCapacity) || errors.Is(err, context.DeadlineExceeded) {
+			outcome = rerouteNoReplica
+		}
+		p.cfg.Metrics.reroute(outcome)
+		if ctx.Err() == nil {
+			p.cfg.Logger.Info("session not moved after failed dial", "session", lease.SessionID, "outcome", outcome, "error", err)
+		}
+		return lease, false
+	}
+	if next.SessionID != lease.SessionID || next.AttachmentEpoch != 0 {
+		p.cfg.Metrics.reroute(rerouteRefused)
+		return lease, false
+	}
+	p.cfg.Metrics.reroute(rerouteMoved)
+	return next, true
 }

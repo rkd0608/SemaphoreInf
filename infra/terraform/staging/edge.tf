@@ -104,16 +104,32 @@ locals {
   }
 }
 
+locals {
+  # ADR-094: a gateway fails /readyz on SIGTERM, keeps serving for its readiness wait (two
+  # check intervals), then drains for gateway_drain_seconds. The balancer must notice within
+  # that wait, and must not cut connections before the drain ends.
+  gateway_drain_seconds = 30
+  health_checks = {
+    api     = { path = "/", matcher = "200-499", deregistration_delay = 30 }
+    gateway = { path = "/readyz", matcher = "200", deregistration_delay = local.gateway_drain_seconds }
+  }
+}
+
 resource "aws_lb_target_group" "service" {
-  for_each    = local.target_groups
-  name_prefix = each.value == "api" ? "w0api-" : "w0gw-"
-  protocol    = "HTTP"
-  port        = local.target_ports[each.value]
-  vpc_id      = aws_vpc.staging.id
+  for_each             = local.target_groups
+  name_prefix          = each.value == "api" ? "w0api-" : "w0gw-"
+  protocol             = "HTTP"
+  port                 = local.target_ports[each.value]
+  vpc_id               = aws_vpc.staging.id
+  deregistration_delay = local.health_checks[each.value].deregistration_delay
 
   health_check {
-    path    = "/"
-    matcher = "200-499"
+    path                = local.health_checks[each.value].path
+    matcher             = local.health_checks[each.value].matcher
+    interval            = 5
+    timeout             = 2
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
   }
 }
 

@@ -129,19 +129,8 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 			// agent rejoin that holds its member lock and is settling old replicas.
 			replicaLock += " FOR SHARE OF ag SKIP LOCKED"
 		}
-		// Organization replicas may carry a mutual TLS ingress identity (migration 0030).
-		ingressColumn := "''"
-		if orgApp {
-			ingressColumn = "COALESCE(r.ingress_identity,'')"
-		}
-		err := tx.QueryRow(ctx, `
-SELECT r.replica_id, r.endpoint, r.generation, `+ingressColumn+`, COALESCE(r.ice_address,'')
-FROM app_replicas r
-JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AND ag.expires_at > clock_timestamp()
-WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity`+revisionFilter+`
-ORDER BY r.held, r.replica_id
-LIMIT 1
-`+replicaLock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity, &a.ICEAddress)
+		ingressColumn := ingressIdentityColumn(orgApp)
+		err := pickReplica(ctx, tx, &a, ingressColumn, revisionFilter, replicaLock, args...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if claim != nil {
 				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {

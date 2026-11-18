@@ -56,7 +56,17 @@ func NewWorker(appPort int, serving ServingCheck) (*Worker, error) {
 			r.Out.Host = upstream.Host
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(rw, "app unavailable", http.StatusBadGateway)
+			refuse(rw, RefusalAppUnavailable, "app unavailable", http.StatusBadGateway)
+		},
+		// Only the ingress may mark a refusal as its own, so the app's headers in that
+		// namespace never reach the gateway.
+		ModifyResponse: func(resp *http.Response) error {
+			for name := range resp.Header {
+				if strings.HasPrefix(strings.ToLower(name), "x-semaphore-") {
+					resp.Header.Del(name)
+				}
+			}
+			return nil
 		},
 	}
 	return w, nil
@@ -147,7 +157,7 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := w.serving(r.Context(), replica, generation); err != nil {
-		http.Error(rw, "replica generation is not serving here", http.StatusConflict)
+		refuse(rw, RefusalNotServing, "replica generation is not serving here", http.StatusConflict)
 		return
 	}
 	sessionIDs := r.Header.Values(appcontrol.ResidentSessionHeader)
@@ -173,4 +183,20 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		r.Header.Set(appcontrol.ResidentEpochHeader, epochs[0])
 	}
 	w.proxy.ServeHTTP(rw, r)
+}
+
+// RefusalHeader marks a response the worker ingress produced itself, before or instead of
+// reaching the app. The gateway treats such a refusal as a dial that never reached the app
+// (ADR-093); the app cannot set it.
+const RefusalHeader = "X-Semaphore-Ingress-Refusal"
+
+// Ingress refusal codes.
+const (
+	RefusalAppUnavailable = "app_unavailable"
+	RefusalNotServing     = "not_serving"
+)
+
+func refuse(rw http.ResponseWriter, code, message string, status int) {
+	rw.Header().Set(RefusalHeader, code)
+	http.Error(rw, message, status)
 }

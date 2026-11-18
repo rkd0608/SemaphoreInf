@@ -117,7 +117,9 @@ elif role == "gateway":
     values["SEMA_TURN_CONTROL_TOKEN"] = token
     command = (f"durable-gateway --id {environ['NODE_NAME']}-{run_id} --listen {private_ip}:8081"
                f" --session-grants --turn-control-url {relay.geturl()}"
-               " --allowed-origins http://127.0.0.1:8783")
+               " --allowed-origins http://127.0.0.1:8783"
+               # ADR-094: two 5 s balancer checks, then the target group's 30 s drain.
+               " --readiness-wait 10s --drain-timeout 30s")
     credentials = {"SEMA_GATEWAY_INGRESS_CA": "ca.pem", "SEMA_GATEWAY_INGRESS_CERT": "gateway.pem",
                    "SEMA_GATEWAY_INGRESS_KEY": "gateway-key.pem"}
 else:
@@ -146,6 +148,9 @@ for name, filename in credentials.items():
                  f"Environment={name}=%d/{filename}"))
 unit.extend((f"ExecStart=/opt/semaphore/sema-app {command} --metrics-listen 127.0.0.1:9100",
              "Restart=on-failure"))
+if role == "gateway":
+    # Readiness wait 10 s + drain 30 s + closing sessions and leaving the directory.
+    unit.append("TimeoutStopSec=75")
 (root / "sema-stage.service").write_text("\n".join(unit) + "\n")
 PY
 

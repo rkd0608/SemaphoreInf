@@ -12,6 +12,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -267,6 +268,9 @@ type Pricing struct {
 type Allocator struct {
 	cfg    AllocatorConfig
 	member Member
+	// suspectChecked bounds direct provider inspections of suspect workers (ADR-093).
+	suspectMu      sync.Mutex
+	suspectChecked map[string]time.Time
 }
 
 // NewAllocator joins as the cluster's controller with a new epoch, fencing any previous one.
