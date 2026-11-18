@@ -129,7 +129,12 @@ func (p *AppProxy) serveWebRTCAdmission(ctx context.Context, w http.ResponseWrit
 		http.Error(w, reason, status)
 		return
 	}
-	admit, done := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
+	// Admission waits only while capacity is coming, bounded by the client's own request and
+	// any operator admission timeout (ADR-090), as on the WebSocket route.
+	admit, done := context.WithCancel(ctx)
+	if p.cfg.AdmissionTimeout > 0 {
+		admit, done = context.WithTimeout(ctx, p.cfg.AdmissionTimeout)
+	}
 	defer done()
 	requested := p.cfg.Metrics.startAdmission()
 	var session appcontrol.WebRTCSession

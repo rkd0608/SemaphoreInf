@@ -14,7 +14,17 @@ import time
 from datetime import UTC, datetime
 
 ECHO_TAG = "local-echo-tag"
-SUITE = ["cold-start", "ramp", "burst", "churn", "long-sessions", "rollout", "tenants"]
+SUITE = [
+    "cold-start",
+    "ramp",
+    "burst",
+    "churn",
+    "long-sessions",
+    "rollout",
+    "tenants",
+    "webrtc-steady",
+    "webrtc-burst",
+]
 
 
 class ProcessSampler(threading.Thread):
@@ -149,7 +159,7 @@ class Suite:
 
     def __init__(self, stack):
         """Prepare a suite for the stack; sign-in happens on first use."""
-        self.stack, self.org, self.image = stack, None, None
+        self.stack, self.org, self.images = stack, None, {}
 
     def organization(self):
         """Sign in through Auth0 once, in a Chrome profile trusting the test CA."""
@@ -170,13 +180,13 @@ class Suite:
         self.organization()
         return self.stack.api("org", "create", "--name", f"{self.stack.run_id}-{label}")["id"]
 
-    def publish(self):
-        """Publish the echo fixture image once; every workload's app reuses it."""
-        if self.image is None:
+    def publish(self, kind="websocket"):
+        """Publish a fixture image once per kind; every workload's app of that kind reuses it."""
+        if kind not in self.images:
             from stack import ASSETS, PORTS
 
             loaded = subprocess.run(
-                ["docker", "image", "load", "--input", str(ASSETS / "websocket.tar")],
+                ["docker", "image", "load", "--input", str(ASSETS / f"{kind}.tar")],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -184,14 +194,14 @@ class Suite:
             images = re.findall(r"^Loaded image: (.+)$", loaded, re.M)
             if len(images) != 1:
                 raise RuntimeError(f"fixture archive loaded {images}")
-            target = f"127.0.0.1:{PORTS['registry']}/local/echo:{self.stack.run_id}"
+            target = f"127.0.0.1:{PORTS['registry']}/local/{kind}:{self.stack.run_id}"
             subprocess.run(["docker", "image", "tag", images[0], target], check=True)
-            proof = self.stack.dir / "echo-image-proof.json"
+            proof = self.stack.dir / f"{kind}-image-proof.json"
             published = json.loads(
                 self.stack.cli("image", "publish", "--tag", target, "--proof-out", str(proof))
             )
-            self.image = (proof, published["image"])
-        return self.image
+            self.images[kind] = (proof, published["image"])
+        return self.images[kind]
 
 
 class Run:
@@ -204,6 +214,7 @@ class Run:
         self.dir.mkdir(exist_ok=True)
         self.app = app or re.sub(r"[^a-z0-9]", "", name)[:20] or "app"
         self.keys, self._org = {}, org
+        self.kind = "websocket"
 
     @property
     def org(self):
@@ -214,8 +225,8 @@ class Run:
         """Write an echo app spec for this run and return its path."""
         from stack import ASSETS
 
-        _, image = self.suite.publish()
-        spec = json.loads((ASSETS / "websocket-spec.json").read_text())
+        _, image = self.suite.publish(self.kind)
+        spec = json.loads((ASSETS / f"{self.kind}-spec.json").read_text())
         spec.update(name=self.app, image=image, recycle="reuse")
         spec["sessions_per_replica"] = sessions_per_replica
         spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
@@ -232,7 +243,7 @@ class Run:
         from stack import ASSETS
 
         org = self.org
-        proof, _ = self.suite.publish()
+        proof, _ = self.suite.publish(self.kind)
         spec_path = self.spec(
             warm=warm,
             max_replicas=max_replicas,
@@ -312,29 +323,42 @@ class Run:
         """Run one load phase through the gateway and return its client report path."""
         from stack import log
 
-        workload = {
-            "sessions": sessions,
-            "concurrency": concurrency,
-            "session_seconds": session_seconds,
-            "dial_timeout_s": dial_timeout_s,
-            "probe": {
+        if self.kind == "webrtc":
+            # The media fixture switches its video between red and blue on data-channel
+            # commands; the browser decodes frames and reports the color changes.
+            probe = {
+                "cadence_ms": 1000,
+                "max_gap_ms": 2000,
+                "media": [{"text": "red"}, {"text": "blue"}],
+            }
+            gateway = self.stack.origin
+        else:
+            probe = {
                 "cadence_ms": 250,
                 "max_gap_ms": 1000,
                 "media": [{"text": ECHO_TAG}],
                 "first_media": {"text_contains": ECHO_TAG},
                 "echo_timing": True,
-            },
+            }
+            gateway = (
+                f"wss://{self.stack.origin.removeprefix('https://')}/v1/apps/{self.app}/sessions"
+            )
+        workload = {
+            "sessions": sessions,
+            "concurrency": concurrency,
+            "session_seconds": session_seconds,
+            "dial_timeout_s": dial_timeout_s,
+            "probe": probe,
             "app": self.app,
             "org": self.org,
-            "transport": "websocket",
-            "gateway_url": (
-                f"wss://{self.stack.origin.removeprefix('https://')}/v1/apps/{self.app}/sessions"
-            ),
+            "transport": self.kind,
+            "gateway_url": gateway,
             **extra,
         }
         workload_path, report_path = self.dir / f"{label}-workload.json", self.dir / f"{label}.json"
         workload_path.write_text(json.dumps(workload))
         log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
+        browser = ["--browser", str(self.stack.load_browser())] if self.kind == "webrtc" else []
         self.stack.cli(
             "load",
             "--workload",
@@ -343,6 +367,7 @@ class Run:
             str(report_path),
             "--settle",
             "45s",
+            *browser,
             env=self.stack.cli_env(
                 SEMA_API_KEY=self.keys["usage:read"],
                 SEMA_LOAD_SESSION_KEY=self.keys["sessions:mint"],
@@ -627,6 +652,32 @@ def tenants(run):
         b.release()
 
 
+def webrtc_steady(run):
+    """Browser WebRTC sessions through the TURN relay: 12 sessions, two at a time."""
+    run.kind = "webrtc"
+    run.deploy(warm=1, max_replicas=2)
+    run.begin()
+    run.load("load", sessions=12, concurrency=2, session_seconds=10, dial_timeout_s=120)
+    run.end()
+
+
+def webrtc_burst(run):
+    """Six browser WebRTC sessions at once against one warm worker and a cap of three."""
+    run.kind = "webrtc"
+    run.deploy(warm=1, max_replicas=3)
+    run.begin()
+    run.load(
+        "load",
+        sessions=6,
+        concurrency=6,
+        session_seconds=10,
+        dial_timeout_s=180,
+        arrival_interval_ms=1000,
+        profile={"seed": 6, "arrival": "burst", "burst_size": 6},
+    )
+    run.end()
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -636,6 +687,8 @@ WORKLOADS = {
     "long-sessions": long_sessions,
     "rollout": rollout,
     "tenants": tenants,
+    "webrtc-steady": webrtc_steady,
+    "webrtc-burst": webrtc_burst,
 }
 
 

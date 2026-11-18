@@ -78,7 +78,7 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
   signal?.addEventListener("abort", () => close(), {once: true, signal: lifetime.signal});
 
   let failure = "invalid gateway, app or session grant";
-  let admissionStatus;
+  let admissionStatus, retryAfterSeconds, refusalCode;
   const resuming = resumeGrant !== undefined;
   try {
     const origin = gatewayOrigin(gateway);
@@ -95,6 +95,16 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
     if (response.status !== 201) {
       admissionStatus = response.status;
       failure = `WebRTC admission returned HTTP ${response.status}`;
+      // A capacity refusal names its reason and when to retry (ADR-090). The JSON body is
+      // used because a cross-origin page cannot read the Retry-After header.
+      if (admissionStatus === 429 || admissionStatus === 503) {
+        try {
+          const refusal = await response.json();
+          if (Number.isInteger(refusal.retry_after_seconds) && refusal.retry_after_seconds > 0 &&
+              refusal.retry_after_seconds <= 3600) retryAfterSeconds = refusal.retry_after_seconds;
+          if (/^capacity_[a-z]+$/.test(refusal.code)) refusalCode = refusal.code;
+        } catch {}
+      }
       throw new Error();
     }
     failure = "invalid WebRTC admission response";
@@ -145,6 +155,8 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
     }
     const error = new Error(handshake.aborted && handshake.reason?.name === "TimeoutError" ? "WebRTC handshake timed out" : failure);
     if (admissionStatus) error.admissionStatus = admissionStatus;
+    if (retryAfterSeconds) error.retryAfterSeconds = retryAfterSeconds;
+    if (refusalCode) error.refusalCode = refusalCode;
     throw error;
   }
 }

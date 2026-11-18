@@ -34,7 +34,9 @@ type Result struct {
 	Index   int `json:"index"`
 	Attempt int `json:"attempt"`
 	// CapacityRetries counts capacity refusals retried after their Retry-After (ADR-090).
-	CapacityRetries   int       `json:"capacity_retries,omitempty"`
+	CapacityRetries int `json:"capacity_retries,omitempty"`
+	// RetryAfterMS is a capacity refusal's suggested wait, reported by the browser client.
+	RetryAfterMS      int64     `json:"retry_after_ms,omitempty"`
 	SessionID         string    `json:"session_id,omitempty"`
 	ReplacementOf     string    `json:"replacement_of,omitempty"`
 	StateLost         bool      `json:"state_lost,omitempty"`

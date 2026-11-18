@@ -43,16 +43,17 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 	results, gen := runSchedule(ctx, w, func(ctx context.Context, r Result, duration time.Duration, action behavior) Result {
 		setup, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
 		defer cancel()
-		grant, err := issue(setup)
-		if err != nil {
-			return r.finish(OutcomeConnectError, "session grant issuance failed")
-		}
 		deadline, _ := setup.Deadline()
-		job := browserJob{ID: r.Index*2 + r.Attempt, Gateway: w.GatewayURL, App: w.App, Grant: grant,
-			Previous: r.ReplacementOf, DurationMS: float64(duration) / float64(time.Millisecond), Behavior: action,
-			HandshakeMS: max(1, time.Until(deadline).Milliseconds()),
-			CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS}
-		return runner.attempt(ctx, job, r)
+		tries := 0
+		return retryBrowserAttempt(setup, r, issue, func(_ context.Context, grant string, r Result) Result {
+			// Each try gets its own bridge ID: index and attempt, then the retry count.
+			job := browserJob{ID: (r.Index*2+r.Attempt)*browserRetryStride + tries, Gateway: w.GatewayURL, App: w.App, Grant: grant,
+				Previous: r.ReplacementOf, DurationMS: float64(duration) / float64(time.Millisecond), Behavior: action,
+				HandshakeMS: max(1, time.Until(deadline).Milliseconds()),
+				CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS}
+			tries++
+			return runner.attempt(ctx, job, r)
+		})
 	})
 	closeErr := runner.close()
 	if cpu := runner.cpu(); cpu > 0 && gen.CPUPercent != nil {
@@ -62,6 +63,9 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 	}
 	return results, gen, closeErr
 }
+
+// browserRetryStride separates one session's retries in the bridge's job IDs.
+const browserRetryStride = 1000
 
 func browserGatewayOrigin(u *url.URL) bool {
 	isLoopback := net.ParseIP(u.Hostname()).IsLoopback()
@@ -310,4 +314,35 @@ func applyBrowserReply(r Result, reply browserReply) Result {
 		result.EndedAt = time.Now()
 	}
 	return result
+}
+
+// retryBrowserAttempt runs one browser session attempt with a fresh one-use grant and retries a
+// capacity refusal after its Retry-After while ctx's deadline allows (ADR-090). The queue wait
+// covers every attempt.
+func retryBrowserAttempt(ctx context.Context, r Result, issue GrantIssuer, attempt func(context.Context, string, Result) Result) Result {
+	first := time.Now()
+	retries := 0
+	for {
+		grant, err := issue(ctx)
+		if err != nil {
+			return r.finish(OutcomeConnectError, "session grant issuance failed")
+		}
+		result := attempt(ctx, grant, r)
+		result.CapacityRetries = retries
+		wait := time.Duration(result.RetryAfterMS) * time.Millisecond
+		deadline, ok := ctx.Deadline()
+		if result.Outcome != OutcomeRefused || wait <= 0 || !ok || time.Until(deadline) <= wait {
+			if retries > 0 && !result.AdmittedAt.IsZero() {
+				result.RequestedAt = first
+				result.QueueWaitMS = ms(result.AdmittedAt.Sub(first))
+			}
+			return result
+		}
+		retries++
+		select {
+		case <-ctx.Done():
+			return result
+		case <-time.After(wait):
+		}
+	}
 }

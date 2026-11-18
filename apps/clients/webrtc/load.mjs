@@ -179,7 +179,8 @@ async function attempt(job) {
       r.expect_unconnected = true;
     } else if (error.admissionStatus === 429 || error.admissionStatus === 503) {
       r.outcome = "refused";
-      r.reason = `HTTP ${error.admissionStatus}`;
+      r.reason = `HTTP ${error.admissionStatus}` + (error.refusalCode ? ` ${error.refusalCode}` : "");
+      if (error.retryAfterSeconds) r.retry_after_ms = error.retryAfterSeconds * 1000;
     } else {
       r.outcome = "connect_error";
       r.reason = "browser admission, signaling or media probe failed";

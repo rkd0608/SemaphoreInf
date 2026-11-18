@@ -145,6 +145,15 @@ def percentiles(values):
     }
 
 
+def count_values(values):
+    """Count the values that are present."""
+    counts = {}
+    for value in values:
+        if value:
+            counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
 def client_metrics(report_path):
     """Summarize the load generator's per-session report."""
     report = json.loads(open(report_path).read())
@@ -166,6 +175,12 @@ def client_metrics(report_path):
         "refusal_reasons": refusals,
         "queue_wait_ms": percentiles(s.get("queue_wait_ms") for s in served),
         "first_useful_ms": percentiles(s.get("first_useful_ms") for s in served),
+        # WebRTC: decoded color switches and the ICE path the browser selected.
+        "decoded_color_changes": percentiles(s.get("decoded_color_changes") for s in served),
+        "ice_relay_protocols": count_values(s.get("ice_relay_protocol") for s in served),
+        "ice_local_candidate_types": count_values(
+            s.get("ice_local_candidate_type") for s in served
+        ),
         "max_gap_ms": percentiles(s.get("max_gap_ms") for s in served),
         "matched_echo_ms": percentiles(t.get("matched_echo_ms") for t in timing),
         "timing_fields": sorted({k for t in timing for k in t}),
@@ -284,8 +299,18 @@ def markdown(r):
         if c.get("refusal_reasons"):
             lines.insert(-2, f"Refusals: {c['refusal_reasons']}")
             lines.insert(-2, "")
-        for key in ("queue_wait_ms", "first_useful_ms", "matched_echo_ms", "max_gap_ms"):
-            p = c[key]
+        for key in ("ice_relay_protocols", "ice_local_candidate_types"):
+            if c.get(key):
+                lines.insert(-2, f"{key}: {c[key]}")
+                lines.insert(-2, "")
+        for key in (
+            "queue_wait_ms",
+            "first_useful_ms",
+            "matched_echo_ms",
+            "decoded_color_changes",
+            "max_gap_ms",
+        ):
+            p = c.get(key)
             if p:
                 lines.append(
                     f"| {key} | {p['n']} | {p['p50']} | {p['p95']} | {p['p99']} | {p['max']} |"

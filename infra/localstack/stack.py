@@ -46,8 +46,18 @@ PORTS = {
     "registry": 5001,
     "prometheus": 9090,
     "grafana": 3000,
+    "turn-control": 8099,
+    "browser-driver": 8783,
 }
-METRICS = {"api": 9101, "gateway-a": 9102, "gateway-b": 9103, "controller": 9104}
+METRICS = {
+    "api": 9101,
+    "gateway-a": 9102,
+    "gateway-b": 9103,
+    "controller": 9104,
+    "turn": 9105,
+}
+# Per-session TURN listener ports for browser WebRTC (UDP, and TCP for TURN over TLS).
+TURN_PORTS = "49200-49299"
 ASSETS = ROOT / "dist/w0-assets-20261116-provider"
 AUTH0_CONFIG = ROOT / "dist/w0-config-20261116.json"
 AWS_CLI = ROOT / "dist/w0-aws-cli/aws"
@@ -107,6 +117,7 @@ class Stack:
         self.api_url = f"http://127.0.0.1:{PORTS['api']}"
         # Throwaway local values, never written to disk.
         self.admin_token = secrets.token_hex(32)
+        self.turn_token = secrets.token_hex(32)
         self.pg_password = secrets.token_hex(16)
         self.minio_user, self.minio_password = "sema" + secrets.token_hex(4), secrets.token_hex(20)
         self.app_key, self.org_key = secrets.token_hex(32), secrets.token_hex(32)
@@ -385,6 +396,24 @@ class Stack:
             env=api_env,
         )
         self.wait("API", lambda: self.reachable(self.api_url + "/"))
+        log("starting the TURN relay")
+        self.start(
+            "turn",
+            "turn-relay",
+            "--public-host",
+            "127.0.0.1",
+            "--listen-ip",
+            "127.0.0.1",
+            "--relay-ip",
+            "127.0.0.1",
+            "--ports",
+            TURN_PORTS,
+            "--control",
+            f"127.0.0.1:{PORTS['turn-control']}",
+            "--metrics-listen",
+            f"127.0.0.1:{METRICS['turn']}",
+            env=self.service_env(SEMA_TURN_CONTROL_TOKEN=self.turn_token),
+        )
         for name in ("gateway-a", "gateway-b"):
             log(f"starting {name}")
             self.start(
@@ -395,9 +424,14 @@ class Stack:
                 "--listen",
                 f"127.0.0.1:{PORTS[name]}",
                 "--session-grants",
+                "--turn-control-url",
+                f"http://127.0.0.1:{PORTS['turn-control']}",
+                "--allowed-origins",
+                f"http://127.0.0.1:{PORTS['browser-driver']}",
                 "--metrics-listen",
                 f"127.0.0.1:{METRICS[name]}",
                 env=self.service_env(
+                    SEMA_TURN_CONTROL_TOKEN=self.turn_token,
                     SEMA_GATEWAY_INGRESS_CA=str(ingress / "gateway/ca.pem"),
                     SEMA_GATEWAY_INGRESS_CERT=str(ingress / "gateway/gateway.pem"),
                     SEMA_GATEWAY_INGRESS_KEY=str(ingress / "gateway/gateway-key.pem"),
@@ -477,6 +511,17 @@ class Stack:
         )
         return env
 
+    def load_browser(self):
+        """Chrome for the WebRTC load driver, trusting only this run's test CA certificate."""
+        wrapper = self.dir / "chrome-load.sh"
+        if not wrapper.exists():
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                f'exec "{CHROME}" --ignore-certificate-errors-spki-list={self.spki} "$@"\n'
+            )
+            wrapper.chmod(0o700)
+        return wrapper
+
     def cli(self, *args, env=None, timeout=600):
         """Run the CLI and return its standard output, or raise with its error output."""
         result = subprocess.run(
@@ -536,7 +581,7 @@ class Stack:
             return {"verified_empty": True, "left": {}}
         with shielded():
             log("tearing down")
-            for name in ("controller", "gateway-a", "gateway-b", "api", "minio"):
+            for name in ("controller", "gateway-a", "gateway-b", "turn", "api", "minio"):
                 process = self.processes.get(name)
                 if process and process.poll() is None:
                     process.send_signal(signal.SIGTERM)

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +24,7 @@ import json, signal, sys, time
 args = sys.argv[1:]
 allocation = args[args.index("--allocation") + 1]
 root = args[args.index("--artifact-root") + 1]
+open(root + "/args", "w").write(" ".join(args))
 print(json.dumps({"allocation_id": allocation, "public_key": "A" * 43}), flush=True)
 challenge = sys.stdin.readline()
 open(root + "/challenge", "w").write(challenge)
@@ -61,6 +64,20 @@ func TestLocalWorkerProviderStartsEnrollsAndStopsWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, w := range p.workers {
+			if !exited(w) {
+				_ = w.cmd.Process.Kill()
+				<-w.done
+			}
+		}
+	})
+	// Workers publish a UDP ICE port, so WebRTC apps can be placed on them.
+	if !p.PreparedWorkerCapabilities().UDPIngress {
+		t.Fatal("local workers do not declare UDP ingress, so WebRTC apps are never placed")
+	}
 	// A launch profile would require a verified private (non-loopback) route at enrollment.
 	// Local workers stay unprofiled, so each advertises its own loopback ingress.
 	if _, profiled := any(p).(appdir.ProfiledProvider); profiled {
@@ -82,6 +99,19 @@ func TestLocalWorkerProviderStartsEnrollsAndStopsWorkers(t *testing.T) {
 	}
 	challenge := filepath.Join(dir, "workers", "local-alloc-1", "store", "challenge")
 	waitFor(t, func() bool { raw, _ := os.ReadFile(challenge); return strings.Contains(string(raw), "wn_test") })
+	// Each worker gets its own UDP port for a WebRTC app's ICE, as an EC2 worker publishes one.
+	raw, err := os.ReadFile(filepath.Join(dir, "workers", "local-alloc-1", "store", "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(raw))
+	at := slices.Index(fields, "--ice-udp-port")
+	if at < 0 || at+1 >= len(fields) {
+		t.Fatalf("worker started without an ICE UDP port: %s", raw)
+	}
+	if port, err := strconv.Atoi(fields[at+1]); err != nil || port < 1024 || port > 65535 {
+		t.Fatalf("ICE UDP port %q", fields[at+1])
+	}
 	if calls.Load() < 2 {
 		t.Fatalf("relay was not retried after the early refusal: %d calls", calls.Load())
 	}

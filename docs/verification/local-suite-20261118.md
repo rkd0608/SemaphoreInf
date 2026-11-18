@@ -117,3 +117,44 @@ to 4).
 B was unaffected by A's burst. A grew to 3 workers, the cluster cap of 4 less B's one, and
 queued the rest, as designed: one tenant's spike consumed shared headroom but never B's own
 capacity. A's 42 s worst wait is the cap; a production cluster sizes it from demand.
+
+## Browser WebRTC, 2026-11-18
+
+The local stack now runs a TURN relay (`sema-app turn-relay`, scraped by Prometheus), the
+gateways use it with the browser driver's origin allowed, and each local worker publishes a
+loopback UDP port for ICE. The load generator drives headless Chrome, which trusts only the
+run's test certificate.
+
+### Steady (run `20261118-0124-a8ff`)
+
+12 browser sessions, two at a time, against the media fixture (red and blue VP8 switched
+over a data channel).
+
+| Measure | Result |
+| --- | --- |
+| Served | 12 of 12 |
+| Media path | TURN relay over UDP for every session (selected candidate reported as `prflx`, as in the earlier local WebRTC proof) |
+| Colour switches decoded | 8 of 8 per session |
+| First decoded video p50 / p95 | 154 / 375 ms |
+| Queue wait p50 / p95 | 35 ms / 2.9 s (the second worker starting) |
+| Relay | 12 assigned, 0 assign failures, 0 dropped datagrams, first worker datagram p50 0.18 s |
+
+### Burst
+
+Six sessions at once, one warm worker, cap three. The first run refused 3: with every worker
+busy and none starting, the gateway answers `capacity_busy` with a retry time (ADR-090), and
+the browser path did not retry. Fixed: the browser client reads the refusal's code and
+`retry_after_seconds` from the JSON body (a cross-origin page cannot read `Retry-After`), and
+the load driver retries with a fresh one-use grant within its dial deadline. WebRTC admission
+is no longer cut off by the handshake timeout, matching the WebSocket route.
+
+Rerun `20261118-0132-ea6a`: 6 of 6 served; three after one or two retries (queue wait 11–14 s),
+all over TURN UDP with every colour switch decoded.
+
+### Findings
+
+- Local workers declared no UDP ingress, so the controller never placed a WebRTC app. Fixed
+  with a test.
+- **Open:** the controller skips an app no provider can place *silently*. The pass counts it
+  as unallocatable but neither logs it nor reports it in `app status`, so the first run simply
+  waited. A customer deploying an app no provider can run would see the same silence.

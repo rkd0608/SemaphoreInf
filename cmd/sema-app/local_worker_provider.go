@@ -80,7 +80,10 @@ func newLocalWorkerProvider(cfg localWorkerConfig) (*localWorkerProvider, error)
 // PreparedWorkerCapabilities declares the hosted placement contract so organization revisions
 // place here. The local host does not provide VM isolation; it stands in for one that does.
 func (p *localWorkerProvider) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
-	return appdir.PreparedWorkerCapabilities{VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true}
+	// UDPIngress: each worker publishes a loopback UDP port for a WebRTC app's ICE.
+	return appdir.PreparedWorkerCapabilities{
+		VMIsolation: true, PrivateNetwork: true, InstanceIdentity: true, CustomImages: true, UDPIngress: true,
+	}
 }
 
 func (p *localWorkerProvider) Create(context.Context, appdir.CreateRequest) (appdir.CreateResult, error) {
@@ -117,12 +120,17 @@ func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, io.Wr
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	icePort, err := freeLoopbackUDPPort()
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	log, err := os.OpenFile(filepath.Join(dir, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	cmd := exec.Command(p.cfg.Binary, "prepared-worker", "--allocation", allocation, "--artifact-root", store,
-		"--base-port", strconv.Itoa(ports[0]), "--ingress-port", strconv.Itoa(ports[1]), "--ttl", "10s",
+		"--base-port", strconv.Itoa(ports[0]), "--ingress-port", strconv.Itoa(ports[1]),
+		"--ice-udp-port", strconv.Itoa(icePort), "--ttl", "10s",
 		"--enroll-stdio", "--identity", "local-test", "--provider-ref", ref)
 	cmd.Env = append(workerEnvironment(os.Environ()), "SEMA_API_URL="+p.cfg.APIURL)
 	cmd.Stderr = log
@@ -276,4 +284,15 @@ func freeLoopbackPorts(n int) ([]int, error) {
 		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
 	}
 	return ports, nil
+}
+
+// freeLoopbackUDPPort picks a free loopback UDP port for a worker's WebRTC ICE, as an EC2
+// worker publishes one on its private address.
+func freeLoopbackUDPPort() (int, error) {
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).Port, nil
 }
