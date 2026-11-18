@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -48,6 +50,7 @@ func (v workerIdentityRegistry) VerifyWorker(ctx context.Context, q appdir.Worke
 }
 
 type workerEnrollmentStore interface {
+	WorkerClaimTarget(context.Context, string) (appdir.WorkerChallenge, error)
 	NewWorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
 	WorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
 	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerPrivateRoute) (appdir.WorkerCredential, error)
@@ -62,6 +65,12 @@ type WorkerArtifactDelivery struct {
 	appdir.WorkerArtifactInput
 	Grants []appartifact.ObjectGrant `json:"grants"`
 }
+
+// Worker claims accepted per second, with a burst for a fleet booting at once.
+const (
+	workerClaimsPerSecond = 20
+	workerClaimBurst      = 40
+)
 
 // workerIngressLifetime bounds one epoch certificate; renewal within an epoch is not built yet.
 const workerIngressLifetime = 12 * time.Hour
@@ -92,6 +101,49 @@ func (s *Server) EnableWorkerEnrollment(verifier WorkerIdentityVerifier) error {
 
 func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollmentStore) {
 	const root = "/v1/worker-enrollment/{allocation}"
+	// ADR-091: a worker claims its own challenge with a provider proof, so nothing has to relay
+	// for it. Claims are bounded per server; a malformed proof costs no outbound call.
+	claims := rate.NewLimiter(rate.Limit(workerClaimsPerSecond), workerClaimBurst)
+	mux.HandleFunc("POST "+root+"/claim", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var body struct {
+			PublicKey   string `json:"public_key"`
+			ProviderRef string `json:"provider_ref"`
+			Proof       string `json:"provider_proof"`
+		}
+		if !decodeOrgBody(r, &body) || len(workerKey(body.PublicKey)) != ed25519.PublicKeySize ||
+			body.ProviderRef == "" || len(body.Proof) == 0 || len(body.Proof) > 16<<10 {
+			reply(w, http.StatusBadRequest, nil, "public key, provider reference and provider proof required")
+			return
+		}
+		if !claims.Allow() {
+			w.Header().Set("Retry-After", "1")
+			reply(w, http.StatusTooManyRequests, nil, "too many worker claims; retry")
+			return
+		}
+		ctx := r.Context()
+		target, err := store.WorkerClaimTarget(ctx, r.PathValue("allocation"))
+		if err != nil {
+			s.preparationReply(w, 0, nil, err)
+			return
+		}
+		// The proof binds the allocation, its recorded resource and this key, with no nonce:
+		// it can never redeem an issued challenge, whose binding always has one.
+		target.PublicKey = body.PublicKey
+		if subtle.ConstantTimeCompare([]byte(body.ProviderRef), []byte(target.ProviderRef)) != 1 {
+			reply(w, http.StatusUnauthorized, nil, "worker proof rejected")
+			return
+		}
+		if _, err := s.workerIdentity.VerifyWorker(ctx, target, body.Proof); err != nil {
+			reply(w, http.StatusUnauthorized, nil, "worker proof rejected")
+			return
+		}
+		q, err := store.NewWorkerChallenge(ctx, target.Allocation, body.PublicKey)
+		if err == nil && q.ProviderRef != target.ProviderRef {
+			err = appdir.ErrStateConflict // the allocation changed between the proof and the challenge
+		}
+		s.preparationReply(w, http.StatusCreated, q, err)
+	})
 	mux.HandleFunc("POST "+root+"/challenge", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {

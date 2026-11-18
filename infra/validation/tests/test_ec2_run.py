@@ -80,6 +80,14 @@ def test_dry_run_passes_every_stage_and_tears_down_verified(plan):
         "egress",
     ]
     assert report["teardown"]["verified_empty"] and not report["cleanup_uncertain"]
+    # ADR-091: the worker enrolls itself; the run only waits for it and never relays.
+    commands = [
+        json.loads(argv[argv.index("--parameters") + 1])["commands"][0]
+        for argv in cloud.calls
+        if "send-command" in argv
+    ]
+    assert not any("relay" in command for command in commands)
+    assert any("control-admin.sh status" in command for command in commands)
     assert (
         not cloud.images
         and not cloud.snapshots
@@ -110,7 +118,7 @@ def test_dry_run_passes_every_stage_and_tears_down_verified(plan):
         "create-image",
         "control-boot.sh",
         "control-admin.sh prepare",
-        "control-admin.sh relay",
+        "control-admin.sh status",
         "session grant",
         "docker exec",
     ],

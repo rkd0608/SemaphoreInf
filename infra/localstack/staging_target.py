@@ -11,11 +11,7 @@ Observation:
   forwards (no infrastructure change);
 - CloudWatch for RDS, the load balancer and every instance (including t2 CPU credits);
 - the database's slowest statements through the operator API;
-- each worker's launch, Systems Manager registration and enrollment times.
-
-On EC2 nothing enrolls a new worker by itself: an operator runs worker-relay for it. The
-enroller here does that for every worker the controller starts, as the W0 runner does for its
-one worker (finding recorded in Plan 20).
+- each worker's launch and self-enrollment times (workers enroll themselves, ADR-091).
 """
 
 from __future__ import annotations
@@ -52,8 +48,12 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-class Enroller(threading.Thread):
-    """Relays enrollment for every worker the controller starts, and times each step."""
+class WorkerWatcher(threading.Thread):
+    """Records every worker the controller starts and when it enrolled itself (ADR-091).
+
+    It never relays: workers claim their own challenges. It maps each allocation to its
+    instance (for CloudWatch) and times boot to enrollment from the operator status.
+    """
 
     def __init__(self, staging: StagingTarget, poll_s: float = 5):
         """Watch the staging ledger every poll_s seconds."""
@@ -64,12 +64,11 @@ class Enroller(threading.Thread):
         self.lock = threading.Lock()
 
     def run(self):
-        """Watch the ledger; start one relay per new running allocation."""
+        """Watch the ledger; follow each new running allocation until it enrolls."""
         while not self.stopped.wait(self.poll_s):
             try:
                 ledger = self.staging.allocations()
-            except Exception as error:  # a transient operator call; try again next pass
-                self.note("ledger", {"error": f"{type(error).__name__}: {str(error)[-200:]}"})
+            except Exception:  # a transient operator call; try again next pass
                 continue
             for row in ledger:
                 allocation = row["allocation_id"]
@@ -78,36 +77,36 @@ class Enroller(threading.Thread):
                 record = {"allocation_id": allocation, "app": row["app"], "seen_at": now()}
                 with self.lock:
                     self.handled[allocation] = record
-                threading.Thread(target=self.enroll, args=(record,), daemon=True).start()
+                threading.Thread(target=self.follow, args=(record,), daemon=True).start()
 
-    def enroll(self, record):
-        """Find the worker's instance, wait for Systems Manager, then relay its enrollment."""
+    def follow(self, record):
+        """Find the worker's instance, then wait for its own enrollment."""
         runner = self.staging.runner
         allocation = record["allocation_id"]
         try:
-            instance = ""
-            while not instance and not self.stopped.is_set():
+            while not self.stopped.is_set() and not record.get("instance_id"):
                 instance = runner.worker_instance(allocation)
-                if not instance:
+                if instance:
+                    record.update(instance_id=instance, instance_found_at=now())
+                else:
                     time.sleep(self.poll_s)
-            record.update(instance_id=instance, instance_found_at=now())
-            runner.wait_online(instance)
-            record["ssm_online_at"] = now()
-            runner.operator("enroll", allocation, instance)
-            record["enrolled_at"] = now()
+            while not self.stopped.is_set():
+                status = self.staging.operator("GET", f"/v1/worker-enrollment/{allocation}/status")
+                if status.get("credential_expires_at"):
+                    record["enrolled_at"] = now()
+                    break
+                if status.get("allocation_state") in ("terminated", "absent", "failed"):
+                    record["ended_unenrolled_at"] = now()
+                    break
+                time.sleep(self.poll_s)
         except Exception as error:
             record["error"] = f"{type(error).__name__}: {str(error)[-300:]}"
         self.save()
 
-    def note(self, key, value):
-        """Record a ledger read problem alongside the enrollments."""
-        with self.lock:
-            self.handled.setdefault(f"_{key}", {}).update(value)
-
     def save(self):
-        """Write every worker's enrollment timeline into the run directory."""
+        """Write every worker's timeline into the run directory."""
         with self.lock:
-            rows = [dict(v) for k, v in self.handled.items() if not k.startswith("_")]
+            rows = [dict(v) for v in self.handled.values()]
         (self.staging.dir / "enrollments.json").write_text(json.dumps(rows, indent=2))
 
     def stop(self):
@@ -243,7 +242,7 @@ class StagingTarget:
         self.origin = runner.origin
         self.ca_bundle = None  # the API certificate is public (ACM)
         self.max_workers = runner.inputs["capacity"]["peak_worker_count"]
-        self.enroller = Enroller(self)
+        self.watcher = WorkerWatcher(self)
         self.metrics = Metrics(self)
         self.started = False
 
@@ -257,12 +256,12 @@ class StagingTarget:
         self.runner.stage("worker_ami", self.runner.ami)
         print("staging: booting the relay, API, gateways and controller", file=sys.stderr)
         self.runner.stage("role_startup", self.runner.boot)
-        self.enroller.start()
+        self.watcher.start()
         self.metrics.start()
 
     def down(self):
         """Stop observing, then the runner's verified teardown of every AWS resource."""
-        self.enroller.stop()
+        self.watcher.stop()
         self.metrics.stop()
         teardown = self.runner.teardown() if self.started else {"verified_empty": True}
         left = self.metrics.left()

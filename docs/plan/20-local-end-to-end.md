@@ -198,9 +198,17 @@ the read-only checks and observation, but no faults.
 **Finding, 2026-11-18: nothing enrolls an EC2 worker by itself.** An operator runs
 `worker-relay` (Systems Manager) for each new worker. The local provider relays its own
 workers; the EC2 provider does not. In production a scale-up would wait unenrolled until the
-provision grace released it. This is how the W0 runs got stuck. The staging target relays in
-the background, as the W0 runner did by hand. The platform fix (the controller relays, or a
-cloud-neutral enrollment path) is open.
+provision grace released it. This is how the W0 runs got stuck.
+
+**Fixed 2026-11-18 ([ADR-091](../adr/0091-worker-self-enrollment.md)):** workers enroll
+themselves. A worker claims its own challenge with a provider proof bound to its allocation,
+its recorded machine and its key, then redeems the challenge as before.
+- EC2 user data and the local provider both launch self-enrolling workers.
+- The runners and the staging target only watch; nothing relays.
+- Local run `20261118-1421-346d`: 6 workloads, 30 of 30 checks, teardown verified.
+  - 17 workers enrolled themselves, including the replacement after a worker kill and slow
+    booting workers.
+  - The 3 never-enroll workers had every claim refused (HTTP 401).
 
 ### Build first (free, local): the original plan
 

@@ -15,7 +15,8 @@ type localWorkerFaults struct {
 	BootDelay time.Duration
 	// ListLag leaves a new worker out of listings, as a cloud listing lags behind a create.
 	ListLag time.Duration
-	// NoEnroll never relays enrollment, so the worker waits and never becomes ready.
+	// NoEnroll starts workers that claim another provider reference, so the API refuses their
+	// enrollment and they never become ready.
 	NoEnroll bool
 }
 

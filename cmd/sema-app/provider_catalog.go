@@ -36,7 +36,7 @@ func controllerProviderAdapters(docker dockerprov.Config, command []string) map[
 				return nil, err
 			}
 			return newLocalWorkerProvider(localWorkerConfig{
-				Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), AdminToken: os.Getenv("SEMA_APP_ADMIN_TOKEN"), WorkDir: docker.WorkDir,
+				Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), WorkDir: docker.WorkDir,
 				Faults: faults,
 			})
 		}},

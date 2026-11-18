@@ -497,21 +497,25 @@ class Run:
             time.sleep(self.poll_s)
 
     def enroll(self) -> str:
-        """Enroll the worker through the SSM relay run on the control instance."""
-        self.aws(
-            "ec2",
-            "wait",
-            "instance-status-ok",
-            "--instance-ids",
-            self.outputs["worker_instance"],
-            timeout=1200,
-        )
-        self.ssm(
-            self.outputs["control_instance_id"],
-            f"sh /opt/control-admin.sh relay {self.outputs['allocation']} "
-            f"{self.outputs['worker_instance']}",
-        )
-        return "worker enrolled through the SSM relay"
+        """Wait for the worker to enroll itself (ADR-091); nothing relays for it."""
+        allocation = self.outputs["allocation"]
+        while True:
+            self.check_clock()
+            status = (
+                json.loads(
+                    self.ssm(
+                        self.outputs["control_instance_id"],
+                        f"sh /opt/control-admin.sh status {allocation}",
+                    )
+                    or "{}"
+                ).get("data")
+                or {}
+            )
+            if status.get("credential_expires_at"):
+                return "worker enrolled itself with its instance identity"
+            if status.get("allocation_state") in ("terminated", "absent", "failed"):
+                raise RuntimeError(f"worker {allocation} ended before enrolling")
+            time.sleep(self.poll_s)
 
     def session(self) -> str:
         """Run the planned granted session through the public gateway."""

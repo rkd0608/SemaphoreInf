@@ -161,3 +161,98 @@ func TestIngressCredentialsLoadFromOperatorFiles(t *testing.T) {
 		t.Fatalf("gateway ingress credential: %v", err)
 	}
 }
+
+// ADR-091: the worker enrolls itself. It claims its challenge with a proof that binds its
+// allocation, its own provider resource and its key (no nonce), retries while the allocation
+// is not yet enrollable, checks the challenge it is given, then redeems with a fresh proof.
+func TestWorkerSelfEnrollmentClaimsThenRedeemsItsOwnChallenge(t *testing.T) {
+	const allocation, ref = "alloc-one", "local-fake"
+	credential := "aw_" + strings.Repeat("a", 64)
+	nonce := "wn_" + strings.Repeat("b", 64)
+	var claimed struct {
+		PublicKey   string `json:"public_key"`
+		ProviderRef string `json:"provider_ref"`
+		Proof       string `json:"provider_proof"`
+	}
+	claims, redeems, notYet := 0, 0, 2
+	edit := func(*appdir.WorkerChallenge) {}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("a self-enrolling worker sent a credential")
+		}
+		switch r.URL.Path {
+		case "/v1/worker-enrollment/" + allocation + "/claim":
+			claims++
+			_ = json.NewDecoder(r.Body).Decode(&claimed)
+			if notYet > 0 { // the controller has not recorded the provider reference yet
+				notYet--
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"ok":false}`)
+				return
+			}
+			if claimed.ProviderRef != ref || claimed.Proof != ref {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"ok":false}`)
+				return
+			}
+			q := appdir.WorkerChallenge{Allocation: allocation, ProviderRef: ref, Nonce: nonce,
+				PublicKey: claimed.PublicKey, ExpiresAt: time.Now().Add(time.Minute)}
+			edit(&q)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": q})
+		case "/v1/worker-enrollment/" + allocation + "/redeem":
+			redeems++
+			var body struct {
+				Nonce, Signature string
+				Proof            string `json:"provider_proof"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			key, _ := base64.RawURLEncoding.DecodeString(claimed.PublicKey)
+			sig, _ := base64.RawURLEncoding.DecodeString(body.Signature)
+			q := appdir.WorkerChallenge{Allocation: allocation, ProviderRef: ref, Nonce: body.Nonce, PublicKey: claimed.PublicKey}
+			if body.Nonce != nonce || body.Proof != ref || !ed25519.Verify(key, q.Binding(), sig) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"ok":false}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": appdir.WorkerCredential{Token: credential}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	enroll := func(prover workerProver) (string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		return enrollWorkerSelf(ctx, server.Client(), server.URL, allocation, prover, time.Millisecond)
+	}
+	token, err := enroll(localTestProver(ref))
+	if err != nil || token != credential || claims != 3 || redeems != 1 {
+		t.Fatalf("self enrollment: %q %v (claims %d, redeems %d)", token, err, claims, redeems)
+	}
+	if len(claimed.PublicKey) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) {
+		t.Fatal("claim did not carry the worker's public key")
+	}
+	for name, change := range map[string]func(*appdir.WorkerChallenge){
+		"another key": func(q *appdir.WorkerChallenge) {
+			q.PublicKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+		},
+		"another allocation": func(q *appdir.WorkerChallenge) { q.Allocation = "alloc-two" },
+		"another resource":   func(q *appdir.WorkerChallenge) { q.ProviderRef = "other-instance" },
+		"not a nonce":        func(q *appdir.WorkerChallenge) { q.Nonce = "guessed" },
+		"expired":            func(q *appdir.WorkerChallenge) { q.ExpiresAt = time.Now().Add(-time.Second) },
+	} {
+		edit = change
+		if _, err := enroll(localTestProver(ref)); err == nil {
+			t.Fatalf("worker redeemed a challenge with %s", name)
+		}
+	}
+	if redeems != 1 {
+		t.Fatalf("refused challenges reached redeem %d times", redeems-1)
+	}
+	// A refused identity is retried until the deadline, never redeemed.
+	edit = func(*appdir.WorkerChallenge) {}
+	if _, err := enroll(localTestProver("someone-else")); err == nil || redeems != 1 {
+		t.Fatalf("a worker with another identity enrolled: %v", err)
+	}
+}

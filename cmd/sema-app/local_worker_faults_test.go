@@ -35,8 +35,7 @@ func TestLocalWorkerFaultsModelCloudTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := newLocalWorkerProvider(localWorkerConfig{
-		Binary: binary, APIURL: "http://127.0.0.1:9", AdminToken: strings.Repeat("a", 32),
-		WorkDir: filepath.Join(dir, "workers"), Docker: "true", RelayRetry: 20 * time.Millisecond,
+		Binary: binary, APIURL: "http://127.0.0.1:9", WorkDir: filepath.Join(dir, "workers"), Docker: "true",
 		Faults: localWorkerFaults{BootDelay: 600 * time.Millisecond, ListLag: 300 * time.Millisecond, NoEnroll: true},
 	})
 	if err != nil {
@@ -78,10 +77,12 @@ func TestLocalWorkerFaultsModelCloudTiming(t *testing.T) {
 		t.Fatal("the worker process started before its boot delay")
 	}
 	waitFor(t, func() bool { _, err := os.Stat(pid); return err == nil })
-	// No enrollment: the worker runs, holding its key line, and never receives a challenge.
-	time.Sleep(300 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(dir, "workers", "local-alloc-t", "store", "challenge")); err == nil {
-		t.Fatal("a no-enroll worker received a challenge")
+	// No enrollment: the worker claims as a resource it is not, so the API refuses every claim,
+	// as it refuses a machine whose identity does not match its allocation.
+	argsFile := filepath.Join(dir, "workers", "local-alloc-t", "store", "args")
+	waitFor(t, func() bool { _, err := os.Stat(argsFile); return err == nil })
+	if raw, _ := os.ReadFile(argsFile); !strings.Contains(string(raw), "--provider-ref unverified-local-alloc-t") {
+		t.Fatalf("a no-enroll worker claims its real identity: %s", raw)
 	}
 	if !running(t, p, "local-alloc-t") {
 		t.Fatal("a no-enroll worker exited instead of waiting")

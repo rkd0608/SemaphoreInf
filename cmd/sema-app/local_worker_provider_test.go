@@ -2,15 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,17 +14,13 @@ import (
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
-// fakeWorker stands in for `sema-app prepared-worker --enroll-stdio`: it sends its key line,
-// records the challenge it is handed, then serves until SIGTERM.
+// fakeWorker stands in for `sema-app prepared-worker --enroll-self`: it records its arguments
+// (a real worker then claims its own challenge from the API), then serves until SIGTERM.
 const fakeWorker = `#!/usr/bin/env python3
-import json, signal, sys, time
+import signal, sys, time
 args = sys.argv[1:]
-allocation = args[args.index("--allocation") + 1]
 root = args[args.index("--artifact-root") + 1]
 open(root + "/args", "w").write(" ".join(args))
-print(json.dumps({"allocation_id": allocation, "public_key": "A" * 43}), flush=True)
-challenge = sys.stdin.readline()
-open(root + "/challenge", "w").write(challenge)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 while True:
     time.sleep(0.05)
@@ -40,27 +32,8 @@ func TestLocalWorkerProviderStartsEnrollsAndStopsWorkers(t *testing.T) {
 	if err := os.WriteFile(binary, []byte(fakeWorker), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var calls atomic.Int32
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 32) ||
-			r.URL.Path != "/v1/worker-enrollment/alloc-1/challenge" {
-			http.Error(w, "unexpected request", http.StatusBadRequest)
-			return
-		}
-		// The first attempt arrives before the allocation's provider reference is recorded.
-		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"ok":false,"error":"conflict"}`))
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": appdir.WorkerChallenge{
-			Allocation: "alloc-1", PublicKey: strings.Repeat("A", 43), Nonce: "wn_test", ProviderRef: "local-alloc-1",
-		}})
-	}))
-	defer api.Close()
 	p, err := newLocalWorkerProvider(localWorkerConfig{
-		Binary: binary, APIURL: api.URL, AdminToken: strings.Repeat("a", 32),
-		WorkDir: filepath.Join(dir, "workers"), Docker: "true", RelayRetry: 20 * time.Millisecond,
+		Binary: binary, APIURL: "http://127.0.0.1:9", WorkDir: filepath.Join(dir, "workers"), Docker: "true",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,12 +71,20 @@ func TestLocalWorkerProviderStartsEnrollsAndStopsWorkers(t *testing.T) {
 	if _, err := p.CreatePreparedRevision(t.Context(), req); err == nil {
 		t.Fatal("a second create for the same allocation was accepted")
 	}
-	challenge := filepath.Join(dir, "workers", "local-alloc-1", "store", "challenge")
-	waitFor(t, func() bool { raw, _ := os.ReadFile(challenge); return strings.Contains(string(raw), "wn_test") })
-	// Each worker gets its own UDP port for a WebRTC app's ICE, as an EC2 worker publishes one.
-	raw, err := os.ReadFile(filepath.Join(dir, "workers", "local-alloc-1", "store", "args"))
+	// ADR-091: the worker enrolls itself as its own provider reference; nothing relays for it.
+	argsFile := filepath.Join(dir, "workers", "local-alloc-1", "store", "args")
+	waitFor(t, func() bool { _, err := os.Stat(argsFile); return err == nil })
+	raw, err := os.ReadFile(argsFile)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, want := range []string{"--enroll-self", "--identity local-test", "--provider-ref local-alloc-1"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("worker started without %q: %s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), "--enroll-stdio") {
+		t.Fatalf("worker still waits for a relay: %s", raw)
 	}
 	fields := strings.Fields(string(raw))
 	at := slices.Index(fields, "--ice-udp-port")
@@ -112,9 +93,6 @@ func TestLocalWorkerProviderStartsEnrollsAndStopsWorkers(t *testing.T) {
 	}
 	if port, err := strconv.Atoi(fields[at+1]); err != nil || port < 1024 || port > 65535 {
 		t.Fatalf("ICE UDP port %q", fields[at+1])
-	}
-	if calls.Load() < 2 {
-		t.Fatalf("relay was not retried after the early refusal: %d calls", calls.Load())
 	}
 	if !running(t, p, "local-alloc-1") {
 		t.Fatal("started worker is not listed as running")
@@ -164,8 +142,7 @@ func TestLocalWorkerProviderRediscoversWorkersAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := localWorkerConfig{
-		Binary: binary, APIURL: "http://127.0.0.1:9", AdminToken: strings.Repeat("a", 32),
-		WorkDir: filepath.Join(dir, "workers"), Docker: "true", RelayRetry: 20 * time.Millisecond,
+		Binary: binary, APIURL: "http://127.0.0.1:9", WorkDir: filepath.Join(dir, "workers"), Docker: "true",
 	}
 	first, err := newLocalWorkerProvider(cfg)
 	if err != nil {

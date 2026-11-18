@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -23,9 +20,9 @@ import (
 
 // localWorkerProvider is the local stack's stand-in for a GPU cloud (Plan 20). Each prepared
 // allocation is one real `sema-app prepared-worker` process on this host, running the app in
-// Docker as an EC2 worker would. The provider also performs the operator's enrollment relay,
-// which Systems Manager carries on EC2. Its workers prove only their provider reference, so
-// the API accepts them only with SEMA_WORKER_LOCAL_IDENTITY on a loopback stack.
+// Docker as an EC2 worker would. Each worker enrolls itself by claiming its challenge from the
+// API (ADR-091), as an EC2 worker does. Its proof is only its provider reference, so the API
+// accepts it only with SEMA_WORKER_LOCAL_IDENTITY on a loopback stack.
 //
 // Each worker's process ID is recorded in its directory, so a restarted controller lists and
 // terminates the workers an earlier one started, as a cloud provider lists its instances. A
@@ -48,13 +45,12 @@ type bootingWorker struct {
 type localWorkerConfig struct {
 	// Binary is the sema-app executable each worker runs.
 	Binary string
-	// APIURL is the numeric loopback API the workers and the relay use.
-	APIURL, AdminToken string
+	// APIURL is the numeric loopback API the workers enroll with.
+	APIURL string
 	// WorkDir holds one directory per worker: its artifact store and its log.
 	WorkDir string
-	// Docker lists the app containers a worker leaves; RelayRetry spaces enrollment attempts.
-	Docker     string
-	RelayRetry time.Duration
+	// Docker lists the app containers a worker leaves.
+	Docker string
 	// Faults inject cloud timing and enrollment failures (fault workloads only).
 	Faults localWorkerFaults
 }
@@ -62,7 +58,6 @@ type localWorkerConfig struct {
 // Local workers declare no launch profile. A profiled allocation must enroll with a verified
 // private, non-loopback route; an unprofiled one advertises its own loopback ingress, as the
 // local real-worker tests do.
-const localRelayWindow = 2 * time.Minute
 
 type localWorker struct {
 	allocation string
@@ -76,14 +71,11 @@ func newLocalWorkerProvider(cfg localWorkerConfig) (*localWorkerProvider, error)
 	if _, err := localOrganizationHTTPClient(cfg.APIURL); err != nil {
 		return nil, errors.New("local provider requires a numeric loopback SEMA_API_URL")
 	}
-	if len(cfg.AdminToken) < 32 || cfg.Binary == "" || cfg.WorkDir == "" {
-		return nil, errors.New("local provider requires SEMA_APP_ADMIN_TOKEN, the sema-app binary and --work-dir")
+	if cfg.Binary == "" || cfg.WorkDir == "" {
+		return nil, errors.New("local provider requires the sema-app binary and --work-dir")
 	}
 	if cfg.Docker == "" {
 		cfg.Docker = "docker"
-	}
-	if cfg.RelayRetry <= 0 {
-		cfg.RelayRetry = time.Second
 	}
 	if err := os.MkdirAll(cfg.WorkDir, 0o700); err != nil {
 		return nil, err
@@ -140,7 +132,7 @@ func (p *localWorkerProvider) Create(context.Context, appdir.CreateRequest) (app
 	return appdir.CreateResult{}, fmt.Errorf("local provider runs prepared organization revisions only: %w", appdir.ErrNotCreated)
 }
 
-// CreatePreparedRevision starts one worker process and relays its enrollment in the background.
+// CreatePreparedRevision starts one worker process, which enrolls itself.
 func (p *localWorkerProvider) CreatePreparedRevision(_ context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
 	if req.AllocationID == "" || req.Revision == "" || req.ResolvedImage == nil || req.AgentToken != "" {
 		return appdir.CreateResult{}, fmt.Errorf("create request is not an exact prepared release: %w", appdir.ErrNotCreated)
@@ -159,12 +151,11 @@ func (p *localWorkerProvider) CreatePreparedRevision(_ context.Context, req appd
 		time.AfterFunc(delay, func() { p.finishBoot(ref, b) })
 		return appdir.CreateResult{Ref: ref}, nil
 	}
-	w, stdin, stdout, err := p.start(req.AllocationID, ref)
+	w, err := p.start(req.AllocationID, ref)
 	if err != nil {
 		return appdir.CreateResult{}, fmt.Errorf("start local worker: %v: %w", err, appdir.ErrNotCreated)
 	}
 	p.workers[ref] = w
-	go p.enroll(w, stdin, stdout)
 	return appdir.CreateResult{Ref: ref}, nil
 }
 
@@ -176,53 +167,42 @@ func (p *localWorkerProvider) finishBoot(ref string, b *bootingWorker) {
 		return
 	}
 	delete(p.booting, ref)
-	w, stdin, stdout, err := p.start(b.allocation, ref)
+	w, err := p.start(b.allocation, ref)
 	if err != nil {
 		slog.Warn("local worker failed to start after its boot delay", "allocation", b.allocation, "error", err)
 		return
 	}
 	p.workers[ref] = w
-	go p.enroll(w, stdin, stdout)
 }
 
-func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, io.WriteCloser, *bufio.Reader, error) {
+func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, error) {
 	dir := filepath.Join(p.cfg.WorkDir, ref)
 	store := filepath.Join(dir, "store")
 	if err := os.MkdirAll(store, 0o700); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	ports, err := freeLoopbackPorts(2)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	icePort, err := freeLoopbackUDPPort()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	cmd := exec.Command(p.cfg.Binary, "prepared-worker", "--allocation", allocation, "--artifact-root", store,
 		"--base-port", strconv.Itoa(ports[0]), "--ingress-port", strconv.Itoa(ports[1]),
 		"--ice-udp-port", strconv.Itoa(icePort), "--ttl", "10s",
-		"--enroll-stdio", "--identity", "local-test", "--provider-ref", ref)
+		"--enroll-self", "--identity", "local-test", "--provider-ref", claimedRef(ref, p.cfg.Faults.NoEnroll))
 	cmd.Env = append(workerEnvironment(os.Environ()), "SEMA_API_URL="+p.cfg.APIURL)
-	cmd.Stderr = log
+	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		_ = log.Close()
-		return nil, nil, nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = log.Close()
-		return nil, nil, nil, err
-	}
 	if err := cmd.Start(); err != nil {
 		_ = log.Close()
-		return nil, nil, nil, err
+		return nil, err
 	}
 	w := &localWorker{allocation: allocation, pid: cmd.Process.Pid, cmd: cmd, done: make(chan struct{})}
 	if err := os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(w.pid)), 0o600); err != nil {
@@ -233,7 +213,17 @@ func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, io.Wr
 		_ = log.Close()
 		close(w.done)
 	}()
-	return w, stdin, bufio.NewReader(out), nil
+	return w, nil
+}
+
+// claimedRef is the provider reference a worker claims to run as. With the no-enroll fault it
+// claims another, so the API refuses each claim as it refuses a machine whose identity does
+// not match its allocation, and the worker never becomes ready.
+func claimedRef(ref string, refused bool) string {
+	if refused {
+		return "unverified-" + ref
+	}
+	return ref
 }
 
 // workerEnvironment keeps the controller's own credentials out of the worker process.
@@ -248,52 +238,6 @@ func workerEnvironment(environ []string) []string {
 		out = append(out, kv)
 	}
 	return out
-}
-
-// enroll relays the worker's key to the API until a challenge is issued. The API refuses
-// until the allocator has recorded this worker's provider reference, so early refusals retry.
-func (p *localWorkerProvider) enroll(w *localWorker, stdin io.WriteCloser, stdout *bufio.Reader) {
-	defer func() { _ = stdin.Close() }()
-	logger := slog.With("allocation", w.allocation)
-	line, err := stdout.ReadBytes('\n')
-	if err != nil {
-		logger.Warn("local worker exited before enrollment", "error", err)
-		return
-	}
-	if p.cfg.Faults.NoEnroll {
-		// Hold the relay open without answering, as a worker whose operator channel hangs.
-		logger.Info("local worker enrollment withheld (no-enroll fault)")
-		<-w.done
-		return
-	}
-	client, err := preparedWorkerHTTPClient(p.cfg.APIURL)
-	if err != nil {
-		logger.Warn("local worker relay client", "error", err)
-		return
-	}
-	deadline := time.Now().Add(localRelayWindow)
-	for {
-		var challenge bytes.Buffer
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err = relayWorkerChallenge(ctx, client, p.cfg.APIURL, p.cfg.AdminToken, w.allocation, bytes.NewReader(line), &challenge)
-		cancel()
-		if err == nil {
-			if _, err := stdin.Write(challenge.Bytes()); err != nil {
-				logger.Warn("local worker challenge delivery", "error", err)
-			}
-			go func() { _, _ = io.Copy(io.Discard, stdout) }()
-			return
-		}
-		select {
-		case <-w.done:
-			return
-		case <-time.After(p.cfg.RelayRetry):
-		}
-		if time.Now().After(deadline) {
-			logger.Warn("local worker enrollment gave up", "error", err)
-			return
-		}
-	}
 }
 
 // List reports each worker as running until its process and its labelled containers are gone.

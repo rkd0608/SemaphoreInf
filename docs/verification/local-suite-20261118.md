@@ -340,3 +340,16 @@ Run `20261118-0708-7a4b`: steady, tenants, every fault and outage workload. **Al
 
 One cosmetic fix followed: the service table counted cAdvisor's own process metrics as a
 service, so the query now reads only the platform's scrape job.
+
+## Workers enroll themselves (ADR-091), 2026-11-18
+
+Workers now claim their own enrollment challenge with a provider proof; nothing relays.
+Run `20261118-1421-346d`: steady, worker kill, controller restart, EC2 timing, never-enroll and
+tenants. **All 6 completed, 30 of 30 checks passed, teardown verified.**
+
+- **17 workers enrolled themselves and joined.** That includes the replacement started after a
+  worker was killed (ready in 5.1 s) and the workers that booted for 20 s first. The local
+  provider no longer relays, so the claim route was their only way in.
+- **The 3 never-enroll workers claimed a machine they were not.** The API refused every claim
+  (HTTP 401, 7 or 8 attempts each). Each worker gave up, and the platform reported three
+  failed starts.

@@ -102,7 +102,7 @@ def collect(runner, staging, start, end):
         balancer_error = None
     instances = {name: node["instance_id"] for name, node in runner.outputs["services"].items()}
     instances["turn"] = runner.outputs["turn_instance_id"]
-    for row in staging.enroller.handled.values():
+    for row in staging.watcher.handled.values():
         if row.get("instance_id"):
             instances[f"worker {row['allocation_id'][-8:]}"] = row["instance_id"]
     for name, instance in instances.items():

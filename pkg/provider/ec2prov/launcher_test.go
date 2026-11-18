@@ -130,14 +130,18 @@ func TestLauncherRunsOnePinnedPrivateWorkerWithCredentialFreeUserData(t *testing
 	script := string(raw)
 	for _, must := range []string{
 		"echo '" + strings.Repeat("a", 64) + "  '\"$agent\" | sha256sum -c -",
-		"prepared-worker --enroll-stdio --identity ec2", "--allocation '" + req.AllocationID + "'",
+		// ADR-091: the worker enrolls itself over the private API; nothing relays for it.
+		"prepared-worker --enroll-self --identity ec2", "--allocation '" + req.AllocationID + "'",
 		"SEMA_API_URL='https://api.example.test'", "--base-port 18080 --ingress-port 18443",
 		"X-aws-ec2-metadata-token-ttl-seconds",
-		// Read-write FIFO opens never block before the relay channel attaches.
-		"0<>/run/semaphore/relay/to-worker 1<>/run/semaphore/relay/from-worker",
 	} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("user data lacks %q:\n%s", must, script)
+		}
+	}
+	for _, gone := range []string{"--enroll-stdio", "mkfifo", "/run/semaphore/relay"} {
+		if strings.Contains(script, gone) {
+			t.Fatalf("user data still waits for an operator relay (%q):\n%s", gone, script)
 		}
 	}
 	// No credential of any kind reaches user data, tags or the form body.

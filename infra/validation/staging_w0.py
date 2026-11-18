@@ -610,8 +610,7 @@ class StagingRun(Run):
                 allocation = ids[0]
                 machine = self.inspect_worker(allocation, instance)
                 (self.work / f"{tag}-machine.json").write_text(json.dumps(machine, indent=2))
-                self.wait_online(instance)
-                self.operator("enroll", allocation, instance)
+                # The worker enrolls itself with its instance identity (ADR-091).
             if machine is not None and status["available_slots"] == 1:
                 break
             time.sleep(self.poll_s)

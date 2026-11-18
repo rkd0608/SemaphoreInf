@@ -146,9 +146,8 @@ func NewLauncherWithTransport(profile LaunchProfile, credentials aws.Credentials
 }
 
 // UserData renders the boot script. It holds identifiers and the pinned agent digest only:
-// no credential, token or secret. Enrollment happens over the operator relay FIFOs, opened
-// read-write so neither open blocks before the relay channel attaches: the worker's one key
-// line waits in the pipe buffer, and its challenge read waits for the relay's write.
+// no credential, token or secret. The worker enrolls itself (ADR-091): it claims its challenge
+// from the private API with its instance-role proof, so no operator or relay is involved.
 func (l *Launcher) UserData(allocation string) (string, error) {
 	if !safeID.MatchString(allocation) {
 		return "", errors.New("invalid allocation ID")
@@ -161,14 +160,12 @@ set -eu
 umask 077
 agent='%s'
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
-install -d -m 0700 /run/semaphore/relay /var/lib/semaphore/artifacts
-mkfifo /run/semaphore/relay/to-worker /run/semaphore/relay/from-worker
+install -d -m 0700 /var/lib/semaphore/artifacts
 token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
 address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/local-ipv4)
-SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-stdio --identity ec2 --require-userns-remap \
+SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-self --identity ec2 --require-userns-remap \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
-  --advertise-host "$address" --base-port %d --ingress-port %d%s \
-  0<>/run/semaphore/relay/to-worker 1<>/run/semaphore/relay/from-worker
+  --advertise-host "$address" --base-port %d --ingress-port %d%s
 `, p.AgentPath, p.AgentSHA256, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort)), nil
 }
 

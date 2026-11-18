@@ -1,7 +1,8 @@
 #!/bin/sh
 # Operator steps that need the control plane's admin token. Run as root on the control instance
 # over SSM; the token is read from the root-only tmpfs and passed to curl on stdin, never argv.
-#   control-admin.sh relay ALLOCATION INSTANCE
+#   control-admin.sh status ALLOCATION        (workers enroll themselves, ADR-091)
+#   control-admin.sh relay ALLOCATION INSTANCE (manual recovery only)
 #   control-admin.sh prepare ORG APP REVISION
 set -eu
 umask 077
@@ -15,6 +16,10 @@ relay)
   safe "$2" allocation; safe "$3" instance
   exec /opt/semaphore/sema-app worker-relay --allocation "$2" --ssm-instance "$3"
   ;;
+status)
+  safe "$2" allocation
+  printf 'Authorization: Bearer %s\n' "$SEMA_APP_ADMIN_TOKEN" | curl -sf -H @- "$api/v1/worker-enrollment/$2/status"
+  ;;
 prepare)
   safe "$2" organization; safe "$3" app; safe "$4" revision
   job=$(printf 'Authorization: Bearer %s\n' "$SEMA_APP_ADMIN_TOKEN" | curl -sf -H @- -H 'Content-Type: application/json' \
@@ -26,5 +31,5 @@ prepare)
   /opt/semaphore/sema-app prepare-artifacts --job "$id" --artifact-root /run/semaphore/prepare >/dev/null
   echo prepared
   ;;
-*) echo "usage: control-admin.sh relay|prepare ..." >&2; exit 2 ;;
+*) echo "usage: control-admin.sh status|relay|prepare ..." >&2; exit 2 ;;
 esac

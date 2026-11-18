@@ -117,6 +117,13 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 	if _, err := verifier.VerifyWorker(t.Context(), changed, proof); err == nil || calls != 6 {
 		t.Fatal("different challenge accepted")
 	}
+	// ADR-091: a challenge proof cannot stand in for a claim (no nonce), nor the reverse.
+	claim := q
+	claim.Nonce = ""
+	if _, err := verifier.VerifyWorker(t.Context(), claim, proof); err == nil || calls != 7 {
+		t.Fatal("a challenge proof was accepted as a claim")
+	}
+	calls = 6
 	u, err := url.Parse(proof)
 	if err != nil {
 		t.Fatal("invalid fixture proof URL")

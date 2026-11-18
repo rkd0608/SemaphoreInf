@@ -200,6 +200,10 @@ class SimulatedCloud:
                 out = "control-plane-started\n"
             elif "control-admin.sh prepare" in command:
                 out = "prepared\n"
+            elif "control-admin.sh status" in command:
+                out = json.dumps(
+                    {"ok": True, "data": {"credential_expires_at": "2026-11-18T00:00:00Z"}}
+                )
             elif "docker exec" in command:
                 out = json.dumps(self.egress) + "\n"
             return json.dumps({"Status": "Success", "StandardOutputContent": out})

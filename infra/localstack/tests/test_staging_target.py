@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 import cloudwatch  # noqa: E402
 import target  # noqa: E402
 import workloads  # noqa: E402
-from staging_target import Enroller, StagingTarget  # noqa: E402
+from staging_target import StagingTarget, WorkerWatcher  # noqa: E402
 
 ROOT = HERE.parents[1]
 
@@ -115,27 +115,35 @@ def test_staging_skips_the_faults_aws_runs_for_it(staging, monkeypatch):
     assert not [c for c in staging.runner.calls if c[0] in ("ssm", "aws")]
 
 
-def test_enroller_relays_each_running_worker_once_and_times_it(staging):
+def test_watcher_times_each_worker_enrolling_itself_and_never_relays(staging):
     runner = staging.runner
     runner.ledger = [
         {"allocation_id": "alloc-a", "app": "x", "state": "running"},
         {"allocation_id": "alloc-b", "app": "x", "state": "intent"},
     ]
     runner.instances["alloc-a"] = "i-a"
-    enroller = Enroller(staging, poll_s=0.01)
-    enroller.start()
+    statuses = iter([{}, {"credential_expires_at": "2026-11-18T01:00:00Z"}])
+    original = runner.operator
+
+    def operator(*args):
+        if args[:3] == ("call", "GET", "/v1/worker-enrollment/alloc-a/status"):
+            runner.calls.append(("operator", *args))
+            return json.dumps({"ok": True, "data": next(statuses, {"credential_expires_at": "x"})})
+        return original(*args)
+
+    runner.operator = operator
+    watcher = WorkerWatcher(staging, poll_s=0.01)
+    watcher.start()
     deadline = time.monotonic() + 5
-    while not enroller.handled.get("alloc-a", {}).get("enrolled_at"):
-        assert time.monotonic() < deadline, enroller.handled
+    while not watcher.handled.get("alloc-a", {}).get("enrolled_at"):
+        assert time.monotonic() < deadline, watcher.handled
         time.sleep(0.01)
-    time.sleep(0.05)  # several more passes over the same ledger
-    enroller.stop()
-    enrolls = [c for c in runner.calls if c[:2] == ("operator", "enroll")]
-    assert enrolls == [("operator", "enroll", "alloc-a", "i-a")]
+    watcher.stop()
+    assert not [c for c in runner.calls if c[:2] == ("operator", "enroll")]
     record = json.loads((staging.dir / "enrollments.json").read_text())[0]
     assert record["instance_id"] == "i-a"
-    assert record["seen_at"] <= record["ssm_online_at"] <= record["enrolled_at"]
-    assert "alloc-b" not in enroller.handled
+    assert record["seen_at"] <= record["instance_found_at"] <= record["enrolled_at"]
+    assert "alloc-b" not in watcher.handled
 
 
 def test_cloudwatch_summarises_each_series_and_says_when_there_is_none(staging):

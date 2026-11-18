@@ -150,6 +150,25 @@ RETURNING challenge_expires_at`, id, a.ref, q.Nonce, publicKey).Scan(&q.ExpiresA
 	return q, tx.Commit(ctx)
 }
 
+// WorkerClaimTarget is what a self-enrolling worker must prove it is (ADR-091): the
+// allocation's recorded provider resource and launch profile, with no nonce. It is read only
+// while the allocation may enroll: running, not an orphan, no release requested, and its
+// revision and artifact matching the ledger. A claim proof is fresh for one minute.
+func (s *Store) WorkerClaimTarget(ctx context.Context, id string) (WorkerChallenge, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return WorkerChallenge{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // read only: the row lock ends with the read
+	a, err := lockWorkerAllocation(ctx, tx, id)
+	if err != nil {
+		return WorkerChallenge{}, err
+	}
+	return WorkerChallenge{
+		Allocation: id, ProviderRef: a.ref, ProfileID: a.profile, ExpiresAt: time.Now().Add(time.Minute),
+	}, nil
+}
+
 func (s *Store) WorkerChallenge(ctx context.Context, id, nonce string) (WorkerChallenge, error) {
 	q := WorkerChallenge{Allocation: id, Nonce: nonce}
 	err := s.pool.QueryRow(ctx, `

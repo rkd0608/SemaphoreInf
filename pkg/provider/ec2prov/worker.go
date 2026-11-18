@@ -99,6 +99,12 @@ func (m *InstanceIdentity) identity(ctx context.Context, token string) (string, 
 }
 
 // Prove refuses a challenge for another instance, then signs it with the instance identity role.
+// Ref is the instance ID this worker runs as: its provider reference.
+func (m *InstanceIdentity) Ref(ctx context.Context) (string, error) {
+	instance, _, err := m.Identity(ctx)
+	return instance, err
+}
+
 func (m *InstanceIdentity) Prove(ctx context.Context, q appdir.WorkerChallenge) (string, error) {
 	token, err := m.session(ctx)
 	if err != nil {
