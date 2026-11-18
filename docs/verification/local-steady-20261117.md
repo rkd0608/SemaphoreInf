@@ -49,3 +49,24 @@ retry, or keep a warm spare during recycles.
   The first report mixed refused sessions in as zeros.
 - Container CPU and memory come from `docker stats` sampling. cAdvisor under Docker Desktop
   reported no container names, so the first report's container table was empty.
+
+## Rerun after ADR-090, 2026-11-18
+
+Run `20261118-0023-fee6`, 00:23–00:28 UTC, commit `ebd85e0`, same workload and machine. The
+fixture still sets `recycle: restart_after_session`, so this isolates the admission change.
+
+| Measure | Before (2 s cutoff) | After (ADR-090) |
+| --- | --- | --- |
+| Sessions served | 14 of 30 | **30 of 30** |
+| Refused | 16 | 0 |
+| Client retries | none possible | 0 needed |
+| Queue wait, served sessions | p50 0.39 s, p95 2.05 s | p50 4.39 s, p95 4.57 s |
+| Gateway admission | p50 1.42 s | p50 2.95 s, p95 4.79 s |
+| Replica start or recycle | p50 2.0 s, p95 4.7 s | p50 2.4 s, p95 4.7 s, 29 starts |
+| First useful echo | p50 7.4 ms | p50 6.4 ms |
+| Run length | 84 s | 175 s |
+
+Every session now waits for the recycling worker instead of being turned away; no refusal
+and no retry was needed. The wait is the recycle itself: with two workers each restarting
+after every 8 s session, sessions queue about 4.4 s. That cost is what ADR-089's warm reuse
+removes; the next run with `reuse` measures it. Teardown verified nothing left.
