@@ -70,3 +70,22 @@ Every session now waits for the recycling worker instead of being turned away; n
 and no retry was needed. The wait is the recycle itself: with two workers each restarting
 after every 8 s session, sessions queue about 4.4 s. That cost is what ADR-089's warm reuse
 removes; the next run with `reuse` measures it. Teardown verified nothing left.
+
+## Warm reuse, 2026-11-18
+
+Run `20261118-0032-ac6f`, 00:32–00:36 UTC, workload `steady-reuse`: the same sessions and
+workers with `recycle: reuse` (ADR-089). Teardown verified nothing left.
+
+| Measure | 2 s cutoff, restart | ADR-090, restart | ADR-090, **reuse** |
+| --- | --- | --- | --- |
+| Served | 14 of 30 | 30 of 30 | **30 of 30** |
+| Queue wait p50 / p95 / max | 0.39 / 2.05 s / — | 4.39 / 4.57 / 4.59 s | **0.07 / 0.12 / 3.39 s** |
+| Gateway admission p50 | 1.42 s | 2.95 s | **17 ms** |
+| Replica starts in the window | 12 | 29 | **1** |
+| First useful echo p50 | 7.4 ms | 6.4 ms | 4.4 ms |
+| Run length | 84 s | 175 s | 126 s |
+
+With the process kept warm, the only start was the second worker scaling up (3.5 s); the
+one session that waited for it is the 3.4 s maximum. Every other session was admitted in
+about 70 ms. The restart policy, not the platform's own admission path, set the queue wait
+in the earlier runs. Workers still restart after abnormal session ends; none occurred.

@@ -137,13 +137,15 @@ def publish_echo(stack, name):
     return proof, published["image"]
 
 
-def deploy(stack, org, name, warm, max_replicas):
+def deploy(stack, org, name, warm, max_replicas, recycle=None):
     """Publish, upload, deploy, prepare and wait for the warm floor."""
     from stack import ASSETS
 
     proof, image = publish_echo(stack, name)
     spec = json.loads((ASSETS / "websocket-spec.json").read_text())
     spec.update(name=name, image=image)
+    if recycle:
+        spec["recycle"] = recycle
     spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
     spec_path = stack.dir / f"{name}-spec.json"
     spec_path.write_text(json.dumps(spec))
@@ -199,7 +201,7 @@ def wait_slots(stack, org, app, slots, timeout):
         time.sleep(2)
 
 
-def steady(stack, outcome):
+def steady(stack, outcome, recycle=None):
     """Run short WebSocket sessions two at a time on one warm worker that must scale to two.
 
     Each worker recycles after every session.
@@ -215,7 +217,9 @@ def steady(stack, outcome):
         org = sign_in_and_create_org(stack)
         app = "steady"
         log("deploying the echo app: one warm local worker, up to two")
-        outcome["steps"]["deploy"] = deploy(stack, org, app, warm=1, max_replicas=2)
+        outcome["steps"]["deploy"] = deploy(
+            stack, org, app, warm=1, max_replicas=2, recycle=recycle
+        )
         log(f"first worker serving {outcome['steps']['deploy']['deploy_to_ready_s']}s after deploy")
         mint = stack.api(
             "org-key",
@@ -296,4 +300,10 @@ def steady(stack, outcome):
         outcome["container_samples"] = sampler.containers
 
 
-WORKLOADS = {"steady": steady}
+def steady_reuse(stack, outcome):
+    """Run the steady workload with the app kept warm between sessions (ADR-089)."""
+    outcome["recycle"] = "reuse"
+    steady(stack, outcome, recycle="reuse")
+
+
+WORKLOADS = {"steady": steady, "steady-reuse": steady_reuse}
