@@ -149,7 +149,70 @@ anything that depends on Mac hardware. Those come from cloud runs with the same 
 | 2 | The remaining workloads and both transports; PostgreSQL statistics; the console against the stack. **Done 2026-11-18** ([results](../verification/local-suite-20261118.md)): every workload over WebSocket and WebRTC, and the console on the API's origin (every page reviewed by the tester). |
 | 3 | The organization and team journeys, with more Auth0 test users. **Done 2026-11-18:** 29 of 29 checks ([results](../verification/local-suite-20261118.md)); one finding, quota refusals losing their place, fixed the same day |
 | 4 | Fault workloads and the EC2-timing simulator. **Done 2026-11-18:** worker, gateway, controller and PostgreSQL faults 30 of 30 checks; EC2 timing, never-enroll, MinIO, registry, edge and TURN outages 27 of 27 ([results](../verification/local-suite-20261118.md)). Finding: the exec-provider protocol has no inspect call |
-| 5 | The same workloads and report on AWS staging, then a side-by-side comparison |
+| 5 | The same workloads and report on AWS staging, then a side-by-side comparison. Planned 2026-11-18 ([below](#phase-5-aws-staging)); no paid run approved yet |
+
+## Phase 5: AWS staging
+
+Run the local workloads against the hosted staging topology, with the same report, so the
+numbers compare directly. Every paid window needs the user's explicit approval for that run.
+
+### Starting point
+
+- **No W0 window has ever finished on staging.** Each of the eight 2026-11-17 attempts
+  stopped at a new fault. Phase 0 and the local phases fixed every one found, but the
+  hosted path itself is unproven since.
+- **The applied Standard vCPU quota is 8.** Four `t2.small` service hosts (1 vCPU each), a
+  `t3.small` TURN host and one `t3.small` worker use all 8. Only one worker can run at a
+  time, but most workloads need 2 to 4.
+- **Staging collects no metrics.** The services expose `/metrics` only on private subnets,
+  and nothing scrapes them.
+- **The workloads assume local access**: `stack.sql` reads PostgreSQL directly, and faults
+  stop Docker containers and kill processes.
+
+### Build first (free, local)
+
+1. **A staging stack adapter.** It gives `workloads.py` the same interface as the local
+   `Stack`, backed by staging:
+   - API and CLI through the public hostname.
+   - `prepare` and `operator` through the operator API.
+   - `sql` as read-only queries run on the API host through Systems Manager.
+   - `kill` and `restart` as `systemctl` on the service hosts through Systems Manager.
+   - A worker kill as `TerminateInstances` on that worker.
+2. **Metrics.** Prometheus on the Mac scrapes each service through a Systems Manager port
+   forward, so infrastructure stays unchanged. The report then has the same metrics as
+   locally, plus CloudWatch for RDS and the load balancers.
+3. **A fault map.** Skip the faults AWS manages for us, and run the rest as real events:
+
+   | Local fault | On staging |
+   | --- | --- |
+   | Worker killed | `TerminateInstances` on one worker |
+   | Gateway, controller, TURN restarted | Their service killed and restarted on the host |
+   | PostgreSQL restarted | RDS reboot with Multi-AZ failover (more realistic than locally) |
+   | EC2 timing | Real EC2: no simulator needed |
+   | Never enrolls | A worker launched with enrollment disabled |
+   | MinIO, registry, edge outage | Skipped: S3, ECR and the ALB are managed services |
+
+4. **A dry run of the adapter against the local stack**, so harness faults surface for free.
+
+### Windows (each one needs approval)
+
+Each window creates staging, runs its workloads in one go, then verifies teardown. Setup and
+teardown take about 35 minutes. The infrastructure costs well under $1 an hour (NAT gateway,
+two load balancers, Multi-AZ RDS, small hosts). The cost of a failure is mostly time.
+
+| Window | Runs | Needs |
+| --- | --- | --- |
+| A, smoke | Steady over WebSocket and WebRTC, one worker | Current quota |
+| B, everything else | The phase 2 suite, the team journeys and the mapped faults | Quota raised to about 24 Standard vCPUs (four workers) |
+
+Window A comes first because the hosted path is unproven. A fault there costs one short
+window instead of a full-suite window. If A passes cleanly, window B runs the rest end to end.
+
+### Then
+
+A side-by-side report, local against staging, per workload: admission, cold start by step,
+scale reaction, controller pass time and database load. The differences show what local
+numbers can and cannot predict.
 
 ## Cleanup
 
