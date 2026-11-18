@@ -353,3 +353,31 @@ tenants. **All 6 completed, 30 of 30 checks passed, teardown verified.**
 - **The 3 never-enroll workers claimed a machine they were not.** The API refused every claim
   (HTTP 401, 7 or 8 attempts each). Each worker gave up, and the platform reported three
   failed starts.
+
+## First staging suite run (Plan 20 phase 5), 2026-11-18
+
+Run `s5-20261118-1441-ebe9`, packet `047907086d67…`.
+- Hardware: four `t2.small` services, a `t2.small` relay, three `t2.small` workers and
+  `db.t4g.medium` Postgres 17.11.
+- Result: **partial**. Teardown verified empty; the harness registration is resolved.
+
+| Workload | Result | Measure |
+| --- | --- | --- |
+| steady-reuse | complete | deploy to ready 67 s; 30 sessions, admission p50 17 ms; suspend to released 208 s |
+| cold-start | complete | admission 45 s, which is the EC2 launch (controller launch p50 45 s) |
+| ramp | complete | 24 sessions, 16 at a time; admission p50 3.7 s, p95 5.0 s, p99 25 s |
+| burst | complete | 12 at once; admission p50 4.0 s, p95 26 s |
+| churn | complete | 200 sessions, 8 at a time; admission p50 12 ms, p95 25 ms |
+| long-sessions | complete | 8 sessions, duration p50 210 s; no gaps above 0.5 s |
+| the other 11 | failed | HTTP 401: the CLI session expired 29.5 minutes after sign-in |
+
+Other measurements:
+- Workers: 11 self-enrolled (ADR-091), from first seen to enrolled a median of 18 s and at
+  most 65 s.
+- CloudWatch: RDS CPU averaged 6%. The API host's CPU credit balance never fell below 39.
+
+**Cause and fix:** a hosted CLI session lasted 30 minutes from sign-in and was never renewed.
+The capacity workloads took 28 minutes, so the first call after that failed.
+[ADR-092](../adr/0092-long-lived-cli-sessions.md) gives a CLI session a 14-day idle window that
+renews on use, with a 90-day cap. As a guard for older targets, the suite signs in again after
+15 minutes.

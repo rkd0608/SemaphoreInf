@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"net/http"
@@ -20,8 +21,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/semaphoreinf/platform/pkg/appauth"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"golang.org/x/oauth2"
 )
+
+const appCLIIdle, appCLIAbsolute = appdir.CLIIdle, appdir.CLIAbsolute
+
+// hashedCredential is how the directory stores a session credential.
+func hashedCredential(credential string) string {
+	sum := sha256.Sum256([]byte(credential))
+	return hex.EncodeToString(sum[:])
+}
 
 func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	store, dsn := pilotTestStoreWithDSN(t)
@@ -33,7 +43,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql"); err != nil {
+	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0055_cli_session_lifetime.sql"); err != nil {
 		t.Fatal(err)
 	}
 	db, err := pgx.Connect(t.Context(), dsn)
@@ -234,6 +244,41 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	_, cliIdentity := request(http.MethodGet, hostedSessionPath, "", token, nil, nil, http.StatusOK)
 	if cliIdentity.(map[string]any)["subject"] != pilotID["subject"] {
 		t.Fatal("CLI session did not resolve the existing provider identity")
+	}
+	// A CLI session lasts while it is used (ADR-092): idle expiry renews, the absolute cap does not.
+	expires, _ := time.Parse(time.RFC3339Nano, cliData.(map[string]any)["expires_at"].(string))
+	if left := time.Until(expires); left < appCLIIdle-time.Minute || left > appCLIIdle+time.Minute {
+		t.Fatalf("CLI session expires in %s, want the %s idle window", left, appCLIIdle)
+	}
+	var kind string
+	var absolute time.Time
+	hash := hashedCredential(s.hosted.cliCredential(token))
+	if err := db.QueryRow(t.Context(), "SELECT kind,absolute_expires_at FROM app_hosted_human_sessions WHERE token_hash=$1", hash).
+		Scan(&kind, &absolute); err != nil || kind != "cli" || time.Until(absolute) < appCLIAbsolute-time.Hour {
+		t.Fatalf("CLI session row: %q %s %v", kind, absolute, err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE app_hosted_human_sessions SET expires_at=clock_timestamp()+interval '1 hour' WHERE token_hash=$1", hash); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodGet, hostedSessionPath, "", token, nil, nil, http.StatusOK)
+	if err := db.QueryRow(t.Context(), "SELECT expires_at FROM app_hosted_human_sessions WHERE token_hash=$1", hash).Scan(&expires); err != nil ||
+		time.Until(expires) < appCLIIdle-time.Minute {
+		t.Fatalf("a used CLI session was not renewed: %s %v", expires, err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE app_hosted_human_sessions SET expires_at=clock_timestamp()+interval '1 hour', absolute_expires_at=clock_timestamp()+interval '2 hours' WHERE token_hash=$1", hash); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodGet, hostedSessionPath, "", token, nil, nil, http.StatusOK)
+	if err := db.QueryRow(t.Context(), "SELECT expires_at FROM app_hosted_human_sessions WHERE token_hash=$1", hash).Scan(&expires); err != nil ||
+		time.Until(expires) > 2*time.Hour+time.Minute {
+		t.Fatalf("renewal passed the absolute cap: %s %v", expires, err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE app_hosted_human_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", hash); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodGet, hostedSessionPath, "", token, nil, nil, http.StatusUnauthorized)
+	if _, err := db.Exec(t.Context(), "UPDATE app_hosted_human_sessions SET expires_at=clock_timestamp()+interval '1 hour' WHERE token_hash=$1", hash); err != nil {
+		t.Fatal(err)
 	}
 	request(http.MethodGet, hostedSessionPath, "", s.hosted.cliCredential(token), nil, nil, http.StatusUnauthorized)
 	request(http.MethodGet, hostedSessionPath, "", "", &http.Cookie{Name: sessionCookie, Value: token}, nil, http.StatusUnauthorized)

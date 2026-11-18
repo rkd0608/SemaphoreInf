@@ -210,6 +210,17 @@ its recorded machine and its key, then redeems the challenge as before.
     booting workers.
   - The 3 never-enroll workers had every claim refused (HTTP 401).
 
+**First staging suite run, 2026-11-18 (`s5-20261118-1441-ebe9`): partial, teardown verified.**
+- The six capacity workloads passed on AWS: steady, cold start, ramp, burst, churn and long
+  sessions.
+- 11 EC2 workers enrolled themselves, a median of 18 s after they first appeared and at most
+  65 s.
+- The eleven remaining workloads failed within a minute, starting 29.5 minutes after sign-in:
+  the hosted CLI session had expired (HTTP 401). Fixed in
+  [ADR-092](../adr/0092-long-lived-cli-sessions.md): a CLI session lasts 14 idle days, renews
+  while it is used, and is capped at 90 days. The suite also signs in again after 15 minutes.
+- Next: rebuild the release pack and rerun the eleven workloads (`--workload`).
+
 ### Build first (free, local): the original plan
 
 1. **A staging stack adapter.** It gives `workloads.py` the same interface as the local

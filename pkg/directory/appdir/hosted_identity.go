@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -94,7 +95,7 @@ AND challenge=$4 AND expires_at>clock_timestamp() RETURNING subject`,
 	if err != nil {
 		return expires, err
 	}
-	expires, err = issueHostedSession(ctx, tx, id, credential)
+	expires, err = issueHostedSession(ctx, tx, id, credential, SessionCLI)
 	if err != nil {
 		return expires, err
 	}
@@ -113,7 +114,7 @@ func (s *Store) IssueHostedIdentity(ctx context.Context, issuer, subject, email,
 	if err != nil {
 		return expires, err
 	}
-	expires, err = issueHostedSession(ctx, tx, id, credential)
+	expires, err = issueHostedSession(ctx, tx, id, credential, SessionBrowser)
 	if err != nil {
 		return expires, err
 	}
@@ -133,14 +134,39 @@ RETURNING subject`, newOrgID("oid_"), email, issuer, subject).Scan(&id)
 	return id, err
 }
 
-func issueHostedSession(ctx context.Context, tx pgx.Tx, id, credential string) (time.Time, error) {
+// Hosted session lifetimes (ADR-092). A browser session is a 30-minute cookie; the identity
+// provider's own session signs the person in again. A CLI session renews while it is used, up
+// to an absolute cap, so a person signs in again only after idling or every 90 days.
+const (
+	SessionBrowser = "browser"
+	SessionCLI     = "cli"
+	// CLIIdle is how long an unused CLI session lasts; CLIAbsolute bounds it from sign-in.
+	CLIIdle     = 14 * 24 * time.Hour
+	CLIAbsolute = 90 * 24 * time.Hour
+	// cliRenewAfter limits renewal writes to one per session per hour.
+	cliRenewAfter = time.Hour
+)
+
+// pgInterval renders a duration as a Postgres interval.
+func pgInterval(d time.Duration) string { return fmt.Sprintf("%d seconds", int64(d/time.Second)) }
+
+func issueHostedSession(ctx context.Context, tx pgx.Tx, id, credential, kind string) (time.Time, error) {
 	var expires time.Time
 	if !strings.HasPrefix(credential, "hss_") {
 		return expires, ErrUnauthorized
 	}
+	idle, absolute := 30*time.Minute, any(nil)
+	switch kind {
+	case SessionBrowser:
+	case SessionCLI:
+		idle, absolute = CLIIdle, pgInterval(CLIAbsolute)
+	default:
+		return expires, fmt.Errorf("unknown hosted session kind %q", kind)
+	}
 	err := tx.QueryRow(ctx, `
-INSERT INTO app_hosted_human_sessions (token_hash,subject,expires_at)
-VALUES ($1,$2,clock_timestamp()+interval '30 minutes') RETURNING expires_at`, hashKey(credential), id).Scan(&expires)
+INSERT INTO app_hosted_human_sessions (token_hash,subject,kind,expires_at,absolute_expires_at)
+VALUES ($1,$2,$3,clock_timestamp()+$4::interval,clock_timestamp()+$5::interval) RETURNING expires_at`,
+		hashKey(credential), id, kind, pgInterval(idle), absolute).Scan(&expires)
 	return expires, err
 }
 

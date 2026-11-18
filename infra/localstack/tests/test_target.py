@@ -67,3 +67,32 @@ def test_local_stack_allows_every_fault():
     import stack
 
     assert stack.Stack.faults == target.FAULTS
+
+
+def test_suite_signs_in_again_before_the_hosted_session_expires():
+    """A 30-minute hosted session ended a staging run mid-suite (2026-11-18): renew it."""
+
+    class Signer:
+        run_id, signed = "s5", 0
+
+        def sign_in(self):
+            self.signed += 1
+
+        def api(self, *_args):
+            return {"id": "org-1"}
+
+    now = [0.0]
+    stack = Signer()
+    suite = workloads.Suite(stack, clock=lambda: now[0])
+    suite.refresh()
+    assert stack.signed == 0, "no session yet: the first workload signs in"
+    suite.organization()
+    now[0] = workloads.SESSION_RENEW_S - 1
+    suite.refresh()
+    assert stack.signed == 1
+    now[0] = workloads.SESSION_RENEW_S
+    suite.refresh()
+    assert stack.signed == 2 and suite.organization() == "org-1"
+    now[0] += workloads.SESSION_RENEW_S - 1
+    suite.refresh()
+    assert stack.signed == 2

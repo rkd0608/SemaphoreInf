@@ -42,18 +42,37 @@ def utc_stamp(moment):
     return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+# Hosted CLI sessions expire 30 minutes after sign-in (appdir.issueHostedSession).
+SESSION_RENEW_S = 15 * 60
+
+
 class Suite:
     """One signed-in tester and organization shared by every workload in a run."""
 
-    def __init__(self, stack):
+    def __init__(self, stack, clock=time.monotonic):
         """Prepare a suite for the stack; sign-in happens on first use."""
         self.stack, self.org, self.images = stack, None, {}
+        self.clock, self.signed_in_at = clock, None
+
+    def sign_in(self):
+        """Sign the tester in; the hosted session lasts 30 minutes and is not refreshed."""
+        print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
+        self.stack.sign_in()
+        self.signed_in_at = self.clock()
+
+    def refresh(self):
+        """Sign in again before a workload once the session is past half its life.
+
+        No workload runs longer than 15 minutes, so a session renewed here outlives the next
+        one. Auth0 remembers the Chrome profile, so a renewal normally needs no input.
+        """
+        if self.signed_in_at is not None and self.clock() - self.signed_in_at >= SESSION_RENEW_S:
+            self.sign_in()
 
     def organization(self):
         """Sign in through the hosted identity provider once, then create the organization."""
         if self.org is None:
-            print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
-            self.stack.sign_in()
+            self.sign_in()
             self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
         return self.org
 
@@ -1451,6 +1470,7 @@ def run_suite(stack, names, outcome):
             sampler.start()
         log(f"workload {name} starting")
         try:
+            suite.refresh()
             WORKLOADS[name](run)
             result["status"] = "complete"
         except Unsupported as reason:

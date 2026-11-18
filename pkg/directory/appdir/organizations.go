@@ -97,10 +97,17 @@ JOIN app_local_identities u ON u.subject=s.subject
 WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()`, hashKey(token)).Scan(&actor.id, &actor.email)
 	case len(token) == 68 && strings.HasPrefix(token, "hss_"):
 		actor.kind = "human"
+		// A used CLI session renews its idle window, at most hourly and never past its cap.
 		err = tx.QueryRow(ctx, `
+WITH renewed AS (
+  UPDATE app_hosted_human_sessions
+  SET expires_at=LEAST(clock_timestamp()+$2::interval, absolute_expires_at)
+  WHERE token_hash=$1 AND kind='cli' AND expires_at>clock_timestamp()
+    AND expires_at<LEAST(clock_timestamp()+$2::interval-$3::interval, absolute_expires_at)
+  RETURNING token_hash)
 SELECT u.subject,u.email,u.oidc_issuer,u.oidc_subject FROM app_hosted_human_sessions s
 JOIN app_local_identities u ON u.subject=s.subject
-WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()`, hashKey(token)).
+WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()`, hashKey(token), pgInterval(CLIIdle), pgInterval(cliRenewAfter)).
 			Scan(&actor.id, &actor.email, &actor.issuer, &actor.providerSubject)
 	case len(token) == 68 && strings.HasPrefix(token, "svc_"):
 		actor.kind = "service_key"
