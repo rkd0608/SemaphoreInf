@@ -306,9 +306,13 @@ class Run:
         deadline = time.monotonic() + timeout
         while True:
             status = self.status()
-            failures = (status.get("runtime") or {}).get("recent_failures") or []
+            runtime = status.get("runtime") or {}
+            failures = runtime.get("recent_failures") or []
             if failures:
                 raise RuntimeError(f"{self.app} reported worker failures: {failures[:3]}")
+            blocked = runtime.get("placement_blocked")
+            if blocked:
+                raise RuntimeError(f"{self.app} cannot be placed: {blocked['reason']}")
             if status.get("available_slots", 0) >= slots:
                 return status
             if time.monotonic() > deadline:

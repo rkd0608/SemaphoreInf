@@ -197,8 +197,16 @@ func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, repo
 	} else {
 		result, err = a.AllocatePreparedRevision(ctx, d.rec.TenantID, d.rec.App, d.revision, d.spec.Scaling.MaxReplicas)
 	}
+	if placementBlocked(err) {
+		a.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, err)
+	}
 	switch {
 	case err == nil:
+		if result.CreateFailure == "" {
+			if cerr := a.clearPlacementBlock(ctx, revision); cerr != nil {
+				a.cfg.Logger.Debug("clear placement block", "revision", revision, "error", cerr)
+			}
+		}
 		return report.recordCreate(result, start.surge), nil
 	case errors.Is(err, ErrNoCapacity):
 		if start.surge {
@@ -235,4 +243,17 @@ WHERE replica_id = (
 RETURNING agent_id`, a.cfg.Cluster, app, revision, idle.Seconds(), cooldown.Seconds()).Scan(&allocation)
 	})
 	return allocation, err == nil && allocation != ""
+}
+
+// notePlacementBlock records why the revision cannot be placed and logs it once, when the
+// block is first seen. The pass still counts it as unallocatable.
+func (a *Allocator) notePlacementBlock(ctx context.Context, org, app, revision string, cause error) {
+	fresh, err := a.recordPlacementBlock(ctx, org, app, revision, cause.Error())
+	if err != nil {
+		a.cfg.Logger.Warn("record placement block", "app", app, "revision", revision, "error", err)
+		return
+	}
+	if fresh {
+		a.cfg.Logger.Warn("revision cannot be placed", "organization", org, "app", app, "revision", revision, "reason", cause.Error())
+	}
 }

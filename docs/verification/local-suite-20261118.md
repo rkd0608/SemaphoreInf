@@ -155,6 +155,12 @@ all over TURN UDP with every colour switch decoded.
 
 - Local workers declared no UDP ingress, so the controller never placed a WebRTC app. Fixed
   with a test.
-- **Open:** the controller skips an app no provider can place *silently*. The pass counts it
-  as unallocatable but neither logs it nor reports it in `app status`, so the first run simply
-  waited. A customer deploying an app no provider can run would see the same silence.
+- The controller skipped an app no provider can place *silently*: the pass counted it as
+  unallocatable but neither logged it nor reported it, so the first run simply waited.
+  **Fixed 2026-11-18:** when a revision cannot be placed (no provider has the capability it
+  needs, or a pinned secret version is unavailable), the controller records the fixed reason
+  (migration 0053) and logs it once. `app status` reports it as `runtime.placement_blocked`
+  with the revision, reason and first-seen time, and it clears once a worker is allocated.
+  `TestPgPlacementBlockIsReportedAndCleared` covers report, repeat and clearing. The local
+  harness now fails at once with the reason. Still open: refusing such a deploy up front, which
+  needs the API to know the controller's provider capabilities.

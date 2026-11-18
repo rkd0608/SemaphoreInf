@@ -9,15 +9,17 @@ import (
 
 // OrgAppRuntime is the bounded, tenant-safe operating view used by app status.
 type OrgAppRuntime struct {
-	Revisions                 []AppRevisionRuntime   `json:"revisions"`
-	Replicas                  []AppReplicaRuntime    `json:"replicas"`
-	Allocations               []AppAllocationRuntime `json:"allocations"`
-	RecentFailures            []DiagnosticFailure    `json:"recent_failures"`
-	CleanupPendingAllocations int                    `json:"cleanup_pending_allocations"`
-	ReplicasTruncated         bool                   `json:"replicas_truncated"`
-	AllocationsTruncated      bool                   `json:"allocations_truncated"`
-	DetachedSessions          int                    `json:"detached_sessions,omitempty"`
-	NextReconnectDeadline     *time.Time             `json:"next_reconnect_deadline,omitempty"`
+	Revisions      []AppRevisionRuntime   `json:"revisions"`
+	Replicas       []AppReplicaRuntime    `json:"replicas"`
+	Allocations    []AppAllocationRuntime `json:"allocations"`
+	RecentFailures []DiagnosticFailure    `json:"recent_failures"`
+	// PlacementBlocked says why no worker starts for the active or desired revision.
+	PlacementBlocked          *PlacementBlock `json:"placement_blocked,omitempty"`
+	CleanupPendingAllocations int             `json:"cleanup_pending_allocations"`
+	ReplicasTruncated         bool            `json:"replicas_truncated"`
+	AllocationsTruncated      bool            `json:"allocations_truncated"`
+	DetachedSessions          int             `json:"detached_sessions,omitempty"`
+	NextReconnectDeadline     *time.Time      `json:"next_reconnect_deadline,omitempty"`
 }
 
 type AppRevisionRuntime struct {
@@ -121,7 +123,10 @@ ORDER BY r.updated_at DESC,r.replica_id LIMIT $3`, org, app, appRuntimeInstanceL
 	if err := readAppRuntimeAllocations(ctx, tx, org, app, status); err != nil {
 		return nil, err
 	}
-	status.RecentFailures, err = diagnosticFailures(ctx, tx, org, app, false)
+	if status.RecentFailures, err = diagnosticFailures(ctx, tx, org, app, false); err != nil {
+		return status, err
+	}
+	status.PlacementBlocked, err = readPlacementBlock(ctx, tx, org, app)
 	return status, err
 }
 
