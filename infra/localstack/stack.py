@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-from workloads import FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
+from workloads import FAULTS, MORE_FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
 
 HOSTNAME = "api.sema.localhost"
 PORTS = {
@@ -182,10 +182,25 @@ class Stack:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
 
-    def restart(self, name):
-        """Start a killed platform process again with its original arguments."""
+    def restart(self, name, extra_args=(), extra_env=None):
+        """Start a killed platform process again, with its original arguments by default.
+
+        Extra arguments and environment apply to this start only; the original launch is kept
+        so a later plain restart restores it. MinIO restarts on its kept data directory.
+        """
+        if name == "minio":
+            return self.start_minio()
+        return self._restart(name, extra_args, extra_env)
+
+    def _restart(self, name, extra_args=(), extra_env=None):
         args, env = self.launch[name]
-        return self.start(name, *args, env=env)
+        process = self.start(name, *args, *extra_args, env={**env, **(extra_env or {})})
+        self.launch[name] = (args, env)
+        return process
+
+    def docker(self, action, service):
+        """Stop or start one of the run's infrastructure containers."""
+        quiet(["docker", action, f"{self.project}-{service}-1"])
 
     def sql(self, query):
         """Run one read query in the platform database and return its rows as tuples."""
@@ -353,6 +368,11 @@ class Stack:
     def minio(self):
         """Start MinIO on loopback and create the versioned artifact bucket."""
         log("starting MinIO")
+        self.start_minio()
+        self._create_bucket()
+
+    def start_minio(self):
+        """Start the MinIO process; its data directory survives a restart (fault workloads)."""
         env = {
             **os.environ,
             "MINIO_ROOT_USER": self.minio_user,
@@ -377,6 +397,10 @@ class Stack:
         )
         endpoint = f"http://127.0.0.1:{PORTS['minio']}"
         self.wait("MinIO", lambda: self.reachable(endpoint + "/minio/health/live"))
+
+    def _create_bucket(self):
+        """Create the versioned artifact bucket."""
+        endpoint = f"http://127.0.0.1:{PORTS['minio']}"
         aws = {
             **os.environ,
             "AWS_ACCESS_KEY_ID": self.minio_user,
@@ -756,7 +780,9 @@ def main():
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
-    names = {"suite": SUITE, "faults": FAULTS}.get(args.workload) or args.workload.split(",")
+    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS}.get(
+        args.workload
+    ) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}; choose from {sorted(WORKLOADS)} or suite")

@@ -55,8 +55,12 @@ func runLoad(args []string) error {
 		root := api + "/v1/orgs/" + url.PathEscape(w.Organization)
 		grantURL := root + "/apps/" + url.PathEscape(w.App) + "/session-grants"
 		issue = func(ctx context.Context) (string, error) {
+			// A grant that was minted but never received is unused and expires, so a
+			// failed request is safe to repeat.
 			var grant appdir.SessionGrant
-			err := loadJSON(ctx, client, http.MethodPost, grantURL, mintKey, struct{}{}, &grant)
+			err := retryTransient(ctx, loadRetryBase, func(ctx context.Context) error {
+				return loadJSON(ctx, client, http.MethodPost, grantURL, mintKey, struct{}{}, &grant)
+			})
 			return grant.Token, err
 		}
 		usageURL = root + "/usage/report"
@@ -147,10 +151,14 @@ func waitLoadUsage(ctx context.Context, client *http.Client, w loadtest.Workload
 				time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond))
 		}
 		if err != nil {
-			return last, err
+			// A brief API or edge outage is waited out within the settle window.
+			if !transientLoadError(err) || !time.Now().Before(deadline) {
+				return last, err
+			}
+		} else {
+			last = rows
 		}
-		last = rows
-		if loadtest.Build(w, sha, start, end, results, rows, nil).Usage.Matched >= len(expected) || !time.Now().Before(deadline) {
+		if err == nil && (loadtest.Build(w, sha, start, end, results, rows, nil).Usage.Matched >= len(expected) || !time.Now().Before(deadline)) {
 			return last, nil
 		}
 		timer := time.NewTimer(min(time.Second, max(0, time.Until(deadline))))
@@ -209,4 +217,38 @@ func loadJSON(ctx context.Context, client *http.Client, method, target, token st
 		return errors.New("load API returned an invalid response")
 	}
 	return nil
+}
+
+// loadRetryBase is the first wait before a transient API failure is retried; it doubles to 2 s.
+const loadRetryBase = 250 * time.Millisecond
+
+// transientLoadError reports a failure that retrying can fix: no response at all, or a
+// gateway-class status from the edge or API.
+func transientLoadError(err error) bool {
+	var status cliHTTPError
+	if errors.As(err, &status) {
+		return status.status == http.StatusBadGateway || status.status == http.StatusServiceUnavailable ||
+			status.status == http.StatusGatewayTimeout
+	}
+	return errors.Is(err, errAPIUnreachable)
+}
+
+// retryTransient calls call until it succeeds, fails permanently, or ctx ends, and then
+// returns the last failure.
+func retryTransient(ctx context.Context, base time.Duration, call func(context.Context) error) error {
+	wait := base
+	for {
+		err := call(ctx)
+		if err == nil || !transientLoadError(err) {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+		wait = min(2*wait, 2*time.Second)
+	}
 }

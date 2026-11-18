@@ -423,6 +423,16 @@ func writeAdmissionError(w http.ResponseWriter, err error, message string) {
 		})
 		return
 	}
+	var admitted *appcontrol.AdmittedRefusal
+	if errors.As(err, &admitted) && appcontrol.ValidSessionID(admitted.SessionID) {
+		// No retry hint in the body: a retry is a new session, not this one.
+		w.Header().Set("X-Semaphore-Session-ID", admitted.SessionID)
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": message, "session_id": admitted.SessionID})
+		return
+	}
 	code := http.StatusServiceUnavailable
 	switch {
 	case errors.Is(err, appcontrol.ErrSessionGrant):

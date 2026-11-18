@@ -78,7 +78,7 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
   signal?.addEventListener("abort", () => close(), {once: true, signal: lifetime.signal});
 
   let failure = "invalid gateway, app or session grant";
-  let admissionStatus, retryAfterSeconds, refusalCode;
+  let admissionStatus, retryAfterSeconds, refusalCode, refusedSessionID;
   const resuming = resumeGrant !== undefined;
   try {
     const origin = gatewayOrigin(gateway);
@@ -103,6 +103,8 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
           if (Number.isInteger(refusal.retry_after_seconds) && refusal.retry_after_seconds > 0 &&
               refusal.retry_after_seconds <= 3600) retryAfterSeconds = refusal.retry_after_seconds;
           if (/^capacity_[a-z]+$/.test(refusal.code)) refusalCode = refusal.code;
+          // A session refused after admission is named, as the usage export lists it.
+          if (/^[a-f0-9]{32}$/.test(refusal.session_id)) refusedSessionID = refusal.session_id;
         } catch {}
       }
       throw new Error();
@@ -157,6 +159,7 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
     if (admissionStatus) error.admissionStatus = admissionStatus;
     if (retryAfterSeconds) error.retryAfterSeconds = retryAfterSeconds;
     if (refusalCode) error.refusalCode = refusalCode;
+    if (refusedSessionID) error.refusedSessionID = refusedSessionID;
     throw error;
   }
 }

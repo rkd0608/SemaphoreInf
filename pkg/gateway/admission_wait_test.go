@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,5 +73,28 @@ func TestCapacityRefusalSaysWhyAndWhen(t *testing.T) {
 	writeAdmissionError(plain, appcontrol.ErrCapacity, "capacity")
 	if plain.Code != http.StatusServiceUnavailable || plain.Header().Get("Retry-After") != "1" {
 		t.Fatalf("plain capacity error %d %q", plain.Code, plain.Header().Get("Retry-After"))
+	}
+}
+
+// A session admitted and then refused (its relay could not be set up) is in the usage export
+// as unconnected, so the refusal names it: a client can match the record to its attempt
+// (2026-11-18 turn-outage run: two such sessions were unattributed).
+func TestRefusalAfterAdmissionNamesTheSession(t *testing.T) {
+	w := httptest.NewRecorder()
+	id := strings.Repeat("ab", 16)
+	err := &appcontrol.AdmittedRefusal{SessionID: id, Err: appcontrol.ErrRelayUnavailable}
+	writeAdmissionError(w, err, publicAdmissionError(err))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("X-Semaphore-Session-ID") != id {
+		t.Fatalf("status %d session header %q", w.Code, w.Header().Get("X-Semaphore-Session-ID"))
+	}
+	var body struct {
+		OK         bool   `json:"ok"`
+		Error      string `json:"error"`
+		SessionID  string `json:"session_id"`
+		RetryAfter int    `json:"retry_after_seconds"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.OK || body.SessionID != id ||
+		body.Error != appcontrol.ErrRelayUnavailable.Error() || body.RetryAfter != 0 {
+		t.Fatalf("refusal body %s %v", w.Body.String(), err)
 	}
 }

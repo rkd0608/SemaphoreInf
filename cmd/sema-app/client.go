@@ -248,6 +248,9 @@ func apiCallWithClient(client *http.Client, method, url, token string, body any,
 	return err
 }
 
+// errAPIUnreachable is a request that got no response; a caller may retry it.
+var errAPIUnreachable = errors.New("could not reach the organization API")
+
 func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, token string, body any, idempotencyKey string, scoped bool) ([]byte, error) {
 	var reader io.Reader
 	if body != nil {
@@ -277,7 +280,7 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("could not reach the organization API")
+		return nil, errAPIUnreachable
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if scoped && resp.StatusCode >= 300 {

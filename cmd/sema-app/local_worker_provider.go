@@ -35,6 +35,14 @@ type localWorkerProvider struct {
 	cfg     localWorkerConfig
 	mu      sync.Mutex
 	workers map[string]*localWorker // by provider reference
+	// booting holds created workers whose process waits out the boot-delay fault.
+	booting map[string]*bootingWorker
+	created map[string]time.Time
+}
+
+type bootingWorker struct {
+	allocation string
+	cancelled  bool
 }
 
 type localWorkerConfig struct {
@@ -47,6 +55,8 @@ type localWorkerConfig struct {
 	// Docker lists the app containers a worker leaves; RelayRetry spaces enrollment attempts.
 	Docker     string
 	RelayRetry time.Duration
+	// Faults inject cloud timing and enrollment failures (fault workloads only).
+	Faults localWorkerFaults
 }
 
 // Local workers declare no launch profile. A profiled allocation must enroll with a verified
@@ -78,7 +88,9 @@ func newLocalWorkerProvider(cfg localWorkerConfig) (*localWorkerProvider, error)
 	if err := os.MkdirAll(cfg.WorkDir, 0o700); err != nil {
 		return nil, err
 	}
-	p := &localWorkerProvider{cfg: cfg, workers: map[string]*localWorker{}}
+	p := &localWorkerProvider{
+		cfg: cfg, workers: map[string]*localWorker{}, booting: map[string]*bootingWorker{}, created: map[string]time.Time{},
+	}
 	p.adopt()
 	return p, nil
 }
@@ -136,8 +148,16 @@ func (p *localWorkerProvider) CreatePreparedRevision(_ context.Context, req appd
 	ref := "local-" + req.AllocationID
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.workers[ref]; ok {
+	_, live := p.workers[ref]
+	if _, booting := p.booting[ref]; live || booting {
 		return appdir.CreateResult{}, fmt.Errorf("allocation %s already has a worker: %w", req.AllocationID, appdir.ErrNotCreated)
+	}
+	p.created[ref] = time.Now()
+	if delay := p.cfg.Faults.BootDelay; delay > 0 {
+		b := &bootingWorker{allocation: req.AllocationID}
+		p.booting[ref] = b
+		time.AfterFunc(delay, func() { p.finishBoot(ref, b) })
+		return appdir.CreateResult{Ref: ref}, nil
 	}
 	w, stdin, stdout, err := p.start(req.AllocationID, ref)
 	if err != nil {
@@ -146,6 +166,23 @@ func (p *localWorkerProvider) CreatePreparedRevision(_ context.Context, req appd
 	p.workers[ref] = w
 	go p.enroll(w, stdin, stdout)
 	return appdir.CreateResult{Ref: ref}, nil
+}
+
+// finishBoot starts a booting worker's process unless it was terminated while booting.
+func (p *localWorkerProvider) finishBoot(ref string, b *bootingWorker) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if b.cancelled {
+		return
+	}
+	delete(p.booting, ref)
+	w, stdin, stdout, err := p.start(b.allocation, ref)
+	if err != nil {
+		slog.Warn("local worker failed to start after its boot delay", "allocation", b.allocation, "error", err)
+		return
+	}
+	p.workers[ref] = w
+	go p.enroll(w, stdin, stdout)
 }
 
 func (p *localWorkerProvider) start(allocation, ref string) (*localWorker, io.WriteCloser, *bufio.Reader, error) {
@@ -223,6 +260,12 @@ func (p *localWorkerProvider) enroll(w *localWorker, stdin io.WriteCloser, stdou
 		logger.Warn("local worker exited before enrollment", "error", err)
 		return
 	}
+	if p.cfg.Faults.NoEnroll {
+		// Hold the relay open without answering, as a worker whose operator channel hangs.
+		logger.Info("local worker enrollment withheld (no-enroll fault)")
+		<-w.done
+		return
+	}
 	client, err := preparedWorkerHTTPClient(p.cfg.APIURL)
 	if err != nil {
 		logger.Warn("local worker relay client", "error", err)
@@ -254,14 +297,50 @@ func (p *localWorkerProvider) enroll(w *localWorker, stdin io.WriteCloser, stdou
 }
 
 // List reports each worker as running until its process and its labelled containers are gone.
+// With the list-lag fault, a new worker is left out for a while, as a cloud listing lags.
 func (p *localWorkerProvider) List(ctx context.Context, _ string) ([]appdir.ProviderResource, error) {
+	return p.describe(ctx, "", true)
+}
+
+// InspectRef looks one worker up directly. Like EC2's inspection, it is not subject to the
+// listing lag, so the controller can tell a lagging listing from a lost worker.
+func (p *localWorkerProvider) InspectRef(ctx context.Context, ref string) (appdir.ProviderResource, bool, error) {
+	found, err := p.describe(ctx, ref, false)
+	if err != nil || len(found) == 0 {
+		return appdir.ProviderResource{}, false, err
+	}
+	return found[0], true, nil
+}
+
+// InspectAllocation returns the worker for one allocation, looked up directly.
+func (p *localWorkerProvider) InspectAllocation(ctx context.Context, _, allocation string) ([]appdir.ProviderResource, error) {
+	return p.describe(ctx, "local-"+allocation, false)
+}
+
+// describe reports workers (one when only is set), leaving lagging ones out when lag applies.
+func (p *localWorkerProvider) describe(ctx context.Context, only string, lag bool) ([]appdir.ProviderResource, error) {
 	p.mu.Lock()
+	hidden := func(ref string) bool {
+		return (only != "" && ref != only) ||
+			(lag && p.cfg.Faults.ListLag > 0 && time.Since(p.created[ref]) < p.cfg.Faults.ListLag)
+	}
 	workers := make(map[string]*localWorker, len(p.workers))
 	for ref, w := range p.workers {
-		workers[ref] = w
+		if !hidden(ref) {
+			workers[ref] = w
+		}
+	}
+	out := make([]appdir.ProviderResource, 0, len(workers)+len(p.booting))
+	for ref, b := range p.booting {
+		if !hidden(ref) {
+			phase := appdir.PhasePending
+			if b.cancelled {
+				phase = appdir.PhaseTerminal
+			}
+			out = append(out, appdir.ProviderResource{AllocationID: b.allocation, Ref: ref, Running: !b.cancelled, Phase: phase})
+		}
 	}
 	p.mu.Unlock()
-	out := make([]appdir.ProviderResource, 0, len(workers))
 	for ref, w := range workers {
 		running := !exited(w)
 		if !running {
@@ -288,6 +367,11 @@ func (p *localWorkerProvider) containers(ctx context.Context, allocation string)
 // confirms termination once they are gone.
 func (p *localWorkerProvider) Terminate(_ context.Context, ref string) error {
 	p.mu.Lock()
+	if b, booting := p.booting[ref]; booting {
+		b.cancelled = true
+		p.mu.Unlock()
+		return nil
+	}
 	w, ok := p.workers[ref]
 	p.mu.Unlock()
 	if !ok || exited(w) {

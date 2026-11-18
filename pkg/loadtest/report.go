@@ -130,7 +130,10 @@ func Build(w Workload, sha string, start, end time.Time, results []Result, usage
 				duplicateAttempts[r.SessionID] = true
 			}
 			connected[r.SessionID] = r
-			admission = append(admission, r.QueueWaitMS)
+			// A session refused after admission (its ID came with the refusal) has no wait.
+			if r.Outcome != OutcomeRefused {
+				admission = append(admission, r.QueueWaitMS)
+			}
 		}
 		if w.Transport == "webrtc" && !r.AdmittedAt.IsZero() && !r.UpgradedAt.IsZero() {
 			attach = append(attach, ms(r.UpgradedAt.Sub(r.AdmittedAt)))

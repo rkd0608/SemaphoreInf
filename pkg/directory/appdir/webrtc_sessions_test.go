@@ -372,6 +372,11 @@ func TestPgWebRTCRelaySetupFailureReleasesTheHold(t *testing.T) {
 	if err := f.s.pool.QueryRow(ctx, "SELECT session_id FROM app_sessions").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
+	// The refusal names the admitted session, which the usage export lists as unconnected.
+	var admitted *appcontrol.AdmittedRefusal
+	if !errors.As(err, &admitted) || admitted.SessionID != id {
+		t.Fatalf("relay refusal does not name session %s: %v", id, err)
+	}
 	if got := f.settlement(t, ctx, id); got.reason != "relay_setup_failed" || got.held != 0 ||
 		got.replicaState != StateReady || got.usage != 0 {
 		t.Fatalf("relay failure settlement: %+v", got)

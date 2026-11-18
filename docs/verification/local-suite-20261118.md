@@ -279,5 +279,49 @@ no provider resource has two live allocations, and usage matches the sessions cl
 In every case usage matched exactly what clients saw, nothing was left open or held, and no
 resource had two live owners. Teardown verified.
 
-Not yet covered: the EC2-timing simulator, MinIO and registry outages, the edge or TURN
-going down, and a worker that never enrolls.
+## Remaining faults (Plan 20 phase 4), 2026-11-18
+
+The local worker provider gained fault settings (`SEMA_LOCAL_WORKER_FAULTS`): `boot-delay=`
+holds a worker before it starts, as an EC2 instance boots; `list-lag=` hides a new worker from
+listings, as EC2's eventually consistent describe calls do; `no-enroll` starts a worker that
+never enrolls.
+
+### First run `20261118-0600-304b`: the EC2-timing worker was dropped
+
+- **A worker hidden by the listing lag was terminated as gone.** The reconciler terminates a
+  running allocation missing from a listing unless the provider can inspect it by reference.
+  EC2 implements that inspection; the local provider did not, so it was not a faithful stand-in.
+  Fixed: the local provider implements `InspectRef` and `InspectAllocation`, under the same
+  lag. **Finding for the planned Nebius provider:** the exec-provider protocol has no inspect
+  call, so an exec-backed cloud with lagging listings would have its new workers terminated.
+- Harness: MinIO restart, a usage read for an app never deployed, and failures from the
+  previous revision tripping the never-enroll check. Fixed.
+
+### Second run `20261118-0600-304b` (rerun): edge and TURN failed
+
+- **TURN outage: two refused sessions were unattributed.** The gateway admitted them, then
+  refused them (HTTP 503) when the relay could not be set up. The usage export correctly
+  lists them as unconnected with zero minutes, but the refusal did not name them, so the
+  client could not match them. Not a billing error, but a customer could not reconcile either.
+  Fixed: a refusal after admission carries the session ID (JSON `session_id` and
+  `X-Semaphore-Session-ID`), and the browser client records it.
+- **Edge outage: the load generator gave up at once.** With the edge down, grant issuance
+  failed immediately and was not retried, so four workers spent the remaining 32 sessions in
+  the same millisecond; the final usage read then hit the down edge and the run aborted.
+  Fixed: grant issuance retries an unreachable API or HTTP 502/503/504 within the session's
+  dial deadline (a 403 is not retried), and the usage read within its settle window. The
+  workload now waits until the edge answers instead of assuming it 3 s after restart.
+
+### Rerun `20261118-0618-45be`: 27 of 27 checks passed
+
+| Fault | Result |
+| --- | --- |
+| EC2 timing: 20 s boot, 15 s listing lag | First worker served after a 51.8 s cold start; no booting worker released as dead; the lag caused no extra worker; all 6 burst sessions served |
+| Worker never enrolls | Each of three failed starts reported `never_ready`; starts halted after three (229.7 s), none left running; a new revision recovered and served |
+| MinIO stopped | Artifact upload refused with HTTP 503 while down; the running app kept serving; upload succeeded after it returned |
+| Registry stopped | Image push reported unconfirmed while down; publish succeeded after it returned |
+| Edge stopped for 5 s | Edge serving 0.7 s after start. The 4 in-flight sessions ended `connection_lost`; all 36 others served, including all 28 requested after recovery |
+| TURN relay stopped | Both browser sessions refused with HTTP 503 and matched to their zero-minute records; all 3 after it returned served |
+
+Usage matched what clients saw in every workload, with nothing left open or held and no
+resource with two live owners. Phase 4 is complete.

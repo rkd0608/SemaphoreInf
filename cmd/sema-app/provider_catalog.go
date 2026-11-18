@@ -31,8 +31,13 @@ func controllerProviderAdapters(docker dockerprov.Config, command []string) map[
 			if err != nil {
 				return nil, err
 			}
+			faults, err := parseLocalWorkerFaults(os.Getenv("SEMA_LOCAL_WORKER_FAULTS"))
+			if err != nil {
+				return nil, err
+			}
 			return newLocalWorkerProvider(localWorkerConfig{
 				Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), AdminToken: os.Getenv("SEMA_APP_ADMIN_TOKEN"), WorkDir: docker.WorkDir,
+				Faults: faults,
 			})
 		}},
 		"ec2": {

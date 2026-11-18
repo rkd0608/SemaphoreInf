@@ -181,6 +181,11 @@ async function attempt(job) {
       r.outcome = "refused";
       r.reason = `HTTP ${error.admissionStatus}` + (error.refusalCode ? ` ${error.refusalCode}` : "");
       if (error.retryAfterSeconds) r.retry_after_ms = error.retryAfterSeconds * 1000;
+      // Admitted, then refused: the usage export lists it as unconnected under this ID.
+      if (error.refusedSessionID) {
+        r.session_id = error.refusedSessionID;
+        r.expect_unconnected = true;
+      }
     } else {
       r.outcome = "connect_error";
       r.reason = "browser admission, signaling or media probe failed";

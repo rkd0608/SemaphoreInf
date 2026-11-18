@@ -225,7 +225,16 @@ class Run:
         """The run's organization: the suite's own unless another was given."""
         return self._org or self.suite.organization()
 
-    def spec(self, *, warm, max_replicas, sessions_per_replica=1, max_duration_s=None, env=()):
+    def spec(
+        self,
+        *,
+        warm,
+        max_replicas,
+        sessions_per_replica=1,
+        max_duration_s=None,
+        env=(),
+        startup_timeout_s=None,
+    ):
         """Write an echo app spec for this run and return its path."""
         from stack import ASSETS
 
@@ -237,13 +246,24 @@ class Run:
         spec["env"] = [*spec.get("env", []), *env]
         if max_duration_s:
             spec["session"]["max_duration_s"] = max_duration_s
+        if startup_timeout_s:
+            spec["health"]["startup_timeout_s"] = startup_timeout_s
         suffix = "-".join(e.split("=", 1)[1] for e in env) if env else ""
         spec_path = self.dir / (f"spec-{suffix}.json" if suffix else "spec.json")
         spec_path.write_text(json.dumps(spec))
         return spec_path
 
-    def deploy(self, *, warm, max_replicas, sessions_per_replica=1, max_duration_s=None):
-        """Publish, upload, deploy, prepare and wait for the warm floor. Apps keep warm."""
+    def deploy(
+        self,
+        *,
+        warm,
+        max_replicas,
+        sessions_per_replica=1,
+        max_duration_s=None,
+        startup_timeout_s=None,
+        wait=True,
+    ):
+        """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor."""
         from stack import ASSETS
 
         org = self.org
@@ -253,6 +273,7 @@ class Run:
             max_replicas=max_replicas,
             sessions_per_replica=sessions_per_replica,
             max_duration_s=max_duration_s,
+            startup_timeout_s=startup_timeout_s,
         )
         uploaded = json.loads(
             self.stack.cli(
@@ -281,7 +302,8 @@ class Run:
         )
         revision = deployment["active_revision_id"]
         self.stack.prepare(org, self.app, revision)
-        self.wait_slots(warm * sessions_per_replica, timeout=600)
+        if wait:
+            self.wait_slots(warm * sessions_per_replica, timeout=600)
         self.outcome["steps"]["deploy"] = {
             "revision": revision,
             "artifact_id": uploaded["artifact_id"],
@@ -311,7 +333,11 @@ class Run:
         while True:
             status = self.status()
             runtime = status.get("runtime") or {}
-            failures = runtime.get("recent_failures") or []
+            # Failures of earlier revisions are history; only the serving revision's matter.
+            active = status.get("active_revision_id")
+            failures = [
+                f for f in runtime.get("recent_failures") or [] if f.get("revision") == active
+            ]
             if failures:
                 raise RuntimeError(f"{self.app} reported worker failures: {failures[:3]}")
             blocked = runtime.get("placement_blocked")
@@ -412,9 +438,11 @@ class Run:
         self.outcome["window"] = {"start": datetime.now(UTC).isoformat()}
 
     def end(self):
-        """Close the measured window and record usage over it."""
+        """Close the measured window and record usage over it, when the run has an app."""
         end = datetime.now(UTC)
         self.outcome["window"]["end"] = end.isoformat()
+        if "deploy" not in self.outcome.get("steps", {}):
+            return
         start = datetime.fromisoformat(self.outcome["window"]["start"])
         self.outcome["usage"] = self.stack.api(
             "app",
@@ -1107,11 +1135,11 @@ def ready_replicas(run):
     return sum(1 for r in replicas if r.get("phase") == "ready")
 
 
-def settle_checks(run, j, fault_at):
+def settle_checks(run, j, fault_at, expected=None, recovered_at=None):
     """Shared after-fault checks: sessions accounted for, no stuck state, no duplicates."""
     report = json.loads(Path(run.outcome["load_reports"][0]).read_text())
     sessions = report["sessions"]
-    run.outcome["fault_sessions"] = classify(sessions, fault_at)
+    run.outcome["fault_sessions"] = classify(sessions, fault_at, recovered_at)
     usage = report.get("usage") or {}
     billing = {
         k: usage.get(k)
@@ -1123,7 +1151,10 @@ def settle_checks(run, j, fault_at):
         not billing,
         billing or None,
     )
-    j.expect("every session ended with an outcome", len(sessions) == FAULT_LOAD["sessions"])
+    j.expect(
+        "every session ended with an outcome",
+        len(sessions) == (expected or FAULT_LOAD["sessions"]),
+    )
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         open_sessions = int(
@@ -1150,8 +1181,8 @@ def settle_checks(run, j, fault_at):
     j.expect("no provider resource has two live allocations", duplicates == 0, duplicates)
 
 
-def classify(sessions, fault_at):
-    """Summarize outcomes before the fault, across it, and after it."""
+def classify(sessions, fault_at, recovered_at=None):
+    """Summarize outcomes before the fault, across it, during an outage, and after it."""
     from datetime import datetime as dt
 
     out = {}
@@ -1160,7 +1191,10 @@ def classify(sessions, fault_at):
             dt.fromisoformat(row["requested_at"]).timestamp() if row.get("requested_at") else 0
         )
         ended = dt.fromisoformat(row["ended_at"]).timestamp() if row.get("ended_at") else 0
-        phase = "after" if requested >= fault_at else ("across" if ended >= fault_at else "before")
+        if requested >= fault_at:
+            phase = "during" if recovered_at and requested < recovered_at else "after"
+        else:
+            phase = "across" if ended >= fault_at else "before"
         bucket = out.setdefault(phase, {})
         key = (
             row["outcome"]
@@ -1294,6 +1328,247 @@ def postgres_restart(run):
     j.expect("the app serves again", ready_replicas(run) >= 2)
 
 
+def with_controller(stack, faults="", extra_args=()):
+    """Restart the controller with local worker faults (empty restores the normal one)."""
+    stack.kill("controller")
+    stack.restart(
+        "controller",
+        extra_args=extra_args,
+        extra_env={"SEMA_LOCAL_WORKER_FAULTS": faults} if faults else None,
+    )
+
+
+def live_allocations(run):
+    """Count the app's allocations that are not yet terminated."""
+    return int(
+        run.stack.sql(
+            f"SELECT count(*) FROM app_allocations WHERE app='{run.app}' "
+            "AND state IN ('intent','running','unknown','terminating')"
+        )[0][0]
+    )
+
+
+def ec2_timing(run):
+    """Workers boot for 20 s and the listing lags 5 s, as on a cloud; nothing is lost or doubled."""
+    j = Journey(run)
+    with_controller(run.stack, "boot-delay=20s,list-lag=5s")
+    try:
+        started = time.monotonic()
+        run.deploy(warm=1, max_replicas=3)
+        cold = round(time.monotonic() - started, 1)
+        run.outcome["steps"]["cold_start_with_boot_s"] = cold
+        j.expect("the first worker serves after its 20 s boot", cold >= 20, cold)
+        run.begin()
+        fault_at = time.time()
+        run.load(
+            "load",
+            sessions=6,
+            concurrency=6,
+            session_seconds=8,
+            dial_timeout_s=240,
+            report_unclean=True,
+            arrival_interval_ms=1000,
+            profile={"seed": 6, "arrival": "burst", "burst_size": 6},
+        )
+        run.end()
+        dead = int(
+            run.stack.sql(
+                f"SELECT count(*) FROM app_allocations WHERE app='{run.app}' "
+                "AND release_reason='dead'"
+            )[0][0]
+        )
+        j.expect("no booting worker is released as dead", dead == 0, dead)
+        created = int(
+            run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
+        )
+        j.expect("the lagging listing causes no extra worker", created <= 3, created)
+        report = json.loads(Path(run.outcome["load_reports"][0]).read_text())
+        sessions = report["sessions"]
+        j.expect(
+            "every burst session is served while workers boot",
+            all(row["outcome"] == "ok" for row in sessions),
+            classify(sessions, fault_at),
+        )
+        settle_checks(run, j, fault_at, expected=6)
+    finally:
+        with_controller(run.stack)
+
+
+def never_enroll(run):
+    """Workers never enroll (the first W0 run's failure): reported, bounded, then recovered."""
+    j = Journey(run)
+    with_controller(run.stack, "no-enroll", ("--worker-provision-grace", "10s"))
+    try:
+        run.deploy(warm=1, max_replicas=1, startup_timeout_s=5, wait=False)
+        run.begin()
+        started = time.monotonic()
+        failures, status = [], {}
+        while time.monotonic() - started < 480:
+            status = run.status()
+            runtime = status.get("runtime") or {}
+            failures = [
+                f for f in runtime.get("recent_failures") or [] if f.get("kind") == "worker"
+            ]
+            if len(failures) >= 3:
+                break
+            time.sleep(5)
+        run.outcome["steps"]["three_failed_starts_s"] = round(time.monotonic() - started, 1)
+        j.expect(
+            "app status reports each never-ready worker",
+            len(failures) >= 3 and all(f.get("reason") == "never_ready" for f in failures),
+            [f.get("reason") for f in failures],
+        )
+        time.sleep(75)
+        created = int(
+            run.stack.sql(f"SELECT count(*) FROM app_allocations WHERE app='{run.app}'")[0][0]
+        )
+        j.expect("starts halt after three failures", created == 3, created)
+        j.expect(
+            "no failed worker is left running", live_allocations(run) == 0, live_allocations(run)
+        )
+    finally:
+        with_controller(run.stack)
+    # Recovery: a new revision starts afresh once workers can enroll again.
+    proof, _ = run.suite.publish()
+    staged = run.stack.api(
+        "deployment",
+        "stage",
+        "--org",
+        run.org,
+        "--spec",
+        str(run.spec(warm=1, max_replicas=1, env=("RECOVERY=1",))),
+        "--image-proof",
+        str(proof),
+        "--artifact",
+        run.outcome["steps"]["deploy"]["artifact_id"],
+        "--idempotency-key",
+        f"{run.stack.run_id}-{run.app}-recover",
+    )
+    run.stack.prepare(run.org, run.app, staged["revision_id"])
+    j.check("a new revision recovers once workers enroll", lambda: promote(run, staged["id"]))
+    j.check("the app serves again", lambda: run.wait_slots(1, timeout=180))
+    run.end()
+
+
+def storage_outage(run):
+    """Object storage down: an artifact upload is refused clearly, then succeeds after."""
+    from stack import ASSETS
+
+    j = Journey(run)
+    run.deploy(warm=1, max_replicas=1)
+    run.begin()
+    spec = run.spec(warm=1, max_replicas=1, env=("STORAGE=2",))
+
+    def upload():
+        return run.stack.cli(
+            "artifact",
+            "upload",
+            "--org",
+            run.org,
+            "--spec",
+            str(spec),
+            "--source",
+            str(ASSETS / "bundle"),
+            timeout=120,
+        )
+
+    run.stack.kill("minio")
+    try:
+        j.check("artifact upload is refused while storage is down", upload, refused=True)
+        j.check("the running app keeps serving", lambda: run.wait_slots(1, timeout=30))
+    finally:
+        run.stack.restart("minio")
+        run.stack.wait(
+            "MinIO", lambda: run.stack.reachable("http://127.0.0.1:9200/minio/health/live")
+        )
+    j.check("artifact upload succeeds after storage returns", upload)
+    run.end()
+
+
+def registry_outage(run):
+    """Image registry down: publishing is refused clearly, then succeeds after."""
+    from stack import PORTS
+
+    j = Journey(run)
+    run.suite.publish()
+    run.begin()
+    source = f"127.0.0.1:{PORTS['registry']}/local/websocket:{run.stack.run_id}"
+    target = f"127.0.0.1:{PORTS['registry']}/local/websocket:{run.stack.run_id}-again"
+    subprocess.run(["docker", "image", "tag", source, target], check=True)
+
+    def publish():
+        return run.stack.cli(
+            "image",
+            "publish",
+            "--tag",
+            target,
+            "--proof-out",
+            str(run.dir / "proof.json"),
+            timeout=180,
+        )
+
+    run.stack.docker("stop", "registry")
+    try:
+        j.check("image publish is refused while the registry is down", publish, refused=True)
+    finally:
+        run.stack.docker("start", "registry")
+        time.sleep(3)
+    j.check("image publish succeeds after the registry returns", publish)
+    run.end()
+
+
+def edge_outage(run):
+    """The public edge is down for 5 s mid-load: sessions resume once it returns."""
+    j = Journey(run)
+    run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
+    run.begin()
+    load = Background(lambda: run.load("load", **FAULT_LOAD))
+    load.start()
+    time.sleep(10)
+    fault_at = time.time()
+    run.stack.docker("stop", "edge")
+    time.sleep(5)
+    started = time.monotonic()
+    run.stack.docker("start", "edge")
+    stack = run.stack
+    stack.wait("edge", lambda: stack.reachable(stack.origin + "/", stack.tls_context()), timeout=60)
+    run.outcome["steps"]["edge_start_to_serving_s"] = round(time.monotonic() - started, 1)
+    recovered_at = time.time()
+    load.finish()
+    run.end()
+    settle_checks(run, j, fault_at, recovered_at=recovered_at)
+    after = run.outcome["fault_sessions"].get("after", {})
+    j.expect("sessions requested after the edge returns are served", set(after) <= {"ok"}, after)
+
+
+def turn_outage(run):
+    """The TURN relay is down: browser sessions are refused clearly, then served after."""
+    j = Journey(run)
+    run.kind = "webrtc"
+    run.deploy(warm=1, max_replicas=1)
+    run.begin()
+    run.stack.kill("turn")
+    try:
+        report = run.load("down", sessions=2, concurrency=1, session_seconds=5, dial_timeout_s=60)
+        down = json.loads(report.read_text())["sessions"]
+        j.expect(
+            "browser sessions are refused while the relay is down",
+            all(row["outcome"] != "ok" for row in down),
+            [f"{row['outcome']}: {row.get('reason', '')}" for row in down],
+        )
+    finally:
+        run.stack.restart("turn")
+        time.sleep(3)
+    report = run.load("after", sessions=3, concurrency=1, session_seconds=5, dial_timeout_s=60)
+    after = json.loads(report.read_text())["sessions"]
+    j.expect(
+        "browser sessions are served after the relay returns",
+        all(row["outcome"] == "ok" for row in after),
+        [row["outcome"] for row in after],
+    )
+    run.end()
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -1311,8 +1586,22 @@ WORKLOADS = {
     "gateway-restart": gateway_restart,
     "controller-restart": controller_restart,
     "postgres-restart": postgres_restart,
+    "ec2-timing": ec2_timing,
+    "never-enroll": never_enroll,
+    "storage-outage": storage_outage,
+    "registry-outage": registry_outage,
+    "edge-outage": edge_outage,
+    "turn-outage": turn_outage,
 }
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
+MORE_FAULTS = [
+    "ec2-timing",
+    "never-enroll",
+    "storage-outage",
+    "registry-outage",
+    "edge-outage",
+    "turn-outage",
+]
 
 
 def run_suite(stack, names, outcome):

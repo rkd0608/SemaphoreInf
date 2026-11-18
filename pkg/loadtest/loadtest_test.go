@@ -204,3 +204,20 @@ func TestCapacityRefusalsAreRetriedAfterTheirRetryAfter(t *testing.T) {
 		t.Fatalf("%d sessions retried, want 2", retried)
 	}
 }
+
+// A session refused after admission is known to the client by the id in the refusal, and its
+// zero-minute unconnected record matches it rather than counting as unattributed.
+func TestUsageReconciliationMatchesRefusalAfterAdmission(t *testing.T) {
+	start := time.Now()
+	end := start.Add(time.Minute)
+	at := start.Add(time.Second)
+	results := []Result{{SessionID: "r", Outcome: OutcomeRefused, ExpectUnconnected: true}}
+	usage := []UsageRow{{SessionID: "r", App: "echo", StartedAt: at, EndedAt: at, Unconnected: true}}
+	rep := Build(workload("ws://x"), "h", start, end, results, usage, nil)
+	if !rep.Usage.Clean || rep.Usage.Matched != 1 {
+		t.Fatalf("refusal after admission not matched: %+v", rep.Usage)
+	}
+	if rep.Summary.Admission.Samples != 0 {
+		t.Fatalf("a refused session's zero wait counted as an admission: %+v", rep.Summary.Admission)
+	}
+}

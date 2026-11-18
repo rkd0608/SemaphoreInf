@@ -19,6 +19,17 @@ var (
 	ErrRelayUnavailable = errors.New("session relay unavailable")
 )
 
+// AdmittedRefusal is a refusal of a session that was already admitted (it holds an ID and
+// appears in the usage export as unconnected). The refusal names the session so the client
+// can match that record to its attempt.
+type AdmittedRefusal struct {
+	SessionID string
+	Err       error
+}
+
+func (e *AdmittedRefusal) Error() string { return e.Err.Error() }
+func (e *AdmittedRefusal) Unwrap() error { return e.Err }
+
 // ICEServer and ICEConfiguration use the browser RTCConfiguration member names, so a client
 // can pass the configuration to RTCPeerConnection unchanged.
 type ICEServer struct {
