@@ -236,15 +236,37 @@ FOR UPDATE OF g FOR SHARE OF k`, claim.hash, tenant, app).Scan(&seconds)
 	return err
 }
 
-func queueGrant(ctx context.Context, tx pgx.Tx, claim *grantClaim, member Member, app string) error {
+// Why a waiter waits (migration 0054). Only capacity waits are demand for workers.
+const (
+	waitCapacity = "capacity"
+	waitQuota    = "quota"
+)
+
+// queueGrant records or refreshes the grant's waiter. Its arrival time is kept across
+// refreshes, so a long wait keeps its place in line; the reason follows the latest attempt.
+func queueGrant(ctx context.Context, tx pgx.Tx, claim *grantClaim, member Member, app, reason string) error {
 	_, err := tx.Exec(ctx, `
-INSERT INTO app_waiters (waiter_id,app,gateway_id,expires_at,grant_hash)
-SELECT $1,$2,$3,LEAST(g.expires_at,clock_timestamp()+make_interval(secs => $4)),g.token_hash
+INSERT INTO app_waiters (waiter_id,app,gateway_id,expires_at,grant_hash,reason)
+SELECT $1,$2,$3,LEAST(g.expires_at,clock_timestamp()+make_interval(secs => $4)),g.token_hash,$6
 FROM app_session_grants g WHERE g.token_hash=$5 AND $4>0
 ON CONFLICT (grant_hash) DO UPDATE SET waiter_id=EXCLUDED.waiter_id,gateway_id=EXCLUDED.gateway_id,
-    expires_at=EXCLUDED.expires_at
-WHERE app_waiters.expires_at<=clock_timestamp()`, claim.requestID, app, member.ID, time.Until(claim.queueUntil).Seconds(), claim.hash)
+    expires_at=EXCLUDED.expires_at,reason=EXCLUDED.reason
+WHERE app_waiters.expires_at<=clock_timestamp() OR app_waiters.waiter_id=EXCLUDED.waiter_id`,
+		claim.requestID, app, member.ID, time.Until(claim.queueUntil).Seconds(), claim.hash, reason)
 	return err
+}
+
+// olderWaiter reports whether a live waiter for app arrived before this grant's own waiter,
+// or before now when the grant is not yet waiting.
+func olderWaiter(ctx context.Context, tx pgx.Tx, app, grantHash string) (bool, error) {
+	var ahead bool
+	err := tx.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM app_waiters w
+  WHERE w.app=$1 AND w.expires_at>clock_timestamp() AND w.grant_hash IS NOT NULL AND w.grant_hash<>$2
+    AND w.created_at < COALESCE((SELECT created_at FROM app_waiters WHERE grant_hash=$2 AND expires_at>clock_timestamp()),
+                                clock_timestamp()))`, app, grantHash).Scan(&ahead)
+	return ahead, err
 }
 
 func consumeGrant(ctx context.Context, tx pgx.Tx, m Member, claim *grantClaim, a Admission, revision string) error {

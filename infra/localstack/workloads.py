@@ -6,6 +6,7 @@ run. Its app is then suspended and its workers confirmed gone, so the next workl
 from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
+import itertools
 import json
 import os
 import re
@@ -998,13 +999,19 @@ def team(run):
     )
     report = run.load("quota", sessions=4, concurrency=2, session_seconds=4, dial_timeout_s=120)
     sessions = json.loads(report.read_text())["sessions"]
+
+    def admitted(row):
+        return row.get("admitted_at") or row.get("upgraded_at") or ""
+
+    ordered = sorted(sessions, key=lambda row: row.get("requested_at", ""))
+    in_order = all(admitted(a) <= admitted(b) for a, b in itertools.pairwise(ordered))
     j.expect(
-        "quota: every session served, the second of each pair after a retry",
-        all(s["outcome"] == "ok" for s in sessions)
-        and sum(s.get("capacity_retries", 0) for s in sessions) > 0,
+        "quota: every session served, in arrival order",
+        all(row["outcome"] == "ok" for row in sessions) and in_order,
         {
-            "outcomes": [s["outcome"] for s in sessions],
-            "retries": [s.get("capacity_retries", 0) for s in sessions],
+            "outcomes": [row["outcome"] for row in ordered],
+            "queue_ms": [round(row.get("queue_wait_ms") or 0) for row in ordered],
+            "retries": [row.get("capacity_retries", 0) for row in ordered],
         },
     )
 

@@ -62,7 +62,7 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 		migrations+"0005_app_registry.sql",
 		migrations+"0006_app_allocations.sql",
 		migrations+"0007_agent_tokens.sql",
-		migrations+"0008_app_waiters.sql",
+		migrations+"0008_app_waiters.sql", "../../infra/migrations/0054_fair_waiters.sql",
 		migrations+"0009_allocation_endpoint.sql",
 		migrations+"0030_app_replica_ingress.sql",
 		migrations+"0031_allocation_intent.sql",

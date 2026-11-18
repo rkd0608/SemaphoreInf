@@ -36,7 +36,7 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 		return Admission{}, err
 	}
 	a := Admission{SessionID: hex.EncodeToString(id[:]), TenantID: tenant, App: app}
-	var waiting, wroteClaim bool
+	var waiting, quotaWait, wroteClaim bool
 	err := s.inTx(ctx, m, func(tx pgx.Tx) error {
 		revisionFilter := ""
 		var revision string
@@ -97,8 +97,30 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 			if err := lockGrant(ctx, tx, claim, tenant, app); err != nil {
 				return err
 			}
-			if err := applyGrantPolicy(ctx, tx, claim, tenant, app); err != nil {
+			err := applyGrantPolicy(ctx, tx, claim, tenant, app)
+			if errors.Is(err, appcontrol.ErrSessionQuota) {
+				// Wait in line for the quota instead of retrying from outside, where later
+				// arrivals could take each freed slot first.
+				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
+					return err
+				}
+				quotaWait = true
+				return queueGrant(ctx, tx, claim, m, app, waitQuota)
+			}
+			if err != nil {
 				return err
+			}
+			// First come, first served: an older waiter for the app is admitted first.
+			ahead, err := olderWaiter(ctx, tx, app, claim.hash)
+			if err != nil {
+				return err
+			}
+			if ahead {
+				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
+					return err
+				}
+				waiting = true
+				return queueGrant(ctx, tx, claim, m, app, waitCapacity)
 			}
 		}
 		replicaLock := "FOR UPDATE OF r SKIP LOCKED"
@@ -126,7 +148,7 @@ LIMIT 1
 					return err
 				}
 				waiting = true
-				return queueGrant(ctx, tx, claim, m, app)
+				return queueGrant(ctx, tx, claim, m, app, waitCapacity)
 			}
 			return ErrNoCapacity
 		}
@@ -162,6 +184,9 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false,CASE WHEN $8<>'' THEN 1 END,
 		if !s.committedGrantClaim(recovery, m, claim, a) {
 			return Admission{}, err
 		}
+	}
+	if quotaWait {
+		return Admission{}, appcontrol.ErrSessionQuota
 	}
 	if waiting {
 		return Admission{}, ErrNoCapacity

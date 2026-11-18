@@ -273,7 +273,7 @@ func (a *Allocator) demand(ctx context.Context) ([]appDemand, error) {
 SELECT `+appColumns+`,
   (SELECT COALESCE(sum(r.held),0)::int FROM app_replicas r
      WHERE r.app=g.app AND r.state IN ('starting','ready','draining','recycling')),
-  (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at > now()),
+  (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at > now() AND w.reason='capacity'),
   (SELECT count(*)::int FROM app_allocations x
      WHERE x.cluster=$1 AND x.app=g.app AND x.spec_sha256=g.spec_sha256
        AND x.state IN ('intent','running','unknown'))

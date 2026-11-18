@@ -34,7 +34,7 @@ SELECT g.app,g.tenant_id,g.spec,g.spec_sha256,s.active_revision_id,
      WHERE r.app=g.app AND r.org_revision_id=s.active_revision_id
        AND r.state IN ('starting','ready','draining','recycling')
        AND NOT EXISTS (SELECT 1 FROM app_allocations a WHERE a.allocation_id=r.agent_id AND a.release_requested_at IS NOT NULL)),
-  (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at>now()),
+  (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at>now() AND w.reason='capacity'),
   (SELECT count(*)::int FROM app_allocations x
      WHERE x.cluster=$1 AND x.app=g.app AND x.org_revision_id=s.active_revision_id
        AND x.release_requested_at IS NULL AND x.state IN ('intent','running','unknown')),

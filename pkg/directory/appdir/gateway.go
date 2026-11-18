@@ -217,6 +217,19 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 				a, err = g.cfg.Store.admit(ctx, member, tenant, app, rec.SpecSHA256, true, claim)
 			}
 		}
+		if errors.Is(err, appcontrol.ErrSessionQuota) && claim != nil {
+			// A quota frees as soon as one of the organization's own sessions ends, so wait
+			// in line up to the client's deadline instead of applying the scale reaction.
+			if wait.expired() != nil {
+				return appcontrol.Lease{}, Member{}, err
+			}
+			select {
+			case <-ctx.Done():
+				return appcontrol.Lease{}, Member{}, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
+		}
 		if errors.Is(err, appcontrol.ErrSessionGrant) || errors.Is(err, appcontrol.ErrSessionQuota) || errors.Is(err, appcontrol.ErrQueueFull) {
 			return appcontrol.Lease{}, Member{}, err
 		}

@@ -227,3 +227,18 @@ refusal is answered immediately with `Retry-After: 1`, so the client leaves the 
 new arrival between its retries goes first. Under sustained load a client can starve. Capacity
 waits (ADR-090) hold the session server-side instead; quota limits should too, admitting in
 arrival order.
+
+### Fix: quota waits are admitted in arrival order
+
+A session held back by a session quota now waits on the server, like a capacity wait
+(ADR-090), up to the client's deadline. Waiters keep their arrival time (migration 0054), and a
+new session cannot take a freed slot ahead of an older waiter, whether it waits for capacity
+or for a quota. A quota waiter is not counted as demand for workers, since another worker
+would not admit it sooner. `TestPgQuotaWaitsAreAdmittedInArrivalOrder` covers the order and
+the demand count; all Go tests pass, with the race detector on the admission packages.
+
+Team rerun `20261118-0206-22fe`: 29 of 29 checks passed. The quota check now asserts arrival
+order directly: four sessions in pairs under a one-session quota were all served in order,
+queue waits 78 ms, 4.19 s, 4.16 s and 4.15 s (one session's length each), with **no client
+retries**, against one session retrying twelve times and waiting 12.5 s before. Teardown
+verified.
