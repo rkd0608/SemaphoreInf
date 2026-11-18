@@ -185,7 +185,8 @@ asserts it.
 | Client route `/orgs/<org>/apps/<app>` | 200, the entry page |
 | `GET /v1/auth/session` without a session | 401 JSON from the API |
 | Console live API contract (19 cases, organization service keys) | 11 passed, 8 failed |
-| Manual review in the test Chrome profile | 56 s. The tester signed in through the console's web login and saw the Overview; other pages not yet reviewed |
+| Manual review in the test Chrome profile | 56 s. The tester signed in through the console's web login and saw the Overview |
+| Retest `20261118-0147-c244` | The tester signed in again and reported every page working: Overview, Apps, Usage, Keys, Team, Audit and Settings. Same automated results; teardown verified |
 
 The 8 failures are the cases that need a person's owner credential: listing organizations,
 members, invitations, keys, audit and archive status, and the second-organization member
