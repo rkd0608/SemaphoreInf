@@ -10,6 +10,26 @@ from pathlib import Path
 from ec2_run import ROOT
 from staging_boot import digest
 
+CONSOLE_TAG = "console"
+
+
+def go_build(target: Path, package: str, tags: str = "") -> list[str]:
+    """The exact go build command for one release binary."""
+    command = ["go", "build", "-trimpath", "-buildvcs=false"]
+    if tags:
+        command += ["-tags", tags]
+    return [*command, "-o", str(target), package]
+
+
+def build_console(run) -> None:
+    """Build console/dist, installing its locked dependencies first when they are missing."""
+    console = ROOT / "console"
+    if not (console / "node_modules").is_dir():
+        run("npm", "ci", "--prefix", str(console))
+    run("npm", "run", "build", "--prefix", str(console))
+    if not (console / "dist/index.html").is_file():
+        raise RuntimeError("console build produced no console/dist/index.html")
+
 
 def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
     """Build exact Linux images, both CLIs, and the two workload templates."""
@@ -26,21 +46,14 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
 
     host = {**os.environ, "GOOS": "", "GOARCH": "", "CGO_ENABLED": "0"}
     linux = {**host, "GOOS": "linux", "GOARCH": "amd64"}
-    for name, package, flags in (
-        ("sema-cli", "./cmd/sema-app", host),
-        ("sema-linux", "./cmd/sema-app", linux),
-        ("build/webrtc-media", "./apps/fixtures/webrtc-media", linux),
+    build_console(run)
+    for name, package, flags, tags in (
+        ("sema-cli", "./cmd/sema-app", host, ""),
+        # The API serves the console on its origin (ADR-096).
+        ("sema-linux", "./cmd/sema-app", linux, CONSOLE_TAG),
+        ("build/webrtc-media", "./apps/fixtures/webrtc-media", linux, ""),
     ):
-        run(
-            "go",
-            "build",
-            "-trimpath",
-            "-buildvcs=false",
-            "-o",
-            str(output / name),
-            package,
-            env=flags,
-        )
+        run(*go_build(output / name, package, tags), env=flags)
     shutil.copyfile(rds_ca, output / "rds-ca.pem")
     echo = json.loads((ROOT / "apps/examples/echo.json").read_text())
     # The echo spec contains the fixture's complete source as the Python -c argument.

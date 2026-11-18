@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/semaphoreinf/platform/console"
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
@@ -34,6 +35,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
+	"github.com/semaphoreinf/platform/pkg/webconsole"
 )
 
 // Durable platform processes (ADR-057, ADR-058). Secrets come from the environment only:
@@ -590,7 +592,12 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 		}
 	}
 	go server.RunSweeper(ctx, 2*time.Second)
-	return serveHTTP(ctx, listen, server.Handler(), "deploy api ready")
+	bundle := console.Bundle()
+	if bundle == nil {
+		slog.Info("web console not built into this binary (build with -tags console)")
+	}
+	// The web console shares the API's origin: every path outside /v1 (ADR-096).
+	return serveHTTP(ctx, listen, webconsole.WithConsole(bundle, server.Handler()), "deploy api ready")
 }
 
 // workerIngressAuthority loads the ingress CA from operator-owned PEM files.

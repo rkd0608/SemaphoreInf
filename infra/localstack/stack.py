@@ -274,10 +274,16 @@ class Stack:
         os.chmod(self.dir, 0o700)
         self.started = True
         log(f"run {self.run_id} in {self.dir.relative_to(ROOT)}")
-        log("building sema-app")
-        subprocess.run(["go", "build", "-o", str(self.bin), "./cmd/sema-app"], cwd=ROOT, check=True)
+        # The API serves the console on its origin, as on staging (ADR-096): build the console
+        # first, then embed it.
         log("building the web console")
         quiet(["npm", "run", "build"], cwd=ROOT / "console")
+        log("building sema-app")
+        subprocess.run(
+            ["go", "build", "-tags", "console", "-o", str(self.bin), "./cmd/sema-app"],
+            cwd=ROOT,
+            check=True,
+        )
         self.certificates()
         self.prometheus_config()
         log("starting PostgreSQL and the registry")
