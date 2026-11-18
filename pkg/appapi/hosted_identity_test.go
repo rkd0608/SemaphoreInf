@@ -135,8 +135,9 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	complete := func(browser *http.Cookie, callback string) *http.Cookie {
 		t.Helper()
 		res, _ := request(http.MethodGet, callback, "", "", browser, nil, http.StatusSeeOther)
-		if res.Header.Get("Location") != hostedSessionPath || res.Header.Get("Referrer-Policy") != "no-referrer" {
-			t.Fatal("callback did not redirect to the clean session endpoint")
+		// Plan 19: browser sign-in returns to the console at the origin's root, not to a JSON page.
+		if res.Header.Get("Location") != "/" || res.Header.Get("Referrer-Policy") != "no-referrer" {
+			t.Fatalf("callback redirected to %q, want the console root", res.Header.Get("Location"))
 		}
 		return secureAuthCookie(t, res, sessionCookie)
 	}

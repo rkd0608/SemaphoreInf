@@ -7,8 +7,10 @@ from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
 import json
+import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime
@@ -682,6 +684,115 @@ def webrtc_burst(run):
     run.end()
 
 
+def console(run):
+    """Serve the web console on the API's origin, check it, and open it for sign-in.
+
+    Seeds an app with settled sessions, checks same-origin serving and security headers, runs
+    the console's live API contract tests with organization service keys, then opens the
+    console in the test Chrome profile and waits for the tester (Plan 19, CONSOLE-02).
+    """
+    import ssl
+    import urllib.request
+
+    from stack import ROOT, log
+
+    run.deploy(warm=1, max_replicas=1)
+    run.begin()
+    run.load("load", sessions=10, concurrency=1, session_seconds=3, dial_timeout_s=60)
+    run.end()
+    context = ssl.create_default_context(cafile=str(run.stack.tls / "ca.pem"))
+
+    def fetch(path):
+        request = urllib.request.Request(run.stack.origin + path)
+        try:
+            with urllib.request.urlopen(request, timeout=10, context=context) as response:
+                return response.status, dict(response.headers), response.read(400)
+        except urllib.error.HTTPError as error:
+            return error.code, dict(error.headers), error.read(400)
+
+    checks = {}
+    status, headers, body = fetch("/")
+    checks["root"] = {
+        "status": status,
+        "html": b"Semaphore Console" in body,
+        "csp": headers.get("Content-Security-Policy", ""),
+        "frame_options": headers.get("X-Frame-Options", ""),
+    }
+    status, _, body = fetch(f"/orgs/{run.org}/apps/{run.app}")
+    checks["client_route"] = {"status": status, "entry_page": b"Semaphore Console" in body}
+    status, headers, _ = fetch("/v1/auth/session")
+    checks["api_without_session"] = {"status": status, "type": headers.get("Content-Type", "")}
+    run.outcome["checks"] = checks
+
+    def key(org, name, scopes):
+        return run.stack.api("org-key", "create", "--org", org, "--name", name, "--scopes", scopes)[
+            "token"
+        ]
+
+    # Organization-wide keys cannot carry the app-bound session scopes.
+    every = "apps:read,logs:read,usage:read,deploy:write,secrets:bind"
+    outsider_org = run.suite.extra_organization("outsider")
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith(("SEMA_", "AWS_"))},
+        "SEMA_LIVE_API_URL": run.stack.origin,
+        "SEMA_LIVE_ORG": run.org,
+        "SEMA_LIVE_APP": run.app,
+        "SEMA_LIVE_TOKEN": key(run.org, "console-all", every),
+        "SEMA_LIVE_VIEWER_TOKEN": key(run.org, "console-viewer", "apps:read,logs:read,usage:read"),
+        "SEMA_LIVE_OUTSIDER_TOKEN": key(outsider_org, "console-outsider", every),
+        "NODE_EXTRA_CA_CERTS": str(run.stack.tls / "ca.pem"),
+    }
+    log("console: live API contract tests")
+    result = subprocess.run(
+        [
+            "npx",
+            "vitest",
+            "run",
+            "dev/live-contract.test.ts",
+            "--reporter=json",
+            f"--outputFile={run.dir / 'live-contract.json'}",
+        ],
+        cwd=ROOT / "console",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    summary = json.loads((run.dir / "live-contract.json").read_text())
+    run.outcome["live_contract"] = {
+        "passed": summary.get("numPassedTests"),
+        "failed": summary.get("numFailedTests"),
+        "skipped": summary.get("numPendingTests"),
+        "failures": [
+            {"name": t["fullName"], "message": (t.get("failureMessages") or [""])[0][:300]}
+            for f in summary.get("testResults", [])
+            for t in f.get("assertionResults", [])
+            if t.get("status") == "failed"
+        ],
+        "exit": result.returncode,
+    }
+    # Chrome's own diagnostics go to a log, so the prompt below stays visible.
+    with (run.dir / "chrome.log").open("ab") as chrome_log:
+        subprocess.Popen(
+            [str(run.stack.cli_env()["BROWSER"]), run.stack.origin + "/"],
+            stdout=chrome_log,
+            stderr=subprocess.STDOUT,
+        )
+    print(
+        "\nThe console is open in the test Chrome profile. Sign in, browse the pages, then"
+        "\npress Enter here to finish (or wait 15 minutes).\n",
+        flush=True,
+    )
+    import select
+
+    started = time.monotonic()
+    ready, _, _ = select.select([sys.stdin], [], [], 900)
+    if ready:
+        sys.stdin.readline()
+    run.outcome["manual_review_s"] = round(time.monotonic() - started, 1)
+
+
 WORKLOADS = {
     "steady-reuse": steady,
     "cold-start": cold_start,
@@ -693,6 +804,7 @@ WORKLOADS = {
     "tenants": tenants,
     "webrtc-steady": webrtc_steady,
     "webrtc-burst": webrtc_burst,
+    "console": console,
 }
 
 

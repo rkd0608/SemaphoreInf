@@ -209,6 +209,8 @@ class Stack:
         log(f"run {self.run_id} in {self.dir.relative_to(ROOT)}")
         log("building sema-app")
         subprocess.run(["go", "build", "-o", str(self.bin), "./cmd/sema-app"], cwd=ROOT, check=True)
+        log("building the web console")
+        quiet(["npm", "run", "build"], cwd=ROOT / "console")
         self.certificates()
         self.prometheus_config()
         log("starting PostgreSQL and the registry")

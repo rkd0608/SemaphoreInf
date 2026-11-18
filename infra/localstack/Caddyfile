@@ -15,7 +15,20 @@ https://{$SEMA_LOCAL_HOSTNAME}:8443 {
 			lb_policy round_robin
 		}
 	}
-	handle {
+	handle /v1/* {
 		reverse_proxy host.docker.internal:{$SEMA_LOCAL_API_PORT}
+	}
+	# The web console, same origin as the API (Plan 19): built files, with the SPA entry page
+	# for client-side routes, and a strict policy on its HTML.
+	handle {
+		root * /console
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			X-Frame-Options DENY
+		}
+		try_files {path} /index.html
+		file_server
 	}
 }

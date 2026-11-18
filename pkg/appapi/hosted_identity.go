@@ -289,7 +289,8 @@ func (s *Server) finishHostedLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authCookie(w, sessionCookie, value, expires, 30*60)
-	http.Redirect(w, r, hostedSessionPath, http.StatusSeeOther)
+	// Return to the console at the origin's root (Plan 19); it reads the session itself.
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (h *hostedIdentity) exchangeIdentity(ctx context.Context, code, verifier, nonce string) (issuer, subject, email string, ok bool) {

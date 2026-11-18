@@ -164,3 +164,35 @@ all over TURN UDP with every colour switch decoded.
   `TestPgPlacementBlockIsReportedAndCleared` covers report, repeat and clearing. The local
   harness now fails at once with the reason. Still open: refusing such a deploy up front, which
   needs the API to know the controller's provider capabilities.
+
+## Web console on the API's origin, 2026-11-18
+
+Run `20261118-0142-df27`. The edge now serves the console build for every non-`/v1` path, as
+the hosted ingress would (Plan 19, section 4, item 1): `/v1/*` goes to the API (session paths
+to the gateways), other paths to the built files with the entry page for client routes. The
+console's responses carry a strict policy: `default-src 'self'` with self-only scripts,
+styles, fonts and connections; `frame-ancestors 'none'`; `base-uri 'none'`;
+`object-src 'none'`; plus `X-Frame-Options: DENY`, `nosniff` and `no-referrer`. The build has
+no inline scripts and no `eval`.
+
+Browser sign-in now returns to the console at `/` after setting the session cookie, instead of
+the JSON `/v1/auth/session` page (Plan 19's listed gap); `TestPgHostedOIDCOrganizationSignIn`
+asserts it.
+
+| Check | Result |
+| --- | --- |
+| `GET /` | 200, the console page, with the policy and `DENY` |
+| Client route `/orgs/<org>/apps/<app>` | 200, the entry page |
+| `GET /v1/auth/session` without a session | 401 JSON from the API |
+| Console live API contract (19 cases, organization service keys) | 11 passed, 8 failed |
+| Manual review in the test Chrome profile | 56 s; the tester's observations are recorded separately |
+
+The 8 failures are the cases that need a person's owner credential: listing organizations,
+members, invitations, keys, audit and archive status, and the second-organization member
+check. Organization service keys are deliberately refused those reads ("organization action
+not permitted"). The 11 passes cover app and usage reads, the CSV header, viewer write
+restrictions and a second organization's refused access to the first's app, logs and usage.
+Running the remaining 8 needs a hosted browser session in the test process.
+
+Harness: Chrome's diagnostics flooded the run terminal and hid the "press Enter" prompt; they
+now go to `console/chrome.log`.

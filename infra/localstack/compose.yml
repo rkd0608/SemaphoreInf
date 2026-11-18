@@ -40,6 +40,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ${SEMA_LOCAL_TLS_DIR}:/certs:ro
+      - ../../console/dist:/console:ro
     ports: ["127.0.0.1:${SEMA_LOCAL_EDGE_PORT}:8443"]
 
   prometheus:
