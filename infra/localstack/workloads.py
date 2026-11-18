@@ -100,8 +100,6 @@ class Run:
 
         The worker cap is clamped to what the target can run at once, and recorded.
         """
-        from stack import ASSETS
-
         if max_replicas > self.stack.max_workers:
             self.outcome["steps"].setdefault("capped", {})["max_replicas"] = {
                 "asked": max_replicas,
@@ -111,7 +109,7 @@ class Run:
         warm = min(warm, max_replicas)
 
         _, image = self.suite.publish(self.kind)
-        spec = json.loads((ASSETS / f"{self.kind}-spec.json").read_text())
+        spec = json.loads((self.stack.assets / f"{self.kind}-spec.json").read_text())
         spec.update(name=self.app, image=image, recycle="reuse")
         spec["sessions_per_replica"] = sessions_per_replica
         spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
@@ -136,8 +134,6 @@ class Run:
         wait=True,
     ):
         """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor."""
-        from stack import ASSETS
-
         org = self.org
         proof, _ = self.suite.publish(self.kind)
         spec_path = self.spec(
@@ -156,7 +152,7 @@ class Run:
                 "--spec",
                 str(spec_path),
                 "--source",
-                str(ASSETS / "bundle"),
+                str(self.stack.assets / "bundle"),
             )
         )
         deployed_at = time.time()
@@ -1294,8 +1290,6 @@ def never_enroll(run):
 
 def storage_outage(run):
     """Object storage down: an artifact upload is refused clearly, then succeeds after."""
-    from stack import ASSETS
-
     require(run.stack, caps.OUTAGE_STORAGE)
     j = Journey(run)
     run.deploy(warm=1, max_replicas=1)
@@ -1311,7 +1305,7 @@ def storage_outage(run):
             "--spec",
             str(spec),
             "--source",
-            str(ASSETS / "bundle"),
+            str(run.stack.assets / "bundle"),
             timeout=120,
         )
 

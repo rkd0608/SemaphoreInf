@@ -18,6 +18,7 @@ class ReadOnlyTarget:
     faults = frozenset()
     max_workers = 3
     boot_allowance_s = 0
+    assets = Path(".")
     run_id = "test"
     origin = "https://example.test"
     ca_bundle = None

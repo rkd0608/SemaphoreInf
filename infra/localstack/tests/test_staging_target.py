@@ -27,6 +27,7 @@ class Runner:
         self.run_id, self.region, self.work = "s5-test", "us-east-1", work
         self.origin = "https://api.example.test"
         self.cli, self.docker = Path("/bin/false"), work / "docker"
+        self.artifacts = work / "assets"
         self.inputs = {
             "capacity": {
                 "peak_worker_count": 3,

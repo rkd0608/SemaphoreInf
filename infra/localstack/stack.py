@@ -113,6 +113,7 @@ class Stack:
     faults = target.FAULTS
     max_workers = 8
     boot_allowance_s = 0  # local workers start in seconds
+    assets = ASSETS  # the pinned fixture pack: specs, bundle and image archives
 
     def __init__(self, run_id):
         """Name the run and generate its throwaway secrets in memory."""

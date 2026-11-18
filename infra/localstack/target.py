@@ -59,6 +59,7 @@ class Target(Protocol):
     faults: frozenset[str]  # the fault capabilities this target allows
     max_workers: int  # how many workers can run at once
     boot_allowance_s: int  # extra wait for a new worker to boot and enroll
+    assets: Path  # the pinned fixture pack: app specs, artifact bundle and image archives
 
     # -- the customer side -----------------------------------------------------------------
     def cli_env(self, profile: str = "", **extra: str) -> dict[str, str]:

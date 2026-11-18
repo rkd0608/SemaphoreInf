@@ -241,6 +241,7 @@ class StagingTarget:
         self.dir = runner.work
         self.origin = runner.origin
         self.ca_bundle = None  # the API certificate is public (ACM)
+        self.assets = runner.artifacts  # the packet's pinned fixture pack
         self.max_workers = runner.inputs["capacity"]["peak_worker_count"]
         self.watcher = WorkerWatcher(self)
         self.metrics = Metrics(self)
