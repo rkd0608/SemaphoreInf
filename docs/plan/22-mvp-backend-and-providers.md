@@ -172,6 +172,17 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   mutual-TLS ingress admitting only the gateways; L40S profile and prices. Acceptance
   locally: the recorded fake passes the conformance kit and the fault matrix; live: one
   approved CPU run, then one L40S run.
+  - **Built, local, 2026-11-19** ([ADR-105](../adr/0105-nebius-adapter.md)). `pkg/provider/nebiusprov`
+    on the official SDK with a service account key: create by allocation name with an
+    allocation-derived idempotency key, typed refusals, project listing with ownership rechecked,
+    managed boot disk from a pinned image, public address behind a gateway-only security group,
+    allocation-bound launch credential checked against the Nebius API, worker ID from the
+    metadata service, `--advertise-host verified` for 1:1 NAT (migration 0063 stores the route's
+    reach). The recorded fake is an in-process gRPC server the real SDK calls; the adapter
+    passes the kit and the identity check, and deliberately broken copies (no ownership check,
+    no proof check) fail it. Wired as a catalog entry (`"provider": "nebius"`) and as the API's
+    `nebius` verifier. Found on the way: the SDK retries "resource exhausted" with the same
+    idempotency key. Open: the live CPU run, then L40S after B2.
 - [ ] **P22-B4 — Images and weights per placement.** At prepare, a revision's exact image
   digest and weight bundle are copied once to the placement's registry and storage (Nebius
   Container Registry and object storage for Nebius). Acceptance: a Nebius worker never uses
@@ -180,6 +191,14 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a
   disabled version stops reaching new workers.
+
+- [ ] **P22-B6 — Multi-placement scheduler: customers never choose a cloud** (user, 2026-11-19).
+  The controller loads every catalog placement (for example AWS L4 and Nebius L40S) as a pool,
+  keeps each pool's warm workers, and picks a placement for each new worker among those the
+  revision allows, by declared price and observed supply; a capacity or quota refusal moves the
+  request to the next placement. Acceptance: with two placements, a refusal on one starts the
+  worker on the other with no customer action and one intent per worker; warm floors hold per
+  pool; a revision limited to one provider never lands elsewhere.
 
 ### C — Operations and hygiene
 
@@ -198,7 +217,8 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 
 1. **A0** mockup (frontend, no code) → approval.
 2. **A1** outbox and ClickHouse → **A2** read API → **A3** stream with **A6** live logs. In parallel: **B1** adapter
-   contract, then **B3** Nebius adapter against its recorded fake.
+   contract, then **B3** Nebius adapter against its recorded fake, then **B6** the
+   multi-placement scheduler.
 3. **B2** GPU image and AWS profile; **A4** measurements; **A5** cost.
 4. **B4** images and weights per placement; **B5** secrets; **C1** drain and replace.
 5. **D1** console screens.

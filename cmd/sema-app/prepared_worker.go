@@ -32,6 +32,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/ingress"
 	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
+	"github.com/semaphoreinf/platform/pkg/provider/nebiusprov"
 )
 
 // runPreparedWorker is the trusted guest bootstrap for one prepared allocation. It holds only
@@ -40,18 +41,22 @@ import (
 // trusted operator relay; otherwise it reads an already redeemed SEMA_WORKER_ARTIFACT_TOKEN.
 // Every join starts a new epoch, verifies the exact bundle for that epoch, and only then lets
 // the agent loop claim and start the one exact CPU replica.
+// verifiedHost asks for the address the control plane verified at enrollment (ADR-104).
+const verifiedHost = "verified"
+
 func runPreparedWorker(args []string) error {
 	flags := flag.NewFlagSet("sema-app prepared-worker", flag.ContinueOnError)
 	allocation := flags.String("allocation", "", "enrolled worker allocation ID")
 	root := flags.String("artifact-root", "", "existing private worker artifact store")
-	advertise := flags.String("advertise-host", "127.0.0.1", "host gateways use to reach the replica")
+	advertise := flags.String("advertise-host", "127.0.0.1", `host gateways use to reach the replica, or "verified" for the address the control plane observed at enrollment (workers behind 1:1 NAT)`)
+	listen := flags.String("listen-host", "", "address the ingress listens on (default: --advertise-host; 0.0.0.0 behind 1:1 NAT)")
 	basePort := flags.Int("base-port", 0, "loopback-published port of the replica slot")
 	ingressPort := flags.Int("ingress-port", 0, "mutual TLS ingress port gateways dial on --advertise-host")
 	icePort := flags.Int("ice-udp-port", 0, "UDP port published on --advertise-host for a WebRTC app's ICE (0: WebRTC apps refused)")
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout (manual recovery)")
 	self := flags.Bool("enroll-self", false, "enroll by claiming a challenge with the provider identity (ADR-091)")
-	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2 or local-test (numeric loopback API only)")
+	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2, nebius, or local-test (numeric loopback API only)")
 	providerRef := flags.String("provider-ref", "", "local-test identity: the provider reference this worker runs as")
 	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
 	var slotLimits slotLimitFlags
@@ -117,17 +122,28 @@ func runPreparedWorker(args []string) error {
 			return err
 		}
 		enrollCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		var credential appdir.WorkerCredential
 		if *self {
-			token, err = enrollWorkerSelf(enrollCtx, client, base, *allocation, prover, time.Second)
+			credential, err = enrollWorkerSelf(enrollCtx, client, base, *allocation, prover, time.Second)
 		} else {
-			token, err = enrollWorkerOverRelay(enrollCtx, client, base, *allocation, prover, os.Stdin, os.Stdout)
+			credential, err = enrollWorkerOverRelay(enrollCtx, client, base, *allocation, prover, os.Stdin, os.Stdout)
 		}
 		cancel()
 		if err != nil {
 			return fmt.Errorf("worker enrollment: %w", err)
 		}
-	} else if token == "" || *identity != "ec2" || *providerRef != "" {
-		return errors.New("prepared-worker needs SEMA_WORKER_ARTIFACT_TOKEN, --enroll-self or --enroll-stdio")
+		token = credential.Token
+		if *advertise == verifiedHost {
+			if credential.RouteHost == "" {
+				return errors.New("worker enrollment returned no verified address to advertise")
+			}
+			*advertise = credential.RouteHost
+		}
+	} else if token == "" || *identity != "ec2" || *providerRef != "" || *advertise == verifiedHost {
+		return errors.New("prepared-worker needs SEMA_WORKER_ARTIFACT_TOKEN, --enroll-self or --enroll-stdio (and enrollment for --advertise-host verified)")
+	}
+	if *listen == "" {
+		*listen = *advertise
 	}
 	var directory *appapi.PreparedWorkerClient
 	front, err := ingress.NewWorker(*basePort, func(ctx context.Context, replica string, generation int64) error {
@@ -147,7 +163,7 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
-	stopIngress, err := serveWorkerIngress(net.JoinHostPort(*advertise, strconv.Itoa(*ingressPort)), front)
+	stopIngress, err := serveWorkerIngress(net.JoinHostPort(*listen, strconv.Itoa(*ingressPort)), front)
 	if err != nil {
 		return err
 	}
@@ -202,6 +218,12 @@ var workerProvers = map[string]func(ref, base string) (workerProver, error){
 		}
 		return ec2prov.NewInstanceIdentity(), nil
 	},
+	"nebius": func(ref, _ string) (workerProver, error) {
+		if ref != "" {
+			return nil, errors.New("--provider-ref applies only to the local-test identity")
+		}
+		return nebiusprov.NewInstanceIdentity(os.Getenv("SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE"))
+	},
 	"local-test": func(ref, base string) (workerProver, error) {
 		if _, err := localOrganizationHTTPClient(base); err != nil || ref == "" {
 			return nil, errors.New("the local-test identity requires --provider-ref and a numeric loopback SEMA_API_URL")
@@ -242,19 +264,19 @@ type workerRelayRequest struct {
 // redeems the one-use challenge. The private key and credential never leave this process.
 func enrollWorkerOverRelay(ctx context.Context, client *http.Client, base, allocation string, prover workerProver,
 	in io.Reader, out io.Writer,
-) (string, error) {
+) (appdir.WorkerCredential, error) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	defer clear(private)
 	encoded := base64.RawURLEncoding.EncodeToString(public)
 	if err := json.NewEncoder(out).Encode(workerRelayRequest{Allocation: allocation, PublicKey: encoded}); err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	q, err := readRelayedChallenge(ctx, in)
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	return redeemWorkerChallenge(ctx, client, base, allocation, prover, private, encoded, q)
 }
@@ -263,29 +285,29 @@ func enrollWorkerOverRelay(ctx context.Context, client *http.Client, base, alloc
 // adds the provider proof and redeems it for the allocation's enrollment credential.
 func redeemWorkerChallenge(ctx context.Context, client *http.Client, base, allocation string, prover workerProver,
 	private ed25519.PrivateKey, encoded string, q appdir.WorkerChallenge,
-) (string, error) {
+) (appdir.WorkerCredential, error) {
 	if q.Allocation != allocation || q.PublicKey != encoded || !strings.HasPrefix(q.Nonce, "wn_") || q.ProviderRef == "" ||
 		!time.Now().Before(q.ExpiresAt) {
-		return "", errors.New("challenge does not bind this allocation and worker key")
+		return appdir.WorkerCredential{}, errors.New("challenge does not bind this allocation and worker key")
 	}
 	proof, err := prover.Prove(ctx, q)
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	body, err := json.Marshal(map[string]string{
 		"nonce": q.Nonce, "signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, q.Binding())), "provider_proof": proof,
 	})
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/worker-enrollment/"+url.PathEscape(allocation)+"/redeem", bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var env struct {
@@ -294,9 +316,9 @@ func redeemWorkerChallenge(ctx context.Context, client *http.Client, base, alloc
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil || !env.OK ||
 		!strings.HasPrefix(env.Data.Token, "aw_") {
-		return "", fmt.Errorf("redeem refused: %s", resp.Status)
+		return appdir.WorkerCredential{}, fmt.Errorf("redeem refused: %s", resp.Status)
 	}
-	return env.Data.Token, nil
+	return env.Data, nil
 }
 
 // enrollWorkerSelf enrolls without an operator (ADR-091). It claims a challenge with a proof
@@ -306,16 +328,16 @@ func redeemWorkerChallenge(ctx context.Context, client *http.Client, base, alloc
 // credential never leave this process.
 func enrollWorkerSelf(ctx context.Context, client *http.Client, base, allocation string, prover workerProver,
 	retry time.Duration,
-) (string, error) {
+) (appdir.WorkerCredential, error) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return "", err
+		return appdir.WorkerCredential{}, err
 	}
 	defer clear(private)
 	encoded := base64.RawURLEncoding.EncodeToString(public)
 	ref, err := prover.Ref(ctx)
 	if err != nil {
-		return "", fmt.Errorf("provider identity: %w", err)
+		return appdir.WorkerCredential{}, fmt.Errorf("provider identity: %w", err)
 	}
 	wait := retry
 	for {
@@ -326,7 +348,7 @@ func enrollWorkerSelf(ctx context.Context, client *http.Client, base, allocation
 		slog.Info("worker claim refused; retrying", "allocation", allocation, "error", err, "retry_in", wait)
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("claim: %w", err)
+			return appdir.WorkerCredential{}, fmt.Errorf("claim: %w", err)
 		case <-time.After(wait):
 		}
 		wait = min(2*wait, 15*time.Second)

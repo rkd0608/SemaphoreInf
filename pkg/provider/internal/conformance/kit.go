@@ -44,6 +44,9 @@ type Fixture interface {
 	Settle()
 	// UnknownRef is a well-formed reference the provider has never issued.
 	UnknownRef() string
+	// DetachedChildren reports whether a terminated machine leaves owned children (EC2 volumes)
+	// for the allocator to delete; false when the provider deletes them with the machine.
+	DetachedChildren() bool
 }
 
 // Identity is an adapter's worker identity verifier and its fixture's proofs.
@@ -64,12 +67,12 @@ type Identity interface {
 func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("lifecycle", func(t *testing.T) {
 		f := fresh(t)
-		CheckLifecycle(t, f.Adapter(), f.Request(), false)
+		checkLifecycle(t, f.Adapter(), f.Request(), false, f.DetachedChildren())
 	})
 	t.Run("lost create reply", func(t *testing.T) {
 		f := fresh(t)
 		f.Inject(LostCreateReply)
-		CheckLifecycle(t, f.Adapter(), f.Request(), true)
+		checkLifecycle(t, f.Adapter(), f.Request(), true, f.DetachedChildren())
 		if n := f.Machines(); n != 0 {
 			t.Fatalf("%d machines left after the lifecycle", n)
 		}
@@ -89,11 +92,17 @@ func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("paged listing", func(t *testing.T) {
 		f := fresh(t)
 		f.Inject(PagedListing)
-		CheckLifecycle(t, f.Adapter(), f.Request(), false)
+		checkLifecycle(t, f.Adapter(), f.Request(), false, f.DetachedChildren())
 	})
 	t.Run("foreign machines are never claimed", func(t *testing.T) { checkForeign(t, fresh(t)) })
 	t.Run("termination in progress", func(t *testing.T) { checkSlowTermination(t, fresh(t)) })
-	t.Run("child deletion retried", func(t *testing.T) { checkChildRetry(t, fresh(t)) })
+	t.Run("child deletion retried", func(t *testing.T) {
+		f := fresh(t)
+		if !f.DetachedChildren() {
+			t.Skip("the provider deletes owned children with the machine")
+		}
+		checkChildRetry(t, f)
+	})
 	t.Run("unknown reference", func(t *testing.T) {
 		f := fresh(t)
 		if r, found, err := f.Adapter().InspectRef(t.Context(), f.UnknownRef()); err != nil || found {
@@ -163,7 +172,7 @@ func checkSlowTermination(t *testing.T, f Fixture) {
 	}
 	f.Settle()
 	done, found, err := f.Adapter().InspectRef(t.Context(), node.Ref)
-	if err != nil || !found || done.ObservedPhase() != appdir.PhaseTerminal {
+	if err != nil || (found && done.ObservedPhase() != appdir.PhaseTerminal) {
 		t.Fatalf("settled termination not terminal: %+v %t %v", done, found, err)
 	}
 }

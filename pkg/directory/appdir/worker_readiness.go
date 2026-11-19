@@ -54,9 +54,9 @@ func (s *Store) JoinPreparedWorker(ctx context.Context, id, workerToken, address
 	var ref string
 	var route WorkerRoute
 	err = tx.QueryRow(ctx, `
-SELECT provider_ref,private_host,ingress_port,ice_udp_port FROM app_worker_enrollment
+SELECT provider_ref,private_host,ingress_port,ice_udp_port,route_public FROM app_worker_enrollment
 WHERE allocation_id=$1 AND credential_hash=$2 AND credential_expires_at>clock_timestamp() FOR UPDATE`,
-		id, hashKey(workerToken)).Scan(&ref, &route.Host, &route.IngressPort, &route.ICEUDPPort)
+		id, hashKey(workerToken)).Scan(&ref, &route.Host, &route.IngressPort, &route.ICEUDPPort, &route.Public)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ref != a.ref) {
 		return PreparedWorker{}, ErrUnauthorized
 	}
@@ -135,9 +135,9 @@ func (d PreparedWorkerDirectory) ClaimSlot(ctx context.Context, m Member, claim 
 		var route WorkerRoute
 		err := tx.QueryRow(ctx, `
 SELECT agent_epoch=$2 AND artifact_verified_epoch=$2 AND artifact_verified_at IS NOT NULL,
- private_host,ingress_port,ice_udp_port
+ private_host,ingress_port,ice_udp_port,route_public
 FROM app_worker_enrollment WHERE allocation_id=$1 AND provider_ref=$3 FOR SHARE`, m.ID, m.Epoch, a.ref).
-			Scan(&verified, &route.Host, &route.IngressPort, &route.ICEUDPPort)
+			Scan(&verified, &route.Host, &route.IngressPort, &route.ICEUDPPort, &route.Public)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !verified) {
 			return nil
 		}

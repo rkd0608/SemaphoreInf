@@ -55,6 +55,7 @@ func newEC2Fake(t *testing.T) conformance.Fixture {
 
 func (f *ec2Fake) Adapter() conformance.Machine  { return f.launcher }
 func (f *ec2Fake) Request() appdir.CreateRequest { return f.req }
+func (f *ec2Fake) DetachedChildren() bool        { return true }
 func (f *ec2Fake) UnknownRef() string            { return "i-0ffffffffffffffff" }
 func (f *ec2Fake) Inject(fault conformance.Fault) {
 	f.mu.Lock()

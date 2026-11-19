@@ -19,6 +19,13 @@ type Machine interface {
 // immediately, and returns terminal state and a detached child after terminate.
 // In a lost-reply fixture the provider creates the worker before dropping the reply.
 func CheckLifecycle(t *testing.T, p Machine, req appdir.CreateRequest, lostReply bool) {
+	checkLifecycle(t, p, req, lostReply, true)
+}
+
+// checkLifecycle is CheckLifecycle for providers that may differ in two ways (ADR-104): a
+// deleted machine may vanish (authoritative not-found) instead of reporting a terminal state,
+// and a provider may delete owned disks with the machine (no detached child to clean).
+func checkLifecycle(t *testing.T, p Machine, req appdir.CreateRequest, lostReply, detachedChild bool) {
 	t.Helper()
 	ctx := t.Context()
 	before, err := p.InspectAllocation(ctx, req.Cluster, req.AllocationID)
@@ -56,8 +63,14 @@ func CheckLifecycle(t *testing.T, p Machine, req appdir.CreateRequest, lostReply
 			t.Fatal(err)
 		}
 	}
-	if terminal, found, err := p.InspectRef(ctx, node.Ref); err != nil || !found || terminal.ObservedPhase() != appdir.PhaseTerminal {
+	if terminal, found, err := p.InspectRef(ctx, node.Ref); err != nil || (found && terminal.ObservedPhase() != appdir.PhaseTerminal) {
 		t.Fatalf("termination receipt lacks independent terminal evidence: %+v %t %v", terminal, found, err)
+	}
+	if !detachedChild {
+		if children, err := p.InspectChildren(ctx, req.Cluster, req.AllocationID); err != nil || len(children) != 0 {
+			t.Fatalf("owned children outlived the machine: %+v %v", children, err)
+		}
+		return
 	}
 	children, err := p.InspectChildren(ctx, req.Cluster, req.AllocationID)
 	if err != nil || len(children) != 1 || !children[0].Deletable || children[0].Gone {

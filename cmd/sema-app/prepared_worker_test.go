@@ -74,9 +74,9 @@ func TestWorkerRelayEnrollmentSignsOnlyItsOwnChallenge(t *testing.T) {
 			raw, _ := json.Marshal(q)
 			_, _ = workerIn.Write(append(raw, '\n'))
 		}()
-		token, err := enrollWorkerOverRelay(ctx, server.Client(), server.URL, allocation, prover, operatorOut, operatorIn)
+		credential, err := enrollWorkerOverRelay(ctx, server.Client(), server.URL, allocation, prover, operatorOut, operatorIn)
 		_ = operatorIn.Close()
-		return token, err
+		return credential.Token, err
 	}
 	keep := func(*appdir.WorkerChallenge) {}
 	token, err := enroll(localTestProver(ref), keep, false)
@@ -224,7 +224,8 @@ func TestWorkerSelfEnrollmentClaimsThenRedeemsItsOwnChallenge(t *testing.T) {
 	enroll := func(prover workerProver) (string, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		return enrollWorkerSelf(ctx, server.Client(), server.URL, allocation, prover, time.Millisecond)
+		credential, err := enrollWorkerSelf(ctx, server.Client(), server.URL, allocation, prover, time.Millisecond)
+		return credential.Token, err
 	}
 	token, err := enroll(localTestProver(ref))
 	if err != nil || token != credential || claims != 3 || redeems != 1 {

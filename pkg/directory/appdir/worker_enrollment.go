@@ -29,6 +29,9 @@ func (q WorkerChallenge) Binding() []byte {
 type WorkerCredential struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// RouteHost is the address the verifier observed for the worker. A worker behind 1:1 NAT
+	// cannot see its public address and advertises this one (ADR-104).
+	RouteHost string `json:"route_host,omitempty"`
 }
 
 // WorkerRoute is selected by the enrollment verifier from independently checked machine facts
@@ -143,7 +146,7 @@ VALUES ($1,$2,$3,$4,clock_timestamp()+interval '2 minutes')
 ON CONFLICT (allocation_id) DO UPDATE SET
  provider_ref=EXCLUDED.provider_ref,challenge=EXCLUDED.challenge,public_key=EXCLUDED.public_key,
  challenge_expires_at=EXCLUDED.challenge_expires_at,credential_hash=NULL,credential_expires_at=NULL,
- private_host='',ingress_port=0,ice_udp_port=0,
+ private_host='',ingress_port=0,ice_udp_port=0,route_public=false,
  artifact_grants_issued_at=NULL,artifact_verified_at=NULL,
  agent_epoch=NULL,agent_token_hash=NULL,artifact_verified_epoch=NULL
 WHERE (app_worker_enrollment.credential_expires_at IS NULL AND app_worker_enrollment.challenge_expires_at<=clock_timestamp())
@@ -211,11 +214,12 @@ func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge, ro
 	}
 	err = tx.QueryRow(ctx, `
 UPDATE app_worker_enrollment SET credential_hash=$5,credential_expires_at=clock_timestamp()+interval '20 minutes',
- private_host=$6,ingress_port=$7,ice_udp_port=$8
+ private_host=$6,ingress_port=$7,ice_udp_port=$8,route_public=$9
 WHERE allocation_id=$1 AND provider_ref=$2 AND challenge=$3 AND public_key=$4
   AND credential_hash IS NULL AND challenge_expires_at>clock_timestamp()
 RETURNING credential_expires_at`, q.Allocation, q.ProviderRef, q.Nonce, q.PublicKey, hashKey(credential.Token),
-		route.Host, route.IngressPort, route.ICEUDPPort).Scan(&credential.ExpiresAt)
+		route.Host, route.IngressPort, route.ICEUDPPort, route.Public).Scan(&credential.ExpiresAt)
+	credential.RouteHost = route.Host
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credential, ErrUnauthorized
 	}

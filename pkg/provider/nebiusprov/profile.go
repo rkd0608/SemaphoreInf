@@ -1,0 +1,112 @@
+// Package nebiusprov runs prepared organization revisions on Nebius AI Cloud Compute VMs
+// (ADR-088, ADR-100, ADR-104). Workers join the AWS control plane over public HTTPS and are
+// reached by the gateways on their public address, whose security group admits only the
+// gateways, under allocation-bound mutual TLS.
+package nebiusprov
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+)
+
+// Profile is one Nebius worker placement: project, region, subnet, VM preset, pinned image and
+// the security group that admits only the gateways.
+type Profile struct {
+	Project       string `json:"project"`
+	Region        string `json:"region"`
+	Subnet        string `json:"subnet"`
+	SecurityGroup string `json:"security_group"`
+	Platform      string `json:"platform"`
+	Preset        string `json:"preset"`
+	// ImageID pins the exact boot image; an image family could change under a revision.
+	ImageID string `json:"image_id"`
+	DiskGiB int64  `json:"disk_gib"`
+	// ServiceAccountID, when set, is attached to the VM. It plays no part in enrollment.
+	ServiceAccountID string                  `json:"service_account_id,omitempty"`
+	GPU              appspec.GPU             `json:"gpu"`
+	Billing          *appdir.ProviderBilling `json:"billing,omitempty"`
+	// ControlURL is the HTTPS control-plane API the worker enrolls with.
+	ControlURL string `json:"control_url"`
+	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the image.
+	AgentPath   string `json:"agent_path"`
+	AgentSHA256 string `json:"agent_sha256"`
+	AppPort     int    `json:"app_port"`
+	IngressPort int    `json:"ingress_port"`
+	ICEUDPPort  int    `json:"ice_udp_port,omitempty"`
+}
+
+var (
+	nebiusID   = regexp.MustCompile(`^[a-z][a-z0-9-]{2,63}$`)
+	regionName = regexp.MustCompile(`^[a-z]{2,}-[a-z]+[0-9]+$`)
+	shapeName  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+	digestHex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	agentPath  = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,255}$`)
+	// safeID matches allocation and cluster IDs, which become Nebius names and label values.
+	safeID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+)
+
+// Validate checks offline launch inputs before any credentials are loaded.
+func (p Profile) Validate() error {
+	for _, id := range []string{p.Project, p.Subnet, p.SecurityGroup, p.ImageID} {
+		if !nebiusID.MatchString(id) {
+			return errors.New("nebius profile: project, subnet, security group and image must be Nebius IDs")
+		}
+	}
+	if p.ServiceAccountID != "" && !nebiusID.MatchString(p.ServiceAccountID) {
+		return errors.New("nebius profile: invalid service account ID")
+	}
+	if !regionName.MatchString(p.Region) || !shapeName.MatchString(p.Platform) || !shapeName.MatchString(p.Preset) {
+		return errors.New("nebius profile: invalid region, platform or preset")
+	}
+	if p.DiskGiB < 20 || p.DiskGiB > 4096 {
+		return errors.New("nebius profile: boot disk must be 20-4096 GiB")
+	}
+	if err := p.GPU.Validate(); err != nil {
+		return err
+	}
+	if p.Billing != nil {
+		if err := p.Billing.Validate(); err != nil {
+			return err
+		}
+	}
+	u, err := url.Parse(p.ControlURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		strings.ContainsAny(p.ControlURL, "'\"\\ \n") {
+		return errors.New("nebius profile: control_url must be a plain https URL")
+	}
+	if !agentPath.MatchString(p.AgentPath) || !digestHex.MatchString(p.AgentSHA256) {
+		return errors.New("nebius profile: agent_path and a lowercase agent_sha256 are required")
+	}
+	ports := []int{p.AppPort, p.IngressPort}
+	if p.ICEUDPPort != 0 {
+		ports = append(ports, p.ICEUDPPort)
+	}
+	for i, port := range ports {
+		if port < 1024 || port > 65535 {
+			return errors.New("nebius profile: ports must be 1024-65535")
+		}
+		for _, other := range ports[:i] {
+			if other == port {
+				return errors.New("nebius profile: app, ingress and ICE ports must differ")
+			}
+		}
+	}
+	return nil
+}
+
+// profileID identifies the observable launch shape; the allocation ledger records it with the
+// intent and adoption requires a match.
+func profileID(platform, preset, subnet, securityGroups string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{platform, preset, subnet, securityGroups}, "\x00")))
+	return "nebius:" + hex.EncodeToString(sum[:12])
+}
+
+func (p Profile) id() string        { return profileID(p.Platform, p.Preset, p.Subnet, p.SecurityGroup) }
+func (p Profile) placement() string { return p.Project + "/" + p.Region + "/" + p.Subnet }

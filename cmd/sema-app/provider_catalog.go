@@ -44,6 +44,8 @@ func controllerProviderAdapters(docker dockerprov.Config, command []string) map[
 			legacy:    func() (appdir.Provider, error) { return ec2Launcher() },
 			configure: configureEC2Provider,
 		},
+		// Nebius runs only from a catalog entry (ADR-104).
+		"nebius": {configure: configureNebiusProvider},
 	}
 }
 

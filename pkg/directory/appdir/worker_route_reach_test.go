@@ -3,6 +3,7 @@ package appdir
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
@@ -55,5 +56,34 @@ func TestPreparedPlacementAcceptsGatewayOnlyIngress(t *testing.T) {
 		if (err == nil) != c.ok || (err != nil && !errors.Is(err, ErrPlacementUnavailable)) {
 			t.Errorf("%+v: %v", c.caps, err)
 		}
+	}
+}
+
+// A public route (Nebius, ADR-104) survives storage, is handed back to the worker, and pins the
+// address the worker may join from.
+func TestPgPublicWorkerRouteIsStoredReturnedAndPinned(t *testing.T) {
+	f := newPreparedFleet(t)
+	worker, err := f.alloc.AllocatePreparedRevision(f.ctx, f.org, fleetApp, f.active(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := f.s.NewWorkerChallenge(f.ctx, worker.ID, "fixture-public-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := WorkerRoute{Host: "203.0.113.7", IngressPort: 18443, ICEUDPPort: 18500, Public: true}
+	credential, err := f.s.RedeemWorkerChallenge(f.ctx, q, route)
+	if err != nil || credential.RouteHost != route.Host {
+		t.Fatalf("redeem: %+v %v", credential, err)
+	}
+	var public bool
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT route_public FROM app_worker_enrollment WHERE allocation_id=$1`, worker.ID).Scan(&public); err != nil || !public {
+		t.Fatalf("route reach not stored: %t %v", public, err)
+	}
+	if _, err := f.s.JoinPreparedWorker(f.ctx, worker.ID, credential.Token, "10.0.0.7", time.Minute); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("joined from an address other than the verified one: %v", err)
+	}
+	if _, err := f.s.JoinPreparedWorker(f.ctx, worker.ID, credential.Token, route.Host, time.Minute); err != nil {
+		t.Fatalf("join from the verified public address: %v", err)
 	}
 }

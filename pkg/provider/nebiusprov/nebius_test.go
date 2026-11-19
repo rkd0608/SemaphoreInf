@@ -1,0 +1,144 @@
+package nebiusprov
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	compute "github.com/nebius/gosdk/proto/nebius/compute/v1"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+)
+
+func TestProfileValidation(t *testing.T) {
+	if err := fakeProfile().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(*Profile){
+		"no project":        func(p *Profile) { p.Project = "" },
+		"bad region":        func(p *Profile) { p.Region = "EU" },
+		"no security group": func(p *Profile) { p.SecurityGroup = "" },
+		"no image":          func(p *Profile) { p.ImageID = "" },
+		"tiny disk":         func(p *Profile) { p.DiskGiB = 5 },
+		"http control":      func(p *Profile) { p.ControlURL = "http://api.example.test" },
+		"quoted control":    func(p *Profile) { p.ControlURL = "https://api.example.test/'x" },
+		"short digest":      func(p *Profile) { p.AgentSHA256 = "abc" },
+		"low port":          func(p *Profile) { p.IngressPort = 80 },
+		"same ports":        func(p *Profile) { p.ICEUDPPort = p.IngressPort },
+		"gpu without type":  func(p *Profile) { p.GPU = appspec.GPU{Count: 1} },
+	} {
+		p := fakeProfile()
+		edit(&p)
+		if p.Validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestUserDataCarriesOnlyThisAllocationsCredential(t *testing.T) {
+	f := newNebiusFake(t)
+	script, err := f.launcher.UserData("cluster-a-0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred := LaunchCredential(fakeLaunchKey, "cluster-a-0123456789abcdef")
+	for _, want := range []string{
+		"sha256sum -c", cred, "--identity nebius", "--advertise-host verified", "--listen-host 0.0.0.0",
+		"--ingress-port 18443", "--ice-udp-port 18500", "SEMA_API_URL='https://api.example.test'",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("boot script lacks %q", want)
+		}
+	}
+	if strings.Contains(script, string(fakeLaunchKey)) || strings.Contains(script, LaunchCredential(fakeLaunchKey, "other")) {
+		t.Fatal("boot script carries the launch key or another allocation's credential")
+	}
+	if _, err := f.launcher.UserData("Bad;id"); err == nil {
+		t.Fatal("unsafe allocation ID accepted")
+	}
+}
+
+func TestVerifierRefusesAMismatchedVM(t *testing.T) {
+	id := newNebiusIdentity(t)
+	proof := id.Prove(id.q)
+	for name, edit := range map[string]func(*compute.Instance){
+		"stopped":        func(i *compute.Instance) { i.Status.State = compute.InstanceStatus_STOPPED },
+		"another preset": func(i *compute.Instance) { i.Spec.Resources.Size = &compute.ResourcesSpec_Preset{Preset: "8vcpu-32gb"} },
+		"open group":     func(i *compute.Instance) { i.Spec.NetworkInterfaces[0].SecurityGroups[0].Id = "vpcsecuritygroup-open" },
+		"extra group": func(i *compute.Instance) {
+			i.Spec.NetworkInterfaces[0].SecurityGroups = append(i.Spec.NetworkInterfaces[0].SecurityGroups, &compute.SecurityGroup{Id: "vpcsecuritygroup-x"})
+		},
+		"no public IP":    func(i *compute.Instance) { i.Status.NetworkInterfaces[0].PublicIpAddress = nil },
+		"renamed":         func(i *compute.Instance) { i.Metadata.Name = "someone-else" },
+		"another project": func(i *compute.Instance) { i.Metadata.ParentId = "project-e00other" },
+	} {
+		id.f.mu.Lock()
+		saved := id.f.insts[id.q.ProviderRef]
+		changed := cloneInstance(saved)
+		edit(changed)
+		id.f.insts[id.q.ProviderRef] = changed
+		id.f.mu.Unlock()
+		if r, err := id.verifier.VerifyWorker(t.Context(), id.q, proof); err == nil {
+			t.Errorf("%s VM accepted: %+v", name, r)
+		}
+		id.f.mu.Lock()
+		id.f.insts[id.q.ProviderRef] = saved
+		id.f.mu.Unlock()
+	}
+	expired := id.q
+	expired.ExpiresAt = time.Now().Add(-time.Second)
+	if _, err := id.verifier.VerifyWorker(t.Context(), expired, id.Prove(expired)); err == nil {
+		t.Fatal("expired challenge accepted")
+	}
+	other := id.q
+	other.ProfileID = "nebius:another"
+	if _, err := id.verifier.VerifyWorker(t.Context(), other, id.Prove(other)); err == nil {
+		t.Fatal("another profile's allocation accepted")
+	}
+}
+
+func cloneInstance(i *compute.Instance) *compute.Instance {
+	return protoClone(i)
+}
+
+func TestWorkerIdentityReadsItsVMAndProvesOnlyItsOwnChallenges(t *testing.T) {
+	cred := LaunchCredential(fakeLaunchKey, "alloc-1")
+	file := t.TempDir() + "/launch-credential"
+	if err := os.WriteFile(file, []byte(cred), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Metadata") != "true" || r.Method != http.MethodGet || r.URL.Path != "/v1/instance-data/id" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte("computeinstance-e00self\n"))
+	}))
+	defer imds.Close()
+	w, err := NewInstanceIdentity(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.metadata = imds.URL + "/v1/instance-data/id"
+	ctx := context.Background()
+	if ref, err := w.Ref(ctx); err != nil || ref != "computeinstance-e00self" {
+		t.Fatalf("ref %q %v", ref, err)
+	}
+	q := appdir.WorkerChallenge{Allocation: "alloc-1", ProviderRef: "computeinstance-e00self", Nonce: "n"}
+	proof, err := w.Prove(ctx, q)
+	if err != nil || proof != ProveChallenge(cred, q) {
+		t.Fatalf("proof %q %v", proof, err)
+	}
+	q.ProviderRef = "computeinstance-e00other"
+	if _, err := w.Prove(ctx, q); err == nil {
+		t.Fatal("proved a challenge for another VM")
+	}
+	if _, err := NewInstanceIdentity(""); err == nil {
+		t.Fatal("no credential file accepted")
+	}
+}
