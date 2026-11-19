@@ -21,7 +21,7 @@ import (
 )
 
 type WorkerIdentityVerifier interface {
-	VerifyWorker(context.Context, appdir.WorkerChallenge, string) (appdir.WorkerPrivateRoute, error)
+	VerifyWorker(context.Context, appdir.WorkerChallenge, string) (appdir.WorkerRoute, error)
 }
 
 type workerIdentityRegistry map[string]WorkerIdentityVerifier
@@ -40,11 +40,11 @@ func NewWorkerIdentityRegistry(byProvider map[string]WorkerIdentityVerifier) (Wo
 	return workerIdentityRegistry(maps.Clone(byProvider)), nil
 }
 
-func (v workerIdentityRegistry) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (v workerIdentityRegistry) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	provider, profile, ok := strings.Cut(q.ProfileID, ":")
 	verifier := v[provider]
 	if !ok || profile == "" || verifier == nil {
-		return appdir.WorkerPrivateRoute{}, errors.New("worker allocation has no registered identity verifier")
+		return appdir.WorkerRoute{}, errors.New("worker allocation has no registered identity verifier")
 	}
 	return verifier.VerifyWorker(ctx, q, proof)
 }
@@ -53,7 +53,7 @@ type workerEnrollmentStore interface {
 	WorkerClaimTarget(context.Context, string) (appdir.WorkerChallenge, error)
 	NewWorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
 	WorkerChallenge(context.Context, string, string) (appdir.WorkerChallenge, error)
-	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerPrivateRoute) (appdir.WorkerCredential, error)
+	RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerRoute) (appdir.WorkerCredential, error)
 	WorkerArtifactAccess(context.Context, string, string) (appdir.WorkerArtifactInput, error)
 	MarkWorkerArtifactGrantsIssued(context.Context, string, string) error
 	RecordWorkerArtifactVerification(context.Context, string, string, appdir.ArtifactPreparationResult) error

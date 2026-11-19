@@ -14,9 +14,9 @@ import (
 // never in a hosted deployment, where the provider's own identity document is verified.
 type LocalWorkerIdentity struct{}
 
-func (LocalWorkerIdentity) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (LocalWorkerIdentity) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	if q.ProviderRef == "" || subtle.ConstantTimeCompare([]byte(proof), []byte(q.ProviderRef)) != 1 {
-		return appdir.WorkerPrivateRoute{}, errors.New("local worker proof names another provider resource")
+		return appdir.WorkerRoute{}, errors.New("local worker proof names another provider resource")
 	}
-	return appdir.WorkerPrivateRoute{}, nil
+	return appdir.WorkerRoute{}, nil
 }

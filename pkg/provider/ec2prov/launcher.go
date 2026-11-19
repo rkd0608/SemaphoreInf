@@ -194,8 +194,14 @@ func (l *Launcher) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilitie
 	return caps
 }
 
+// ProviderName is the platform's name for this provider (ADR-104).
+func (l *Launcher) ProviderName() string { return "aws" }
+
+// ProfileGPU is the accelerator every instance of the profile provides.
+func (l *Launcher) ProfileGPU() appspec.GPU { return l.profile.GPU }
+
 func (l *Launcher) CheckPreparedPlacement(spec appspec.Spec) error {
-	if spec.GPU != l.profile.GPU {
+	if !spec.AllowsGPU(l.profile.GPU) {
 		return fmt.Errorf("%w: EC2 GPU type and count must match the selected profile", appdir.ErrPlacementUnavailable)
 	}
 	if spec.GPU.Count != 0 {

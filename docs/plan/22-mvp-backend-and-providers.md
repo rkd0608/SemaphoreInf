@@ -147,6 +147,21 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   are provider-neutral (PROV-04); a revision lists the providers and GPU types it allows.
   Acceptance: EC2 passes the kit unchanged; a revision placed only on a provider it does not
   allow is refused before intent.
+  - **Built, local, 2026-11-19** ([ADR-104](../adr/0104-provider-adapter-contract.md)). The kit
+    (`pkg/provider/internal/conformance`) takes a `Fixture` (adapter plus its provider's
+    recorded fake with fault switches) and runs lifecycle plus a fault matrix: lost create
+    reply, repeated create, capacity/quota/invalid-profile refusals (typed, nothing made),
+    paged listing, foreign and untagged machines, termination in progress, a failing child
+    deletion, an unknown reference; and `CheckIdentity` for verifiers (genuine proof, another
+    machine, another challenge, empty). EC2's recorded fake models client-token idempotency,
+    tag filters, paging, `shutting-down`, detached volumes and STS signature checks; the EC2
+    adapter passes with no adapter change. Deliberately broken fakes (no idempotency, instant
+    termination, no failing delete, no signature check) each fail the kit. Route facts are now
+    `WorkerRoute` with private or public reach, and a `gateway_only_ingress` capability stands
+    in for a private network. App specs take `placement.providers` and `placement.gpu_types`;
+    a profile outside them is refused before intent (PostgreSQL: zero intents, the revision
+    never reaches the provider); adapters declare `aws` and `local`. Open: Nebius's fake and
+    verifier (B3), a live EC2 smoke.
 - [ ] **P22-B2 — GPU worker image and AWS GPU profile.** One worker bootstrap with the NVIDIA
   driver, container toolkit and device check (PROV-05, CORE-02b/c); an L4 (`g6`) or A10G
   (`g5`) profile; the smaller voice model as the fixture app. Acceptance locally: the image

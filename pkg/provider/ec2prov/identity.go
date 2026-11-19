@@ -109,33 +109,33 @@ func digest(data []byte) string {
 
 func stsOrigin(region string) string { return "https://sts." + region + ".amazonaws.com" }
 
-func (v *IdentityVerifier) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (v *IdentityVerifier) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	if !instanceID.MatchString(q.ProviderRef) || !time.Now().Before(q.ExpiresAt) {
-		return appdir.WorkerPrivateRoute{}, errors.New("invalid EC2 allocation or expired challenge")
+		return appdir.WorkerRoute{}, errors.New("invalid EC2 allocation or expired challenge")
 	}
 	p := v.profile
 	if q.ProfileID != "" && q.ProfileID != profileID(p.Image, p.InstanceType, p.Subnet, p.SecurityGroup, p.InstanceProfile) {
-		return appdir.WorkerPrivateRoute{}, errors.New("worker allocation does not match the registered EC2 identity profile")
+		return appdir.WorkerRoute{}, errors.New("worker allocation does not match the registered EC2 identity profile")
 	}
 	req, err := workerSTSRequest(ctx, v.profile.Region, q, proof, time.Now())
 	if err != nil {
-		return appdir.WorkerPrivateRoute{}, err
+		return appdir.WorkerRoute{}, err
 	}
 	var caller struct {
 		Result struct{ Account, Arn string } `xml:"GetCallerIdentityResult"`
 	}
 	if err := v.fetchXML(req, &caller); err != nil {
-		return appdir.WorkerPrivateRoute{}, err
+		return appdir.WorkerRoute{}, err
 	}
 	expected := "arn:aws:sts::" + v.profile.Account + ":assumed-role/aws:ec2-instance/" + q.ProviderRef
 	if caller.Result.Account != v.profile.Account || caller.Result.Arn != expected {
-		return appdir.WorkerPrivateRoute{}, errors.New("STS principal does not match the allocated instance identity")
+		return appdir.WorkerRoute{}, errors.New("STS principal does not match the allocated instance identity")
 	}
 	host, err := v.describe(ctx, q.ProviderRef)
 	if err != nil {
-		return appdir.WorkerPrivateRoute{}, err
+		return appdir.WorkerRoute{}, err
 	}
-	return appdir.WorkerPrivateRoute{Host: host, IngressPort: v.ingressPort, ICEUDPPort: v.iceUDPPort}, nil
+	return appdir.WorkerRoute{Host: host, IngressPort: v.ingressPort, ICEUDPPort: v.iceUDPPort}, nil
 }
 
 func workerSTSRequest(ctx context.Context, region string, q appdir.WorkerChallenge, proof string, now time.Time) (*http.Request, error) {

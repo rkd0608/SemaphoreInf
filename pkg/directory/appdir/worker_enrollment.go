@@ -31,26 +31,34 @@ type WorkerCredential struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// WorkerPrivateRoute is selected by the enrollment verifier from independently checked
-// machine facts and the configured ports. A zero value allows existing local workers.
-type WorkerPrivateRoute struct {
+// WorkerRoute is selected by the enrollment verifier from independently checked machine facts
+// and the configured ports (ADR-104). It is provider-neutral: Public says the gateway reaches the
+// worker on a public address whose ingress admits only the gateways, under the same mutual TLS;
+// otherwise the address is inside the platform's private network. A zero value allows existing
+// local workers.
+type WorkerRoute struct {
 	Host        string
 	IngressPort int
 	ICEUDPPort  int
+	Public      bool
 }
 
-func (r WorkerPrivateRoute) Validate() error {
+func (r WorkerRoute) Validate() error {
 	ip, err := netip.ParseAddr(r.Host)
-	if err != nil || !ip.IsPrivate() || ip.Zone() != "" || ip.String() != r.Host ||
+	reachable := err == nil && ip.IsPrivate()
+	if r.Public {
+		reachable = err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.Is4In6()
+	}
+	if !reachable || ip.Zone() != "" || ip.String() != r.Host ||
 		r.IngressPort < 1 || r.IngressPort > 65535 || r.ICEUDPPort < 0 ||
 		r.ICEUDPPort > 65535 || r.ICEUDPPort == r.IngressPort {
-		return errors.New("appdir: invalid verified worker private route")
+		return errors.New("appdir: invalid verified worker route")
 	}
 	return nil
 }
 
-func checkWorkerPrivateRoute(profile string, route WorkerPrivateRoute) error {
-	if route == (WorkerPrivateRoute{}) && profile == "" {
+func checkWorkerRoute(profile string, route WorkerRoute) error {
+	if route == (WorkerRoute{}) && profile == "" {
 		return nil
 	}
 	if route.Validate() != nil {
@@ -184,8 +192,8 @@ WHERE e.allocation_id=$1 AND e.challenge=$2 AND e.credential_hash IS NULL AND e.
 }
 
 // RedeemWorkerChallenge is called by the broker after verifying provider identity and key possession.
-func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge, route WorkerPrivateRoute) (WorkerCredential, error) {
-	if err := checkWorkerPrivateRoute(q.ProfileID, route); err != nil {
+func (s *Store) RedeemWorkerChallenge(ctx context.Context, q WorkerChallenge, route WorkerRoute) (WorkerCredential, error) {
+	if err := checkWorkerRoute(q.ProfileID, route); err != nil {
 		return WorkerCredential{}, err
 	}
 	credential := WorkerCredential{Token: newOrgID("aw_")}

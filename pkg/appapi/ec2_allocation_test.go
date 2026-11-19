@@ -112,11 +112,11 @@ func requireEC2Allocation(t *testing.T, ctx context.Context, store *appdir.Store
 	}
 	forged := q
 	forged.ProfileID = "other:profile"
-	route := appdir.WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: profile.IngressPort}
+	route := appdir.WorkerRoute{Host: "10.1.2.3", IngressPort: profile.IngressPort}
 	if _, err := store.RedeemWorkerChallenge(ctx, forged, route); !errors.Is(err, appdir.ErrUnauthorized) {
 		t.Fatalf("profile mismatch was not refused: %v", err)
 	}
-	if _, err := store.RedeemWorkerChallenge(ctx, q, appdir.WorkerPrivateRoute{}); !errors.Is(err, appdir.ErrUnauthorized) {
+	if _, err := store.RedeemWorkerChallenge(ctx, q, appdir.WorkerRoute{}); !errors.Is(err, appdir.ErrUnauthorized) {
 		t.Fatalf("EC2 enrollment without an observed route was not refused: %v", err)
 	}
 	credential, err := store.RedeemWorkerChallenge(ctx, q, route)

@@ -330,11 +330,11 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 
 type artifactWorkerVerifier struct{}
 
-func (artifactWorkerVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (artifactWorkerVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	if proof != q.ProviderRef {
-		return appdir.WorkerPrivateRoute{}, errors.New("wrong fixture instance")
+		return appdir.WorkerRoute{}, errors.New("wrong fixture instance")
 	}
-	return appdir.WorkerPrivateRoute{}, nil
+	return appdir.WorkerRoute{}, nil
 }
 
 type artifactProofProvider struct {

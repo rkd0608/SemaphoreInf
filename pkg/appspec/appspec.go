@@ -86,6 +86,8 @@ type Spec struct {
 	WebRTC *WebRTC `json:"webrtc,omitempty"`
 	// Process is optional; specs without it keep their canonical digest.
 	Process *Process `json:"process,omitempty"`
+	// Placement is optional; specs without it keep their canonical digest (ADR-104).
+	Placement *Placement `json:"placement,omitempty"`
 }
 
 // NativeProbe is a customer-declared exchange that proves useful serving, separately from the
@@ -267,6 +269,11 @@ func (s Spec) Validate() error {
 	}
 	if s.WebRTC != nil {
 		if err := s.WebRTC.validate(s.Protocol, s.Env); err != nil {
+			return err
+		}
+	}
+	if s.Placement != nil {
+		if err := s.Placement.validate(s.GPU); err != nil {
 			return err
 		}
 	}

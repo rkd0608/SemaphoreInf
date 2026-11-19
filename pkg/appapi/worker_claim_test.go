@@ -63,7 +63,7 @@ func (c *claimStore) WorkerChallenge(_ context.Context, id, nonce string) (appdi
 	return appdir.WorkerChallenge{}, appdir.ErrUnauthorized
 }
 
-func (c *claimStore) RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerPrivateRoute) (appdir.WorkerCredential, error) {
+func (c *claimStore) RedeemWorkerChallenge(context.Context, appdir.WorkerChallenge, appdir.WorkerRoute) (appdir.WorkerCredential, error) {
 	return appdir.WorkerCredential{Token: "aw_credential"}, nil
 }
 
@@ -71,12 +71,12 @@ func (c *claimStore) RedeemWorkerChallenge(context.Context, appdir.WorkerChallen
 // by the instance named in the challenge, and records each binding it was asked about.
 type bindingVerifier struct{ seen []string }
 
-func (v *bindingVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (v *bindingVerifier) VerifyWorker(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	v.seen = append(v.seen, string(q.Binding()))
 	if proof != "i-worker:"+string(q.Binding()) {
-		return appdir.WorkerPrivateRoute{}, errors.New("proof rejected")
+		return appdir.WorkerRoute{}, errors.New("proof rejected")
 	}
-	return appdir.WorkerPrivateRoute{}, nil
+	return appdir.WorkerRoute{}, nil
 }
 
 func TestWorkerClaimsItsOwnChallengeWithAProviderProof(t *testing.T) {

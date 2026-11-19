@@ -121,6 +121,9 @@ func workerAlive(pid int, allocation string) bool {
 
 // PreparedWorkerCapabilities declares the hosted placement contract so organization revisions
 // place here. The local host does not provide VM isolation; it stands in for one that does.
+// ProviderName is the platform's name for local workers (ADR-104).
+func (p *localWorkerProvider) ProviderName() string { return "local" }
+
 func (p *localWorkerProvider) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
 	// UDPIngress: each worker publishes a loopback UDP port for a WebRTC app's ICE.
 	return appdir.PreparedWorkerCapabilities{

@@ -78,7 +78,7 @@ func TestEC2WorkerProofBindsChallengeAndChecksLaunchProfile(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})
-	wantRoute := appdir.WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
+	wantRoute := appdir.WorkerRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
 	if route, err := verifier.VerifyWorker(t.Context(), q, proof); err != nil || calls != 2 || route != wantRoute {
 		t.Fatalf("exact worker profile or route rejected: %+v %v", route, err)
 	}

@@ -52,7 +52,7 @@ func (s *Store) JoinPreparedWorker(ctx context.Context, id, workerToken, address
 		return PreparedWorker{}, err
 	}
 	var ref string
-	var route WorkerPrivateRoute
+	var route WorkerRoute
 	err = tx.QueryRow(ctx, `
 SELECT provider_ref,private_host,ingress_port,ice_udp_port FROM app_worker_enrollment
 WHERE allocation_id=$1 AND credential_hash=$2 AND credential_expires_at>clock_timestamp() FOR UPDATE`,
@@ -63,7 +63,7 @@ WHERE allocation_id=$1 AND credential_hash=$2 AND credential_expires_at>clock_ti
 	if err != nil {
 		return PreparedWorker{}, err
 	}
-	if err := checkWorkerPrivateRoute(a.profile, route); err != nil {
+	if err := checkWorkerRoute(a.profile, route); err != nil {
 		return PreparedWorker{}, err
 	}
 	if route.Host != "" && address != route.Host {
@@ -132,7 +132,7 @@ func (d PreparedWorkerDirectory) ClaimSlot(ctx context.Context, m Member, claim 
 			return ErrStateConflict
 		}
 		var verified bool
-		var route WorkerPrivateRoute
+		var route WorkerRoute
 		err := tx.QueryRow(ctx, `
 SELECT agent_epoch=$2 AND artifact_verified_epoch=$2 AND artifact_verified_at IS NOT NULL,
  private_host,ingress_port,ice_udp_port
@@ -154,7 +154,7 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 		if err != nil || spec.GPU.Count != 0 {
 			return errors.New("appdir: prepared worker slots currently run CPU revisions only")
 		}
-		if err := checkWorkerPrivateRoute(a.profile, route); err != nil {
+		if err := checkWorkerRoute(a.profile, route); err != nil {
 			return err
 		}
 		var endpoint string
@@ -222,7 +222,7 @@ func urlSafeID(id string) bool {
 	return id != ""
 }
 
-func (r WorkerPrivateRoute) endpointForClaim(claim SlotClaim, spec appspec.Spec) (string, error) {
+func (r WorkerRoute) endpointForClaim(claim SlotClaim, spec appspec.Spec) (string, error) {
 	if claim.Host != r.Host || claim.Port != r.IngressPort ||
 		(spec.WebRTC != nil && (r.ICEUDPPort == 0 || claim.ICEPort != r.ICEUDPPort)) {
 		return "", ErrUnauthorized

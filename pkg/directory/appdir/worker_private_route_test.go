@@ -9,7 +9,7 @@ import (
 
 func TestWorkerPrivateRoutePinsWebRTCDestination(t *testing.T) {
 	spec := appspec.Spec{Path: "/signal", WebRTC: &appspec.WebRTC{}}
-	route := WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
+	route := WorkerRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
 	claim := SlotClaim{Host: route.Host, Port: route.IngressPort, ICEPort: route.ICEUDPPort}
 	endpoint, err := route.endpointForClaim(claim, spec)
 	if err != nil || endpoint != "https://10.1.2.3:18443/signal" {

@@ -7,17 +7,17 @@ import (
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
-type verifyWorkerFunc func(context.Context, appdir.WorkerChallenge, string) (appdir.WorkerPrivateRoute, error)
+type verifyWorkerFunc func(context.Context, appdir.WorkerChallenge, string) (appdir.WorkerRoute, error)
 
-func (f verifyWorkerFunc) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+func (f verifyWorkerFunc) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 	return f(ctx, q, proof)
 }
 
 func TestWorkerIdentityRegistryUsesRecordedProvider(t *testing.T) {
 	calls := 0
-	route := appdir.WorkerPrivateRoute{Host: "10.1.2.3", IngressPort: 18443}
+	route := appdir.WorkerRoute{Host: "10.1.2.3", IngressPort: 18443}
 	verifiers := map[string]WorkerIdentityVerifier{
-		"ec2": verifyWorkerFunc(func(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerPrivateRoute, error) {
+		"ec2": verifyWorkerFunc(func(_ context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
 			calls++
 			if q.ProfileID != "ec2:fixture" || proof != "another-provider:untrusted-input" {
 				t.Fatal("verifier did not receive the stored challenge and opaque proof")
