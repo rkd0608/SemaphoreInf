@@ -1,0 +1,133 @@
+# Plan 22 — The MVP backend: real console data, GPUs on AWS and Nebius
+
+Selected by the user on 2026-11-19. Related: [Plan 18](18-platform-blueprint.md) (the master
+checklist), [Plan 21](21-hosted-product-experience.md) (the product and console design),
+[ADR-100](../adr/0100-one-control-plane-regional-edges.md) (topology),
+[ADR-101](../adr/0101-clickhouse-for-console-time-series.md) (console time series),
+[ADR-082](../adr/0082-machine-provider-boundary.md), [ADR-088](../adr/0088-nebius-second-provider.md).
+
+## The MVP, in one journey
+
+> A team deploys a voice model's container on a GPU (AWS or Nebius), talks to it over WebRTC
+> or WebSocket, watches it live in the console, survives a worker or gateway failure, and is
+> billed per minute.
+
+Every item below is judged by whether this journey works end to end with real data.
+
+## Decisions (user, 2026-11-19)
+
+- **Backend first**, after one mockup review: the console mockup is redone in the existing
+  console's exact look (lean pages, detail nested one level down) and approved before any
+  console code changes. The approved mockup fixes the data the backend serves.
+- **One control plane, regional edges, providers behind adapters** (ADR-100). Nebius joins as
+  GPU workers on the AWS control plane for the MVP.
+- **Nebius GPU: L40S.** The account is ready. The exact preset, region and quota are read by
+  the read-only profile check before anything is paid for.
+- **AWS GPU: L4 or A10G class** for the smaller voice model; H100 work waits.
+- **ClickHouse** holds the console's time series; PostgreSQL stays the truth (ADR-101).
+- **Live and staging tests are paused** until the user's network is reliable. Everything here
+  is built and verified locally first; each paid run needs its own approval.
+
+## What exists
+
+- Admission, session pinning, warm reuse, rollout, usage settlement, organizations, keys,
+  grants, the CLI and the console (Plans 18–21).
+- The provider boundary (ADR-082): ledger, typed outcomes, profile catalog, capability checks,
+  reconciliation; the EC2 adapter, self-enrollment and private routes; a Docker and an exec
+  adapter for local work.
+- Session timing settled per session (OPS-08) and fixed-label Prometheus metrics.
+- For Nebius: a Terraform smoke root and a read-only profile check; no adapter yet.
+- No GPU worker has run on EC2; ClickHouse runs only in the dev stack.
+
+## Work
+
+Each item: an ADR where a design choice is made, tests first, local verification, one commit,
+a Plan 18 progress note. A box is ticked only when its acceptance passes.
+
+### A — Console data (real numbers behind the approved mockup)
+
+- [ ] **P22-A0 — Mockup in the console's own look.** A canvas that reuses the current console's
+  components, colors, type and spacing (`console/`, demo at `127.0.0.1:5173`): Overview, App
+  (Live nested in its tabs), Sessions, Fleet, Usage and cost. Lean pages; detail one click
+  down. No change to `console/` until the user approves it. Output: the list of numbers and
+  actions each screen needs, which A1–A5 serve.
+- [ ] **P22-A1 — Event outbox and ClickHouse** (ADR-101). Outbox rows written in the same
+  transaction as each session, worker, deployment and scaling change; a shipper that copies
+  them to ClickHouse exactly once; per-minute rollups by organization, app and revision.
+  Acceptance: a local load run's ClickHouse counts equal PostgreSQL's settled sessions and
+  allocations exactly; ClickHouse down for a minute loses nothing and blocks nothing.
+- [ ] **P22-A2 — Console read API.** Scoped endpoints for the screens: organization and app
+  summaries, time series windows, session list and timeline, fleet list and worker timeline,
+  activity, cold start by step. Acceptance: every number on the approved mockup comes from
+  one endpoint; a viewer of one organization never reads another's.
+- [ ] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
+  and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
+  dropped stream resumes without gaps.
+- [ ] **P22-A4 — Measurements.** Gateways report each session's first output, turn latency and
+  worst gap; worker agents report GPU use and memory (NVIDIA management library) every 10 s.
+  Acceptance: the console's numbers match the load client's own measurements within the
+  stated error.
+- [ ] **P22-A5 — Cost.** Each worker's billed time at its profile price, split across the
+  session-minutes it served, with the rest shown as idle warm cost; budgets with alerts.
+  Acceptance: cost per session-minute and idle cost add up to the providers' billed time.
+
+### B — GPUs and providers
+
+- [ ] **P22-B1 — Provider adapter contract, generalized.** The conformance kit (PROV-07) runs
+  any adapter's recorded fake; worker identity is a verifier interface (PROV-03); route facts
+  are provider-neutral (PROV-04); a revision lists the providers and GPU types it allows.
+  Acceptance: EC2 passes the kit unchanged; a revision placed only on a provider it does not
+  allow is refused before intent.
+- [ ] **P22-B2 — GPU worker image and AWS GPU profile.** One worker bootstrap with the NVIDIA
+  driver, container toolkit and device check (PROV-05, CORE-02b/c); an L4 (`g6`) or A10G
+  (`g5`) profile; the smaller voice model as the fixture app. Acceptance locally: the image
+  builds and passes its preflight in a simulated host; live: one approved run.
+- [ ] **P22-B3 — Nebius adapter** (PROV-08). Compute API client: create with an idempotency key,
+  list by labels, inspect, terminate, operation polling; an allocation-bound launch
+  credential for enrollment, checked against the Nebius API; the worker boot image; public
+  mutual-TLS ingress admitting only the gateways; L40S profile and prices. Acceptance
+  locally: the recorded fake passes the conformance kit and the fault matrix; live: one
+  approved CPU run, then one L40S run.
+- [ ] **P22-B4 — Images and weights per placement.** At prepare, a revision's exact image
+  digest and weight bundle are copied once to the placement's registry and storage (Nebius
+  Container Registry and object storage for Nebius). Acceptance: a Nebius worker never uses
+  AWS credentials; the digest it runs equals the revision's.
+- [ ] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
+  to the enrolled worker over its authenticated channel, the same on every provider.
+  Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a
+  disabled version stops reaching new workers.
+
+### C — Operations and hygiene
+
+- [ ] **P22-C1 — Drain and replace a worker** from the CLI and the API (the console after its
+  mockup), with audit. Acceptance: drain admits no new session and ends when the last one
+  does; replace starts the new worker before draining the old.
+- [ ] **P22-C2 — Test hygiene.** A CI lane for the PostgreSQL, ClickHouse and Docker tests, and
+  linters that run on the current Go version.
+
+### D — Console screens (after the mockup is approved)
+
+- [ ] **P22-D1 —** Build the approved screens in `console/` on A2–A5, with browser tests against
+  a seeded local stack.
+
+## Order
+
+1. **A0** mockup (frontend, no code) → approval.
+2. **A1** outbox and ClickHouse → **A2** read API → **A3** stream. In parallel: **B1** adapter
+   contract, then **B3** Nebius adapter against its recorded fake.
+3. **B2** GPU image and AWS profile; **A4** measurements; **A5** cost.
+4. **B4** images and weights per placement; **B5** secrets; **C1** drain and replace.
+5. **D1** console screens.
+6. When the network allows and the user approves: one AWS GPU run, one Nebius CPU run, one
+   Nebius L40S run, then the full journey.
+
+## Later, not MVP
+
+A Nebius-region edge (gateway and relay in `eu-north1`); automatic placement by price, supply
+and latency; EC2 warm pools; more providers; capacity discovery (Plan 21 P21-6, INTEL-01).
+
+## Open decisions
+
+- **Which smaller open voice model** is the MVP fixture: it must fit a 24 GB L4/A10G and a
+  48 GB L40S, start under two minutes, and be licensed for a demo.
+- **ClickHouse in staging and production:** managed or one machine (at STAGE-01).
