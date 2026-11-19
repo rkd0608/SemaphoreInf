@@ -85,7 +85,9 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
 
     monkeypatch.setattr(staging_boot.subprocess, "run", fake_cli)
     with pytest.raises(Captured):
-        staging_boot.bootstrap_staging(run, cli=cli, rds_ca=rds, worker_ami="ami-1", oidc_secret="s")
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, worker_ami="ami-1", oidc_secret="s"
+        )
     allowed = bootstrap_allowlist()
     for role in ("api", "gateway", "controller"):
         environment = json.loads(run.stored[f"{role}-runtime"])["environment"]

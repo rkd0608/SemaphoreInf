@@ -477,3 +477,18 @@ the masked Auth0 secret and browser sign-in):
 remove the gateway. A client's 3 retries in about 5 s each pick a gateway round robin, so a
 session can still fail if every try lands on the dead one (about 1 in 16 per affected session
 with two gateways). A planned restart loses none: readiness fails before the gateway refuses.
+
+## Third staging run: stopped at role startup, 2026-11-19
+
+Run `s5-20261119-0012-0f6b` (approved by the user for one rerun of tenants, worker-kill,
+gateway-restart, controller-restart, team and console). Infrastructure and the worker image
+passed; the controller host refused to start (`invalid role environment fields`). No workload
+ran. **Teardown verified empty**; the registration is resolved.
+
+**Cause:** fix 12 made `staging_boot.py` give the controller `SEMA_EC2_DETAILED_MONITORING`, but
+the host bootstrap (`infra/staging/service-bootstrap.sh`) accepts only an exact list of
+variables and did not name it. No offline test joined the two lists.
+
+**Fix (`8113474`):** the bootstrap accepts the variable (value `1` only), and
+`test_staging_boot_roles.py` runs `bootstrap_staging` against a fake AWS and requires every
+role's stored environment to equal the bootstrap's list; it fails on the old script.
