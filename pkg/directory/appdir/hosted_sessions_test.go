@@ -15,7 +15,7 @@ func newHostedSessionStore(t *testing.T) *Store {
 	s := newTestStore(t)
 	const m = "../../../infra/migrations/"
 	if err := s.Migrate(context.Background(), m+"0010_app_organizations.sql", m+"0018_app_hosted_identity.sql",
-		m+"0026_app_cli_auth.sql", m+"0055_cli_session_lifetime.sql", m+"0057_hosted_session_revocation.sql"); err != nil {
+		m+"0026_app_cli_auth.sql", m+"0055_cli_session_lifetime.sql", m+"0057_hosted_session_revocation.sql", m+"0058_cli_device_sign_in.sql"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return s

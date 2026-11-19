@@ -21,7 +21,7 @@ export function SignIn() {
         ) : (
           <>
             <p>Use your organization's identity provider. You will return here once you are signed in.</p>
-            <a className="btn btn-primary" href="/v1/auth/login">
+            <a className="btn btn-primary" href={`/v1/auth/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`}>
               Continue with single sign-on
             </a>
           </>

@@ -3,27 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appauth"
-	"golang.org/x/oauth2"
 )
 
 var errNoCLICredential = errors.New("no CLI session for this origin. Run sema-app auth login")
@@ -103,7 +98,7 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 	}
 	switch action {
 	case "login":
-		fresh, err := browserCLILogin(ctx, origin, client, openBrowser, stderr, deviceLabel(device))
+		fresh, err := consoleCLILogin(ctx, origin, client, openBrowser, stderr, deviceLabel(device))
 		if err != nil {
 			return err
 		}
@@ -158,74 +153,75 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 	}
 }
 
-func browserCLILogin(ctx context.Context, origin string, client *http.Client, openBrowser func(context.Context, string) error, stderr io.Writer, device string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", fmt.Errorf("start CLI browser callback: %w", err)
-	}
-	host := listener.Addr().String()
-	redirect := "http://" + host + appauth.CLICallbackPath
-	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	codes := make(chan string, 1)
-	var accepted atomic.Bool
-	server := &http.Server{
-		ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, MaxHeaderBytes: 8192,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			if r.Method != http.MethodGet || r.Host != host || r.URL.EscapedPath() != appauth.CLICallbackPath {
-				http.NotFound(w, r)
-				return
-			}
-			q, err := url.ParseQuery(r.URL.RawQuery)
-			code := q.Get("code")
-			authorized := len(q["code"]) == 1 && appauth.ValidNonce(code)
-			denied := len(q["error"]) == 1 && q.Get("error") == appauth.CLISignInDenied
-			if err != nil || len(q) != 2 || len(q["state"]) != 1 ||
-				subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 || (!authorized && !denied) ||
-				!accepted.CompareAndSwap(false, true) {
-				http.Error(w, "Invalid sign-in callback", http.StatusBadRequest)
-				return
-			}
-			_, _ = io.WriteString(w, "Return to the SemaphoreInf CLI to finish signing in.\n")
-			_ = http.NewResponseController(w).Flush()
-			codes <- code
-		}),
-	}
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	defer server.Close()
-	query := url.Values{"redirect_uri": {redirect}, "state": {state}, "code_challenge_method": {"S256"},
-		"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}}
-	loginURL := origin + appauth.CLILoginPath + "?" + query.Encode()
-	if err := openBrowser(ctx, loginURL); err != nil {
-		fmt.Fprintln(stderr, "Could not open your browser. Open this URL to sign in:")
-	} else {
-		fmt.Fprintln(stderr, "If your browser does not open, visit:")
-	}
-	fmt.Fprintln(stderr, loginURL)
-	var code string
-	select {
-	case code = <-codes:
-		if code == "" {
-			return "", errors.New("browser sign-in was declined")
-		}
-	case <-ctx.Done():
-		return "", fmt.Errorf("waiting for browser sign-in: %w", ctx.Err())
-	case <-done:
-		return "", errors.New("CLI browser callback stopped before sign-in")
-	}
-	var session appauth.CLISession
-	if err := authRequest(ctx, client, http.MethodPost, origin+appauth.CLIExchangePath, "",
-		appauth.CLIExchange{Code: code, Verifier: verifier, RedirectURI: redirect, Device: device}, &session); err != nil {
+// consoleCLILogin signs the CLI in through the console (ADR-098): it asks the API for a short
+// code, opens the console's approval page when it can and always prints it, then polls until
+// a signed-in person approves or denies it there. Nothing listens on this machine, so it works
+// over a remote shell. It returns the new CLI token.
+func consoleCLILogin(ctx context.Context, origin string, client *http.Client, openBrowser func(context.Context, string) error, stderr io.Writer, device string) (string, error) {
+	var grant appauth.CLIDeviceGrant
+	if err := authRequest(ctx, client, http.MethodPost, origin+appauth.CLIDevicePath, "", appauth.CLIDeviceStart{Device: device}, &grant); err != nil {
 		return "", err
 	}
-	if !appauth.ValidCLIToken(session.Token) || !session.ExpiresAt.After(time.Now()) {
-		return "", errors.New("hosted API returned an invalid CLI session")
+	page := origin + appauth.ConsoleAuthorizePath
+	if !appauth.ValidDeviceCode(grant.DeviceCode) || grant.VerificationURI != page ||
+		!strings.HasPrefix(grant.VerificationURIComplete, page+"?code=") || len(grant.UserCode) != 9 ||
+		grant.IntervalSeconds < 1 || grant.IntervalSeconds > 60 || !grant.ExpiresAt.After(time.Now()) {
+		return "", errors.New("hosted API returned an invalid sign-in code")
 	}
-	return session.Token, nil
+	ctx, cancel := context.WithDeadline(ctx, grant.ExpiresAt.Add(time.Minute))
+	defer cancel()
+	// Terminal notes: a failed write must not stop the sign-in.
+	_, _ = fmt.Fprintf(stderr, "To sign in, open %s and confirm the code %s\n", page, grant.UserCode)
+	if err := openBrowser(ctx, grant.VerificationURIComplete); err != nil {
+		_, _ = fmt.Fprintln(stderr, "(Could not open a browser here: open the page on any device where you can sign in.)")
+	}
+	_, _ = fmt.Fprintln(stderr, "Waiting for approval in the console…")
+	interval := time.Duration(grant.IntervalSeconds) * time.Second
+	for {
+		if err := devicePollWait(ctx, interval); err != nil {
+			return "", fmt.Errorf("waiting for approval in the console: %w", err)
+		}
+		var result struct {
+			Status    string    `json:"status"`
+			Token     string    `json:"token"`
+			ExpiresAt time.Time `json:"expires_at"`
+		}
+		err := authRequest(ctx, client, http.MethodPost, origin+appauth.CLIDeviceTokenPath, "", appauth.CLIDevicePoll{DeviceCode: grant.DeviceCode}, &result)
+		var status cliHTTPError
+		switch {
+		case errors.As(err, &status) && status.status == http.StatusTooManyRequests:
+			interval += 5 * time.Second // slow_down: the server's interval was not respected
+		case errors.As(err, &status) && status.status == http.StatusForbidden:
+			return "", errors.New("sign-in was denied in the console")
+		case errors.As(err, &status) && status.status == http.StatusGone:
+			return "", errors.New("the sign-in code expired or was already used; run sema-app auth login again")
+		case err != nil && ctx.Err() == nil && !errors.As(err, &status):
+			// A dropped connection: keep polling until the code expires.
+		case err != nil:
+			return "", err
+		case result.Status == "approved":
+			if !appauth.ValidCLIToken(result.Token) || !result.ExpiresAt.After(time.Now()) {
+				return "", errors.New("hosted API returned an invalid CLI session")
+			}
+			return result.Token, nil
+		case result.Status != "pending":
+			return "", errors.New("hosted API returned an unknown sign-in status")
+		}
+	}
+}
+
+// devicePollWait waits between sign-in polls; tests replace it.
+var devicePollWait = sleepCtx
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // openCLIAuthBrowser opens sign-in. BROWSER, when set, names an absolute program that receives

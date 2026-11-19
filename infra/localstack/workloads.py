@@ -52,7 +52,11 @@ class Suite:
 
     def sign_in(self):
         """Sign the tester in; the hosted session lasts 30 minutes and is not refreshed."""
-        print("\nSign in through Auth0 in the Chrome window that opens.\n", flush=True)
+        print(
+            "\nIn the Chrome window that opens, sign in through Auth0, then approve the code"
+            " the terminal shows (ADR-098).\n",
+            flush=True,
+        )
         self.stack.sign_in()
         self.signed_in_at = self.clock()
 
@@ -831,7 +835,11 @@ def second_person(stack):
     if not EMAIL.match(email):
         raise RuntimeError(f"the team journey needs {SECOND_EMAIL}, collected at launch")
     env = stack.cli_env(profile="second")
-    print("\nA second Chrome window opens. Sign in there as the SECOND test user.\n", flush=True)
+    print(
+        "\nA second Chrome window opens. Sign in there as the SECOND test user, then approve"
+        " the code the terminal shows.\n",
+        flush=True,
+    )
     stack.sign_in(env)
     return email, env
 

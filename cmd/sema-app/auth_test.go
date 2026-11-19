@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -45,85 +44,112 @@ func (f fixtureCLICredentials) remove(_ context.Context, origin string) error {
 	return nil
 }
 
-func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
+// consoleAPI fakes the hosted API's device sign-in (ADR-098) and session routes.
+type consoleAPI struct {
+	t                 *testing.T
+	token, device     string
+	userCode          string
+	pendingPolls      int
+	slowDowns         int
+	decision          atomic.Value // "", "approved", "denied", "expired"
+	valid, failLogout atomic.Bool
+	foreignPage       bool
+	label             atomic.Value
+}
+
+func (f *consoleAPI) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" || r.Header.Get("Cookie") != "" {
+		f.t.Error("authentication backchannel sent a query string or cookie")
+	}
+	reply := func(status int, data any) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": status == http.StatusOK, "data": data})
+	}
+	origin := "https://" + r.Host
+	switch r.Method + " " + r.URL.Path {
+	case "POST " + appauth.CLIDevicePath:
+		var start appauth.CLIDeviceStart
+		if err := json.NewDecoder(r.Body).Decode(&start); err != nil || r.Header.Get("Authorization") != "" {
+			reply(http.StatusBadRequest, nil)
+			return
+		}
+		f.label.Store(start.Device)
+		page := origin + appauth.ConsoleAuthorizePath
+		if f.foreignPage {
+			page = "https://phish.example.test" + appauth.ConsoleAuthorizePath
+		}
+		reply(http.StatusOK, appauth.CLIDeviceGrant{
+			DeviceCode: f.device, UserCode: f.userCode, VerificationURI: page,
+			VerificationURIComplete: page + "?code=" + f.userCode, ExpiresAt: time.Now().Add(time.Minute), IntervalSeconds: 1,
+		})
+	case "POST " + appauth.CLIDeviceTokenPath:
+		var poll appauth.CLIDevicePoll
+		if err := json.NewDecoder(r.Body).Decode(&poll); err != nil || poll.DeviceCode != f.device {
+			reply(http.StatusBadRequest, nil)
+			return
+		}
+		if f.pendingPolls > 0 {
+			f.pendingPolls--
+			reply(http.StatusOK, map[string]string{"status": "pending"})
+			return
+		}
+		if f.slowDowns > 0 {
+			f.slowDowns--
+			reply(http.StatusTooManyRequests, map[string]string{"status": "slow_down"})
+			return
+		}
+		switch f.decision.Load() {
+		case "denied":
+			reply(http.StatusForbidden, map[string]string{"status": "denied"})
+		case "expired":
+			reply(http.StatusGone, map[string]string{"status": "expired"})
+		default:
+			f.valid.Store(true)
+			reply(http.StatusOK, map[string]any{"status": "approved", "token": f.token, "expires_at": time.Now().Add(time.Hour)})
+		}
+	case "GET " + appauth.SessionPath:
+		if r.Header.Get("Authorization") != "Bearer "+f.token || !f.valid.Load() {
+			reply(http.StatusUnauthorized, nil)
+			return
+		}
+		reply(http.StatusOK, map[string]string{"email": "pilot@example.test", "subject": "oid_pilot"})
+	case "POST " + appauth.LogoutPath:
+		if r.Header.Get("Authorization") != "Bearer "+f.token {
+			f.t.Error("logout did not send the saved CLI credential")
+			reply(http.StatusUnauthorized, nil)
+			return
+		}
+		if f.failLogout.Load() {
+			reply(http.StatusServiceUnavailable, nil)
+			return
+		}
+		f.valid.Store(false)
+		reply(http.StatusOK, nil)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func TestCLIAuthConsoleSignInAndCredentialLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	code, token := oauth2.GenerateVerifier(), appauth.CLITokenPrefix+oauth2.GenerateVerifier()
-	var attempt atomic.Pointer[url.URL]
-	var valid, failLogout atomic.Bool
-	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" || r.Header.Get("Cookie") != "" {
-			t.Error("authentication backchannel sent a query string or cookie")
+	waits := 0
+	devicePollWait = func(ctx context.Context, d time.Duration) error {
+		waits++
+		if d < time.Second {
+			t.Errorf("polled after %v, sooner than the server's interval", d)
 		}
-		switch r.Method + " " + r.URL.Path {
-		case "POST " + appauth.CLIExchangePath:
-			var exchange appauth.CLIExchange
-			q := attempt.Load().Query()
-			if err := json.NewDecoder(r.Body).Decode(&exchange); err != nil || exchange.Code != code ||
-				exchange.RedirectURI != q.Get("redirect_uri") || oauth2.S256ChallengeFromVerifier(exchange.Verifier) != q.Get("code_challenge") ||
-				exchange.Device != runtime.GOOS+"/"+runtime.GOARCH ||
-				r.Header.Get("Authorization") != "" {
-				t.Error("invalid CLI code exchange")
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			valid.Store(true)
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": appauth.CLISession{Token: token, ExpiresAt: time.Now().Add(time.Minute)}})
-		case "GET " + appauth.SessionPath:
-			if r.Header.Get("Authorization") != "Bearer "+token || !valid.Load() {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"email": "pilot@example.test", "subject": "oid_pilot"}})
-		case "POST " + appauth.LogoutPath:
-			if r.Header.Get("Authorization") != "Bearer "+token {
-				t.Error("logout did not send the saved CLI credential")
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			if failLogout.Load() {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			valid.Store(false)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+		return ctx.Err()
+	}
+	t.Cleanup(func() { devicePollWait = sleepCtx })
+	fake := &consoleAPI{t: t, token: appauth.CLITokenPrefix + oauth2.GenerateVerifier(), device: "dc_" + oauth2.GenerateVerifier(), userCode: "HJKD-QWPT", pendingPolls: 2, slowDowns: 1}
+	api := httptest.NewTLSServer(http.HandlerFunc(fake.serve))
 	defer api.Close()
 	client := hostedHTTPClient()
 	client.Transport = api.Client().Transport
-	open := func(ctx context.Context, target string) error {
-		u, err := url.Parse(target)
-		if err != nil || u.Path != appauth.CLILoginPath || u.Scheme != "https" || u.Query().Get("code_challenge_method") != "S256" ||
-			!appauth.LoopbackRedirect(u.Query().Get("redirect_uri")) || u.Query().Has("code_verifier") {
-			t.Fatal("browser URL omitted loopback PKCE authorization parameters")
-		}
-		attempt.Store(u)
-		callback := func(host, state string, status int) {
-			t.Helper()
-			q := url.Values{"state": {state}, "code": {code}}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.Query().Get("redirect_uri")+"?"+q.Encode(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if host != "" {
-				req.Host = host
-			}
-			res, err := client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer res.Body.Close()
-			_, _ = io.Copy(io.Discard, res.Body)
-			if res.StatusCode != status || res.Header.Get("Cache-Control") != "no-store" {
-				t.Fatalf("loopback callback returned %d, want %d", res.StatusCode, status)
-			}
-		}
-		callback("unexpected.example.test", u.Query().Get("state"), http.StatusNotFound)
-		callback("", oauth2.GenerateVerifier(), http.StatusBadRequest)
-		callback("", u.Query().Get("state"), http.StatusOK)
-		callback("", u.Query().Get("state"), http.StatusBadRequest)
+	var opened []string
+	open := func(_ context.Context, target string) error {
+		opened = append(opened, target)
 		return nil
 	}
 	credentials := fixtureCLICredentials{entries: map[string]string{}}
@@ -134,8 +160,22 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 	if err := run("login", api.URL); err != nil {
 		t.Fatal(err)
 	}
-	if credentials.entries[api.URL] != token || !valid.Load() {
+	if credentials.entries[api.URL] != fake.token || !fake.valid.Load() {
 		t.Fatal("CLI did not save the session for the exact origin")
+	}
+	// The console page opens with the code; the terminal shows both, never the secret codes.
+	if len(opened) != 1 || opened[0] != api.URL+appauth.ConsoleAuthorizePath+"?code=HJKD-QWPT" {
+		t.Fatalf("opened %v", opened)
+	}
+	if !strings.Contains(stderr.String(), "HJKD-QWPT") || !strings.Contains(stderr.String(), api.URL+appauth.ConsoleAuthorizePath) {
+		t.Fatalf("terminal did not show the code and page:\n%s", stderr.String())
+	}
+	if fake.label.Load() != runtime.GOOS+"/"+runtime.GOARCH {
+		t.Fatalf("device label %v", fake.label.Load())
+	}
+	// Two pending polls and one slow-down: four waits, the slow-down one longer.
+	if waits != 4 {
+		t.Fatalf("%d waits", waits)
 	}
 	if err := run("whoami", api.URL); err != nil || !strings.Contains(stdout.String(), "pilot@example.test") {
 		t.Fatalf("whoami failed: %v", err)
@@ -143,43 +183,39 @@ func TestCLIAuthBrowserAndCredentialLifecycle(t *testing.T) {
 	if err := run("whoami", "https://other.example.test"); !errors.Is(err, errNoCLICredential) {
 		t.Fatalf("other origin reused the session: %v", err)
 	}
-	failLogout.Store(true)
-	if err := run("logout", api.URL); err == nil || credentials.entries[api.URL] != token {
+	fake.failLogout.Store(true)
+	if err := run("logout", api.URL); err == nil || credentials.entries[api.URL] != fake.token {
 		t.Fatal("failed revocation did not preserve the local session for retry")
 	}
-	failLogout.Store(false)
-	if err := run("logout", api.URL); err != nil || valid.Load() || credentials.entries[api.URL] != "" {
+	fake.failLogout.Store(false)
+	if err := run("logout", api.URL); err != nil || fake.valid.Load() || credentials.entries[api.URL] != "" {
 		t.Fatalf("logout did not revoke and remove the credential: %v", err)
 	}
 	credentials.saveErr = errors.New("fixture keyring write failed")
-	if err := run("login", api.URL); !errors.Is(err, credentials.saveErr) || valid.Load() {
+	if err := run("login", api.URL); !errors.Is(err, credentials.saveErr) || fake.valid.Load() {
 		t.Fatalf("failed save left a live remote session: %v", err)
 	}
-	if strings.Contains(stdout.String()+stderr.String(), token) || strings.Contains(stdout.String()+stderr.String(), code) {
-		t.Fatal("CLI printed a credential or authorization code")
+	credentials.saveErr = nil
+	if strings.Contains(stdout.String()+stderr.String(), fake.token) || strings.Contains(stdout.String()+stderr.String(), fake.device) {
+		t.Fatal("CLI printed a credential or the polling code")
 	}
-	denied := func(ctx context.Context, target string) error {
-		u, err := url.Parse(target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q := url.Values{"state": {u.Query().Get("state")}, "error": {appauth.CLISignInDenied}}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.Query().Get("redirect_uri")+"?"+q.Encode(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			t.Fatalf("denial callback returned %d", res.StatusCode)
-		}
-		return nil
+	// No browser available (a remote shell): the page and code are printed and polling goes on.
+	noBrowser := func(context.Context, string) error { return errors.New("no display") }
+	if _, err := consoleCLILogin(ctx, api.URL, client, noBrowser, io.Discard, ""); err != nil {
+		t.Fatalf("sign-in without a browser: %v", err)
 	}
-	if _, err := browserCLILogin(ctx, api.URL, client, denied, io.Discard, ""); err == nil || err.Error() != "browser sign-in was declined" || valid.Load() {
-		t.Fatalf("browser denial did not end sign-in without a session: %v", err)
+	for decision, want := range map[string]string{"denied": "denied in the console", "expired": "expired"} {
+		fake.decision.Store(decision)
+		if _, err := consoleCLILogin(ctx, api.URL, client, open, io.Discard, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", decision, err)
+		}
+	}
+	// A grant pointing the browser at another origin is refused before anything opens.
+	fake.decision.Store("")
+	fake.foreignPage = true
+	before := len(opened)
+	if _, err := consoleCLILogin(ctx, api.URL, client, open, io.Discard, ""); err == nil || len(opened) != before {
+		t.Fatalf("followed a foreign approval page: %v", err)
 	}
 }
 

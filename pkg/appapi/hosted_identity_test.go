@@ -43,7 +43,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql"); err != nil {
+	if err := store.Migrate(t.Context(), migrations+"0018_app_hosted_identity.sql", migrations+"0018_app_hosted_identity.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql", migrations+"0020_app_invitation_lifecycle.sql", migrations+"0026_app_cli_auth.sql", migrations+"0026_app_cli_auth.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql", migrations+"0058_cli_device_sign_in.sql", migrations+"0055_cli_session_lifetime.sql", migrations+"0057_hosted_session_revocation.sql", migrations+"0058_cli_device_sign_in.sql"); err != nil {
 		t.Fatal(err)
 	}
 	db, err := pgx.Connect(t.Context(), dsn)
@@ -187,6 +187,61 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	}
 	root := "/v1/orgs/" + org["id"].(string)
 	request(http.MethodGet, root+"/members", "", s.hosted.credential(pilot.Value), nil, nil, http.StatusUnauthorized)
+
+	// ADR-098: the CLI signs in by a code approved in the console; no local listener.
+	_, started := request(http.MethodPost, appauth.CLIDevicePath, "", "", nil, appauth.CLIDeviceStart{Device: "build box"}, http.StatusOK)
+	grant := started.(map[string]any)
+	deviceCode, userCode := grant["device_code"].(string), grant["user_code"].(string)
+	if !appauth.ValidDeviceCode(deviceCode) || len(userCode) != 9 ||
+		grant["verification_uri_complete"] != origin+appauth.ConsoleAuthorizePath+"?code="+userCode {
+		t.Fatalf("device grant %v", grant)
+	}
+	request(http.MethodPost, appauth.CLIDevicePath, "", "", nil, appauth.CLIDeviceStart{Device: "bad;label"}, http.StatusBadRequest)
+	poll := appauth.CLIDevicePoll{DeviceCode: deviceCode}
+	_, pending := request(http.MethodPost, appauth.CLIDeviceTokenPath, "", "", nil, poll, http.StatusOK)
+	if pending.(map[string]any)["status"] != "pending" {
+		t.Fatalf("pending poll %v", pending)
+	}
+	request(http.MethodPost, appauth.CLIDeviceTokenPath, "", "", nil, poll, http.StatusTooManyRequests)
+	// Seeing and deciding need the browser session; a bearer token or another origin is refused.
+	request(http.MethodGet, appauth.CLIDevicePath+"?code="+userCode, "", "", nil, nil, http.StatusUnauthorized)
+	_, shown := request(http.MethodGet, appauth.CLIDevicePath+"?code="+strings.ToLower(userCode), "", "", pilot, nil, http.StatusOK)
+	if shown.(map[string]any)["label"] != "build box" || shown.(map[string]any)["user_code"] != userCode {
+		t.Fatalf("pending request %v", shown)
+	}
+	decision := appauth.CLIDeviceDecision{UserCode: userCode, Approve: true}
+	request(http.MethodPost, appauth.CLIDeviceDecidePath, "https://other.test", "", pilot, decision, http.StatusForbidden)
+	request(http.MethodPost, appauth.CLIDeviceDecidePath, origin, s.hosted.credential(pilot.Value), nil, decision, http.StatusForbidden)
+	request(http.MethodPost, appauth.CLIDeviceDecidePath, origin, "", pilot, decision, http.StatusOK)
+	request(http.MethodPost, appauth.CLIDeviceDecidePath, origin, "", pilot, decision, http.StatusNotFound)
+	if _, err := db.Exec(t.Context(), "UPDATE app_cli_device_logins SET last_poll_at=clock_timestamp()-interval '1 minute'"); err != nil {
+		t.Fatal(err)
+	}
+	_, approved := request(http.MethodPost, appauth.CLIDeviceTokenPath, "", "", nil, poll, http.StatusOK)
+	deviceToken, _ := approved.(map[string]any)["token"].(string)
+	if !appauth.ValidCLIToken(deviceToken) {
+		t.Fatalf("approved poll %v", approved)
+	}
+	_, deviceIdentity := request(http.MethodGet, hostedSessionPath, "", deviceToken, nil, nil, http.StatusOK)
+	if deviceIdentity.(map[string]any)["subject"] != pilotID["subject"] {
+		t.Fatal("the device session is not the approver's")
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE app_cli_device_logins SET last_poll_at=clock_timestamp()-interval '1 minute'"); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, appauth.CLIDeviceTokenPath, "", "", nil, poll, http.StatusGone)
+	request(http.MethodPost, appauth.LogoutPath, "", deviceToken, nil, nil, http.StatusOK)
+	// Sign-in returns to the console page that asked, never off this origin or into the API.
+	for target, want := range map[string]string{
+		appauth.ConsoleAuthorizePath + "?code=" + userCode: appauth.ConsoleAuthorizePath + "?code=" + userCode,
+		"//evil.test/x": "/", "https://evil.test/": "/", "/v1/orgs": "/",
+	} {
+		returning, back := authorizeFrom("/v1/auth/login?return="+url.QueryEscape(target), "pilot", "pilot@example.test", "")
+		res, _ := request(http.MethodGet, back, "", "", returning, nil, http.StatusSeeOther)
+		if res.Header.Get("Location") != want {
+			t.Fatalf("return %q went to %q, want %q", target, res.Header.Get("Location"), want)
+		}
+	}
 
 	const cliRedirect = "http://127.0.0.1:42310/callback"
 	verifier, cliState := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()

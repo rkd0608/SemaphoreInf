@@ -45,6 +45,10 @@ type hostedIdentityStore interface {
 	RevokeOwnHostedSession(ctx context.Context, credential, id string) (bool, error)
 	RevokeOtherHostedSessions(ctx context.Context, credential string) (int, error)
 	RevokeSubjectHostedSessions(ctx context.Context, subject, email string) (appdir.RevokedHostedSessions, error)
+	StartDeviceLogin(ctx context.Context, scope, deviceCode, userCode, label string) (time.Time, error)
+	PendingDeviceLogin(ctx context.Context, scope, credential, userCode string) (appdir.DeviceLogin, error)
+	DecideDeviceLogin(ctx context.Context, scope, credential, userCode string, approve bool) error
+	PollDeviceLogin(ctx context.Context, scope, deviceCode, credential string) (appdir.DevicePoll, error)
 	CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string) (appdir.Organization, error)
 }
 
@@ -184,8 +188,10 @@ func (s *Server) organizationAuth(next http.Handler) http.Handler {
 
 func (s *Server) hostedIdentityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
-		s.startHostedLogin(w, r, appdir.CLILogin{})
+		// The console page that sent the person here, such as a CLI approval (ADR-098).
+		s.startHostedLogin(w, r, appdir.CLILogin{ReturnPath: consoleReturnPath(r.URL.Query().Get("return"))})
 	})
+	s.cliDeviceRoutes(mux)
 	mux.HandleFunc("GET "+appauth.CLILoginPath, s.startCLILogin)
 	mux.HandleFunc("POST "+appauth.CLIExchangePath, s.exchangeCLICode)
 	mux.HandleFunc("GET "+oidcCallback, s.finishHostedLogin)
@@ -294,8 +300,8 @@ func (s *Server) finishHostedLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authCookie(w, sessionCookie, value, expires, 30*60)
-	// Return to the console at the origin's root (Plan 19); it reads the session itself.
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// Return to the console page that asked, or its root (Plan 19); it reads the session itself.
+	http.Redirect(w, r, consoleReturnPath(cli.ReturnPath), http.StatusSeeOther)
 }
 
 func (h *hostedIdentity) exchangeIdentity(ctx context.Context, code, verifier, nonce string) (issuer, subject, email string, ok bool) {

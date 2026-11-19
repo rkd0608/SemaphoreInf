@@ -11,6 +11,7 @@ import { AppOverview } from "./pages/app/AppOverview";
 import { AppSettings } from "./pages/app/AppSettings";
 import { Apps } from "./pages/Apps";
 import { Audit } from "./pages/Audit";
+import { CliAuthorize } from "./pages/CliAuthorize";
 import { Blocked, SignIn } from "./pages/Gate";
 import { Keys } from "./pages/Keys";
 import { Overview } from "./pages/Overview";
@@ -44,6 +45,8 @@ function OrgRoutes() {
 export function App() {
   return (
     <Routes>
+      {/* Account-level: approving a CLI sign-in needs no organization (ADR-098). */}
+      <Route path="/cli/authorize" element={<CliAuthorize />} />
       <Route path="/:org?" element={<OrgRoutes />}>
         <Route index element={<Overview />} />
         <Route path="apps" element={<Apps />} />

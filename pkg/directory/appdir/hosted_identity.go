@@ -19,6 +19,8 @@ type CLILogin struct {
 	RedirectURI string
 	State       string
 	Challenge   string
+	// ReturnPath is the same-origin console page a browser sign-in returns to (ADR-098).
+	ReturnPath string
 }
 
 func (s *Store) StartOIDCLogin(ctx context.Context, scope, state, browser, verifier, nonce string, cli CLILogin) error {
@@ -37,9 +39,9 @@ func (s *Store) StartOIDCLogin(ctx context.Context, scope, state, browser, verif
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO app_oidc_logins (state_hash,browser_hash,client_scope,verifier,nonce,expires_at,cli_redirect,cli_state,cli_challenge)
-VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '5 minutes',$6,$7,$8)`,
-		hashKey(state), hashKey(browser), scope, verifier, nonce, cli.RedirectURI, cli.State, cli.Challenge); err != nil {
+INSERT INTO app_oidc_logins (state_hash,browser_hash,client_scope,verifier,nonce,expires_at,cli_redirect,cli_state,cli_challenge,return_path)
+VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '5 minutes',$6,$7,$8,$9)`,
+		hashKey(state), hashKey(browser), scope, verifier, nonce, cli.RedirectURI, cli.State, cli.Challenge, cli.ReturnPath); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -49,8 +51,8 @@ VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '5 minutes',$6,$7,$8)`,
 func (s *Store) ConsumeOIDCLogin(ctx context.Context, scope, state, browser string) (verifier, nonce string, cli CLILogin, err error) {
 	err = s.pool.QueryRow(ctx, `
 DELETE FROM app_oidc_logins WHERE state_hash=$1 AND browser_hash=$2 AND client_scope=$3
-AND expires_at>clock_timestamp() RETURNING verifier,nonce,cli_redirect,cli_state,cli_challenge`,
-		hashKey(state), hashKey(browser), scope).Scan(&verifier, &nonce, &cli.RedirectURI, &cli.State, &cli.Challenge)
+AND expires_at>clock_timestamp() RETURNING verifier,nonce,cli_redirect,cli_state,cli_challenge,return_path`,
+		hashKey(state), hashKey(browser), scope).Scan(&verifier, &nonce, &cli.RedirectURI, &cli.State, &cli.Challenge, &cli.ReturnPath)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrUnauthorized
 	}

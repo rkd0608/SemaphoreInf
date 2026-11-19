@@ -177,3 +177,13 @@ export const archiveStatus = z.object({
 export type ArchiveStatus = z.infer<typeof archiveStatus>;
 
 export const nothing = z.unknown().transform(() => null);
+
+/** A CLI sign-in waiting for approval in the console (ADR-098). */
+export const deviceLogin = z.object({
+  user_code: z.string(),
+  label: z.string().optional(),
+  requested_at: z.string(),
+  expires_at: z.string(),
+});
+export type DeviceLogin = z.infer<typeof deviceLogin>;
+export const deviceDecision = z.object({ approved: z.boolean() });
