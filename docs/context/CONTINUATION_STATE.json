@@ -57,8 +57,18 @@
     "sema_app_test_binary": "Build per session: go build -o <scratch>/sema-app ./cmd/sema-app; pass SEMA_TEST_APP_BINARY=<that path> SEMA_TEST_DOCKER=1 for the compiled-worker tests (TestPgDockerPreparedFleetRealWorkers, TestPgHostedArtifactUploadOnMinIO). SEMA_TEST_EXACT_IMAGE_PROOF stays unset: the echo image proof is not in the repo.",
     "lint_and_toolchain": "~/go/bin/golangci-lint (run, fmt) and ruff; 157 older golangci-lint findings remain outside touched files. go test -cover fails on packages without tests because this Go install lacks the covdata tool; use -race without -cover for the suite."
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "ec2-run-s5-20261119-0012-0f6b",
+      "kind": "aws",
+      "owner": "claude-staging-fixes-20261118",
+      "run_id": "s5-20261119-0012-0f6b",
+      "provider_ids": [],
+      "deadline": "2026-11-19T04:13:22.284943+00:00",
+      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261119-0012-0f6b or semaphore:cluster=s5-20261119-0012-0f6b; verify tag listings are empty."
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
