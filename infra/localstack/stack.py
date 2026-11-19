@@ -574,9 +574,13 @@ class Stack:
             raise RuntimeError(f"the edge returned HTTP {edge} for the API, want 400")
         deadline = time.monotonic() + 60
         while True:
+            try:
+                rows = prometheus(self, "up", time.time())
+            except (urllib.error.URLError, OSError):
+                rows = []  # Prometheus answers 503 for a moment while it starts
             up = {
                 row["metric"].get("component") or row["metric"]["job"]: row["value"][1]
-                for row in prometheus(self, "up", time.time())
+                for row in rows
             }
             if len(up) == len(METRICS) + 1 and all(v == "1" for v in up.values()):
                 break
