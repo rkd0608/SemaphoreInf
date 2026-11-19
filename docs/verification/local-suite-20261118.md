@@ -536,3 +536,12 @@ workloads completed and teardown verified empty; the local job is settled.
 Not covered locally: the staging host bootstrap (now guarded by `test_staging_boot_roles.py`)
 and AWS-only behaviour (EC2 timing, ALB health checks, the controller asking EC2 about a
 suspect worker).
+
+## Fourth staging run: the operator's network kept dropping, 2026-11-19
+
+Run `s5-20261119-0143-85b1` (approved rerun; tenants, worker-kill, gateway-restart,
+controller-restart, team, console). Staging came up; every workload failed with "could not
+reach the organization API" while the Mac's network dropped repeatedly. Each workload first
+waited for the connection (up to 22 s) and retried once, as built in fix 7; the network did
+not hold. **Teardown verified empty on its second attempt** (fix 8); the registration is
+resolved. The user paused staging tests until the network is reliable.
