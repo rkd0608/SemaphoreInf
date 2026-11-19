@@ -67,6 +67,7 @@ required = {
     "gateway": set(),
     "controller": worker | set("""
         SEMA_EC2_CONTROL_URL SEMA_EC2_AGENT_PATH SEMA_EC2_AGENT_SHA256 SEMA_EC2_APP_PORT
+        SEMA_EC2_DETAILED_MONITORING
     """.split()),
 }
 file_names = {
@@ -81,6 +82,7 @@ def require(valid, label):
 
 values = settings["environment"]
 require(set(values) == required[role], "role environment fields")
+require(values.get("SEMA_EC2_DETAILED_MONITORING", "1") == "1", "detailed monitoring flag")
 files = settings.get("files", {})
 require(set(files) == file_names[role], "role credential files")
 hostname = environ["DB_ADDRESS"]

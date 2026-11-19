@@ -1,0 +1,92 @@
+"""What staging_boot stores for each role must be exactly what the host bootstrap accepts.
+
+The 2026-11-19 rerun (s5-20261119-0012-0f6b) stopped at role startup: staging_boot sent the
+controller a new variable the bootstrap's allowlist did not name. This test joins the two.
+"""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import staging_boot
+from ec2_run import ROOT
+
+
+class Captured(Exception):
+    """Raised once the role payloads are stored, before any upload or SSM call."""
+
+
+def bootstrap_allowlist():
+    """The role -> variable sets that service-bootstrap.sh requires, parsed from the script."""
+    script = (ROOT / "infra/staging/service-bootstrap.sh").read_text()
+    worker = set(re.search(r'worker = set\("""(.*?)"""', script, re.S).group(1).split())
+    api = set(re.search(r'"api": worker \| set\("""(.*?)"""', script, re.S).group(1).split())
+    controller = set(
+        re.search(r'"controller": worker \| set\("""(.*?)"""', script, re.S).group(1).split()
+    )
+    return {"api": worker | api, "gateway": set(), "controller": worker | controller}
+
+
+class FakeRun:
+    def __init__(self, tmp_path):
+        self.binary = tmp_path / "sema-linux"
+        self.binary.write_bytes(b"agent")
+        self.stored = {}
+        self.inputs = {
+            "agent_sha256": staging_boot.digest(self.binary),
+            "run_id": "s5-test",
+            "region": "us-east-1",
+            "account_id": "123456789012",
+            "worker_instance_type": "t2.small",
+            "oidc_issuer": "https://idp.example.test/",
+            "oidc_client_id": "client",
+            "oidc_pilot_subjects": ["auth0|x"],
+            "worker_app_port": 8080,
+            "worker_hourly_cost_micros": 23000,
+        }
+        self.outputs = {
+            "artifact_bucket": "bucket",
+            "control_settings": {
+                "worker_zone": "us-east-1a",
+                "worker_subnet": "subnet-1",
+                "worker_vpc": "vpc-1",
+                "worker_profile": "arn:aws:iam::1:instance-profile/w",
+                "worker_group": "sg-1",
+                "worker_port": 18443,
+                "api_origin": "https://api.example.test",
+            },
+            "relay_settings": {"worker_ice_port": 40000, "control_url": "http://10.0.0.5:8099"},
+        }
+
+    def aws(self, *args, stdin=None, **_):
+        if args[:2] == ("ssm", "put-parameter"):
+            name = args[args.index("--name") + 1].rsplit("/", 1)[1]
+            self.stored[name] = stdin.decode()
+            return "{}"
+        raise Captured
+
+
+def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatch):
+    run = FakeRun(tmp_path)
+    cli, rds = tmp_path / "sema-cli", tmp_path / "rds.pem"
+    cli.write_bytes(b"cli")
+    rds.write_bytes(b"ca")
+    run.inputs.update(cli_sha256=staging_boot.digest(cli), rds_ca_sha256=staging_boot.digest(rds))
+
+    def fake_cli(argv, **_):
+        # ingress-ca writes the PEM files the payloads carry.
+        out = Path(argv[argv.index("--dir" if "--dir" in argv else "--out-dir") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        for name in ("ca.pem", "ca-key.pem", "gateway.pem", "gateway-key.pem"):
+            (out / name).write_text("pem")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(staging_boot.subprocess, "run", fake_cli)
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(run, cli=cli, rds_ca=rds, worker_ami="ami-1", oidc_secret="s")
+    allowed = bootstrap_allowlist()
+    for role in ("api", "gateway", "controller"):
+        environment = json.loads(run.stored[f"{role}-runtime"])["environment"]
+        assert set(environment) == allowed[role], (role, set(environment) ^ allowed[role])
