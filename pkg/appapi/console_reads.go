@@ -138,7 +138,7 @@ func (s *Server) consoleReadRoutes(mux *http.ServeMux, store consoleStore) {
 				frames[i] = streamFrame{event: streamEventsKind, data: row.Row, cursor: row.Cursor}
 			}
 			return frames, page.Cursor, page.Gap, nil
-		})
+		}, nil)
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/series", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := consoleQuery(w, r, "app", "revision", "window")

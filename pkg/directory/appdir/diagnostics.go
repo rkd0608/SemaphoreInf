@@ -74,6 +74,13 @@ DELETE FROM app_replica_logs l USING app_replicas r JOIN app_org_revisions v ON 
 WHERE l.replica_id = r.replica_id AND v.org_id = $1 AND v.app = $2`, org, scoped); err != nil {
 				return err
 			}
+			// Followed output goes too (ADR-103), leaving a watermark for followers behind it.
+			if _, err := tx.Exec(ctx, `
+WITH gone AS (DELETE FROM app_log_batches WHERE org_id=$1 AND app=$2 RETURNING xid)
+INSERT INTO app_stream_pruned (stream, pruned_xid) SELECT 'logs', max(xid) FROM gone HAVING max(xid) IS NOT NULL
+ON CONFLICT (stream) DO UPDATE SET pruned_xid = GREATEST(app_stream_pruned.pruned_xid, EXCLUDED.pruned_xid)`, org, scoped); err != nil {
+				return err
+			}
 		} else if _, err := tx.Exec(ctx, `
 INSERT INTO app_org_app_output (org_id, app, retention_hours) VALUES ($1, $2, $3)
 ON CONFLICT (org_id, app) DO UPDATE SET retention_hours = EXCLUDED.retention_hours, updated_at = now()`, org, scoped, hours); err != nil {

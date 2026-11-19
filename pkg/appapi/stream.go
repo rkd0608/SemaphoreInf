@@ -83,7 +83,11 @@ func (s sseWriter) frame(f streamFrame) error {
 	if err != nil {
 		return err
 	}
-	return s.send("id: " + f.cursor.String() + "\nevent: " + f.event + "\ndata: " + string(body) + "\n\n")
+	id := ""
+	if !f.cursor.IsZero() {
+		id = "id: " + f.cursor.String() + "\n"
+	}
+	return s.send(id + "event: " + f.event + "\ndata: " + string(body) + "\n\n")
 }
 
 func (s sseWriter) end(reason string) {
@@ -93,7 +97,8 @@ func (s sseWriter) end(reason string) {
 // serveStream authorizes, then streams until the client leaves, the stream's lifetime ends,
 // authorization is lost, or the store stays unavailable. Errors before the first byte are
 // ordinary JSON replies.
-func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize func(context.Context) error, read streamRead) {
+// opening, when set, gives frames sent once before the first read (without event IDs).
+func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize func(context.Context) error, read streamRead, opening func() []streamFrame) {
 	cursor, since, err := streamStart(r)
 	if err != nil {
 		s.orgReply(w, 0, nil, err)
@@ -114,6 +119,13 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize f
 	w.WriteHeader(http.StatusOK)
 	if out.send("retry: "+strconv.Itoa(streamRetryMillis)+"\n\n") != nil {
 		return
+	}
+	if opening != nil {
+		for _, f := range opening() {
+			if out.frame(f) != nil {
+				return
+			}
+		}
 	}
 	started := time.Now()
 	lastBeat, lastCheck := started, started

@@ -28,6 +28,7 @@ type webrtcFixture struct {
 	issuer   string
 	owner    string
 	replica  string
+	agent    Member
 	a, b     *Gateway
 	// ice is the worker ICE address: a UDP echo standing in for the app media port.
 	ice    string
@@ -134,7 +135,7 @@ func newWebRTCFixture(t *testing.T, ctx context.Context, protocol string, relays
 		return g
 	}
 	return &webrtcFixture{
-		s: s, org: org.ID, app: app, issuer: key.Token, owner: owner, replica: replica.ID,
+		s: s, org: org.ID, app: app, issuer: key.Token, owner: owner, replica: replica.ID, agent: agent,
 		a: gateway("webrtc-gw-a"), b: gateway("webrtc-gw-b"),
 		ice: net.JoinHostPort(host, strconv.Itoa(icePort)), iceGot: iceGot,
 	}

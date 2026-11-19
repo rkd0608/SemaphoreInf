@@ -68,7 +68,7 @@ func streamServer(t *testing.T, script *scriptedStream, timing streamTiming) *ht
 	}
 	srv.streamTiming = timing
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		srv.serveStream(w, r, script.authorize, script.read)
+		srv.serveStream(w, r, script.authorize, script.read, nil)
 	})
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)

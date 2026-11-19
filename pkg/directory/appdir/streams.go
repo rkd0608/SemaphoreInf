@@ -62,7 +62,7 @@ const (
 // streamRead runs one commit-ordered read. query selects xid::text, id and the row, filtered by
 // its own arguments ($5 on), with $1 the cursor xid (text), $2 the cursor id, $3 the page size,
 // and "HORIZON" where the bound on (xid, idColumn) goes. since (fresh cursors only) limits the replay window.
-func streamRead[T any](ctx context.Context, tx pgx.Tx, stream, idColumn string, after StreamCursor, since time.Duration,
+func streamRead[T any](ctx context.Context, tx pgx.Tx, stream, idColumn, timeColumn string, after StreamCursor, since time.Duration,
 	query string, scan func(pgx.Rows) (T, uint64, int64, error), args ...any) (StreamPage[T], error) {
 	var page StreamPage[T]
 	var horizon uint64
@@ -87,7 +87,7 @@ func streamRead[T any](ctx context.Context, tx pgx.Tx, stream, idColumn string, 
 			page.Cursor = StreamCursor{XID: horizon}
 			return page, nil
 		}
-		sinceClause = fmt.Sprintf("at >= clock_timestamp() - make_interval(secs => %d)", int(min(since, streamMaxReplay).Seconds()))
+		sinceClause = fmt.Sprintf(timeColumn+" >= clock_timestamp() - make_interval(secs => %d)", int(min(since, streamMaxReplay).Seconds()))
 	}
 	full := strings.ReplaceAll(query, "HORIZON", "xid < $4::text::xid8 AND (xid, "+idColumn+") > ($1::text::xid8, $2) AND "+sinceClause)
 	rows, err := tx.Query(ctx, full, append([]any{strconv.FormatUint(max(from.XID, 1), 10), from.ID, streamPageSize, strconv.FormatUint(horizon, 10)}, args...)...)
@@ -136,7 +136,7 @@ func (s *Store) StreamEvents(ctx context.Context, org, app string, after StreamC
 	var page StreamPage[ConsoleEvent]
 	err := s.readOnlySnapshot(ctx, func(tx pgx.Tx) error {
 		var err error
-		page, err = streamRead(ctx, tx, streamEvents, "event_id", after, since, `
+		page, err = streamRead(ctx, tx, streamEvents, "event_id", "at", after, since, `
 SELECT xid::text::bigint, event_id, at, kind, app, revision, subject, fields FROM app_events
 WHERE tenant_id=$5 AND ($6='' OR app=$6) AND HORIZON
 ORDER BY xid, event_id LIMIT $3`,

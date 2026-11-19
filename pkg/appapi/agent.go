@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -43,6 +44,8 @@ type agentRequest struct {
 	IDs    []string                    `json:"ids,omitempty"`
 	// RecycleReport is a prepared worker's failed recycle (OPS-03).
 	RecycleReport *appdir.RecycleFailureWrite `json:"recycle_report,omitempty"`
+	// LogBatch is followed app output (ADR-103).
+	LogBatch *appdir.LogBatch `json:"log_batch,omitempty"`
 }
 
 type claimResponse struct {
@@ -106,6 +109,9 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	call("logs", func(ctx context.Context, q agentRequest) (any, error) {
 		return nil, a.PutLogs(ctx, q.Member, q.ReplicaID, q.Tail)
 	})
+	call("log_batch", func(ctx context.Context, q agentRequest) (any, error) {
+		return putLogBatch(ctx, a, q)
+	})
 	// Only a prepared worker's epoch credential receives hosted runtime secrets or reports
 	// startup and stop confirmation through the agent API.
 	for _, path := range []string{"secrets", "startup_phase", "recycle_phase", "startup_failure", "recycle_failure", "retire", "stopped", "reaped"} {
@@ -121,6 +127,8 @@ func (s *Server) agentReply(w http.ResponseWriter, data any, err error) {
 		reply(w, http.StatusConflict, nil, codeFenced)
 	case errors.Is(err, appdir.ErrStateConflict):
 		reply(w, http.StatusConflict, nil, codeStateConflict)
+	case errors.Is(err, appdir.ErrInvalid):
+		reply(w, http.StatusBadRequest, nil, err.Error())
 	default:
 		s.fail(w, err)
 	}
@@ -169,4 +177,16 @@ func (s *Server) RunSweeper(ctx context.Context, every time.Duration) {
 			}
 		}
 	}
+}
+
+// putLogBatch stores followed output when the directory supports it; otherwise output is off.
+func putLogBatch(ctx context.Context, d any, q agentRequest) (any, error) {
+	if q.LogBatch == nil {
+		return nil, fmt.Errorf("%w: log_batch required", appdir.ErrInvalid)
+	}
+	store, ok := d.(appdir.LogBatchDirectory)
+	if !ok {
+		return appdir.LogBatchResult{Off: true}, nil
+	}
+	return store.PutLogBatch(ctx, q.Member, *q.LogBatch)
 }

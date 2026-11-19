@@ -164,7 +164,7 @@ func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	if err := store.Migrate(ctx, m+"0010_app_organizations.sql", m+"0019_app_organization_archive.sql", m+"0021_app_service_key_rotation_audit.sql",
 		m+"0022_app_service_key_permissions.sql", m+"0011_app_deployment_revisions.sql", m+"0024_app_revision_image_identity.sql",
 		m+"0012_local_rollout_workers.sql", m+"0017_app_session_grants.sql", m+"0027_app_artifact_preparation.sql", m+"0031_allocation_intent.sql",
-		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql"); err != nil {
+		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql"); err != nil {
 		t.Fatal(err)
 	}
 	server, err := New(store, admin, nil, nil)

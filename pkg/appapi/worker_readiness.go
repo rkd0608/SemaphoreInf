@@ -79,6 +79,8 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		err = d.Transition(ctx, m, req.ReplicaID, req.From, req.To)
 	case "logs":
 		err = d.PutLogs(ctx, m, req.ReplicaID, req.Tail)
+	case "log_batch":
+		data, err = putLogBatch(ctx, d, req)
 	case "startup_phase":
 		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
 	case "recycle_phase":
@@ -354,6 +356,15 @@ func (c *PreparedWorkerClient) Transition(ctx context.Context, m appdir.Member, 
 		return err
 	}
 	return a.Transition(ctx, m, replicaID, from, to)
+}
+
+// PutLogBatch sends followed output through the current epoch credential.
+func (c *PreparedWorkerClient) PutLogBatch(ctx context.Context, m appdir.Member, b appdir.LogBatch) (appdir.LogBatchResult, error) {
+	a, err := c.current()
+	if err != nil {
+		return appdir.LogBatchResult{}, err
+	}
+	return a.PutLogBatch(ctx, m, b)
 }
 
 func (c *PreparedWorkerClient) PutLogs(ctx context.Context, m appdir.Member, replicaID, tail string) error {

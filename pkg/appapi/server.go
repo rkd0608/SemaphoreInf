@@ -143,6 +143,9 @@ func (s *Server) Handler() http.Handler {
 		if console, ok := s.store.(consoleStore); ok {
 			s.consoleReadRoutes(orgMux, console)
 		}
+		if logs, ok := s.store.(logStreamStore); ok {
+			s.logStreamRoutes(orgMux, logs)
+		}
 		organizations := withOrgRequestID(s.organizationAuth(orgMux))
 		mux.Handle("/v1/orgs", organizations)
 		mux.Handle("/v1/orgs/", organizations)

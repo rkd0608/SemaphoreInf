@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"time"
 
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/telemetry"
 )
@@ -45,4 +49,17 @@ func eventShipper(store *appdir.Store, endpoint, database string, getenv func(st
 	}
 	shipper.Sink = sink
 	return shipper, nil
+}
+
+// followReplicaOutput follows a replica's container output for the agent (ADR-103).
+func followReplicaOutput(ctx context.Context, replica appcontrol.ManagedReplica, since time.Time, emit func(string, appdir.LogLine)) error {
+	r, ok := replica.(interface {
+		FollowOutput(context.Context, time.Time, func(string, agent.OutputLine)) error
+	})
+	if !ok {
+		return errors.New("replica cannot follow its output")
+	}
+	return r.FollowOutput(ctx, since, func(incarnation string, l agent.OutputLine) {
+		emit(incarnation, appdir.LogLine{At: l.At, Stream: l.Stream, Text: l.Text})
+	})
 }

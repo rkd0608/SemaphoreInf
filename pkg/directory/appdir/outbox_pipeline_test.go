@@ -69,7 +69,7 @@ func TestPgOutboxReachesClickHouseExactlyOnceThroughAnOutage(t *testing.T) {
 		_ = admin.Close(ctx)
 	})
 	m := "../../../infra/migrations/"
-	if err := store.Migrate(ctx, m+"0004_app_directory.sql", m+"0005_app_registry.sql", m+"0006_app_allocations.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql"); err != nil {
+	if err := store.Migrate(ctx, m+"0004_app_directory.sql", m+"0005_app_registry.sql", m+"0006_app_allocations.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql"); err != nil {
 		t.Fatal(err)
 	}
 	const total = 1234

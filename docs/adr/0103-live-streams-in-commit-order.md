@@ -39,7 +39,8 @@ cursor at or below it gets an explicit `gap` event before anything else.
   reader never holds server memory.
 
 **App output capture (A6).** The worker agent follows each replica's container output with
-timestamps and sends it in batches (at most 256 lines and 64 KiB, every half second), each
+timestamps and sends it in batches (at most 256 lines and 32 KiB, so a fully escaped batch
+stays under the agent API's body limit, every half second), each
 numbered per replica and process incarnation, and retried with the same number until stored.
 - The store keeps a batch only for an agent that owns the replica in its current epoch, for an
   organization app with output turned on (ADR-067); otherwise it answers "off" and the agent
@@ -51,6 +52,11 @@ numbered per replica and process incarnation, and retried with the same number u
 - Retention follows the app's output setting (1–720 hours); turning output off deletes it.
 - Secret-bearing local containers are still not captured, as before.
 - Platform events and app lines never mix: separate tables and streams.
+- A batch the API does not take after five tries, or refuses as invalid, is counted as dropped
+  in the next one; a batch that was in fact stored before its reply was lost is then counted
+  twice, which overstates loss rather than hiding it.
+- Followed today: Docker app replicas (the path that already captured output). The contained
+  fleet agent captures no output yet.
 
 **CLI:** `sema-app app logs --org O --name A --follow` prints replayed then live lines and
 reconnects with the last event ID; `--since` sets the replay window.

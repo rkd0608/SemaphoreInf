@@ -105,6 +105,13 @@ func (c *AgentClient) Transition(ctx context.Context, m appdir.Member, replicaID
 	return c.do(ctx, "transition", agentRequest{Member: m, ReplicaID: replicaID, From: from, To: to}, nil)
 }
 
+// PutLogBatch sends followed output (ADR-103).
+func (c *AgentClient) PutLogBatch(ctx context.Context, m appdir.Member, b appdir.LogBatch) (appdir.LogBatchResult, error) {
+	var out appdir.LogBatchResult
+	err := c.do(ctx, "log_batch", agentRequest{Member: m, LogBatch: &b}, &out)
+	return out, err
+}
+
 func (c *AgentClient) PutLogs(ctx context.Context, m appdir.Member, replicaID, tail string) error {
 	return c.do(ctx, "logs", agentRequest{Member: m, ReplicaID: replicaID, Tail: tail}, nil)
 }

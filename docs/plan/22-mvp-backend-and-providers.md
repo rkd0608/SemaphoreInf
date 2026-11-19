@@ -123,6 +123,22 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   app reaches a following CLI within 2 s; a reconnect through another API instance resumes
   with no gap or duplicate; a flood is cut at the limit with a loss marker, and serving is
   unaffected. Built together with A3.
+  - **Built, local, 2026-11-19** ([ADR-103](../adr/0103-live-streams-in-commit-order.md)).
+    The agent follows each Docker replica's output (`docker logs --follow --timestamps`,
+    restarting from the last line seen), queues at most 2,000 lines, and sends numbered batches
+    of up to 256 lines and 32 KiB every half second through a new `log_batch` agent call
+    (token and prepared-worker paths). The store (migration 0062) keeps a batch only from the
+    replica's current owner for an opted-in organization app, ignores a repeated number,
+    redacts credentials, cuts lines at 8 KiB on a character boundary, caps 1 MiB per replica
+    per minute as a loss marker, and follows retention and opt-out (with a gap watermark).
+    `GET /v1/orgs/{org}/apps/{app}/logs/stream` (`logs:read`, app-scoped keys included; a
+    notice when output is off) and `sema-app app logs --org O --name A --follow [--since S]`,
+    which resumes with the last event ID, backs off, and treats 45 s of silence as a dead
+    connection. Tests: a line reaches a follower in about 60 ms; a 20,000-line flood ends with
+    every line either kept or counted as dropped; batching, retries, incarnations, off pause;
+    the Docker follower against a scripted runtime; CLI replay, resume, refusal, revoked
+    access, outage and silence. Open: `deploy` streaming the new revision's start-up output,
+    the contained fleet agent, the console's Logs tab (after the mockup), and a live run.
 
 ### B — GPUs and providers
 

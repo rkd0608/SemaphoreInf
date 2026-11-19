@@ -50,7 +50,7 @@ func TestPgEventStreamThroughTheAPI(t *testing.T) {
 	m := "../../../infra/migrations/"
 	if err := store.Migrate(ctx, m+"0004_app_directory.sql", m+"0005_app_registry.sql", m+"0006_app_allocations.sql",
 		m+"0010_app_organizations.sql", m+"0019_app_organization_archive.sql", m+"0021_app_service_key_rotation_audit.sql",
-		m+"0022_app_service_key_permissions.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql"); err != nil {
+		m+"0022_app_service_key_permissions.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql"); err != nil {
 		t.Fatal(err)
 	}
 	server, err := appapi.New(store, "admin-token-0123456789abcdef0123456789", nil, nil)

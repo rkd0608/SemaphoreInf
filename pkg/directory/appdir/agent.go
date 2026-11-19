@@ -105,7 +105,10 @@ type AgentConfig struct {
 	// Reap removes every allocation an earlier incarnation of this agent may have left.
 	Reap func(ctx context.Context) (int, error)
 	// Logs returns a replica's recent output; nil disables log shipping.
-	Logs   func(ctx context.Context, replica appcontrol.ManagedReplica) (string, error)
+	Logs func(ctx context.Context, replica appcontrol.ManagedReplica) (string, error)
+	// Follow streams a replica's output line by line (ADR-103); nil, or a directory without
+	// LogBatchDirectory, turns following off.
+	Follow FollowFunc
 	Logger *slog.Logger
 	// Metrics, when set, records start, recycle and lease outcomes (OPS-04).
 	Metrics *AgentMetrics
@@ -170,6 +173,13 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 		go func() {
 			defer shipping.Done()
 			run.shipLoop(inner, 8*cfg.Tick)
+		}()
+	}
+	if batches, ok := cfg.Directory.(LogBatchDirectory); ok && cfg.Follow != nil {
+		shipping.Add(1)
+		go func() {
+			defer shipping.Done()
+			run.followLoop(inner, newOutputFollowers(batches, member, cfg.Follow, cfg.Logger), cfg.Tick)
 		}()
 	}
 	ticker := time.NewTicker(cfg.Tick)
@@ -539,6 +549,29 @@ func (a *agentRun) freeSlot(i int) {
 	a.mu.Lock()
 	a.slots[i].id, a.slots[i].replica, a.slots[i].startupFailure = "", nil, nil
 	a.mu.Unlock()
+}
+
+// followLoop keeps one output follower per live replica until ctx ends.
+func (a *agentRun) followLoop(ctx context.Context, followers *outputFollowers, tick time.Duration) {
+	defer followers.stop()
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	for {
+		live := map[string]appcontrol.ManagedReplica{}
+		a.mu.Lock()
+		for _, s := range a.slots {
+			if s.id != "" && s.replica != nil {
+				live[s.id] = s.replica
+			}
+		}
+		a.mu.Unlock()
+		followers.reconcile(ctx, live)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (a *agentRun) shipLogs(ctx context.Context) {
