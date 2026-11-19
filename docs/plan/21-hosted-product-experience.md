@@ -58,6 +58,12 @@ when its acceptance passes.
   the app; usage → the usage window; a session grant → the app's sessions. `sema-app console`
   opens or prints the dashboard. Acceptance: each command prints exactly one URL on the
   configured origin, and none in `--output json` except as a `console_url` field.
+  - **Built, local, 2026-11-18** ([ADR-099](../adr/0099-cli-results-link-to-the-console.md)).
+    Every organization command names its page on stderr (`View in the console: …`), or adds
+    `console_url` to the JSON reply; nothing on failure, never a credential in the link.
+    `sema-app console [--org] [--app] [--print]` prints and opens the page. Tests cover the
+    whole command table, both output modes, a refusal and the console command. Open: seeing
+    each link land on its page in a real browser, with P21-1's real sign-in.
 - [ ] **P21-3 — A live account view.** A permission-filtered event stream from the API (server-
   sent events): sessions starting and ending with their first-output time and latency, workers
   through launching, enrolling, ready and draining, the cold start by step, cost per minute, and
