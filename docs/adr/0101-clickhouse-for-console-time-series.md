@@ -35,6 +35,33 @@ stream of timing samples. ClickHouse already runs in the dev stack.
 - Staging and production run ClickHouse beside the control plane (managed or one machine,
   chosen at STAGE-01); local and tests use the dev container.
 
+## Implementation notes (2026-11-19)
+
+- The outbox is filled by PostgreSQL triggers rather than by each code path, so bulk
+  settlements and sweeps emit too. Optional columns are read through `to_jsonb(NEW)`.
+- "Exactly once" is exact counting, not exactly-one delivery: a crash between the ClickHouse
+  insert and the outbox mark re-sends the batch. Raw rows fold by event ID (ReplacingMergeTree,
+  read with `FINAL`), and the per-minute rollups store `uniqExactState(event_id)`, so counts are
+  exact whatever is re-sent. The same holds when two controllers ship at once.
+- Every controller runs the shipper; without `--clickhouse-url` it only prunes the outbox.
+- **Order.** Event IDs are taken at insert and become visible at commit, so a lower ID can appear
+  after a higher one. The shipper marks each row and never uses a high-water ID, so a late
+  commit still ships. Events of one subject (a session, a replica, a worker) are in order,
+  because their row lock serializes the changes; across subjects there is no global order, and
+  readers sort by `at` (one clock: PostgreSQL's) within a subject's timeline. The live stream
+  (A3) must resume by visibility, not by "IDs after N", for the same reason.
+- **Late events** land in their own minute: rollups are aggregate states, so an old minute
+  simply gains a row.
+- **Bad data.** ClickHouse answers HTTP 400 when it refuses a value. A refused batch is retried
+  row by row while ClickHouse answers a ping; a row refused on its own is quarantined
+  (`quarantined_at`, `ship_error`) so it cannot block the rest. If every row of a larger batch is
+  refused, the fault is ours, not the data's, and nothing is set aside. An outage (no answer,
+  5xx) never quarantines. Clearing `quarantined_at` re-queues a row.
+- **Deletions.** No code deletes sessions, replicas or workers; a deletion would still write a
+  `.deleted` event.
+- **Bounds.** Shipped events stay 7 days (for the stream); anything older than 30 days is pruned
+  even if unshipped, so an outbox whose ClickHouse never returns cannot fill the database.
+
 ## Consequences
 
 - Charts can cover many apps and long windows without loading the transactional database.

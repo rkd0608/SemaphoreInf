@@ -85,7 +85,7 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context) *hostedArtifact
 	if err := f.store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0018_app_hosted_identity.sql",
 		migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
 		migrations+"0022_app_service_key_permissions.sql", migrations+"0026_app_cli_auth.sql", migrations+"0058_cli_device_sign_in.sql",
-		migrations+"0011_app_deployment_revisions.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql",
+		migrations+"0011_app_deployment_revisions.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
 		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql",
 		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql",

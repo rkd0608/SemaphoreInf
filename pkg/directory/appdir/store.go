@@ -105,27 +105,48 @@ func (s *Store) migrateOne(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("appdir: read migration: %w", err)
 	}
-	var stmt strings.Builder
-	for _, line := range strings.Split(string(data), "\n") {
-		if i := strings.Index(line, "--"); i >= 0 {
-			line = line[:i]
+	statements, err := splitMigration(string(data))
+	if err != nil {
+		return err
+	}
+	for _, stmt := range statements {
+		if _, err := s.pool.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("appdir: migrate: %w", err)
 		}
-		if strings.TrimSpace(line) == "" {
-			continue
+	}
+	return nil
+}
+
+// splitMigration cuts a migration into statements at lines ending in ";". A dollar-quoted body
+// ($$ … $$) spanning several lines stays one statement, so a function can be written readably.
+// "--" starts a comment outside such a body; inside one the line is kept as written.
+func splitMigration(text string) ([]string, error) {
+	var out []string
+	var stmt strings.Builder
+	inBody := false
+	for _, line := range strings.Split(text, "\n") {
+		if !inBody {
+			if i := strings.Index(line, "--"); i >= 0 {
+				line = line[:i]
+			}
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+		}
+		if strings.Count(line, "$$")%2 == 1 {
+			inBody = !inBody
 		}
 		stmt.WriteString(line)
 		stmt.WriteString("\n")
-		if strings.HasSuffix(strings.TrimSpace(line), ";") {
-			if _, err := s.pool.Exec(ctx, stmt.String()); err != nil {
-				return fmt.Errorf("appdir: migrate: %w", err)
-			}
+		if !inBody && strings.HasSuffix(strings.TrimSpace(line), ";") {
+			out = append(out, stmt.String())
 			stmt.Reset()
 		}
 	}
-	if strings.TrimSpace(stmt.String()) != "" {
-		return errors.New("appdir: migration has an unterminated statement")
+	if inBody || strings.TrimSpace(stmt.String()) != "" {
+		return nil, errors.New("appdir: migration has an unterminated statement")
 	}
-	return nil
+	return out, nil
 }
 
 func secs(d time.Duration) float64 { return d.Seconds() }

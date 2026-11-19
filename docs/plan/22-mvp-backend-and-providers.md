@@ -56,6 +56,23 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   them to ClickHouse exactly once; per-minute rollups by organization, app and revision.
   Acceptance: a local load run's ClickHouse counts equal PostgreSQL's settled sessions and
   allocations exactly; ClickHouse down for a minute loses nothing and blocks nothing.
+  - **Built, local, 2026-11-19.** Migration 0059: an `app_events` outbox filled by PostgreSQL
+    triggers on sessions (admitted, moved, connected, ended), replicas (each state, suspect)
+    and allocations (each ledger state), so every path writes in its own transaction and a
+    rollback writes nothing. The migration runner now keeps `$$` function bodies whole.
+    `pkg/telemetry`: a ClickHouse HTTP client (endpoint and database validated, credentials
+    only from `SEMA_CLICKHOUSE_USER`/`PASSWORD`), raw events in a ReplacingMergeTree keyed by
+    event ID with a per-batch insert token, and per-minute rollups by organization, app,
+    revision and kind that count distinct event IDs, so a re-sent event never counts twice.
+    The shipper marks a batch only after ClickHouse has it, backs off while it is down, prunes
+    shipped events after 7 days and any event after 30, and runs in every controller
+    (`--clickhouse-url`; without it the controller only prunes). Tests: triggers and rollback,
+    read/mark/prune on PostgreSQL; resend after a failed mark, outage and recovery, prune-only
+    mode; a late-committing lower event ID still ships; a row ClickHouse refuses is quarantined
+    while an outage never is; deletions are recorded; and against the dev ClickHouse, a
+    1,234-event outbox shipped through a refusing proxy by two racing shippers with equal
+    counts. Open: the acceptance's local load run, and
+    waiting, refused and deployment events (they come with A4 and the deployment work).
 - [ ] **P22-A2 — Console read API.** Scoped endpoints for the screens: organization and app
   summaries, time series windows, session list and timeline, fleet list and worker timeline,
   activity, cold start by step. Acceptance: every number on the approved mockup comes from
