@@ -492,3 +492,16 @@ variables and did not name it. No offline test joined the two lists.
 **Fix (`8113474`):** the bootstrap accepts the variable (value `1` only), and
 `test_staging_boot_roles.py` runs `bootstrap_staging` against a fake AWS and requires every
 role's stored environment to equal the bootstrap's list; it fails on the old script.
+
+## Full local suite against the ALB-like edge: stopped by a full disk, 2026-11-19
+
+Run `20261119-0057-2a77`, all 17 staging workloads, local stack with the ALB-like Caddy edge.
+- **steady-reuse: complete** (deploy to ready 4.4 s, suspend to released 4.4 s). It is the
+  first real use of the CLI's console sign-in (ADR-098): a real Auth0 sign-in in Chrome, the
+  code approved on `/cli/authorize`, no local listener.
+- **The other 16 failed at their first step**: `artifact upload` got HTTP 503 because MinIO
+  refused every write (`XMinioStorageFull`, 507): the Mac had 4.1 GB free of 460 GB. This is
+  the machine, not the platform, and says nothing about fixes 1–12.
+- Teardown verified empty; the local job is settled.
+
+Next: free disk space and run the suite again.

@@ -52,8 +52,8 @@ when its acceptance passes.
     `/cli/authorize`, sign-in that returns to the page that asked, and the CLI's code flow.
     PostgreSQL tests cover single use, expiry, denial, slow-down, the approver's identity and
     the one-minute grace; the CLI tests cover no browser, denial, expiry, slow-down and a grant
-    that points at another origin. Open: one real sign-in through Auth0 in a browser (local
-    stack or staging), which ticks this box.
+    that points at another origin. A real sign-in through Auth0 in Chrome worked on the local
+    stack on 2026-11-19 (run `20261119-0057-2a77`). Open: sign-in from a remote shell.
 - [ ] **P21-2 — Every CLI result links to its console page.** Deploy → the deployment; status →
   the app; usage → the usage window; a session grant → the app's sessions. `sema-app console`
   opens or prints the dashboard. Acceptance: each command prints exactly one URL on the
