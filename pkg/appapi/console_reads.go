@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/telemetry"
@@ -20,6 +21,7 @@ type consoleStore interface {
 	ConsoleActivity(ctx context.Context, token, org, app string, before int64) (appdir.ConsoleActivityPage, error)
 	ConsoleWorkers(ctx context.Context, token, org, app string) ([]appdir.ConsoleWorker, error)
 	ConsoleWorker(ctx context.Context, token, org, app, worker string) (appdir.ConsoleWorker, error)
+	StreamEvents(ctx context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.ConsoleEvent], error)
 }
 
 // SeriesReader serves chart windows from the time-series store.
@@ -112,6 +114,31 @@ func (s *Server) consoleReadRoutes(mux *http.ServeMux, store consoleStore) {
 		}
 		v, err := store.ConsoleActivity(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), before)
 		s.orgReply(w, http.StatusOK, v, err)
+	})
+	// The live event stream (ADR-103): commit-ordered, resumable with Last-Event-ID.
+	mux.HandleFunc("GET /v1/orgs/{org}/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := consoleQuery(w, r, "app", "cursor", "since")
+		if !ok {
+			return
+		}
+		org, token := r.PathValue("org"), bearer(r)
+		var scoped string
+		authorize := func(ctx context.Context) error {
+			var err error
+			scoped, err = store.ConsoleScope(ctx, token, org, q.Get("app"))
+			return err
+		}
+		s.serveStream(w, r, authorize, func(ctx context.Context, c appdir.StreamCursor, since time.Duration) ([]streamFrame, appdir.StreamCursor, bool, error) {
+			page, err := store.StreamEvents(ctx, org, scoped, c, since)
+			if err != nil {
+				return nil, c, false, err
+			}
+			frames := make([]streamFrame, len(page.Rows))
+			for i, row := range page.Rows {
+				frames[i] = streamFrame{event: streamEventsKind, data: row.Row, cursor: row.Cursor}
+			}
+			return frames, page.Cursor, page.Gap, nil
+		})
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/series", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := consoleQuery(w, r, "app", "revision", "window")

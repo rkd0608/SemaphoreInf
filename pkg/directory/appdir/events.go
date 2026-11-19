@@ -59,14 +59,20 @@ func (s *Store) QuarantineEvent(ctx context.Context, id int64, reason string) er
 }
 
 // PruneEvents removes shipped events older than keep, and any event older than keepUnshipped
-// (a store that never ships must not grow without bound; quarantined rows go with them). It returns how many it removed.
+// (a store that never ships must not grow without bound; quarantined rows go with them). It
+// records the highest transaction it removed, so a stream cursor behind it is told of the gap.
 func (s *Store) PruneEvents(ctx context.Context, keep, keepUnshipped time.Duration) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-DELETE FROM app_events
-WHERE (shipped_at IS NOT NULL AND at < clock_timestamp() - make_interval(secs => $1::float8))
-   OR at < clock_timestamp() - make_interval(secs => $2::float8)`, keep.Seconds(), keepUnshipped.Seconds())
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+WITH gone AS (
+  DELETE FROM app_events
+  WHERE (shipped_at IS NOT NULL AND at < clock_timestamp() - make_interval(secs => $1::float8))
+     OR at < clock_timestamp() - make_interval(secs => $2::float8)
+  RETURNING xid),
+mark AS (
+  INSERT INTO app_stream_pruned (stream, pruned_xid)
+  SELECT 'events', max(xid) FROM gone HAVING max(xid) IS NOT NULL
+  ON CONFLICT (stream) DO UPDATE SET pruned_xid = GREATEST(app_stream_pruned.pruned_xid, EXCLUDED.pruned_xid))
+SELECT count(*) FROM gone`, keep.Seconds(), keepUnshipped.Seconds()).Scan(&n)
+	return n, err
 }

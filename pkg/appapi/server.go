@@ -53,6 +53,7 @@ type Server struct {
 	secretKey      []byte
 	log            *slog.Logger
 	series         SeriesReader
+	streamTiming   streamTiming
 }
 
 // New requires an admin token of at least 32 characters. secretKey may be nil, in which case
@@ -64,7 +65,7 @@ func New(store Store, adminToken string, secretKey []byte, log *slog.Logger) (*S
 	if log == nil {
 		log = slog.Default()
 	}
-	server := &Server{store: store, adminToken: adminToken, secretKey: secretKey, log: log}
+	server := &Server{store: store, adminToken: adminToken, secretKey: secretKey, log: log, streamTiming: defaultStreamTiming}
 	// Agent routes exist only when the store can back them (the real directory, not test fakes).
 	if agents, ok := store.(AgentStore); ok {
 		server.agents = agents

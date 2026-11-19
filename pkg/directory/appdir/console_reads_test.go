@@ -21,7 +21,7 @@ func newConsoleFixture(t *testing.T, ctx context.Context) *consoleFixture {
 	f := &consoleFixture{webrtcFixture: newWebRTCFixture(t, ctx, "websocket", nil)}
 	m := "../../../infra/migrations/"
 	if err := f.s.Migrate(ctx, m+"0027_app_artifact_preparation.sql", m+"0031_allocation_intent.sql", m+"0032_allocation_children.sql",
-		m+"0033_worker_stop_receipts.sql", m+"0034_org_fleet_limits.sql", m+"0047_operator_worker_release.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql"); err != nil {
+		m+"0033_worker_stop_receipts.sql", m+"0034_org_fleet_limits.sql", m+"0047_operator_worker_release.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql"); err != nil {
 		t.Fatal(err)
 	}
 	// Room for a second session after the first ends, without a recycle in between.

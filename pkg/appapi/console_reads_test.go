@@ -60,6 +60,11 @@ func (f *fakeConsole) ConsoleWorker(_ context.Context, token, org, app, worker s
 	return appdir.ConsoleWorker{ID: worker}, nil
 }
 
+func (f *fakeConsole) StreamEvents(_ context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.ConsoleEvent], error) {
+	f.note("stream", org, app, after.String(), since.String())
+	return appdir.StreamPage[appdir.ConsoleEvent]{Cursor: after}, nil
+}
+
 type fakeSeries struct {
 	got telemetry.SeriesQuery
 	err error
@@ -159,7 +164,7 @@ func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	if err := store.Migrate(ctx, m+"0010_app_organizations.sql", m+"0019_app_organization_archive.sql", m+"0021_app_service_key_rotation_audit.sql",
 		m+"0022_app_service_key_permissions.sql", m+"0011_app_deployment_revisions.sql", m+"0024_app_revision_image_identity.sql",
 		m+"0012_local_rollout_workers.sql", m+"0017_app_session_grants.sql", m+"0027_app_artifact_preparation.sql", m+"0031_allocation_intent.sql",
-		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql"); err != nil {
+		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql"); err != nil {
 		t.Fatal(err)
 	}
 	server, err := New(store, admin, nil, nil)

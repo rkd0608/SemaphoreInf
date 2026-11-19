@@ -93,6 +93,17 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 - [ ] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
   and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
   dropped stream resumes without gaps.
+  - **Built, local, 2026-11-19** ([ADR-103](../adr/0103-live-streams-in-commit-order.md)).
+    `GET /v1/orgs/{org}/events/stream?app=` (server-sent events, `apps:read`). Migration 0061
+    records each event's transaction; a reader takes only rows below the snapshot's `xmin`,
+    so a late commit is never skipped and nothing is delivered past an open transaction.
+    Cursors are SSE event IDs (heartbeats carry them), resumable with `Last-Event-ID` on any
+    API instance; `?since=` replays up to an hour; pruning records a watermark and a cursor
+    behind it gets a `gap` event. Polled every 500 ms, heartbeat 15 s, authorization
+    rechecked every 30 s, 30-minute lifetime, 10 s write deadline for slow readers. Tests:
+    hold-back behind an open transaction, aborts, 1,234 events resumed alternately through
+    two store instances without repeat or gap, gap reporting, and end to end through the API
+    (arrival well under 2 s, another organization refused, resume after a drop).
 - [ ] **P22-A4 — Measurements.** Gateways report each session's first output, turn latency and
   worst gap; worker agents report GPU use and memory (NVIDIA management library) every 10 s.
   Acceptance: the console's numbers match the load client's own measurements within the
