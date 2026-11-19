@@ -138,7 +138,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 			break
 		}
 		var upgrade sessionclient.UpgradeError
-		if sessionclient.TransientRefusal(err) {
+		if !w.NoEdgeRetry && sessionclient.TransientRefusal(err) {
 			// No session exists for this refusal (ADR-095): retry at once with a fresh grant.
 			if firstEdgeRefusal.IsZero() {
 				firstEdgeRefusal = time.Now()

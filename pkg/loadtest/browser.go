@@ -46,7 +46,7 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 		defer cancel()
 		deadline, _ := setup.Deadline()
 		tries := 0
-		return retryBrowserAttempt(setup, r, issue, func(_ context.Context, grant string, r Result) Result {
+		return retryBrowserAttemptWith(setup, r, issue, func(_ context.Context, grant string, r Result) Result {
 			// Each try gets its own bridge ID: index and attempt, then the retry count.
 			job := browserJob{ID: (r.Index*2+r.Attempt)*browserRetryStride + tries, Gateway: w.GatewayURL, App: w.App, Grant: grant,
 				Previous: r.ReplacementOf, DurationMS: float64(duration) / float64(time.Millisecond), Behavior: action,
@@ -54,7 +54,7 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 				CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS}
 			tries++
 			return runner.attempt(ctx, job, r)
-		})
+		}, !w.NoEdgeRetry)
 	})
 	closeErr := runner.close()
 	if cpu := runner.cpu(); cpu > 0 && gen.CPUPercent != nil {
@@ -322,6 +322,12 @@ func applyBrowserReply(r Result, reply browserReply) Result {
 // refusal is retried after its Retry-After while ctx's deadline allows (ADR-090). The queue
 // wait covers every attempt.
 func retryBrowserAttempt(ctx context.Context, r Result, issue GrantIssuer, attempt func(context.Context, string, Result) Result) Result {
+	return retryBrowserAttemptWith(ctx, r, issue, attempt, true)
+}
+
+// retryBrowserAttemptWith is retryBrowserAttempt with the ADR-095 retry on or off (off only
+// for comparison runs, Workload.NoEdgeRetry).
+func retryBrowserAttemptWith(ctx context.Context, r Result, issue GrantIssuer, attempt func(context.Context, string, Result) Result, edgeRetry bool) Result {
 	first := time.Now()
 	retries, edgeRetries := 0, 0
 	edge := sessionclient.DefaultUpgradeRetry()
@@ -336,7 +342,7 @@ func retryBrowserAttempt(ctx context.Context, r Result, issue GrantIssuer, attem
 		deadline, ok := ctx.Deadline()
 		var wait time.Duration
 		switch {
-		case browserEdgeRefusal(result):
+		case edgeRetry && browserEdgeRefusal(result):
 			if firstEdgeRefusal.IsZero() {
 				firstEdgeRefusal = time.Now()
 			}

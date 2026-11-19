@@ -334,3 +334,27 @@ def test_platform_metrics_report_whole_counts(monkeypatch):
     assert summary["semaphore_y_total"]["increase"] == 9
     assert summary["semaphore_x_seconds"]["p50"] == pytest.approx(0.5 * (1.5 / 2))
     json.dumps(summary)
+
+
+def test_a_comparison_run_turns_the_client_retry_off(tmp_path, monkeypatch):
+    class Loader(FakeTarget):
+        origin, boot_allowance_s = "https://api.example.test", 0
+
+        def cli_env(self, **extra):
+            return extra
+
+        def cli(self, *args, env=None, timeout=600):
+            self.written = json.loads(Path(args[args.index("--workload") + 1]).read_text())
+            return ""
+
+    stack = Loader(tmp_path)
+    suite = workloads.Suite(stack)
+    suite.org = "org_1"
+    for value, expected in (("", None), ("1", True)):
+        monkeypatch.setenv(workloads.NO_EDGE_RETRY, value)
+        outcome = {"steps": {}}
+        run = workloads.Run(suite, "gateway-restart", outcome)
+        run.keys = {"usage:read": "k", "sessions:mint": "m"}
+        run.load("load", sessions=1, concurrency=1, session_seconds=1, dial_timeout_s=1)
+        assert stack.written.get("no_edge_retry") is expected
+        assert ("edge_retry" in outcome) is bool(expected)

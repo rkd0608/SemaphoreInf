@@ -74,6 +74,9 @@ type Workload struct {
 	Probe              Probe    `json:"probe"`
 	Prices             Prices   `json:"prices"`
 	Profile            *Profile `json:"profile,omitempty"`
+	// NoEdgeRetry turns off the ADR-095 retry of upgrades refused before any session existed.
+	// It is for comparison runs that reproduce the behaviour before that retry.
+	NoEdgeRetry bool `json:"no_edge_retry,omitempty"`
 }
 
 // Validate refuses incomplete or unbounded workloads.

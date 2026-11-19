@@ -242,3 +242,14 @@ func TestEdgeRefusalsAreRetriedQuickly(t *testing.T) {
 		t.Fatalf("results %+v", rs)
 	}
 }
+
+// A comparison run can turn the ADR-095 retry off to reproduce the behaviour before it.
+func TestEdgeRetriesCanBeTurnedOffForComparison(t *testing.T) {
+	url, _ := fakeGateway(t, 4, "edge")
+	w := workload(url)
+	w.Sessions, w.Concurrency, w.NoEdgeRetry = 1, 1, true
+	rs := Run(context.Background(), w, "key")
+	if len(rs) != 1 || rs[0].Outcome != OutcomeConnectError || rs[0].EdgeRetries != 0 || !strings.Contains(rs[0].Reason, "502") {
+		t.Fatalf("results %+v", rs)
+	}
+}

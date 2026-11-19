@@ -89,3 +89,18 @@ func TestBrowserEdgeRefusalIsRetriedQuickly(t *testing.T) {
 		t.Fatalf("always refused: %+v after %v", got, time.Since(started))
 	}
 }
+
+func TestBrowserEdgeRetryCanBeTurnedOffForComparison(t *testing.T) {
+	attempts := 0
+	issue := func(context.Context) (string, error) { return "grant", nil }
+	attempt := func(_ context.Context, _ string, r Result) Result {
+		attempts++
+		r.Outcome, r.Reason, r.AdmissionStatus = OutcomeRefused, "HTTP 502", 502
+		return r
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if got := retryBrowserAttemptWith(ctx, Result{}, issue, attempt, false); got.Outcome != OutcomeRefused || attempts != 1 || got.EdgeRetries != 0 {
+		t.Fatalf("result %+v after %d attempts", got, attempts)
+	}
+}

@@ -302,6 +302,10 @@ class Run:
             "gateway_url": gateway,
             **extra,
         }
+        if os.environ.get(NO_EDGE_RETRY) == "1":
+            # A comparison run: clients behave as before ADR-095 and do not retry refusals.
+            workload["no_edge_retry"] = True
+            self.outcome["edge_retry"] = "off (comparison run)"
         workload_path, report_path = self.dir / f"{label}-workload.json", self.dir / f"{label}.json"
         workload_path.write_text(json.dumps(workload))
         log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
@@ -791,6 +795,8 @@ class Journey:
 
 
 SECOND_EMAIL = "SEMA_LOCAL_SECOND_EMAIL"
+# Set to 1 for a comparison run whose load clients do not retry edge refusals (ADR-095).
+NO_EDGE_RETRY = "SEMA_LOCAL_NO_EDGE_RETRY"
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Workloads that need answers from the person running the suite.
 NEEDS_SECOND_PERSON = frozenset({"team"})
