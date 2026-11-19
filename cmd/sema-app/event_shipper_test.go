@@ -39,3 +39,16 @@ func TestEventShipperValidatesClickHouseSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestConsoleSeriesIsAbsentWithoutClickHouse(t *testing.T) {
+	r, err := consoleSeries("", "analytics", envOf(nil))
+	if err != nil || r != nil {
+		t.Fatalf("reader %v %v", r, err)
+	}
+	if r, err := consoleSeries("http://127.0.0.1:8123", "analytics", envOf(nil)); err != nil || r == nil {
+		t.Fatalf("reader %v %v", r, err)
+	}
+	if _, err := consoleSeries("http://127.0.0.1:8123", "analytics", envOf(map[string]string{"SEMA_CLICKHOUSE_PASSWORD": "p"})); err == nil {
+		t.Fatal("half credentials accepted")
+	}
+}

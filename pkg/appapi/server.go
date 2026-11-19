@@ -52,6 +52,7 @@ type Server struct {
 	adminToken     string
 	secretKey      []byte
 	log            *slog.Logger
+	series         SeriesReader
 }
 
 // New requires an admin token of at least 32 characters. secretKey may be nil, in which case
@@ -137,6 +138,9 @@ func (s *Server) Handler() http.Handler {
 		s.organizationRoutes(orgMux)
 		if timingEnabled {
 			s.sessionTimingTenantRoute(orgMux, timing)
+		}
+		if console, ok := s.store.(consoleStore); ok {
+			s.consoleReadRoutes(orgMux, console)
 		}
 		organizations := withOrgRequestID(s.organizationAuth(orgMux))
 		mux.Handle("/v1/orgs", organizations)

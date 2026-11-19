@@ -77,6 +77,19 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   summaries, time series windows, session list and timeline, fleet list and worker timeline,
   activity, cold start by step. Acceptance: every number on the approved mockup comes from
   one endpoint; a viewer of one organization never reads another's.
+  - **Built, local, 2026-11-19** ([ADR-102](../adr/0102-console-read-api.md)). `GET
+    /v1/orgs/{org}/` `summary`, `series` (ClickHouse rollups, windows 1h/6h/24h/7d with fixed
+    buckets, zero-filled, server-side parameters), `sessions` (keyset pages) and
+    `sessions/{id}` with its timeline, `workers` (phase from ledger and replica) and
+    `workers/{id}` with its timeline, `activity` (pages). Migration 0060 adds the indexes.
+    Every read is `apps:read`, organization-scoped, with internal fields removed; unknown or
+    repeated query parameters are refused before the store; `series` authorizes first and
+    answers 503 when ClickHouse is absent or failing. Tests: another organization's owner gets
+    404 on every read, anonymous 401, keys without `apps:read` 403; 122 sessions and their
+    events page without repeats or gaps; worker phases; series buckets, scope, re-sent
+    batches and an injection attempt against the dev ClickHouse. Open: numbers the approved
+    mockup adds (A0), cold start by step, first output and latency (A4), cost (A5), and the
+    local stack passing `--clickhouse-url`.
 - [ ] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
   and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
   dropped stream resumes without gaps.
@@ -87,6 +100,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 - [ ] **P22-A5 — Cost.** Each worker's billed time at its profile price, split across the
   session-minutes it served, with the rest shown as idle warm cost; budgets with alerts.
   Acceptance: cost per session-minute and idle cost add up to the providers' billed time.
+
+- [ ] **P22-A6 — Live app logs, like Modal** (user, 2026-11-19; Plan 18 LOG-01/LOG-02). Each
+  replica's stdout and stderr captured in batches bound to the agent epoch, replica and
+  process, with retried batches deduplicated, line, byte and rate limits, and loss markers when
+  collection drops data. Followed live over the same resumable stream as A3 (event IDs,
+  `Last-Event-ID`, heartbeats, authorization rechecked, slow readers closed), with replay of a
+  short window. `sema-app logs --follow`, and `deploy` streams the new revision's start-up
+  output; the console's Logs tab after the mockup. App output stays opt-in and untrusted
+  (ADR-067); platform events stay separate from app lines. Acceptance: a line printed by the
+  app reaches a following CLI within 2 s; a reconnect through another API instance resumes
+  with no gap or duplicate; a flood is cut at the limit with a loss marker, and serving is
+  unaffected. Built together with A3.
 
 ### B — GPUs and providers
 
@@ -130,7 +155,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 ## Order
 
 1. **A0** mockup (frontend, no code) → approval.
-2. **A1** outbox and ClickHouse → **A2** read API → **A3** stream. In parallel: **B1** adapter
+2. **A1** outbox and ClickHouse → **A2** read API → **A3** stream with **A6** live logs. In parallel: **B1** adapter
    contract, then **B3** Nebius adapter against its recorded fake.
 3. **B2** GPU image and AWS profile; **A4** measurements; **A5** cost.
 4. **B4** images and weights per placement; **B5** secrets; **C1** drain and replace.

@@ -1,0 +1,149 @@
+package appapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/telemetry"
+)
+
+// consoleStore is the organization-scoped console reads (ADR-102).
+type consoleStore interface {
+	ConsoleScope(ctx context.Context, token, org, app string) (string, error)
+	ConsoleSummary(ctx context.Context, token, org, app string) (appdir.ConsoleSummary, error)
+	ConsoleSessions(ctx context.Context, token, org, app, state, cursor string) (appdir.ConsoleSessionPage, error)
+	ConsoleSession(ctx context.Context, token, org, app, session string) (appdir.ConsoleSession, error)
+	ConsoleActivity(ctx context.Context, token, org, app string, before int64) (appdir.ConsoleActivityPage, error)
+	ConsoleWorkers(ctx context.Context, token, org, app string) ([]appdir.ConsoleWorker, error)
+	ConsoleWorker(ctx context.Context, token, org, app, worker string) (appdir.ConsoleWorker, error)
+}
+
+// SeriesReader serves chart windows from the time-series store.
+type SeriesReader interface {
+	Series(ctx context.Context, q telemetry.SeriesQuery) (telemetry.Series, error)
+}
+
+// EnableConsoleSeries lets /series read the time-series store; without it /series answers 503.
+func (s *Server) EnableConsoleSeries(r SeriesReader) { s.series = r }
+
+// consoleQuery accepts only the named parameters, each at most once; app must be a valid name.
+func consoleQuery(w http.ResponseWriter, r *http.Request, allowed ...string) (url.Values, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	ok := err == nil
+	for key, values := range query {
+		known := false
+		for _, a := range allowed {
+			known = known || key == a
+		}
+		ok = ok && known && len(values) == 1 && len(values[0]) <= 512
+	}
+	if app := query.Get("app"); ok && query.Has("app") && !validName(app) {
+		ok = false
+	}
+	if rev := query.Get("revision"); ok && query.Has("revision") && !validRevision(rev) {
+		ok = false
+	}
+	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusBadRequest, nil, "unknown, repeated or invalid query parameter")
+	}
+	return query, ok
+}
+
+func validRevision(rev string) bool {
+	if rev == "" || len(rev) > 80 {
+		return false
+	}
+	for _, c := range rev {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) consoleReadRoutes(mux *http.ServeMux, store consoleStore) {
+	mux.HandleFunc("GET /v1/orgs/{org}/summary", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app"); ok {
+			v, err := store.ConsoleSummary(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"))
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/sessions", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app", "state", "cursor"); ok {
+			v, err := store.ConsoleSessions(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), q.Get("state"), q.Get("cursor"))
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/sessions/{session}", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app"); ok {
+			v, err := store.ConsoleSession(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), r.PathValue("session"))
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/workers", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app"); ok {
+			v, err := store.ConsoleWorkers(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"))
+			s.orgReply(w, http.StatusOK, map[string]any{"workers": v}, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/workers/{worker}", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app"); ok {
+			v, err := store.ConsoleWorker(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), r.PathValue("worker"))
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/activity", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := consoleQuery(w, r, "app", "before")
+		if !ok {
+			return
+		}
+		var before int64
+		if q.Has("before") {
+			var err error
+			if before, err = strconv.ParseInt(q.Get("before"), 10, 64); err != nil || before <= 0 {
+				s.orgReply(w, 0, nil, appdir.ErrInvalid)
+				return
+			}
+		}
+		v, err := store.ConsoleActivity(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), before)
+		s.orgReply(w, http.StatusOK, v, err)
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/series", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := consoleQuery(w, r, "app", "revision", "window")
+		if !ok {
+			return
+		}
+		window := q.Get("window")
+		if window == "" {
+			window = "1h"
+		}
+		if _, known := telemetry.Windows[window]; !known {
+			s.orgReply(w, 0, nil, errors.Join(appdir.ErrInvalid, telemetry.ErrBadWindow))
+			return
+		}
+		// Authorize first: an unauthorized caller learns nothing about the time-series store.
+		scoped, err := store.ConsoleScope(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"))
+		if err != nil {
+			s.orgReply(w, 0, nil, err)
+			return
+		}
+		if s.series == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			reply(w, http.StatusServiceUnavailable, nil, "time series unavailable")
+			return
+		}
+		series, err := s.series.Series(r.Context(), telemetry.SeriesQuery{Org: r.PathValue("org"), App: scoped, Revision: q.Get("revision"), Window: window})
+		if err != nil {
+			s.log.Warn("time series read failed", "error", err)
+			w.Header().Set("Cache-Control", "no-store")
+			reply(w, http.StatusServiceUnavailable, nil, "time series unavailable")
+			return
+		}
+		s.orgReply(w, http.StatusOK, series, nil)
+	})
+}

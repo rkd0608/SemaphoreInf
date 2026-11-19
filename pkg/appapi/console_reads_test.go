@@ -1,0 +1,201 @@
+package appapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/telemetry"
+)
+
+// fakeConsole records what reached the store and answers with canned results.
+type fakeConsole struct {
+	scopeErr error
+	scoped   string
+	got      []string
+}
+
+func (f *fakeConsole) note(parts ...string) { f.got = append(f.got, strings.Join(parts, "|")) }
+
+func (f *fakeConsole) ConsoleScope(_ context.Context, token, org, app string) (string, error) {
+	f.note("scope", token, org, app)
+	return f.scoped, f.scopeErr
+}
+
+func (f *fakeConsole) ConsoleSummary(_ context.Context, token, org, app string) (appdir.ConsoleSummary, error) {
+	f.note("summary", token, org, app)
+	return appdir.ConsoleSummary{AppsServing: 2}, f.scopeErr
+}
+
+func (f *fakeConsole) ConsoleSessions(_ context.Context, token, org, app, state, cursor string) (appdir.ConsoleSessionPage, error) {
+	f.note("sessions", org, app, state, cursor)
+	if state == "bogus" {
+		return appdir.ConsoleSessionPage{}, appdir.ErrInvalid
+	}
+	return appdir.ConsoleSessionPage{Sessions: []appdir.ConsoleSession{}}, nil
+}
+
+func (f *fakeConsole) ConsoleSession(_ context.Context, token, org, app, session string) (appdir.ConsoleSession, error) {
+	f.note("session", org, app, session)
+	return appdir.ConsoleSession{}, appdir.ErrNotFound
+}
+
+func (f *fakeConsole) ConsoleActivity(_ context.Context, token, org, app string, before int64) (appdir.ConsoleActivityPage, error) {
+	f.note("activity", org, app, strings.Repeat("x", int(before%10)))
+	return appdir.ConsoleActivityPage{Events: []appdir.ConsoleEvent{}}, nil
+}
+
+func (f *fakeConsole) ConsoleWorkers(_ context.Context, token, org, app string) ([]appdir.ConsoleWorker, error) {
+	f.note("workers", org, app)
+	return []appdir.ConsoleWorker{{ID: "w1", Phase: "ready"}}, nil
+}
+
+func (f *fakeConsole) ConsoleWorker(_ context.Context, token, org, app, worker string) (appdir.ConsoleWorker, error) {
+	f.note("worker", org, app, worker)
+	return appdir.ConsoleWorker{ID: worker}, nil
+}
+
+type fakeSeries struct {
+	got telemetry.SeriesQuery
+	err error
+}
+
+func (f *fakeSeries) Series(_ context.Context, q telemetry.SeriesQuery) (telemetry.Series, error) {
+	f.got = q
+	return telemetry.Series{Window: q.Window, Step: 60, Buckets: []time.Time{}, Counts: map[string][]int{}}, f.err
+}
+
+func consoleHandler(t *testing.T, store *fakeConsole, series SeriesReader) http.Handler {
+	t.Helper()
+	srv, err := New(&fakeStore{}, admin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if series != nil {
+		srv.EnableConsoleSeries(series)
+	}
+	mux := http.NewServeMux()
+	srv.consoleReadRoutes(mux, store)
+	return mux
+}
+
+func TestConsoleRoutesPassScopeAndRefuseBadQueries(t *testing.T) {
+	store := &fakeConsole{}
+	h := consoleHandler(t, store, nil)
+	cases := []struct {
+		path string
+		want int
+		got  string
+	}{
+		{"/v1/orgs/o1/summary", 200, "summary|tok|o1|"},
+		{"/v1/orgs/o1/summary?app=voice", 200, "summary|tok|o1|voice"},
+		{"/v1/orgs/o1/sessions?state=live&cursor=abc", 200, "sessions|o1||live|abc"},
+		{"/v1/orgs/o1/sessions?state=bogus", 400, "sessions|o1||bogus|"},
+		{"/v1/orgs/o1/sessions/abc", 404, "session|o1||abc"},
+		{"/v1/orgs/o1/workers?app=voice", 200, "workers|o1|voice"},
+		{"/v1/orgs/o1/workers/w-9", 200, "worker|o1||w-9"},
+		{"/v1/orgs/o1/activity?before=13", 200, "activity|o1||xxx"},
+		// Refused before the store is asked.
+		{"/v1/orgs/o1/summary?app=Bad_Name", 400, ""},
+		{"/v1/orgs/o1/summary?app=a&app=b", 400, ""},
+		{"/v1/orgs/o1/summary?org=o2", 400, ""},
+		{"/v1/orgs/o1/sessions?state=live&limit=1000", 400, ""},
+		{"/v1/orgs/o1/activity?before=-1", 400, ""},
+		{"/v1/orgs/o1/activity?before=x", 400, ""},
+		{"/v1/orgs/o1/series?revision=../x", 400, ""},
+	}
+	for _, c := range cases {
+		store.got = nil
+		code, _, raw := call(t, h, http.MethodGet, c.path, "tok", nil)
+		if code != c.want {
+			t.Errorf("GET %s: %d, want %d: %s", c.path, code, c.want, raw)
+		}
+		if got := strings.Join(store.got, ","); got != c.got {
+			t.Errorf("GET %s reached the store as %q, want %q", c.path, got, c.got)
+		}
+	}
+}
+
+func TestConsoleSeriesAuthorizesFirstAndUsesTheScopedApp(t *testing.T) {
+	// Unauthorized callers learn nothing about the time-series store.
+	denied := &fakeConsole{scopeErr: appdir.ErrForbidden}
+	if code, _, raw := call(t, consoleHandler(t, denied, nil), http.MethodGet, "/v1/orgs/o1/series", "tok", nil); code != http.StatusForbidden {
+		t.Fatalf("forbidden caller got %d: %s", code, raw)
+	}
+	// Authorized, but no time-series store configured: 503, never a fabricated empty chart.
+	store := &fakeConsole{scoped: "voice"}
+	if code, _, _ := call(t, consoleHandler(t, store, nil), http.MethodGet, "/v1/orgs/o1/series", "tok", nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("no store: %d", code)
+	}
+	series := &fakeSeries{}
+	h := consoleHandler(t, store, series)
+	code, env, raw := call(t, h, http.MethodGet, "/v1/orgs/o1/series?window=24h&revision=rev_ab12", "tok", nil)
+	if code != http.StatusOK || series.got.App != "voice" || series.got.Org != "o1" || series.got.Window != "24h" || series.got.Revision != "rev_ab12" {
+		t.Fatalf("series %d %+v %s", code, series.got, raw)
+	}
+	if env.Data == nil {
+		t.Fatal("series body empty")
+	}
+	if code, _, _ := call(t, h, http.MethodGet, "/v1/orgs/o1/series?window=30d", "tok", nil); code != http.StatusBadRequest {
+		t.Fatalf("bad window: %d", code)
+	}
+	// The store failing is 503 with a fixed message (its error is logged, not returned).
+	series.err = errors.New("clickhouse: HTTP 500 (code 241): memory limit, query SELECT secret")
+	code, _, raw = call(t, h, http.MethodGet, "/v1/orgs/o1/series", "tok", nil)
+	if code != http.StatusServiceUnavailable || strings.Contains(raw, "secret") || strings.Contains(raw, "clickhouse") {
+		t.Fatalf("store failure %d: %s", code, raw)
+	}
+}
+
+func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
+	ctx := t.Context()
+	store := pilotTestStore(t)
+	const m = "../../infra/migrations/"
+	if err := store.Migrate(ctx, m+"0010_app_organizations.sql", m+"0019_app_organization_archive.sql", m+"0021_app_service_key_rotation_audit.sql",
+		m+"0022_app_service_key_permissions.sql", m+"0011_app_deployment_revisions.sql", m+"0024_app_revision_image_identity.sql",
+		m+"0012_local_rollout_workers.sql", m+"0017_app_session_grants.sql", m+"0027_app_artifact_preparation.sql", m+"0031_allocation_intent.sql",
+		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql"); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(store, admin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.EnableLocalOrganizations(bytes.Repeat([]byte{17}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	h := server.Handler()
+	newOrg := func(name string) (string, string) {
+		t.Helper()
+		owner, _, err := store.IssueLocalIdentity(ctx, name, name+"@example.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		org, err := store.CreateOrganization(ctx, owner, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return owner, org.ID
+	}
+	ownerA, orgA := newOrg("console-first")
+	ownerB, _ := newOrg("console-second")
+	for _, path := range []string{"summary", "sessions", "workers", "activity"} {
+		if code, _, raw := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/"+path, ownerA, nil); code != http.StatusOK {
+			t.Fatalf("owner GET %s: %d %s", path, code, raw)
+		}
+		if code, _, _ := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/"+path, ownerB, nil); code != http.StatusNotFound {
+			t.Fatalf("other owner GET %s: %d", path, code)
+		}
+		if code, _, _ := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/"+path, "", nil); code != http.StatusUnauthorized {
+			t.Fatalf("anonymous GET %s: %d", path, code)
+		}
+	}
+	if code, _, _ := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/series", ownerA, nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("series without ClickHouse: %d", code)
+	}
+}

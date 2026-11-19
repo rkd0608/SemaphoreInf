@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -211,5 +212,60 @@ func TestRealClickHouseCountsAResentBatchOnce(t *testing.T) {
 	}
 	if err := c.Ping(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRealClickHouseSeriesBucketsScopesAndZeroFills(t *testing.T) {
+	c := realClickHouse(t)
+	ctx := context.Background()
+	if err := c.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 19, 12, 30, 20, 0, time.UTC)
+	ev := func(id int64, ago time.Duration, kind, org, app, rev string) appdir.Event {
+		return appdir.Event{ID: id, At: now.Add(-ago), Kind: kind, TenantID: org, App: app, Revision: rev, Subject: "s", Fields: json.RawMessage(`{}`)}
+	}
+	batch := []appdir.Event{
+		ev(1, 10*time.Second, "session.ended", "org_a", "voice", "r1"), // current bucket
+		ev(2, 50*time.Second, "session.ended", "org_a", "voice", "r2"), // previous minute
+		ev(3, 59*time.Minute, "session.ended", "org_a", "voice", "r1"), // first bucket of 1h
+		ev(4, 61*time.Minute, "session.ended", "org_a", "voice", "r1"), // outside 1h
+		ev(5, 10*time.Second, "session.ended", "org_b", "voice", "r1"), // another organization
+		ev(6, 10*time.Second, "session.ended", "org_a", "other", "r1"),
+		ev(7, 10*time.Second, "secret.kind", "org_a", "voice", "r1"), // not a chart kind
+	}
+	for range 2 { // a re-sent batch counts once
+		if err := c.Insert(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := c.Series(ctx, SeriesQuery{Org: "org_a", App: "voice", Window: "1h", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := s.Counts["session.ended"]
+	if len(s.Buckets) != 60 || len(ended) != 60 || s.Step != 60 || !s.Buckets[59].Equal(time.Date(2026, 11, 19, 12, 30, 0, 0, time.UTC)) {
+		t.Fatalf("buckets %d step %d last %v", len(s.Buckets), s.Step, s.Buckets[len(s.Buckets)-1])
+	}
+	total := 0
+	for _, n := range ended {
+		total += n
+	}
+	if ended[59] != 1 || ended[58] != 1 || ended[0] != 1 || total != 3 || len(s.Counts["session.admitted"]) != 60 {
+		t.Fatalf("ended %v", ended)
+	}
+	if _, leaked := s.Counts["secret.kind"]; leaked {
+		t.Fatal("unlisted kind returned")
+	}
+	byRev, err := c.Series(ctx, SeriesQuery{Org: "org_a", App: "voice", Revision: "r2", Window: "6h", Now: now})
+	if err != nil || len(byRev.Buckets) != 72 || byRev.Counts["session.ended"][70] != 1 {
+		t.Fatalf("revision series %+v %v", byRev.Counts["session.ended"][70:], err)
+	}
+	// A hostile value is a parameter, not SQL.
+	if s, err := c.Series(ctx, SeriesQuery{Org: "org_a' OR '1'='1", Window: "7d", Now: now}); err != nil || s.Counts["session.ended"][len(s.Buckets)-1] != 0 {
+		t.Fatalf("injection attempt: %v", err)
+	}
+	if _, err := c.Series(ctx, SeriesQuery{Org: "org_a", Window: "30d"}); !errors.Is(err, ErrBadWindow) {
+		t.Fatalf("bad window: %v", err)
 	}
 }
