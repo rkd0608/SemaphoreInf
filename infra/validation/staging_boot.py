@@ -128,6 +128,8 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
                     "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
                     "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
                     "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
+                    # One-minute CloudWatch points, so short workload windows have data.
+                    "SEMA_EC2_DETAILED_MONITORING": "1",
                 },
                 "instance_hourly_cost_micros": inputs["worker_hourly_cost_micros"],
             }

@@ -34,6 +34,8 @@ resource "aws_instance" "service" {
   vpc_security_group_ids      = [local.database_clients[each.value.role]]
   iam_instance_profile        = aws_iam_instance_profile.service[each.value.role].name
   associate_public_ip_address = false
+  # One-minute CloudWatch points, so short workload windows have data (Plan 20).
+  monitoring = true
 
   metadata_options {
     http_tokens                 = "required"

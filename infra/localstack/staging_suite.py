@@ -16,11 +16,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
 import signal
 import subprocess
 import sys
 import time
-import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,8 +30,16 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "infra/validation"))
 
 from ec2_run import Shell, plan_digest, register  # noqa: E402
-from staging_target import StagingTarget  # noqa: E402
+from resilience import (  # noqa: E402
+    OfflineTooLong,
+    answer_within,
+    backoff,
+    connectivity_error,
+    credentials_expired,
+    wait_until_online,
+)
 from staging_boot import digest  # noqa: E402
+from staging_target import StagingTarget  # noqa: E402
 from staging_w0 import (  # noqa: E402
     RUNNER_CODE,
     StagingRun,
@@ -39,14 +47,14 @@ from staging_w0 import (  # noqa: E402
     temporary_aws_session,
     validate,
 )
-from workloads import FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
-
-# The public HTTPS and TURN client rules that admit only the operator's address.
-OPERATOR_RULES = [
-    "aws_vpc_security_group_ingress_rule.public_https",
-    'module.turn.aws_vpc_security_group_ingress_rule.clients["tcp"]',
-    'module.turn.aws_vpc_security_group_ingress_rule.clients["udp"]',
-]
+from workloads import (  # noqa: E402
+    FAULTS,
+    SUITE,
+    WORKLOADS,
+    aws_hint,
+    collect_launch_inputs,
+    run_suite,
+)
 
 # Every workload staging allows, steady first as the baseline. Faults staging cannot inject
 # (storage, registry and edge outages; simulated workers) are skipped if named.
@@ -69,14 +77,23 @@ def main():
         help="resume the run already up in --work: no create, no boot; tear down at the end",
     )
     parser.add_argument(
+        "--teardown-only",
+        action="store_true",
+        help="with --attach: run no workload, only the verified teardown",
+    )
+    parser.add_argument(
         "--workload",
         default="staging",
         help=f"'staging' ({','.join(STAGING)}) or a comma-separated list",
     )
     args = parser.parse_args()
     names = STAGING if args.workload == "staging" else args.workload.split(",")
+    if args.teardown_only and not args.attach:
+        parser.error("--teardown-only resumes a registered run: use it with --attach")
     if args.attach and args.workload == "staging":
         names = unfinished(args.work)
+    if args.teardown_only:
+        names = []
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}")
@@ -108,6 +125,12 @@ def main():
         parser.error("temporary AWS access points to the wrong account")
     if not sys.stdin.isatty():
         parser.error("use a local terminal for masked Auth0 input and browser sign-in")
+    # Every answer is asked for now, before anything is created, so no stray keypress during
+    # the run can answer a prompt.
+    try:
+        collect_launch_inputs(names)
+    except ValueError as error:
+        parser.error(str(error))
     registry = ROOT / "docs/context/CONTINUATION_STATE.json"
     work = args.work.resolve()
     if args.attach:
@@ -121,7 +144,7 @@ def main():
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
     staging = StagingTarget(runner)
-    attached = attach(runner, staging, mine[0], plan) if args.attach else None
+    attached = {}
 
     def interrupt(_number, _frame):
         raise KeyboardInterrupt("staging suite interrupted")
@@ -133,15 +156,22 @@ def main():
     try:
         if not args.attach:
             staging.up()
+        else:
+            # Inside the try: whatever happens while resuming, the teardown below still runs.
+            attached.update(attach(runner, staging, mine[0], plan))
+            if names:
+                attached["leftovers"] = staging.release_leftovers()
         run_suite(staging, names, outcome)
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
+    except OfflineTooLong as error:
+        outcome.update(status="offline", error=str(error)[-600:])
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
         print("staging: tearing down", file=sys.stderr, flush=True)
         with shielded_from_interrupts():
-            teardown = staging.down()
+            teardown = teardown_until_verified(staging)
     result = {
         "plan_sha256": plan_digest(plan),
         "run_id": plan["inputs"]["run_id"],
@@ -152,12 +182,20 @@ def main():
         **outcome,
         "teardown": teardown,
     }
-    if attached:
+    if args.attach:
         result["attached"] = attached
-    name = f"result-resumed-{started[11:19].replace(':', '')}.json" if args.attach else "result.json"
+    stamp = started[11:19].replace(":", "")
+    name = f"result-resumed-{stamp}.json" if args.attach else "result.json"
     (work / name).write_text(json.dumps(result, indent=2, default=str))
     if teardown["verified_empty"]:
         register(registry, plan, args.owner, resolved=True)
+    else:
+        print(
+            "staging: teardown is NOT verified; the run stays registered. Finish it with\n"
+            f"  staging_suite.py --plan {args.plan} --artifacts {args.artifacts} --work {work}"
+            f" --run --owner {args.owner} --attach --teardown-only",
+            file=sys.stderr,
+        )
     print(f"staging suite {outcome.get('status')}; teardown verified {teardown['verified_empty']}")
     print(f"result: {work / name}")
     raise SystemExit(0 if outcome.get("status") == "complete" and teardown["verified_empty"] else 1)
@@ -184,35 +222,25 @@ def set_aside_proofs(work):
             proof.rename(aside / proof.name)
 
 
-def public_address():
-    """This machine's public IPv4 address, as the edge rules see it."""
-    with urllib.request.urlopen("https://checkip.amazonaws.com", timeout=10) as reply:
-        return reply.read().decode().strip()
-
-
 def attach(runner, staging, registration, plan):
     """Pick up the run already up: its outputs, its deadline and the operator's address.
 
     The roles booted earlier, so nothing is created except moved operator rules. Terraform
     owns those rules, so the final destroy removes them with everything else.
     """
+    # The run is up: from here on, teardown owns everything, even if resuming fails.
     runner.apply_started = True
+    staging.started = True
     set_aside_proofs(runner.work)
     runner.outputs = {k: v["value"] for k, v in json.loads(runner.tf("output", "-json")).items()}
     deadline = datetime.fromisoformat(registration["deadline"])
     runner.deadline = time.monotonic() + (deadline - datetime.now(UTC)).total_seconds()
     runner.check_clock()
-    frozen, current = plan["inputs"]["terraform"]["operator_cidr"], f"{public_address()}/32"
-    moved = None
-    if current != frozen:
-        print(f"staging: moving the operator rules to {current}", file=sys.stderr, flush=True)
-        targets = [f"-target={rule}" for rule in OPERATOR_RULES]
-        runner.tf(
-            "apply", "-input=false", "-auto-approve", "-var-file=w0.tfvars.json",
-            f"-var=operator_cidr={current}", *targets,
-        )
-        moved = {"from": frozen, "to": current, "rules": OPERATOR_RULES}
-    staging.started = True
+    # Waiting for the network also moves the operator rules to a new public address.
+    wait_until_online(
+        staging.online, seconds_left=staging.seconds_left, log=suite_log, hint=aws_hint
+    )
+    moved, staging.address_moves = staging.address_moves or None, []
     staging.watcher.start()
     staging.metrics.start()
     changed = {
@@ -221,6 +249,88 @@ def attach(runner, staging, registration, plan):
         if name.startswith(RUNNER_CODE) and digest(ROOT / name) != pinned
     }
     return {"deadline": registration["deadline"], "operator_cidr": moved, "runner_code": changed}
+
+
+# A teardown that fails for a reason other than the connection or credentials is retried this
+# many times before the run is left registered for a person to finish.
+TEARDOWN_TRIES = 3
+
+
+def suite_log(message):
+    """One line of progress on stderr."""
+    print(f"staging: {message}", file=sys.stderr, flush=True)
+
+
+def teardown_until_verified(staging, *, pause=None, log=None, prompt=None):
+    """Tear down until the listings are empty; the run stays registered until then.
+
+    Before each attempt AWS must answer with working credentials: while it does not, this
+    waits with backoff and says how to sign in again. A failure caused by the connection or
+    credentials is retried as long as it takes; any other failure up to TEARDOWN_TRIES times.
+    Typing `later` stops, leaving the run registered for --attach --teardown-only; `keys`
+    enters fresh temporary credentials for this process when no profile can refresh them.
+    """
+    log = log or suite_log
+    pause = pause or answer_within
+    prompt = prompt or refresh_static_credentials
+    attempts, other_failures, wait_round = [], 0, 0
+    while True:
+        while problem := staging.aws_problem():
+            log(f"teardown waits: {problem}. {credential_hint(problem)}")
+            answer = pause(backoff(wait_round, first=10, most=120))
+            wait_round += 1
+            if answer == "later":
+                return deferred(attempts)
+            if answer == "keys":
+                prompt()
+        result = staging.down()
+        errors = result.get("errors") or []
+        attempts.append({"verified_empty": result["verified_empty"], "errors": errors[:5]})
+        if result["verified_empty"]:
+            return {**result, "attempts": attempts}
+        cause = staging.aws_problem() or any(
+            connectivity_error(e) or credentials_expired(e) for e in errors
+        )
+        if not cause:
+            other_failures += 1
+            if other_failures >= TEARDOWN_TRIES:
+                log(f"teardown failed {other_failures} times for a reason other than the network")
+                return {**result, "attempts": attempts}
+        wait = backoff(len(attempts) - 1, first=15, most=300)
+        log(f"teardown not verified ({len(errors)} errors); trying again in {wait:.0f} s")
+        if pause(wait) == "later":
+            return {**deferred(attempts), **result, "deferred": True}
+
+
+def deferred(attempts):
+    """A teardown the operator chose to finish later: unverified, so still registered."""
+    return {"verified_empty": False, "deferred": True, "attempts": attempts}
+
+
+def credential_hint(problem):
+    """How the operator gets working credentials back, without naming any value."""
+    if "credentials" not in problem:
+        return "Waiting for the network; press Enter to check now, or type later to stop."
+    profile = os.environ.get("AWS_PROFILE")
+    if profile:
+        return (
+            f"Run `aws login --profile {profile}` (or `aws sso login --profile {profile}`) in "
+            "another terminal; press Enter to check now, or type later to stop."
+        )
+    return (
+        "These are static temporary credentials: type keys to enter fresh ones (masked), "
+        "or later to stop and keep the run registered."
+    )
+
+
+def refresh_static_credentials():
+    """Read fresh temporary credentials into this process's environment only (masked)."""
+    values = {
+        name: getpass.getpass(f"{name}: ").strip()
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+    }
+    if all(values.values()):
+        os.environ.update(values)
 
 
 if __name__ == "__main__":

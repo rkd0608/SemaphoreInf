@@ -50,6 +50,10 @@ run "relay_edge_and_private_worker_path" {
   command = apply
 
   assert {
+    condition     = aws_instance.relay.monitoring
+    error_message = "The relay reports CloudWatch metrics every minute (Plan 20)."
+  }
+  assert {
     condition     = aws_route53_record.relay.zone_id == var.public_zone_id && aws_route53_record.relay.records == toset(["203.0.113.25"]) && aws_eip_association.relay.instance_id == aws_instance.relay.id
     error_message = "Public TURN must resolve to the relay's attached Elastic IP."
   }

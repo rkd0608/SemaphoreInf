@@ -67,6 +67,9 @@ type LaunchProfile struct {
 	// ICEUDPPort, when nonzero, is the worker UDP port published for a WebRTC app ICE. The
 	// worker security group admits it only from the media relay.
 	ICEUDPPort int `json:"ice_udp_port,omitempty"`
+	// DetailedMonitoring reports the worker's CloudWatch metrics every minute instead of every
+	// five (a small per-instance charge); staging turns it on to observe short runs.
+	DetailedMonitoring bool `json:"detailed_monitoring,omitempty"`
 }
 
 // Validate checks offline launch inputs before any credentials are loaded.
@@ -246,6 +249,9 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	}
 	if p.AvailabilityZone != "" {
 		form.Set("Placement.AvailabilityZone", p.AvailabilityZone)
+	}
+	if p.DetailedMonitoring {
+		form.Set("Monitoring.Enabled", "true")
 	}
 	// The root volume and network interface carry the same tags, so reconciliation can find
 	// any child that outlives the instance before it releases quota.

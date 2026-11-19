@@ -664,6 +664,7 @@ func ec2Launcher() (*ec2prov.Launcher, error) {
 		Profile: ec2WorkerProfile(region), ControlURL: os.Getenv("SEMA_EC2_CONTROL_URL"),
 		AgentPath: os.Getenv("SEMA_EC2_AGENT_PATH"), AgentSHA256: os.Getenv("SEMA_EC2_AGENT_SHA256"),
 		AppPort: appPort, IngressPort: ingressPort, ICEUDPPort: icePort,
+		DetailedMonitoring: os.Getenv("SEMA_EC2_DETAILED_MONITORING") == "1",
 	})
 }
 

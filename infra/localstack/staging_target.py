@@ -19,15 +19,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
 import target as caps
+from resilience import connectivity_error, credentials_expired
 from target import Unsupported
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +43,22 @@ SERVICE_UNIT, RELAY_UNIT = "sema-stage.service", "sema-turn.service"
 SERVICE_METRICS_PORT = 9100
 # The services and the relay, by the component names workloads use on every target.
 SERVICES = ("api", "gateway-a", "gateway-b", "controller")
+# The public HTTPS and TURN client rules that admit only the operator's address.
+OPERATOR_RULES = [
+    "aws_vpc_security_group_ingress_rule.public_https",
+    'module.turn.aws_vpc_security_group_ingress_rule.clients["tcp"]',
+    'module.turn.aws_vpc_security_group_ingress_rule.clients["udp"]',
+]
+# Run time kept back for a verified teardown, which takes about 20 minutes.
+TEARDOWN_RESERVE_S = 30 * 60
+# How long a resumed run waits for the apps an earlier attempt left to release their workers.
+LEFTOVER_RELEASE_S = 300
+
+
+def public_address():
+    """This machine's public IPv4 address, as the edge rules see it."""
+    with urllib.request.urlopen("https://checkip.amazonaws.com", timeout=10) as reply:
+        return reply.read().decode().strip()
 
 
 def free_port() -> int:
@@ -246,6 +266,9 @@ class StagingTarget:
         self.watcher = WorkerWatcher(self)
         self.metrics = Metrics(self)
         self.started = False
+        # The address the edge rules admit now; a resumed run may have moved them.
+        self.operator_cidr = runner.inputs["terraform"].get("operator_cidr", "")
+        self.address_moves: list[dict] = []
 
     # -- lifecycle -------------------------------------------------------------------------
     def up(self):
@@ -365,6 +388,21 @@ class StagingTarget:
         """The systemd unit that runs a component."""
         return RELAY_UNIT if component == caps.RELAY else SERVICE_UNIT
 
+    def log_matches(self, component, text):
+        """The journal lines that contain text, searched on the host.
+
+        Systems Manager caps command output at 24 KB, so a tail of the journal can cut off the
+        one line a check needs; grep on the host returns only the matches.
+        """
+        unit = self.unit(component)
+        out = self.runner.ssm(
+            self.instance(component),
+            f"journalctl -u {unit} --no-pager -o cat | grep -F -- {shlex.quote(text)}"
+            " | tail -n 200 || true",
+            timeout=120,
+        )
+        return [line for line in out.splitlines() if text in line]
+
     def logs(self, component):
         """The component's journal for this run, from its host."""
         unit = self.unit(component)
@@ -436,6 +474,121 @@ class StagingTarget:
         """Managed services cannot be stopped."""
         raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
 
+    # -- the operator's own connection ----------------------------------------------------
+    def seconds_left(self):
+        """Run time left before the teardown reserve."""
+        return self.runner.deadline - time.monotonic() - TEARDOWN_RESERVE_S
+
+    def online(self):
+        """None when AWS and the API answer, or why not.
+
+        A new public address cannot reach the API (the edge admits only the operator's /32), so
+        once AWS answers the rules are moved to it before the API is tried. Any HTTP answer
+        from the API counts: only no answer at all means it is unreachable.
+        """
+        problem = self.aws_problem()
+        if problem:
+            return problem
+        try:
+            moved = self.ensure_operator_address()
+        except (urllib.error.URLError, OSError) as error:
+            return f"public address unknown: {str(error)[-120:]}"
+        if moved:
+            self.address_moves.append(moved)
+        try:
+            urllib.request.urlopen(self.origin + "/v1/auth/session", timeout=10).close()
+        except urllib.error.HTTPError:
+            pass  # 401 without a session: the API answered
+        except (urllib.error.URLError, OSError) as error:
+            return f"API unreachable: {str(error)[-120:]}"
+        return None
+
+    def aws_problem(self):
+        """None when AWS answers with working credentials, or why not."""
+        try:
+            self.runner.cloud.run(
+                ["aws", "sts", "get-caller-identity", "--output", "json"], timeout=30
+            )
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            text = str(error)
+            if credentials_expired(text):
+                return "AWS credentials expired"
+            if connectivity_error(text) or isinstance(error, subprocess.TimeoutExpired):
+                return "AWS unreachable"
+            return f"AWS refused the identity check: {text[-160:]}"
+        return None
+
+    def ensure_operator_address(self):
+        """Move the operator rules to this machine's address if it changed; return the move.
+
+        Terraform owns the rules, so the final destroy still removes them.
+        """
+        current = f"{public_address()}/32"
+        if current == self.operator_cidr:
+            return None
+        print(f"staging: moving the operator rules to {current}", file=sys.stderr, flush=True)
+        targets = [f"-target={rule}" for rule in OPERATOR_RULES]
+        self.runner.tf(
+            "apply",
+            "-input=false",
+            "-auto-approve",
+            "-var-file=w0.tfvars.json",
+            f"-var=operator_cidr={current}",
+            *targets,
+        )
+        moved = {"from": self.operator_cidr, "to": current, "rules": OPERATOR_RULES}
+        self.operator_cidr = current
+        return moved
+
+    def before_workload(self):
+        """Recheck the operator's address before each workload; report any move since the last."""
+        moved = self.ensure_operator_address()
+        if moved:
+            self.address_moves.append(moved)
+        moves, self.address_moves = self.address_moves, []
+        return {"operator_cidr": moves} if moves else {}
+
+    def release_leftovers(self):
+        """Suspend every app an interrupted attempt left running, and wait for its workers.
+
+        Two such apps held 2 of the 3 workers in the second staging run until suspended by
+        hand. Only this run's organizations are touched.
+        """
+        try:
+            orgs = self.api("org", "list")
+        except RuntimeError as error:
+            if "401" not in str(error):
+                raise
+            self.sign_in()
+            orgs = self.api("org", "list")
+        suspended, failed = [], []
+        for org in rows(orgs):
+            if not str(org.get("name", "")).startswith(self.run_id):
+                continue
+            for app in rows(self.api("app", "list", "--org", org["id"])):
+                name = app.get("app") or app.get("name")
+                if not name or app.get("admission_mode") == "suspended":
+                    continue
+                try:
+                    self.api("app", "suspend", "--org", org["id"], "--name", name)
+                    suspended.append(f"{org['id']}/{name}")
+                except RuntimeError as error:
+                    failed.append({"app": f"{org['id']}/{name}", "error": str(error)[-200:]})
+        deadline = time.monotonic() + LEFTOVER_RELEASE_S
+        live = self.live_allocations()
+        while live and time.monotonic() < deadline:
+            time.sleep(5)
+            live = self.live_allocations()
+        return {"suspended": suspended, "failed": failed, "still_live": live}
+
+    def live_allocations(self):
+        """Allocations still holding or starting a worker."""
+        return [
+            row["allocation_id"]
+            for row in self.allocations()
+            if row.get("state") in ("intent", "unknown", "running", "terminating")
+        ]
+
     # -- observation -----------------------------------------------------------------------
     def prometheus_url(self):
         """The local Prometheus that scrapes the staging services."""
@@ -473,3 +626,14 @@ class StagingTarget:
             "database": tf["postgres_instance_class"],
             "postgres": tf["postgres_version"],
         }
+
+
+def rows(data):
+    """The list in a CLI reply: the reply itself, or its one list field."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for value in data.values():
+            if isinstance(value, list):
+                return value
+    return []

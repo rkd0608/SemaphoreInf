@@ -96,6 +96,19 @@ class Target(Protocol):
     def logs(self, component: str) -> str | None:
         """A component's log, or None where the target cannot read it."""
 
+    def log_matches(self, component: str, text: str) -> list[str]:
+        """The lines of a component's log that contain text, searched where the log lives."""
+
+    # -- the operator's own connection ------------------------------------------------------
+    def online(self) -> str | None:
+        """None when the operator reaches the target (API and cloud), or why not."""
+
+    def seconds_left(self) -> float:
+        """Run time left for workloads before teardown must start."""
+
+    def before_workload(self) -> dict:
+        """Recheck what can change between workloads (the operator's address); report it."""
+
     # -- faults (each guarded by its capability) -------------------------------------------
     def kill(self, component: str) -> None:
         """Kill a platform component at once."""

@@ -33,7 +33,14 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import target  # noqa: E402
-from workloads import FAULTS, MORE_FAULTS, SUITE, WORKLOADS, run_suite  # noqa: E402
+from workloads import (  # noqa: E402
+    FAULTS,
+    MORE_FAULTS,
+    SUITE,
+    WORKLOADS,
+    collect_launch_inputs,
+    run_suite,
+)
 
 HOSTNAME = "api.sema.localhost"
 # A gateway stop as on staging (ADR-094): readiness fails for two edge checks, then live
@@ -724,6 +731,24 @@ class Stack:
         path = self.dir / "logs" / f"{component}.log"
         return path.read_text() if path.exists() else None
 
+    def log_matches(self, component, text):
+        """The lines of a platform process's log that contain text."""
+        log = self.logs(component) or ""
+        return [line for line in log.splitlines() if text in line]
+
+    # The local stack runs on this machine: it is never offline and has no run deadline.
+    def online(self):
+        """None: the local stack needs no network."""
+        return None
+
+    def seconds_left(self):
+        """No deadline locally."""
+        return float("inf")
+
+    def before_workload(self):
+        """Nothing to recheck locally."""
+        return {}
+
     def running(self, component):
         """Whether a platform process is running."""
         process = self.processes.get(component)
@@ -966,6 +991,11 @@ def main():
         raise SystemExit("run from a terminal: the Auth0 secret is typed at a masked prompt")
     else:
         auth0 = auth0_inputs()
+        # Every answer a workload needs is asked for now, never mid-run.
+        try:
+            collect_launch_inputs(names)
+        except ValueError as error:
+            parser.error(str(error))
     run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
     stack = Stack(run_id)
 

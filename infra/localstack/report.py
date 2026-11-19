@@ -31,8 +31,77 @@ def scalar(rows):
     return round(sum(values), 6) if values else None
 
 
+# Samples just before the window give each series its starting value.
+LOOKBACK_S = 120
+
+
+def window_samples(stack, selector, start, end):
+    """Every raw sample of selector from LOOKBACK_S before start to end, per series."""
+    seconds = max(1, int((end - start).total_seconds())) + LOOKBACK_S
+    rows = prometheus(stack, f"{selector}[{seconds}s]", end.timestamp())
+    return [
+        (row.get("metric", {}), [(float(t), float(v)) for t, v in row.get("values", [])])
+        for row in rows
+    ]
+
+
+def counter_delta(points, start):
+    """The exact increase of one counter series over the window, counting resets.
+
+    The baseline is the last sample at or before start; a series first seen inside the window
+    started from zero (the client creates it at its first increment). A drop is a restart, so
+    the counter counted its new value from zero. Prometheus's increase() instead extrapolates
+    to the window's edges, which turns 3 sessions into 3.04.
+    """
+    before = [v for t, v in points if t <= start]
+    inside = [v for t, v in points if t > start]
+    previous, delta = (before[-1] if before else 0.0), 0.0
+    for value in inside:
+        delta += value - previous if value >= previous else value
+        previous = value
+    return delta
+
+
+def exact_increase(stack, selector, start, end, by=None):
+    """Sum of exact counter deltas over the window, optionally grouped by one label."""
+    totals = {}
+    for labels, points in window_samples(stack, selector, start, end):
+        key = labels.get(by, "") if by else ""
+        totals[key] = totals.get(key, 0.0) + counter_delta(points, start.timestamp())
+    return totals
+
+
+def bucket_quantile(q, buckets):
+    """histogram_quantile over exact cumulative bucket counts {upper bound: count}."""
+    bounds = sorted(buckets)
+    # Cumulative counts never fall; exact deltas of lazily created series can, so smooth them.
+    cumulative, highest = {}, 0.0
+    for bound in bounds:
+        highest = max(highest, buckets[bound])
+        cumulative[bound] = highest
+    if not bounds or highest <= 0:
+        return None
+    rank = q * cumulative[bounds[-1]]
+    lower_bound, lower_count = 0.0, 0.0
+    for bound in bounds:
+        count = cumulative[bound]
+        if count >= rank:
+            if bound == float("inf"):
+                return lower_bound  # in the open top bucket: its lower edge, as Prometheus does
+            width = count - lower_count
+            return lower_bound + (bound - lower_bound) * (
+                (rank - lower_count) / width if width else 0
+            )
+        lower_bound, lower_count = bound, count
+    return None
+
+
 def platform_metrics(stack, start, end):
-    """Summarize every semaphore_* series over the window, by its declared type."""
+    """Summarize every semaphore_* series over the window, by its declared type.
+
+    Counts are exact deltas between raw samples, not extrapolated rates, so a histogram's
+    count is a whole number of observations.
+    """
     if stack.prometheus_url() is None:
         return None
     seconds = max(1, int((end - start).total_seconds()))
@@ -43,24 +112,23 @@ def platform_metrics(stack, start, end):
             continue
         kind = entries[0]["type"]
         if kind == "histogram":
-            count = scalar(prometheus(stack, f"sum(increase({name}_count[{window}]))", at))
+            count = round(sum(exact_increase(stack, f"{name}_count", start, end).values()), 6)
             row = {"type": kind, "count": count}
             if count:
+                buckets = {
+                    float(le): total
+                    for le, total in exact_increase(
+                        stack, f"{name}_bucket", start, end, by="le"
+                    ).items()
+                    if le
+                }
                 for q in (0.5, 0.95, 0.99):
-                    row[f"p{int(q * 100)}"] = scalar(
-                        prometheus(
-                            stack,
-                            f"histogram_quantile({q}, "
-                            f"sum by (le) (increase({name}_bucket[{window}])))",
-                            at,
-                        )
-                    )
+                    value = bucket_quantile(q, buckets)
+                    row[f"p{int(q * 100)}"] = None if value is None else round(value, 6)
             summary[name] = row
         elif kind == "counter":
-            summary[name] = {
-                "type": kind,
-                "increase": scalar(prometheus(stack, f"sum(increase({name}[{window}]))", at)),
-            }
+            total = exact_increase(stack, name, start, end).get("")
+            summary[name] = {"type": kind, "increase": None if total is None else round(total, 6)}
         else:
             summary[name] = {
                 "type": kind,

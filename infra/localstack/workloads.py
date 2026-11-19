@@ -93,12 +93,18 @@ class Suite:
 class Run:
     """One workload's app, keys, load runs and timing window."""
 
-    def __init__(self, suite, name, outcome, *, org=None, app=None):
-        """Bind the workload to the suite, an organization and its output directory."""
+    def __init__(self, suite, name, outcome, *, org=None, app=None, attempt=1):
+        """Bind the workload to the suite, an organization and its output directory.
+
+        A retry (attempt 2) gets its own directory and app, so nothing of the first attempt
+        is reused or overwritten.
+        """
         self.suite, self.stack, self.name, self.outcome = suite, suite.stack, name, outcome
-        self.dir = self.stack.dir / name
+        suffix = "" if attempt == 1 else f"-attempt{attempt}"
+        self.dir = self.stack.dir / f"{name}{suffix}"
         self.dir.mkdir(exist_ok=True)
-        self.app = app or re.sub(r"[^a-z0-9]", "", name)[:20] or "app"
+        base = re.sub(r"[^a-z0-9]", "", name) or "app"
+        self.app = app or (base[:20] if attempt == 1 else f"{base[:18]}r{attempt}")
         self.keys, self._org = {}, org
         self.kind = "websocket"
 
@@ -364,6 +370,19 @@ class Run:
 
 
 # -- workloads ------------------------------------------------------------------------------
+
+
+def needs(*capabilities):
+    """Declare the fault capabilities a workload needs.
+
+    The suite then skips it on a target without them before touching that target at all.
+    """
+
+    def mark(workload):
+        workload.needs = frozenset(capabilities)
+        return workload
+
+    return mark
 
 
 def steady(run):
@@ -729,15 +748,11 @@ def console(run):
         )
     print(
         "\nThe console is open in the test Chrome profile. Sign in, browse the pages, then"
-        "\npress Enter here to finish (or wait 15 minutes).\n",
+        "\ntype done and press Enter here to finish (or wait 15 minutes).\n",
         flush=True,
     )
-    import select
-
     started = time.monotonic()
-    ready, _, _ = select.select([sys.stdin], [], [], 900)
-    if ready:
-        sys.stdin.readline()
+    run.outcome["manual_review"] = wait_for_done(900)
     run.outcome["manual_review_s"] = round(time.monotonic() - started, 1)
 
 
@@ -775,14 +790,40 @@ class Journey:
         log(f"  {'PASS' if condition else 'FAIL'} {name}")
 
 
+SECOND_EMAIL = "SEMA_LOCAL_SECOND_EMAIL"
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Workloads that need answers from the person running the suite.
+NEEDS_SECOND_PERSON = frozenset({"team"})
+
+
+def collect_launch_inputs(names, ask=input, interactive=None):
+    """Ask now, at launch, for everything the named workloads will need from the person.
+
+    The team journey's second user's email used to be asked mid-run, and a stray Enter
+    answered it. It is read once here, checked, and kept in this process's environment.
+    Raises ValueError when an answer is missing or malformed.
+    """
+    if not NEEDS_SECOND_PERSON & set(names) or EMAIL.match(os.environ.get(SECOND_EMAIL, "")):
+        return
+    if os.environ.get(SECOND_EMAIL):
+        raise ValueError(f"{SECOND_EMAIL} is not an email address")
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    if not interactive:
+        raise ValueError(f"the team journey needs {SECOND_EMAIL} (the second test user's email)")
+    for _ in range(3):
+        email = ask("Second Auth0 test user's verified email (for the team journey): ").strip()
+        if EMAIL.match(email):
+            os.environ[SECOND_EMAIL] = email
+            return
+        print("That is not an email address.", flush=True)
+    raise ValueError("no valid email for the team journey's second user")
+
+
 def second_person(stack):
     """Sign in the second test user in their own CLI profile and Chrome profile."""
-    email = (
-        os.environ.get("SEMA_LOCAL_SECOND_EMAIL")
-        or input("Second Auth0 test user's verified email: ").strip()
-    )
-    if not email:
-        raise RuntimeError("the team journey needs a second Auth0 test user")
+    email = os.environ.get(SECOND_EMAIL, "")
+    if not EMAIL.match(email):
+        raise RuntimeError(f"the team journey needs {SECOND_EMAIL}, collected at launch")
     env = stack.cli_env(profile="second")
     print("\nA second Chrome window opens. Sign in there as the SECOND test user.\n", flush=True)
     stack.sign_in(env)
@@ -1080,6 +1121,7 @@ def classify(sessions, fault_at, recovered_at=None):
     return out
 
 
+@needs(caps.KILL_WORKER)
 def worker_kill(run):
     """Lose one of two workers mid-load; sessions on it end, a replacement is started."""
     require(run.stack, caps.KILL_WORKER)
@@ -1111,6 +1153,7 @@ def worker_kill(run):
     j.expect("sessions requested after the fault are served", set(after) <= {"ok"}, after)
 
 
+@needs(caps.RESTART_GATEWAY)
 def gateway_restart(run):
     """Kill one of two gateways mid-load, restart it 8 s later."""
     require(run.stack, caps.RESTART_GATEWAY)
@@ -1137,6 +1180,7 @@ def gateway_restart(run):
     j.expect("the restarted gateway is running", run.stack.running(caps.GATEWAY))
 
 
+@needs(caps.RESTART_CONTROLLER)
 def controller_restart(run):
     """Kill the controller two seconds into a burst and restart it five seconds later."""
     require(run.stack, caps.RESTART_CONTROLLER)
@@ -1171,8 +1215,10 @@ def controller_restart(run):
     created = app_allocations(run)
     cap = min(4, run.stack.max_workers)
     j.expect(f"the fleet never exceeds the app's {cap} workers", created <= cap, created)
-    log = run.stack.logs(caps.CONTROLLER) or ""
-    epochs = re.findall(r"controller joined .*epoch=(\d+)", log)
+    # Only the join lines, found where the log lives: a tail through Systems Manager is capped
+    # at 24 KB and cut off the restart's line on staging.
+    joins = run.stack.log_matches(caps.CONTROLLER, "controller joined")
+    epochs = [m.group(1) for line in joins if (m := re.search(r"epoch\W{1,3}(\d+)", line))]
     j.expect(
         "the restarted controller joins a new epoch",
         len(epochs) >= 2 and epochs[-1] != epochs[0],
@@ -1180,6 +1226,7 @@ def controller_restart(run):
     )
 
 
+@needs(caps.RESTART_DATABASE)
 def postgres_restart(run):
     """Restart PostgreSQL mid-load; the platform rides through and recovers."""
     require(run.stack, caps.RESTART_DATABASE)
@@ -1218,6 +1265,7 @@ def live_allocations(run):
     return app_allocations(run, states=("intent", "running", "unknown", "terminating"))
 
 
+@needs(caps.SIMULATED_WORKERS)
 def ec2_timing(run):
     """Workers boot for 20 s and the listing lags 5 s, as on a cloud; nothing is lost or doubled."""
     j = Journey(run)
@@ -1257,6 +1305,7 @@ def ec2_timing(run):
         with_controller(run.stack)
 
 
+@needs(caps.SIMULATED_WORKERS)
 def never_enroll(run):
     """Workers never enroll (the first W0 run's failure): reported, bounded, then recovered."""
     j = Journey(run)
@@ -1311,6 +1360,7 @@ def never_enroll(run):
     run.end()
 
 
+@needs(caps.OUTAGE_STORAGE)
 def storage_outage(run):
     """Object storage down: an artifact upload is refused clearly, then succeeds after."""
     require(run.stack, caps.OUTAGE_STORAGE)
@@ -1342,6 +1392,7 @@ def storage_outage(run):
     run.end()
 
 
+@needs(caps.OUTAGE_REGISTRY)
 def registry_outage(run):
     """Image registry down: publishing is refused clearly, then succeeds after."""
     require(run.stack, caps.OUTAGE_REGISTRY)
@@ -1370,6 +1421,7 @@ def registry_outage(run):
     run.end()
 
 
+@needs(caps.OUTAGE_EDGE)
 def edge_outage(run):
     """The public edge is down for 5 s mid-load: sessions resume once it returns."""
     require(run.stack, caps.OUTAGE_EDGE)
@@ -1393,6 +1445,7 @@ def edge_outage(run):
     j.expect("sessions requested after the edge returns are served", set(after) <= {"ok"}, after)
 
 
+@needs(caps.RESTART_RELAY)
 def turn_outage(run):
     """The TURN relay is down: browser sessions are refused clearly, then served after."""
     require(run.stack, caps.RESTART_RELAY)
@@ -1458,48 +1511,146 @@ MORE_FAULTS = [
 
 
 def run_suite(stack, names, outcome):
-    """Run each named workload in order behind one sign-in; fill outcome in place."""
-    from report import write_report
-    from stack import log, shielded
+    """Run each named workload in order behind one sign-in; fill outcome in place.
+
+    Before each workload the operator's connection is checked: while the API or the cloud is
+    unreachable the suite waits instead of failing workloads, up to the target's deadline. A
+    workload that failed because of the connection runs once more, as a fresh attempt.
+    """
+    from stack import log
 
     suite = Suite(stack)
     outcome.update(status="running", workloads={})
     for name in names:
         result = {"status": "running", "steps": {}}
         outcome["workloads"][name] = result
-        run = Run(suite, name, result)
-        sampler = stack.sampler()
-        stack.reset_database_statistics()
-        if sampler is not None:
-            sampler.start()
-        log(f"workload {name} starting")
-        try:
-            suite.refresh()
-            WORKLOADS[name](run)
-            result["status"] = "complete"
-        except Unsupported as reason:
-            result.update(status="skipped", reason=str(reason))
+        missing = sorted(getattr(WORKLOADS[name], "needs", frozenset()) - stack.faults)
+        if missing:
+            # Decided before anything touches the target: a shared one is never disturbed.
+            reason = f"the {stack.name} target does not allow {', '.join(missing)}"
+            result.update(status="skipped", reason=reason)
             log(f"workload {name} skipped: {reason}")
-        except KeyboardInterrupt:
-            result["status"] = "interrupted"
-            raise
-        except Exception as error:
-            result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
-            log(f"workload {name} failed: {result['error']}")
-        finally:
-            if sampler is not None:
-                result.update(sampler.stop())
-            with shielded():
-                if "window" in result:
-                    try:
-                        result["report"] = write_report(stack, result, run.dir, name)
-                    except Exception as error:
-                        result["report_error"] = f"{type(error).__name__}: {error}"
-                try:
-                    run.release()
-                except Exception as error:
-                    result["release_error"] = f"{type(error).__name__}: {error}"
-        log(f"workload {name} {result['status']}")
+            continue
+        result.update(prepare_workload(stack))
+        run_workload(suite, stack, name, result, attempt=1)
+        if result["status"] == "failed" and connection_failure(stack, result):
+            log(f"workload {name} failed on the connection; running it once more")
+            first = {k: v for k, v in result.items() if k != "attempts"}
+            retry = {"status": "running", "steps": {}, **prepare_workload(stack)}
+            run_workload(suite, stack, name, retry, attempt=2)
+            result.clear()
+            result.update(retry, attempts=[first])
     # A skipped workload is one the target does not allow (a fault on a shared environment).
     statuses = {w["status"] for w in outcome["workloads"].values()} - {"skipped"}
     outcome["status"] = "complete" if statuses <= {"complete"} else "partial"
+
+
+def aws_hint(reason):
+    """What the operator can do about an offline reason, if anything."""
+    if "credentials" in reason:
+        return (
+            "AWS credentials expired: run `aws login` (or refresh the AWS_PROFILE session) in "
+            "another terminal; the run continues by itself once they work."
+        )
+    return None
+
+
+def prepare_workload(stack):
+    """Wait until the operator reaches the target, then recheck it before a workload.
+
+    Returns what to record (an offline wait, a moved operator address); raises OfflineTooLong
+    at the target's deadline.
+    """
+    from resilience import wait_until_online
+    from stack import log
+
+    waited = wait_until_online(
+        stack.online, seconds_left=stack.seconds_left, log=log, hint=aws_hint
+    )
+    record = stack.before_workload() or {}
+    if waited >= 1:
+        record["waited_offline_s"] = round(waited, 1)
+    return record
+
+
+def connection_failure(stack, result):
+    """Whether a failed workload failed on the operator's connection, not the platform."""
+    from resilience import connectivity_error, credentials_expired
+
+    text = result.get("error", "")
+    return stack.online() is not None or connectivity_error(text) or credentials_expired(text)
+
+
+def run_workload(suite, stack, name, result, *, attempt):
+    """Run one workload attempt into result, with its report and release."""
+    from report import write_report
+    from resilience import OfflineTooLong
+    from stack import log, shielded
+
+    run = Run(suite, name, result, attempt=attempt)
+    sampler = stack.sampler()
+    stack.reset_database_statistics()
+    if sampler is not None:
+        sampler.start()
+    log(f"workload {name} starting" + (f" (attempt {attempt})" if attempt > 1 else ""))
+    try:
+        suite.refresh()
+        WORKLOADS[name](run)
+        result["status"] = "complete"
+    except Unsupported as reason:
+        result.update(status="skipped", reason=str(reason))
+        log(f"workload {name} skipped: {reason}")
+    except (KeyboardInterrupt, OfflineTooLong):
+        result["status"] = "interrupted"
+        raise
+    except Exception as error:
+        result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
+        log(f"workload {name} failed: {result['error']}")
+    finally:
+        if sampler is not None:
+            result.update(sampler.stop())
+        with shielded():
+            if "window" in result:
+                try:
+                    result["report"] = write_report(stack, result, run.dir, name)
+                except Exception as error:
+                    result["report_error"] = f"{type(error).__name__}: {error}"
+            try:
+                run.release()
+            except Exception as error:
+                result["release_error"] = f"{type(error).__name__}: {error}"
+    log(f"workload {name} {result['status']}")
+
+
+def wait_for_done(seconds, stream=None, clock=time.monotonic):
+    """Wait until the person types done, or seconds pass; return which.
+
+    Keys pressed before the prompt are discarded, and any other line is ignored, so a stray
+    Enter cannot end the step. The descriptor is read directly: a buffered readline would
+    hold lines typed ahead where select cannot see them.
+    """
+    import select
+
+    stream = stream or sys.stdin
+    fd = stream.fileno()
+    if stream.isatty():
+        import termios
+
+        termios.tcflush(fd, termios.TCIFLUSH)
+    deadline, pending = clock() + seconds, ""
+    while True:
+        while "\n" in pending:
+            line, pending = pending.split("\n", 1)
+            if line.strip().lower() == "done":
+                return "done"
+            print("Type done to finish.", flush=True)
+        left = deadline - clock()
+        if left <= 0:
+            return "timed_out"
+        ready, _, _ = select.select([fd], [], [], left)
+        if not ready:
+            return "timed_out"
+        chunk = os.read(fd, 1024)
+        if not chunk:
+            return "done" if pending.strip().lower() == "done" else "input_closed"
+        pending += chunk.decode(errors="replace")

@@ -131,6 +131,10 @@ run "gateway_leaves_the_balancer_before_it_stops" {
     ]) && alltrue([for group in aws_lb_target_group.service : group.health_check[0].interval == 5 && group.health_check[0].timeout == 2 && group.health_check[0].unhealthy_threshold == 2 && group.health_check[0].healthy_threshold == 2])
     error_message = "ADR-094: gateways are checked at /readyz every 5 s (2 s timeout, threshold 2) and drained for 30 s."
   }
+  assert {
+    condition     = alltrue([for host in aws_instance.service : host.monitoring])
+    error_message = "Service hosts report CloudWatch metrics every minute (Plan 20)."
+  }
 }
 
 run "single_gateway_has_one_target" {

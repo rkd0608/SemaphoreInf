@@ -205,13 +205,27 @@ def test_operator_script_passes_an_allowed_call_to_the_local_api():
 def test_a_resumed_run_picks_up_the_workloads_not_yet_complete(tmp_path):
     import staging_suite
 
-    (tmp_path / "result.json").write_text(json.dumps({"workloads": {
-        "steady-reuse": {"status": "complete"}, "rollout": {"status": "failed"},
-        "storage-outage": {"status": "skipped"},
-    }}))
-    (tmp_path / "result-resumed-1830.json").write_text(json.dumps({"workloads": {
-        "rollout": {"status": "complete"}, "tenants": {"status": "failed"},
-    }}))
+    (tmp_path / "result.json").write_text(
+        json.dumps(
+            {
+                "workloads": {
+                    "steady-reuse": {"status": "complete"},
+                    "rollout": {"status": "failed"},
+                    "storage-outage": {"status": "skipped"},
+                }
+            }
+        )
+    )
+    (tmp_path / "result-resumed-1830.json").write_text(
+        json.dumps(
+            {
+                "workloads": {
+                    "rollout": {"status": "complete"},
+                    "tenants": {"status": "failed"},
+                }
+            }
+        )
+    )
     names = staging_suite.unfinished(tmp_path)
     assert names[0] == "cold-start" and "rollout" not in names and "tenants" in names
     assert "steady-reuse" not in names and names[-1] == "turn-outage"
@@ -227,3 +241,95 @@ def test_a_resumed_run_sets_the_earlier_image_proofs_aside(tmp_path):
     assert (tmp_path / "attempt-2" / "s5-x-websocket-proof.json").exists()
     staging_suite.set_aside_proofs(tmp_path)
     assert not (tmp_path / "attempt-3").exists()
+
+
+def test_log_matches_greps_on_the_host_and_quotes_the_text(staging):
+    staging.runner.ssm = lambda instance, command, timeout=900: (
+        staging.runner.calls.append(("ssm", instance, command))
+        or 'msg="controller joined" epoch=3\nnoise\nmsg="controller joined" epoch=4\n'
+    )
+    lines = staging.log_matches(target.CONTROLLER, "controller joined")
+    assert lines == ['msg="controller joined" epoch=3', 'msg="controller joined" epoch=4']
+    command = staging.runner.calls[-1][2]
+    assert "grep -F -- 'controller joined'" in command and "tail -n 5000" not in command
+    staging.log_matches(target.CONTROLLER, "it's; rm -rf /")
+    assert "'it'\"'\"'s; rm -rf /'" in staging.runner.calls[-1][2]
+
+
+class Cloud:
+    """The runner's command runner: STS answers as told."""
+
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), []
+
+    def run(self, argv, *, stdin=None, timeout=600):
+        self.calls.append(argv)
+        reply = self.replies.pop(0) if self.replies else "{}"
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def test_online_moves_the_operator_rules_before_trying_the_api(staging, monkeypatch):
+    import staging_target
+
+    runner = staging.runner
+    runner.cloud = Cloud(["{}"])
+    runner.tf = lambda *args: runner.calls.append(("tf", *args)) or ""
+    staging.operator_cidr = "198.51.100.1/32"
+    monkeypatch.setattr(staging_target, "public_address", lambda: "203.0.113.9")
+    opened = []
+
+    class Reply:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        staging_target.urllib.request, "urlopen", lambda url, timeout: opened.append(url) or Reply()
+    )
+    assert staging.online() is None
+    applied = next(c for c in runner.calls if c[0] == "tf")
+    assert "-var=operator_cidr=203.0.113.9/32" in applied
+    assert all(f"-target={rule}" in applied for rule in staging_target.OPERATOR_RULES)
+    assert opened == ["https://api.example.test/v1/auth/session"]
+    # The move is reported once, with the next workload.
+    assert staging.before_workload()["operator_cidr"][0]["to"] == "203.0.113.9/32"
+    assert staging.before_workload() == {}
+    # Expired credentials and no network are told apart; the API is not tried without AWS.
+    runner.cloud = Cloud([RuntimeError("aws sts failed: ExpiredToken")])
+    assert staging.online() == "AWS credentials expired"
+    runner.cloud = Cloud([RuntimeError("aws sts failed: Could not connect to the endpoint URL")])
+    assert staging.online() == "AWS unreachable"
+    assert len(opened) == 1
+
+
+def test_resuming_suspends_only_this_runs_leftover_apps(staging, monkeypatch):
+    import staging_target
+
+    monkeypatch.setattr(staging_target, "LEFTOVER_RELEASE_S", 1)
+    asked = []
+    replies = {
+        ("org", "list"): [
+            {"id": "org_a", "name": "s5-test"},
+            {"id": "org_b", "name": "s5-test-outsider"},
+            {"id": "org_x", "name": "someone-else"},
+        ],
+        ("app", "list", "--org", "org_a"): [{"app": "tenants", "admission_mode": "open"}],
+        ("app", "list", "--org", "org_b"): {
+            "items": [{"app": "done", "admission_mode": "suspended"}]
+        },
+    }
+
+    def api(*args, env=None):
+        asked.append(args)
+        if args[:2] == ("app", "suspend"):
+            return {}
+        return replies[args]
+
+    monkeypatch.setattr(staging, "api", api)
+    ledger = iter([[{"allocation_id": "a1", "state": "running"}], []])
+    monkeypatch.setattr(staging, "allocations", lambda: next(ledger, []))
+    monkeypatch.setattr(staging_target.time, "sleep", lambda s: None)
+    result = staging.release_leftovers()
+    assert result == {"suspended": ["org_a/tenants"], "failed": [], "still_live": []}
+    assert ("app", "list", "--org", "org_x") not in asked

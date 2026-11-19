@@ -556,3 +556,28 @@ func TestLauncherUserDataPublishesTheICEPortOnlyWhenConfigured(t *testing.T) {
 		}
 	}
 }
+
+// Plan 20: a staging worker reports CloudWatch metrics every minute when the profile asks.
+func TestLauncherEnablesDetailedMonitoringOnlyWhenAsked(t *testing.T) {
+	for _, detailed := range []bool{false, true} {
+		profile := launchProfile()
+		profile.DetailedMonitoring = detailed
+		l, err := NewLauncher(profile, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: launcherKey, SecretAccessKey: launcherSecret, SessionToken: launcherToken}, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := &ec2Stub{reply: func(url.Values) (int, string, error) {
+			return 200, "<RunInstancesResponse><instancesSet><item><instanceId>i-0123456789abcdef0</instanceId></item></instancesSet></RunInstancesResponse>", nil
+		}}
+		l.http.Transport = stub
+		if _, err := l.CreatePreparedRevision(t.Context(), preparedRequest(t)); err != nil {
+			t.Fatal(err)
+		}
+		got := stub.requests[0].Get("Monitoring.Enabled")
+		if (detailed && got != "true") || (!detailed && got != "") {
+			t.Fatalf("detailed=%v: Monitoring.Enabled=%q", detailed, got)
+		}
+	}
+}
