@@ -88,3 +88,88 @@ when its acceptance passes.
 3. With load running, kill a gateway and a worker serving load: new sessions keep landing, the
    replacement starts, nothing is double-billed.
 4. Burst from 0 to 50 sessions: each is served or told when capacity comes.
+
+## Console design (user review, 2026-11-18)
+
+The console must answer three questions at a glance, for a team running several apps, images
+and revisions at once:
+
+1. **Are people getting a good experience right now?** Sessions served, waiting and refused;
+   first-output and turn latency; stalls.
+2. **Is the fleet healthy and right-sized?** Workers and GPUs by state, cold starts by step,
+   scaling decisions and their reasons.
+3. **What does it cost, and is it worth it?** Cost per session-minute, idle warm cost, budgets.
+
+Modal's unit is a function or sandbox; ours is a realtime session on a black-box model. The
+first question, per session, is what no one else shows.
+
+### Organization pages
+
+| Page | Shows | Operations |
+| --- | --- | --- |
+| Overview | Live sessions, waiting, refusals (last hour), p95 first output, workers by state, spend today against budget, apps needing attention | Jump to the problem |
+| Apps | Per app: state, active revision, live sessions and free slots, p95 first output, error rate, cost today, a sparkline | Pause, resume, suspend |
+| Sessions | Every live session (app, revision, worker, transport, age, first output, worst gap, admission wait); ended ones with end reason | End a session, filter, open its timeline |
+| Fleet | Every worker: app, revision, GPU type, state (launching → enrolling → pulling → starting → ready → draining), slots, uptime, GPU use and memory | Drain or replace a worker; see why it started or retired |
+| Images & artifacts | Images and weight bundles in use: digest, size, revisions using them, verification, pull time | Read; later delete unused |
+| Activity | Deploys, promotions, rollbacks, scaling decisions, worker losses, refusals, member changes | Filter by app or kind |
+| Usage & cost | Session-minutes, GPU-hours, cost per session-minute, idle warm cost, by app and revision, against a budget | Budgets and alerts, CSV export |
+| Logs | Live tail across apps by app, revision, worker, session | Follow, search, download |
+| Secrets, API keys, Team, Audit, Settings | As today, plus secrets | Create, rotate, revoke, invite |
+
+### App page
+
+Header: name, state, active revision, endpoint, **Stop app**. Tabs:
+
+- **Live** — sessions now, waiting, refused with reason; p50/p95 first output and turn
+  latency; worst stall; slots used and free; the live session list.
+- **Metrics** — over 1 h, 1 d or 7 d: sessions and concurrency, admission wait, cold start by
+  step (launch, enroll, image pull, weights, health, first output), latency percentiles, end
+  reasons (closed, idle, max duration, replica lost, handshake failed, rerouted), GPU use and
+  memory, network, cost per minute.
+- **Capacity** — sessions per replica (and what the platform discovered, P21-6), warm floor,
+  limits, and each scaling decision with its reason.
+- **Deployments**, **Logs**, **Diagnostics**, **Settings** — as today, live where it matters.
+
+### Metrics: Modal's and ours
+
+| Modal | Ours | Why it matters for realtime |
+| --- | --- | --- |
+| Sandboxes created | Sessions admitted, waiting, refused with reason | A refused caller is a lost customer |
+| Time to started / ready | Cold start by step, plus admission wait | Names the step to speed up |
+| Lifetime | Session duration and end reasons | Normal hang-ups versus failures |
+| CPU and memory per sandbox | GPU use and memory per worker, slots used | GPU is the cost; idle slots are waste |
+| Exit reasons | Replica lost, handshake failed, rerouted, idle, max duration | Our failure modes, our words |
+| Usage | Cost per session-minute, idle warm cost | The unit economics |
+| — | First output and turn latency, worst stall | Whether it feels live |
+
+### Operations
+
+- **CLI and console:** pause, resume, suspend, stop an app; promote and roll back; end a
+  session; drain or replace a worker; scaling limits; keys; invitations; secrets; usage
+  export; session revocation.
+- **CLI only:** deploy, image build and publish, artifact upload, session grants for a backend,
+  JSON automation.
+- **Console only:** live views and charts, the activity feed, approving CLI sign-ins.
+- Every console action uses the same API, permissions and audit as the CLI.
+
+### Backend it needs
+
+1. Per-minute rollups by organization, app and revision (Prometheus labels stay fixed codes,
+   ADR-066), from the session timing store, the allocation ledger, usage and gateway timings.
+2. A permission-filtered live event stream (server-sent events).
+3. GPU use and memory reported by each worker's agent.
+4. Cost attribution: allocation GPU-hours split across the sessions served, plus idle time.
+5. Scaling decision records (the INTEL-08 record).
+
+### Order
+
+1. A clickable mockup with realistic data for review (no backend).
+2. App Live tab and organization Overview on the rollups and the stream.
+3. Sessions (with end session) and Fleet (with drain and replace).
+4. App Metrics tab: cold start by step, end reasons.
+5. Usage and cost with budgets.
+6. GPU telemetry with P21-5, then the Capacity tab with P21-6.
+
+Our own console gets browser tests against a seeded local stack, screenshots for review, and a
+scripted demo rehearsal.
