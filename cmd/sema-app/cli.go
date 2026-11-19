@@ -34,6 +34,7 @@ var cliCommands = []cliCommand{
 	{name: "org-key", summary: "Manage organization service keys", actions: "create list revoke"},
 	{name: "org-secret", summary: "Manage app secret versions", actions: "create disable"},
 	{name: "validate", summary: "Validate an app spec offline"},
+	{name: "console", summary: "Open the web console for the hosted origin, an organization or an app"},
 	{name: "doctor", summary: "Check the CLI, local runtime, and hosted API"},
 	{name: "version", summary: "Print the binary version and platform"},
 	{name: "completion", summary: "Generate shell completions", actions: "bash zsh fish"},

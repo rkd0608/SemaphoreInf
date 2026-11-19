@@ -151,6 +151,7 @@ func runClient(command string, args []string) error {
 				return err
 			}
 			method, path, body = "PUT", orgRoot+"/apps/"+url.PathEscape(parsed.Name), payload
+			*name = parsed.Name // the link names the deployed app
 			break
 		}
 		if *server != "" {
@@ -226,7 +227,11 @@ func runClient(command string, args []string) error {
 		if *after != "" {
 			path += "?after=" + url.QueryEscape(*after)
 		}
-		return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput}, osCLICredentials{})
+		link := func(reply []byte) string { return consoleLink(base, command, verb, *org, *name, reply) }
+		if *exportCSV {
+			link = nil // the CSV is the whole output
+		}
+		return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput, link: link}, osCLICredentials{})
 	}
 	if token == "" {
 		return errors.New("credentials missing: set SEMA_API_KEY (or SEMA_APP_ADMIN_TOKEN for tenant create)")

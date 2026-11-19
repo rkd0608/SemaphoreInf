@@ -43,6 +43,9 @@ func runCommand(args []string) error {
 	if args[0] == "auth" || args[0] == "whoami" {
 		return runCLIAuth(args)
 	}
+	if args[0] == "console" {
+		return runConsole(args[1:], os.Stdout, openConsole)
+	}
 	if args[0] == "prepare-artifacts" {
 		return prepareArtifacts(args[1:])
 	}

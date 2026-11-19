@@ -185,6 +185,7 @@ func runOrganizationClient(command string, args []string) error {
 			payload["secret_versions"] = strings.Split(*refs, ",")
 		}
 		method, path, body = "POST", root+"/apps/"+url.PathEscape(parsed.Name)+"/deployments", payload
+		*app = parsed.Name // the link names the staged app
 	case "deployment list", "deployment status", "deployment cancel", "deployment promote", "deployment revision", "deployment rollback":
 		if *app == "" {
 			return usageError("--app is required")
@@ -223,13 +224,16 @@ func runOrganizationClient(command string, args []string) error {
 	return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{
 		json: *output, deploymentStatus: command == "deployment" && verb == "status",
 		sessionEndWait: sessionEndWait, idempotencyKey: *idempotencyKey,
+		link: func(reply []byte) string { return consoleLink(base, command, verb, *org, *app, reply) },
 	}, osCLICredentials{})
 }
 
 type orgAPIOptions struct {
 	json, deploymentStatus bool
-	sessionEndWait         time.Duration
-	idempotencyKey         string
+	// link names the console page for a successful reply (ADR-099); nil for none.
+	link           func(reply []byte) string
+	sessionEndWait time.Duration
+	idempotencyKey string
 }
 
 func callOrganizationAPI(method, base, path, token string, body any, opts orgAPIOptions, credentials cliCredentialStore) error {
@@ -269,6 +273,9 @@ func callOrganizationAPI(method, base, path, token string, body any, opts orgAPI
 				}
 				continue
 			}
+		}
+		if opts.link != nil {
+			data = withConsoleLink(data, opts.link(data), opts.json, os.Stderr)
 		}
 		if err := printCLIResult(data); err != nil {
 			return err
