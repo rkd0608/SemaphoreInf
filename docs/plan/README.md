@@ -37,6 +37,8 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 18 | [master platform blueprint](./18-platform-blueprint.md) | Canonical build and verification checklist for the CLI, control plane, GPU workers, transports, continuity, and release |
 | 18 testing | [Testing 18](./testing-18.md) | Staging inputs, frozen end-to-end stress scenarios, session records, and recordings |
 | 19 | [web console](./19-web-console.md) | Console features, metric definitions, how it uses the organization API, and the backend gaps it exposes |
+| 20 | [local end to end](./20-local-end-to-end.md) | Observe the whole platform locally, then on AWS staging, with one report shape |
+| 21 | [hosted product experience](./21-hosted-product-experience.md) | CLI first, a live console, a real voice model on a cheaper GPU, and the demo they build toward |
 
 ## Original planning status (historical, 2026-11-03)
 
