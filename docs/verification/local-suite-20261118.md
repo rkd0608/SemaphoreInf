@@ -442,3 +442,38 @@ three workers, which is why burst admission p95 reached 26 s.
 - Interactive prompts read stray keypresses. Take the second user's email at launch.
 - Fixed in this change: `--attach`; earlier proofs set aside; sign-in again only when the
   session is refused.
+
+## Staging fixes built and verified locally, 2026-11-18
+
+Every finding of the two staging runs above now has a fix on `main`, each with tests. Nothing
+here ran on AWS; the next staging run needs the user's approval. Local evidence is unit tests,
+PostgreSQL tests (`SEMA_TEST_PG`, the dev database) and the full Go race suite (25 packages,
+pass), plus the Python harness tests and the offline Terraform tests.
+
+| # | Fix | Commit | Local evidence |
+| --- | --- | --- | --- |
+| 1 | A never-connected session moves once to another replica ([ADR-093](../adr/0093-never-connected-session-reroute.md)) | `298b6e6` | proxy tests: moved on a refused dial, never on an app refusal, at most once, 502 without a session ID when nothing is free; PostgreSQL: slots, grant, handshake clock, refusals for connected, ended and resident sessions |
+| 2 | A failed dial marks the replica suspect; the controller asks EC2 at once (ADR-093) | `298b6e6` | PostgreSQL: both gateways stop admitting, a probe chosen before the mark cannot readmit, a later pass clears it, marks age out after 30 s; a stopped or missing instance is settled lost, a running one is not, an inspection failure concludes nothing |
+| 3 | Gateway `/readyz`, SIGTERM drain, ALB checks every 5 s ([ADR-094](../adr/0094-gateway-readiness-and-drain.md)) | `298b6e6` | stop order test (readiness fails, still serves, then refuses, waits for live sessions); the directory lease keeps renewing while draining; Terraform test pins `/readyz`, 5 s / 2 s / 2 and a 30 s deregistration delay |
+| 4 | Clients retry a 502/503 that names no session ([ADR-095](../adr/0095-client-upgrade-retry.md)) | `2488f61` | reference client: fresh grant per try, at most 3 tries in 5 s, stops on a refusal that names a session; load driver and browser page count `edge_retries` |
+| 5 | The API serves the console ([ADR-096](../adr/0096-console-served-by-the-api.md)) | `e4b78bd` | handler tests (headers, client routes, stale assets 404, traversal); the embedded bundle test with `-tags console`; the release pack builds it |
+| 6 | List and revoke hosted sessions; operator revokes a subject ([ADR-097](../adr/0097-hosted-session-revocation.md)) | `56d237e` | PostgreSQL: own sessions only, 404 for others, revoke others, operator by subject or email; CLI `auth sessions` and `--device` |
+| 7–12 | Harness: wait while offline and retry once, teardown until verified, attach releases leftovers and rechecks the address, host-side grep, launch-time email and explicit `done`, detailed monitoring and exact counts | `dfd65fe` | Python tests for each; Terraform tests pin monitoring on services and the relay; EC2 workers launch with it when the controller is told |
+
+**Local edge parity (`d16b289`).** Caddy no longer retries a failed connection on the other
+gateway or ejects one passively; it only checks `/readyz` like the ALB. That retry is why
+gateway-restart passed locally while staging got 5 HTTP 502s. A comparison run
+(`SEMA_LOCAL_NO_EDGE_RETRY=1`) turns the ADR-095 client retry off.
+
+**Not yet run:** the local suite against the new edge (it needs a person at the terminal for
+the masked Auth0 secret and browser sign-in):
+1. `SEMA_LOCAL_NO_EDGE_RETRY=1 python3 infra/localstack/stack.py run --workload gateway-restart`
+   should fail as staging did: upgrades refused with 502 while the edge still routes to the
+   killed gateway.
+2. `python3 infra/localstack/stack.py run --workload gateway-restart,worker-kill,controller-restart,console,team`
+   with the fixes should pass.
+
+**Residual risk.** After a kill (not a planned stop) the ALB needs up to two 5 s checks to
+remove the gateway. A client's 3 retries in about 5 s each pick a gateway round robin, so a
+session can still fail if every try lands on the dead one (about 1 in 16 per affected session
+with two gateways). A planned restart loses none: readiness fails before the gateway refuses.

@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-18: staging fix plan in progress (writer claude-staging-fixes-20261118). Done and pushed: (1)+(2) ADR-093 reroute of never-connected sessions and suspect replicas, (3) ADR-094 gateway /readyz and drain (298b6e6); (4) ADR-095 client upgrade retry (2488f61). Two staging runs earlier today (s5-20261118-1441-ebe9, s5-20261118-1555-2ffd) recorded; no active resources.",
+  "status": "2026-11-18: staging fix plan items 1-12 built, tested and pushed (298b6e6, 2488f61, e4b78bd, 56d237e, dfd65fe; local edge parity d16b289): ADR-093 reroute and suspect replicas, ADR-094 gateway readiness/drain, ADR-095 client retry, ADR-096 console served by the API, ADR-097 hosted session revocation, harness resilience. Full Go race suite and harness tests pass. Not yet run: the local suite against the ALB-like edge (needs the user at the terminal) and any AWS run. No active resources.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
-    "USER DIRECTION 2026-11-18: build the staging fix plan in order; findings in docs/verification/local-suite-20261118.md (last two sections). DONE: (1)(2) ADR-093, (3) ADR-094, (4) ADR-095. NEXT: (5) serve console/dist from sema-app on the API origin (go:embed, Caddy's CSP/X-Frame-Options), local stack on the same path; (6) operator route revoking all hosted sessions of a subject, sema-app auth sessions list/revoke (ADR-092 follow-up). Harness (infra/localstack): (7) wait while offline, retry a workload once on connectivity failure; (8) teardown retries with backoff until AWS credentials work, prompts aws login, keeps the run registered until verified; (9) --attach suspends apps left running and rechecks the operator IP before each workload; (10) controller epoch check greps on the host (SSM 24 KB cap); (11) second user's email at launch, console step waits for explicit 'done'; (12) CloudWatch detailed monitoring, exact histogram counter deltas. Then record in the verification record, Plan 20 and Plan 18 notes, and propose (not start) one staging rerun: tenants, team, worker-kill, gateway-restart, controller-restart, console. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
+    "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: (a) with the user at a terminal, local gateway-restart against the ALB-like Caddy edge, once with SEMA_LOCAL_NO_EDGE_RETRY=1 (should fail as staging did) and once with the fixes; then gateway-restart,worker-kill,controller-restart,console,team locally; record results. (b) Propose, not start, one approved staging rerun of tenants, team, worker-kill, gateway-restart, controller-restart and console (needs a fresh staging_freeze --suite packet: harness and deployed sources changed). Residual risk: after a hard gateway kill a client can still fail if all ~4 tries hit the dead gateway before the ALB removes it (~1 in 16 per affected session). Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
     "Build Nebius support alongside AWS. Use the frozen private worker Terraform smoke to validate VM/disk lifecycle and teardown, then implement an allocation-bound prepared worker and provider-neutral W0 ingress in Nebius. Qualify both transports, usage, and cleanup before the H100 run.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
     "USER DIRECTION 2026-11-15 (condensed 2026-11-18): finish plan 18's STAGE build order (docs/plan/18-platform-blueprint.md §1 and STAGE). Local done: OPS-03, OPS-04 (open: CORE-04 reconnect/state-loss counts, GPU health, INTEL-01 useful output, request IDs off org routes), OPS-01 local (pilot sign-off on ADR-068 open), CORE-02c container part, CORE-05b, CORE-05d graceful release, CLI-07 status, CLI-08 lifecycle, OPS-02 load (ADR-076), CORE-04a-d, PROV-01/02, PROV-03 verifier routing, PROV-04 route binding; ADR-082 narrow machine contract. Before W1: OPS-06 per-hop timing, OPS-07 phase/waste cost, OPS-08 telemetry store, CORE-06a desk review. Before W2: CORE-02a/b/c GPU work, voice canary, ADR-065 cache volumes, OPS-09, INTEL-01/03/08; W3 compares policies. Method: an ADR per decision, tests first, job wrapper for PostgreSQL/MinIO/Docker/browser runs, full race suite, one dated verification report and a plan 18 progress line per item. No paid staging, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials. Record staging attempts per docs/plan/testing-18.md.",
@@ -740,7 +740,7 @@
     {
       "path": "infra/terraform/modules/staging-turn/tests/offline.tftest.hcl",
       "claim": "Offline Terraform checks for the public relay edge and private worker path.",
-      "sha256": "77c297e9a6802abf0b12feb99ba439c53a883d23fe47bfb2f267891b1fe22ac0"
+      "sha256": "8c9fa25b582d7b6dab77c99e84f2d84169668e802c89b8779a1ef6d7fbc9ca46"
     },
     {
       "path": "infra/terraform/staging/README.md",
@@ -750,7 +750,7 @@
     {
       "path": "infra/terraform/staging/tests/offline.tftest.hcl",
       "claim": "Mocked proof of worker subnet isolation, relay SSM access and shared port settings.",
-      "sha256": "373cc0de630fc262a84d5cf16a791ff4610cfbece83543bfebd978c0645a1869"
+      "sha256": "83d23dd77e4502aee04125778824a3fdda80d678b04aa2c59cc0e04dafbb66cd"
     },
     {
       "path": "infra/staging/turn-bootstrap.sh",
@@ -765,7 +765,7 @@
     {
       "path": "infra/validation/staging_boot.py",
       "claim": "Bootstrap order and runtime dispatch using Terraform outputs and stdin-only secret upload.",
-      "sha256": "86ecc2deb0fda9dcbe76fadd9ab44ee1e78dd188182a9f580c077806eb14018b"
+      "sha256": "434182932b3633b61fb10b99b9e0e5b433edd2de5fab945522c3169c26241b4f"
     },
     {
       "path": "infra/validation/staging_evidence.py",
@@ -790,7 +790,7 @@
     {
       "path": "infra/validation/staging_pack.py",
       "claim": "Local build and hash of the pinned W0 fixture images, CLI and Linux agent.",
-      "sha256": "2a4af7b784ff2061562a77fb58fe55ae5544e07e5d8426be5d435ab358dddf94"
+      "sha256": "fe4ff61257d32224be2a32097fe6f0c6f18bde2aeb81d624fc68f0a66503f219"
     },
     {
       "path": "infra/validation/tests/test_staging_w0.py",
@@ -905,7 +905,7 @@
     {
       "path": "docs/plan/20-local-end-to-end.md",
       "note": "Proposed local full-platform test.",
-      "sha256": "b9f416cbe34a9a7df6d51ed53c64bd615955da7dc3249744c7ed6a1b76ea106d"
+      "sha256": "f4e3467339dd9869aee25995ce2da97245ac0411d7f01b427220de7a865f4cc1"
     },
     {
       "path": "docs/verification/w0-run-fault-fixes-20261117.md",

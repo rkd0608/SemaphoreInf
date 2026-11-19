@@ -222,11 +222,21 @@ its recorded machine and its key, then redeems the challenge as before.
 - Rerun the same day (`s5-20261118-1555-2ffd`): 7 more workloads ran, with the network lost
   mid-run and the run resumed with `--attach`. Findings are in the
   [verification record](../verification/local-suite-20261118.md).
+- **Built 2026-11-18 (local, not yet on AWS):** every finding of the two runs has a fix on
+  `main`: never-connected sessions move once and unreachable replicas leave admission at once
+  ([ADR-093](../adr/0093-never-connected-session-reroute.md)); gateways leave the load balancer
+  before stopping ([ADR-094](../adr/0094-gateway-readiness-and-drain.md)); clients retry
+  refusals that name no session ([ADR-095](../adr/0095-client-upgrade-retry.md)); the API
+  serves the console ([ADR-096](../adr/0096-console-served-by-the-api.md)); sessions can be
+  listed and revoked ([ADR-097](../adr/0097-hosted-session-revocation.md)); the harness waits
+  out network loss, finishes its teardown, and reports exact counts. The local edge now routes
+  like the ALB, with no retry of its own. Details in the
+  [verification record](../verification/local-suite-20261118.md).
 - **Next:**
-  1. Retry never-connected session attempts in the gateway and the client.
-  2. Serve the console from the deployment itself.
-  3. Make the harness survive the network and finish its teardown.
-  4. Rerun tenants and team, and the three faults with failed checks.
+  1. Run gateway-restart locally against the new edge, once without the client retry (it
+     should fail as staging did) and once with it.
+  2. With the user's approval, one staging rerun: tenants, team, worker-kill, gateway-restart,
+     controller-restart and console.
 
 ### Build first (free, local): the original plan
 
