@@ -505,3 +505,34 @@ Run `20261119-0057-2a77`, all 17 staging workloads, local stack with the ALB-lik
 - Teardown verified empty; the local job is settled.
 
 Next: free disk space and run the suite again.
+
+## Full local suite against the ALB-like edge: 17 of 17 complete, 2026-11-19
+
+Run `20261119-0104-8a17`, after freeing disk space (10 GB free at the end). All 17 staging
+workloads completed and teardown verified empty; the local job is settled.
+
+- **gateway-restart** (a hard kill, behind an edge that no longer retries for the client):
+  the edge refused 3 upgrades while it still routed to the dead gateway; **clients retried
+  each one and all 32 sessions requested after the kill were served** (ADR-095). The 2
+  sessions live on the killed gateway lost their connection, as any hard kill does. Staging
+  saw 5 HTTP 502s here with no retry.
+- **worker-kill:** the 2 sessions on the killed worker were lost; all 32 later sessions were
+  served; the allocation was released and a replacement became ready.
+- **controller-restart:** all 40 sessions served; the restarted controller joined a new epoch,
+  found by grepping where the log lives.
+- **postgres-restart**, **turn-outage**: every check passed.
+- **console:** the API served the console at `/` and a client route (`200`, the same CSP and
+  `X-Frame-Options: DENY` as before), `/v1/auth/session` without a session was `401` JSON,
+  and the step ended on an explicit `done` after 130 s.
+- **team:** every check passed except "quota: every session served, in arrival order". All 4
+  sessions were served, each waiting about 4 s behind the previous one under a one-session
+  quota. The first two were sent **38 microseconds apart** on two connections and the second
+  was admitted first. That is a tie, not unfairness. The check now treats requests sent within
+  250 ms of each other as simultaneous and still requires order for later ones; it passes on
+  this run's data.
+- Capacity workloads (steady, cold start, ramp, burst, churn, long sessions, rollout,
+  tenants, WebRTC steady and burst): complete.
+
+Not covered locally: the staging host bootstrap (now guarded by `test_staging_boot_roles.py`)
+and AWS-only behaviour (EC2 timing, ALB health checks, the controller asking EC2 about a
+suspect worker).

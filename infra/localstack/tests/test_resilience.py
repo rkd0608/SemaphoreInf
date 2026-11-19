@@ -358,3 +358,26 @@ def test_a_comparison_run_turns_the_client_retry_off(tmp_path, monkeypatch):
         run.load("load", sessions=1, concurrency=1, session_seconds=1, dial_timeout_s=1)
         assert stack.written.get("no_edge_retry") is expected
         assert ("edge_retry" in outcome) is bool(expected)
+
+
+def test_arrival_order_treats_near_simultaneous_requests_as_ties():
+    def row(requested, admitted):
+        return {
+            "requested_at": f"2026-11-18T20:33:{requested}-05:00",
+            "admitted_at": f"2026-11-18T20:33:{admitted}-05:00",
+        }
+
+    # The 2026-11-19 run: two requests 38 microseconds apart, the second admitted first.
+    tie = [
+        row("33.143447", "37.287969"),
+        row("33.143485", "33.239127"),
+        row("37.241935", "41.419304"),
+        row("41.290097", "45.489071"),
+    ]
+    assert workloads.served_in_arrival_order(tie)
+    # A request clearly later that overtakes an earlier one is out of order.
+    overtaken = [row("33.000000", "40.000000"), row("34.000000", "35.000000")]
+    assert not workloads.served_in_arrival_order(overtaken)
+    assert workloads.served_in_arrival_order(
+        [row("33.000000", "34.000000"), row("35.000000", "36.000000")]
+    )

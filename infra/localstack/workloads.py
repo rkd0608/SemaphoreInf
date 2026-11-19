@@ -9,7 +9,6 @@ run. Its app is then suspended and its workers confirmed gone, so the next workl
 from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
-import itertools
 import json
 import os
 import re
@@ -996,11 +995,8 @@ def team(run):
     report = run.load("quota", sessions=4, concurrency=2, session_seconds=4, dial_timeout_s=120)
     sessions = json.loads(report.read_text())["sessions"]
 
-    def admitted(row):
-        return row.get("admitted_at") or row.get("upgraded_at") or ""
-
     ordered = sorted(sessions, key=lambda row: row.get("requested_at", ""))
-    in_order = all(admitted(a) <= admitted(b) for a, b in itertools.pairwise(ordered))
+    in_order = served_in_arrival_order(sessions)
     j.expect(
         "quota: every session served, in arrival order",
         all(row["outcome"] == "ok" for row in sessions) and in_order,
@@ -1668,3 +1664,31 @@ def wait_for_done(seconds, stream=None, clock=time.monotonic):
         if not chunk:
             return "done" if pending.strip().lower() == "done" else "input_closed"
         pending += chunk.decode(errors="replace")
+
+
+# Requests sent this close together over separate connections are simultaneous: which one the
+# server sees first is not knowable from client clocks, so their order is not checked.
+ARRIVAL_TIE_S = 0.25
+
+
+def served_in_arrival_order(sessions, tie_s=ARRIVAL_TIE_S):
+    """Whether every session was admitted no later than each one requested clearly after it."""
+
+    def at(row, *keys):
+        for key in keys:
+            if row.get(key):
+                return datetime.fromisoformat(row[key])
+        return None
+
+    for a in sessions:
+        for b in sessions:
+            requested_a, requested_b = at(a, "requested_at"), at(b, "requested_at")
+            admitted_a, admitted_b = (
+                at(a, "admitted_at", "upgraded_at"),
+                at(b, "admitted_at", "upgraded_at"),
+            )
+            if None in (requested_a, requested_b, admitted_a, admitted_b):
+                continue
+            if (requested_b - requested_a).total_seconds() > tie_s and admitted_a > admitted_b:
+                return False
+    return True

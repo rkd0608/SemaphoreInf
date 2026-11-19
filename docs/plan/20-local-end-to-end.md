@@ -233,10 +233,11 @@ its recorded machine and its key, then redeems the challenge as before.
   like the ALB, with no retry of its own. Details in the
   [verification record](../verification/local-suite-20261118.md).
 - **Next:**
-  1. Run gateway-restart locally against the new edge, once without the client retry (it
-     should fail as staging did) and once with it.
-  2. With the user's approval, one staging rerun: tenants, team, worker-kill, gateway-restart,
-     controller-restart and console.
+  1. Done 2026-11-19: the full suite ran locally against the ALB-like edge, 17 of 17
+     complete; gateway-restart's 3 refused upgrades were each retried and served.
+  2. The approved staging rerun (`s5-20261119-0012-0f6b`) stopped at role startup on a
+     bootstrap allowlist mismatch, fixed with a guard test. Next: with the user's approval,
+     the same rerun again.
 
 ### Build first (free, local): the original plan
 

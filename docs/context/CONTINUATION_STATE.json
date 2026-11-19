@@ -4,7 +4,7 @@
   "status": "2026-11-18: staging fix plan items 1-12 built, tested and pushed (298b6e6, 2488f61, e4b78bd, 56d237e, dfd65fe; local edge parity d16b289): ADR-093 reroute and suspect replicas, ADR-094 gateway readiness/drain, ADR-095 client retry, ADR-096 console served by the API, ADR-097 hosted session revocation, harness resilience. Full Go race suite and harness tests pass. Not yet run: the local suite against the ALB-like edge (needs the user at the terminal) and any AWS run. No active resources.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
-    "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: (a) with the user at a terminal, local gateway-restart against the ALB-like Caddy edge, once with SEMA_LOCAL_NO_EDGE_RETRY=1 (should fail as staging did) and once with the fixes; then gateway-restart,worker-kill,controller-restart,console,team locally; record results. (b) APPROVED by the user 2026-11-18 for this one run only, started by the user from their terminal: one staging rerun (launcher dist/start-rerun-20261118.sh, release pack dist/w0-assets-20261118-fixes built from c0b4a71; the launcher freezes a fresh --suite packet with the user's temporary AWS credentials, then runs of tenants, team, worker-kill, gateway-restart, controller-restart and console (needs a fresh staging_freeze --suite packet: harness and deployed sources changed). Residual risk: after a hard gateway kill a client can still fail if all ~4 tries hit the dead gateway before the ALB removes it (~1 in 16 per affected session). Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
+    "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
     "USER DIRECTION 2026-11-18 (Plan 21, docs/plan/21-hosted-product-experience.md): smaller voice model on an L4/A10G GPU before H100 loads (MiniCPM-o H100 profile unchanged); Modal-style CLI-first product with a live, operable console. P21-1 console sign-in (ADR-098) built and pushed (f78234a); open: one real browser sign-in. P21-2 CLI links to console pages (ADR-099) built (cdda86f). Open for both: a real browser check. Next: P21-3 live view.",
     "Build Nebius support alongside AWS. Use the frozen private worker Terraform smoke to validate VM/disk lifecycle and teardown, then implement an allocation-bound prepared worker and provider-neutral W0 ingress in Nebius. Qualify both transports, usage, and cleanup before the H100 run.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
@@ -761,7 +761,7 @@
     {
       "path": "infra/staging/service-bootstrap.sh",
       "claim": "Separate API, gateway and controller startup with role-scoped runtime data and verified RDS TLS.",
-      "sha256": "8f2008b8c81c92c7d854695a32ee583438f42fad58be89be59f5a59670c4116e"
+      "sha256": "a3f6cc6dade8fa51fa6073c9b143ea6198f7f8823e6a7e8cbc92d9a1c03c2491"
     },
     {
       "path": "infra/validation/staging_boot.py",
@@ -906,7 +906,7 @@
     {
       "path": "docs/plan/20-local-end-to-end.md",
       "note": "Proposed local full-platform test.",
-      "sha256": "f4e3467339dd9869aee25995ce2da97245ac0411d7f01b427220de7a865f4cc1"
+      "sha256": "1680ac7c3839bd30611f6cd2598b61e86c946e8467b9094d891c63766545dc63"
     },
     {
       "path": "docs/verification/w0-run-fault-fixes-20261117.md",
