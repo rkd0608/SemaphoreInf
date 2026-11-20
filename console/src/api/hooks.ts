@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError, seg } from "./client";
 import { client } from "./runtime";
 import * as s from "./schemas";
@@ -203,3 +203,43 @@ export function useArchiveOrg(org: string) {
 
 /** Ends the hosted browser session. The API clears the cookie; the caller then reloads. */
 export const signOut = (): Promise<null> => client.send("POST", "/v1/auth/logout", s.nothing);
+
+// Console reads (ADR-102). "app" narrows an organization read to one app.
+const withApp = (path: string, app?: string, extra = ""): string => {
+  const params = [app ? `app=${seg(app)}` : "", extra].filter((p) => p !== "").join("&");
+  return params === "" ? path : `${path}?${params}`;
+};
+
+export const useSummary = (org: string, app?: string) =>
+  useQuery({ queryKey: ["summary", org, app ?? ""], ...live, queryFn: ({ signal }) => client.get(withApp(`${base(org)}/summary`, app), s.consoleSummary, signal) });
+
+export const useSeries = (org: string, window: s.SeriesWindow, app?: string) =>
+  useQuery<s.Series, Error, s.Series, readonly unknown[]>({
+    queryKey: ["series", org, app ?? "", window],
+    refetchInterval: window === "1h" ? 15_000 : 60_000,
+    // Switching windows keeps the chart on screen; another org or app never borrows it.
+    placeholderData: (previous, query) => (query?.queryKey[1] === org && query.queryKey[2] === (app ?? "") ? previous : undefined),
+    queryFn: ({ signal }) => client.get(withApp(`${base(org)}/series`, app, `window=${window}`), s.series, signal),
+  });
+
+export const useSessions = (org: string, app: string, state: "live" | "ended") =>
+  useInfiniteQuery({
+    queryKey: ["sessions", org, app, state],
+    initialPageParam: "",
+    refetchInterval: LIVE_MS,
+    getNextPageParam: (page: s.SessionPage) => page.next,
+    queryFn: ({ signal, pageParam }) =>
+      client.get(withApp(`${base(org)}/sessions`, app, `state=${state}${pageParam ? `&cursor=${seg(pageParam)}` : ""}`), s.sessionPage, signal),
+  });
+
+export const useSession = (org: string, app: string, id: string) =>
+  useQuery({ queryKey: ["session", org, app, id], ...live, queryFn: ({ signal }) => client.get(withApp(`${base(org)}/sessions/${seg(id)}`, app), s.consoleSession, signal) });
+
+export const useWorkers = (org: string, app: string) =>
+  useQuery({ queryKey: ["workers", org, app], ...live, queryFn: ({ signal }) => client.get(withApp(`${base(org)}/workers`, app), s.workerList, signal) });
+
+export const useWorker = (org: string, app: string, id: string) =>
+  useQuery({ queryKey: ["worker", org, app, id], ...live, queryFn: ({ signal }) => client.get(withApp(`${base(org)}/workers/${seg(id)}`, app), s.consoleWorker, signal) });
+
+export const eventStreamPath = (org: string, app?: string): string => withApp(`${base(org)}/events/stream`, app);
+export const logStreamPath = (org: string, app: string): string => `${appBase(org, app)}/logs/stream`;

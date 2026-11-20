@@ -4,6 +4,10 @@ import { useOrgs } from "./api/hooks";
 import { Shell } from "./components/Shell";
 import { Skeleton } from "./components/ui";
 import { AppDeployments } from "./pages/app/AppDeployments";
+import { AppSessions } from "./pages/app/AppSessions";
+import { AppWorkers } from "./pages/app/AppWorkers";
+import { SessionDetail } from "./pages/app/SessionDetail";
+import { WorkerDetail } from "./pages/app/WorkerDetail";
 import { AppDiagnostics } from "./pages/app/AppDiagnostics";
 import { AppLayout } from "./pages/app/AppLayout";
 import { AppLogs } from "./pages/app/AppLogs";
@@ -52,6 +56,10 @@ export function App() {
         <Route path="apps" element={<Apps />} />
         <Route path="apps/:app" element={<AppLayout />}>
           <Route index element={<AppOverview />} />
+          <Route path="sessions" element={<AppSessions />} />
+          <Route path="sessions/:session" element={<SessionDetail />} />
+          <Route path="workers" element={<AppWorkers />} />
+          <Route path="workers/:worker" element={<WorkerDetail />} />
           <Route path="deployments" element={<AppDeployments />} />
           <Route path="logs" element={<AppLogs />} />
           <Route path="diagnostics" element={<AppDiagnostics />} />

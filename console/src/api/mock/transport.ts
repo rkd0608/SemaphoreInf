@@ -2,6 +2,7 @@
 // envelope and status codes of pkg/appapi closely enough to exercise every console flow.
 import type { Transport } from "../client";
 import type { AppStatus, AuditEvent, Deployment } from "../schemas";
+import { createConsoleFixtures } from "./console";
 import { createDemoState, type DemoState } from "./data";
 
 type Handler = (m: RegExpMatchArray, body: Record<string, unknown>, url: URL) => unknown;
@@ -63,7 +64,33 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
 
   const O = "/v1/orgs/([^/]+)";
   const A = `${O}/apps/([^/]+)`;
+  const fixtures = createConsoleFixtures();
+  // Console reads (ADR-102): "app" narrows to one app; an unknown app is not found.
+  const scoped = (orgId: string | undefined, url: URL): AppStatus[] => {
+    const name = url.searchParams.get("app");
+    return name ? [app(orgId, name)] : apps(orgId);
+  };
+  const consoleRoutes: [string, RegExp, Handler][] = [
+    ["GET", new RegExp(`^${O}/summary$`), (m, _b, url) => fixtures.summary(scoped(m[1], url))],
+    ["GET", new RegExp(`^${O}/series$`), (m, _b, url) => {
+      const window = url.searchParams.get("window") ?? "1h";
+      if (!["1h", "6h", "24h", "7d"].includes(window)) throw new HttpError(400, "telemetry: window must be 1h, 6h, 24h or 7d");
+      return fixtures.series(scoped(m[1], url), window as "1h");
+    }],
+    ["GET", new RegExp(`^${O}/sessions$`), (m, _b, url) => {
+      const list = scoped(m[1], url);
+      const state = url.searchParams.get("state") ?? "";
+      const cursor = url.searchParams.get("cursor") ?? "";
+      if (list.length === 1 && list[0]) return fixtures.sessionPage(list[0], state, cursor);
+      return { sessions: list.flatMap((a) => fixtures.sessionPage(a, state, "").sessions).slice(0, 50) };
+    }],
+    ["GET", new RegExp(`^${O}/sessions/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.sessions).find((x) => x.id === m[2]) ?? notFound()],
+    ["GET", new RegExp(`^${O}/workers$`), (m, _b, url) => ({ workers: scoped(m[1], url).flatMap(fixtures.workers) })],
+    ["GET", new RegExp(`^${O}/workers/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.workers).find((w) => w.id === m[2]) ?? notFound()],
+    ["GET", new RegExp(`^${O}/activity$`), (m, _b, url) => ({ events: fixtures.activity(scoped(m[1], url), 50) })],
+  ];
   const routes: [string, RegExp, Handler][] = [
+    ...consoleRoutes,
     ["GET", /^\/v1\/auth\/session$/, () => state.identity],
     ["POST", /^\/v1\/auth\/logout$/, () => null],
     ["GET", /^\/v1\/orgs$/, () => state.orgs],
@@ -248,10 +275,66 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       headers: { "Content-Type": "application/json", "X-Request-ID": `req_demo${(state.nextId += 1)}` },
     });
 
+  // A server-sent event stream: an initial replay, then one frame every few seconds until the
+  // reader goes away (ADR-103).
+  const stream = (replay: string[], next: () => string | undefined, everyMs: number, signal: AbortSignal | null | undefined): Response => {
+    const encoder = new TextEncoder();
+    let cursor = 1;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (frame: string) => controller.enqueue(encoder.encode(frame));
+        send("retry: 2000\n\n");
+        for (const frame of replay) send(frame);
+        timer = setInterval(() => {
+          const frame = next();
+          cursor += 1;
+          send(frame ?? `: heartbeat\nid: ${cursor}.0\n\n`);
+        }, everyMs);
+        signal?.addEventListener("abort", () => {
+          clearInterval(timer);
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        }, { once: true });
+      },
+      cancel() {
+        clearInterval(timer);
+      },
+    });
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  let frameId = 1;
+  const frame = (event: string, data: unknown): string => `id: ${(frameId += 1)}.0\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
   return async (input, init) => {
     await new Promise((resolve) => setTimeout(resolve, 120 + Math.random() * 180));
     const url = new URL(input, "http://demo.invalid");
     const method = (init?.method ?? "GET").toUpperCase();
+    try {
+      const events = method === "GET" ? url.pathname.match(new RegExp(`^${O}/events/stream$`)) : null;
+      if (events) {
+        const list = scoped(events[1], url);
+        return stream([], () => {
+          const e = fixtures.nextEvent(list);
+          return e ? frame("event", e) : undefined;
+        }, 3_500, init?.signal);
+      }
+      const logs = method === "GET" ? url.pathname.match(new RegExp(`^${A}/logs/stream$`)) : null;
+      if (logs) {
+        const target = app(logs[1], logs[2]);
+        if ((state.outputRetention[key(logs)] ?? 0) === 0) {
+          return stream([frame("notice", { output: "off", hint: "app output collection is off; turn it on in this app's settings" })], () => undefined, 15_000, init?.signal);
+        }
+        const replay = Array.from({ length: 12 }, () => frame("log", fixtures.nextLogBatch(target)));
+        return stream(replay, () => frame("log", fixtures.nextLogBatch(target)), 1_200, init?.signal);
+      }
+    } catch (error) {
+      if (error instanceof HttpError) return reply(error.status, null, error.message);
+      throw error;
+    }
     if (method === "GET" && /\/usage\/report\.csv$/.test(url.pathname)) {
       return new Response("record_type,session_id\ntotal,\n", { status: 200, headers: { "Content-Type": "text/csv" } });
     }

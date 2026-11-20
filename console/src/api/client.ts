@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { SseParser, type SseMessage } from "./sse";
 
 export type Transport = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -59,6 +60,11 @@ export interface Client {
   send<S extends z.ZodType>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, schema: S, options?: SendOptions): Promise<z.output<S>>;
   /** Fetches a non-JSON download such as the usage CSV. */
   download(path: string): Promise<Blob>;
+  /**
+   * Reads a server-sent event stream until it closes or the signal aborts. A refusal before the
+   * stream opens throws ApiError, like any read.
+   */
+  stream(path: string, onMessage: (m: SseMessage) => void, options: { signal: AbortSignal; lastEventId?: string }): Promise<void>;
 }
 
 interface Envelope {
@@ -118,6 +124,30 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
       const body = options.body === undefined ? undefined : JSON.stringify(options.body);
       return request(path, { method, headers, body, signal: options.signal }, schema);
+    },
+    stream: async (path, onMessage, { signal, lastEventId }) => {
+      const headers = new Headers({ Accept: "text/event-stream" });
+      if (lastEventId) headers.set("Last-Event-ID", lastEventId);
+      const response = await call(path, { method: "GET", headers, signal });
+      if (!response.ok) {
+        const envelope = await readEnvelope(response);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+      }
+      if (!(response.headers.get("Content-Type") ?? "").startsWith("text/event-stream") || response.body === null) {
+        throw new ApiError("invalid_response", response.status);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const parser = new SseParser();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          for (const message of parser.push(decoder.decode(value, { stream: true }))) onMessage(message);
+        }
+      } finally {
+        reader.releaseLock();
+      }
     },
     download: async (path) => {
       const response = await call(path, { method: "GET" });

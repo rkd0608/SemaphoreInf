@@ -45,6 +45,13 @@ describe.skipIf(!ready)("live organization API", () => {
     ["keys", `${base}/keys`, s.serviceKeys],
     ["audit", `${base}/audit`, s.auditEvents],
     ["archive status", `${base}/archive`, s.archiveStatus],
+    // Console reads (ADR-102). Series answers 503 when ClickHouse is not configured.
+    ["summary", `${base}/summary`, s.consoleSummary],
+    ["app summary", `${base}/summary?app=${seg(app)}`, s.consoleSummary],
+    ["live sessions", `${base}/sessions?app=${seg(app)}&state=live`, s.sessionPage],
+    ["ended sessions", `${base}/sessions?app=${seg(app)}&state=ended`, s.sessionPage],
+    ["workers", `${base}/workers?app=${seg(app)}`, s.workerList],
+    ["activity", `${base}/activity`, s.activityPage],
   ];
   it.each(reads)("reads %s", async (_name, path, schema) => {
     await expect(owner.get(path, schema)).resolves.toBeDefined();
@@ -60,6 +67,20 @@ describe.skipIf(!ready)("live organization API", () => {
     const blob = await owner.download(`${base}/usage/report.csv?from=${seg(new Date(w.from).toISOString())}&to=${seg(new Date(w.to).toISOString())}`);
     expect((await blob.text()).split("\n")[0]).toContain("record_type,session_id,app");
   });
+
+  it("follows the live event stream and gets a cursor back", async () => {
+    const controller = new AbortController();
+    const ids: string[] = [];
+    const done = owner.stream(`${base}/events/stream?since=3600`, (m) => {
+      if (m.id) ids.push(m.id);
+      if (ids.length > 0) controller.abort();
+    }, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 20_000);
+    await done.catch((e: unknown) => {
+      if (!(e instanceof DOMException && e.name === "AbortError")) throw e;
+    });
+    expect(ids.length).toBeGreaterThan(0);
+  }, 25_000);
 
   it("lists the organization with a role the console knows", async () => {
     const mine = (await owner.get("/v1/orgs", s.organizations)).find((o) => o.id === org);

@@ -1,0 +1,179 @@
+// Demo-mode stand-ins for the console reads and live streams (ADR-102, ADR-103), derived from the
+// demo apps so the numbers agree across pages. Nothing here is real customer data.
+import type { AppStatus, ConsoleEvent, ConsoleSession, ConsoleSummary, ConsoleWorker, LogBatch, Series, SeriesWindow } from "../schemas";
+
+const MIN = 60_000;
+const iso = (ms: number): string => new Date(ms).toISOString();
+const PAGE = 50;
+
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const seedOf = (text: string): number => Array.from(text).reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+const hex = (rand: () => number, n: number): string => Array.from({ length: n }, () => Math.floor(rand() * 16).toString(16)).join("");
+
+const PLACEMENTS = ["012345678901/us-east-1/subnet-0a1", "project-e00demo/eu-north1/vpcsubnet-e00demo"];
+const END_REASONS = ["client_closed", "client_closed", "closed", "idle_timeout", "max_duration", "replica_lost", "ended_by_org", "handshake_failed"];
+
+export interface ConsoleFixtures {
+  workers(app: AppStatus): ConsoleWorker[];
+  sessions(app: AppStatus): ConsoleSession[];
+  summary(apps: readonly AppStatus[]): ConsoleSummary;
+  series(apps: readonly AppStatus[], window: SeriesWindow): Series;
+  activity(apps: readonly AppStatus[], limit: number): ConsoleEvent[];
+  nextEvent(apps: readonly AppStatus[]): ConsoleEvent | undefined;
+  nextLogBatch(app: AppStatus): LogBatch;
+  sessionPage(app: AppStatus, state: string, cursor: string): { sessions: ConsoleSession[]; next?: string };
+}
+
+export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures {
+  let eventId = 1_000;
+  let logTick = 0;
+  const event = (kind: string, app: string, subject: string, at: number, fields: Record<string, unknown> = {}): ConsoleEvent => ({
+    id: (eventId += 1), at: iso(at), kind, app, revision: "", subject, fields,
+  });
+
+  const workerCache = new Map<string, ConsoleWorker[]>();
+  function workers(app: AppStatus): ConsoleWorker[] {
+    const cached = workerCache.get(app.app);
+    if (cached) return cached;
+    const rand = rng(seedOf(`workers/${app.app}`));
+    const slots = Math.max(1, Math.round((app.open_sessions + app.available_slots) / Math.max(app.ready_replicas, 1)));
+    let open = app.open_sessions;
+    const out: ConsoleWorker[] = [];
+    for (let i = 0; i < app.ready_replicas + app.starting_replicas; i += 1) {
+      const id = `${app.app.slice(0, 6)}-${hex(rand, 16)}`;
+      const starting = i >= app.ready_replicas;
+      const busy = starting ? 0 : Math.min(slots, open);
+      open -= busy;
+      const launched = now - (starting ? 40_000 : Math.floor(20 + rand() * 300) * MIN);
+      const phase = starting ? "starting" : busy === 0 ? "idle" : "ready";
+      out.push({
+        id, app: app.app, revision: app.active_revision_id, phase, placement: PLACEMENTS[i % PLACEMENTS.length], slots, busy,
+        launched_at: iso(launched),
+        events: [
+          event("worker.intent", app.app, id, launched),
+          event("worker.running", app.app, id, launched + 2_000),
+          event("replica.starting", app.app, `r-${id}`, launched + 46_000),
+          ...(starting ? [] : [event("replica.ready", app.app, `r-${id}`, launched + 78_000)]),
+        ],
+      });
+    }
+    workerCache.set(app.app, out);
+    return out;
+  }
+
+  const sessionCache = new Map<string, ConsoleSession[]>();
+  function sessions(app: AppStatus): ConsoleSession[] {
+    const cached = sessionCache.get(app.app);
+    if (cached) return cached;
+    const rand = rng(seedOf(`sessions/${app.app}`));
+    const fleet = workers(app).filter((w) => w.phase !== "starting");
+    const out: ConsoleSession[] = [];
+    const make = (i: number, live: boolean): ConsoleSession => {
+      const id = hex(rand, 32);
+      const admitted = now - (live ? Math.floor(rand() * 9 * MIN) : Math.floor((i + 1) * 3.7 * MIN));
+      const worker = fleet.length > 0 ? fleet[i % fleet.length]?.id : undefined;
+      const moved = rand() < 0.08;
+      const reason = END_REASONS[Math.floor(rand() * END_REASONS.length)];
+      const started = admitted + 300 + Math.floor(rand() * 900);
+      const ended = live ? undefined : started + Math.floor((1 + rand() * 12) * MIN);
+      const waiting = live && i === 0 && app.available_slots === 0;
+      const events = [event("session.admitted", app.app, id, admitted, { replica: worker })];
+      if (!waiting) events.push(event("session.connected", app.app, id, started));
+      if (moved) events.push(event("session.moved", app.app, id, started + 90_000, { from: "replica-old", to: worker }));
+      if (ended !== undefined) events.push(event("session.ended", app.app, id, ended, { reason }));
+      return {
+        id, app: app.app, revision: app.active_revision_id, worker, moved,
+        state: ended !== undefined ? "ended" : waiting ? "admitted" : "connected",
+        admitted_at: iso(admitted), started_at: waiting ? undefined : iso(started),
+        ended_at: ended === undefined ? undefined : iso(ended), end_reason: ended === undefined ? undefined : reason, events,
+      };
+    };
+    for (let i = 0; i < app.open_sessions; i += 1) out.push(make(i, true));
+    for (let i = 0; i < 120; i += 1) out.push(make(i, false));
+    out.sort((a, b) => b.admitted_at.localeCompare(a.admitted_at));
+    sessionCache.set(app.app, out);
+    return out;
+  }
+
+  const STEPS: Readonly<Record<SeriesWindow, [number, number]>> = { "1h": [60, 60], "6h": [300, 72], "24h": [900, 96], "7d": [3600, 168] };
+
+  return {
+    workers,
+    sessions,
+    sessionPage(app, state, cursor) {
+      const all = sessions(app).filter((s) => (state === "live" ? s.state !== "ended" : state === "ended" ? s.state === "ended" : true));
+      const start = cursor === "" ? 0 : Number.parseInt(atob(cursor), 10) || 0;
+      const page = all.slice(start, start + PAGE);
+      return { sessions: page, next: start + PAGE < all.length ? btoa(String(start + PAGE)) : undefined };
+    },
+    summary(apps) {
+      const all = apps.flatMap(workers);
+      const byPhase: Record<string, number> = {};
+      for (const w of all) byPhase[w.phase] = (byPhase[w.phase] ?? 0) + 1;
+      const live = apps.flatMap((a) => sessions(a).filter((s) => s.state !== "ended"));
+      return {
+        sessions: { waiting: live.filter((s) => s.state === "admitted").length, connected: live.filter((s) => s.state === "connected").length },
+        workers: byPhase,
+        apps_serving: apps.filter((a) => a.ready_replicas > 0).length,
+        at: iso(Date.now()),
+      };
+    },
+    series(apps, window) {
+      const [step, n] = STEPS[window];
+      const end = Math.floor(Date.now() / (step * 1000)) * step * 1000 + step * 1000;
+      const rand = rng(seedOf(`series/${window}/${apps.map((a) => a.app).join(",")}`));
+      const rate = Math.max(1, apps.reduce((sum, a) => sum + a.open_sessions, 0)) * (step / 600);
+      const buckets = Array.from({ length: n }, (_, i) => iso(end - (n - i) * step * 1000));
+      const admitted = buckets.map((_, i) => Math.max(0, Math.round(rate * (0.7 + 0.5 * Math.sin(i / (n / 6)) + rand() * 0.4))));
+      return {
+        window, step_seconds: step, buckets,
+        counts: {
+          "session.admitted": admitted,
+          "session.connected": admitted.map((v) => Math.max(0, v - (rand() < 0.2 ? 1 : 0))),
+          "session.ended": admitted.map((v) => Math.max(0, Math.round(v * (0.85 + rand() * 0.2)))),
+          "session.moved": admitted.map(() => (rand() < 0.05 ? 1 : 0)),
+        },
+      };
+    },
+    activity(apps, limit) {
+      const fromSessions = apps.flatMap((a) => sessions(a).flatMap((s) => s.events));
+      const fromWorkers = apps.flatMap((a) => workers(a).flatMap((w) => w.events));
+      return [...fromSessions, ...fromWorkers].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+    },
+    nextEvent(apps) {
+      const app = apps[Math.floor(Math.random() * apps.length)];
+      if (app === undefined) return undefined;
+      const kinds = ["session.admitted", "session.connected", "session.ended", "session.ended", "replica.ready", "worker.running"];
+      const kind = kinds[Math.floor(Math.random() * kinds.length)] ?? "session.admitted";
+      return event(kind, app.app, hex(Math.random, 32), Date.now(), kind === "session.ended" ? { reason: "client_closed" } : {});
+    },
+    nextLogBatch(app) {
+      logTick += 1;
+      const fleet = workers(app).filter((w) => w.phase !== "starting");
+      const worker = fleet[logTick % Math.max(fleet.length, 1)]?.id ?? `${app.app}-0`;
+      const texts = [
+        "session opened: audio 16 kHz mono",
+        "asr partial in 412 ms",
+        "llm first token after 288 ms",
+        "tts first audio chunk after 121 ms",
+        "turn done in 391 ms",
+        "kv cache at 71% of budget",
+      ];
+      const line = texts[logTick % texts.length] ?? "";
+      const stream = logTick % 11 === 0 ? "stderr" : "stdout";
+      return {
+        replica: `r-${worker}`, incarnation: "c1", dropped: logTick % 17 === 0 ? 120 : undefined,
+        lines: [{ t: iso(Date.now()), stream, text: stream === "stderr" ? "warn: vad threshold clipped 3 frames" : line }],
+      };
+    },
+  };
+}

@@ -13,6 +13,8 @@ export const useAppContext = (): AppContext => useOutletContext<AppContext>();
 
 const TABS = [
   { to: "", label: "Overview", end: true },
+  { to: "sessions", label: "Sessions" },
+  { to: "workers", label: "Workers" },
   { to: "deployments", label: "Deployments" },
   { to: "logs", label: "Logs" },
   { to: "diagnostics", label: "Diagnostics" },

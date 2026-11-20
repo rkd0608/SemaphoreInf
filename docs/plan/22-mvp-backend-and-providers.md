@@ -232,6 +232,21 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 
 - [ ] **P22-D1 —** Build the approved screens in `console/` on A2–A5, with browser tests against
   a seeded local stack.
+  - **Built on A2, A3 and A6, 2026-11-20** (mockup approved by the user the same day). Overview
+    on `summary`, `series` and the live event stream (workers ready, sessions chart with 1h to
+    7d windows, needs attention beside live activity, usage left to its own page); the app gains
+    Sessions and Workers tabs with session and worker detail one click down (timelines, end
+    session for admins); the app's Overview adds the chart and latest live sessions above its
+    existing controls; Logs follows output live (follow and pause, stream, worker and text
+    filters, dropped-line markers, a notice when collection is off, retention gaps) and resumes
+    from the last event ID. Streams are read through the console's own transport, so cookies,
+    the dev proxy and demo mode behave alike; charts never borrow another app's data. Workers
+    show a region, never a cloud, and a unique short ID. Demo mode serves all of it, streams
+    included. Tests: SSE parsing, event wording against the real end-reason codes, worker IDs,
+    regions, the full console suite and the build; the live contract test now covers the new
+    reads and the event stream. Checked in the browser in demo mode. Waiting on their backend:
+    first reply and turn timing, GPU use and cold start by step (A4), spend (A5), Drain and
+    Replace (C1). Open: running the live contract test against a seeded local stack.
 
 ## Order
 

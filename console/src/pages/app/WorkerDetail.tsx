@@ -1,0 +1,129 @@
+import { Link, useParams } from "react-router";
+import { ApiError } from "../../api/client";
+import { useSessions, useWorker } from "../../api/hooks";
+import { EventTimeline } from "../../components/live-panels";
+import { Badge, Card, Copy, Empty, Kpi, LoadError, Meter, SkeletonRows } from "../../components/ui";
+import { phaseLabel, phaseTone, sessionState, workerId, workerRegion } from "../../lib/events";
+import { formatUtc, shortId } from "../../lib/format";
+import { useNow } from "../../lib/useNow";
+import { sessionDuration } from "./AppSessions";
+import { workerUptime } from "./AppWorkers";
+import { useAppContext } from "./AppLayout";
+
+export function WorkerDetail() {
+  const { org, app } = useAppContext();
+  const { worker: id = "" } = useParams();
+  const worker = useWorker(org.id, app.app, id);
+  const live = useSessions(org.id, app.app, "live");
+  const now = useNow();
+
+  if (worker.isPending) {
+    return (
+      <Card flush>
+        <SkeletonRows rows={6} />
+      </Card>
+    );
+  }
+  if (worker.isError && worker.data === undefined) {
+    if (worker.error instanceof ApiError && worker.error.kind === "not_found") {
+      return (
+        <Card>
+          <Empty title="Worker not found" action={<Link className="btn" to="../workers">Back to workers</Link>}>
+            Stopped workers are listed for an hour.
+          </Empty>
+        </Card>
+      );
+    }
+    return <LoadError error={worker.error} retry={() => void worker.refetch()} />;
+  }
+  const w = worker.data;
+  const ratio = w.slots === 0 ? null : w.busy / w.slots;
+  const sessions = (live.data?.pages ?? []).flatMap((p) => p.sessions).filter((s) => s.worker === w.id);
+  return (
+    <div className="stack">
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <Link className="card-note" to="../workers">
+          ← Workers
+        </Link>
+        <h2 className="card-title mono" style={{ fontSize: 15 }}>
+          {workerId(w.id)}
+        </h2>
+        <Badge state={w.phase} tone={phaseTone(w.phase)} label={phaseLabel(w.phase)} />
+      </div>
+      <div className="grid kpis">
+        <Kpi
+          label="Sessions"
+          value={String(w.busy)}
+          unit={w.slots > 0 ? `of ${w.slots} slots` : undefined}
+          foot={
+            <div style={{ display: "grid", gap: 7 }}>
+              <Meter ratio={ratio} label="Share of this worker's slots in use" />
+              <span>{ratio === 1 ? "New sessions go to other workers" : "Accepting new sessions"}</span>
+            </div>
+          }
+        />
+        <Kpi label="Up for" value={workerUptime(w, now)} foot={`Since ${formatUtc(w.launched_at)}`} />
+        <Kpi label="Region" value={workerRegion(w.placement)} foot={w.revision ? `Revision ${shortId(w.revision)}` : undefined} />
+      </div>
+      <div className="grid cols-2">
+        <Card title="Sessions on this worker" action={<Link className="card-note" to="../sessions">All sessions →</Link>} flush>
+          {sessions.length === 0 ? (
+            <Empty title="No live sessions">{w.phase === "ready" || w.phase === "idle" ? "It is ready for the next one." : undefined}</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Session</th>
+                    <th>State</th>
+                    <th className="right">Running for</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sessions.map((s) => {
+                    const st = sessionState(s);
+                    return (
+                      <tr key={s.id}>
+                        <td>
+                          <Link className="row-link mono" to={`../sessions/${s.id}`}>
+                            {shortId(s.id)}
+                          </Link>
+                        </td>
+                        <td>
+                          <Badge state={s.state} label={st.label} tone={st.tone} />
+                        </td>
+                        <td className="right num">{sessionDuration(s, now)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+        <Card title="How it started" note="times in UTC" flush>
+          <EventTimeline events={w.events} />
+        </Card>
+      </div>
+      <Card title="Details">
+        <dl className="facts">
+          <dt>Worker ID</dt>
+          <dd>
+            <Copy value={w.id} display={workerId(w.id)} />
+          </dd>
+          <dt>Started</dt>
+          <dd>{formatUtc(w.launched_at)}</dd>
+          {w.stopped_at && (
+            <>
+              <dt>Stopped</dt>
+              <dd>
+                {formatUtc(w.stopped_at)}
+                {w.release_reason && <span className="cell-sub">{w.release_reason.replace(/_/g, " ")}</span>}
+              </dd>
+            </>
+          )}
+        </dl>
+      </Card>
+    </div>
+  );
+}

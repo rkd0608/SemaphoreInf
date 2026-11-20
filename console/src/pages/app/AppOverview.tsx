@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useTraffic, useUsage } from "../../api/hooks";
+import { useSessions, useTraffic, useUsage } from "../../api/hooks";
+import { SessionsChart } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
-import { Card, Confirm, Copy, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
+import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { byRevision, EndReasons, Ranked, revisionLabel, UsageKpis, UsageTrend } from "../../components/usage-panels";
-import { formatCount, formatPercent, shortId } from "../../lib/format";
+import { sessionState } from "../../lib/events";
+import { formatCount, formatPercent, relativeTime, shortId } from "../../lib/format";
 import { can } from "../../lib/permissions";
 import { HOUR, hourOf, usageWindow } from "../../lib/time";
 import { useNow } from "../../lib/useNow";
@@ -76,6 +78,9 @@ export function AppOverview() {
           }
         />
       </div>
+
+      <SessionsChart org={org.id} app={app.app} />
+      <LatestSessions org={org.id} app={app.app} />
 
       <div className="grid cols-2">
         <Card title="Details">
@@ -177,5 +182,53 @@ export function AppOverview() {
         />
       )}
     </div>
+  );
+}
+
+function LatestSessions({ org, app }: { org: string; app: string }) {
+  const live = useSessions(org, app, "live");
+  const rows = live.data?.pages[0]?.sessions.slice(0, 5) ?? [];
+  return (
+    <Card title="Latest live sessions" action={<Link className="card-note" to="sessions">All sessions →</Link>} flush>
+      {live.isPending ? (
+        <SkeletonRows rows={3} />
+      ) : live.isError && live.data === undefined ? (
+        <div className="card-body">
+          <LoadError error={live.error} retry={() => void live.refetch()} />
+        </div>
+      ) : rows.length === 0 ? (
+        <Empty title="No live sessions">Sessions show up here the moment they are admitted.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>State</th>
+                <th className="right">Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const st = sessionState(row);
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <Link className="row-link mono" to={`sessions/${row.id}`}>
+                        {shortId(row.id)}
+                      </Link>
+                    </td>
+                    <td>
+                      <Badge state={row.state} label={st.label} tone={st.tone} />
+                    </td>
+                    <td className="right muted">{relativeTime(row.admitted_at)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

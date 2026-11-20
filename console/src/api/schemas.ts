@@ -187,3 +187,81 @@ export const deviceLogin = z.object({
 });
 export type DeviceLogin = z.infer<typeof deviceLogin>;
 export const deviceDecision = z.object({ approved: z.boolean() });
+
+// Console reads and live streams (ADR-102, ADR-103).
+const eventFields = z.record(z.string(), z.unknown()).nullish().transform((v) => v ?? {});
+
+export const consoleEvent = z.object({
+  id: z.number(),
+  at: time,
+  kind: z.string(),
+  app: z.string(),
+  revision: z.string().optional(),
+  subject: z.string(),
+  fields: eventFields,
+});
+export type ConsoleEvent = z.infer<typeof consoleEvent>;
+export const activityPage = z.object({ events: list(consoleEvent), next: z.number().optional() });
+
+export const consoleSummary = z.object({
+  sessions: z.object({ waiting: z.number(), connected: z.number() }),
+  workers: z.record(z.string(), z.number()).nullish().transform((v) => v ?? {}),
+  apps_serving: z.number(),
+  at: time,
+});
+export type ConsoleSummary = z.infer<typeof consoleSummary>;
+
+export const consoleSession = z.object({
+  id: z.string(),
+  app: z.string(),
+  revision: z.string().optional(),
+  worker: z.string().optional(),
+  state: z.string(),
+  admitted_at: time,
+  started_at: time.optional(),
+  ended_at: time.optional(),
+  end_reason: z.string().optional(),
+  moved: z.boolean(),
+  events: list(consoleEvent),
+});
+export type ConsoleSession = z.infer<typeof consoleSession>;
+export const sessionPage = z.object({ sessions: list(consoleSession), next: z.string().optional() });
+export type SessionPage = z.infer<typeof sessionPage>;
+
+export const consoleWorker = z.object({
+  id: z.string(),
+  app: z.string(),
+  revision: z.string().optional(),
+  phase: z.string(),
+  profile: z.string().optional(),
+  placement: z.string().optional(),
+  slots: z.number(),
+  busy: z.number(),
+  launched_at: time,
+  stopped_at: time.optional(),
+  release_reason: z.string().optional(),
+  events: list(consoleEvent),
+});
+export type ConsoleWorker = z.infer<typeof consoleWorker>;
+export const workerList = z.object({ workers: list(consoleWorker) });
+
+export const series = z.object({
+  window: z.string(),
+  step_seconds: z.number(),
+  buckets: list(time),
+  counts: z.record(z.string(), list(z.number())),
+});
+export type Series = z.infer<typeof series>;
+export type SeriesWindow = "1h" | "6h" | "24h" | "7d";
+
+export const logLine = z.object({ t: time, stream: z.string(), text: z.string() });
+export type LogLine = z.infer<typeof logLine>;
+export const logBatch = z.object({
+  replica: z.string(),
+  revision: z.string().optional(),
+  incarnation: z.string(),
+  lines: list(logLine),
+  dropped: z.number().optional(),
+});
+export type LogBatch = z.infer<typeof logBatch>;
+export const logNotice = z.object({ output: z.string(), hint: z.string() });
