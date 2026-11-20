@@ -48,5 +48,5 @@ def test_console_build_installs_only_when_needed(tmp_path, monkeypatch, modules)
 def test_console_build_without_output_fails(tmp_path, monkeypatch):
     console_tree(tmp_path, modules=True, built=False)
     monkeypatch.setattr(staging_pack, "ROOT", tmp_path)
-    with pytest.raises(RuntimeError, match="index.html"):
+    with pytest.raises(RuntimeError, match=r"index.html"):
         staging_pack.build_console(lambda *args, **_: None)

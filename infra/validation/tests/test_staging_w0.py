@@ -785,7 +785,7 @@ def test_suite_packet_fits_three_workers_in_eight_vcpus_and_pins_the_harness(fro
     tampered = json.loads(json.dumps(settled))
     tampered["inputs"]["capacity"]["peak_worker_count"] = 4
     tampered["plan_sha256"] = plan_digest(tampered)
-    with pytest.raises(ValueError, match="capacity|requires 9 Standard vCPUs"):
+    with pytest.raises(ValueError, match=r"capacity|requires 9 Standard vCPUs"):
         validate(tampered, assets)
     with pytest.raises(ValueError, match="requires 9 Standard vCPUs"):
         freeze(

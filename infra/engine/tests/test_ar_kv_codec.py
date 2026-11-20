@@ -331,7 +331,7 @@ def test_uniform_type_wrapper_is_not_a_supported_layout(kv):
         kv_cache_specs=dict.fromkeys(k.names, k.group.kv_cache_spec),
     )
     _replace_group(k, wrapper)
-    with pytest.raises(Exception, match='kv_codec_group:.*"inner_equal":true'):
+    with pytest.raises(Exception, match=r'kv_codec_group:.*"inner_equal":true'):
         capture_bytes(k)
 
 
@@ -453,5 +453,5 @@ def test_non_identical_or_flagged_groups_refuse_with_bounded_class_names(kv):
         "inner_layers_match": True,
     }
     _replace_group(k, base, host_resident=True)
-    with pytest.raises(Exception, match='kv_codec_group:.*"host_resident":true'):
+    with pytest.raises(Exception, match=r'kv_codec_group:.*"host_resident":true'):
         capture_bytes(k)

@@ -409,7 +409,7 @@ def test_actual_orchestrator_barrier_native_worker_and_capture_path(
             },
         )
         port = cls()
-        barrier, owner, pause, resume = make_barrier(barrier_module)
+        barrier, _owner, _pause, _resume = make_barrier(barrier_module)
         barrier.watermark = lambda: dict(c.operation["frontier"])
         barrier.pause_stages = lambda: port.pause_dedicated_session(c.binding["session_id"])
 
@@ -464,7 +464,7 @@ def test_actual_orchestrator_barrier_native_worker_and_capture_path(
         ]
         assert calls.count("omni_settle_deferred_samples") == 1
         assert calls.count("omni_stage0_settlement_readiness") == 2
-        with pytest.raises(RuntimeError, match="receipt_mismatch|stage0_capture"):
+        with pytest.raises(RuntimeError, match=r"receipt_mismatch|stage0_capture"):
             await port.settle_dedicated_session(
                 c.binding["session_id"],
                 ["duplex-s.bmF0aXZlLXRlc3Qtc2Vzc2lvbg.e.1.r.stage0"],
@@ -481,7 +481,7 @@ def test_actual_orchestrator_barrier_native_worker_and_capture_path(
 )
 def test_barrier_settlement_poison_survives_late_success_and_close(barrier_module, failure):
     async def run():
-        barrier, owner, pause, resume = make_barrier(barrier_module, timeout_s=0.02)
+        barrier, owner, _pause, resume = make_barrier(barrier_module, timeout_s=0.02)
         await barrier.quiesce(
             operation_id="a" * 32, native_lease_generation=1, expected_state_generation=0
         )
@@ -725,7 +725,7 @@ def test_orchestrator_refuses_open_boundary_before_dispatch_and_stays_resumable(
             },
         )
         port = cls()
-        barrier, owner, pause, resume = make_barrier(barrier_module)
+        barrier, _owner, _pause, _resume = make_barrier(barrier_module)
         barrier.watermark = lambda: dict(c.operation["frontier"])
         barrier.pause_stages = lambda: port.pause_dedicated_session(c.binding["session_id"])
 
