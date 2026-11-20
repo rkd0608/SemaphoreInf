@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCount, formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId, titleCase } from "./format";
+import { formatCost, formatCostRate, formatCount, formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId, titleCase } from "./format";
 
 describe("format", () => {
   it("formats counts compactly", () => {
@@ -19,6 +19,16 @@ describe("format", () => {
     expect(formatPercent(0.256)).toBe("26%");
     expect(formatPercent(0.004)).toBe("0.4%");
     expect(formatPercent(null)).toBe("—");
+  });
+  it("formats cost from integer micro-units (ADR-108)", () => {
+    expect(formatCost(0)).toBe("$0.00");
+    expect(formatCost(4_500_000)).toBe("$4.50");
+    expect(formatCost(123_456_789)).toBe("$123.46");
+    expect(formatCost(4_000)).toBe("<$0.01");
+    expect(formatCost(null)).toBe("—");
+    expect(formatCostRate(42_000)).toBe("$0.04/min");
+    expect(formatCostRate(4_000)).toBe("<$0.01/min");
+    expect(formatCostRate(undefined)).toBe("—");
   });
   it("formats UTC timestamps explicitly", () => {
     expect(formatUtc("2026-11-15T09:05:07.123Z")).toBe("15 Nov 2026, 09:05:07 UTC");

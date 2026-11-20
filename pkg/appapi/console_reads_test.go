@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,30 @@ func (f *fakeConsole) ConsoleWorker(_ context.Context, token, org, app, worker s
 	return appdir.ConsoleWorker{ID: worker}, nil
 }
 
+func (f *fakeConsole) ConsoleCosts(_ context.Context, token, org, app, window string) (appdir.ConsoleCost, error) {
+	f.note("costs", org, app, window)
+	if _, ok := appdir.CostWindow(window); !ok {
+		return appdir.ConsoleCost{}, appdir.ErrCostWindowInvalid
+	}
+	return appdir.ConsoleCost{Window: window, Groups: []appdir.CostGroup{}}, nil
+}
+
+func (f *fakeConsole) ConsoleCostBudget(_ context.Context, token, org, app string) (appdir.CostBudget, error) {
+	f.note("budget", org, app)
+	return appdir.CostBudget{App: app, LimitMicros: 4_500_000}, nil
+}
+
+func (f *fakeConsole) SetConsoleCostBudget(_ context.Context, token, org, app string, limit int64, alertPercent int) (appdir.CostBudget, error) {
+	f.note("setbudget", org, app, strconv.FormatInt(limit, 10), strconv.Itoa(alertPercent))
+	if limit <= 0 {
+		return appdir.CostBudget{}, appdir.ErrCostBudgetInvalid
+	}
+	if f.scopeErr != nil {
+		return appdir.CostBudget{}, f.scopeErr
+	}
+	return appdir.CostBudget{App: app, LimitMicros: limit, AlertPercent: alertPercent}, nil
+}
+
 func (f *fakeConsole) StreamEvents(_ context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.ConsoleEvent], error) {
 	f.note("stream", org, app, after.String(), since.String())
 	return appdir.StreamPage[appdir.ConsoleEvent]{Cursor: after}, nil
@@ -104,6 +129,10 @@ func TestConsoleRoutesPassScopeAndRefuseBadQueries(t *testing.T) {
 		{"/v1/orgs/o1/sessions/abc", 404, "session|o1||abc"},
 		{"/v1/orgs/o1/workers?app=voice", 200, "workers|o1|voice"},
 		{"/v1/orgs/o1/workers/w-9", 200, "worker|o1||w-9"},
+		{"/v1/orgs/o1/costs", 200, "costs|o1||24h"},
+		{"/v1/orgs/o1/costs?app=voice&window=7d", 200, "costs|o1|voice|7d"},
+		{"/v1/orgs/o1/costs?window=2h", 400, "costs|o1||2h"},
+		{"/v1/orgs/o1/costs/budget?app=voice", 200, "budget|o1|voice"},
 		{"/v1/orgs/o1/activity?before=13", 200, "activity|o1||xxx"},
 		// Refused before the store is asked.
 		{"/v1/orgs/o1/summary?app=Bad_Name", 400, ""},
@@ -157,6 +186,33 @@ func TestConsoleSeriesAuthorizesFirstAndUsesTheScopedApp(t *testing.T) {
 	}
 }
 
+func TestConsoleCostBudgetWriteRefusesBadBodies(t *testing.T) {
+	store := &fakeConsole{}
+	h := consoleHandler(t, store, nil)
+	code, env, raw := call(t, h, http.MethodPut, "/v1/orgs/o1/costs/budget?app=voice", "tok",
+		map[string]any{"limit_micros": 4_500_000, "alert_percent": 80})
+	if code != http.StatusOK || env.Data == nil {
+		t.Fatalf("set budget %d: %s", code, raw)
+	}
+	if got := strings.Join(store.got, ","); got != "setbudget|o1|voice|4500000|80" {
+		t.Fatalf("store saw %q", got)
+	}
+	for _, body := range []any{
+		map[string]any{"limit_micros": 4_500_000},
+		map[string]any{"limit_micros": 4_500_000, "alert_percent": 80, "extra": 1},
+		map[string]any{"limit_micros": "lots", "alert_percent": 80},
+	} {
+		if code, _, _ := call(t, h, http.MethodPut, "/v1/orgs/o1/costs/budget", "tok", body); code != http.StatusBadRequest {
+			t.Fatalf("body %v accepted: %d", body, code)
+		}
+	}
+	denied := &fakeConsole{scopeErr: appdir.ErrForbidden}
+	if code, _, _ := call(t, consoleHandler(t, denied, nil), http.MethodPut, "/v1/orgs/o1/costs/budget", "tok",
+		map[string]any{"limit_micros": 1, "alert_percent": 80}); code != http.StatusForbidden {
+		t.Fatalf("forbidden set %d", code)
+	}
+}
+
 func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	ctx := t.Context()
 	store := pilotTestStore(t)
@@ -164,7 +220,7 @@ func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	if err := store.Migrate(ctx, m+"0010_app_organizations.sql", m+"0019_app_organization_archive.sql", m+"0021_app_service_key_rotation_audit.sql",
 		m+"0022_app_service_key_permissions.sql", m+"0011_app_deployment_revisions.sql", m+"0024_app_revision_image_identity.sql",
 		m+"0012_local_rollout_workers.sql", m+"0017_app_session_grants.sql", m+"0027_app_artifact_preparation.sql", m+"0031_allocation_intent.sql",
-		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql", m+"0064_session_measures.sql"); err != nil {
+		m+"0034_org_fleet_limits.sql", m+"0059_event_outbox.sql", m+"0060_console_reads.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql", m+"0064_session_measures.sql", m+"0065_cost_attribution.sql"); err != nil {
 		t.Fatal(err)
 	}
 	server, err := New(store, admin, nil, nil)
@@ -189,7 +245,7 @@ func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	}
 	ownerA, orgA := newOrg("console-first")
 	ownerB, _ := newOrg("console-second")
-	for _, path := range []string{"summary", "sessions", "workers", "activity"} {
+	for _, path := range []string{"summary", "sessions", "workers", "activity", "costs", "costs/budget"} {
 		if code, _, raw := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/"+path, ownerA, nil); code != http.StatusOK {
 			t.Fatalf("owner GET %s: %d %s", path, code, raw)
 		}

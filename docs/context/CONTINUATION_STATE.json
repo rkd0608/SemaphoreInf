@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-20: Plan 22 pieces A1, A2, A3, A4, A6, B1, B3, B6 and console D1 built, verified locally and pushed (last code commit 3de2c5e; handover docs 9f332ec). Full Go race suite with PostgreSQL and ClickHouse, lint on touched files, console tests and build pass. Details and open acceptance per item: docs/context/HANDOFF_2026-11-20_PLAN22.md. No AWS or Nebius run in Plan 22. No active resources.",
+  "status": "2026-11-20: Plan 22 pieces A1, A2, A3, A4, A5, A6, B1, B3, B6 and console D1 built, verified locally and pushed (A5 last; details in docs/context/HANDOFF_2026-11-20_PLAN22.md and per-item notes). Full Go race suite with PostgreSQL and ClickHouse, lint on touched files, console tests and build pass. A5 adds attributed worker cost (billed = serving + idle warm) and monthly spend budgets with in-band alerts. No AWS or Nebius run in Plan 22. No active resources.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
     "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
-    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build. READ FIRST: docs/context/HANDOFF_2026-11-20_PLAN22.md (status table, open acceptance per item, limits, verify commands). Built locally, pushed: A0 (approved), A1, A2, A3, A4 (ADR-107, 3de2c5e), A6, B1, B3 (Nebius, ADR-105), B6 (fleet, ADR-106), D1 console. Ticked: A0, A3, B1. Next: A5 cost, cold start by step, C1 drain/replace, B2 GPU image, A1 load run, D1 seeded-stack browser tests, C2. Customers never choose a cloud; console keeps its exact look; live/staging paused (network); each paid run needs fresh approval.",
+    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build. READ FIRST: docs/context/HANDOFF_2026-11-20_PLAN22.md (status table, open acceptance per item, limits, verify commands). Built locally, pushed: A0 (approved), A1, A2, A3, A4 (ADR-107), A5 (ADR-108), A6, B1, B3 (Nebius, ADR-105), B6 (fleet, ADR-106), D1 console. Ticked: A0, A3, B1. Next: cold start by step, C1 drain/replace, B2 GPU image, A1 load run, D1 seeded-stack browser tests, C2. Customers never choose a cloud; console keeps its exact look; live/staging paused (network); each paid run needs fresh approval.",
     "Nebius: adapter built locally (P22-B3); live CPU run, then L40S, need a service account key, a gateway-only security group and approval.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
     "USER DIRECTION 2026-11-15 (condensed 2026-11-18): finish plan 18's STAGE build order (docs/plan/18-platform-blueprint.md §1 and STAGE). Local done: OPS-03, OPS-04 (open: CORE-04 reconnect/state-loss counts, GPU health, INTEL-01 useful output, request IDs off org routes), OPS-01 local (pilot sign-off on ADR-068 open), CORE-02c container part, CORE-05b, CORE-05d graceful release, CLI-07 status, CLI-08 lifecycle, OPS-02 load (ADR-076), CORE-04a-d, PROV-01/02, PROV-03 verifier routing, PROV-04 route binding; ADR-082 narrow machine contract. Before W1: OPS-06 per-hop timing, OPS-07 phase/waste cost, OPS-08 telemetry store, CORE-06a desk review. Before W2: CORE-02a/b/c GPU work, voice canary, ADR-065 cache volumes, OPS-09, INTEL-01/03/08; W3 compares policies. Method: an ADR per decision, tests first, job wrapper for PostgreSQL/MinIO/Docker/browser runs, full race suite, one dated verification report and a plan 18 progress line per item. No paid staging, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials. Record staging attempts per docs/plan/testing-18.md.",
@@ -932,6 +932,21 @@
       "path": "docs/context/HANDOFF_2026-11-20_PLAN22.md",
       "sha256": "fc186dacbb57d3390d9101c2eea770a34f207d13548cdc2f2bf1fd45cbfddc96",
       "claim": "Plan 22 handover 2026-11-20: built items with commits, open acceptance per item, limits and local verify commands."
+    },
+    {
+      "path": "docs/adr/0108-cost-attribution.md",
+      "sha256": "2292100284dbff2fec5b03ad9b813b04de6e6a922cebd50c01ac3968dd4ecc4b",
+      "claim": "ADR-108: ledger-only cost attribution at frozen reservation prices, minute split, budgets and in-band alerts."
+    },
+    {
+      "path": "docs/verification/local-cost-attribution.md",
+      "sha256": "24116581e18047e5d5fb849b953e4e03dd570c5d5914cef880270ffc6267d072",
+      "claim": "P22-A5 local proof: billed = serving + idle warm for every group; organization isolation; alert idempotency; demo transport invariant."
+    },
+    {
+      "path": "infra/migrations/0065_cost_attribution.sql",
+      "sha256": "362ece4341cd85836ede083432a50621ecb03bb14c595911e2d387b81d657af9",
+      "claim": "Cost budget table with alerted period/level, and guarded read indexes."
     }
   ]
 }

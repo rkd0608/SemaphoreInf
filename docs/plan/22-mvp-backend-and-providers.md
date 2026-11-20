@@ -134,6 +134,23 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 - [ ] **P22-A5 — Cost.** Each worker's billed time at its profile price, split across the
   session-minutes it served, with the rest shown as idle warm cost; budgets with alerts.
   Acceptance: cost per session-minute and idle cost add up to the providers' billed time.
+  - **Built, local, 2026-11-20** ([ADR-108](../adr/0108-cost-attribution.md),
+    [report](../verification/local-cost-attribution.md)). The allocation ledger and its frozen
+    reservation price are the only inputs: the billed interval is walked in wall-clock minutes
+    and each minute is split equally among the settled sessions overlapping it, so session plus
+    idle equals billed for every row. `GET /v1/orgs/{org}/costs` (window 1h/6h/24h/7d/30d,
+    organization and app scope) returns totals and per-app/revision groups; `costs/budget`
+    reads and sets a monthly limit with an alert percentage (owners and admins). Migration 0065
+    adds the budget table and guarded indexes; every controller checks budgets once a minute and
+    writes at most one `cost.budget` outbox event per period and level, atomically claimed. The
+    Usage page gains billed, serving, idle and per-session-minute tiles, cost by app and
+    revision, and the budget meter; demo mode serves the same invariant. Tests: the minute split,
+    concurrency, window clipping and unpriced workers without a database; PostgreSQL totals,
+    organization isolation, alert idempotency and role refusals; an API route test including the
+    real organizations; a demo-transport test. Full Go race suite, lint on new code, console
+    tests and build pass. Open: reconciling against a real provider invoice and a load run on
+    real GPUs, which need an approved live run; the in-band alert has no email or pager
+    delivery, and budgets do not block creation.
 
 - [ ] **P22-A6 — Live app logs, like Modal** (user, 2026-11-19; Plan 18 LOG-01/LOG-02). Each
   replica's stdout and stderr captured in batches bound to the agent epoch, replica and

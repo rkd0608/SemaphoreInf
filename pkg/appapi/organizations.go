@@ -193,6 +193,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
+	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid):
+		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrOrgArchiving):
 		reply(w, http.StatusConflict, nil, "organization archive has started")
 	case errors.Is(err, appdir.ErrOrgStageRequired):

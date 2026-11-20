@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useApps, useUsage } from "../api/hooks";
+import { useApps, useCosts, useUsage } from "../api/hooks";
 import { client } from "../api/runtime";
 import { usageReportPath } from "../api/usage";
 import { Icon } from "../components/Icon";
@@ -8,6 +8,7 @@ import { useOrg } from "../components/Shell";
 import { useToast } from "../components/toast";
 import { Badge, Card, Empty, LoadError, PageHead, Segmented, SkeletonRows } from "../components/ui";
 import { byApp, byRevision, EndReasons, Ranked, revisionLabel, UsageKpis, UsageTrend } from "../components/usage-panels";
+import { CostBudgetCard, CostKpis, CostTable } from "../components/spend-panels";
 import { formatMinutes, formatUtc, shortId, titleCase } from "../lib/format";
 import { HOUR, hourOf, RANGE_PRESETS, usageWindow, type RangePreset } from "../lib/time";
 import { useNow } from "../lib/useNow";
@@ -26,6 +27,7 @@ export function Usage() {
   const query = useMemo(() => ({ ...window, app: app || undefined }), [window, app]);
   const apps = useApps(org.id);
   const usage = useUsage(org.id, query);
+  const costs = useCosts(org.id, range, app || undefined);
   const newest = useMemo(() => [...(usage.data?.sessions ?? [])].reverse(), [usage.data]);
 
   const download = async () => {
@@ -78,6 +80,17 @@ export function Usage() {
         <LoadError error={usage.error} retry={() => void usage.refetch()} />
       ) : (
         <div className="stack" style={{ opacity: usage.isPlaceholderData ? 0.6 : 1, transition: "opacity .15s" }}>
+          {costs.data ? (
+            <>
+              <CostKpis cost={costs.data} />
+              <CostTable cost={costs.data} />
+              <div className="grid cols-2">
+                <CostBudgetCard cost={costs.data} />
+              </div>
+            </>
+          ) : costs.isError ? (
+            <LoadError error={costs.error} retry={() => void costs.refetch()} />
+          ) : null}
           <UsageKpis report={usage.data} />
           <div className="grid cols-2">
             <UsageTrend report={usage.data} window={window} />

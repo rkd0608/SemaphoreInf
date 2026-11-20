@@ -119,6 +119,45 @@ export const usageReport = z.object({
 });
 export type UsageReport = z.infer<typeof usageReport>;
 
+// Attributed cost (ADR-108, P22-A5): integer micro-units of the operator's currency, split by
+// the wall-clock minutes each worker served. Session plus idle always equals billed.
+export const costTotals = z.object({
+  workers: z.number(),
+  unpriced: z.number().optional(),
+  worker_seconds: z.number(),
+  gpu_seconds: z.number(),
+  billed_micros: z.number(),
+  session_micros: z.number(),
+  idle_micros: z.number(),
+  session_minutes: z.number(),
+  micros_per_session_minute: z.number().optional(),
+  session_micros_per_minute: z.number().optional(),
+});
+export type CostTotals = z.infer<typeof costTotals>;
+export const costGroup = costTotals.extend({ app: z.string(), revision: z.string().optional() });
+export type CostGroup = z.infer<typeof costGroup>;
+export const costBudget = z.object({
+  app: z.string().optional(),
+  period: z.string(),
+  limit_micros: z.number(),
+  alert_percent: z.number(),
+  spent_micros: z.number(),
+  percent: z.number(),
+  alerted_percent: z.number().optional(),
+  updated_at: time.optional(),
+});
+export type CostBudget = z.infer<typeof costBudget>;
+export const consoleCost = z.object({
+  from: time,
+  to: time,
+  window: z.string(),
+  app: z.string().optional(),
+  totals: costTotals,
+  groups: list(costGroup),
+  budget: costBudget.nullish(),
+});
+export type ConsoleCost = z.infer<typeof consoleCost>;
+
 export const member = z.object({ subject: z.string(), email: z.string(), role: z.string() });
 export type Member = z.infer<typeof member>;
 export const members = list(member);

@@ -135,6 +135,21 @@ function useWrite<V, R>(org: string, refresh: readonly string[], run: (vars: V) 
 
 const newKey = (): string => crypto.randomUUID();
 
+// Attributed cost for the Usage and cost page (ADR-108). The window is the page's own range
+// preset, so the spend tiles and the settled usage table describe the same interval.
+export const useCosts = (org: string, window: string, app?: string) =>
+  useQuery({
+    queryKey: ["costs", org, window, app ?? ""],
+    ...live,
+    queryFn: ({ signal }) =>
+      client.get(`${base(org)}/costs?window=${seg(window)}${app ? `&app=${seg(app)}` : ""}`, s.consoleCost, signal),
+  });
+
+export const useSetCostBudget = (org: string, app?: string) =>
+  useWrite(org, ["costs"], (v: { limit_micros: number; alert_percent: number }) =>
+    client.send("PUT", `${base(org)}/costs/budget${app ? `?app=${seg(app)}` : ""}`, s.costBudget, { body: v }),
+  );
+
 export const useTraffic = (org: string, app: string) =>
   useWrite(org, ["apps", "app"], (action: "pause" | "resume" | "suspend") => client.send("POST", `${appBase(org, app)}/${action}`, s.appDetail));
 

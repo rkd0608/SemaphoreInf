@@ -20,6 +20,21 @@ export function formatMinuteTotal(minutes: number): string {
   return minutes.toLocaleString("en-US", { maximumFractionDigits: minutes < 100 ? 1 : 0 });
 }
 
+/** Cost in integer micro-units of the operator's currency (ADR-108). */
+export function formatCost(micros: number | null | undefined): string {
+  if (micros === null || micros === undefined || Number.isNaN(micros)) return EMPTY;
+  const value = micros / 1_000_000;
+  if (value !== 0 && Math.abs(value) < 0.01) return "<$0.01";
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** A rate in micro-units per session-minute. */
+export function formatCostRate(micros: number | null | undefined): string {
+  if (micros === null || micros === undefined || Number.isNaN(micros)) return EMPTY;
+  if (micros > 0 && micros < 10_000) return "<$0.01/min";
+  return `${formatCost(micros)}/min`;
+}
+
 /** A gateway measurement (ADR-107): milliseconds under a second, then seconds. */
 export function formatLatency(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return EMPTY;

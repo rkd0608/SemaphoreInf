@@ -29,6 +29,34 @@ describe("schemas", () => {
   });
 });
 
+describe("cost (ADR-108)", () => {
+  it("reads attributed cost, groups and a budget", () => {
+    const totals = {
+      workers: 3, worker_seconds: 10800, gpu_seconds: 10800,
+      billed_micros: 12_600_000, session_micros: 4_200_000, idle_micros: 8_400_000,
+      session_minutes: 70, micros_per_session_minute: 180_000, session_micros_per_minute: 60_000,
+    };
+    const cost = s.consoleCost.parse({
+      from: "2026-11-20T00:00:00Z", to: "2026-11-21T00:00:00Z", window: "24h",
+      totals, groups: [{ app: "voice", revision: "rev_1", ...totals }],
+      budget: { period: "2026-11", limit_micros: 50_000_000, alert_percent: 80, spent_micros: 12_600_000, percent: 25.2 },
+    });
+    expect(cost.groups[0]?.app).toBe("voice");
+    expect(cost.budget?.alert_percent).toBe(80);
+    expect(cost.totals.session_micros + cost.totals.idle_micros).toBe(cost.totals.billed_micros);
+  });
+  it("leaves a budget and rates absent rather than inventing zero", () => {
+    const cost = s.consoleCost.parse({
+      from: "2026-11-20T00:00:00Z", to: "2026-11-21T00:00:00Z", window: "7d",
+      totals: { workers: 0, worker_seconds: 0, gpu_seconds: 0, billed_micros: 0, session_micros: 0, idle_micros: 0, session_minutes: 0 },
+      groups: null, budget: null,
+    });
+    expect(cost.groups).toEqual([]);
+    expect(cost.budget ?? null).toBeNull();
+    expect(cost.totals.micros_per_session_minute).toBeUndefined();
+  });
+});
+
 describe("gateway measurements (ADR-107)", () => {
   it("reads summary latency, and an older server without it", () => {
     const base = { sessions: { waiting: 0, connected: 1 }, workers: {}, apps_serving: 1, at: "2026-11-20T12:00:00Z" };

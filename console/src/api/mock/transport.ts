@@ -1,7 +1,7 @@
 // In-browser stand-in for the organization API, used only in demo mode. It mirrors the routes,
 // envelope and status codes of pkg/appapi closely enough to exercise every console flow.
 import type { Transport } from "../client";
-import type { AppStatus, AuditEvent, Deployment } from "../schemas";
+import type { AppStatus, AuditEvent, ConsoleCost, Deployment } from "../schemas";
 import { createConsoleFixtures } from "./console";
 import { createDemoState, type DemoState } from "./data";
 
@@ -65,6 +65,62 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const O = "/v1/orgs/([^/]+)";
   const A = `${O}/apps/([^/]+)`;
   const fixtures = createConsoleFixtures();
+  // Cost (ADR-108): warm workers run for the whole window at a declared hourly price, and the
+  // settled session-minutes are what they served. Session plus idle always equals billed.
+  const HOUR_MICROS = 4_200_000;
+  const WINDOW_HOURS: Readonly<Record<string, number>> = { "1h": 1, "6h": 6, "24h": 24, "7d": 168, "30d": 720 };
+  const budgets = new Map<string, { limit_micros: number; alert_percent: number }>();
+  const budgetKey = (orgId: string, name?: string | null): string => `${orgId}/${name ?? ""}`;
+  function costTotals(orgId: string, window: string, only?: string): ConsoleCost {
+    const hours = WINDOW_HOURS[window] ?? 0;
+    if (hours === 0 || !state.orgs.some((o) => o.id === orgId)) notFound();
+    const target = only ? [app(orgId, only)] : apps(orgId);
+    const now = Date.now();
+    const groups = target.map((a) => {
+      const fleet = fixtures.workers(a).filter((w) => w.phase !== "failed" && w.phase !== "stopped");
+      const workers = fleet.length;
+      const billed = Math.round(workers * HOUR_MICROS * hours);
+      const minutes = (state.sessions[orgId] ?? [])
+        .filter((s) => s.app === a.app && Date.parse(s.ended_at) > now - hours * 3_600_000)
+        .reduce((sum, s) => sum + s.session_minutes, 0);
+      const share = workers > 0 ? Math.min(1, minutes / (workers * hours * 60)) : 0;
+      const session = Math.round(billed * share);
+      return {
+        app: a.app, revision: a.active_revision_id, workers, worker_seconds: workers * hours * 3600, gpu_seconds: workers * hours * 3600,
+        billed_micros: billed, session_micros: session, idle_micros: billed - session, session_minutes: Math.round(minutes * 10) / 10,
+        ...(minutes > 0 ? { micros_per_session_minute: billed / minutes, session_micros_per_minute: session / minutes } : {}),
+      };
+    });
+    const total = groups.reduce(
+      (t, g) => ({
+        workers: t.workers + g.workers, worker_seconds: t.worker_seconds + g.worker_seconds, gpu_seconds: t.gpu_seconds + g.gpu_seconds,
+        billed_micros: t.billed_micros + g.billed_micros, session_micros: t.session_micros + g.session_micros,
+        idle_micros: t.idle_micros + g.idle_micros, session_minutes: t.session_minutes + g.session_minutes,
+      }),
+      { workers: 0, worker_seconds: 0, gpu_seconds: 0, billed_micros: 0, session_micros: 0, idle_micros: 0, session_minutes: 0 },
+    );
+    const totals = {
+      ...total,
+      session_minutes: Math.round(total.session_minutes * 10) / 10,
+      ...(total.session_minutes > 0
+        ? { micros_per_session_minute: total.billed_micros / total.session_minutes, session_micros_per_minute: total.session_micros / total.session_minutes }
+        : {}),
+    };
+    return { from: iso(now - hours * 3_600_000), to: iso(now), window, ...(only ? { app: only } : {}), totals, groups };
+  }
+  function costReport(orgId: string, window: string, only?: string): ConsoleCost {
+    const report = costTotals(orgId, window, only);
+    const saved = budgets.get(budgetKey(orgId, only));
+    const spent = costTotals(orgId, "30d", only).totals.billed_micros;
+    const limit = saved?.limit_micros ?? 0;
+    return {
+      ...report,
+      budget: {
+        ...(only ? { app: only } : {}), period: iso(Date.now()).slice(0, 7), limit_micros: limit,
+        alert_percent: saved?.alert_percent ?? 80, spent_micros: spent, percent: limit > 0 ? (spent * 100) / limit : 0,
+      },
+    };
+  }
   // Console reads (ADR-102): "app" narrows to one app; an unknown app is not found.
   const scoped = (orgId: string | undefined, url: URL): AppStatus[] => {
     const name = url.searchParams.get("app");
@@ -88,6 +144,31 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
     ["GET", new RegExp(`^${O}/workers$`), (m, _b, url) => ({ workers: scoped(m[1], url).flatMap(fixtures.workers) })],
     ["GET", new RegExp(`^${O}/workers/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.workers).find((w) => w.id === m[2]) ?? notFound()],
     ["GET", new RegExp(`^${O}/activity$`), (m, _b, url) => ({ events: fixtures.activity(scoped(m[1], url), 50) })],
+    ["GET", new RegExp(`^${O}/costs$`), (m, _b, url) => {
+      const window = url.searchParams.get("window") ?? "24h";
+      if (WINDOW_HOURS[window] === undefined) throw new HttpError(400, "cost window must be 1h, 6h, 24h, 7d or 30d");
+      const name = url.searchParams.get("app");
+      if (name) app(m[1], name);
+      return costReport(org(m[1]).id, window, name ?? undefined);
+    }],
+    ["GET", new RegExp(`^${O}/costs/budget$`), (m, _b, url) => {
+      const name = url.searchParams.get("app");
+      if (name) app(m[1], name);
+      return costReport(org(m[1]).id, "30d", name ?? undefined).budget;
+    }],
+    ["PUT", new RegExp(`^${O}/costs/budget$`), (m, body, url) => {
+      const orgId = org(m[1]).id;
+      const name = url.searchParams.get("app");
+      if (name) app(m[1], name);
+      if (!state.orgs.some((o) => o.id === orgId)) notFound();
+      const limit = body.limit_micros;
+      const alert = body.alert_percent;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit <= 0) throw new HttpError(400, "limit_micros must be a positive integer");
+      if (typeof alert !== "number" || !Number.isInteger(alert) || alert < 1 || alert > 100) throw new HttpError(400, "alert_percent must be 1 to 100");
+      budgets.set(budgetKey(orgId, name), { limit_micros: limit, alert_percent: alert });
+      record(orgId, "cost.budget", name ?? "organization");
+      return costReport(orgId, "30d", name ?? undefined).budget;
+    }],
   ];
   const routes: [string, RegExp, Handler][] = [
     ...consoleRoutes,

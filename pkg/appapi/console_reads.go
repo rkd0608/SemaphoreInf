@@ -21,6 +21,9 @@ type consoleStore interface {
 	ConsoleActivity(ctx context.Context, token, org, app string, before int64) (appdir.ConsoleActivityPage, error)
 	ConsoleWorkers(ctx context.Context, token, org, app string) ([]appdir.ConsoleWorker, error)
 	ConsoleWorker(ctx context.Context, token, org, app, worker string) (appdir.ConsoleWorker, error)
+	ConsoleCosts(ctx context.Context, token, org, app, window string) (appdir.ConsoleCost, error)
+	ConsoleCostBudget(ctx context.Context, token, org, app string) (appdir.CostBudget, error)
+	SetConsoleCostBudget(ctx context.Context, token, org, app string, limit int64, alertPercent int) (appdir.CostBudget, error)
 	StreamEvents(ctx context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.ConsoleEvent], error)
 }
 
@@ -139,6 +142,39 @@ func (s *Server) consoleReadRoutes(mux *http.ServeMux, store consoleStore) {
 			}
 			return frames, page.Cursor, page.Gap, nil
 		}, nil)
+	})
+	// Attributed cost and the period budget (ADR-108, P22-A5).
+	mux.HandleFunc("GET /v1/orgs/{org}/costs", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app", "window"); ok {
+			window := q.Get("window")
+			if window == "" {
+				window = "24h"
+			}
+			v, err := store.ConsoleCosts(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), window)
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("GET /v1/orgs/{org}/costs/budget", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app"); ok {
+			v, err := store.ConsoleCostBudget(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"))
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
+	mux.HandleFunc("PUT /v1/orgs/{org}/costs/budget", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := consoleQuery(w, r, "app")
+		if !ok {
+			return
+		}
+		var body struct {
+			LimitMicros  *int64 `json:"limit_micros"`
+			AlertPercent *int   `json:"alert_percent"`
+		}
+		if !decodeOrgBody(r, &body) || body.LimitMicros == nil || body.AlertPercent == nil {
+			reply(w, http.StatusBadRequest, nil, "limit_micros and alert_percent required")
+			return
+		}
+		v, err := store.SetConsoleCostBudget(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), *body.LimitMicros, *body.AlertPercent)
+		s.orgReply(w, http.StatusOK, v, err)
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/series", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := consoleQuery(w, r, "app", "revision", "window")
