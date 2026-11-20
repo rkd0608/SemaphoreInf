@@ -264,7 +264,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 
 ### C — Operations and hygiene
 
-- [ ] **P22-C1 — Drain and replace a worker** from the CLI and the API (the console after its
+- [x] **P22-C1 — Drain and replace a worker** from the CLI and the API (the console after its
   mockup), with audit. Acceptance: drain admits no new session and ends when the last one
   does; replace starts the new worker before draining the old.
   - **Built, local, 2026-11-20** ([ADR-110](../adr/0110-worker-drain-and-replace.md),
@@ -282,6 +282,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     and the seeded-stack browser test.
 - [ ] **P22-C2 — Test hygiene.** A CI lane for the PostgreSQL, ClickHouse and Docker tests, and
   linters that run on the current Go version.
+  - **Built, 2026-11-20** ([ADR-111](../adr/0111-ci-lane-real-stores.md),
+    [report](../verification/ci-lane-real-stores.md)). The Go job runs PostgreSQL 16 and
+    ClickHouse 24 service containers with health checks and exports the same variables local
+    verification uses; it builds `sema-app` and sets `SEMA_TEST_DOCKER=1` and
+    `SEMA_TEST_APP_BINARY` so the real container, recycle and prepared-worker tests execute
+    instead of skipping. A new console job installs from the lockfile on Node 22 and runs
+    `tsc --noEmit`, `vitest run` and the bundle. A Go test now requires every
+    `infra/migrations/*.sql` (except the three pre-directory engine migrations) to be in
+    `defaultAppMigrations`, in order. golangci-lint and ruff stay at their pinned versions.
+    Locally: the YAML parses; the full race suite with both stores, the Docker lifecycle tests
+    and the console job commands pass. Open: observe the first green remote run; MinIO tests
+    remain opt-in.
 
 ### D — Console screens (after the mockup is approved)
 

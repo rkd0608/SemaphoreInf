@@ -16,10 +16,10 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 |---|---|---|---|
 | A0 mockup | b1d73cb | ticked | — (approved by the user 2026-11-20) |
 | A1 outbox + ClickHouse | 46332f6 | open | Local load run: ClickHouse counts equal Postgres settled sessions and allocations exactly; ClickHouse down a minute loses nothing. Waiting, refused and deployment events. |
-| A2 console read API | 3d9a061 | open | Cold start by step; cost (A5); local stack passing `--clickhouse-url`. |
+| A2 console read API | 3d9a061 | open | Local stack passing `--clickhouse-url`; cold start and cost are built. |
 | A3 live event stream | 8250cd5 | ticked | — |
-| A4 measurements | 3de2c5e | open | Cold start by step; acceptance run against a load client on real GPUs (needs approval). |
-| A5 cost | — | open | Not started. |
+| A4 measurements | 3de2c5e | open | Acceptance run against a load client on real GPUs (needs approval); cold start by step is built. |
+| A5 cost | 8a836c5 | open | Reconciling against a real provider invoice and the load run on real GPUs (needs approval). |
 | A6 live app logs | 07a956f | open | `deploy` streaming start-up output; contained fleet agent; live run. |
 | B1 adapter contract | 764fd73 | ticked | — (live EC2 smoke stays under Plan 18 PROV-07) |
 | B2 GPU worker image, AWS L4/A10G profile | — | open | Not started. NVIDIA driver, container toolkit, device check, simulated-host preflight. |
@@ -27,9 +27,9 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 | B4 images and weights per placement | — | open | Not started. |
 | B5 secret delivery | — | open | Not started. |
 | B6 multi-placement fleet | c85c69b | open | Test that warm floors hold per pool; price from measured supply; per-cluster gauges in fleet mode; live two-cloud run. |
-| C1 drain and replace | — | open | Not started (console buttons wait for it). |
-| C2 test hygiene / CI lane | — | open | Not started. |
-| D1 console screens | e032418, 3de2c5e | open | Browser tests against a seeded local stack; cold start (A4), spend (A5), drain/replace (C1). |
+| C1 drain and replace | 56b475e | ticked | — (browser test of the buttons is under D1) |
+| C2 test hygiene / CI lane | — | open | First green remote run not yet observed. |
+| D1 console screens | e032418, 3de2c5e | open | Browser tests against a seeded local stack; cold start (A4), spend (A5) and drain/replace (C1) screens are built. |
 
 Suggested order: A5 cost → cold start by step (finishes A2/A4 screens) → C1 → B2 → the A1 load
 run and D1 seeded-stack browser tests → C2 → B4, B5. Live runs only with fresh approval.

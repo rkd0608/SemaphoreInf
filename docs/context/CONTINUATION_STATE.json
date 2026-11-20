@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-20: Plan 22 pieces A1, A2, A3, A4, A5, A6, B1, B3, B6, C1 and console D1 built, verified locally and pushed (C1 last). Full Go race suite with PostgreSQL and ClickHouse, lint on touched files, CLI and console tests and build pass. A5: billed = serving + idle warm with monthly budgets and in-band alerts (ADR-108). Cold start by step (ADR-109). Drain and replace are organization-authorized and audited; replace starts the new worker before draining the old (ADR-110). No AWS or Nebius run in Plan 22. No active resources.",
+  "status": "2026-11-20: Plan 22 pieces A1, A2, A3, A4, A5, A6, B1, B3, B6, C1, C2 and console D1 built, verified locally and pushed (C2 last). Full Go race suite with PostgreSQL and ClickHouse, Docker-gated container tests, lint on touched files, CLI and console tests and build pass. A5 cost and budgets (ADR-108); cold start by step (ADR-109); drain and replace (ADR-110); CI lane for real stores, Docker and the console (ADR-111). No AWS or Nebius run in Plan 22. No active resources.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
     "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
-    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build. READ FIRST: docs/context/HANDOFF_2026-11-20_PLAN22.md (status table, open acceptance per item, limits, verify commands). Built locally, pushed: A0 (approved), A1, A2, A3, A4 (ADR-107), A5 (ADR-108), A6, B1, B3 (Nebius, ADR-105), B6 (fleet, ADR-106), C1 (ADR-110), D1 console with cost, cold-start and drain/replace screens. Ticked: A0, A3, B1. Next: B2 GPU image, A1 load run, D1 seeded-stack browser tests, C2, B4/B5. Customers never choose a cloud; console keeps its exact look; live/staging paused (network); each paid run needs fresh approval.",
+    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build. READ FIRST: docs/context/HANDOFF_2026-11-20_PLAN22.md (status table, open acceptance per item, limits, verify commands). Built locally, pushed: A0 (approved), A1, A2, A3, A4 (ADR-107), A5 (ADR-108), A6, B1, B3 (Nebius, ADR-105), B6 (fleet, ADR-106), C1 (ADR-110), C2 (ADR-111), D1 console with cost, cold-start and drain/replace screens. Ticked: A0, A3, B1. Next: B2 GPU image, A1 load run, D1 seeded-stack browser tests, B4/B5. Customers never choose a cloud; console keeps its exact look; live/staging paused (network); each paid run needs fresh approval.",
     "Nebius: adapter built locally (P22-B3); live CPU run, then L40S, need a service account key, a gateway-only security group and approval.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
     "USER DIRECTION 2026-11-15 (condensed 2026-11-18): finish plan 18's STAGE build order (docs/plan/18-platform-blueprint.md §1 and STAGE). Local done: OPS-03, OPS-04 (open: CORE-04 reconnect/state-loss counts, GPU health, INTEL-01 useful output, request IDs off org routes), OPS-01 local (pilot sign-off on ADR-068 open), CORE-02c container part, CORE-05b, CORE-05d graceful release, CLI-07 status, CLI-08 lifecycle, OPS-02 load (ADR-076), CORE-04a-d, PROV-01/02, PROV-03 verifier routing, PROV-04 route binding; ADR-082 narrow machine contract. Before W1: OPS-06 per-hop timing, OPS-07 phase/waste cost, OPS-08 telemetry store, CORE-06a desk review. Before W2: CORE-02a/b/c GPU work, voice canary, ADR-065 cache volumes, OPS-09, INTEL-01/03/08; W3 compares policies. Method: an ADR per decision, tests first, job wrapper for PostgreSQL/MinIO/Docker/browser runs, full race suite, one dated verification report and a plan 18 progress line per item. No paid staging, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials. Record staging attempts per docs/plan/testing-18.md.",
@@ -337,11 +337,6 @@
       "path": "docs/verification/local-exact-image.md",
       "claim": "Pinned image proof and links to artifact, failure-report, and runtime secret evidence.",
       "sha256": "09d4bd9fde1e8df2116da33fdada7bf9f1870a63da4283808bd9885171fb68c6"
-    },
-    {
-      "path": "docs/verification/local-artifact-bundles.md",
-      "claim": "Earlier exact Docker mount and rollback evidence, with link to the newer local upload path.",
-      "sha256": "05bf31d0d7de1aac59d5d9115c4572525c0dd118460426d815ce555965388e51"
     },
     {
       "path": "docs/verification/local-startup-reports.md",
@@ -879,16 +874,6 @@
       "sha256": "1680ac7c3839bd30611f6cd2598b61e86c946e8467b9094d891c63766545dc63"
     },
     {
-      "path": "docs/verification/w0-run-fault-fixes-20261117.md",
-      "note": "Phase 0 fixes.",
-      "sha256": "461a50b1971020b464171d6aa48ae6fd217a59b9bedf4e2bb9570578b2879680"
-    },
-    {
-      "path": "docs/verification/local-steady-20261117.md",
-      "note": "First local run report.",
-      "sha256": "5dd5620db7835b50b33adc87b89ecfe60fb3e83e27b3dec75c04f33f7e6770d6"
-    },
-    {
       "path": "docs/adr/0089-warm-reuse-by-default.md",
       "note": "Accepted 2026-11-17.",
       "sha256": "26d067a58f189828fea5567a309248b1762c0383998374c919fc9ca623d6db9f"
@@ -937,6 +922,16 @@
       "path": "docs/verification/local-worker-drain-and-replace.md",
       "sha256": "334818422b1d74c7119402e579371ef71b2e02521ce2e8fcc09a1cb76f1451c4",
       "claim": "P22-C1 local proof: drain refuses a spare slot, ends after the last session and audits the actor; replace starts before draining, is idempotent and readable; CLI and console paths."
+    },
+    {
+      "path": "docs/adr/0111-ci-lane-real-stores.md",
+      "sha256": "9ce11bf5534a3c49386c6b378765f078bfd589342c9c44d17a7d3540ccfd3f71",
+      "claim": "ADR-111: CI runs PostgreSQL and ClickHouse services, Docker-gated tests and the console job; migration-list test; versions pinned."
+    },
+    {
+      "path": "docs/verification/ci-lane-real-stores.md",
+      "sha256": "5ffbff079ab3c91179e051b3e1a02d9e51849cf69ed33e8bda1106e633e2c202",
+      "claim": "P22-C2 local evidence: YAML parses, the same commands pass locally including real Docker containers, migration-list test passes; first remote run open."
     }
   ]
 }
