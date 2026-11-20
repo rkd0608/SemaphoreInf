@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/semaphoreinf/platform/pkg/agent"
 	"testing"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 

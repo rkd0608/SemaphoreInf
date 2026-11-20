@@ -69,8 +69,10 @@ func NewFleet(placements []Placement) (*Fleet, error) {
 			return nil, fmt.Errorf("appdir fleet: placement %s does not run prepared revisions", p.Name)
 		}
 	}
-	return &Fleet{placements: slices.Clone(placements), Cooldown: defaultPlacementCooldown, Logger: slog.Default(),
-		now: time.Now, cooling: map[string]time.Time{}}, nil
+	return &Fleet{
+		placements: slices.Clone(placements), Cooldown: defaultPlacementCooldown, Logger: slog.Default(),
+		now: time.Now, cooling: map[string]time.Time{},
+	}, nil
 }
 
 // Placements returns the fleet's placements in configuration order.

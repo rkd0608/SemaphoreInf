@@ -4,10 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/coder/websocket"
-	"github.com/semaphoreinf/platform/pkg/agent"
-	"github.com/semaphoreinf/platform/pkg/appcontrol"
-	"github.com/semaphoreinf/platform/pkg/appspec"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +14,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/semaphoreinf/platform/pkg/agent"
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 type fakeReplica struct {
@@ -146,7 +148,7 @@ func TestGatewayCompositionOnCPU(t *testing.T) {
 		if err != nil {
 			return 0, nil, err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		body, err := io.ReadAll(response.Body)
 		return response.StatusCode, body, err
 	}
@@ -170,7 +172,7 @@ func TestGatewayCompositionOnCPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	if code, _, err := request(http.MethodPost, "/recycle", controlToken); err != nil || code != 409 {
 		t.Fatalf("management interrupted active traffic: %d %v", code, err)
 	}

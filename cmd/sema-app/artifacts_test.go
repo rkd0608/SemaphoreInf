@@ -15,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -32,7 +33,7 @@ func TestPgArtifactCLIResumesAndStagesVerifiedBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }()
 	schema := fmt.Sprintf("artifact_cli_%d", time.Now().UnixNano())
 	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)

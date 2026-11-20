@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -86,7 +87,7 @@ func (s *Store) EnrollArtifactPreparation(ctx context.Context, org, app, revisio
 	if err != nil {
 		return ArtifactPreparationJob{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	v, err := artifactRevision(ctx, tx, org, app, revision)
 	if err != nil {
 		return ArtifactPreparationJob{}, err
@@ -140,7 +141,7 @@ func (s *Store) artifactPreparation(ctx context.Context, id, token string, resul
 	if err != nil {
 		return job, nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	hash := hashKey(token)
 	err = tx.QueryRow(ctx, `
 SELECT org_id,app,revision_id FROM app_org_artifact_preparation WHERE job_id=$1 AND token_hash=$2`, id, hash).

@@ -84,7 +84,7 @@ func newWebRTCFixture(t *testing.T, ctx context.Context, protocol string, relays
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		for {
 			kind, data, err := conn.Read(r.Context())
 			if err != nil || conn.Write(r.Context(), kind, data) != nil {
@@ -526,7 +526,7 @@ func TestPgWebRTCAdmissionThroughTwoGatewayProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"offer"}`)); err != nil {
 		t.Fatal(err)
 	}

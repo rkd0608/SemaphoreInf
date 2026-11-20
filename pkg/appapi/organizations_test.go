@@ -182,7 +182,7 @@ func TestPgOrganizationOnboardingAndScopedDeployment(t *testing.T) {
 	}
 	submissions.Wait()
 	first, second := <-codes, <-codes
-	if !((first == http.StatusOK && second == http.StatusNotFound) || (second == http.StatusOK && first == http.StatusNotFound)) {
+	if (first != http.StatusOK || second != http.StatusNotFound) && (second != http.StatusOK || first != http.StatusNotFound) {
 		t.Fatalf("invite replay statuses: %d, %d", first, second)
 	}
 	members := request(http.MethodGet, rootA+"/members", alice, nil, http.StatusOK).Data.([]any)

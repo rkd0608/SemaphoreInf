@@ -6,9 +6,10 @@ import (
 	"net/http"
 	"net/url"
 
+	"golang.org/x/oauth2"
+
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"golang.org/x/oauth2"
 )
 
 func (h *hostedIdentity) cliCredential(token string) string {

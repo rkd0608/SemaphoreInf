@@ -63,6 +63,7 @@ func testPool(t *testing.T, minWarm, max int, factory ReplicaFactory) *Controlle
 	})
 	return c
 }
+
 func awaitPool(t *testing.T, c *Controller, predicate func(Snapshot) bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

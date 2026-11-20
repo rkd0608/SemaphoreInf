@@ -68,7 +68,7 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("worker preflight: open GPU profile: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	const maxProfileBytes = 4096
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxProfileBytes {
@@ -103,8 +103,10 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) error {
 	}
 	// Use the same pre-pulled trusted helper as the app worker. The probe uses a local
 	// image, no network, no mount or credential, and leaves no running container.
-	probe := []string{"run", "--rm", "--pull=never", "--network=none", "--init",
-		"--platform", appspec.ExactImagePlatform, "--security-opt=no-new-privileges"}
+	probe := []string{
+		"run", "--rm", "--pull=never", "--network=none", "--init",
+		"--platform", appspec.ExactImagePlatform, "--security-opt=no-new-privileges",
+	}
 	if _, err := workerPreflightCommand(ctx, "docker", append(probe, "--entrypoint", "/bin/sh",
 		agent.WorkerHelperImage, "-ec", workerRuntimeProbe)...); err != nil {
 		return errors.New("worker preflight: container init or effective UID mapping failed")

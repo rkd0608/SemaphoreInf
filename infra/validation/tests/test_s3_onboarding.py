@@ -1,7 +1,10 @@
 """Focused check for the S3.1 exit/cleanup sticking point: the test shell must be recognisable."""
 
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from infra.validation import s3_onboarding
 
@@ -14,9 +17,13 @@ def test_customer_shell_is_marked_and_carries_no_operator_secrets(tmp_path):
     assert customer["SEMA_API_URL"] == "http://127.0.0.1:1111"
     assert customer["SEMA_GATEWAY_URL"] == "ws://127.0.0.1:2222"
     assert customer["PATH"].startswith("/opt/sema/bin")
-    # The exact shell the wrapper launches renders the marker from the environment.
+    # The exact shell the wrapper launches renders the marker from the environment. The
+    # onboarding wrapper is macOS-oriented; a runner without zsh skips only this rendering.
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("zsh is required to render the onboarding prompt")
     rendered = subprocess.run(
-        ["/bin/zsh", "-f", "-i", "-c", 'print -P -- "$PS1"'],
+        [zsh, "-f", "-i", "-c", 'print -P -- "$PS1"'],
         env=customer,
         capture_output=True,
         text=True,

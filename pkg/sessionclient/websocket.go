@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 

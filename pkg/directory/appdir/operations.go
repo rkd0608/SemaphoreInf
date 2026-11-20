@@ -40,8 +40,10 @@ CROSS JOIN LATERAL (
 ) counts`
 
 func (a *OrgAppStatus) scanFields() []any {
-	return []any{&a.App, &a.Version, &a.SpecSHA256, &a.State, &a.ActiveRevision, &a.DesiredRevision, &a.AdmissionMode,
-		&a.TrafficPhase, &a.OpenSessions, &a.ReadyReplicas, &a.StartingReplicas, &a.AvailableSlots}
+	return []any{
+		&a.App, &a.Version, &a.SpecSHA256, &a.State, &a.ActiveRevision, &a.DesiredRevision, &a.AdmissionMode,
+		&a.TrafficPhase, &a.OpenSessions, &a.ReadyReplicas, &a.StartingReplicas, &a.AvailableSlots,
+	}
 }
 
 func (a *OrgAppStatus) setSessionPath() {

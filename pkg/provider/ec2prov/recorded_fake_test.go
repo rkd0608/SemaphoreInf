@@ -47,8 +47,10 @@ type fakeVolume struct {
 }
 
 func newEC2Fake(t *testing.T) conformance.Fixture {
-	f := &ec2Fake{t: t, req: preparedRequest(t), insts: map[string]*fakeInstance{}, tokens: map[string]string{},
-		volumes: map[string]*fakeVolume{}, faults: map[conformance.Fault]bool{}, slow: map[string]bool{}}
+	f := &ec2Fake{
+		t: t, req: preparedRequest(t), insts: map[string]*fakeInstance{}, tokens: map[string]string{},
+		volumes: map[string]*fakeVolume{}, faults: map[conformance.Fault]bool{}, slow: map[string]bool{},
+	}
 	f.launcher, _ = newStubLauncher(t, f.reply)
 	return f
 }
@@ -357,6 +359,7 @@ func (id *ec2Identity) Challenge() appdir.WorkerChallenge { return id.q }
 func (id *ec2Identity) Route() appdir.WorkerRoute {
 	return appdir.WorkerRoute{Host: "10.1.2.3", IngressPort: 18443, ICEUDPPort: 18500}
 }
+
 func (id *ec2Identity) Prove(q appdir.WorkerChallenge) string      { return id.sign(q, allocatedCreds) }
 func (id *ec2Identity) ProveOther(q appdir.WorkerChallenge) string { return id.sign(q, otherCreds) }
 

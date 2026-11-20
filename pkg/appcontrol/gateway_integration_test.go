@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -73,7 +74,7 @@ func TestAdmittedAppGatewayEchoLifecycle(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				defer response.Body.Close()
+				defer func() { _ = response.Body.Close() }()
 				data, e := io.ReadAll(response.Body)
 				if e != nil {
 					t.Fatal(e)
@@ -85,7 +86,7 @@ func TestAdmittedAppGatewayEchoLifecycle(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			defer journal.Close()
+			defer func() { _ = journal.Close() }()
 			authority, e := appcontrol.New(appcontrol.Config{Lifetime: ctx, Spec: spec, Replicas: []appcontrol.Replica{replica}, Usage: journal.Record, QueueTimeout: 60 * time.Millisecond})
 			if e != nil {
 				t.Fatal(e)
@@ -114,7 +115,7 @@ func TestAdmittedAppGatewayEchoLifecycle(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			defer connection.CloseNow()
+			defer func() { _ = connection.CloseNow() }()
 			for _, kind := range []websocket.MessageType{websocket.MessageText, websocket.MessageBinary} {
 				payload := []byte("application bytes without a platform envelope")
 				if kind == websocket.MessageBinary {

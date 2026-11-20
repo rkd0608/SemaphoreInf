@@ -18,8 +18,10 @@ func startProfiledEcho(t *testing.T, process *appspec.Process, limits ContainerL
 	t.Helper()
 	spec := echoSpec(t)
 	spec.Process = process
-	replica, err := NewAppReplica(spec, AppReplicaOptions{HostPort: freePort(t), Limits: limits,
-		Labels: map[string]string{"semaphore.verification": "core02c-profile"}})
+	replica, err := NewAppReplica(spec, AppReplicaOptions{
+		HostPort: freePort(t), Limits: limits,
+		Labels: map[string]string{"semaphore.verification": "core02c-profile"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +123,10 @@ func TestAppReplicaDockerRefusesAContainerOutsideItsProfile(t *testing.T) {
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	replica, err := NewAppReplica(echoSpec(t), AppReplicaOptions{HostPort: freePort(t), Docker: wrapper,
-		Labels: map[string]string{"semaphore.verification": "core02c-profile"}})
+	replica, err := NewAppReplica(echoSpec(t), AppReplicaOptions{
+		HostPort: freePort(t), Docker: wrapper,
+		Labels: map[string]string{"semaphore.verification": "core02c-profile"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

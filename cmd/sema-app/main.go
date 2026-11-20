@@ -247,6 +247,7 @@ func (r managedReplica) ExecutionStatus() map[string]any {
 	}
 	return nil
 }
+
 func (r managedReplica) Ready() bool {
 	state := r.controller.Snapshot()
 	return state.Draining == 0 && state.Failed == 0 && r.replicaControl.Ready()
@@ -326,8 +327,8 @@ func serveGateway(ctx context.Context, replica appcontrol.ManagedReplica, spec a
 	})
 	sessionServer := &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second}
 	controlServer := &http.Server{Handler: controlMux, ReadHeaderTimeout: 5 * time.Second}
-	defer sessionServer.Close()
-	defer controlServer.Close()
+	defer func() { _ = sessionServer.Close() }()
+	defer func() { _ = controlServer.Close() }()
 	done := make(chan error, 2)
 	go func() { done <- sessionServer.Serve(sessionListener) }()
 	go func() { done <- controlServer.Serve(controlListener) }()

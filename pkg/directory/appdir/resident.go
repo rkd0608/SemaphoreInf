@@ -12,13 +12,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
-const residentGrace = 30 * time.Second
-const residentControlTimeout = 2 * time.Second
+const (
+	residentGrace          = 30 * time.Second
+	residentControlTimeout = 2 * time.Second
+)
 
 func (g *Gateway) checkResident(spec appspec.Spec, claim *grantClaim) error {
 	if spec.Session.ResidentReconnect && (claim == nil || g.cfg.Ingress == nil ||
@@ -79,7 +82,7 @@ func (g *Gateway) residentCommand(ctx context.Context, lease appcontrol.Lease, a
 	if err != nil {
 		return errors.New("resident lifecycle call failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	var receipt appcontrol.ResidentReceipt
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1025))
 	if err != nil || len(data) > 1024 || response.StatusCode != http.StatusOK ||
@@ -153,8 +156,10 @@ ORDER BY LEAST(s.detached_until,s.end_requested_at) LIMIT 32`)
 		return err
 	}
 	for _, target := range targets {
-		lease := appcontrol.Lease{SessionID: target.ID, Endpoint: target.Endpoint, AttachmentEpoch: target.Epoch,
-			Ingress: &appcontrol.IngressTarget{Identity: target.Identity, Replica: target.Replica, Generation: target.Generation}}
+		lease := appcontrol.Lease{
+			SessionID: target.ID, Endpoint: target.Endpoint, AttachmentEpoch: target.Epoch,
+			Ingress: &appcontrol.IngressTarget{Identity: target.Identity, Replica: target.Replica, Generation: target.Generation},
+		}
 		reason := appcontrol.ResidentGraceExpired
 		if err := g.residentCommand(ctx, lease, appcontrol.ResidentEnd); err != nil {
 			reason = appcontrol.ResidentEndFailed

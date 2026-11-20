@@ -43,7 +43,7 @@ def _config(stage_id, **overrides):
 
 
 @pytest.fixture
-def routing(source, vllm_source, talker_codec, live, output_ownership, monkeypatch):  # noqa: F811
+def routing(source, vllm_source, talker_codec, live, output_ownership, monkeypatch):
     import enum
 
     # The canonical request-id helpers split and base64-decode only; the CPU venv has no `regex`.

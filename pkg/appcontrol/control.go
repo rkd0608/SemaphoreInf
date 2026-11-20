@@ -70,18 +70,21 @@ type Usage struct {
 }
 
 // UsageSink must be idempotent by session ID. Failure holds capacity for reconciliation.
-type UsageSink func(context.Context, Usage) error
-type Config struct {
-	Lifetime          context.Context
-	Spec              appspec.Spec
-	Replicas          []Replica
-	Usage             UsageSink
-	QueueTimeout      time.Duration
-	QueueLimit        int
-	Factory           ReplicaFactory
-	IdleTimeout       time.Duration
-	ReconcileInterval time.Duration
-}
+type (
+	UsageSink func(context.Context, Usage) error
+	Config    struct {
+		Lifetime          context.Context
+		Spec              appspec.Spec
+		Replicas          []Replica
+		Usage             UsageSink
+		QueueTimeout      time.Duration
+		QueueLimit        int
+		Factory           ReplicaFactory
+		IdleTimeout       time.Duration
+		ReconcileInterval time.Duration
+	}
+)
+
 type slot struct {
 	replica                     Replica
 	held                        int

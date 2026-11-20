@@ -48,10 +48,12 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 		tries := 0
 		return retryBrowserAttemptWith(setup, r, issue, func(_ context.Context, grant string, r Result) Result {
 			// Each try gets its own bridge ID: index and attempt, then the retry count.
-			job := browserJob{ID: (r.Index*2+r.Attempt)*browserRetryStride + tries, Gateway: w.GatewayURL, App: w.App, Grant: grant,
+			job := browserJob{
+				ID: (r.Index*2+r.Attempt)*browserRetryStride + tries, Gateway: w.GatewayURL, App: w.App, Grant: grant,
 				Previous: r.ReplacementOf, DurationMS: float64(duration) / float64(time.Millisecond), Behavior: action,
 				HandshakeMS: max(1, time.Until(deadline).Milliseconds()),
-				CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS}
+				CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS,
+			}
 			tries++
 			return runner.attempt(ctx, job, r)
 		}, !w.NoEdgeRetry)
@@ -149,8 +151,10 @@ func startLoadBrowser(ctx context.Context, options BrowserOptions) (*loadBrowser
 		return nil, err
 	}
 	run, stop := context.WithCancel(ctx)
-	b := &loadBrowser{ctx: run, cancel: stop, address: listen.Addr().String(), dir: profile, done: make(chan struct{}),
-		ready: make(chan struct{}), jobs: make(chan browserJob), pending: make(map[int]*pendingBrowserAttempt)}
+	b := &loadBrowser{
+		ctx: run, cancel: stop, address: listen.Addr().String(), dir: profile, done: make(chan struct{}),
+		ready: make(chan struct{}), jobs: make(chan browserJob), pending: make(map[int]*pendingBrowserAttempt),
+	}
 	b.server = &http.Server{Handler: b, ReadHeaderTimeout: 3 * time.Second, MaxHeaderBytes: 16 << 10}
 	go func() { _ = b.server.Serve(listen) }()
 	b.cmd = exec.Command(executable, "--headless=new", "--user-data-dir="+profile,

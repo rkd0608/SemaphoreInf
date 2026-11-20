@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -151,7 +152,7 @@ WHERE agent_id='reuse-worker' AND state='ready' AND generation=$1 AND held=0)`, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	if err := conn.Write(ctx, websocket.MessageText, []byte("echo")); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func (c *dropCommitReply) Read(data []byte) (int, error) {
 	if c.pending && n > 0 {
 		c.pending = false
 		c.dropped.Store(true)
-		_ = c.Conn.Close()
+		_ = c.Close()
 		return 0, io.ErrUnexpectedEOF
 	}
 	return n, err
@@ -256,7 +257,7 @@ func testPgLostGrantCommit(t *testing.T, scenario string) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		kind, data, err := conn.Read(r.Context())
 		if err == nil && conn.Write(r.Context(), kind, data) == nil {
 			_, _, _ = conn.Read(r.Context())
@@ -314,7 +315,7 @@ func testPgLostGrantCommit(t *testing.T, scenario string) {
 		if err != nil {
 			t.Fatalf("dial after lost commit reply: %v", err)
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		session := response.Header.Get("X-Semaphore-Session-ID")
 		if !dropped.Load() || session == "" {
 			t.Fatalf("fault not exercised: reply dropped=%t session=%q", dropped.Load(), session)

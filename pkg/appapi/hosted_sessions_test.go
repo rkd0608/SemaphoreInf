@@ -8,9 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"golang.org/x/oauth2"
+
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"golang.org/x/oauth2"
 )
 
 // sessionStore answers for one signed-in credential and records what was asked.

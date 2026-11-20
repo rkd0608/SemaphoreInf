@@ -195,8 +195,10 @@ func TestWorkerSelfEnrollmentClaimsThenRedeemsItsOwnChallenge(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ok":false}`)
 				return
 			}
-			q := appdir.WorkerChallenge{Allocation: allocation, ProviderRef: ref, Nonce: nonce,
-				PublicKey: claimed.PublicKey, ExpiresAt: time.Now().Add(time.Minute)}
+			q := appdir.WorkerChallenge{
+				Allocation: allocation, ProviderRef: ref, Nonce: nonce,
+				PublicKey: claimed.PublicKey, ExpiresAt: time.Now().Add(time.Minute),
+			}
 			edit(&q)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": q})

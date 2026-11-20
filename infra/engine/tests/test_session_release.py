@@ -256,7 +256,7 @@ def _attribute_assignments(path, class_name, attr):
     cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == class_name)
     values = []
     for node in ast.walk(cls):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        if isinstance(node, ast.Assign | ast.AnnAssign):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             values += [
                 ast.unparse(node.value)

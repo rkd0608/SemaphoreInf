@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
@@ -148,7 +149,7 @@ func TestPgOrganizationServiceKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(ctx)
+	defer func() { _ = db.Close(ctx) }()
 	if _, err := db.Exec(ctx, `UPDATE app_org_service_keys SET expires_at=clock_timestamp()-interval '1 second' WHERE key_id=$1`, oldID); err != nil {
 		t.Fatal(err)
 	}

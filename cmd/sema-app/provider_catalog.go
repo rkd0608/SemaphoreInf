@@ -83,7 +83,7 @@ func readProviderPlacements(path string, selected []string, requestedProvider st
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var catalog struct {
 		Profiles []catalogProfile `json:"profiles"`
 	}

@@ -65,8 +65,10 @@ func NewClickHouse(endpoint, database, user, password string) (*ClickHouse, erro
 	if !databaseName.MatchString(database) {
 		return nil, errors.New("clickhouse: invalid database name")
 	}
-	return &ClickHouse{endpoint: u, database: database, user: user, password: password,
-		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &ClickHouse{
+		endpoint: u, database: database, user: user, password: password,
+		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}, nil
 }
 
 // EventsTable is the raw event table. ReplacingMergeTree folds a re-sent event into one row:

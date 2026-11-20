@@ -48,8 +48,10 @@ func newControllerMetrics(t *testing.T) (*ControllerMetrics, *prometheus.Registr
 
 func TestControllerMetricsCountPassReports(t *testing.T) {
 	m, reg := newControllerMetrics(t)
-	m.observeScale(ScaleReport{Allocated: 2, QuotaRefused: 1, SurgeRefused: 1, ReleasedDead: 1,
-		ProviderFailures: ProviderCreateFailures{Capacity: 1, Quota: 2, Ambiguous: 3}}, nil, 30*time.Millisecond)
+	m.observeScale(ScaleReport{
+		Allocated: 2, QuotaRefused: 1, SurgeRefused: 1, ReleasedDead: 1,
+		ProviderFailures: ProviderCreateFailures{Capacity: 1, Quota: 2, Ambiguous: 3},
+	}, nil, 30*time.Millisecond)
 	m.observeReconcile(ReconcileReport{Adopted: 1, Orphans: 2, Uncertain: 3, CleanupPending: 2}, errors.New("provider list: page 2 failed"), 10*time.Millisecond)
 	m.observeReconcile(ReconcileReport{Confirmed: 1, Uncertain: 1}, nil, 10*time.Millisecond)
 	for decision, want := range map[string]float64{"allocated": 2, "quota_refused": 1, "surge_refused": 1, "released_dead": 1, "retired": 0} {

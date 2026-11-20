@@ -130,7 +130,7 @@ func (s *Server) writeArtifactChunk(w http.ResponseWriter, r *http.Request) {
 	// Bound a stalled upload before accepting any bytes into the store.
 	controller := http.NewResponseController(w)
 	if controller.SetReadDeadline(time.Now().Add(time.Minute)) == nil {
-		defer controller.SetReadDeadline(time.Time{})
+		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
 	}
 	chunk, err := io.ReadAll(r.Body)
 	if err != nil || int64(len(chunk)) != r.ContentLength {

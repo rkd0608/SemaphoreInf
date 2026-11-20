@@ -43,7 +43,8 @@ type HostedSessionInfo struct {
 // sessionSubject resolves the subject of a live hosted session credential.
 func sessionSubject(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, credential string) (string, error) {
+}, credential string,
+) (string, error) {
 	if !strings.HasPrefix(credential, "hss_") {
 		return "", ErrUnauthorized
 	}

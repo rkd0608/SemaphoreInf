@@ -131,7 +131,7 @@ func checkExecutable() doctorCheck {
 		return doctorCheck{"binary", "fail", "running binary path is unavailable"}
 	}
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return doctorCheck{"binary", "fail", "running binary is missing or no longer executable"}
 	}
 	platform := cliPlatform()
@@ -200,7 +200,7 @@ func checkHostedAPI(ctx context.Context, client *http.Client, origin string) doc
 	if err != nil {
 		return doctorCheck{"hosted-api", "fail", "could not reach the hosted HTTPS API. Check DNS, TLS, and ingress"}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusUnauthorized {
 		return doctorCheck{"hosted-api", "fail", fmt.Sprintf("session endpoint returned HTTP %d without credentials. Expected HTTP 401", resp.StatusCode)}
 	}

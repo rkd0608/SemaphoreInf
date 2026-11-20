@@ -17,7 +17,8 @@ import (
 )
 
 func testBrowserLoadCLI(t *testing.T, ctx context.Context, store *Store, relay *turnrelay.Relay,
-	org, owner, issuer, app, gatewayURL, chrome, listen string) {
+	org, owner, issuer, app, gatewayURL, chrome, listen string,
+) {
 	t.Helper()
 	usageKey, err := store.IssueOrgAppReadKey(ctx, owner, org, app, "browser fixture usage", []string{OrgReadUsage}, 600)
 	if err != nil {
@@ -38,9 +39,11 @@ func testBrowserLoadCLI(t *testing.T, ctx context.Context, store *Store, relay *
 	server := httptest.NewServer(api)
 	defer server.Close()
 
-	w := loadtest.Workload{App: app, Organization: org, GatewayURL: gatewayURL, Transport: "webrtc",
+	w := loadtest.Workload{
+		App: app, Organization: org, GatewayURL: gatewayURL, Transport: "webrtc",
 		Sessions: 1, Concurrency: 1, SessionSeconds: 3, DialTimeoutS: 15,
-		Probe: loadtest.Probe{Media: []loadtest.Message{{Text: "blue"}, {Text: "red"}}, CadenceMS: 250, MaxGapMS: 900}}
+		Probe: loadtest.Probe{Media: []loadtest.Message{{Text: "blue"}, {Text: "red"}}, CadenceMS: 250, MaxGapMS: 900},
+	}
 	run := func(profile *loadtest.Profile) loadtest.Report {
 		t.Helper()
 		w.Profile = profile

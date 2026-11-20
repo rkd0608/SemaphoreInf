@@ -83,8 +83,10 @@ func TestPreparedWorkerRequiresUserNamespaceRemap(t *testing.T) {
 	}
 	t.Setenv("SEMA_API_URL", "https://127.0.0.1:1")
 	t.Setenv("SEMA_WORKER_ARTIFACT_TOKEN", "test-token")
-	err := runPreparedWorker([]string{"--allocation", "alloc-1", "--artifact-root", t.TempDir(), "--base-port", "18080",
-		"--ingress-port", "18443", "--require-userns-remap"})
+	err := runPreparedWorker([]string{
+		"--allocation", "alloc-1", "--artifact-root", t.TempDir(), "--base-port", "18080",
+		"--ingress-port", "18443", "--require-userns-remap",
+	})
 	if err == nil || !strings.Contains(err.Error(), "user-namespace remapping") {
 		t.Fatalf("worker without remapping: %v", err)
 	}

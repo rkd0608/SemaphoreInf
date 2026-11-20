@@ -64,8 +64,10 @@ func TestPgExactImageRevisionAndRollback(t *testing.T) {
 			// Large valid OCI documents can exceed the general request-body limit together.
 			config = append(config, bytes.Repeat([]byte{' '}, 100<<10)...)
 		}
-		manifest := encode(map[string]any{"schemaVersion": 2, "mediaType": manifestType,
-			"config": descriptor(config, "application/vnd.oci.image.config.v1+json"), "layers": []any{}})
+		manifest := encode(map[string]any{
+			"schemaVersion": 2, "mediaType": manifestType,
+			"config": descriptor(config, "application/vnd.oci.image.config.v1+json"), "layers": []any{},
+		})
 		if large {
 			manifest = append(manifest, bytes.Repeat([]byte{' '}, 100<<10)...)
 		}

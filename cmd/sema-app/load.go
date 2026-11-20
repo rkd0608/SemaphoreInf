@@ -132,7 +132,8 @@ func runLoad(args []string) error {
 }
 
 func waitLoadUsage(ctx context.Context, client *http.Client, w loadtest.Workload, sha string,
-	start, end time.Time, results []loadtest.Result, endpoint, key string, settle time.Duration) ([]loadtest.UsageRow, error) {
+	start, end time.Time, results []loadtest.Result, endpoint, key string, settle time.Duration,
+) ([]loadtest.UsageRow, error) {
 	expected := make(map[string]struct{})
 	for _, r := range results {
 		if r.SessionID != "" {
@@ -192,12 +193,16 @@ func loadOrgUsage(ctx context.Context, client *http.Client, endpoint, key, app s
 	}
 	rows := make([]loadtest.UsageRow, 0, len(data.Sessions)+len(data.Unconnected))
 	for _, s := range data.Sessions {
-		rows = append(rows, loadtest.UsageRow{SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
-			SessionMinutes: s.SessionMinutes, StartedAt: s.StartedAt, EndedAt: s.EndedAt})
+		rows = append(rows, loadtest.UsageRow{
+			SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
+			SessionMinutes: s.SessionMinutes, StartedAt: s.StartedAt, EndedAt: s.EndedAt,
+		})
 	}
 	for _, s := range data.Unconnected {
-		rows = append(rows, loadtest.UsageRow{SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
-			StartedAt: s.AdmittedAt, EndedAt: s.EndedAt, Unconnected: true})
+		rows = append(rows, loadtest.UsageRow{
+			SessionID: s.SessionID, App: s.App, Reason: s.EndReason,
+			StartedAt: s.AdmittedAt, EndedAt: s.EndedAt, Unconnected: true,
+		})
 	}
 	return rows, nil
 }

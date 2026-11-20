@@ -67,8 +67,10 @@ func TestPgRevisionAllowListRefusesBeforeIntent(t *testing.T) {
 }
 
 func TestRevisionGPUAllowList(t *testing.T) {
-	provider := &namedFake{preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}, name: "nebius",
-		gpu: appspec.GPU{Type: "L40S", Count: 1}}
+	provider := &namedFake{
+		preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}, name: "nebius",
+		gpu: appspec.GPU{Type: "L40S", Count: 1},
+	}
 	spec := appspec.Spec{Protocol: "websocket", GPU: appspec.GPU{Type: "L4", Count: 1}}
 	if err := CheckPreparedPlacement(provider, spec); !errors.Is(err, ErrPlacementUnavailable) {
 		t.Fatalf("L4-only revision on L40S: %v", err)

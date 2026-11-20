@@ -149,8 +149,10 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 		}
 	}
 	// A legacy replica with the same name has no organization revision binding.
-	if err := store.AddReplica(ctx, mA, appdir.Replica{ID: "legacy", App: appA, SpecSHA256: activeA.SpecSHA256,
-		Endpoint: "http://127.0.0.1:9876/echo", Capacity: 1}, false); err != nil {
+	if err := store.AddReplica(ctx, mA, appdir.Replica{
+		ID: "legacy", App: appA, SpecSHA256: activeA.SpecSHA256,
+		Endpoint: "http://127.0.0.1:9876/echo", Capacity: 1,
+	}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PutLogs(ctx, mA, "legacy", "legacy-log"); err != nil {

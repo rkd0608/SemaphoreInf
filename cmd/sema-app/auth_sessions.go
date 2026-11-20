@@ -72,7 +72,8 @@ type hostedSessionRow struct {
 
 // executeCLISessions lists or revokes the signed-in person's hosted sessions (ADR-097).
 func executeCLISessions(ctx context.Context, origin string, client *http.Client, credentials cliCredentialStore,
-	req cliSessionsRequest, stdout io.Writer, jsonOutput bool) error {
+	req cliSessionsRequest, stdout io.Writer, jsonOutput bool,
+) error {
 	token, err := credentials.load(ctx, origin)
 	if err != nil {
 		return err

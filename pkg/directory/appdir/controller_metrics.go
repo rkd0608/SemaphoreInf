@@ -168,9 +168,11 @@ func NewControllerMetrics(reg prometheus.Registerer) (*ControllerMetrics, error)
 		}),
 		driftEvery: defaultDriftEvery,
 	}
-	for _, c := range []prometheus.Collector{m.scaleDecisions, m.providerFailures, m.reconcileOutcomes, m.uncertain, m.cleanupPending, m.passSeconds,
+	for _, c := range []prometheus.Collector{
+		m.scaleDecisions, m.providerFailures, m.reconcileOutcomes, m.uncertain, m.cleanupPending, m.passSeconds,
 		m.passErrors, m.leaseLosses, m.suspectLosses, m.allocations, m.quarantined, m.oldestTerminating, m.replicas, m.readySlots,
-		m.heldSessions, m.warmIdle, m.startSeconds, m.launchSeconds, m.unsettled, m.usageMismatch, m.orphanedOpen} {
+		m.heldSessions, m.warmIdle, m.startSeconds, m.launchSeconds, m.unsettled, m.usageMismatch, m.orphanedOpen,
+	} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("controller metrics: %w", err)
 		}

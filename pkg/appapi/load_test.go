@@ -20,11 +20,15 @@ func testCompiledWebSocketLoad(t *testing.T, ctx context.Context, api http.Handl
 	defer server.Close()
 	dir := t.TempDir()
 	input, output := filepath.Join(dir, "workload.json"), filepath.Join(dir, "report.json")
-	w := loadtest.Workload{App: app, Organization: org, GatewayURL: endpoint, Sessions: 2, Concurrency: 2,
+	w := loadtest.Workload{
+		App: app, Organization: org, GatewayURL: endpoint, Sessions: 2, Concurrency: 2,
 		SessionSeconds: 1.2, ArrivalIntervalMS: 500, DialTimeoutS: 5,
 		Profile: &loadtest.Profile{Arrival: "burst", Seed: 17, BurstSize: 2},
-		Probe: loadtest.Probe{Media: []loadtest.Message{{Text: "ping"}}, CadenceMS: 50,
-			FirstMedia: loadtest.FirstMedia{TextContains: "candidate:ping"}, MaxGapMS: 400}}
+		Probe: loadtest.Probe{
+			Media: []loadtest.Message{{Text: "ping"}}, CadenceMS: 50,
+			FirstMedia: loadtest.FirstMedia{TextContains: "candidate:ping"}, MaxGapMS: 400,
+		},
+	}
 	data, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)

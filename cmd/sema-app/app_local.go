@@ -24,7 +24,7 @@ func runAppInit(args []string, out io.Writer) error {
 	template := flags.String("template", "websocket", "starter template (websocket)")
 	dir := flags.String("dir", "", "new project directory (defaults to NAME)")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: sema-app init [options] NAME")
+		_, _ = fmt.Fprintln(flags.Output(), "Usage: sema-app init [options] NAME")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -52,7 +52,7 @@ func runAppInit(args []string, out io.Writer) error {
 }
 
 func writeStarter(dir string, files []appstarter.File) (result error) {
-	if err := os.Mkdir(dir, 0755); err != nil {
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		return fmt.Errorf("create project directory: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -71,9 +71,9 @@ func writeStarter(dir string, files []appstarter.File) (result error) {
 		result = errors.Join(result, root.Close(), os.Remove(dir))
 	}()
 	for _, entry := range files {
-		mode := os.FileMode(0644)
+		mode := os.FileMode(0o644)
 		if entry.Executable {
-			mode = 0755
+			mode = 0o755
 		}
 		file, err := root.OpenFile(entry.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {

@@ -27,8 +27,12 @@ func pairs(args []string, flag, value string) bool {
 func TestContainerProfileArgsDefaultExplicitAndStrict(t *testing.T) {
 	args := containerProfileArgs(profileSpec(nil), testLimits)
 	for _, want := range [][2]string{
-		{"--security-opt", "no-new-privileges=true"}, {"--cpus", "1.5"}, {"--memory", "2048m"}, {"--memory-swap", "2048m"},
-		{"--pids-limit", "512"}, {"--shm-size", "256m"},
+		{"--security-opt", "no-new-privileges=true"},
+		{"--cpus", "1.5"},
+		{"--memory", "2048m"},
+		{"--memory-swap", "2048m"},
+		{"--pids-limit", "512"},
+		{"--shm-size", "256m"},
 	} {
 		if !pairs(args, want[0], want[1]) {
 			t.Fatalf("default profile lacks %s %s: %v", want[0], want[1], args)

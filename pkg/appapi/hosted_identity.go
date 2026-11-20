@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"golang.org/x/oauth2"
 )
 
 const (
@@ -110,8 +111,10 @@ func (s *Server) enableHostedOrganizations(ctx context.Context, cfg OIDCConfig, 
 		store: store, issuer: cfg.Issuer, origin: cfg.Origin,
 		scope:         fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Issuer+"\x00"+cfg.ClientID+"\x00"+cfg.Origin))),
 		pilotSubjects: slices.Clone(cfg.PilotSubjects), client: &client,
-		oauth: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
-			RedirectURL: cfg.Origin + oidcCallback, Endpoint: endpoints, Scopes: []string{oidc.ScopeOpenID, "email"}},
+		oauth: oauth2.Config{
+			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
+			RedirectURL: cfg.Origin + oidcCallback, Endpoint: endpoints, Scopes: []string{oidc.ScopeOpenID, "email"},
+		},
 		verifier: provider.VerifierContext(providerCtx, &oidc.Config{ClientID: cfg.ClientID}),
 	}
 	return nil
@@ -135,8 +138,10 @@ func (h *hostedIdentity) credential(cookieValue string) string {
 }
 
 func authCookie(w http.ResponseWriter, name, value string, expires time.Time, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", Expires: expires,
-		MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: "/", Expires: expires,
+		MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func cookieValue(r *http.Request, name string) string {

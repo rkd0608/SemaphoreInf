@@ -20,8 +20,10 @@ import (
 type echoTimingAuthority struct{ endpoint string }
 
 func (a echoTimingAuthority) Acquire(context.Context, string, string) (appcontrol.Lease, error) {
-	return appcontrol.Lease{ReplicaID: "slot", Endpoint: a.endpoint, SessionID: "platform-session",
-		IdleTimeout: 3 * time.Second, MaxDuration: 5 * time.Second}, nil
+	return appcontrol.Lease{
+		ReplicaID: "slot", Endpoint: a.endpoint, SessionID: "platform-session",
+		IdleTimeout: 3 * time.Second, MaxDuration: 5 * time.Second,
+	}, nil
 }
 func (echoTimingAuthority) Connected(context.Context, appcontrol.Lease) error { return nil }
 func (echoTimingAuthority) Release(context.Context, appcontrol.Lease, string, bool) error {
@@ -50,7 +52,7 @@ func TestMatchedEchoKeepsPeerAndWorkerTimingSeparate(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer c.CloseNow()
+			defer func() { _ = c.CloseNow() }()
 			for {
 				kind, data, err := c.Read(r.Context())
 				if err != nil {

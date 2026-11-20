@@ -63,7 +63,8 @@ const (
 // its own arguments ($5 on), with $1 the cursor xid (text), $2 the cursor id, $3 the page size,
 // and "HORIZON" where the bound on (xid, idColumn) goes. since (fresh cursors only) limits the replay window.
 func streamRead[T any](ctx context.Context, tx pgx.Tx, stream, idColumn, timeColumn string, after StreamCursor, since time.Duration,
-	query string, scan func(pgx.Rows) (T, uint64, int64, error), args ...any) (StreamPage[T], error) {
+	query string, scan func(pgx.Rows) (T, uint64, int64, error), args ...any,
+) (StreamPage[T], error) {
 	var page StreamPage[T]
 	var horizon uint64
 	if err := tx.QueryRow(ctx, `SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint`).Scan(&horizon); err != nil {

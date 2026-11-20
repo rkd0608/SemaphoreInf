@@ -50,10 +50,10 @@ func TestInitWebSocketStarter(t *testing.T) {
 	}
 	clientPath := filepath.Join(dir, "client.sh")
 	clientInfo, err := os.Stat(clientPath)
-	if err != nil || clientInfo.Mode().Perm()&0111 == 0 {
+	if err != nil || clientInfo.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("starter client is not executable: %v", err)
 	}
-	if err := os.WriteFile(clientPath, []byte("keep this local edit"), 0755); err != nil {
+	if err := os.WriteFile(clientPath, []byte("keep this local edit"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := runAppInit(args, io.Discard); err == nil || string(read("client.sh")) != "keep this local edit" {

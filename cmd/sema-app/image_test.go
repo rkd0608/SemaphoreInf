@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -107,10 +108,10 @@ func TestImagePublishReadsExactRegistryDocuments(t *testing.T) {
 func TestImageBuildUsesSecretMount(t *testing.T) {
 	dir := t.TempDir()
 	contextDir := filepath.Join(dir, "build-context")
-	if err := os.Mkdir(contextDir, 0700); err != nil {
+	if err := os.Mkdir(contextDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte("FROM scratch\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	const secret = "private-build-fixture-value"
@@ -126,12 +127,14 @@ if [ "$1" = buildx ]; then
 fi
 printf '%s\n' 'linux/amd64 ` + imageID + `'
 `
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runImageBuild([]string{"--tag", "registry.example/team/app:v1", "--context", contextDir,
-		"--secret", "dependency=BUILD_TEST_CREDENTIAL"}, &out); err != nil {
+	if err := runImageBuild([]string{
+		"--tag", "registry.example/team/app:v1", "--context", contextDir,
+		"--secret", "dependency=BUILD_TEST_CREDENTIAL",
+	}, &out); err != nil {
 		t.Fatal(err)
 	}
 	args, err := os.ReadFile(os.Getenv("SEMA_TEST_IMAGE_ARGS"))

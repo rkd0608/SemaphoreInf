@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
@@ -48,7 +49,7 @@ func TestLocalRolloutEchoFixture(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer ws.CloseNow()
+		defer func() { _ = ws.CloseNow() }()
 		for {
 			kind, body, err := ws.Read(r.Context())
 			if err != nil || ws.Write(r.Context(), kind, append([]byte(port+":"), body...)) != nil {
@@ -461,7 +462,7 @@ Echo.frame = rollout_frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer old.CloseNow()
+	defer func() { _ = old.CloseNow() }()
 	exchange(old, "before", oldPort, originalArtifact)
 	if proof != nil {
 		out, err := exec.CommandContext(ctx, "docker", "ps", "--quiet", "--filter", "label=semaphore.verification=core02a-rollout-20261112", "--filter", "label=semaphore.replica").Output()
@@ -513,7 +514,7 @@ Echo.frame = rollout_frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer current.CloseNow()
+	defer func() { _ = current.CloseNow() }()
 	exchange(current, "new", newPort, promotedArtifact)
 	exchange(old, "still-pinned", oldPort, originalArtifact)
 	if err := old.Close(websocket.StatusNormalClosure, ""); err != nil {
@@ -687,7 +688,7 @@ Echo.frame = rollout_frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restoredSession.CloseNow()
+	defer func() { _ = restoredSession.CloseNow() }()
 	exchange(restoredSession, "restored", oldPort, originalArtifact)
 	exchange(current, "pinned-through-rollback", newPort, promotedArtifact)
 	if err := current.Close(websocket.StatusNormalClosure, ""); err != nil {
@@ -722,7 +723,7 @@ Echo.frame = rollout_frame
 		if err == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("expected %q refusal, got %v, %v", reason, response, err)
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		body, err := io.ReadAll(response.Body)
 		if err != nil || strings.TrimSpace(string(body)) != reason {
 			t.Fatalf("wrong refusal %q: %v", body, err)
@@ -753,7 +754,7 @@ Echo.frame = rollout_frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer draining.CloseNow()
+	defer func() { _ = draining.CloseNow() }()
 	exchange(draining, "before-suspend", oldPort, originalArtifact)
 	holdClose.Store(true)
 	startsBeforeSuspend := starts.Load()
@@ -805,7 +806,7 @@ Echo.frame = rollout_frame
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer afterResume.CloseNow()
+	defer func() { _ = afterResume.CloseNow() }()
 	exchange(afterResume, "after-cold-resume", 0, originalArtifact)
 	if starts.Load() != startsBeforeSuspend+1 {
 		t.Fatal("cold resume did not start exactly one replacement worker")

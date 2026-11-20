@@ -112,9 +112,11 @@ func (r *AppReplica) seedRuntimeSecrets(ctx context.Context) error {
 func (r *AppReplica) createSecretHelper(ctx context.Context) error {
 	r.secretVolume = r.name + "-secrets"
 	volume := []string{"volume", "create", "--driver", "local", "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", "o=" + secretVolumeOptions}
-	helper := []string{"create", "--name", r.name + "-secret-init", "--platform", appspec.ExactImagePlatform,
+	helper := []string{
+		"create", "--name", r.name + "-secret-init", "--platform", appspec.ExactImagePlatform,
 		"--user", "0:0", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--log-driver", "none", "--mount", r.secretMount(false), "--entrypoint", "python"}
+		"--log-driver", "none", "--mount", r.secretMount(false), "--entrypoint", "python",
+	}
 	for key, value := range r.opts.Labels {
 		volume = append(volume, "--label", key+"="+value)
 		helper = append(helper, "--label", key+"="+value)

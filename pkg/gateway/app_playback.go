@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 

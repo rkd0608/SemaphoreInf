@@ -80,7 +80,7 @@ func runCLIAuth(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer lock.Close()
+		defer func() { _ = lock.Close() }()
 	}
 	client := hostedHTTPClient()
 	defer client.CloseIdleConnections()
@@ -91,7 +91,8 @@ func runCLIAuth(args []string) error {
 }
 
 func executeCLIAuth(ctx context.Context, action, origin string, client *http.Client, credentials cliCredentialStore,
-	openBrowser func(context.Context, string) error, stdout, stderr io.Writer, jsonOutput bool, device string) error {
+	openBrowser func(context.Context, string) error, stdout, stderr io.Writer, jsonOutput bool, device string,
+) error {
 	token, err := credentials.load(ctx, origin)
 	if err != nil && !errors.Is(err, errNoCLICredential) {
 		return err
@@ -289,7 +290,7 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 		}
 		return errors.New("could not reach the hosted authentication API")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode}
 	}

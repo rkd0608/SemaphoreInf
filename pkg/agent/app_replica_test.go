@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -50,7 +51,7 @@ func echoInstance(t *testing.T, endpoint string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(response.Body)
 	if err != nil || response.StatusCode != 200 {
 		t.Fatalf("instance: %s %v", data, err)
@@ -66,7 +67,7 @@ func assertEcho(t *testing.T, endpoint string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	for _, kind := range []websocket.MessageType{websocket.MessageText, websocket.MessageBinary} {
 		payload := []byte("opaque echo bytes")
 		if kind == websocket.MessageBinary {
@@ -198,8 +199,10 @@ func TestAppReplicaDockerExactImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := freePort(t)
-	replica, err := NewAppReplica(spec, AppReplicaOptions{HostPort: port, ResolvedImage: &resolved,
-		Labels: map[string]string{"semaphore.verification": "core02a-image-20261112"}})
+	replica, err := NewAppReplica(spec, AppReplicaOptions{
+		HostPort: port, ResolvedImage: &resolved,
+		Labels: map[string]string{"semaphore.verification": "core02a-image-20261112"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +223,7 @@ func TestAppReplicaDockerExactImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	if err := ws.Write(ctx, websocket.MessageText, []byte("exact-image")); err != nil {
 		t.Fatal(err)
 	}

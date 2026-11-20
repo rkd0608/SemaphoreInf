@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/semaphoreinf/platform/pkg/appauth"
 	"golang.org/x/oauth2"
+
+	"github.com/semaphoreinf/platform/pkg/appauth"
 )
 
 func TestCLISessionsListsAndRevokes(t *testing.T) {

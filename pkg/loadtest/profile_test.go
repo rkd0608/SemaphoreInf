@@ -14,8 +14,10 @@ func TestSeededPoissonLengthsAndBehaviors(t *testing.T) {
 	w := workload("ws://127.0.0.1")
 	w.Sessions = 10000
 	w.ArrivalIntervalMS, w.SessionSeconds = 20, 0
-	w.Profile = &Profile{Seed: 30, Arrival: "poisson", AbandonPercent: 5, ReconnectPercent: 3,
-		Length: &LengthDistribution{Kind: "lognormal", MinSeconds: 5, MedianSeconds: 180, P90Seconds: 480, MaxSeconds: 900}}
+	w.Profile = &Profile{
+		Seed: 30, Arrival: "poisson", AbandonPercent: 5, ReconnectPercent: 3,
+		Length: &LengthDistribution{Kind: "lognormal", MinSeconds: 5, MedianSeconds: 180, P90Seconds: 480, MaxSeconds: 900},
+	}
 	if err := w.Validate(); err != nil {
 		t.Fatal(err)
 	}

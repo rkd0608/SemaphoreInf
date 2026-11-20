@@ -60,8 +60,10 @@ func TestServeProcessMetricsServesUntilStopped(t *testing.T) {
 func TestPreparedWorkerRefusesPublicMetricsAddress(t *testing.T) {
 	t.Setenv("SEMA_API_URL", "https://127.0.0.1:1")
 	t.Setenv("SEMA_WORKER_ARTIFACT_TOKEN", "")
-	err := runPreparedWorker([]string{"--allocation", "alloc-1", "--artifact-root", t.TempDir(), "--base-port", "18080",
-		"--ingress-port", "18443", "--metrics-listen", "203.0.113.9:9102"})
+	err := runPreparedWorker([]string{
+		"--allocation", "alloc-1", "--artifact-root", t.TempDir(), "--base-port", "18080",
+		"--ingress-port", "18443", "--metrics-listen", "203.0.113.9:9102",
+	})
 	if err == nil || !strings.Contains(err.Error(), "metrics") {
 		t.Fatalf("public metrics address: %v", err)
 	}

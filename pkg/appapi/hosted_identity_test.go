@@ -19,10 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+	"golang.org/x/oauth2"
+
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"golang.org/x/oauth2"
 )
 
 const appCLIIdle, appCLIAbsolute = appdir.CLIIdle, appdir.CLIAbsolute
@@ -50,7 +51,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(t.Context())
+	defer func() { _ = db.Close(t.Context()) }()
 	const clientID, clientSecret = "sema-fixture", "fixture-client-secret"
 	api := httptest.NewUnstartedServer(nil)
 	defer api.Close()
@@ -97,7 +98,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != status {
 			t.Fatalf("%s %s returned %d, want %d", method, strings.Split(path, "?")[0], res.StatusCode, status)
 		}
@@ -131,7 +132,7 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		callback, err := res.Location()
 		if err != nil || res.StatusCode != http.StatusFound || callback.Host != api.Listener.Addr().String() {
 			t.Fatal("provider did not redirect to the registered callback")
@@ -245,8 +246,10 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 
 	const cliRedirect = "http://127.0.0.1:42310/callback"
 	verifier, cliState := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	paramsCLI := url.Values{"redirect_uri": {"http://127.0.0.1.attacker.test:42310/callback"},
-		"state": {cliState}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}}
+	paramsCLI := url.Values{
+		"redirect_uri": {"http://127.0.0.1.attacker.test:42310/callback"},
+		"state":        {cliState}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
+	}
 	request(http.MethodGet, appauth.CLILoginPath+"?"+paramsCLI.Encode(), "", "", nil, nil, http.StatusBadRequest)
 	paramsCLI.Set("redirect_uri", cliRedirect)
 	loginCLI := appauth.CLILoginPath + "?" + paramsCLI.Encode()
@@ -465,13 +468,17 @@ func startOIDCProvider(t *testing.T, clientID, clientSecret, redirectURI string)
 		_ = json.NewEncoder(w).Encode(payload)
 	}
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize",
+		write(w, map[string]any{
+			"issuer": issuer, "authorization_endpoint": issuer + "/authorize",
 			"token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys",
-			"id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"}})
+			"id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"},
+		})
 	})
 	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, map[string]any{"keys": []map[string]string{{"kty": "RSA", "kid": "fixture", "alg": "RS256", "use": "sig",
-			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
+		write(w, map[string]any{"keys": []map[string]string{{
+			"kty": "RSA", "kid": "fixture", "alg": "RS256", "use": "sig",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+		}}})
 	})
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -505,8 +512,10 @@ func startOIDCProvider(t *testing.T, clientID, clientSecret, redirectURI string)
 			return
 		}
 		now := time.Now()
-		claims := map[string]any{"iss": issuer, "sub": grant.subject, "aud": clientID, "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
-			"nonce": grant.nonce, "email": grant.email, "email_verified": true}
+		claims := map[string]any{
+			"iss": issuer, "sub": grant.subject, "aud": clientID, "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+			"nonce": grant.nonce, "email": grant.email, "email_verified": true,
+		}
 		switch grant.fault {
 		case "nonce":
 			claims["nonce"] = "other-nonce"

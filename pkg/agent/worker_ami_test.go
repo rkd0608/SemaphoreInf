@@ -23,9 +23,11 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 	if !strings.Contains(script, "helper='"+WorkerHelperImage+"'") {
 		t.Fatal("the AMI pre-pulls a different helper image than the agent pins")
 	}
-	for _, must := range []string{`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
+	for _, must := range []string{
+		`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
 		`/opt/semaphore/sema-app worker-preflight`,
-		`"userns-remap": "default"`, `"no-new-privileges": true`} {
+		`"userns-remap": "default"`, `"no-new-privileges": true`,
+	} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)
 		}

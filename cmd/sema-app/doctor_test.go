@@ -13,15 +13,16 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/semaphoreinf/platform/pkg/appauth"
 	"golang.org/x/oauth2"
+
+	"github.com/semaphoreinf/platform/pkg/appauth"
 )
 
 func TestDoctorChecksLocalAndHostedPreflight(t *testing.T) {
 	dir := t.TempDir()
 	for name, output := range map[string]string{"docker": "linux/arm64", "nvidia-smi": "0\\n1"} {
 		stub := "#!/bin/sh\nprintf '" + output + "\\n'\n"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -30,7 +31,7 @@ func TestDoctorChecksLocalAndHostedPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer occupied.Close()
+	defer func() { _ = occupied.Close() }()
 	port := occupied.Addr().(*net.TCPAddr).Port
 	var anonymous, authenticated atomic.Int32
 	session := appauth.CLITokenPrefix + oauth2.GenerateVerifier()

@@ -19,7 +19,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
@@ -103,7 +104,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(context.Background())
+	defer func() { _ = db.Close(context.Background()) }()
 	s, err := New(store, admin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +137,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		for {
 			kind, data, err := conn.Read(r.Context())
 			if r.URL.Path == "/candidate" {
@@ -234,7 +235,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 		t.Helper()
 		if o.status != want || (o.conn == nil) == (want == http.StatusSwitchingProtocols) {
 			if o.conn != nil {
-				o.conn.CloseNow()
+				_ = o.conn.CloseNow()
 			}
 			t.Fatalf("WebSocket status %d, want %d: %v", o.status, want, o.err)
 		}
@@ -306,7 +307,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 		first, second = second, first
 	}
 	expect(first, http.StatusSwitchingProtocols)
-	defer first.conn.CloseNow()
+	defer func() { _ = first.conn.CloseNow() }()
 	expect(second, http.StatusUnauthorized)
 	if first.conn.Subprotocol() != "echo" || first.id == "" {
 		t.Fatal("app subprotocol or session ID was lost")
@@ -350,7 +351,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 	exerciseSettledSessionTiming(t, ctx, store, db, handler, first.id, owner, foreignOwner, root, foreign, app, issuer)
 	next := dial(gateways[1], path, bearer(reusable))
 	expect(next, http.StatusSwitchingProtocols)
-	defer next.conn.CloseNow()
+	defer func() { _ = next.conn.CloseNow() }()
 
 	var spec map[string]any
 	if err := json.Unmarshal(echoSpec(t), &spec); err != nil {
@@ -379,7 +380,7 @@ func TestPgScopedSessionGrantsAcrossGateways(t *testing.T) {
 	object(http.MethodPost, appPath+"/deployments/"+staged.Data.ID+"/promote", owner, nil, http.StatusOK)
 	candidate := <-results
 	expect(candidate, http.StatusSwitchingProtocols)
-	defer candidate.conn.CloseNow()
+	defer func() { _ = candidate.conn.CloseNow() }()
 	echo(next.conn, "echo")
 	echo(candidate.conn, "candidate:echo")
 	var oldReplica, newReplica, newRevision string
@@ -461,7 +462,7 @@ SELECT (SELECT replica_id FROM app_sessions WHERE session_id=$1),
 	object(http.MethodPut, limitsPath, admin, map[string]int{"max_duration_s": 5}, http.StatusOK)
 	holder := dial(gateways[0], path, bearer(mint(issuer)))
 	expect(holder, http.StatusSwitchingProtocols)
-	defer holder.conn.CloseNow()
+	defer func() { _ = holder.conn.CloseNow() }()
 	queuedGrant := mint(issuer)
 	expect(dial(gateways[1], path, bearer(queuedGrant)), http.StatusTooManyRequests)
 	awaitCount("SELECT count(*) FROM app_waiters", 0)
@@ -474,7 +475,7 @@ SELECT (SELECT replica_id FROM app_sessions WHERE session_id=$1),
 	}
 	limited := <-results
 	expect(limited, http.StatusSwitchingProtocols)
-	defer limited.conn.CloseNow()
+	defer func() { _ = limited.conn.CloseNow() }()
 	echo(limited.conn, "candidate:echo")
 	readCtx, stopReading := context.WithTimeout(ctx, 3*time.Second)
 	_, _, readErr := limited.conn.Read(readCtx)
@@ -506,7 +507,7 @@ SELECT (SELECT replica_id FROM app_sessions WHERE session_id=$1),
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer active.CloseNow()
+	defer func() { _ = active.CloseNow() }()
 	endSuffix := "/sessions/" + activeID + "/end"
 	endPath := appPath + endSuffix
 	object(http.MethodPost, endPath, issuer, nil, http.StatusForbidden)

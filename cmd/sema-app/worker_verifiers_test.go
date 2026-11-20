@@ -20,8 +20,10 @@ func TestLocalWorkerIdentityOnlyOnALoopbackStack(t *testing.T) {
 	if got, err := workerVerifiers("127.0.0.1:8080", env(nil)); err != nil || got != nil {
 		t.Fatalf("no worker identity configured: %v %v", got, err)
 	}
-	both := map[string]string{"SEMA_WORKER_LOCAL_IDENTITY": "1", "SEMA_ARTIFACT_S3_ENDPOINT": "http://127.0.0.1:9100",
-		"SEMA_WORKER_EC2_REGION": "us-east-1"}
+	both := map[string]string{
+		"SEMA_WORKER_LOCAL_IDENTITY": "1", "SEMA_ARTIFACT_S3_ENDPOINT": "http://127.0.0.1:9100",
+		"SEMA_WORKER_EC2_REGION": "us-east-1",
+	}
 	if got, err := workerVerifiers("127.0.0.1:8080", env(both)); err == nil {
 		t.Fatalf("EC2 and local worker identities enabled together: %v", got)
 	}

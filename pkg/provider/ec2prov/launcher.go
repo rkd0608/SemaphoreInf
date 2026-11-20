@@ -74,7 +74,7 @@ type LaunchProfile struct {
 
 // Validate checks offline launch inputs before any credentials are loaded.
 func (p LaunchProfile) Validate() error {
-	if err := p.Profile.validate(); err != nil {
+	if err := p.validate(); err != nil {
 		return err
 	}
 	if err := p.GPU.Validate(); err != nil {

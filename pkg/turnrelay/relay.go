@@ -98,8 +98,10 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Relay{cfg: cfg, totals: &relayTotals{}, sessions: map[string]*session{}, ports: map[int]string{},
-		revoked: map[string]time.Time{}}, nil
+	return &Relay{
+		cfg: cfg, totals: &relayTotals{}, sessions: map[string]*session{}, ports: map[int]string{},
+		revoked: map[string]time.Time{},
+	}, nil
 }
 
 func validSession(id string) bool {
@@ -148,8 +150,10 @@ func (r *Relay) Assign(g Grant) (Assignment, error) {
 		r.totals.exists.Add(1)
 		return Assignment{}, ErrExists
 	}
-	s := &session{grant: g, username: g.Session, password: password, totals: r.totals, assignedAt: now,
-		conns: map[net.Conn]struct{}{}, relays: map[*scopedConn]struct{}{}}
+	s := &session{
+		grant: g, username: g.Session, password: password, totals: r.totals, assignedAt: now,
+		conns: map[net.Conn]struct{}{}, relays: map[*scopedConn]struct{}{},
+	}
 	if err := r.listenLocked(s); err != nil {
 		r.totals.noPorts.Add(1)
 		return Assignment{}, err

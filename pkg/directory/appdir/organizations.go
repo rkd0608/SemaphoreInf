@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -85,7 +86,8 @@ func canInvite(inviter, role string) bool {
 
 func lookupOrgActor(ctx context.Context, tx interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, token string) (orgActor, error) {
+}, token string,
+) (orgActor, error) {
 	var actor orgActor
 	var err error
 	switch {

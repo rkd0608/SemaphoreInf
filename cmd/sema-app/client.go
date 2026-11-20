@@ -317,8 +317,10 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if scoped && resp.StatusCode >= 300 {
-		return nil, cliHTTPError{api: "organization API", status: resp.StatusCode, reason: apiErrorReason(resp.Body),
-			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != ""}
+		return nil, cliHTTPError{
+			api: "organization API", status: resp.StatusCode, reason: apiErrorReason(resp.Body),
+			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "",
+		}
 	}
 	// Twenty 64 KiB log tails can expand up to sixfold when JSON-escaped.
 	const maxResponse = 8 << 20

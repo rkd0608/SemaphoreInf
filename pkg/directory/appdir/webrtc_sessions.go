@@ -158,8 +158,10 @@ func (g *Gateway) CreateWebRTCSession(ctx context.Context, grant, app string) (a
 		ice, err := g.setUpRelay(ctx, lease, relayExpiry(session.AttachExpiresAt, session.MaxDuration))
 		if err != nil {
 			g.releaseUnattached(member, lease, err)
-			return appcontrol.WebRTCSession{}, &appcontrol.AdmittedRefusal{SessionID: lease.SessionID,
-				Err: fmt.Errorf("%w: %v", appcontrol.ErrRelayUnavailable, err)}
+			return appcontrol.WebRTCSession{}, &appcontrol.AdmittedRefusal{
+				SessionID: lease.SessionID,
+				Err:       fmt.Errorf("%w: %v", appcontrol.ErrRelayUnavailable, err),
+			}
 		}
 		if ice.ICEServers == nil {
 			ice.ICEServers = []appcontrol.ICEServer{}

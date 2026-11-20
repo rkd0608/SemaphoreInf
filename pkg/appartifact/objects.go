@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -116,7 +117,7 @@ func (s *ObjectStore) verifyObject(ctx context.Context, key string, file appspec
 	if err != nil {
 		return "", objectError(err)
 	}
-	defer obj.Body.Close()
+	defer func() { _ = obj.Body.Close() }()
 	version := aws.ToString(obj.VersionId)
 	if !immutableVersion(version) {
 		return "", errors.New("artifact object has no immutable version")
@@ -140,7 +141,7 @@ func (s *ObjectStore) readReceipt(ctx context.Context, prefix string, manifest a
 	if err != nil {
 		return receipt, objectError(err)
 	}
-	defer obj.Body.Close()
+	defer func() { _ = obj.Body.Close() }()
 	if !immutableVersion(aws.ToString(obj.VersionId)) {
 		return receipt, errors.New("artifact receipt has no immutable version")
 	}
@@ -308,7 +309,7 @@ func signedHeaderNames(u *url.URL) []string {
 func objectURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) {
+		(u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback())) {
 		return nil, errors.New("artifact object URL requires HTTPS or numeric loopback")
 	}
 	return u, nil
@@ -352,7 +353,7 @@ func downloadObject(ctx context.Context, client *http.Client, grant ObjectGrant,
 	if err != nil {
 		return errors.New("artifact download request failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("artifact download returned HTTP %d", resp.StatusCode)
 	}

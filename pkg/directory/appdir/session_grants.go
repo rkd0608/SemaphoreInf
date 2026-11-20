@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
-const OrgMintSessions = "sessions:mint"
-const grantHandshakeTimeout = 30 * time.Second
+const (
+	OrgMintSessions       = "sessions:mint"
+	grantHandshakeTimeout = 30 * time.Second
+)
 
 type SessionGrant struct {
 	Token       string    `json:"token"`

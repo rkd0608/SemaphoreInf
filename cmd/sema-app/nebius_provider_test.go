@@ -78,11 +78,13 @@ func TestNebiusLaunchKeyAndVerifierConfiguration(t *testing.T) {
 		t.Fatal("nebius verifier without a launch key")
 	}
 	if _, err := workerVerifiers("127.0.0.1:8080", env(map[string]string{
-		"SEMA_WORKER_NEBIUS_PROFILE_FILE": profile, "SEMA_WORKER_LOCAL_IDENTITY": "1"})); err == nil {
+		"SEMA_WORKER_NEBIUS_PROFILE_FILE": profile, "SEMA_WORKER_LOCAL_IDENTITY": "1",
+	})); err == nil {
 		t.Fatal("local fixture verifier combined with nebius")
 	}
 	if _, err := workerVerifiers("127.0.0.1:8080", env(map[string]string{
-		"SEMA_WORKER_NEBIUS_PROFILE_FILE": profile, "SEMA_NEBIUS_LAUNCH_KEY": strings.Repeat("ab", 32)})); err == nil {
+		"SEMA_WORKER_NEBIUS_PROFILE_FILE": profile, "SEMA_NEBIUS_LAUNCH_KEY": strings.Repeat("ab", 32),
+	})); err == nil {
 		t.Fatal("nebius verifier without a service account")
 	}
 }

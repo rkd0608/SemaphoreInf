@@ -48,6 +48,7 @@ func (r recorder) Register(c prometheus.Collector) error {
 	}
 	return nil
 }
+
 func (r recorder) MustRegister(cs ...prometheus.Collector) {
 	for _, c := range cs {
 		_ = r.Register(c)
@@ -67,8 +68,10 @@ func platformMetricNames(t *testing.T) map[string]bool {
 	if _, err := appdir.NewAgentMetrics(r); err != nil {
 		t.Fatal(err)
 	}
-	relay, err := turnrelay.New(turnrelay.Config{PublicHost: "relay.test", ListenIP: netip.MustParseAddr("127.0.0.1"),
-		RelayIP: netip.MustParseAddr("127.0.0.1"), PortMin: 40000, PortMax: 40001})
+	relay, err := turnrelay.New(turnrelay.Config{
+		PublicHost: "relay.test", ListenIP: netip.MustParseAddr("127.0.0.1"),
+		RelayIP: netip.MustParseAddr("127.0.0.1"), PortMin: 40000, PortMax: 40001,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

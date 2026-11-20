@@ -20,7 +20,7 @@ func TestWebSocketFixtureRequiresResponses(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"exchanges":[
 		{"send":{"text":"request"},"expect":{"text":"reply"}},
 		{"send":{"base64":"AAE="},"expect":{"base64":"//4="}}
-	]}`), 0600); err != nil {
+	]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fixture, err := LoadWebSocketFixture(path)
@@ -46,7 +46,7 @@ func TestWebSocketFixtureRequiresResponses(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		if kind, data, err := conn.Read(r.Context()); err != nil || kind != websocket.MessageText || string(data) != "request" {
 			t.Error("fixture did not send the expected first input")
 			return

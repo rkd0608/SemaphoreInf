@@ -41,7 +41,7 @@ func LoadWebSocketFixture(path string) (WebSocketFixture, error) {
 	if err != nil {
 		return WebSocketFixture{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxFixtureBytes+1))
 	if err != nil {
 		return WebSocketFixture{}, err
@@ -111,7 +111,7 @@ func (f WebSocketFixture) Run(ctx context.Context, client *http.Client, endpoint
 		}
 		return FixtureResult{}, errors.New("could not connect to the WebSocket session endpoint")
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(maxFixtureBytes)
 	for i, step := range f.exchanges {
 		if err := conn.Write(ctx, step.send.kind, step.send.data); err != nil {

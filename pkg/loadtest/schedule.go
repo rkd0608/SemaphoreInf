@@ -110,8 +110,10 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 				return
 			}
 			remaining := plan.duration - runLength
-			replacement := Result{Index: index, Attempt: 2, PlannedSeconds: remaining.Seconds(), ReplacementOf: first.SessionID,
-				ScheduledAt: first.EndedAt.Add(time.Duration(w.Profile.ReconnectDelayMS) * time.Millisecond)}
+			replacement := Result{
+				Index: index, Attempt: 2, PlannedSeconds: remaining.Seconds(), ReplacementOf: first.SessionID,
+				ScheduledAt: first.EndedAt.Add(time.Duration(w.Profile.ReconnectDelayMS) * time.Millisecond),
+			}
 			if waitUntil(ctx, replacement.ScheduledAt) {
 				replacement = run(ctx, replacement, remaining, serveSession)
 			} else {

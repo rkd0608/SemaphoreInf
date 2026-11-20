@@ -194,8 +194,10 @@ func NewAppMetrics(reg prometheus.Registerer) (*AppMetrics, error) {
 			Help: "Replicas this gateway marked suspect after a dial that never reached the app (ADR-093), by reason.",
 		}, []string{"reason"}),
 	}
-	for _, c := range []prometheus.Collector{m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.upstreamUpgrade, m.live, m.ended,
-		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed, m.reroutes, m.suspects} {
+	for _, c := range []prometheus.Collector{
+		m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.upstreamUpgrade, m.live, m.ended,
+		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed, m.reroutes, m.suspects,
+	} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("gateway metrics: %w", err)
 		}

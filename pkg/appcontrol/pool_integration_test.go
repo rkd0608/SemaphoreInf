@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -50,7 +51,7 @@ func TestDockerWarmPoolScalesAndPreservesPinnedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer journal.Close()
+	defer func() { _ = journal.Close() }()
 	pool, err := appcontrol.New(appcontrol.Config{Lifetime: root, Spec: spec, Usage: journal.Record, Factory: func(_ context.Context, index int) (appcontrol.ManagedReplica, error) {
 		return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: base + index})
 	}, QueueTimeout: 10 * time.Second, IdleTimeout: 300 * time.Millisecond, ReconcileInterval: 20 * time.Millisecond})
@@ -98,9 +99,9 @@ func TestDockerWarmPoolScalesAndPreservesPinnedSession(t *testing.T) {
 		return c
 	}
 	first := dial()
-	defer first.CloseNow()
+	defer func() { _ = first.CloseNow() }()
 	second := dial()
-	defer second.CloseNow()
+	defer func() { _ = second.CloseNow() }()
 	if state := pool.Snapshot(); state.Owned != 2 || state.Held != 2 || state.Starting != 0 {
 		t.Fatalf("queued session did not trigger ready scale-up: %+v", state)
 	}

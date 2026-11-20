@@ -17,11 +17,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
-const ObjectChunkBytes = 16 << 20
-const objectUploadTTL = 5 * time.Minute
+const (
+	ObjectChunkBytes = 16 << 20
+	objectUploadTTL  = 5 * time.Minute
+)
 
 type UploadGrant struct {
 	URL     string      `json:"url"`
@@ -60,7 +63,7 @@ func (s *ObjectStore) uploadManifest(ctx context.Context, prefix, id string) (ap
 	if err != nil {
 		return manifest, objectError(err)
 	}
-	defer obj.Body.Close()
+	defer func() { _ = obj.Body.Close() }()
 	const limit = 256 << 10
 	raw, err := io.ReadAll(io.LimitReader(obj.Body, limit+1))
 	if err != nil {
@@ -228,7 +231,7 @@ func (s *ObjectStore) hashUploadChunk(ctx context.Context, key string, size int6
 		}
 		return "", err
 	}
-	defer obj.Body.Close()
+	defer func() { _ = obj.Body.Close() }()
 	version := aws.ToString(obj.VersionId)
 	if !immutableVersion(version) || obj.ContentLength == nil || *obj.ContentLength != size {
 		return "", ErrObjectUploadIntegrity

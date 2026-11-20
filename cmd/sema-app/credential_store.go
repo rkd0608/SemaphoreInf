@@ -32,10 +32,10 @@ func lockCLIAuth(origin string) (*os.File, error) {
 		return nil, errors.New("could not locate the CLI authentication lock directory")
 	}
 	dir := filepath.Join(root, "semaphoreinf", "auth")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create CLI authentication lock directory: %w", err)
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, keychainAccount(origin)+".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(filepath.Join(dir, keychainAccount(origin)+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open CLI authentication lock: %w", err)
 	}
@@ -131,7 +131,7 @@ func credentialCommand(ctx context.Context, input, program string, args ...strin
 		}
 	}
 	if program == "secret-tool" {
-		return nil, errors.New("Linux credential storage requires secret-tool and an unlocked Secret Service keyring")
+		return nil, errors.New("linux credential storage requires secret-tool and an unlocked Secret Service keyring")
 	}
 	return nil, errors.New("could not access the macOS Keychain")
 }

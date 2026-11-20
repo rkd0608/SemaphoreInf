@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 	"github.com/semaphoreinf/platform/pkg/sessionclient"
@@ -156,7 +157,7 @@ func (f *residentFixtureRuntime) serveAttachment(w http.ResponseWriter, r *http.
 	if err != nil {
 		return
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	for {
 		kind, data, err := conn.Read(r.Context())
 		if err != nil {
@@ -261,8 +262,10 @@ func TestPgResidentWebSocketDetachAndSettlement(t *testing.T) {
 			if err := s.pool.QueryRow(ctx, "SELECT generation FROM app_replicas WHERE replica_id=$1", replica.ID).Scan(&pinnedGeneration); err != nil {
 				t.Fatal(err)
 			}
-			a, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "resident-a", TTL: time.Minute, Tick: 25 * time.Millisecond,
-				SessionGrants: true, Ingress: ingressClient, QueueTimeout: 60 * time.Millisecond})
+			a, err := NewGateway(ctx, GatewayConfig{
+				Store: s, ID: "resident-a", TTL: time.Minute, Tick: 25 * time.Millisecond,
+				SessionGrants: true, Ingress: ingressClient, QueueTimeout: 60 * time.Millisecond,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -302,7 +305,7 @@ func TestPgResidentWebSocketDetachAndSettlement(t *testing.T) {
 			if _, reply, err := dial(httpGateway.URL, resumePath, resumeGrant); err == nil || reply == nil || reply.StatusCode != http.StatusConflict {
 				t.Fatal("resume accepted before original attachment detached")
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			retained := "retained-input"
 			if tc.playback {
 				retained = "played"
@@ -319,8 +322,10 @@ func TestPgResidentWebSocketDetachAndSettlement(t *testing.T) {
 				if _, err := s.Join(ctx, KindGateway, "resident-a", "loopback", time.Minute); err != nil {
 					t.Fatal(err)
 				}
-				b, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "resident-b", TTL: time.Minute,
-					SessionGrants: true, Ingress: ingressClient})
+				b, err := NewGateway(ctx, GatewayConfig{
+					Store: s, ID: "resident-b", TTL: time.Minute,
+					SessionGrants: true, Ingress: ingressClient,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -429,8 +434,10 @@ FROM app_sessions s JOIN app_replicas r USING (replica_id) WHERE s.session_id=$1
 					}
 					wantReason, wantEnd = appcontrol.EndedByOrg, *receipt.RequestedAt
 				}
-				b, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "resident-b", TTL: time.Minute, Tick: 25 * time.Millisecond,
-					SessionGrants: true, Ingress: ingressClient})
+				b, err := NewGateway(ctx, GatewayConfig{
+					Store: s, ID: "resident-b", TTL: time.Minute, Tick: 25 * time.Millisecond,
+					SessionGrants: true, Ingress: ingressClient,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -469,7 +476,7 @@ FROM app_sessions s JOIN app_replicas r USING (replica_id) WHERE s.session_id=$1
 					for range 2 {
 						answer := <-results
 						if answer.conn != nil {
-							defer answer.conn.CloseNow()
+							defer func() { _ = answer.conn.CloseNow() }()
 							if winner.conn != nil {
 								t.Fatal("two attachments claimed one resume grant")
 							}
@@ -487,8 +494,10 @@ FROM app_sessions s JOIN app_replicas r USING (replica_id) WHERE s.session_id=$1
 					if err := s.releaseAttachment(ctx, b.member, sessionID, 1, "stale", true); !errors.Is(err, ErrFenced) {
 						t.Fatalf("previous epoch settled the replacement: %v", err)
 					}
-					old := appcontrol.Lease{SessionID: sessionID, Endpoint: endpoint, AttachmentEpoch: 1,
-						Ingress: &appcontrol.IngressTarget{Identity: identity, Replica: replica.ID, Generation: pinnedGeneration}}
+					old := appcontrol.Lease{
+						SessionID: sessionID, Endpoint: endpoint, AttachmentEpoch: 1,
+						Ingress: &appcontrol.IngressTarget{Identity: identity, Replica: replica.ID, Generation: pinnedGeneration},
+					}
 					if err := a.residentCommand(ctx, old, appcontrol.ResidentEnd); err == nil {
 						t.Fatal("runtime applied stale lifecycle command")
 					}

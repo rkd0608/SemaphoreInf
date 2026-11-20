@@ -133,8 +133,11 @@ func TestOrganizationAutomationKeepsHTTPErrorsOutOfResults(t *testing.T) {
 	}))
 	defer target.Close()
 	for _, status := range []struct{ http, exit int }{
-		{http.StatusTemporaryRedirect, 1}, {http.StatusUnauthorized, 3}, {http.StatusForbidden, 3},
-		{http.StatusTooManyRequests, 4}, {http.StatusServiceUnavailable, 1},
+		{http.StatusTemporaryRedirect, 1},
+		{http.StatusUnauthorized, 3},
+		{http.StatusForbidden, 3},
+		{http.StatusTooManyRequests, 4},
+		{http.StatusServiceUnavailable, 1},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", target.URL+"/"+private)
@@ -170,8 +173,10 @@ func TestDeploymentRollbackClient(t *testing.T) {
 	defer server.Close()
 	t.Setenv("SEMA_API_URL", server.URL)
 	t.Setenv("SEMA_API_KEY", "fixture-key")
-	if err := runClient("deployment", []string{"rollback", "--org", "org_fixture", "--app", "echo",
-		"--revision", revision, "--idempotency-key", "restore-001"}); err != nil {
+	if err := runClient("deployment", []string{
+		"rollback", "--org", "org_fixture", "--app", "echo",
+		"--revision", revision, "--idempotency-key", "restore-001",
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

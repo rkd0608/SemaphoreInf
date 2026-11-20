@@ -30,7 +30,7 @@ type UsageTotal struct {
 }
 
 func OpenUsageLog(path string) (*UsageLog, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}

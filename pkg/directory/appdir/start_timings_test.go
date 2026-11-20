@@ -294,9 +294,14 @@ func TestLaunchTimingsOrderMilestonesFromIntent(t *testing.T) {
 		name        string
 		since, step float64
 	}{
-		{LaunchProviderRunning, 40, 40}, {LaunchChallengeIssued, 70, 30}, {LaunchCredentialRedeemed, 71, 1},
-		{LaunchAgentJoined, 72, 1}, {LaunchArtifactGrants, 73, 1}, {LaunchArtifactVerified, 93, 20},
-		{LaunchReplicaClaimed, 95, 2}, {LaunchAdmittable, 140, 45},
+		{LaunchProviderRunning, 40, 40},
+		{LaunchChallengeIssued, 70, 30},
+		{LaunchCredentialRedeemed, 71, 1},
+		{LaunchAgentJoined, 72, 1},
+		{LaunchArtifactGrants, 73, 1},
+		{LaunchArtifactVerified, 93, 20},
+		{LaunchReplicaClaimed, 95, 2},
+		{LaunchAdmittable, 140, 45},
 	}
 	for i, w := range want {
 		got := launch.Milestones[i]

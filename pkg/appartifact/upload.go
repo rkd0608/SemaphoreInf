@@ -57,7 +57,7 @@ func (s *LocalStore) StartUpload(ctx context.Context, org, app string, manifest 
 			if err != nil {
 				return UploadStatus{}, err
 			}
-			defer os.RemoveAll(tmp)
+			defer func() { _ = os.RemoveAll(tmp) }()
 			if err := saveUploadManifest(tmp, manifest); err != nil {
 				return UploadStatus{}, err
 			}
@@ -84,7 +84,7 @@ func saveUploadManifest(dir string, manifest appspec.ArtifactManifest) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.Write(raw); err != nil {
 		return errors.Join(err, tmp.Close())
 	}
@@ -130,7 +130,7 @@ func (s *LocalStore) WriteChunk(org, app, id string, index int, offset int64, ch
 		if err != nil {
 			return UploadStatus{}, err
 		}
-		defer output.Close()
+		defer func() { _ = output.Close() }()
 		info, err := output.Stat()
 		if err != nil {
 			return UploadStatus{}, err
@@ -165,7 +165,7 @@ func (s *LocalStore) CompleteUpload(ctx context.Context, org, app, id string) (U
 		if err != nil {
 			return UploadStatus{}, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		for _, file := range manifest.Files {
 			info, err := root.Lstat(file.Path)
 			if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() < file.Size) {
@@ -220,7 +220,7 @@ func (s *LocalStore) withUpload(org, app, id string, create bool, run func(final
 	if err != nil {
 		return UploadStatus{}, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return UploadStatus{}, ErrUploadBusy
@@ -262,7 +262,7 @@ func loadUpload(final, stage, id string) (string, appspec.ArtifactManifest, bool
 		if err != nil {
 			return "", manifest, false, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		if err := verifyMarker(root, id); err != nil {
 			return "", manifest, false, err
 		}

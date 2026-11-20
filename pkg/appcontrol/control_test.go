@@ -46,6 +46,7 @@ func specForTest(t *testing.T, capacity int) appspec.Spec {
 	s.SessionsPerReplica = capacity
 	return s
 }
+
 func controllerForTest(t *testing.T, r Replica, capacity int, sink UsageSink) *Controller {
 	t.Helper()
 	c, e := New(Config{Spec: specForTest(t, capacity), Replicas: []Replica{r}, Usage: sink, QueueTimeout: 30 * time.Millisecond})
@@ -199,7 +200,7 @@ func TestUsageJournalDeduplicatesAndReopens(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 	if e := log.Record(context.Background(), row); e != nil {
 		t.Fatal(e)
 	}
@@ -208,7 +209,7 @@ func TestUsageJournalDeduplicatesAndReopens(t *testing.T) {
 		t.Fatal("conflicting duplicate accepted")
 	}
 	damaged := filepath.Join(t.TempDir(), "damaged")
-	if e := os.WriteFile(damaged, []byte(`{"session_id":`), 0600); e != nil {
+	if e := os.WriteFile(damaged, []byte(`{"session_id":`), 0o600); e != nil {
 		t.Fatal(e)
 	}
 	if other, e := OpenUsageLog(damaged); e == nil {

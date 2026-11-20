@@ -120,7 +120,7 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 		}
 		return errors.New("artifact API request failed; rerun upload to resume")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if result == nil && resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
@@ -164,7 +164,7 @@ func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactM
 	if err != nil {
 		return status, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		return status, err
@@ -236,7 +236,7 @@ func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path st
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.Size {
 		return errors.New("artifact must be a regular file with the declared size")
@@ -279,7 +279,7 @@ func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byt
 	}
 	u, err := url.Parse(grant.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) ||
+		(u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback())) ||
 		u.Query().Get("X-Amz-Signature") == "" {
 		return errors.New("invalid artifact upload grant")
 	}
@@ -297,12 +297,13 @@ func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byt
 		}
 		return errors.New("object upload failed; rerun upload to resume")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("object upload returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
+
 func prepareArtifacts(args []string) error {
 	flags := flag.NewFlagSet("sema-app prepare-artifacts", flag.ContinueOnError)
 	path := flags.String("spec", "", "app spec with the artifact manifest")
@@ -430,7 +431,8 @@ func artifactPreparationClient(path, token string) (artifactClient, error) {
 
 func (api artifactClient) materialize(ctx context.Context, store *appartifact.LocalStore, org, app string,
 	raw json.RawMessage, grants []appartifact.ObjectGrant, expected appdir.ArtifactPreparationResult,
-	expires time.Time, resultPath string) (string, error) {
+	expires time.Time, resultPath string,
+) (string, error) {
 	spec, err := appspec.Parse(raw)
 	if err != nil || spec.Artifacts == nil || spec.Name != app {
 		return "", errors.New("invalid artifact preparation spec")

@@ -53,8 +53,10 @@ func newFleetFixture(t *testing.T, cheapCap, dearCap int) *fleetFixture {
 	f.preparedFleet = newPreparedFleetWith(t, newProvider("unused"))
 	clusters := []string{"fleet-aws", "fleet-nebius"}
 	allocator := func(cluster string, p Provider, price int64) *Allocator {
-		a, err := NewAllocator(f.ctx, AllocatorConfig{Store: f.s, Provider: p, Cluster: cluster, ID: "ctl-" + cluster, TTL: time.Minute,
-			AbsentGrace: 300 * time.Millisecond, Pricing: Pricing{InstanceMicrosPerHour: price}, Fleet: clusters})
+		a, err := NewAllocator(f.ctx, AllocatorConfig{
+			Store: f.s, Provider: p, Cluster: cluster, ID: "ctl-" + cluster, TTL: time.Minute,
+			AbsentGrace: 300 * time.Millisecond, Pricing: Pricing{InstanceMicrosPerHour: price}, Fleet: clusters,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

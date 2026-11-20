@@ -83,8 +83,10 @@ func preparedRequest(t *testing.T) appdir.CreateRequest {
 
 func newNebiusFake(t *testing.T) *nebiusFake {
 	t.Helper()
-	f := &nebiusFake{t: t, insts: map[string]*compute.Instance{}, keys: map[string]*common.Operation{},
-		disks: map[string]*compute.Disk{}, faults: map[conformance.Fault]bool{}, slow: map[string]bool{}, refused: map[string]error{}}
+	f := &nebiusFake{
+		t: t, insts: map[string]*compute.Instance{}, keys: map[string]*common.Operation{},
+		disks: map[string]*compute.Disk{}, faults: map[conformance.Fault]bool{}, slow: map[string]bool{}, refused: map[string]error{},
+	}
 	server := grpc.NewServer()
 	compute.RegisterInstanceServiceServer(server, f)
 	compute.RegisterDiskServiceServer(server, diskServer{f: f})
@@ -171,8 +173,10 @@ func serviceError(code codes.Code, detail *common.ServiceError) error {
 }
 
 func notFoundError(id string) error {
-	return serviceError(codes.NotFound, &common.ServiceError{Service: "compute", Code: "NotFound",
-		Details: &common.ServiceError_ResourceNotFound{ResourceNotFound: &common.ResourceNotFound{ResourceId: id}}})
+	return serviceError(codes.NotFound, &common.ServiceError{
+		Service: "compute", Code: "NotFound",
+		Details: &common.ServiceError_ResourceNotFound{ResourceNotFound: &common.ResourceNotFound{ResourceId: id}},
+	})
 }
 
 func (f *nebiusFake) add(name string, labels map[string]string) *compute.Instance {
@@ -183,8 +187,10 @@ func (f *nebiusFake) add(name string, labels map[string]string) *compute.Instanc
 		Metadata: &common.ResourceMetadata{Id: id, ParentId: fakeProject, Name: name, Labels: labels, CreatedAt: timestamppb.Now()},
 		Spec: &compute.InstanceSpec{
 			Resources: &compute.ResourcesSpec{Platform: p.Platform, Size: &compute.ResourcesSpec_Preset{Preset: p.Preset}},
-			NetworkInterfaces: []*compute.NetworkInterfaceSpec{{Name: "eth0", SubnetId: p.Subnet,
-				SecurityGroups: []*compute.SecurityGroup{{Id: p.SecurityGroup}}}},
+			NetworkInterfaces: []*compute.NetworkInterfaceSpec{{
+				Name: "eth0", SubnetId: p.Subnet,
+				SecurityGroups: []*compute.SecurityGroup{{Id: p.SecurityGroup}},
+			}},
 		},
 		Status: &compute.InstanceStatus{State: compute.InstanceStatus_RUNNING, NetworkInterfaces: []*compute.NetworkInterfaceStatus{{
 			Name: "eth0", IpAddress: &compute.IPAddressStatus{Address: fmt.Sprintf("10.0.0.%d/32", f.seq)},
@@ -221,12 +227,18 @@ func (f *nebiusFake) Create(ctx context.Context, req *compute.CreateInstanceRequ
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	refusals := map[conformance.Fault]*common.ServiceError{
-		conformance.RefuseCapacity: {Service: "compute", Code: "NotEnoughResources",
-			Details: &common.ServiceError_NotEnoughResources{NotEnoughResources: &common.NotEnoughResources{}}},
-		conformance.RefuseQuota: {Service: "compute", Code: "QuotaFailure",
-			Details: &common.ServiceError_QuotaFailure{QuotaFailure: &common.QuotaFailure{}}},
-		conformance.RefuseInvalidProfile: {Service: "compute", Code: "BadRequest",
-			Details: &common.ServiceError_BadRequest{BadRequest: &common.BadRequest{}}},
+		conformance.RefuseCapacity: {
+			Service: "compute", Code: "NotEnoughResources",
+			Details: &common.ServiceError_NotEnoughResources{NotEnoughResources: &common.NotEnoughResources{}},
+		},
+		conformance.RefuseQuota: {
+			Service: "compute", Code: "QuotaFailure",
+			Details: &common.ServiceError_QuotaFailure{QuotaFailure: &common.QuotaFailure{}},
+		},
+		conformance.RefuseInvalidProfile: {
+			Service: "compute", Code: "BadRequest",
+			Details: &common.ServiceError_BadRequest{BadRequest: &common.BadRequest{}},
+		},
 	}
 	key := idempotencyKey(ctx)
 	if err, ok := f.refused[key]; ok && key != "" {
@@ -253,8 +265,10 @@ func (f *nebiusFake) Create(ctx context.Context, req *compute.CreateInstanceRequ
 	}
 	for _, i := range f.insts {
 		if i.GetMetadata().GetName() == md.GetName() {
-			return nil, serviceError(codes.AlreadyExists, &common.ServiceError{Service: "compute", Code: "AlreadyExists",
-				Details: &common.ServiceError_ResourceAlreadyExists{ResourceAlreadyExists: &common.ResourceAlreadyExists{ResourceId: i.GetMetadata().GetId()}}})
+			return nil, serviceError(codes.AlreadyExists, &common.ServiceError{
+				Service: "compute", Code: "AlreadyExists",
+				Details: &common.ServiceError_ResourceAlreadyExists{ResourceAlreadyExists: &common.ResourceAlreadyExists{ResourceId: i.GetMetadata().GetId()}},
+			})
 		}
 	}
 	f.creates++
@@ -403,9 +417,12 @@ func newNebiusIdentity(t *testing.T) *nebiusIdentity {
 	f.mu.Lock()
 	public := f.insts[got.Ref].GetStatus().GetNetworkInterfaces()[0].GetPublicIpAddress().GetAddress()
 	f.mu.Unlock()
-	return &nebiusIdentity{f: f, verifier: v,
-		q: appdir.WorkerChallenge{Allocation: req.AllocationID, ProviderRef: got.Ref, Nonce: "challenge", PublicKey: "fixture-key",
-			ExpiresAt: time.Now().Add(time.Minute), ProfileID: profile},
+	return &nebiusIdentity{
+		f: f, verifier: v,
+		q: appdir.WorkerChallenge{
+			Allocation: req.AllocationID, ProviderRef: got.Ref, Nonce: "challenge", PublicKey: "fixture-key",
+			ExpiresAt: time.Now().Add(time.Minute), ProfileID: profile,
+		},
 		route: appdir.WorkerRoute{Host: strings.TrimSuffix(public, "/32"), IngressPort: 18443, ICEUDPPort: 18500, Public: true},
 	}
 }
@@ -420,6 +437,7 @@ func (id *nebiusIdentity) Route() appdir.WorkerRoute         { return id.route }
 func (id *nebiusIdentity) Prove(q appdir.WorkerChallenge) string {
 	return ProveChallenge(LaunchCredential(fakeLaunchKey, q.Allocation), q)
 }
+
 func (id *nebiusIdentity) ProveOther(q appdir.WorkerChallenge) string {
 	return ProveChallenge(LaunchCredential(fakeLaunchKey, "cluster-a-another-allocation"), q)
 }

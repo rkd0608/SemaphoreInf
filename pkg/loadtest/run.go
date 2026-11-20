@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
@@ -177,7 +178,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 		}
 	}
 	cancel()
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	r.UpgradedAt, r.SessionID = time.Now(), id
 	if key != "" {
 		r.AdmittedAt = r.UpgradedAt

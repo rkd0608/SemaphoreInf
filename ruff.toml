@@ -28,4 +28,9 @@ indent-style = "space"
 
 [lint.per-file-ignores]
 "**/tests/**" = ["D"]
+# Pytest fixtures are imported by name so tests can request them; the parameter shadows the
+# imported fixture name on purpose.
+"infra/engine/tests/**" = ["D", "F811"]
+# Example/fixture apps are not library code.
+"apps/**" = ["D", "E501"]
 "protocol/python/**" = ["ALL"]

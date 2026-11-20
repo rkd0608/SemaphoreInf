@@ -23,6 +23,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -101,8 +102,10 @@ func runImageBuild(args []string, out io.Writer) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
-	command := []string{"buildx", "build", "--load", "--platform", appspec.ExactImagePlatform,
-		"--progress=plain", "--tag", tag.Name(), "--file", file}
+	command := []string{
+		"buildx", "build", "--load", "--platform", appspec.ExactImagePlatform,
+		"--progress=plain", "--tag", tag.Name(), "--file", file,
+	}
 	command = append(command, secretArgs...)
 	command = append(command, "--", root)
 	cmd := exec.CommandContext(ctx, "docker", command...)
@@ -242,7 +245,7 @@ func pushLocalImage(ctx context.Context, tag name.Tag, imageID string, base http
 	// from the private archive, then the CLI verifies the registry bytes by digest.
 	image, err := tarball.ImageFromPath(archive, nil)
 	if err != nil {
-		return ref, "", errors.New("Docker export did not contain one readable image")
+		return ref, "", errors.New("docker export did not contain one readable image")
 	}
 	config, err := image.ConfigName()
 	if err != nil {
@@ -295,26 +298,26 @@ func verifyArchiveImageID(ctx context.Context, archive, imageID, configDigest st
 			return readArchiveImageDocument(archive, digest)
 		})
 	if err != nil || image.ConfigDigest != configDigest {
-		return errors.New("Docker export did not match the inspected linux/amd64 image")
+		return errors.New("docker export did not match the inspected linux/amd64 image")
 	}
 	return nil
 }
 
 func readArchiveImageDocument(archive, digest string) ([]byte, error) {
 	if !imageSHA256.MatchString(digest) {
-		return nil, errors.New("Docker export contains an invalid digest")
+		return nil, errors.New("docker export contains an invalid digest")
 	}
 	file, err := os.Open(archive)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	wanted := "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:")
 	entries := tar.NewReader(file)
 	for {
 		entry, err := entries.Next()
 		if err != nil {
-			return nil, errors.New("Docker export did not contain the inspected image document")
+			return nil, errors.New("docker export did not contain the inspected image document")
 		}
 		if strings.TrimPrefix(entry.Name, "./") == wanted && entry.Typeflag == tar.TypeReg && entry.Size <= appspec.MaxImageDocument {
 			return io.ReadAll(entries)
@@ -327,7 +330,7 @@ func imageCommandError(ctx context.Context, err error, message string) error {
 		return ctx.Err()
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("Docker CLI is missing from PATH")
+		return errors.New("docker CLI is missing from PATH")
 	}
 	return errors.New(message)
 }
@@ -347,7 +350,7 @@ func writeImageProof(path string, proof appspec.ImageProof) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	writeErr := json.NewEncoder(file).Encode(proof)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err

@@ -141,7 +141,7 @@ func TestPgOperatorRevokesEverySessionOfAnIdentity(t *testing.T) {
 	if err != nil || byEmail.Revoked != 3 || len(byEmail.Subjects) != 2 {
 		t.Fatalf("by email %+v %v", byEmail, err)
 	}
-	if !(byEmail.Subjects[0] == first || byEmail.Subjects[1] == first) || !(byEmail.Subjects[0] == second || byEmail.Subjects[1] == second) {
+	if (byEmail.Subjects[0] != first && byEmail.Subjects[1] != first) || (byEmail.Subjects[0] != second && byEmail.Subjects[1] != second) {
 		t.Fatalf("subjects %v, want %s and %s", byEmail.Subjects, first, second)
 	}
 	if _, err := s.HostedSession(ctx, cred("hss_other")); err != nil {

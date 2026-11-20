@@ -345,7 +345,7 @@ func readImageProof(filename string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer proof.Close()
+	defer func() { _ = proof.Close() }()
 	const maxProofBytes = 550 << 10
 	raw, err := io.ReadAll(io.LimitReader(proof, maxProofBytes+1))
 	if err != nil {

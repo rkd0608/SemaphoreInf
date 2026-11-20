@@ -17,6 +17,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
+
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -46,7 +47,7 @@ func newRegistryHTTPTransport(caPath string) (*http.Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open registry CA certificate: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	const maxCA = 64 << 10
 	pem, err := io.ReadAll(io.LimitReader(file, maxCA+1))
 	if err != nil || len(pem) > maxCA {
@@ -104,7 +105,7 @@ func collectImageDocuments(ctx context.Context, ref name.Digest, credentials aut
 		if err != nil {
 			return nil, safeRegistryError(ctx, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("registry %s request returned HTTP %d. Check repository pull access and the digest", kind, resp.StatusCode)
 		}

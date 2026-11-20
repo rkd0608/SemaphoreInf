@@ -110,13 +110,17 @@ WHERE replica_id=$1 RETURNING generation`, id, endpoint, ingress.identity).Scan(
 	dropConn := make(chan net.Conn, 1)
 	start := func(id string, fault bool) (*Gateway, string) {
 		t.Helper()
-		g, err := NewGateway(ctx, GatewayConfig{Store: s, ID: id, TTL: time.Minute, Tick: 50 * time.Millisecond,
-			QueueTimeout: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Control: control}, Ingress: client})
+		g, err := NewGateway(ctx, GatewayConfig{
+			Store: s, ID: id, TTL: time.Minute, Tick: 50 * time.Millisecond,
+			QueueTimeout: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Control: control}, Ingress: client,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: g, Authenticator: g, GrantAuthority: g,
-			WebRTC: g, Ingress: client, AllowedOrigins: []string{page.URL}})
+		proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{
+			Authority: g, Authenticator: g, GrantAuthority: g,
+			WebRTC: g, Ingress: client, AllowedOrigins: []string{page.URL},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

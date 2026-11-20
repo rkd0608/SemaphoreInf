@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
@@ -56,7 +57,7 @@ func run(ctx context.Context, endpoint, grant, message string, once, replacing b
 	if err != nil {
 		return event{}, err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(64 << 10)
 	if replacing {
 		if err := emit.Encode(event{State: sessionclient.StateLost, SessionID: id, Reason: "new_session"}); err != nil {

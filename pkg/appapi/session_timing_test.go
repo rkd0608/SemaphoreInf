@@ -7,12 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
 func exerciseSettledSessionTiming(t *testing.T, ctx context.Context, store *appdir.Store, db *pgx.Conn,
-	handler http.Handler, session, owner, foreignOwner, root, foreign, app, mintKey string) {
+	handler http.Handler, session, owner, foreignOwner, root, foreign, app, mintKey string,
+) {
 	t.Helper()
 	var revision string
 	if err := db.QueryRow(ctx, "SELECT org_revision_id FROM app_sessions WHERE session_id=$1", session).Scan(&revision); err != nil {

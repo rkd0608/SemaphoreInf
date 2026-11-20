@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
 )
 
 func TestPgOrganizationInvitationLifecycle(t *testing.T) {
@@ -86,7 +86,7 @@ func TestPgOrganizationInvitationLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(t.Context())
+	defer func() { _ = db.Close(t.Context()) }()
 	if _, err := db.Exec(t.Context(), `UPDATE app_org_invites SET expires_at=clock_timestamp()-interval '1 second' WHERE invite_id=$1`, oldID); err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +126,8 @@ func TestPgOrganizationInvitationLifecycle(t *testing.T) {
 	}()
 	close(start)
 	cancelCode, redeemCode := <-cancelled, <-redeemed
-	if !(cancelCode == http.StatusOK && redeemCode == http.StatusNotFound) &&
-		!(cancelCode == http.StatusConflict && redeemCode == http.StatusOK) {
+	if (cancelCode != http.StatusOK || redeemCode != http.StatusNotFound) &&
+		(cancelCode != http.StatusConflict || redeemCode != http.StatusOK) {
 		t.Fatalf("cancel/redeem race: %d, %d", cancelCode, redeemCode)
 	}
 

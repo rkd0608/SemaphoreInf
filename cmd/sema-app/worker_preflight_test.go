@@ -18,7 +18,7 @@ func TestWorkerPreflightChecksRuntimeAndExactCDIDevice(t *testing.T) {
 	  "toolkit_version":"1.18.0",
 	  "gpu_name":"NVIDIA H100 80GB HBM3",
 	  "minimum_memory_mib":80000
-	}`), 0600); err != nil {
+	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmds := map[string]string{
@@ -39,7 +39,7 @@ esac`,
 		"nvidia-ctk": `printf 'NVIDIA Container Toolkit CLI version %s\n' "${TOOLKIT:-1.18.0}"`,
 	}
 	for name, script := range cmds {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}

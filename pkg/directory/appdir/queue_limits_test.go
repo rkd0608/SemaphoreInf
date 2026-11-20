@@ -95,8 +95,8 @@ func TestPgQueueLimitsAcrossGatewaysAndApps(t *testing.T) {
 	}
 	close(start)
 	left, right := <-outcomes, <-outcomes
-	if !(errors.Is(left, ErrNoCapacity) && errors.Is(right, appcontrol.ErrQueueFull) ||
-		errors.Is(right, ErrNoCapacity) && errors.Is(left, appcontrol.ErrQueueFull)) {
+	if (!errors.Is(left, ErrNoCapacity) || !errors.Is(right, appcontrol.ErrQueueFull)) &&
+		(!errors.Is(right, ErrNoCapacity) || !errors.Is(left, appcontrol.ErrQueueFull)) {
 		t.Fatalf("competing gateways: got %v and %v", left, right)
 	}
 	queued := first

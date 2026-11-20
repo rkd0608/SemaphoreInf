@@ -116,6 +116,7 @@ func (s singleScheduler) start(ctx context.Context, start preparedStart, report 
 	}
 	return recorded, err
 }
+
 func (s singleScheduler) retireOne(ctx context.Context, app, revision string, cfg ScalerConfig) (bool, error) {
 	id, ok := s.a.retireIdleRevision(ctx, app, revision, cfg.IdleAfter, cfg.RetireCooldown)
 	if !ok {
@@ -123,6 +124,7 @@ func (s singleScheduler) retireOne(ctx context.Context, app, revision string, cf
 	}
 	return true, s.a.release(ctx, id, ReleaseIdle)
 }
+
 func (s singleScheduler) replacementCounts(ctx context.Context) (map[string]int, error) {
 	return s.a.cfg.Store.pendingReplacements(ctx)
 }

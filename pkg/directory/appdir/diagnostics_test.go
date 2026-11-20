@@ -221,14 +221,19 @@ func TestRecycleFailureReasonIsAFixedCode(t *testing.T) {
 // The text view keeps platform events and untrusted app output apart and escapes the output.
 func TestAppDiagnosticsTextSeparatesAndEscapesOutput(t *testing.T) {
 	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-	d := AppDiagnostics{App: "echo", OutputRetentionHours: 0,
+	d := AppDiagnostics{
+		App: "echo", OutputRetentionHours: 0,
 		Events: []DiagnosticEvent{{At: at, Revision: "rev_1", Allocation: "alloc_1", Replica: "r1", Generation: 2, Kind: "state", Name: "recycling"}},
-		Failures: []DiagnosticFailure{{Kind: "recycle", Revision: "rev_1", Replica: "r1", Generation: 2, Phase: "device_baseline",
-			Reason: "recycle_failed", At: at, Output: "boom\x1b[2J\x1b]0;title\x07\u202edone"}},
+		Failures: []DiagnosticFailure{{
+			Kind: "recycle", Revision: "rev_1", Replica: "r1", Generation: 2, Phase: "device_baseline",
+			Reason: "recycle_failed", At: at, Output: "boom\x1b[2J\x1b]0;title\x07\u202edone",
+		}},
 	}
 	text := d.Text()
-	for _, want := range []string{"app echo", "app output collection: off", "recycling", "rev_1", "alloc_1",
-		"recycle failure", "device_baseline", "recycle_failed", "untrusted app output", `\x1b`} {
+	for _, want := range []string{
+		"app echo", "app output collection: off", "recycling", "rev_1", "alloc_1",
+		"recycle failure", "device_baseline", "recycle_failed", "untrusted app output", `\x1b`,
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("text view missing %q:\n%s", want, text)
 		}
@@ -272,8 +277,10 @@ func (d *reportingDirectory) RecordRecycleFailure(_ context.Context, _ Member, _
 func TestRecycleSlotReportsTheFailure(t *testing.T) {
 	dir := &reportingDirectory{}
 	run := &agentRun{
-		cfg: AgentConfig{Directory: dir, Logger: slog.New(slog.DiscardHandler),
-			Logs: func(context.Context, appcontrol.ManagedReplica) (string, error) { return "last words", nil }},
+		cfg: AgentConfig{
+			Directory: dir, Logger: slog.New(slog.DiscardHandler),
+			Logs: func(context.Context, appcontrol.ManagedReplica) (string, error) { return "last words", nil },
+		},
 		member: Member{ID: "agent", Epoch: 1},
 		slots:  []agentSlot{{id: "r1", replica: failingReplica{err: appcontrol.ErrStartupHealthTimeout}}},
 	}
@@ -415,8 +422,10 @@ func TestPgAppDiagnosticsShowEventsAndFailures(t *testing.T) {
 			seen[e.Kind+":"+e.Name] = true
 		}
 	}
-	for _, want := range []string{"state:starting", "phase:application_startup", "state:ready", "gateway_path:healthy",
-		"session:held", "state:draining", "state:recycling", "phase:device_baseline", "state:failed"} {
+	for _, want := range []string{
+		"state:starting", "phase:application_startup", "state:ready", "gateway_path:healthy",
+		"session:held", "state:draining", "state:recycling", "phase:device_baseline", "state:failed",
+	} {
 		if !seen[want] {
 			t.Fatalf("missing event %s in %+v", want, d.Events)
 		}

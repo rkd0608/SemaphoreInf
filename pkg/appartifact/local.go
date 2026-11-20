@@ -17,9 +17,11 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
-var organizationID = regexp.MustCompile(`^org_[a-f0-9]{64}$`)
-var bundleID = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var errArtifactMismatch = errors.New("artifact size or SHA-256 differs from the manifest")
+var (
+	organizationID      = regexp.MustCompile(`^org_[a-f0-9]{64}$`)
+	bundleID            = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	errArtifactMismatch = errors.New("artifact size or SHA-256 differs from the manifest")
+)
 
 // LocalStore is an operator-owned directory shared with the local Docker daemon.
 // Published bundles are immutable for as long as a revision may use them.
@@ -101,7 +103,7 @@ func (s *LocalStore) Prepare(ctx context.Context, org string, spec appspec.Spec,
 		if err != nil {
 			return err
 		}
-		defer input.Close()
+		defer func() { _ = input.Close() }()
 		for _, file := range files {
 			if err := copyArtifact(ctx, input, payload, file); err != nil {
 				return fmt.Errorf("artifacts: prepare %s: %w", file.Path, err)
@@ -124,7 +126,7 @@ func (s *LocalStore) prepare(ctx context.Context, org string, spec appspec.Spec,
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	if err := populate(filepath.Join(stage, "files"), spec.Artifacts.Files); err != nil {
 		return "", err
 	}
@@ -208,7 +210,7 @@ func verifyBundle(ctx context.Context, bundle, digest string, manifest appspec.A
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err := verifyMarker(root, digest); err != nil {
 		return "", err
 	}
@@ -220,7 +222,7 @@ func verifyBundle(ctx context.Context, bundle, digest string, manifest appspec.A
 	if err != nil {
 		return "", err
 	}
-	defer files.Close()
+	defer func() { _ = files.Close() }()
 	expected := make(map[string]appspec.ArtifactFile, len(manifest.Files))
 	dirs := map[string]bool{".": true}
 	for _, file := range manifest.Files {
@@ -263,7 +265,7 @@ func verifyMarker(root *os.Root, digest string) error {
 	if err != nil {
 		return err
 	}
-	defer markerFile.Close()
+	defer func() { _ = markerFile.Close() }()
 	marker, err := io.ReadAll(io.LimitReader(markerFile, int64(len(digest)+2)))
 	if err != nil || string(marker) != digest+"\n" {
 		return errors.New("artifacts: completion marker does not match the manifest")
@@ -280,7 +282,7 @@ func checkArtifact(ctx context.Context, source *os.Root, file appspec.ArtifactFi
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	opened, err := input.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		return errors.New("artifact changed before reading")

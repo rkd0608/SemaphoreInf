@@ -57,9 +57,11 @@ func TestS44LoadHarnessAgainstScaledFleet(t *testing.T) {
 			_ = exec.Command("docker", "rm", "-f", id).Run()
 		}
 	})
-	c.args = []string{"controller", "--id", "ctl", "--cluster", c.cluster, "--network", p.network,
+	c.args = []string{
+		"controller", "--id", "ctl", "--cluster", c.cluster, "--network", p.network,
 		"--control-url", "http://cp:8090", "--agent-binary", p.linuxBin, "--work-dir", t.TempDir(),
-		"--agent-ttl", topoTTL, "--ttl", "5s", "--idle-after", "6s", "--max-allocations", "3"}
+		"--agent-ttl", topoTTL, "--ttl", "5s", "--idle-after", "6s", "--max-allocations", "3",
+	}
 	data, _ := os.ReadFile("../../../apps/examples/echo.json")
 	var spec map[string]any
 	_ = json.Unmarshal(data, &spec)
@@ -74,8 +76,10 @@ func TestS44LoadHarnessAgainstScaledFleet(t *testing.T) {
 			"app": "echo", "gateway_url": "ws://" + p.gwAddr + "/v1/apps/echo/sessions", "cluster": c.cluster,
 			"sessions": sessions, "concurrency": sessions, "arrival_interval_ms": 0, "session_seconds": seconds,
 			"dial_timeout_s": 15, "min_warm": 1,
-			"probe": map[string]any{"setup": []any{}, "media": []any{map[string]string{"text": "frame"}},
-				"cadence_ms": 200, "first_media": map[string]string{"text_contains": "frame"}, "max_gap_ms": 1500},
+			"probe": map[string]any{
+				"setup": []any{}, "media": []any{map[string]string{"text": "frame"}},
+				"cadence_ms": 200, "first_media": map[string]string{"text_contains": "frame"}, "max_gap_ms": 1500,
+			},
 			"prices": map[string]any{"gpu_hour_usd": 4.0, "control_plane_hour_usd": 0.5},
 		}
 	}

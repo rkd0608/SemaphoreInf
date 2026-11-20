@@ -20,11 +20,10 @@ func placeholderMesh() *runnerlink.ProcessMesh { return &runnerlink.ProcessMesh{
 
 // gpuState is a fake device: memory rises while the engine runs and falls when it exits.
 type gpuState struct {
-	mu       sync.Mutex
-	used     map[string]int
-	stuck    bool // memory never returns, e.g. another process still holds the device
-	samples  int
-	starting bool
+	mu      sync.Mutex
+	used    map[string]int
+	stuck   bool // memory never returns, e.g. another process still holds the device
+	samples int
 }
 
 func (g *gpuState) sample(_ context.Context, gpus []string) (map[string]int, error) {

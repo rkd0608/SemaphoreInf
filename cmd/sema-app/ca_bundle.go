@@ -24,7 +24,7 @@ func trustCABundle(path string) error {
 	if err != nil {
 		return fmt.Errorf("SEMA_CA_BUNDLE: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	pem, err := io.ReadAll(io.LimitReader(file, maxCABundle+1))
 	if err != nil || len(pem) > maxCABundle {
 		return errors.New("SEMA_CA_BUNDLE could not be read within 256 KiB")

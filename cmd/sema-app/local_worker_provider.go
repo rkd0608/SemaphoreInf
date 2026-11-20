@@ -368,6 +368,6 @@ func freeLoopbackUDPPort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	return conn.LocalAddr().(*net.UDPAddr).Port, nil
 }

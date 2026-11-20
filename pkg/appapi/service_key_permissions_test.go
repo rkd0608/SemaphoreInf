@@ -11,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture opens a private schema
+
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
@@ -41,7 +42,7 @@ func TestPgOrganizationServiceKeyPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(ctx)
+	defer func() { _ = db.Close(ctx) }()
 	legacyID, legacyToken := "key_"+strings.Repeat("a", 64), "svc_"+strings.Repeat("b", 64)
 	if _, err := db.Exec(ctx, `
 INSERT INTO app_org_service_keys (key_id,org_id,token_hash,name,scopes,expires_at)

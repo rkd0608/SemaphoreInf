@@ -32,8 +32,10 @@ func summarizeTiming(results []Result) *TimingSummary {
 				value *float64
 				dst   *[]float64
 			}{
-				{r.Timing.WebSocketPeerRTTMS, &ping}, {r.Timing.MatchedEchoMS, &echo},
-				{r.Timing.ICEPairRTTMS, &ice}, {r.Timing.FrameIntervalMS, &frame},
+				{r.Timing.WebSocketPeerRTTMS, &ping},
+				{r.Timing.MatchedEchoMS, &echo},
+				{r.Timing.ICEPairRTTMS, &ice},
+				{r.Timing.FrameIntervalMS, &frame},
 			} {
 				if sample.value != nil {
 					*sample.dst = append(*sample.dst, *sample.value)
