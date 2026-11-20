@@ -208,6 +208,24 @@ func runDurable(command string, args []string) error {
 			if pricingFlags {
 				return errors.New("set prices in the selected provider profile")
 			}
+			if names := strings.Split(*providerProfile, ","); len(names) > 1 {
+				// Several catalog profiles: one controller places workers across them (ADR-106).
+				placements, err := readProviderPlacements(*providerCatalog, names, requestedProvider, adapters)
+				if err != nil {
+					return err
+				}
+				if *retireCooldown <= 0 {
+					return errors.New("--retire-cooldown must be positive")
+				}
+				var fleetMetrics *appdir.ControllerMetrics
+				if gatewayMetrics != nil {
+					if fleetMetrics, err = appdir.NewControllerMetrics(registry); err != nil {
+						return err
+					}
+				}
+				return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
+					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace}, fleetMetrics)
+			}
 			factory, pricing, err = readProviderCatalog(*providerCatalog, *providerProfile, requestedProvider, adapters)
 			if err != nil {
 				return err
@@ -531,6 +549,65 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 			return nil
 		}
 		slog.Warn("controller lease lost or directory unavailable; rejoining", "error", err)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// runFleetController runs one controller over several catalog placements (ADR-106). Each
+// placement is its own cluster, "<cluster>-<profile>", with its own lease and cap; customers never
+// choose among them. A lost lease rejoins every placement as a new controller epoch.
+func runFleetController(ctx context.Context, store *appdir.Store, selected []catalogPlacement, id, cluster string, ttl time.Duration,
+	defaultMax int, timing scaleTiming, metrics *appdir.ControllerMetrics,
+) error {
+	providers := make([]appdir.Provider, len(selected))
+	clusters := make([]string, len(selected))
+	for i, p := range selected {
+		provider, err := p.factory()
+		if err != nil {
+			return fmt.Errorf("placement %s: %w", p.name, err)
+		}
+		if _, ok := provider.(appdir.PreparedRevisionProvider); !ok {
+			return fmt.Errorf("placement %s does not run prepared revisions", p.name)
+		}
+		providers[i], clusters[i] = provider, cluster+"-"+p.name
+	}
+	for {
+		placements := make([]appdir.Placement, 0, len(selected))
+		var err error
+		for i, p := range selected {
+			var alloc *appdir.Allocator
+			alloc, err = appdir.NewAllocator(ctx, appdir.AllocatorConfig{
+				Store: store, Provider: providers[i], Cluster: clusters[i], ID: id + "-" + p.name, TTL: ttl,
+				CallTimeout: time.Minute, AbsentGrace: 30 * time.Second, Pricing: p.pricing, Fleet: clusters,
+			})
+			if err != nil {
+				break
+			}
+			limit := p.maxAllocations
+			if limit == 0 {
+				limit = defaultMax
+			}
+			placements = append(placements, appdir.Placement{Name: p.name, Allocator: alloc, MaxAllocations: limit})
+		}
+		var fleet *appdir.Fleet
+		if err == nil {
+			fleet, err = appdir.NewFleet(placements)
+		}
+		if err == nil {
+			slog.Info("fleet controller joined", "placements", len(placements), "clusters", clusters)
+			err = appdir.RunFleet(ctx, fleet, appdir.ScalerConfig{
+				Tick: time.Second, IdleAfter: timing.idleAfter, RetireCooldown: timing.retireCooldown,
+				ProvisionGrace: workerProvisionGrace(providers[0], timing.provisionGrace), Metrics: metrics,
+			})
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		slog.Warn("fleet controller lease lost or directory unavailable; rejoining", "error", err)
 		select {
 		case <-ctx.Done():
 			return nil

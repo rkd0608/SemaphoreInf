@@ -15,7 +15,7 @@ func TestWorkerRouteReach(t *testing.T) {
 	}{
 		{WorkerRoute{Host: "10.0.1.7", IngressPort: 8443}, true},
 		{WorkerRoute{Host: "10.0.1.7", IngressPort: 8443, Public: true}, false}, // a private address is not a public route
-		{WorkerRoute{Host: "203.0.113.9", IngressPort: 8443}, false},           // a public address needs Public
+		{WorkerRoute{Host: "203.0.113.9", IngressPort: 8443}, false},            // a public address needs Public
 		{WorkerRoute{Host: "203.0.113.9", IngressPort: 8443, ICEUDPPort: 40000, Public: true}, true},
 		{WorkerRoute{Host: "2001:db8::5", IngressPort: 8443, Public: true}, true},
 		{WorkerRoute{Host: "127.0.0.1", IngressPort: 8443, Public: true}, false},

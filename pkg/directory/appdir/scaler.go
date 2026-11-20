@@ -194,38 +194,7 @@ type appDemand struct {
 func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 	a := cfg.Allocator
 	var report ScaleReport
-	var result error
-	// 1. Allocations whose agent never produced a usable replica, or whose app/version is gone.
-	dead, retiring, err := a.releasable(ctx, cfg.ProvisionGrace)
-	if err != nil {
-		return report, err
-	}
-	for _, id := range dead {
-		if err := a.release(ctx, id, ReleaseDead); err == nil {
-			report.ReleasedDead++
-		} else {
-			result = errors.Join(result, err)
-		}
-	}
-	retiringIDs := make([]string, 0, len(retiring))
-	for _, worker := range retiring {
-		retiringIDs = append(retiringIDs, worker.id)
-	}
-	if err := a.clearStaleMarks(ctx, retiringIDs); err != nil {
-		result = errors.Join(result, err)
-	}
-	for _, worker := range retiring {
-		if !a.retireStale(ctx, worker.id, cfg.StaleGrace) {
-			continue
-		}
-		if err := a.release(ctx, worker.id, worker.reason); err != nil {
-			result = errors.Join(result, err)
-		} else if worker.reason == ReleaseOperator {
-			report.ReleasedOperator++
-		} else {
-			report.ReleasedStale++
-		}
-	}
+	result := a.releasePass(ctx, cfg, &report)
 	// 2. Demand per active app.
 	apps, err := a.demand(ctx)
 	if err != nil {
@@ -272,6 +241,44 @@ func ScaleOnce(ctx context.Context, cfg ScalerConfig) (ScaleReport, error) {
 		result = errors.Join(result, err)
 	}
 	return report, result
+}
+
+// releasePass releases this cluster's dead workers and drains stale or operator-released ones.
+// It is per placement: only the placement's own provider can stop its machines.
+func (a *Allocator) releasePass(ctx context.Context, cfg ScalerConfig, report *ScaleReport) error {
+	var result error
+	// Allocations whose agent never produced a usable replica, or whose app/version is gone.
+	dead, retiring, err := a.releasable(ctx, cfg.ProvisionGrace)
+	if err != nil {
+		return err
+	}
+	for _, id := range dead {
+		if err := a.release(ctx, id, ReleaseDead); err == nil {
+			report.ReleasedDead++
+		} else {
+			result = errors.Join(result, err)
+		}
+	}
+	retiringIDs := make([]string, 0, len(retiring))
+	for _, worker := range retiring {
+		retiringIDs = append(retiringIDs, worker.id)
+	}
+	if err := a.clearStaleMarks(ctx, retiringIDs); err != nil {
+		result = errors.Join(result, err)
+	}
+	for _, worker := range retiring {
+		if !a.retireStale(ctx, worker.id, cfg.StaleGrace) {
+			continue
+		}
+		if err := a.release(ctx, worker.id, worker.reason); err != nil {
+			result = errors.Join(result, err)
+		} else if worker.reason == ReleaseOperator {
+			report.ReleasedOperator++
+		} else {
+			report.ReleasedStale++
+		}
+	}
+	return result
 }
 
 // demand reads held sessions, live waiters and live supply for every active app.

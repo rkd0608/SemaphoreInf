@@ -199,6 +199,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   request to the next placement. Acceptance: with two placements, a refusal on one starts the
   worker on the other with no customer action and one intent per worker; warm floors hold per
   pool; a revision limited to one provider never lands elsewhere.
+  - **Built, local, 2026-11-20** ([ADR-106](../adr/0106-multi-placement-fleet.md)). `appdir.Fleet` and
+    `RunFleet`: one allocator per catalog profile (own cluster, adapter, lease, cap); demand,
+    app and revision limits counted across the fleet; each start goes to the cheapest allowed
+    placement with room, a definite refusal cools that placement for two minutes and the same
+    pass tries the next; idle workers retire from the dearest placement. The prepared scaling
+    pass now runs through one scheduler interface, single or fleet, and the existing suite is
+    unchanged. `--provider-profile a,b` starts a fleet; catalog entries may set
+    `max_allocations`. PostgreSQL tests: cheapest first, capacity fallback in one pass,
+    cooldown and return, per-placement caps, the app ceiling across placements (also when one
+    placement is asked directly), a Nebius-only revision that never spills to AWS, retirement
+    from the dearer placement. Open: price from measured supply and latency; per-cluster gauges
+    in fleet mode; a live two-cloud run.
 
 ### C — Operations and hygiene
 

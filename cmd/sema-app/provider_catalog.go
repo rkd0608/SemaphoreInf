@@ -53,54 +53,88 @@ type catalogProfile struct {
 	Name     string          `json:"name"`
 	Provider string          `json:"provider"`
 	Pricing  *appdir.Pricing `json:"pricing"`
-	Config   json.RawMessage `json:"config"`
+	// MaxAllocations caps this placement in a fleet (ADR-106); zero uses --max-allocations.
+	MaxAllocations int             `json:"max_allocations,omitempty"`
+	Config         json.RawMessage `json:"config"`
+}
+
+// catalogPlacement is one selected catalog profile.
+type catalogPlacement struct {
+	name           string
+	factory        providerFactory
+	pricing        appdir.Pricing
+	maxAllocations int
 }
 
 var catalogProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func readProviderCatalog(path, selected, requestedProvider string, adapters map[string]controllerProviderAdapter) (providerFactory, appdir.Pricing, error) {
-	var empty appdir.Pricing
+	placements, err := readProviderPlacements(path, []string{selected}, requestedProvider, adapters)
+	if err != nil {
+		return nil, appdir.Pricing{}, err
+	}
+	return placements[0].factory, placements[0].pricing, nil
+}
+
+// readProviderPlacements validates the whole catalog and returns the selected profiles in the
+// order named. Several selected profiles form one fleet (ADR-106).
+func readProviderPlacements(path string, selected []string, requestedProvider string, adapters map[string]controllerProviderAdapter) ([]catalogPlacement, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, empty, err
+		return nil, err
 	}
 	defer file.Close()
 	var catalog struct {
 		Profiles []catalogProfile `json:"profiles"`
 	}
 	if err := decodeProviderConfig(file, &catalog); err != nil {
-		return nil, empty, fmt.Errorf("invalid provider catalog: %w", err)
+		return nil, fmt.Errorf("invalid provider catalog: %w", err)
 	}
 	seen := make(map[string]bool, len(catalog.Profiles))
-	var selectedFactory providerFactory
-	var pricing appdir.Pricing
+	byName := map[string]catalogPlacement{}
+	providers := map[string]string{}
 	for _, profile := range catalog.Profiles {
 		if !catalogProfileName.MatchString(profile.Name) || seen[profile.Name] {
-			return nil, empty, errors.New("provider catalog requires unique lowercase profile names")
+			return nil, errors.New("provider catalog requires unique lowercase profile names")
 		}
 		seen[profile.Name] = true
 		adapter := adapters[profile.Provider]
 		if adapter.configure == nil {
-			return nil, empty, fmt.Errorf("profile %q has no supported catalog provider", profile.Name)
+			return nil, fmt.Errorf("profile %q has no supported catalog provider", profile.Name)
 		}
 		if profile.Pricing == nil || profile.Pricing.InstanceMicrosPerHour < 0 || profile.Pricing.GPUMicrosPerHour < 0 {
-			return nil, empty, fmt.Errorf("profile %q requires nonnegative declared pricing", profile.Name)
+			return nil, fmt.Errorf("profile %q requires nonnegative declared pricing", profile.Name)
+		}
+		if profile.MaxAllocations < 0 {
+			return nil, fmt.Errorf("profile %q: max_allocations must not be negative", profile.Name)
 		}
 		factory, err := adapter.configure(profile.Config)
 		if err != nil {
-			return nil, empty, fmt.Errorf("profile %q: %w", profile.Name, err)
+			return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 		}
-		if profile.Name == selected {
-			if requestedProvider != "" && requestedProvider != profile.Provider {
-				return nil, empty, errors.New("--provider conflicts with the selected catalog profile")
-			}
-			selectedFactory, pricing = factory, *profile.Pricing
+		byName[profile.Name] = catalogPlacement{name: profile.Name, factory: factory, pricing: *profile.Pricing, maxAllocations: profile.MaxAllocations}
+		providers[profile.Name] = profile.Provider
+	}
+	if len(selected) == 0 {
+		return nil, errors.New("select at least one provider catalog profile")
+	}
+	out := make([]catalogPlacement, 0, len(selected))
+	picked := map[string]bool{}
+	for _, name := range selected {
+		placement, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("provider catalog has no profile %q", name)
 		}
+		if picked[name] {
+			return nil, fmt.Errorf("provider catalog profile %q selected twice", name)
+		}
+		picked[name] = true
+		if requestedProvider != "" && requestedProvider != providers[name] {
+			return nil, errors.New("--provider conflicts with the selected catalog profile")
+		}
+		out = append(out, placement)
 	}
-	if selectedFactory == nil {
-		return nil, empty, fmt.Errorf("provider catalog has no profile %q", selected)
-	}
-	return selectedFactory, pricing, nil
+	return out, nil
 }
 
 func configureEC2Provider(raw json.RawMessage) (providerFactory, error) {

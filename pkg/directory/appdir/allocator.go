@@ -256,6 +256,9 @@ type AllocatorConfig struct {
 	CacheVolumesPerOrg int
 	// CacheVolumeRetention is how long an unused cache volume stays; zero uses the default.
 	CacheVolumeRetention time.Duration
+	// Fleet lists every cluster of a multi-placement controller, this one included (ADR-106).
+	// App and revision limits and demand count across all of them; empty means this cluster.
+	Fleet []string
 }
 
 // Pricing is an hourly price in micro-units of the operator's currency.
@@ -303,6 +306,22 @@ func NewAllocator(ctx context.Context, cfg AllocatorConfig) (*Allocator, error) 
 
 // Member returns the controller incarnation (for lease renewal).
 func (a *Allocator) Member() Member { return a.member }
+
+// fleet is the set of clusters whose workers count against app and revision limits.
+func (a *Allocator) fleet() []string {
+	if len(a.cfg.Fleet) == 0 {
+		return []string{a.cfg.Cluster}
+	}
+	return a.cfg.Fleet
+}
+
+// fleetScope names the fleet for advisory locks: placements of one fleet serialize per app.
+func (a *Allocator) fleetScope() string {
+	if len(a.cfg.Fleet) == 0 {
+		return a.cfg.Cluster
+	}
+	return "fleet:" + strings.Join(a.cfg.Fleet, ",")
+}
 
 func (a *Allocator) call(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, a.cfg.CallTimeout)
@@ -408,7 +427,7 @@ SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "org-fleet/"+rec.TenantID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, a.cfg.Cluster+"/"+rec.App); err != nil {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, a.fleetScope()+"/"+rec.App); err != nil {
 				return err
 			}
 			if err := checkRevisionRole(ctx, tx, rec.TenantID, rec.App, revision, limits.candidate); err != nil {
@@ -417,8 +436,8 @@ SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app
 			var sameRevision int
 			if err := tx.QueryRow(ctx, `
 SELECT count(*)::int FROM app_allocations
-WHERE cluster=$1 AND app=$2 AND org_revision_id=$3 AND state IN ('intent','running','unknown','terminating')`,
-				a.cfg.Cluster, rec.App, revision).Scan(&sameRevision); err != nil {
+WHERE cluster = ANY($1) AND app=$2 AND org_revision_id=$3 AND state IN ('intent','running','unknown','terminating')`,
+				a.fleet(), rec.App, revision).Scan(&sameRevision); err != nil {
 				return err
 			}
 			if sameRevision >= limits.revisionLimit {
@@ -432,7 +451,7 @@ WHERE cluster=$1 AND app=$2 AND org_revision_id=$3 AND state IN ('intent','runni
 		var open int
 		if err := tx.QueryRow(ctx, `
 SELECT count(*)::int FROM app_allocations
-WHERE cluster=$1 AND app=$2 AND state IN ('intent','running','unknown','terminating')`, a.cfg.Cluster, rec.App).Scan(&open); err != nil {
+WHERE cluster = ANY($1) AND app=$2 AND state IN ('intent','running','unknown','terminating')`, a.fleet(), rec.App).Scan(&open); err != nil {
 			return err
 		}
 		if open >= limits.app {

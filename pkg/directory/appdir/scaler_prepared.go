@@ -36,22 +36,22 @@ SELECT g.app,g.tenant_id,g.spec,g.spec_sha256,s.active_revision_id,
        AND NOT EXISTS (SELECT 1 FROM app_allocations a WHERE a.allocation_id=r.agent_id AND a.release_requested_at IS NOT NULL)),
   (SELECT count(*)::int FROM app_waiters w WHERE w.app=g.app AND w.expires_at>now() AND w.reason='capacity'),
   (SELECT count(*)::int FROM app_allocations x
-     WHERE x.cluster=$1 AND x.app=g.app AND x.org_revision_id=s.active_revision_id
+     WHERE x.cluster = ANY($1) AND x.app=g.app AND x.org_revision_id=s.active_revision_id
        AND x.release_requested_at IS NULL AND x.state IN ('intent','running','unknown')),
   CASE WHEN s.desired_revision_id<>s.active_revision_id AND EXISTS(
          SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=s.org_id AND o.app=s.app
            AND o.revision_id=s.desired_revision_id AND o.state='staged')
        THEN s.desired_revision_id ELSE '' END,
   (SELECT count(*)::int FROM app_allocations x
-     WHERE x.cluster=$1 AND x.app=g.app AND x.org_revision_id=s.desired_revision_id
+     WHERE x.cluster = ANY($1) AND x.app=g.app AND x.org_revision_id=s.desired_revision_id
        AND s.desired_revision_id<>s.active_revision_id AND x.release_requested_at IS NULL
        AND x.state IN ('intent','running','unknown'))
 FROM app_registry g JOIN app_org_revision_state s ON s.org_id=g.tenant_id AND s.app=g.app
 WHERE g.state='active' AND left(g.tenant_id,4)='org_' AND s.admission_mode IN ('open','paused')
 ORDER BY (SELECT x.created_at FROM app_allocations x
-          WHERE x.cluster=$1 AND x.org_id=g.tenant_id AND NOT x.orphan
+          WHERE x.cluster = ANY($1) AND x.org_id=g.tenant_id AND NOT x.orphan
           ORDER BY x.created_at DESC LIMIT 1) NULLS FIRST,
-         g.tenant_id,g.app`, a.cfg.Cluster)
+         g.tenant_id,g.app`, a.fleet())
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,44 @@ type preparedOrgTurn struct {
 	starts []preparedStart
 }
 
+// preparedScheduler is what the prepared scaling pass needs: one allocator, or a fleet of
+// placements that routes each start (ADR-106).
+type preparedScheduler interface {
+	preparedDemand(ctx context.Context) ([]preparedDemand, error)
+	// hasRoom reports whether any placement can record another intent.
+	hasRoom() bool
+	// start tries to record one worker; recorded reports an intent that holds a slot.
+	start(ctx context.Context, start preparedStart, report *ScaleReport) (recorded bool, err error)
+	// retireOne releases one idle worker of the revision, if one is idle long enough.
+	retireOne(ctx context.Context, app, revision string, cfg ScalerConfig) (bool, error)
+}
+
+// singleScheduler is one allocator: the cluster cap bounds its starts.
+type singleScheduler struct {
+	a     *Allocator
+	open  *int
+	limit int
+}
+
+func (s singleScheduler) preparedDemand(ctx context.Context) ([]preparedDemand, error) {
+	return s.a.preparedDemand(ctx)
+}
+func (s singleScheduler) hasRoom() bool { return *s.open < s.limit }
+func (s singleScheduler) start(ctx context.Context, start preparedStart, report *ScaleReport) (bool, error) {
+	recorded, err := s.a.startPrepared(ctx, start, report)
+	if recorded {
+		*s.open++
+	}
+	return recorded, err
+}
+func (s singleScheduler) retireOne(ctx context.Context, app, revision string, cfg ScalerConfig) (bool, error) {
+	id, ok := s.a.retireIdleRevision(ctx, app, revision, cfg.IdleAfter, cfg.RetireCooldown)
+	if !ok {
+		return false, nil
+	}
+	return true, s.a.release(ctx, id, ReleaseIdle)
+}
+
 // scalePrepared allocates dedicated workers up to demand and retires idle ones. A revision
 // whose artifacts are unprepared or whose pinned secrets are unavailable is skipped until it
 // becomes allocatable; that is a release state, not a controller error.
@@ -91,7 +129,11 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 	if _, ok := a.cfg.Provider.(PreparedRevisionProvider); !ok {
 		return nil
 	}
-	apps, err := a.preparedDemand(ctx)
+	return scalePreparedWith(ctx, singleScheduler{a: a, open: clusterOpen, limit: cfg.MaxAllocations}, cfg, report)
+}
+
+func scalePreparedWith(ctx context.Context, sched preparedScheduler, cfg ScalerConfig, report *ScaleReport) error {
+	apps, err := sched.preparedDemand(ctx)
 	if err != nil {
 		return err
 	}
@@ -120,19 +162,19 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 			turn.starts = append(turn.starts, preparedStart{demand: d, remaining: 1, surge: true})
 		}
 	}
-	result := a.startPreparedTurns(ctx, turns, cfg.MaxAllocations, clusterOpen, report)
+	result := startPreparedTurns(ctx, sched, turns, report)
 	for _, d := range surplus {
 		// Retire every idle surplus worker in one pass, down to the desired count.
 		for n := d.alive - d.desired; n > 0; n-- {
-			id, ok := a.retireIdleRevision(ctx, d.rec.App, d.revision, cfg.IdleAfter, cfg.RetireCooldown)
-			if !ok {
+			retired, err := sched.retireOne(ctx, d.rec.App, d.revision, cfg)
+			if err != nil {
+				result = errors.Join(result, err)
+				continue
+			}
+			if !retired {
 				break
 			}
-			if err := a.release(ctx, id, ReleaseIdle); err == nil {
-				report.Retired++
-			} else {
-				result = errors.Join(result, err)
-			}
+			report.Retired++
 		}
 	}
 	return result
@@ -140,15 +182,15 @@ func (a *Allocator) scalePrepared(ctx context.Context, cfg ScalerConfig, cluster
 
 // startPreparedTurns gives each organization one recorded create per round.
 // The first round starts with the organization that waited longest since its last
-// intent. Refusals use no cluster slot, so the next eligible request can proceed.
-func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgTurn, limit int, clusterOpen *int, report *ScaleReport) error {
-	for *clusterOpen < limit {
+// intent. Refusals use no slot, so the next eligible request can proceed.
+func startPreparedTurns(ctx context.Context, sched preparedScheduler, turns []preparedOrgTurn, report *ScaleReport) error {
+	for sched.hasRoom() {
 		progress := false
 		for i := range turns {
 			turn := &turns[i]
-			for len(turn.starts) > 0 && *clusterOpen < limit {
+			for len(turn.starts) > 0 && sched.hasRoom() {
 				start := &turn.starts[0]
-				recorded, err := a.startPrepared(ctx, *start, report)
+				recorded, err := sched.start(ctx, *start, report)
 				if err != nil {
 					// The intent may have committed before the error. Read the
 					// ledger again next pass before spending any remaining slots.
@@ -159,7 +201,6 @@ func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgT
 					turn.starts = turn.starts[1:]
 				}
 				if recorded {
-					*clusterOpen++
 					progress = true
 					break
 				}
@@ -169,7 +210,7 @@ func (a *Allocator) startPreparedTurns(ctx context.Context, turns []preparedOrgT
 			break
 		}
 	}
-	if *clusterOpen >= limit {
+	if !sched.hasRoom() {
 		for _, turn := range turns {
 			for _, start := range turn.starts {
 				if start.surge {
