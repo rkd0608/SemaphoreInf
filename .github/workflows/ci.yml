@@ -55,7 +55,6 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/sema-cp" ./cmd/sema-cp
           go build -o "$RUNNER_TEMP/sema-agent" ./cmd/sema-agent
-          go build -o "$RUNNER_TEMP/sema-app" ./cmd/sema-app
       - name: Vet
         run: go vet ./...
       - name: Test (race; directory integration runs against the postgres service)
@@ -68,7 +67,6 @@ jobs:
           SEMA_TEST_PYTHON: ${{ github.workspace }}/runner/.venv/bin/python
           SEMA_TEST_BIN_CP: ${{ runner.temp }}/sema-cp
           SEMA_TEST_BIN_AGENT: ${{ runner.temp }}/sema-agent
-          SEMA_TEST_APP_BINARY: ${{ runner.temp }}/sema-app
           SEMA_TEST_DOCKER: "1"
       - name: Coverage gate (first-party packages; generated bindings excluded)
         run: |

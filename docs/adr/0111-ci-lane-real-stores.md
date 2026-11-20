@@ -19,10 +19,12 @@ durable start-up list. That is how "works locally" and "green in CI" drift apart
    A test that needs a store now fails when the store is absent rather than silently skipping in
    CI; local runs without the variables still skip.
 
-2. **Docker tests run on the runner.** The job builds the `sema-app` binary into `RUNNER_TEMP`
-   and sets `SEMA_TEST_DOCKER=1` and `SEMA_TEST_APP_BINARY`, so the real container lifecycle,
-   recycle and prepared-worker tests execute. The runner's Docker is the same engine the tests
-   assume; no privileged mode, host mounts or GPU are requested.
+2. **Docker tests run on the runner.** The job sets `SEMA_TEST_DOCKER=1`, so the real container
+   lifecycle, recycle and scratch tests execute. The runner's Docker is the same engine the tests
+   assume; no privileged mode, host mounts or GPU are requested. The compiled `sema-app` load
+   fixture (`SEMA_TEST_APP_BINARY`) stays opt-in: its two-session burst asserts one capacity
+   refusal, but the load client retries a refusal by design (ADR-090), so the outcome depends on
+   how fast the queue clears. That test is a separate hygiene item, not a gate for the lane.
 
 3. **The console is a first-class job.** Node 22 with `npm ci`, then `tsc --noEmit`,
    `vitest run` and the production bundle, using `console/package-lock.json` for a reproducible

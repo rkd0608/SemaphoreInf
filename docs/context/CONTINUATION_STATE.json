@@ -925,12 +925,12 @@
     },
     {
       "path": "docs/adr/0111-ci-lane-real-stores.md",
-      "sha256": "9ce11bf5534a3c49386c6b378765f078bfd589342c9c44d17a7d3540ccfd3f71",
+      "sha256": "28679fc0f4f256768b820c606196c141e622bfaabb70288b1c1483fe9df1b46b",
       "claim": "ADR-111: CI runs PostgreSQL and ClickHouse services, Docker-gated tests and the console job; migration-list test; versions pinned."
     },
     {
       "path": "docs/verification/ci-lane-real-stores.md",
-      "sha256": "5ffbff079ab3c91179e051b3e1a02d9e51849cf69ed33e8bda1106e633e2c202",
+      "sha256": "d657e291d83d4d5866b2ff3938a34c16411e9f2ad6fc08556d1af66d7867ae42",
       "claim": "P22-C2 local evidence: YAML parses, the same commands pass locally including real Docker containers, migration-list test passes; first remote run open."
     }
   ]

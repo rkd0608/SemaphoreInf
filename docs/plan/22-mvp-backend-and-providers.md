@@ -285,15 +285,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   - **Built, 2026-11-20** ([ADR-111](../adr/0111-ci-lane-real-stores.md),
     [report](../verification/ci-lane-real-stores.md)). The Go job runs PostgreSQL 16 and
     ClickHouse 24 service containers with health checks and exports the same variables local
-    verification uses; it builds `sema-app` and sets `SEMA_TEST_DOCKER=1` and
-    `SEMA_TEST_APP_BINARY` so the real container, recycle and prepared-worker tests execute
-    instead of skipping. A new console job installs from the lockfile on Node 22 and runs
-    `tsc --noEmit`, `vitest run` and the bundle. A Go test now requires every
-    `infra/migrations/*.sql` (except the three pre-directory engine migrations) to be in
-    `defaultAppMigrations`, in order. golangci-lint and ruff stay at their pinned versions.
-    Locally: the YAML parses; the full race suite with both stores, the Docker lifecycle tests
-    and the console job commands pass. Open: observe the first green remote run; MinIO tests
-    remain opt-in.
+    verification uses; it sets `SEMA_TEST_DOCKER=1` so the real container and recycle tests
+    execute instead of skipping (the compiled-load fixture stays opt-in until its burst
+    expectation is stable under capacity retries). A new console job installs from the
+    lockfile on Node 22 and runs `tsc --noEmit`, `vitest run` and the bundle. A Go test now
+    requires every `infra/migrations/*.sql` (except the three pre-directory engine migrations)
+    to be in `defaultAppMigrations`, in order. golangci-lint and ruff stay at their pinned
+    versions. Locally: the YAML parses; the full race suite with both stores, the Docker
+    lifecycle tests and the console job commands pass. The first remote run had the console job
+    green and the ClickHouse service healthy; it was red on pre-existing findings (repo-wide
+    `golangci-lint` errcheck/depguard debt, `ruff` in `apps/echo` and engine tests, the coverage
+    gate, and a validation-probe regression), and on the compiled-load burst noted above. Open:
+    clear that debt and observe a green run; MinIO tests remain opt-in.
 
 ### D — Console screens (after the mockup is approved)
 
