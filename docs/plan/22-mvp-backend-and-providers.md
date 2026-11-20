@@ -46,7 +46,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 
 ### A — Console data (real numbers behind the approved mockup)
 
-- [ ] **P22-A0 — Mockup in the console's own look.** A canvas that reuses the current console's
+- [x] **P22-A0 — Mockup in the console's own look.** A canvas that reuses the current console's
   components, colors, type and spacing (`console/`, demo at `127.0.0.1:5173`): Overview, App
   (Live nested in its tabs), Sessions, Fleet, Usage and cost. Lean pages; detail one click
   down. No change to `console/` until the user approves it. Output: the list of numbers and
@@ -59,6 +59,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     A5 cost, C1 drain and replace). The existing navigation is kept; the app gains two tabs.
     No cloud choice anywhere: workers show hardware and region. `console/` is untouched until
     approval.
+  - **Approved by the user, 2026-11-20** (b1d73cb); built as P22-D1.
 - [ ] **P22-A1 — Event outbox and ClickHouse** (ADR-101). Outbox rows written in the same
   transaction as each session, worker, deployment and scaling change; a shipper that copies
   them to ClickHouse exactly once; per-minute rollups by organization, app and revision.
@@ -98,7 +99,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     batches and an injection attempt against the dev ClickHouse. Open: numbers the approved
     mockup adds (A0), cold start by step, first output and latency (A4), cost (A5), and the
     local stack passing `--clickhouse-url`.
-- [ ] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
+- [x] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
   and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
   dropped stream resumes without gaps.
   - **Built, local, 2026-11-19** ([ADR-103](../adr/0103-live-streams-in-commit-order.md)).
@@ -164,7 +165,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 
 ### B — GPUs and providers
 
-- [ ] **P22-B1 — Provider adapter contract, generalized.** The conformance kit (PROV-07) runs
+- [x] **P22-B1 — Provider adapter contract, generalized.** The conformance kit (PROV-07) runs
   any adapter's recorded fake; worker identity is a verifier interface (PROV-03); route facts
   are provider-neutral (PROV-04); a revision lists the providers and GPU types it allows.
   Acceptance: EC2 passes the kit unchanged; a revision placed only on a provider it does not
@@ -182,8 +183,8 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     `WorkerRoute` with private or public reach, and a `gateway_only_ingress` capability stands
     in for a private network. App specs take `placement.providers` and `placement.gpu_types`;
     a profile outside them is refused before intent (PostgreSQL: zero intents, the revision
-    never reaches the provider); adapters declare `aws` and `local`. Open: Nebius's fake and
-    verifier (B3), a live EC2 smoke.
+    never reaches the provider); adapters declare `aws` and `local`. Acceptance met locally
+    (764fd73); Nebius's fake and verifier followed in B3. A live EC2 smoke stays with PROV-07.
 - [ ] **P22-B2 — GPU worker image and AWS GPU profile.** One worker bootstrap with the NVIDIA
   driver, container toolkit and device check (PROV-05, CORE-02b/c); an L4 (`g6`) or A10G
   (`g5`) profile; the smaller voice model as the fixture app. Acceptance locally: the image
