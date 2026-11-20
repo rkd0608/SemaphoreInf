@@ -51,6 +51,14 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   (Live nested in its tabs), Sessions, Fleet, Usage and cost. Lean pages; detail one click
   down. No change to `console/` until the user approves it. Output: the list of numbers and
   actions each screen needs, which A1–A5 serve.
+  - **Mockup ready for approval, 2026-11-20** ([canvas](https://claude.ai/artifact/YQuW2roJsipfLsVy76yJ11)).
+    Built on the console's own stylesheets (`console/src/styles`, copied, unchanged) and its
+    markup classes: Overview, the app's Overview, Sessions and Workers tabs, session and worker
+    detail one click down, the Logs tab followed live, and a data map of every number and
+    action with the endpoint that serves it (built: A2, A3, A6; planned: A4 timings and GPU,
+    A5 cost, C1 drain and replace). The existing navigation is kept; the app gains two tabs.
+    No cloud choice anywhere: workers show hardware and region. `console/` is untouched until
+    approval.
 - [ ] **P22-A1 — Event outbox and ClickHouse** (ADR-101). Outbox rows written in the same
   transaction as each session, worker, deployment and scaling change; a shipper that copies
   them to ClickHouse exactly once; per-minute rollups by organization, app and revision.
