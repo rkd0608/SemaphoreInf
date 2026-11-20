@@ -36,16 +36,18 @@ python -c "yaml.safe_load(open('.github/workflows/ci.yml'))"        # jobs: go-b
 
 ## Limits
 
-- Lint and format are clean repo-wide now: `golangci-lint` 65 findings → 0 (checked errors at
-  each call site, three lowercase error strings, three De Morgan rewrites, scoped exception for
-  three test fixtures), `ruff` 117 → 0 (pytest fixture imports in engine tests and the example
-  app's docstring/line-length rules are scoped, one `isinstance` union), and
+- Lint and format are clean repo-wide under the CI versions now: `golangci-lint` 65 findings → 0
+  (checked errors at each call site, three lowercase error strings, three De Morgan rewrites,
+  scoped exception for three test fixtures), `ruff` 0.17.3 117 → 0 (raw pytest match patterns,
+  unused-unpacking prefixes, scoped fixture/docstring/line-length exceptions), and
   `ruff format --check` passes. The zsh-only onboarding prompt test now skips on a host without
   zsh; that was the `wave2-integration` failure.
-- The lane is still red on the **coverage gate**, a long-standing shortfall: `agent` 67.4%,
-  `appapi` 60.8%, `appartifact` 32.4%, `appauth` 0%, several provider packages 0–74%, against
-  the plan 08 floors (75%; 85% for directory/placement/metering). That is a coverage program or
-  an explicit policy decision, not a lane defect; it was red before this piece.
+- The remote lane passes `go-lint`, `python-ruff`, `wave2-integration`, `console` and
+  `protobuf-lint`. The one red job is the **coverage gate**, a long-standing shortfall:
+  `agent` 67.4%, `appapi` 60.8%, `appartifact` 32.4%, `appauth` 0%, several provider packages
+  0–74%, against the plan 08 floors (75%; 85% for directory/placement/metering). That is a
+  coverage program or an explicit policy decision, not a lane defect; it was red before this
+  piece.
 - The compiled-load fixture stays opt-in: its two-session burst asserts one refusal, but the
   client retries a refusal by design (ADR-090), so the outcome depends on queue timing.
 - MinIO-backed artifact tests remain opt-in (`SEMA_TEST_MINIO`), as ADR-111 records.

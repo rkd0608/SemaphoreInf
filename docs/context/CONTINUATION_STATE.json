@@ -925,7 +925,7 @@
     },
     {
       "path": "docs/verification/ci-lane-real-stores.md",
-      "sha256": "d292387658d1b47eb88a1e9bcb0b7ca02f1bc03fd19df1b18a0b07bc338eba6b",
+      "sha256": "e9aec86531d8d5a277e18770a1993d3c7a381ddab709cbd42bcbba3885dbcee3",
       "claim": "P22-C2 local evidence: YAML parses, the same commands pass locally including real Docker containers, migration-list test passes; first remote run open."
     },
     {

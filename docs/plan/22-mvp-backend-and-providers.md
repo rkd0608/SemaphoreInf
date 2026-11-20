@@ -297,12 +297,13 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     to be in `defaultAppMigrations`, in order. golangci-lint and ruff stay at their pinned
     versions. Locally: the YAML parses; the full race suite with both stores, the Docker
     lifecycle tests and the console job commands pass. The repo-wide Go lint (65 findings) and
-    ruff (117 findings) were cleared at the call sites, and the zsh-only onboarding prompt test
-    now skips on a host without zsh. The first remote run had the console job green and the
-    ClickHouse service healthy; its remaining red job is the coverage gate, a long-standing
-    shortfall (several packages have been below the plan 08 floors since before Plan 22), plus
-    the compiled-load fixture now kept opt-in. Open: decide the coverage policy (write the missing
-    tests or change the floor in its own ADR) and observe a green run; MinIO tests remain opt-in.
+    ruff (117 findings, fixed again for the CI's 0.17 rules) were cleared at the call sites, and
+    the zsh-only onboarding prompt test now skips on a host without zsh. The remote lane now
+    passes `go-lint`, `python-ruff`, `wave2-integration`, `console` and `protobuf-lint`; the one
+    red job is the coverage gate, a long-standing shortfall (several packages have been below the
+    plan 08 floors since before Plan 22), plus the compiled-load fixture kept opt-in. Open:
+    decide the coverage policy (write the missing tests or change the floor in its own ADR) and
+    observe a green run; MinIO tests remain opt-in.
 
 ### D — Console screens (after the mockup is approved)
 
