@@ -593,6 +593,7 @@ const (
 	ReleaseStale    = "stale"
 	ReleaseDead     = "dead"
 	ReleaseIdle     = "idle"
+	ReleaseReplace  = "replace"
 )
 
 // Release terminates a running allocation at the operator's request. A failed termination

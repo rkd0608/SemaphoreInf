@@ -159,6 +159,31 @@ export const useColdStart = (org: string, app: string, window: string) =>
       client.get(`${base(org)}/cold-start?app=${seg(app)}&window=${seg(window)}`, s.consoleColdStart, signal),
   });
 
+// Drain and replace one worker (P22-C1). A missing replacement is "none", never an error.
+export const useWorkerReplacement = (org: string, app: string, worker: string) =>
+  useQuery({
+    queryKey: ["replacement", org, app, worker],
+    ...live,
+    queryFn: async ({ signal }) => {
+      try {
+        return await client.get(`${base(org)}/workers/${seg(worker)}/replacement?app=${seg(app)}`, s.workerReplacement, signal);
+      } catch (error) {
+        if (error instanceof ApiError && error.kind === "not_found") return null;
+        throw error;
+      }
+    },
+  });
+
+export const useDrainWorker = (org: string, app: string, worker: string) =>
+  useWrite(org, ["workers", "worker", "replacement"], () =>
+    client.send("POST", `${base(org)}/workers/${seg(worker)}/drain?app=${seg(app)}`, s.workerDrainReceipt),
+  );
+
+export const useReplaceWorker = (org: string, app: string, worker: string) =>
+  useWrite(org, ["workers", "worker", "replacement"], () =>
+    client.send("POST", `${base(org)}/workers/${seg(worker)}/replace?app=${seg(app)}`, s.workerReplacement),
+  );
+
 export const useTraffic = (org: string, app: string) =>
   useWrite(org, ["apps", "app"], (action: "pause" | "resume" | "suspend") => client.send("POST", `${appBase(org, app)}/${action}`, s.appDetail));
 

@@ -94,6 +94,8 @@ type preparedScheduler interface {
 	start(ctx context.Context, start preparedStart, report *ScaleReport) (recorded bool, err error)
 	// retireOne releases one idle worker of the revision, if one is idle long enough.
 	retireOne(ctx context.Context, app, revision string, cfg ScalerConfig) (bool, error)
+	// replacementCounts is how many pending replaces add one to desired capacity.
+	replacementCounts(ctx context.Context) (map[string]int, error)
 }
 
 // singleScheduler is one allocator: the cluster cap bounds its starts.
@@ -121,6 +123,9 @@ func (s singleScheduler) retireOne(ctx context.Context, app, revision string, cf
 	}
 	return true, s.a.release(ctx, id, ReleaseIdle)
 }
+func (s singleScheduler) replacementCounts(ctx context.Context) (map[string]int, error) {
+	return s.a.cfg.Store.pendingReplacements(ctx)
+}
 
 // scalePrepared allocates dedicated workers up to demand and retires idle ones. A revision
 // whose artifacts are unprepared or whose pinned secrets are unavailable is skipped until it
@@ -139,10 +144,14 @@ func scalePreparedWith(ctx context.Context, sched preparedScheduler, cfg ScalerC
 	}
 	var turns []preparedOrgTurn
 	var surplus []preparedDemand
+	replacing, err := sched.replacementCounts(ctx)
+	if err != nil {
+		return err
+	}
 	for _, d := range apps {
 		capacity := d.spec.Capacity()
 		replicas := (d.held + d.waiters + capacity - 1) / capacity
-		desired := min(max(d.spec.Scaling.MinWarm, replicas), d.spec.Scaling.MaxReplicas)
+		desired := min(max(d.spec.Scaling.MinWarm, replicas)+replacing[replacementKey(d.rec.TenantID, d.rec.App, d.revision)], d.spec.Scaling.MaxReplicas)
 		if d.waiters == 0 && d.alive > desired {
 			d.desired = desired
 			surplus = append(surplus, d)

@@ -334,6 +334,12 @@ Real-EC2 behavior awaits CORE-06b.
   worker and provider cleanup and keeps quota reserved until termination is confirmed. The
   PostgreSQL fault checks and the compiled CPU worker proof passed, including a live WebSocket
   through the drain. [ADR-073](../adr/0073-graceful-operator-worker-release.md) · [Verification](../verification/local-graceful-worker-release.md)
+- [x] **CORE-05d organization drain and replace, local, 2026-11-20 (Plan 22 C1).** The same
+  drain is available to an organization with `deploy:write` and audit; replace records a pending
+  row that adds one desired worker, and the controller drains the old worker only after a
+  different admittable replica of the revision exists. Exposed in the CLI and on worker detail.
+  Whole-revision rolling replacement, cancellation/timeout and the seeded-stack browser test
+  remain open. [ADR-110](../adr/0110-worker-drain-and-replace.md) · [Verification](../verification/local-worker-drain-and-replace.md)
 
 **CORE-05b progress, 2026-11-14:** operator-owned per-organization fleet limits now bound
 allocations, GPUs, hourly cost (from a configured cluster price recorded in each reservation)

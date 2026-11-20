@@ -88,6 +88,11 @@ func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 					"released_dead", report.ReleasedDead, "released_stale", report.ReleasedStale,
 					"candidate_allocated", report.CandidateAllocated, "provider_failures", report.ProviderFailures)
 			}
+			if replaced, err := f.placements[0].Allocator.cfg.Store.ReconcileReplacements(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logger.Warn("worker replacement", "error", err)
+			} else if replaced > 0 {
+				cfg.Logger.Info("workers replaced", "workers", replaced)
+			}
 			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
 				lastPurge = time.Now()
 				store := f.placements[0].Allocator.cfg.Store

@@ -143,6 +143,9 @@ func (s *Server) Handler() http.Handler {
 		if console, ok := s.store.(consoleStore); ok {
 			s.consoleReadRoutes(orgMux, console)
 		}
+		if actions, ok := s.store.(workerActionStore); ok {
+			s.workerActionRoutes(orgMux, actions)
+		}
 		if logs, ok := s.store.(logStreamStore); ok {
 			s.logStreamRoutes(orgMux, logs)
 		}

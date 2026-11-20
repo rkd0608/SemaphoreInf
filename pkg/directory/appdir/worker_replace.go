@@ -1,0 +1,269 @@
+package appdir
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Drain and replace a worker (P22-C1, ADR-110). A drain is the compact release mark ADR-073
+// already honours: no new admission, and the controller releases once the last session ends. A
+// replace records one pending row that adds one to desired capacity; the controller starts the
+// extra worker through the normal scaler, and once an extra admittable worker of the same
+// revision exists it drains the old one. Both are organization-authorized and audited.
+
+// WorkerReplacement is one replace request's durable state.
+type WorkerReplacement struct {
+	ID          string     `json:"replacement_id"`
+	Worker      string     `json:"worker_id"`
+	App         string     `json:"app"`
+	Revision    string     `json:"revision_id"`
+	State       string     `json:"state"`
+	RequestedBy string     `json:"requested_by,omitempty"`
+	RequestedAt time.Time  `json:"requested_at"`
+	DoneAt      *time.Time `json:"done_at,omitempty"`
+}
+
+const (
+	replacementPending = "pending"
+	replacementDone    = "done"
+	maxReplacementPass = 50
+)
+
+// DrainOrgWorker stops new admissions on one organization worker without ending its sessions.
+func (s *Store) DrainOrgWorker(ctx context.Context, token, org, app, worker string) (WorkerRelease, error) {
+	var receipt WorkerRelease
+	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		scoped, err := actor.scopedApp(app)
+		if err != nil {
+			return err
+		}
+		return drainWorker(ctx, tx, org, scoped, worker, ReleaseOperator, actor, &receipt)
+	})
+	return receipt, err
+}
+
+// drainWorker marks the allocation and every routable replica of it for release.
+func drainWorker(ctx context.Context, tx pgx.Tx, org, app, worker, reason string, actor orgActor, receipt *WorkerRelease) error {
+	var state string
+	var requestedAt *time.Time
+	err := tx.QueryRow(ctx, `
+SELECT state, release_requested_at FROM app_allocations
+WHERE allocation_id=$1 AND org_id=$2 AND ($3='' OR app=$3) FOR UPDATE`, worker, org, app).
+		Scan(&state, &requestedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	receipt.Allocation = worker
+	if requestedAt != nil {
+		receipt.RequestedAt = *requestedAt
+		return nil
+	}
+	if state != AllocRunning && state != AllocIntent && state != AllocUnknown {
+		return ErrStateConflict
+	}
+	if err := tx.QueryRow(ctx, `
+UPDATE app_allocations SET release_requested_at=clock_timestamp(), release_reason=$2, updated_at=now()
+WHERE allocation_id=$1 RETURNING release_requested_at`, worker, reason).Scan(&receipt.RequestedAt); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE app_replicas SET state=CASE WHEN held=0 THEN 'retiring' ELSE 'draining' END, updated_at=now()
+WHERE agent_id=$1 AND org_revision_id IS NOT NULL AND state IN ('starting','ready','draining','recycling')`, worker); err != nil {
+		return err
+	}
+	return auditOrg(ctx, tx, org, actor, "worker.release_requested", worker)
+}
+
+// ReplaceOrgWorker asks for a new worker before the old one is drained.
+func (s *Store) ReplaceOrgWorker(ctx context.Context, token, org, app, worker string) (WorkerReplacement, error) {
+	var out WorkerReplacement
+	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		scoped, err := actor.scopedApp(app)
+		if err != nil {
+			return err
+		}
+		var state, revision string
+		var requestedAt *time.Time
+		err = tx.QueryRow(ctx, `
+SELECT a.state, COALESCE(a.org_revision_id,''), a.release_requested_at
+FROM app_allocations a
+WHERE a.allocation_id=$1 AND a.org_id=$2 AND ($3='' OR a.app=$3) FOR UPDATE`, worker, org, scoped).
+			Scan(&state, &revision, &requestedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if state != AllocRunning || requestedAt != nil {
+			return ErrStateConflict
+		}
+		var active string
+		if err := tx.QueryRow(ctx, `SELECT active_revision_id FROM app_org_revision_state WHERE org_id=$1 AND app=$2`,
+			org, app).Scan(&active); err != nil {
+			return err
+		}
+		if revision == "" || revision != active {
+			// Only the serving revision is replaced; a candidate is promoted or cancelled.
+			return ErrStateConflict
+		}
+		// Idempotent: a pending replacement for this worker is returned as it is.
+		err = tx.QueryRow(ctx, `
+SELECT replacement_id, app, revision_id, state, requested_by, requested_at, done_at
+FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
+			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
+		if err == nil {
+			out.Worker = worker
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: app, Revision: revision, State: replacementPending, RequestedBy: actor.id}
+		if err := tx.QueryRow(ctx, `
+INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_by)
+VALUES ($1,$2,$3,$4,$5,$6) RETURNING requested_at`,
+			out.ID, org, app, revision, worker, actor.id).Scan(&out.RequestedAt); err != nil {
+			return err
+		}
+		return auditOrg(ctx, tx, org, actor, "worker.replace_requested", worker)
+	})
+	return out, err
+}
+
+// OrgWorkerReplacement returns the latest replacement recorded for one worker.
+func (s *Store) OrgWorkerReplacement(ctx context.Context, token, org, app, worker string) (WorkerReplacement, error) {
+	var out WorkerReplacement
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('app_worker_replacements') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return out, ErrNotFound
+	}
+	err := s.orgTx(ctx, token, org, OrgReadApps, false, func(tx pgx.Tx, actor orgActor) error {
+		scoped, err := actor.scopedApp(app)
+		if err != nil {
+			return err
+		}
+		out.Worker = worker
+		err = tx.QueryRow(ctx, `
+SELECT replacement_id, app, revision_id, state, requested_by, requested_at, done_at
+FROM app_worker_replacements WHERE org_id=$1 AND worker_id=$2 AND ($3='' OR app=$3)
+ORDER BY requested_at DESC LIMIT 1`, org, worker, scoped).
+			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return out, err
+}
+
+// pendingReplacements counts pending replacements by organization, app and revision.
+func (s *Store) pendingReplacements(ctx context.Context) (map[string]int, error) {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('app_worker_replacements') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT org_id, app, revision_id, count(*)::int FROM app_worker_replacements
+WHERE state='pending' GROUP BY org_id, app, revision_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var org, app, revision string
+		var n int
+		if err := rows.Scan(&org, &app, &revision, &n); err != nil {
+			return nil, err
+		}
+		out[replacementKey(org, app, revision)] = n
+	}
+	return out, rows.Err()
+}
+
+func replacementKey(org, app, revision string) string {
+	return org + "\x00" + app + "\x00" + revision
+}
+
+// ReconcileReplacements drains a replaced worker once an extra admittable worker of the same
+// revision exists. Safe from every controller: the pending row is claimed before the drain.
+func (s *Store) ReconcileReplacements(ctx context.Context) (int, error) {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('app_worker_replacements') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return 0, err
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT replacement_id, org_id, app, revision_id, worker_id FROM app_worker_replacements
+WHERE state='pending' ORDER BY requested_at LIMIT $1`, maxReplacementPass)
+	if err != nil {
+		return 0, err
+	}
+	type pending struct{ id, org, app, revision, worker string }
+	items := []pending{}
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.id, &p.org, &p.app, &p.revision, &p.worker); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		items = append(items, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	replaced := 0
+	for _, p := range items {
+		var ready bool
+		if err := s.pool.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM app_replicas r JOIN app_allocations a ON a.allocation_id=r.agent_id
+  WHERE r.app=$1 AND r.org_revision_id=$2 AND r.agent_id<>$3 AND r.state='ready'
+    AND r.gateway_path_generation=r.generation
+    AND a.org_id=$4 AND a.state='running' AND a.release_requested_at IS NULL)`,
+			p.app, p.revision, p.worker, p.org).Scan(&ready); err != nil {
+			return replaced, err
+		}
+		if !ready {
+			continue
+		}
+		done, err := s.finishReplacement(ctx, p.id, p.org, p.app, p.worker)
+		if err != nil {
+			return replaced, err
+		}
+		if done {
+			replaced++
+		}
+	}
+	return replaced, nil
+}
+
+func (s *Store) finishReplacement(ctx context.Context, id, org, app, worker string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+UPDATE app_worker_replacements SET state='done', done_at=clock_timestamp()
+WHERE replacement_id=$1 AND state='pending'`, id)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() != 1 {
+		return false, nil
+	}
+	var receipt WorkerRelease
+	if err := drainWorker(ctx, tx, org, app, worker, ReleaseReplace,
+		orgActor{kind: "operator", id: "controller"}, &receipt); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}

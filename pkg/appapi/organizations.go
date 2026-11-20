@@ -189,6 +189,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusNotFound, nil, "organization resource not found")
 	case errors.Is(err, appdir.ErrOrgConflict):
 		reply(w, http.StatusConflict, nil, "organization resource conflict")
+	case errors.Is(err, appdir.ErrStateConflict):
+		reply(w, http.StatusConflict, nil, "resource is no longer in a state that allows this action")
 	case errors.Is(err, appdir.ErrStagedDeploymentQuota):
 		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):

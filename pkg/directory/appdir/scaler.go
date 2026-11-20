@@ -163,6 +163,11 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 					"quota_refused", report.QuotaRefused, "start_backoff", report.StartBackoff, "starts_halted", report.StartsHalted,
 					"provider_failures", report.ProviderFailures)
 			}
+			if replaced, err := a.cfg.Store.ReconcileReplacements(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logger.Warn("worker replacement", "error", err)
+			} else if replaced > 0 {
+				cfg.Logger.Info("workers replaced", "workers", replaced)
+			}
 			if time.Since(lastPurge) >= cfg.OutputPurgeEvery {
 				lastPurge = time.Now()
 				if purged, err := a.cfg.Store.PurgeAppOutput(ctx); err != nil && ctx.Err() == nil {

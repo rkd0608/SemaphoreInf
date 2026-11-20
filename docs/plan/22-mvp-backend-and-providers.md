@@ -267,6 +267,19 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 - [ ] **P22-C1 — Drain and replace a worker** from the CLI and the API (the console after its
   mockup), with audit. Acceptance: drain admits no new session and ends when the last one
   does; replace starts the new worker before draining the old.
+  - **Built, local, 2026-11-20** ([ADR-110](../adr/0110-worker-drain-and-replace.md),
+    [report](../verification/local-worker-drain-and-replace.md)). `POST
+    /v1/orgs/{org}/workers/{id}/drain` reuses ADR-073's compact release mark with `deploy:write`
+    and audit; `replace` records a pending row (migration 0066) that adds one to desired
+    capacity, so the normal scaler starts the new worker, and a controller drains the old one
+    only once a different admittable replica of the revision exists (the pending row is claimed
+    atomically). `GET .../replacement` reads it back. CLI `app drain|replace --worker`; console
+    Drain and Replace with a pending chip; demo serves the same. Tests: PostgreSQL drain with a
+    held session and a spare slot refused, actor audit and viewer refusal; replace ordering
+    (nothing drained before the new replica is ready, exactly one drain after), idempotency and
+    read-back; API route and error mapping; CLI paths; demo transport. Open: whole-revision
+    rolling replacement (deployment path), cancel/timeout for a replacement that cannot start,
+    and the seeded-stack browser test.
 - [ ] **P22-C2 — Test hygiene.** A CI lane for the PostgreSQL, ClickHouse and Docker tests, and
   linters that run on the current Go version.
 
@@ -295,6 +308,9 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     (24h/7d, step medians and p95, admittable p50) and on worker detail; spend tiles, cost by
     app and revision and the budget meter on Usage. Open: Drain and Replace (C1) and the
     seeded-stack browser tests.
+  - **Drain and Replace added, 2026-11-20:** Worker detail offers Drain and Replace with
+    confirmation, a pending-replacement chip and notice; demo mode drains, records and reads
+    back. Open: the seeded-stack browser tests.
 
 ## Order
 

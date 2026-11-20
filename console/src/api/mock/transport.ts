@@ -1,7 +1,7 @@
 // In-browser stand-in for the organization API, used only in demo mode. It mirrors the routes,
 // envelope and status codes of pkg/appapi closely enough to exercise every console flow.
 import type { Transport } from "../client";
-import type { AppStatus, AuditEvent, ConsoleCost, Deployment } from "../schemas";
+import type { AppStatus, AuditEvent, ConsoleCost, ConsoleWorker, Deployment } from "../schemas";
 import { createConsoleFixtures } from "./console";
 import { createDemoState, type DemoState } from "./data";
 
@@ -65,6 +65,10 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const O = "/v1/orgs/([^/]+)";
   const A = `${O}/apps/([^/]+)`;
   const fixtures = createConsoleFixtures();
+  // Drain and replace state for the demo worker pages (P22-C1).
+  const drained = new Set<string>();
+  const replacements = new Map<string, { replacement_id: string; worker_id: string; app: string; revision_id: string; state: string; requested_at: string; done_at?: string }>();
+  const withActions = (w: ConsoleWorker): ConsoleWorker => (drained.has(w.id) ? { ...w, phase: "draining" } : w);
   // Cost (ADR-108): warm workers run for the whole window at a declared hourly price, and the
   // settled session-minutes are what they served. Session plus idle always equals billed.
   const HOUR_MICROS = 4_200_000;
@@ -141,8 +145,35 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       return { sessions: list.flatMap((a) => fixtures.sessionPage(a, state, "").sessions).slice(0, 50) };
     }],
     ["GET", new RegExp(`^${O}/sessions/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.sessions).find((x) => x.id === m[2]) ?? notFound()],
-    ["GET", new RegExp(`^${O}/workers$`), (m, _b, url) => ({ workers: scoped(m[1], url).flatMap(fixtures.workers) })],
-    ["GET", new RegExp(`^${O}/workers/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.workers).find((w) => w.id === m[2]) ?? notFound()],
+    ["GET", new RegExp(`^${O}/workers$`), (m, _b, url) => ({ workers: scoped(m[1], url).flatMap(fixtures.workers).map(withActions) })],
+    ["GET", new RegExp(`^${O}/workers/([^/]+)$`), (m, _b, url) => {
+      const found = scoped(m[1], url).flatMap(fixtures.workers).find((w) => w.id === m[2]);
+      return found ? withActions(found) : notFound();
+    }],
+    ["POST", new RegExp(`^${O}/workers/([^/]+)/drain$`), (m, _b, url) => {
+      const name = url.searchParams.get("app");
+      if (!name) throw new HttpError(400, "app is required");
+      const found = fixtures.workers(app(m[1], name)).find((w) => w.id === m[2]) ?? notFound();
+      drained.add(found.id);
+      record(org(m[1]).id, "worker.release_requested", found.id);
+      return { allocation_id: found.id, release_requested_at: iso(Date.now()) };
+    }],
+    ["POST", new RegExp(`^${O}/workers/([^/]+)/replace$`), (m, _b, url) => {
+      const name = url.searchParams.get("app");
+      if (!name) throw new HttpError(400, "app is required");
+      const found = fixtures.workers(app(m[1], name)).find((w) => w.id === m[2]) ?? notFound();
+      const existing = replacements.get(found.id);
+      if (existing?.state === "pending") return existing;
+      const replacement = {
+        replacement_id: token("rpl"), worker_id: found.id, app: name,
+        revision_id: found.revision ?? "", state: "pending", requested_at: iso(Date.now()),
+        requested_by: state.identity.email,
+      };
+      replacements.set(found.id, replacement);
+      record(org(m[1]).id, "worker.replace_requested", found.id);
+      return replacement;
+    }],
+    ["GET", new RegExp(`^${O}/workers/([^/]+)/replacement$`), (m) => replacements.get(m[2] ?? "") ?? notFound()],
     ["GET", new RegExp(`^${O}/activity$`), (m, _b, url) => ({ events: fixtures.activity(scoped(m[1], url), 50) })],
     ["GET", new RegExp(`^${O}/cold-start$`), (m, _b, url) => {
       const window = url.searchParams.get("window") ?? "24h";

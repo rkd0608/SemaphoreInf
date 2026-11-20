@@ -1,13 +1,16 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
-import { useSessions, useWorker } from "../../api/hooks";
+import { useDrainWorker, useReplaceWorker, useSessions, useWorker, useWorkerReplacement } from "../../api/hooks";
 import { Sparkline } from "../../components/charts";
 import { EventTimeline } from "../../components/live-panels";
-import { Badge, Card, Copy, Empty, Kpi, LoadError, Meter, SkeletonRows } from "../../components/ui";
+import { useToast } from "../../components/toast";
+import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, sessionState, workerId, workerRegion } from "../../lib/events";
 import { formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId } from "../../lib/format";
 import { formatMiB, gpuSummary } from "../../lib/gpu";
 import { startStepLabel } from "../../components/start-panels";
+import { can } from "../../lib/permissions";
 import { useNow } from "../../lib/useNow";
 import { sessionDuration } from "./AppSessions";
 import { workerUptime } from "./AppWorkers";
@@ -19,6 +22,11 @@ export function WorkerDetail() {
   const worker = useWorker(org.id, app.app, id);
   const live = useSessions(org.id, app.app, "live");
   const now = useNow();
+  const replacement = useWorkerReplacement(org.id, app.app, id);
+  const drain = useDrainWorker(org.id, app.app, id);
+  const replace = useReplaceWorker(org.id, app.app, id);
+  const toast = useToast();
+  const [asking, setAsking] = useState<"drain" | "replace" | null>(null);
 
   if (worker.isPending) {
     return (
@@ -45,6 +53,9 @@ export function WorkerDetail() {
   const gpu = gpuSummary(w.gpu, now);
   const single = w.gpu?.gpus.length === 1 ? w.gpu.gpus[0] : undefined;
   const heat = single && [single.temp_c === undefined ? null : `${Math.round(single.temp_c)} °C`, single.power_w === undefined ? null : `${Math.round(single.power_w)} W`].filter(Boolean).join(" · ");
+  const mayDeploy = can(org.role, "deploy");
+  const replacing = replacement.data?.state === "pending";
+  const mutate = asking === "drain" ? drain : replace;
   return (
     <div className="stack">
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -55,7 +66,25 @@ export function WorkerDetail() {
           {workerId(w.id)}
         </h2>
         <Badge state={w.phase} tone={phaseTone(w.phase)} label={phaseLabel(w.phase)} />
+        {replacing && <Badge state="pending" tone="warn" label="Replacement pending" />}
+        {mayDeploy && w.phase !== "stopped" && w.phase !== "failed" && (
+          <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+            {w.phase !== "draining" && (
+              <button className="btn btn-sm" type="button" onClick={() => { drain.reset(); setAsking("drain"); }}>
+                Drain
+              </button>
+            )}
+            <button className="btn btn-sm btn-primary" type="button" disabled={replacing} onClick={() => { replace.reset(); setAsking("replace"); }}>
+              Replace
+            </button>
+          </div>
+        )}
       </div>
+      {replacing && (
+        <Notice tone="info">
+          <strong>A replacement is starting.</strong> This worker drains only after a new worker of the revision is admittable.
+        </Notice>
+      )}
       <div className="grid kpis">
         <Kpi
           label="Sessions"
@@ -206,6 +235,30 @@ export function WorkerDetail() {
           )}
         </dl>
       </Card>
+      {asking && (
+        <Confirm
+          open
+          onClose={() => setAsking(null)}
+          onConfirm={() =>
+            mutate.mutate(undefined, {
+              onSuccess: () => {
+                toast.ok(asking === "drain" ? "Draining; no new sessions are admitted." : "Replacement requested.");
+                setAsking(null);
+              },
+              onError: (error) => toast.fail(error),
+            })
+          }
+          title={asking === "drain" ? "Drain this worker?" : "Replace this worker?"}
+          description={
+            asking === "drain"
+              ? "No new sessions are admitted. The worker stops when its last session ends."
+              : "A new worker starts first. The old one drains only once the new worker is admittable."
+          }
+          confirmLabel={asking === "drain" ? "Drain worker" : "Replace worker"}
+          pending={mutate.isPending}
+          error={mutate.error ?? undefined}
+        />
+      )}
     </div>
   );
 }

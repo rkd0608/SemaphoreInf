@@ -355,6 +355,20 @@ export const consoleColdStart = z.object({
 });
 export type ConsoleColdStart = z.infer<typeof consoleColdStart>;
 
+// P22-C1 worker actions: a drain receipt and a replace request.
+export const workerDrainReceipt = z.object({ allocation_id: z.string(), release_requested_at: time });
+export const workerReplacement = z.object({
+  replacement_id: z.string(),
+  worker_id: z.string(),
+  app: z.string(),
+  revision_id: z.string(),
+  state: z.string(),
+  requested_by: z.string().optional(),
+  requested_at: time,
+  done_at: time.optional(),
+});
+export type WorkerReplacement = z.infer<typeof workerReplacement>;
+
 export const series = z.object({
   window: z.string(),
   step_seconds: z.number(),

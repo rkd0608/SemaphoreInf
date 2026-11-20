@@ -48,6 +48,7 @@ func runClient(command string, args []string) error {
 	server := flags.String("registry-server", "", "private registry host, e.g. ghcr.io")
 	user := flags.String("registry-user", "", "private registry username (token from SEMA_REGISTRY_TOKEN)")
 	org := flags.String("org", "", "organization ID for scoped app commands")
+	worker := flags.String("worker", "", "app drain|replace: worker (allocation) ID")
 	after := flags.String("after", "", "next_after cursor for an organization app list or usage page")
 	refs := flags.String("secret-versions", "", "comma-separated local secret version IDs")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for organization deployment")
@@ -112,11 +113,14 @@ func runClient(command string, args []string) error {
 	var orgRoot string
 	if *org != "" {
 		switch command + " " + verb {
-		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend":
+		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend", "app drain", "app replace":
 			orgRoot = "/v1/orgs/" + url.PathEscape(*org)
 		default:
 			return usageError("--org is unsupported for this command")
 		}
+	}
+	if *worker != "" && (command != "app" || (verb != "drain" && verb != "replace")) {
+		return usageError("--worker applies only to app drain and app replace")
 	}
 	if *after != "" && (orgRoot == "" || (verb != "list" && verb != "usage") || (verb == "usage" && *name != "")) {
 		return usageError("--after requires app list --org or app usage --org without --name")
@@ -186,6 +190,11 @@ func runClient(command string, args []string) error {
 			return usageError("--org and --name are required")
 		}
 		method, path = "POST", orgRoot+"/apps/"+url.PathEscape(*name)+"/"+verb
+	case "app drain", "app replace":
+		if orgRoot == "" || *name == "" || *worker == "" {
+			return usageError("app " + verb + " requires --org, --name and --worker")
+		}
+		method, path = "POST", orgRoot+"/workers/"+url.PathEscape(*worker)+"/"+verb+"?app="+url.QueryEscape(*name)
 	case "app logs":
 		if *follow {
 			if orgRoot == "" || *name == "" {
