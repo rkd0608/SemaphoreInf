@@ -144,6 +144,11 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
     ["GET", new RegExp(`^${O}/workers$`), (m, _b, url) => ({ workers: scoped(m[1], url).flatMap(fixtures.workers) })],
     ["GET", new RegExp(`^${O}/workers/([^/]+)$`), (m, _b, url) => scoped(m[1], url).flatMap(fixtures.workers).find((w) => w.id === m[2]) ?? notFound()],
     ["GET", new RegExp(`^${O}/activity$`), (m, _b, url) => ({ events: fixtures.activity(scoped(m[1], url), 50) })],
+    ["GET", new RegExp(`^${O}/cold-start$`), (m, _b, url) => {
+      const window = url.searchParams.get("window") ?? "24h";
+      if (!["1h", "6h", "24h", "7d", "30d"].includes(window)) throw new HttpError(400, "unknown console window");
+      return fixtures.coldStart(scoped(m[1], url), window);
+    }],
     ["GET", new RegExp(`^${O}/costs$`), (m, _b, url) => {
       const window = url.searchParams.get("window") ?? "24h";
       if (WINDOW_HOURS[window] === undefined) throw new HttpError(400, "cost window must be 1h, 6h, 24h, 7d or 30d");

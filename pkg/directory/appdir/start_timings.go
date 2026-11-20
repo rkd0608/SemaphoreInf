@@ -348,6 +348,15 @@ func launchTimings(events []AllocationEvent, claimed, admittable *time.Time) *Al
 
 // allocationLaunch reads one allocation's launch from its timeline and its replicas'.
 func (s *Store) allocationLaunch(ctx context.Context, allocation string) (*AllocationLaunch, error) {
+	// An older schema has no launch ledger; the worker is still readable without one.
+	var hasTimeline bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('app_allocation_timeline') IS NOT NULL
+  AND to_regclass('app_replica_timeline') IS NOT NULL`).Scan(&hasTimeline); err != nil {
+		return nil, err
+	}
+	if !hasTimeline {
+		return nil, nil
+	}
 	rows, err := s.pool.Query(ctx, `SELECT name,at FROM app_allocation_timeline WHERE allocation_id=$1 ORDER BY seq LIMIT $2`,
 		allocation, maxLaunchEvents)
 	if err != nil {

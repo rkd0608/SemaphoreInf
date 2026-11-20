@@ -150,6 +150,15 @@ export const useSetCostBudget = (org: string, app?: string) =>
     client.send("PUT", `${base(org)}/costs/budget${app ? `?app=${seg(app)}` : ""}`, s.costBudget, { body: v }),
   );
 
+// Cold start by step (P22-A2/A4) for one app over a fixed window.
+export const useColdStart = (org: string, app: string, window: string) =>
+  useQuery({
+    queryKey: ["cold-start", org, app, window],
+    ...live,
+    queryFn: ({ signal }) =>
+      client.get(`${base(org)}/cold-start?app=${seg(app)}&window=${seg(window)}`, s.consoleColdStart, signal),
+  });
+
 export const useTraffic = (org: string, app: string) =>
   useWrite(org, ["apps", "app"], (action: "pause" | "resume" | "suspend") => client.send("POST", `${appBase(org, app)}/${action}`, s.appDetail));
 

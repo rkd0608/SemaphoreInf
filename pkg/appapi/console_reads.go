@@ -22,6 +22,7 @@ type consoleStore interface {
 	ConsoleWorkers(ctx context.Context, token, org, app string) ([]appdir.ConsoleWorker, error)
 	ConsoleWorker(ctx context.Context, token, org, app, worker string) (appdir.ConsoleWorker, error)
 	ConsoleCosts(ctx context.Context, token, org, app, window string) (appdir.ConsoleCost, error)
+	ConsoleColdStart(ctx context.Context, token, org, app, window string) (appdir.ConsoleColdStart, error)
 	ConsoleCostBudget(ctx context.Context, token, org, app string) (appdir.CostBudget, error)
 	SetConsoleCostBudget(ctx context.Context, token, org, app string, limit int64, alertPercent int) (appdir.CostBudget, error)
 	StreamEvents(ctx context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.ConsoleEvent], error)
@@ -144,6 +145,17 @@ func (s *Server) consoleReadRoutes(mux *http.ServeMux, store consoleStore) {
 		}, nil)
 	})
 	// Attributed cost and the period budget (ADR-108, P22-A5).
+	// Cold start by step (P22-A2/A4): launch milestones from the directory timelines.
+	mux.HandleFunc("GET /v1/orgs/{org}/cold-start", func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := consoleQuery(w, r, "app", "window"); ok {
+			window := q.Get("window")
+			if window == "" {
+				window = "24h"
+			}
+			v, err := store.ConsoleColdStart(r.Context(), bearer(r), r.PathValue("org"), q.Get("app"), window)
+			s.orgReply(w, http.StatusOK, v, err)
+		}
+	})
 	mux.HandleFunc("GET /v1/orgs/{org}/costs", func(w http.ResponseWriter, r *http.Request) {
 		if q, ok := consoleQuery(w, r, "app", "window"); ok {
 			window := q.Get("window")

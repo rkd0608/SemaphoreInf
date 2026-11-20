@@ -5,8 +5,9 @@ import { Sparkline } from "../../components/charts";
 import { EventTimeline } from "../../components/live-panels";
 import { Badge, Card, Copy, Empty, Kpi, LoadError, Meter, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, sessionState, workerId, workerRegion } from "../../lib/events";
-import { formatPercent, formatUtc, relativeTime, shortId } from "../../lib/format";
+import { formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId } from "../../lib/format";
 import { formatMiB, gpuSummary } from "../../lib/gpu";
+import { startStepLabel } from "../../components/start-panels";
 import { useNow } from "../../lib/useNow";
 import { sessionDuration } from "./AppSessions";
 import { workerUptime } from "./AppWorkers";
@@ -111,6 +112,34 @@ export function WorkerDetail() {
                     </td>
                     <td className="right num">{g.temp_c === undefined ? "—" : `${Math.round(g.temp_c)} °C`}</td>
                     <td className="right num">{g.power_w === undefined ? "—" : `${Math.round(g.power_w)} W`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+      {w.launch && w.launch.milestones.length > 0 && (
+        <Card
+          title="Cold start"
+          note={w.launch.admittable_seconds === undefined ? "still in progress" : `${formatMinutes(w.launch.admittable_seconds / 60)} from intent to admittable`}
+          flush
+        >
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Step</th>
+                  <th className="right">Step time</th>
+                  <th className="right">Since intent</th>
+                </tr>
+              </thead>
+              <tbody>
+                {w.launch.milestones.map((m) => (
+                  <tr key={m.name}>
+                    <td>{startStepLabel(m.name)}</td>
+                    <td className="right num">{formatLatency(m.step_seconds * 1000)}</td>
+                    <td className="right num">{formatLatency(m.since_intent_seconds * 1000)}</td>
                   </tr>
                 ))}
               </tbody>

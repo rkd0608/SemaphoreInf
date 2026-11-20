@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useSessions, useTraffic, useUsage } from "../../api/hooks";
+import { useColdStart } from "../../api/hooks";
+import { ColdStartCard } from "../../components/start-panels";
 import { FirstReplyKpi, SessionsChart } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
-import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
+import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, Segmented, SkeletonRows } from "../../components/ui";
 import { byRevision, EndReasons, Ranked, revisionLabel, UsageKpis, UsageTrend } from "../../components/usage-panels";
 import { sessionState } from "../../lib/events";
 import { formatCount, formatPercent, relativeTime, shortId } from "../../lib/format";
@@ -32,11 +34,13 @@ const COPY: Readonly<Record<TrafficAction, { title: string; body: string; confir
 export function AppOverview() {
   const { org, app } = useAppContext();
   const [asking, setAsking] = useState<TrafficAction | null>(null);
+  const [startWindow, setStartWindow] = useState<"24h" | "7d">("24h");
   const traffic = useTraffic(org.id, app.app);
   const toast = useToast();
   const hour = hourOf(useNow());
   const window = useMemo(() => usageWindow("7d", hour * HOUR), [hour]);
   const usage = useUsage(org.id, { ...window, app: app.app });
+  const coldStart = useColdStart(org.id, app.app, startWindow);
   const capacity = app.open_sessions + app.available_slots;
   const slotUse = capacity === 0 ? null : app.open_sessions / capacity;
   const rolling = app.desired_revision_id !== "" && app.desired_revision_id !== app.active_revision_id;
@@ -81,6 +85,28 @@ export function AppOverview() {
       </div>
 
       <SessionsChart org={org.id} app={app.app} />
+      {coldStart.data ? (
+        <ColdStartCard
+          start={coldStart.data}
+          action={
+            <Segmented
+              label="Cold start window"
+              value={startWindow}
+              options={[
+                { id: "24h", label: "24 hours" },
+                { id: "7d", label: "7 days" },
+              ] as const}
+              onChange={setStartWindow}
+            />
+          }
+        />
+      ) : coldStart.isError ? (
+        <LoadError error={coldStart.error} retry={() => void coldStart.refetch()} />
+      ) : (
+        <Card flush>
+          <SkeletonRows rows={4} />
+        </Card>
+      )}
       <LatestSessions org={org.id} app={app.app} />
 
       <div className="grid cols-2">

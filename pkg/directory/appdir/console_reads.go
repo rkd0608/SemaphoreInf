@@ -362,6 +362,8 @@ type ConsoleWorker struct {
 	// GPU is the latest reading from the worker's agent (ADR-107); the trend only for one worker.
 	GPU    *WorkerGPU     `json:"gpu,omitempty"`
 	Events []ConsoleEvent `json:"events,omitempty"`
+	// Launch is the worker's first launch, milestone by milestone, on detail reads only.
+	Launch *AllocationLaunch `json:"launch,omitempty"`
 }
 
 // workerPhase reduces the ledger state and the replica state to one word for the console.
@@ -467,5 +469,9 @@ func (s *Store) ConsoleWorker(ctx context.Context, token, org, app, worker strin
   SELECT replica_id FROM app_replicas WHERE agent_id=$2)) ORDER BY event_id`, org, worker)
 		return err
 	})
+	if err != nil {
+		return out, err
+	}
+	out.Launch, err = s.allocationLaunch(ctx, worker)
 	return out, err
 }

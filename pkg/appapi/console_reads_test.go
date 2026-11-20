@@ -69,6 +69,14 @@ func (f *fakeConsole) ConsoleCosts(_ context.Context, token, org, app, window st
 	return appdir.ConsoleCost{Window: window, Groups: []appdir.CostGroup{}}, nil
 }
 
+func (f *fakeConsole) ConsoleColdStart(_ context.Context, token, org, app, window string) (appdir.ConsoleColdStart, error) {
+	f.note("coldstart", org, app, window)
+	if _, ok := appdir.ConsoleWindow(window); !ok {
+		return appdir.ConsoleColdStart{}, appdir.ErrWindowInvalid
+	}
+	return appdir.ConsoleColdStart{Window: window, Steps: []appdir.ColdStartStep{}}, nil
+}
+
 func (f *fakeConsole) ConsoleCostBudget(_ context.Context, token, org, app string) (appdir.CostBudget, error) {
 	f.note("budget", org, app)
 	return appdir.CostBudget{App: app, LimitMicros: 4_500_000}, nil
@@ -132,6 +140,9 @@ func TestConsoleRoutesPassScopeAndRefuseBadQueries(t *testing.T) {
 		{"/v1/orgs/o1/costs", 200, "costs|o1||24h"},
 		{"/v1/orgs/o1/costs?app=voice&window=7d", 200, "costs|o1|voice|7d"},
 		{"/v1/orgs/o1/costs?window=2h", 400, "costs|o1||2h"},
+		{"/v1/orgs/o1/cold-start?app=voice", 200, "coldstart|o1|voice|24h"},
+		{"/v1/orgs/o1/cold-start?window=7d", 200, "coldstart|o1||7d"},
+		{"/v1/orgs/o1/cold-start?window=nope", 400, "coldstart|o1||nope"},
 		{"/v1/orgs/o1/costs/budget?app=voice", 200, "budget|o1|voice"},
 		{"/v1/orgs/o1/activity?before=13", 200, "activity|o1||xxx"},
 		// Refused before the store is asked.
@@ -245,7 +256,7 @@ func TestPgConsoleRoutesServeRealOrganizations(t *testing.T) {
 	}
 	ownerA, orgA := newOrg("console-first")
 	ownerB, _ := newOrg("console-second")
-	for _, path := range []string{"summary", "sessions", "workers", "activity", "costs", "costs/budget"} {
+	for _, path := range []string{"summary", "sessions", "workers", "activity", "costs", "costs/budget", "cold-start"} {
 		if code, _, raw := call(t, h, http.MethodGet, "/v1/orgs/"+orgA+"/"+path, ownerA, nil); code != http.StatusOK {
 			t.Fatalf("owner GET %s: %d %s", path, code, raw)
 		}

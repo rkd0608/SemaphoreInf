@@ -308,6 +308,18 @@ export const workerGpu = z.object({
 });
 export type WorkerGPU = z.infer<typeof workerGpu>;
 
+const launchMilestone = z.object({
+  name: z.string(),
+  at: time,
+  since_intent_seconds: z.number(),
+  step_seconds: z.number(),
+});
+const launch = z.object({
+  started_at: time,
+  milestones: list(launchMilestone),
+  admittable_seconds: z.number().optional(),
+});
+
 export const consoleWorker = z.object({
   id: z.string(),
   app: z.string(),
@@ -322,9 +334,26 @@ export const consoleWorker = z.object({
   release_reason: z.string().optional(),
   gpu: workerGpu.optional(),
   events: list(consoleEvent),
+  // The worker's first launch milestones, on detail reads only (ADR-102, P22-A2/A4).
+  launch: launch.nullish(),
 });
 export type ConsoleWorker = z.infer<typeof consoleWorker>;
 export const workerList = z.object({ workers: list(consoleWorker) });
+
+// Cold start by step (P22-A2/A4): launch milestones aggregated per app over a fixed window.
+export const coldStartStep = z.object({ name: z.string(), count: z.number(), p50_seconds: z.number(), p95_seconds: z.number() });
+export type ColdStartStep = z.infer<typeof coldStartStep>;
+export const consoleColdStart = z.object({
+  from: time,
+  to: time,
+  window: z.string(),
+  app: z.string().optional(),
+  launches: z.number(),
+  admittable_p50_seconds: z.number().optional(),
+  admittable_p95_seconds: z.number().optional(),
+  steps: list(coldStartStep),
+});
+export type ConsoleColdStart = z.infer<typeof consoleColdStart>;
 
 export const series = z.object({
   window: z.string(),

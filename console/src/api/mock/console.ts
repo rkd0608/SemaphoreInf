@@ -1,6 +1,6 @@
 // Demo-mode stand-ins for the console reads and live streams (ADR-102, ADR-103), derived from the
 // demo apps so the numbers agree across pages. Nothing here is real customer data.
-import type { AppStatus, ConsoleEvent, ConsoleSession, ConsoleSummary, ConsoleWorker, LogBatch, Series, SeriesWindow, SessionTiming, WorkerGPU } from "../schemas";
+import type { AppStatus, ConsoleColdStart, ConsoleEvent, ConsoleSession, ConsoleSummary, ConsoleWorker, LogBatch, Series, SeriesWindow, SessionTiming, WorkerGPU } from "../schemas";
 
 const MIN = 60_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -31,6 +31,7 @@ export interface ConsoleFixtures {
   nextEvent(apps: readonly AppStatus[]): ConsoleEvent | undefined;
   nextLogBatch(app: AppStatus): LogBatch;
   sessionPage(app: AppStatus, state: string, cursor: string): { sessions: ConsoleSession[]; next?: string };
+  coldStart(apps: readonly AppStatus[], window: string): ConsoleColdStart;
 }
 
 /** A plausible voice-agent measurement: first output in a few hundred ms, replies a little slower. */
@@ -59,6 +60,22 @@ function demoGpu(rand: () => number, load: number, devices: number, launched: nu
     t: iso(at - (89 - k) * 10_000), util_pct: util(), mem_used_mib: gpus.reduce((s, g) => s + g.mem_used_mib, 0), mem_total_mib: total * devices,
   }));
   return { sampled_at: iso(at), gpus, history };
+}
+
+/** A plausible launch: provider start, enrollment, artifact verification, then the gateway path. */
+function demoLaunch(launched: number, rand: () => number): NonNullable<ConsoleWorker["launch"]> {
+  const steps: [string, number][] = [
+    ["running", 28], ["challenge_issued", 2], ["credential_redeemed", 1], ["agent_joined", 9],
+    ["artifact_grants_issued", 3], ["artifact_verified", 7], ["replica_claimed", 5], ["admittable", 21],
+  ];
+  let at = launched;
+  let since = 0;
+  const milestones = steps.map(([name, seconds]) => {
+    at += Math.round(seconds * 1000 * (0.85 + rand() * 0.4));
+    since += seconds * (0.85 + rand() * 0.3);
+    return { name, at: iso(at), since_intent_seconds: Math.round(since * 10) / 10, step_seconds: Math.round(seconds * 10) / 10 };
+  });
+  return { started_at: iso(launched), milestones, admittable_seconds: Math.round(since * 10) / 10 };
 }
 
 function latencyOf(ended: readonly ConsoleSession[]): ConsoleSummary["latency"] {
@@ -94,6 +111,7 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
       out.push({
         id, app: app.app, revision: app.active_revision_id, phase, placement: PLACEMENTS[i % PLACEMENTS.length], slots, busy,
         launched_at: iso(launched), gpu,
+        launch: starting ? undefined : demoLaunch(launched, rand),
         events: [
           event("worker.intent", app.app, id, launched),
           event("worker.running", app.app, id, launched + 2_000),
@@ -151,6 +169,27 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
       const start = cursor === "" ? 0 : Number.parseInt(atob(cursor), 10) || 0;
       const page = all.slice(start, start + PAGE);
       return { sessions: page, next: start + PAGE < all.length ? btoa(String(start + PAGE)) : undefined };
+    },
+    coldStart(apps, window) {
+      const hours = window === "1h" ? 1 : window === "7d" ? 168 : window === "30d" ? 720 : 24;
+      const fleet = apps.flatMap(workers).filter((w) => w.phase !== "starting");
+      const launches = Math.max(1, fleet.length) * (hours <= 1 ? 1 : hours <= 24 ? 3 : hours <= 168 ? 12 : 40);
+      const rand = rng(seedOf(`cold-start/${window}/${apps.map((a) => a.app).join(",")}`));
+      const base: [string, number][] = [
+        ["running", 31], ["challenge_issued", 2], ["credential_redeemed", 1.5], ["agent_joined", 9],
+        ["artifact_grants_issued", 3], ["artifact_verified", 7], ["replica_claimed", 5], ["admittable", 22],
+      ];
+      const steps = base.map(([name, seconds]) => ({
+        name, count: launches,
+        p50_seconds: Math.round(seconds * (0.9 + rand() * 0.3) * 10) / 10,
+        p95_seconds: Math.round(seconds * (1.6 + rand() * 0.9) * 10) / 10,
+      }));
+      const total = Math.round(steps.reduce((sum, s) => sum + s.p50_seconds, 0) * 10) / 10;
+      const p95 = Math.round(steps.reduce((sum, s) => sum + s.p95_seconds, 0) * 10) / 10;
+      return {
+        from: iso(Date.now() - hours * 3_600_000), to: iso(Date.now()), window,
+        launches, admittable_p50_seconds: total, admittable_p95_seconds: p95, steps,
+      };
     },
     summary(apps) {
       const all = apps.flatMap(workers);

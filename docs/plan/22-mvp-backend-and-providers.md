@@ -97,8 +97,13 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     404 on every read, anonymous 401, keys without `apps:read` 403; 122 sessions and their
     events page without repeats or gaps; worker phases; series buckets, scope, re-sent
     batches and an injection attempt against the dev ClickHouse. Open: numbers the approved
-    mockup adds (A0), cold start by step, first output and latency (A4), cost (A5), and the
-    local stack passing `--clickhouse-url`.
+    mockup adds (A0), first output and latency (A4), cost (A5), and the local stack passing
+    `--clickhouse-url`.
+  - **Cold start by step added, 2026-11-20** ([ADR-109](../adr/0109-cold-start-by-step.md),
+    [report](../verification/local-cold-start-by-step.md)): `GET /v1/orgs/{org}/cold-start`
+    aggregates the launch milestones already recorded in the allocation and replica timelines
+    per step with nearest-rank medians; the worker detail carries the same milestones. Open:
+    the local stack passing `--clickhouse-url`.
 - [x] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
   and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
   dropped stream resumes without gaps.
@@ -131,6 +136,11 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     parsing; GPU store, history bound and fencing; the agent loop; console schemas and
     formatting. Open: cold start by step; the acceptance run against a load client on real
     GPUs (needs an approved live run).
+  - **Cold start by step added, 2026-11-20** ([ADR-109](../adr/0109-cold-start-by-step.md),
+    [report](../verification/local-cold-start-by-step.md)): launch milestones from the existing
+    allocation and replica timelines, aggregated per step with nearest-rank medians and shown on
+    the app Overview and worker detail. Open: the acceptance run against a load client on real
+    GPUs.
 - [ ] **P22-A5 — Cost.** Each worker's billed time at its profile price, split across the
   session-minutes it served, with the rest shown as idle warm cost; budgets with alerts.
   Acceptance: cost per session-minute and idle cost add up to the providers' billed time.
@@ -281,6 +291,10 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     Replace (C1). Open: running the live contract test against a seeded local stack.
   - **A4 screens added, 2026-11-20:** First reply KPI (median, 95th percentile, 6-hour trend),
     session Timing card, GPU use column and GPU KPIs; cold start by step still waits.
+  - **Cold start and spend screens added, 2026-11-20:** Cold start card on the app Overview
+    (24h/7d, step medians and p95, admittable p50) and on worker detail; spend tiles, cost by
+    app and revision and the budget meter on Usage. Open: Drain and Replace (C1) and the
+    seeded-stack browser tests.
 
 ## Order
 

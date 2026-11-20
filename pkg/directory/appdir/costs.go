@@ -28,6 +28,8 @@ const (
 var (
 	ErrCostWindowInvalid = errors.New("appdir: cost requires a known window of at most 31 days")
 	ErrCostBudgetInvalid = errors.New("appdir: a budget needs a positive limit and an alert percentage from 1 to 100")
+	// ErrWindowInvalid is an unknown preset for a windowed console read.
+	ErrWindowInvalid = errors.New("appdir: unknown console window")
 )
 
 // costWindows are the fixed presets the console and CLI share with the usage report.
@@ -44,6 +46,9 @@ func CostWindow(name string) (time.Duration, bool) {
 	d, ok := costWindows[name]
 	return d, ok
 }
+
+// ConsoleWindow reports one fixed preset shared by the console's windowed reads.
+func ConsoleWindow(name string) (time.Duration, bool) { return CostWindow(name) }
 
 // CostTotals is one scope's attributed cost in integer micro-units of the operator's currency.
 type CostTotals struct {
