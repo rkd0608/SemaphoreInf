@@ -82,7 +82,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     1,234-event outbox shipped through a refusing proxy by two racing shippers with equal
     counts. Open: the acceptance's local load run, and
     waiting, refused and deployment events (they come with A4 and the deployment work).
-- [ ] **P22-A2 — Console read API.** Scoped endpoints for the screens: organization and app
+- [x] **P22-A2 — Console read API.** Scoped endpoints for the screens: organization and app
   summaries, time series windows, session list and timeline, fleet list and worker timeline,
   activity, cold start by step. Acceptance: every number on the approved mockup comes from
   one endpoint; a viewer of one organization never reads another's.
@@ -96,14 +96,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     answers 503 when ClickHouse is absent or failing. Tests: another organization's owner gets
     404 on every read, anonymous 401, keys without `apps:read` 403; 122 sessions and their
     events page without repeats or gaps; worker phases; series buckets, scope, re-sent
-    batches and an injection attempt against the dev ClickHouse. Open: numbers the approved
-    mockup adds (A0), first output and latency (A4), cost (A5), and the local stack passing
-    `--clickhouse-url`.
+    batches and an injection attempt against the dev ClickHouse. The mockup's remaining numbers
+    were added later: first output and latency (A4), cold start (ADR-109), and cost (A5); their
+    own live acceptance stays with those items.
   - **Cold start by step added, 2026-11-20** ([ADR-109](../adr/0109-cold-start-by-step.md),
     [report](../verification/local-cold-start-by-step.md)): `GET /v1/orgs/{org}/cold-start`
     aggregates the launch milestones already recorded in the allocation and replica timelines
-    per step with nearest-rank medians; the worker detail carries the same milestones. Open:
-    the local stack passing `--clickhouse-url`.
+    per step with nearest-rank medians; the worker detail carries the same milestones.
+  - **Local stack with ClickHouse, 2026-11-20** ([report](../verification/local-stack-clickhouse.md)):
+    the Plan 20 stack starts a per-run ClickHouse 24 service and passes `--clickhouse-url` and
+    the credential to both the API and the controller; `stack.py check` reaches ready and tears
+    down with nothing left. Together with cold start, A4 timings and A5 cost, every mockup number
+    now has an endpoint and the stack runs it. Ticked.
 - [x] **P22-A3 — Live stream.** Server-sent events from the outbox, filtered by organization
   and role, resumable after a reconnect. Acceptance: a state change appears within 2 s; a
   dropped stream resumes without gaps.
@@ -292,11 +296,13 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     requires every `infra/migrations/*.sql` (except the three pre-directory engine migrations)
     to be in `defaultAppMigrations`, in order. golangci-lint and ruff stay at their pinned
     versions. Locally: the YAML parses; the full race suite with both stores, the Docker
-    lifecycle tests and the console job commands pass. The first remote run had the console job
-    green and the ClickHouse service healthy; it was red on pre-existing findings (repo-wide
-    `golangci-lint` errcheck/depguard debt, `ruff` in `apps/echo` and engine tests, the coverage
-    gate, and a validation-probe regression), and on the compiled-load burst noted above. Open:
-    clear that debt and observe a green run; MinIO tests remain opt-in.
+    lifecycle tests and the console job commands pass. The repo-wide Go lint (65 findings) and
+    ruff (117 findings) were cleared at the call sites, and the zsh-only onboarding prompt test
+    now skips on a host without zsh. The first remote run had the console job green and the
+    ClickHouse service healthy; its remaining red job is the coverage gate, a long-standing
+    shortfall (several packages have been below the plan 08 floors since before Plan 22), plus
+    the compiled-load fixture now kept opt-in. Open: decide the coverage policy (write the missing
+    tests or change the floor in its own ADR) and observe a green run; MinIO tests remain opt-in.
 
 ### D — Console screens (after the mockup is approved)
 

@@ -36,16 +36,18 @@ python -c "yaml.safe_load(open('.github/workflows/ci.yml'))"        # jobs: go-b
 
 ## Limits
 
-- The first remote run for the new lane (44826246321 on `380dea5`) had the **console job green**,
-  the ClickHouse service healthy, and the Go test step failing only at
-  `TestPgScopedSessionGrantsAcrossGateways`: with `SEMA_TEST_APP_BINARY` set, its two-session
-  burst got two admissions (`CapacityRetries: 1`) instead of the asserted refusal, because the
-  load client retries a refusal by design (ADR-090). That fixture is now opt-in; stabilizing its
-  expectation is a separate hygiene item.
-- The same run was red for pre-existing debt: repo-wide `golangci-lint` errcheck/depguard
-  findings in older test files and helpers, `ruff` findings in `apps/echo/server.py` and engine
-  tests, a coverage-gate shortfall, and a validation-probe regression in `wave2-integration`.
-  The lane needs that debt cleared (or explicitly scoped) before it can be green.
+- Lint and format are clean repo-wide now: `golangci-lint` 65 findings → 0 (checked errors at
+  each call site, three lowercase error strings, three De Morgan rewrites, scoped exception for
+  three test fixtures), `ruff` 117 → 0 (pytest fixture imports in engine tests and the example
+  app's docstring/line-length rules are scoped, one `isinstance` union), and
+  `ruff format --check` passes. The zsh-only onboarding prompt test now skips on a host without
+  zsh; that was the `wave2-integration` failure.
+- The lane is still red on the **coverage gate**, a long-standing shortfall: `agent` 67.4%,
+  `appapi` 60.8%, `appartifact` 32.4%, `appauth` 0%, several provider packages 0–74%, against
+  the plan 08 floors (75%; 85% for directory/placement/metering). That is a coverage program or
+  an explicit policy decision, not a lane defect; it was red before this piece.
+- The compiled-load fixture stays opt-in: its two-session burst asserts one refusal, but the
+  client retries a refusal by design (ADR-090), so the outcome depends on queue timing.
 - MinIO-backed artifact tests remain opt-in (`SEMA_TEST_MINIO`), as ADR-111 records.
 - CI covers Linux only; the macOS-specific evidence (Keychain, local Docker) stays in the dated
   local reports.

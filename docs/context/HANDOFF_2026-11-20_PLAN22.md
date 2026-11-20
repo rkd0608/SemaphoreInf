@@ -16,7 +16,7 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 |---|---|---|---|
 | A0 mockup | b1d73cb | ticked | — (approved by the user 2026-11-20) |
 | A1 outbox + ClickHouse | 46332f6 | open | Local load run: ClickHouse counts equal Postgres settled sessions and allocations exactly; ClickHouse down a minute loses nothing. Waiting, refused and deployment events. |
-| A2 console read API | 3d9a061 | open | Local stack passing `--clickhouse-url`; cold start and cost are built. |
+| A2 console read API | 3d9a061 | ticked | — (mockup numbers all served; stack runs with ClickHouse) |
 | A3 live event stream | 8250cd5 | ticked | — |
 | A4 measurements | 3de2c5e | open | Acceptance run against a load client on real GPUs (needs approval); cold start by step is built. |
 | A5 cost | 8a836c5 | open | Reconciling against a real provider invoice and the load run on real GPUs (needs approval). |

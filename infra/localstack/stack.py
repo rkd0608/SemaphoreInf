@@ -55,6 +55,7 @@ PORTS = {
     "gateway-b": 8082,
     "edge": 8443,
     "postgres": 55432,
+    "clickhouse": 8124,
     "minio": 9200,
     "minio-console": 9201,
     "registry": 5001,
@@ -143,11 +144,17 @@ class Stack:
         self.admin_token = secrets.token_hex(32)
         self.turn_token = secrets.token_hex(32)
         self.pg_password = secrets.token_hex(16)
+        self.clickhouse_password = secrets.token_hex(16)
         self.minio_user, self.minio_password = "sema" + secrets.token_hex(4), secrets.token_hex(20)
         self.app_key, self.org_key = secrets.token_hex(32), secrets.token_hex(32)
         self.started = False
 
     # -- helpers ----------------------------------------------------------------------------
+    @property
+    def clickhouse_url(self):
+        """The run's ClickHouse HTTP endpoint."""
+        return f"http://127.0.0.1:{PORTS['clickhouse']}"
+
     @property
     def dsn(self):
         """The platform's PostgreSQL connection string."""
@@ -159,6 +166,7 @@ class Stack:
             **os.environ,
             "SEMA_LOCAL_PROJECT": self.project,
             "SEMA_LOCAL_PG_PASSWORD": self.pg_password,
+            "SEMA_LOCAL_CLICKHOUSE_PASSWORD": self.clickhouse_password,
             "SEMA_LOCAL_HOSTNAME": HOSTNAME,
             "SEMA_LOCAL_GATEWAYS": " ".join(
                 f"host.docker.internal:{PORTS[g]}" for g in ("gateway-a", "gateway-b")
@@ -293,8 +301,8 @@ class Stack:
         )
         self.certificates()
         self.prometheus_config()
-        log("starting PostgreSQL and the registry")
-        self.compose("up", "-d", "--wait", "postgres", "registry")
+        log("starting PostgreSQL, ClickHouse and the registry")
+        self.compose("up", "-d", "--wait", "postgres", "clickhouse", "registry")
         self.minio()
         log("applying migrations")
         quiet([self.bin, "migrate"], cwd=ROOT, env=self.service_env())
@@ -474,6 +482,8 @@ class Stack:
             SEMA_WORKER_LOCAL_IDENTITY="1",
             SEMA_WORKER_INGRESS_CA_CERT=str(ingress / "ca/ca.pem"),
             SEMA_WORKER_INGRESS_CA_KEY=str(ingress / "ca/ca-key.pem"),
+            SEMA_CLICKHOUSE_USER="sema",
+            SEMA_CLICKHOUSE_PASSWORD=self.clickhouse_password,
         )
         log("starting the API")
         self.start(
@@ -482,6 +492,10 @@ class Stack:
             "--listen",
             f"127.0.0.1:{PORTS['api']}",
             "--hosted-organizations",
+            "--clickhouse-url",
+            self.clickhouse_url,
+            "--clickhouse-database",
+            "sema",
             "--metrics-listen",
             f"127.0.0.1:{METRICS['api']}",
             env=api_env,
@@ -543,13 +557,21 @@ class Stack:
             self.run_id,
             "--provider",
             "local",
+            "--clickhouse-url",
+            self.clickhouse_url,
+            "--clickhouse-database",
+            "sema",
             "--work-dir",
             str(self.dir / "workers"),
             "--max-allocations",
             "4",
             "--metrics-listen",
             f"127.0.0.1:{METRICS['controller']}",
-            env=self.service_env(SEMA_API_URL=self.api_url),
+            env=self.service_env(
+                SEMA_API_URL=self.api_url,
+                SEMA_CLICKHOUSE_USER="sema",
+                SEMA_CLICKHOUSE_PASSWORD=self.clickhouse_password,
+            ),
         )
         self.wait(
             "platform metrics",
