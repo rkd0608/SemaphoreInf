@@ -20,6 +20,14 @@ export function formatMinuteTotal(minutes: number): string {
   return minutes.toLocaleString("en-US", { maximumFractionDigits: minutes < 100 ? 1 : 0 });
 }
 
+/** A gateway measurement (ADR-107): milliseconds under a second, then seconds. */
+export function formatLatency(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return EMPTY;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
+  const sec = ms / 1000;
+  return sec < 10 ? `${sec.toFixed(1)} s` : `${Math.round(sec)} s`;
+}
+
 export function formatPercent(ratio: number | null | undefined): string {
   if (ratio === null || ratio === undefined || Number.isNaN(ratio)) return EMPTY;
   const pct = ratio * 100;

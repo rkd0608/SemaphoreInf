@@ -60,8 +60,22 @@ type ConsoleSummary struct {
 	} `json:"sessions"`
 	Workers     map[string]int `json:"workers"`
 	AppsServing int            `json:"apps_serving"`
-	At          time.Time      `json:"at"`
+	// Latency is measured by the gateways over the last 15 minutes (ADR-107); nil fields mean no
+	// session produced the measure in that window.
+	Latency ConsoleLatency `json:"latency"`
+	At      time.Time      `json:"at"`
 }
+
+// ConsoleLatency summarizes gateway measurements across recent sessions.
+type ConsoleLatency struct {
+	FirstOutputP50MS *float64 `json:"first_output_p50_ms,omitempty"`
+	FirstOutputP95MS *float64 `json:"first_output_p95_ms,omitempty"`
+	ReplyP50MS       *float64 `json:"reply_p50_ms,omitempty"`
+	Sessions         int      `json:"sessions"`
+}
+
+// latencyWindow is how far back the summary's latency looks.
+const latencyWindow = "interval '15 minutes'"
 
 // ConsoleScope authorizes an organization read and returns the app it is held to ("" for all).
 func (s *Store) ConsoleScope(ctx context.Context, token, org, app string) (string, error) {
@@ -99,6 +113,17 @@ FROM app_sessions WHERE tenant_id=$1 AND ($2='' OR app=$2) AND state<>'ended'`, 
 			Scan(&out.Sessions.Waiting, &out.Sessions.Connected, &out.At); err != nil {
 			return err
 		}
+		if err := tx.QueryRow(ctx, `
+SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY first_output_ms),
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY first_output_ms),
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY reply_p50_ms),
+       count(first_output_ms)::int
+FROM app_sessions
+WHERE tenant_id=$1 AND ($2='' OR app=$2) AND admitted_at > clock_timestamp() - `+latencyWindow+`
+  AND (first_output_ms IS NOT NULL OR reply_p50_ms IS NOT NULL)`, org, scoped).
+			Scan(&out.Latency.FirstOutputP50MS, &out.Latency.FirstOutputP95MS, &out.Latency.ReplyP50MS, &out.Latency.Sessions); err != nil {
+			return err
+		}
 		workers, err := consoleWorkers(ctx, tx, org, scoped, "")
 		if err != nil {
 			return err
@@ -121,17 +146,31 @@ FROM app_sessions WHERE tenant_id=$1 AND ($2='' OR app=$2) AND state<>'ended'`, 
 
 // ConsoleSession is one session as the console shows it.
 type ConsoleSession struct {
-	ID         string         `json:"id"`
-	App        string         `json:"app"`
-	Revision   string         `json:"revision,omitempty"`
-	Worker     string         `json:"worker,omitempty"`
-	State      string         `json:"state"`
-	AdmittedAt time.Time      `json:"admitted_at"`
-	StartedAt  *time.Time     `json:"started_at,omitempty"`
-	EndedAt    *time.Time     `json:"ended_at,omitempty"`
-	EndReason  string         `json:"end_reason,omitempty"`
-	Moved      bool           `json:"moved"`
-	Events     []ConsoleEvent `json:"events,omitempty"`
+	ID         string     `json:"id"`
+	App        string     `json:"app"`
+	Revision   string     `json:"revision,omitempty"`
+	Worker     string     `json:"worker,omitempty"`
+	State      string     `json:"state"`
+	AdmittedAt time.Time  `json:"admitted_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	EndReason  string     `json:"end_reason,omitempty"`
+	Moved      bool       `json:"moved"`
+	// Timing is the gateway's measurement (ADR-107), present once the app has answered.
+	Timing *SessionMeasures `json:"timing,omitempty"`
+	Events []ConsoleEvent   `json:"events,omitempty"`
+}
+
+// SessionMeasures is one session's gateway measurement, as stored.
+type SessionMeasures struct {
+	FirstOutputMS   *int  `json:"first_output_ms,omitempty"`
+	FirstResponseMS *int  `json:"first_response_ms,omitempty"`
+	Replies         *int  `json:"replies,omitempty"`
+	ReplyP50MS      *int  `json:"reply_p50_ms,omitempty"`
+	ReplyP95MS      *int  `json:"reply_p95_ms,omitempty"`
+	ReplyMaxMS      *int  `json:"reply_max_ms,omitempty"`
+	MaxStallMS      *int  `json:"max_stall_ms,omitempty"`
+	ReplyMS         []int `json:"reply_ms,omitempty"`
 }
 
 // ConsoleSessionPage is a newest-first page; Next is the cursor for the following page.
@@ -164,15 +203,30 @@ func ParseSessionCursor(text string) (time.Time, string, error) {
 }
 
 const consoleSessionColumns = `session_id, app, COALESCE(org_revision_id,''), COALESCE(allocation_id, replica_agent.agent_id, ''),
-state, admitted_at, started_at, ended_at, COALESCE(end_reason,''), rerouted_from IS NOT NULL`
+state, admitted_at, started_at, ended_at, COALESCE(end_reason,''), rerouted_from IS NOT NULL,
+first_output_ms, first_response_ms, replies, reply_p50_ms, reply_p95_ms, reply_max_ms, max_stall_ms, reply_ms`
 
 const consoleSessionFrom = `app_sessions
 LEFT JOIN LATERAL (SELECT agent_id FROM app_replicas r WHERE r.replica_id=app_sessions.replica_id) replica_agent ON true`
 
 func scanConsoleSession(row pgx.Row) (ConsoleSession, error) {
 	var c ConsoleSession
-	err := row.Scan(&c.ID, &c.App, &c.Revision, &c.Worker, &c.State, &c.AdmittedAt, &c.StartedAt, &c.EndedAt, &c.EndReason, &c.Moved)
-	return c, err
+	var m SessionMeasures
+	var replies []byte
+	err := row.Scan(&c.ID, &c.App, &c.Revision, &c.Worker, &c.State, &c.AdmittedAt, &c.StartedAt, &c.EndedAt, &c.EndReason, &c.Moved,
+		&m.FirstOutputMS, &m.FirstResponseMS, &m.Replies, &m.ReplyP50MS, &m.ReplyP95MS, &m.ReplyMaxMS, &m.MaxStallMS, &replies)
+	if err != nil {
+		return c, err
+	}
+	if len(replies) > 0 {
+		if err := json.Unmarshal(replies, &m.ReplyMS); err != nil {
+			return c, fmt.Errorf("session %s reply times: %w", c.ID, err)
+		}
+	}
+	if m.FirstOutputMS != nil || m.Replies != nil {
+		c.Timing = &m
+	}
+	return c, nil
 }
 
 // ConsoleSessions lists sessions newest first. state is "live", "ended" or "" for both.
@@ -294,18 +348,20 @@ func (s *Store) ConsoleActivity(ctx context.Context, token, org, app string, bef
 
 // ConsoleWorker is one worker (an allocation) and the replica it serves.
 type ConsoleWorker struct {
-	ID            string         `json:"id"`
-	App           string         `json:"app"`
-	Revision      string         `json:"revision,omitempty"`
-	Phase         string         `json:"phase"`
-	Profile       string         `json:"profile,omitempty"`
-	Placement     string         `json:"placement,omitempty"`
-	Slots         int            `json:"slots"`
-	Busy          int            `json:"busy"`
-	LaunchedAt    time.Time      `json:"launched_at"`
-	StoppedAt     *time.Time     `json:"stopped_at,omitempty"`
-	ReleaseReason string         `json:"release_reason,omitempty"`
-	Events        []ConsoleEvent `json:"events,omitempty"`
+	ID            string     `json:"id"`
+	App           string     `json:"app"`
+	Revision      string     `json:"revision,omitempty"`
+	Phase         string     `json:"phase"`
+	Profile       string     `json:"profile,omitempty"`
+	Placement     string     `json:"placement,omitempty"`
+	Slots         int        `json:"slots"`
+	Busy          int        `json:"busy"`
+	LaunchedAt    time.Time  `json:"launched_at"`
+	StoppedAt     *time.Time `json:"stopped_at,omitempty"`
+	ReleaseReason string     `json:"release_reason,omitempty"`
+	// GPU is the latest reading from the worker's agent (ADR-107); the trend only for one worker.
+	GPU    *WorkerGPU     `json:"gpu,omitempty"`
+	Events []ConsoleEvent `json:"events,omitempty"`
 }
 
 // workerPhase reduces the ledger state and the replica state to one word for the console.
@@ -345,11 +401,13 @@ func consoleWorkers(ctx context.Context, tx pgx.Tx, org, app, worker string) ([]
 	rows, err := tx.Query(ctx, `
 SELECT a.allocation_id, a.app, COALESCE(a.org_revision_id,''), a.state, a.profile_id, a.placement,
        a.created_at, a.released_at, a.release_reason,
-       COALESCE(r.state,''), COALESCE(r.capacity,0), COALESCE(r.held,0), r.suspect_at IS NOT NULL
+       COALESCE(r.state,''), COALESCE(r.capacity,0), COALESCE(r.held,0), r.suspect_at IS NOT NULL,
+       g.sampled_at, g.gpus, CASE WHEN $3<>'' THEN g.history END
 FROM app_allocations a
 LEFT JOIN LATERAL (
   SELECT state, capacity, held, suspect_at FROM app_replicas
   WHERE agent_id=a.allocation_id ORDER BY updated_at DESC LIMIT 1) r ON true
+LEFT JOIN app_worker_gpu g ON g.allocation_id=a.allocation_id AND a.state IN ('running','unknown')
 WHERE a.org_id=$1 AND ($2='' OR a.app=$2) AND ($3='' OR a.allocation_id=$3)
   AND ($3<>'' OR a.state IN ('intent','running','unknown','terminating')
        OR a.updated_at > clock_timestamp() - make_interval(secs => $4::float8))
@@ -363,8 +421,14 @@ ORDER BY a.created_at DESC LIMIT 500`, org, app, worker, consoleStoppedWindow.Se
 		var w ConsoleWorker
 		var ledger, replica string
 		var suspect bool
+		var sampled *time.Time
+		var gpus, history []byte
 		if err := rows.Scan(&w.ID, &w.App, &w.Revision, &ledger, &w.Profile, &w.Placement, &w.LaunchedAt,
-			&w.StoppedAt, &w.ReleaseReason, &replica, &w.Slots, &w.Busy, &suspect); err != nil {
+			&w.StoppedAt, &w.ReleaseReason, &replica, &w.Slots, &w.Busy, &suspect, &sampled, &gpus, &history); err != nil {
+			return nil, err
+		}
+		var err error
+		if w.GPU, err = scanWorkerGPU(sampled, gpus, history); err != nil {
 			return nil, err
 		}
 		w.Phase = workerPhase(ledger, replica, w.Busy, suspect)

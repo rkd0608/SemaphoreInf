@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/gateway"
 	"github.com/semaphoreinf/platform/pkg/telemetry"
 )
 
@@ -63,3 +65,28 @@ func followReplicaOutput(ctx context.Context, replica appcontrol.ManagedReplica,
 		emit(incarnation, appdir.LogLine{At: l.At, Stream: l.Stream, Text: l.Text})
 	})
 }
+
+// sampleHostGPUs reads this worker's devices for its agent (ADR-107).
+func sampleHostGPUs(ctx context.Context) ([]appdir.GPUReading, error) {
+	readings, err := agent.SampleGPUs(ctx, "nvidia-smi")
+	if errors.Is(err, agent.ErrNoGPUTool) {
+		return nil, fmt.Errorf("%w: %v", appdir.ErrNoGPUs, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]appdir.GPUReading, len(readings))
+	for i, r := range readings {
+		out[i] = appdir.GPUReading(r)
+	}
+	return out, nil
+}
+
+// The prepared worker's API client carries GPU samples (ADR-107).
+var (
+	_ appdir.GPUSampleDirectory = (*appapi.AgentClient)(nil)
+	_ appdir.GPUSampleDirectory = (*appapi.PreparedWorkerClient)(nil)
+)
+
+// The durable gateway keeps its per-session measurements in the directory (ADR-107).
+var _ gateway.AppTimingAuthority = (*appdir.Gateway)(nil)

@@ -105,6 +105,13 @@ func (c *AgentClient) Transition(ctx context.Context, m appdir.Member, replicaID
 	return c.do(ctx, "transition", agentRequest{Member: m, ReplicaID: replicaID, From: from, To: to}, nil)
 }
 
+// PutGPUSample sends the worker's GPU reading (ADR-107).
+func (c *AgentClient) PutGPUSample(ctx context.Context, m appdir.Member, gpus []appdir.GPUReading) (appdir.GPUSampleResult, error) {
+	var out appdir.GPUSampleResult
+	err := c.do(ctx, "gpu_sample", agentRequest{Member: m, GPUs: gpus}, &out)
+	return out, err
+}
+
 // PutLogBatch sends followed output (ADR-103).
 func (c *AgentClient) PutLogBatch(ctx context.Context, m appdir.Member, b appdir.LogBatch) (appdir.LogBatchResult, error) {
 	var out appdir.LogBatchResult

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useSessions, useTraffic, useUsage } from "../../api/hooks";
-import { SessionsChart } from "../../components/live-panels";
+import { FirstReplyKpi, SessionsChart } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
 import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { byRevision, EndReasons, Ranked, revisionLabel, UsageKpis, UsageTrend } from "../../components/usage-panels";
@@ -77,6 +77,7 @@ export function AppOverview() {
             </div>
           }
         />
+        <FirstReplyKpi org={org.id} app={app.app} />
       </div>
 
       <SessionsChart org={org.id} app={app.app} />

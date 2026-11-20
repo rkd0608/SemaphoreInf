@@ -28,3 +28,23 @@ describe("schemas", () => {
     for (const row of state.sessions[org]!.slice(0, 50)) s.usageSession.parse(row);
   });
 });
+
+describe("gateway measurements (ADR-107)", () => {
+  it("reads summary latency, and an older server without it", () => {
+    const base = { sessions: { waiting: 0, connected: 1 }, workers: {}, apps_serving: 1, at: "2026-11-20T12:00:00Z" };
+    expect(s.consoleSummary.parse({ ...base, latency: { first_output_p50_ms: 310, first_output_p95_ms: 820, reply_p50_ms: 400, sessions: 12 } }).latency.first_output_p50_ms).toBe(310);
+    expect(s.consoleSummary.parse(base).latency).toEqual({ sessions: 0 });
+  });
+  it("reads a session's timing and leaves it absent when unmeasured", () => {
+    const base = { id: "s1", app: "voice", state: "ended", admitted_at: "2026-11-20T12:00:00Z", moved: false };
+    const timed = s.consoleSession.parse({ ...base, timing: { first_output_ms: 280, replies: 3, reply_ms: [300, 410, 520], max_stall_ms: 1200 } });
+    expect(timed.timing?.reply_ms).toEqual([300, 410, 520]);
+    expect(s.consoleSession.parse(base).timing).toBeUndefined();
+  });
+  it("reads series medians with nulls for buckets nobody measured", () => {
+    const parsed = s.series.parse({ window: "1h", step_seconds: 60, buckets: ["2026-11-20T12:00:00Z"], counts: {}, latency: { first_output_p50_ms: [null], reply_p50_ms: [410] } });
+    expect(parsed.latency.first_output_p50_ms).toEqual([null]);
+    expect(s.series.parse({ window: "1h", step_seconds: 60, buckets: [], counts: {} }).latency).toEqual({});
+  });
+});
+

@@ -207,6 +207,16 @@ export const consoleSummary = z.object({
   sessions: z.object({ waiting: z.number(), connected: z.number() }),
   workers: z.record(z.string(), z.number()).nullish().transform((v) => v ?? {}),
   apps_serving: z.number(),
+  // Medians over sessions that ended in the last 15 minutes (ADR-107); absent from older servers.
+  latency: z
+    .object({
+      first_output_p50_ms: z.number().optional(),
+      first_output_p95_ms: z.number().optional(),
+      reply_p50_ms: z.number().optional(),
+      sessions: z.number(),
+    })
+    .optional()
+    .transform((v) => v ?? { sessions: 0 }),
   at: time,
 });
 export type ConsoleSummary = z.infer<typeof consoleSummary>;
@@ -222,11 +232,42 @@ export const consoleSession = z.object({
   ended_at: time.optional(),
   end_reason: z.string().optional(),
   moved: z.boolean(),
+  // What the gateway measured (ADR-107); absent until the session's first output.
+  timing: z
+    .object({
+      first_output_ms: z.number().optional(),
+      first_response_ms: z.number().optional(),
+      replies: z.number().optional(),
+      reply_p50_ms: z.number().optional(),
+      reply_p95_ms: z.number().optional(),
+      reply_max_ms: z.number().optional(),
+      max_stall_ms: z.number().optional(),
+      reply_ms: list(z.number()),
+    })
+    .optional(),
   events: list(consoleEvent),
 });
+export type SessionTiming = NonNullable<z.infer<typeof consoleSession>["timing"]>;
 export type ConsoleSession = z.infer<typeof consoleSession>;
 export const sessionPage = z.object({ sessions: list(consoleSession), next: z.string().optional() });
 export type SessionPage = z.infer<typeof sessionPage>;
+
+// The latest GPU reading from a worker's agent, with a short trend on the worker read (ADR-107).
+export const gpuReading = z.object({
+  index: z.number(),
+  name: z.string(),
+  util_pct: z.number(),
+  mem_used_mib: z.number(),
+  mem_total_mib: z.number(),
+  temp_c: z.number().optional(),
+  power_w: z.number().optional(),
+});
+export const workerGpu = z.object({
+  sampled_at: time,
+  gpus: list(gpuReading),
+  history: list(z.object({ t: time, util_pct: z.number(), mem_used_mib: z.number(), mem_total_mib: z.number() })),
+});
+export type WorkerGPU = z.infer<typeof workerGpu>;
 
 export const consoleWorker = z.object({
   id: z.string(),
@@ -240,6 +281,7 @@ export const consoleWorker = z.object({
   launched_at: time,
   stopped_at: time.optional(),
   release_reason: z.string().optional(),
+  gpu: workerGpu.optional(),
   events: list(consoleEvent),
 });
 export type ConsoleWorker = z.infer<typeof consoleWorker>;
@@ -250,6 +292,7 @@ export const series = z.object({
   step_seconds: z.number(),
   buckets: list(time),
   counts: z.record(z.string(), list(z.number())),
+  latency: z.record(z.string(), list(z.number().nullable())).nullish().transform((v) => v ?? {}),
 });
 export type Series = z.infer<typeof series>;
 export type SeriesWindow = "1h" | "6h" | "24h" | "7d";

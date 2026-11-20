@@ -1,6 +1,6 @@
 // Demo-mode stand-ins for the console reads and live streams (ADR-102, ADR-103), derived from the
 // demo apps so the numbers agree across pages. Nothing here is real customer data.
-import type { AppStatus, ConsoleEvent, ConsoleSession, ConsoleSummary, ConsoleWorker, LogBatch, Series, SeriesWindow } from "../schemas";
+import type { AppStatus, ConsoleEvent, ConsoleSession, ConsoleSummary, ConsoleWorker, LogBatch, Series, SeriesWindow, SessionTiming, WorkerGPU } from "../schemas";
 
 const MIN = 60_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -33,6 +33,41 @@ export interface ConsoleFixtures {
   sessionPage(app: AppStatus, state: string, cursor: string): { sessions: ConsoleSession[]; next?: string };
 }
 
+/** A plausible voice-agent measurement: first output in a few hundred ms, replies a little slower. */
+function demoTiming(rand: () => number, live: boolean): SessionTiming {
+  const replies = Array.from({ length: 3 + Math.floor(rand() * (live ? 6 : 14)) }, () => Math.round(300 + rand() * 260 + (rand() < 0.1 ? 900 : 0)));
+  const sorted = [...replies].sort((a, b) => a - b);
+  const rank = (p: number): number | undefined => sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
+  const first = Math.round(220 + rand() * 180);
+  return {
+    first_output_ms: first, first_response_ms: first + Math.round(rand() * 40), replies: replies.length,
+    reply_p50_ms: rank(0.5), reply_p95_ms: rank(0.95), reply_max_ms: sorted[sorted.length - 1],
+    max_stall_ms: Math.round(900 + rand() * 2400), reply_ms: replies,
+  };
+}
+
+/** A plausible GPU reading: use follows the share of busy slots; memory holds the model. */
+function demoGpu(rand: () => number, load: number, devices: number, launched: number): WorkerGPU {
+  const util = (): number => Math.min(100, Math.max(0, Math.round(8 + load * 78 + (rand() - 0.5) * 14)));
+  const total = 81_559;
+  const gpus = Array.from({ length: devices }, (_, index) => ({
+    index, name: "NVIDIA H100 80GB HBM3", util_pct: util(), mem_used_mib: Math.round(total * (0.52 + load * 0.3)), mem_total_mib: total,
+    temp_c: Math.round(38 + load * 30), power_w: Math.round(90 + load * 520),
+  }));
+  const at = Math.max(launched + 80_000, Date.now() - 4_000);
+  const history = Array.from({ length: 90 }, (_, k) => ({
+    t: iso(at - (89 - k) * 10_000), util_pct: util(), mem_used_mib: gpus.reduce((s, g) => s + g.mem_used_mib, 0), mem_total_mib: total * devices,
+  }));
+  return { sampled_at: iso(at), gpus, history };
+}
+
+function latencyOf(ended: readonly ConsoleSession[]): ConsoleSummary["latency"] {
+  const firsts = ended.flatMap((x) => (x.timing?.first_output_ms === undefined ? [] : [x.timing.first_output_ms])).sort((a, b) => a - b);
+  const replies = ended.flatMap((x) => (x.timing?.reply_p50_ms === undefined ? [] : [x.timing.reply_p50_ms])).sort((a, b) => a - b);
+  const at = (xs: readonly number[], p: number): number | undefined => xs[Math.max(0, Math.ceil(p * xs.length) - 1)];
+  return { first_output_p50_ms: at(firsts, 0.5), first_output_p95_ms: at(firsts, 0.95), reply_p50_ms: at(replies, 0.5), sessions: firsts.length };
+}
+
 export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures {
   let eventId = 1_000;
   let logTick = 0;
@@ -55,9 +90,10 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
       open -= busy;
       const launched = now - (starting ? 40_000 : Math.floor(20 + rand() * 300) * MIN);
       const phase = starting ? "starting" : busy === 0 ? "idle" : "ready";
+      const gpu = starting ? undefined : demoGpu(rand, busy / Math.max(slots, 1), i % 3 === 0 ? 2 : 1, launched);
       out.push({
         id, app: app.app, revision: app.active_revision_id, phase, placement: PLACEMENTS[i % PLACEMENTS.length], slots, busy,
-        launched_at: iso(launched),
+        launched_at: iso(launched), gpu,
         events: [
           event("worker.intent", app.app, id, launched),
           event("worker.running", app.app, id, launched + 2_000),
@@ -89,12 +125,13 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
       const events = [event("session.admitted", app.app, id, admitted, { replica: worker })];
       if (!waiting) events.push(event("session.connected", app.app, id, started));
       if (moved) events.push(event("session.moved", app.app, id, started + 90_000, { from: "replica-old", to: worker }));
-      if (ended !== undefined) events.push(event("session.ended", app.app, id, ended, { reason }));
+      const timing = waiting ? undefined : demoTiming(rand, live);
+      if (ended !== undefined) events.push(event("session.ended", app.app, id, ended, { reason, ...(timing?.first_output_ms === undefined ? {} : { first_output_ms: timing.first_output_ms }) }));
       return {
         id, app: app.app, revision: app.active_revision_id, worker, moved,
         state: ended !== undefined ? "ended" : waiting ? "admitted" : "connected",
         admitted_at: iso(admitted), started_at: waiting ? undefined : iso(started),
-        ended_at: ended === undefined ? undefined : iso(ended), end_reason: ended === undefined ? undefined : reason, events,
+        ended_at: ended === undefined ? undefined : iso(ended), end_reason: ended === undefined ? undefined : reason, timing, events,
       };
     };
     for (let i = 0; i < app.open_sessions; i += 1) out.push(make(i, true));
@@ -124,6 +161,7 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
         sessions: { waiting: live.filter((s) => s.state === "admitted").length, connected: live.filter((s) => s.state === "connected").length },
         workers: byPhase,
         apps_serving: apps.filter((a) => a.ready_replicas > 0).length,
+        latency: latencyOf(apps.flatMap((a) => sessions(a).filter((x) => x.state === "ended").slice(0, 40))),
         at: iso(Date.now()),
       };
     },
@@ -141,6 +179,10 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
           "session.connected": admitted.map((v) => Math.max(0, v - (rand() < 0.2 ? 1 : 0))),
           "session.ended": admitted.map((v) => Math.max(0, Math.round(v * (0.85 + rand() * 0.2)))),
           "session.moved": admitted.map(() => (rand() < 0.05 ? 1 : 0)),
+        },
+        latency: {
+          first_output_p50_ms: admitted.map((v) => (v === 0 ? null : Math.round(260 + rand() * 120))),
+          reply_p50_ms: admitted.map((v) => (v === 0 ? null : Math.round(360 + rand() * 160))),
         },
       };
     },

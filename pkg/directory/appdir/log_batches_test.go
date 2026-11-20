@@ -23,7 +23,7 @@ func newLogFixture(t *testing.T) *logFixture {
 	f := &logFixture{webrtcFixture: newWebRTCFixture(t, ctx, "websocket", nil), ctx: ctx}
 	m := "../../../infra/migrations/"
 	// 0062 after 0039, so the purge function covers the batches.
-	if err := f.s.Migrate(ctx, m+"0039_app_output_opt_in.sql", m+"0059_event_outbox.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql"); err != nil {
+	if err := f.s.Migrate(ctx, m+"0039_app_output_opt_in.sql", m+"0059_event_outbox.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql", m+"0064_session_measures.sql"); err != nil {
 		t.Fatal(err)
 	}
 	return f

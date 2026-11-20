@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCount, formatMinutes, formatPercent, formatUtc, relativeTime, shortId, titleCase } from "./format";
+import { formatCount, formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId, titleCase } from "./format";
 
 describe("format", () => {
   it("formats counts compactly", () => {
@@ -37,5 +37,13 @@ describe("format", () => {
     expect(shortId("short")).toBe("short");
     expect(shortId("")).toBe("—");
     expect(titleCase("cleanup_pending")).toBe("Cleanup pending");
+  });
+  it("formats measured latency in ms, then seconds", () => {
+    expect(formatLatency(412.4)).toBe("412 ms");
+    expect(formatLatency(999.6)).toBe("1.0 s");
+    expect(formatLatency(1440)).toBe("1.4 s");
+    expect(formatLatency(12_300)).toBe("12 s");
+    expect(formatLatency(undefined)).toBe("—");
+    expect(formatLatency(null)).toBe("—");
   });
 });

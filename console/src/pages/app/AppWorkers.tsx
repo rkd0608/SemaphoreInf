@@ -3,7 +3,8 @@ import { useWorkers } from "../../api/hooks";
 import type { ConsoleWorker } from "../../api/schemas";
 import { Badge, Card, Empty, Freshness, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, workerId, workerRegion } from "../../lib/events";
-import { formatMinutes, shortId } from "../../lib/format";
+import { formatMinutes, formatPercent, shortId } from "../../lib/format";
+import { gpuSummary } from "../../lib/gpu";
 import { useNow } from "../../lib/useNow";
 import { useAppContext } from "./AppLayout";
 
@@ -50,12 +51,14 @@ export function AppWorkers() {
                   <th>State</th>
                   <th>Region</th>
                   <th style={{ width: 190 }}>Sessions</th>
+                  <th className="right">GPU use</th>
                   <th className="right">Up for</th>
                 </tr>
               </thead>
               <tbody>
                 {list.map((w) => {
                   const ratio = w.slots === 0 ? null : w.busy / w.slots;
+                  const gpu = gpuSummary(w.gpu, now);
                   return (
                     <tr key={w.id}>
                       <td>
@@ -73,6 +76,9 @@ export function AppWorkers() {
                           <Meter ratio={ratio} label={`${w.id} sessions`} />
                           <span className="cell-sub num">{w.slots === 0 ? "No slots yet" : `${w.busy} of ${w.slots}`}</span>
                         </div>
+                      </td>
+                      <td className="right num">
+                        {gpu === null ? <span className="faint">—</span> : <span className={gpu.stale ? "faint" : undefined} title={gpu.stale ? "No reading in the last minute" : gpu.devices}>{formatPercent(gpu.util)}</span>}
                       </td>
                       <td className="right num">{workerUptime(w, now)}</td>
                     </tr>

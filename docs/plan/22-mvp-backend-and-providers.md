@@ -116,6 +116,20 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   worst gap; worker agents report GPU use and memory (NVIDIA management library) every 10 s.
   Acceptance: the console's numbers match the load client's own measurements within the
   stated error.
+  - **Built, local, 2026-11-20** ([ADR-107](../adr/0107-session-and-gpu-measurements.md)). The
+    gateway measures each session from message boundaries only: first output, first answer,
+    reply time per exchange (first 200 kept) and longest silence. First output is written as
+    soon as it happens; the final record before release, so `session.ended` carries it to
+    ClickHouse. Reads: summary latency (last 15 minutes), per-bucket medians on `series`, and a
+    session's timing. Each worker's agent reads `nvidia-smi` every 10 s and reports through its
+    epoch credential (`gpu_sample`); the directory keeps the latest reading and a 15-minute
+    trend, fenced by epoch and throttled. Console: First reply on both Overviews, a session
+    Timing card with reply bars, GPU use on Workers, GPU use and memory on Worker detail.
+    Tests: timeline rules; the gateway's numbers match the client within 25 ms end to end;
+    Postgres record, fencing and isolation; ClickHouse medians with re-sent rows; `nvidia-smi`
+    parsing; GPU store, history bound and fencing; the agent loop; console schemas and
+    formatting. Open: cold start by step; the acceptance run against a load client on real
+    GPUs (needs an approved live run).
 - [ ] **P22-A5 — Cost.** Each worker's billed time at its profile price, split across the
   session-minutes it served, with the rest shown as idle warm cost; budgets with alerts.
   Acceptance: cost per session-minute and idle cost add up to the providers' billed time.
@@ -247,6 +261,8 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     reads and the event stream. Checked in the browser in demo mode. Waiting on their backend:
     first reply and turn timing, GPU use and cold start by step (A4), spend (A5), Drain and
     Replace (C1). Open: running the live contract test against a seeded local stack.
+  - **A4 screens added, 2026-11-20:** First reply KPI (median, 95th percentile, 6-hour trend),
+    session Timing card, GPU use column and GPU KPIs; cold start by step still waits.
 
 ## Order
 

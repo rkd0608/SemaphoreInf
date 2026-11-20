@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { useSession } from "../../api/hooks";
-import { EventTimeline } from "../../components/live-panels";
+import { EventTimeline, SessionTimingCard } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
 import { Badge, Card, Confirm, Copy, Empty, LoadError, SkeletonRows } from "../../components/ui";
 import { endReason, sessionState, workerId } from "../../lib/events";
@@ -94,6 +94,7 @@ export function SessionDetail() {
           </dl>
         </Card>
       </div>
+      <SessionTimingCard timing={s.timing} />
       {asking && (
         <Confirm
           open

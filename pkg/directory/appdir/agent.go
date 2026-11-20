@@ -109,7 +109,10 @@ type AgentConfig struct {
 	// Follow streams a replica's output line by line (ADR-103); nil, or a directory without
 	// LogBatchDirectory, turns following off.
 	Follow FollowFunc
-	Logger *slog.Logger
+	// SampleGPUs reads the host's devices (ADR-107); nil, or a directory without
+	// GPUSampleDirectory, turns GPU sampling off.
+	SampleGPUs SampleGPUFunc
+	Logger     *slog.Logger
 	// Metrics, when set, records start, recycle and lease outcomes (OPS-04).
 	Metrics *AgentMetrics
 }
@@ -180,6 +183,13 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 		go func() {
 			defer shipping.Done()
 			run.followLoop(inner, newOutputFollowers(batches, member, cfg.Follow, cfg.Logger), cfg.Tick)
+		}()
+	}
+	if gpus, ok := cfg.Directory.(GPUSampleDirectory); ok && cfg.SampleGPUs != nil {
+		shipping.Add(1)
+		go func() {
+			defer shipping.Done()
+			runGPUSampler(inner, gpus, member, cfg.SampleGPUs, defaultGPUTiming, cfg.Logger)
 		}()
 	}
 	ticker := time.NewTicker(cfg.Tick)

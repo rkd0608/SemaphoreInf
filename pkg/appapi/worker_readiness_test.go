@@ -156,6 +156,16 @@ func (c *preparedReadinessCheck) requireExactEpochReadiness(db *pgx.Conn, revisi
 		t.Fatalf("replica row is not bound to the prepared revision: %v", err)
 	}
 	c.requireEpochSecretDelivery(rec, first, replica.ID)
+	// The epoch reports its GPUs through the same credential (ADR-107).
+	gpus := []appdir.GPUReading{{Index: 0, Name: "NVIDIA H100 80GB HBM3", UtilPct: 42, MemUsedMiB: 1024, MemTotalMiB: 81559}}
+	if res, err := c.client.PutGPUSample(ctx, first, gpus); err != nil || res.Off {
+		t.Fatalf("gpu sample: %+v %v", res, err)
+	}
+	var sampledEpoch int64
+	if err := db.QueryRow(ctx, `SELECT agent_epoch FROM app_worker_gpu WHERE allocation_id=$1`, c.allocation).Scan(&sampledEpoch); err != nil || sampledEpoch != first.Epoch {
+		t.Fatalf("gpu sample not kept for this epoch: %d %v", sampledEpoch, err)
+	}
+	c.request(http.MethodPost, "/v1/agent/gpu_sample", c.epochToken(c.client), agentRequest{Member: first}, nil, 400)
 	if _, _, ok, err := c.claim(c.client, first, c.allocation+"-e1-second"); ok || err != nil {
 		t.Fatalf("one dedicated worker claimed a second replica: claimed=%v err=%v", ok, err)
 	}

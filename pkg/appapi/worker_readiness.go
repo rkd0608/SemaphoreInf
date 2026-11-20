@@ -81,6 +81,8 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		err = d.PutLogs(ctx, m, req.ReplicaID, req.Tail)
 	case "log_batch":
 		data, err = putLogBatch(ctx, d, req)
+	case "gpu_sample":
+		data, err = putGPUSample(ctx, d, req)
 	case "startup_phase":
 		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
 	case "recycle_phase":
@@ -356,6 +358,15 @@ func (c *PreparedWorkerClient) Transition(ctx context.Context, m appdir.Member, 
 		return err
 	}
 	return a.Transition(ctx, m, replicaID, from, to)
+}
+
+// PutGPUSample sends the worker's GPU reading through the current epoch credential.
+func (c *PreparedWorkerClient) PutGPUSample(ctx context.Context, m appdir.Member, gpus []appdir.GPUReading) (appdir.GPUSampleResult, error) {
+	a, err := c.current()
+	if err != nil {
+		return appdir.GPUSampleResult{}, err
+	}
+	return a.PutGPUSample(ctx, m, gpus)
 }
 
 // PutLogBatch sends followed output through the current epoch credential.

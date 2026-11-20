@@ -1,10 +1,12 @@
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { useSessions, useWorker } from "../../api/hooks";
+import { Sparkline } from "../../components/charts";
 import { EventTimeline } from "../../components/live-panels";
 import { Badge, Card, Copy, Empty, Kpi, LoadError, Meter, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, sessionState, workerId, workerRegion } from "../../lib/events";
-import { formatUtc, shortId } from "../../lib/format";
+import { formatPercent, formatUtc, relativeTime, shortId } from "../../lib/format";
+import { formatMiB, gpuSummary } from "../../lib/gpu";
 import { useNow } from "../../lib/useNow";
 import { sessionDuration } from "./AppSessions";
 import { workerUptime } from "./AppWorkers";
@@ -39,6 +41,9 @@ export function WorkerDetail() {
   const w = worker.data;
   const ratio = w.slots === 0 ? null : w.busy / w.slots;
   const sessions = (live.data?.pages ?? []).flatMap((p) => p.sessions).filter((s) => s.worker === w.id);
+  const gpu = gpuSummary(w.gpu, now);
+  const single = w.gpu?.gpus.length === 1 ? w.gpu.gpus[0] : undefined;
+  const heat = single && [single.temp_c === undefined ? null : `${Math.round(single.temp_c)} °C`, single.power_w === undefined ? null : `${Math.round(single.power_w)} W`].filter(Boolean).join(" · ");
   return (
     <div className="stack">
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -64,7 +69,55 @@ export function WorkerDetail() {
         />
         <Kpi label="Up for" value={workerUptime(w, now)} foot={`Since ${formatUtc(w.launched_at)}`} />
         <Kpi label="Region" value={workerRegion(w.placement)} foot={w.revision ? `Revision ${shortId(w.revision)}` : undefined} />
+        {gpu && w.gpu && (
+          <>
+            <Kpi
+              label="GPU use"
+              value={formatPercent(gpu.util)}
+              foot={gpu.stale ? `Last reading ${relativeTime(w.gpu.sampled_at, now)}` : heat ? `${gpu.devices} · ${heat}` : gpu.devices}
+              spark={<Sparkline values={w.gpu.history.map((p) => p.util_pct)} />}
+            />
+            <Kpi
+              label="GPU memory"
+              value={formatMiB(gpu.memUsed)}
+              unit={`of ${formatMiB(gpu.memTotal)}`}
+              foot={<Meter ratio={gpu.memTotal === 0 ? null : gpu.memUsed / gpu.memTotal} label="Share of GPU memory in use" />}
+            />
+          </>
+        )}
       </div>
+      {w.gpu && w.gpu.gpus.length > 1 && (
+        <Card title="GPUs" note={gpu?.stale ? `last reading ${relativeTime(w.gpu.sampled_at, now)}` : "every 10 seconds"} flush>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Device</th>
+                  <th className="right">Use</th>
+                  <th className="right">Memory</th>
+                  <th className="right">Temperature</th>
+                  <th className="right">Power</th>
+                </tr>
+              </thead>
+              <tbody>
+                {w.gpu.gpus.map((g) => (
+                  <tr key={g.index}>
+                    <td>
+                      <span className="num">{g.index}</span> <span className="muted">{g.name}</span>
+                    </td>
+                    <td className="right num">{formatPercent(g.util_pct / 100)}</td>
+                    <td className="right num">
+                      {formatMiB(g.mem_used_mib)} <span className="faint">of {formatMiB(g.mem_total_mib)}</span>
+                    </td>
+                    <td className="right num">{g.temp_c === undefined ? "—" : `${Math.round(g.temp_c)} °C`}</td>
+                    <td className="right num">{g.power_w === undefined ? "—" : `${Math.round(g.power_w)} W`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
       <div className="grid cols-2">
         <Card title="Sessions on this worker" action={<Link className="card-note" to="../sessions">All sessions →</Link>} flush>
           {sessions.length === 0 ? (

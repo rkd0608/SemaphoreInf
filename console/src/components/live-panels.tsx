@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
-import { eventStreamPath, useSeries } from "../api/hooks";
+import { eventStreamPath, useSeries, useSummary } from "../api/hooks";
 import { useLiveStream } from "../api/live";
 import * as s from "../api/schemas";
-import { formatCount, formatDay, relativeTime } from "../lib/format";
+import { formatCount, formatDay, formatLatency, relativeTime } from "../lib/format";
 import { describeEvent } from "../lib/events";
-import { BarChart } from "./charts";
-import { Card, Empty, LoadError, Segmented, SkeletonRows } from "./ui";
+import { BarChart, Sparkline } from "./charts";
+import { Card, Empty, Kpi, LoadError, Segmented, SkeletonRows } from "./ui";
 
 const WINDOWS: readonly { id: s.SeriesWindow; label: string }[] = [
   { id: "1h", label: "1h" },
@@ -133,5 +133,76 @@ export function EventTimeline({ events }: { events: readonly s.ConsoleEvent[] })
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * Time from a client's connection to the app's first message, as the gateway measured it
+ * (ADR-107): the median over sessions that ended in the last 15 minutes, with a 6-hour trend.
+ */
+export function FirstReplyKpi({ org, app }: { org: string; app?: string }) {
+  const summary = useSummary(org, app);
+  const series = useSeries(org, "6h", app);
+  const latency = summary.data?.latency;
+  const trend = useMemo(() => (series.data?.latency.first_output_p50_ms ?? []).filter((v): v is number => v !== null), [series.data]);
+  const measured = latency !== undefined && latency.sessions > 0 && latency.first_output_p50_ms !== undefined;
+  return (
+    <Kpi
+      label="First reply"
+      value={measured ? formatLatency(latency.first_output_p50_ms) : "—"}
+      unit={measured ? "median" : undefined}
+      foot={measured ? `95th percentile ${formatLatency(latency.first_output_p95_ms)} · ${formatCount(latency.sessions)} sessions` : "No session ended in the last 15 minutes"}
+      spark={<Sparkline values={trend} />}
+    />
+  );
+}
+
+/** One session's reply times, exchange by exchange, from its gateway measurement (ADR-107). */
+export function SessionTimingCard({ timing }: { timing: s.SessionTiming | undefined }) {
+  const replies = timing?.reply_ms ?? [];
+  const data = useMemo(
+    () =>
+      replies.map((ms, i) => ({
+        key: i,
+        value: ms,
+        label: String(i + 1),
+        detail: (
+          <>
+            <b>Exchange {i + 1}</b>
+            <span>Replied in {formatLatency(ms)}</span>
+          </>
+        ),
+      })),
+    [replies],
+  );
+  if (timing === undefined) {
+    return (
+      <Card title="Timing">
+        <Empty title="Nothing measured yet">Timing appears once the app sends its first message.</Empty>
+      </Card>
+    );
+  }
+  const more = (timing.replies ?? 0) - replies.length;
+  return (
+    <Card title="Timing" note="measured at the gateway">
+      <dl className="facts">
+        <dt>First message from the app</dt>
+        <dd className="num">{formatLatency(timing.first_output_ms)}</dd>
+        <dt>First answer after the client spoke</dt>
+        <dd className="num">{formatLatency(timing.first_response_ms)}</dd>
+        <dt>Reply time</dt>
+        <dd className="num">
+          {timing.reply_p50_ms === undefined ? "—" : `${formatLatency(timing.reply_p50_ms)} median · ${formatLatency(timing.reply_p95_ms)} p95`}
+        </dd>
+        <dt>Longest silence</dt>
+        <dd className="num">{formatLatency(timing.max_stall_ms)}</dd>
+      </dl>
+      {data.length > 1 && (
+        <div style={{ marginTop: 14 }}>
+          <BarChart data={data} height={150} formatTick={(v) => formatLatency(v)} ariaLabel="Reply time for each exchange" />
+          {more > 0 && <p className="card-note" style={{ marginTop: 8 }}>The first {formatCount(replies.length)} of {formatCount(timing.replies ?? 0)} exchanges are shown.</p>}
+        </div>
+      )}
+    </Card>
   );
 }

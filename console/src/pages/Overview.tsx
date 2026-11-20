@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router";
 import { useApps, useSummary } from "../api/hooks";
 import { Sparkline } from "../components/charts";
-import { LiveActivity, SessionsChart } from "../components/live-panels";
+import { FirstReplyKpi, LiveActivity, SessionsChart } from "../components/live-panels";
 import { useOrg } from "../components/Shell";
 import { Badge, Card, Freshness, Kpi, LoadError, Meter, Notice, PageHead } from "../components/ui";
 import { formatCount, formatPercent } from "../lib/format";
@@ -70,6 +70,7 @@ export function Overview() {
               )
             }
           />
+          <FirstReplyKpi org={org.id} />
           <Kpi
             label="Need attention"
             value={fleet ? formatCount(fleet.attention) : "—"}

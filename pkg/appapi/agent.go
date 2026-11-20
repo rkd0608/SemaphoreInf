@@ -46,6 +46,8 @@ type agentRequest struct {
 	RecycleReport *appdir.RecycleFailureWrite `json:"recycle_report,omitempty"`
 	// LogBatch is followed app output (ADR-103).
 	LogBatch *appdir.LogBatch `json:"log_batch,omitempty"`
+	// GPUs is the worker's GPU reading (ADR-107).
+	GPUs []appdir.GPUReading `json:"gpus,omitempty"`
 }
 
 type claimResponse struct {
@@ -111,6 +113,9 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	})
 	call("log_batch", func(ctx context.Context, q agentRequest) (any, error) {
 		return putLogBatch(ctx, a, q)
+	})
+	call("gpu_sample", func(ctx context.Context, q agentRequest) (any, error) {
+		return putGPUSample(ctx, a, q)
 	})
 	// Only a prepared worker's epoch credential receives hosted runtime secrets or reports
 	// startup and stop confirmation through the agent API.
@@ -189,4 +194,16 @@ func putLogBatch(ctx context.Context, d any, q agentRequest) (any, error) {
 		return appdir.LogBatchResult{Off: true}, nil
 	}
 	return store.PutLogBatch(ctx, q.Member, *q.LogBatch)
+}
+
+// putGPUSample keeps a worker's GPU reading when the directory supports it; otherwise it is off.
+func putGPUSample(ctx context.Context, d any, q agentRequest) (any, error) {
+	if len(q.GPUs) == 0 {
+		return nil, fmt.Errorf("%w: gpus required", appdir.ErrInvalid)
+	}
+	store, ok := d.(appdir.GPUSampleDirectory)
+	if !ok {
+		return appdir.GPUSampleResult{Off: true}, nil
+	}
+	return store.PutGPUSample(ctx, q.Member, q.GPUs)
 }

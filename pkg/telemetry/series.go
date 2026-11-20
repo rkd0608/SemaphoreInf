@@ -33,7 +33,13 @@ type Series struct {
 	Step    int              `json:"step_seconds"`
 	Buckets []time.Time      `json:"buckets"`
 	Counts  map[string][]int `json:"counts"`
+	// Latency holds per-bucket medians of the gateway's measurements (ADR-107), from sessions
+	// that ended in the bucket; null where no session measured it.
+	Latency map[string][]*float64 `json:"latency"`
 }
+
+// LatencySeries names the medians a chart can show, each from a session.ended field.
+var LatencySeries = map[string]string{"first_output_p50_ms": "first_output_ms", "reply_p50_ms": "reply_p50_ms"}
 
 // SeriesQuery selects one organization, optionally one app and revision.
 type SeriesQuery struct {
@@ -103,5 +109,61 @@ FORMAT JSONEachRow`, map[string]string{
 			counts[i] += row.N
 		}
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return Series{}, err
+	}
+	return out, c.latency(ctx, q, &out, start, end, n)
+}
+
+// latency fills per-bucket medians from the raw events. FINAL folds re-sent rows first.
+func (c *ClickHouse) latency(ctx context.Context, q SeriesQuery, out *Series, start, end time.Time, n int) error {
+	out.Latency = map[string][]*float64{}
+	for name := range LatencySeries {
+		out.Latency[name] = make([]*float64, n)
+	}
+	body, err := c.QueryParams(ctx, `
+SELECT toUnixTimestamp(toStartOfInterval(at, toIntervalSecond({step:UInt32}))) AS t,
+  quantileExactInclusiveIf(0.5)(JSONExtractFloat(fields, 'first_output_ms'), JSONHas(fields, 'first_output_ms')) AS first_output,
+  countIf(JSONHas(fields, 'first_output_ms')) AS first_n,
+  quantileExactInclusiveIf(0.5)(JSONExtractFloat(fields, 'reply_p50_ms'), JSONHas(fields, 'reply_p50_ms')) AS reply,
+  countIf(JSONHas(fields, 'reply_p50_ms')) AS reply_n
+FROM `+c.database+`.`+EventsTable+` FINAL
+WHERE tenant_id = {org:String} AND kind = 'session.ended'
+  AND ({app:String} = '' OR app = {app:String})
+  AND ({revision:String} = '' OR revision = {revision:String})
+  AND at >= fromUnixTimestamp64Micro({from:Int64}) AND at < fromUnixTimestamp64Micro({to:Int64})
+GROUP BY t
+FORMAT JSONEachRow`, map[string]string{
+		"step": strconv.Itoa(out.Step), "org": q.Org, "app": q.App, "revision": q.Revision,
+		"from": strconv.FormatInt(start.UnixMicro(), 10), "to": strconv.FormatInt(end.UnixMicro(), 10),
+	})
+	if err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(body))
+	for sc.Scan() {
+		var row struct {
+			T           int64   `json:"t"`
+			FirstOutput float64 `json:"first_output"`
+			FirstN      int     `json:"first_n"`
+			Reply       float64 `json:"reply"`
+			ReplyN      int     `json:"reply_n"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+			return fmt.Errorf("telemetry: latency row: %w", err)
+		}
+		i := int((row.T - start.Unix()) / int64(out.Step))
+		if i < 0 || i >= n {
+			continue
+		}
+		if row.FirstN > 0 {
+			v := row.FirstOutput
+			out.Latency["first_output_p50_ms"][i] = &v
+		}
+		if row.ReplyN > 0 {
+			v := row.Reply
+			out.Latency["reply_p50_ms"][i] = &v
+		}
+	}
+	return sc.Err()
 }

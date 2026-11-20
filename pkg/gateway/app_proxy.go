@@ -61,6 +61,12 @@ type AppSessionWatcher interface {
 	Watch(context.Context, appcontrol.Lease) (context.Context, context.CancelFunc)
 }
 
+// AppTimingAuthority is optional: it keeps the gateway's per-session measurements (ADR-107),
+// once at the first app message and once, final, when the session ends.
+type AppTimingAuthority interface {
+	RecordTiming(context.Context, appcontrol.Lease, appcontrol.SessionTiming) error
+}
+
 // AppActivitySource is optional: it reports session activity outside the relayed WebSocket,
 // such as WebRTC media through the session's relay, so live media keeps quiet signaling open.
 type AppActivitySource interface {
@@ -296,9 +302,17 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resuming {
 		reason = appcontrol.ResidentReattachFailed
 	}
+	var timeline *relayTimeline
+	timer, timed := p.cfg.Authority.(AppTimingAuthority)
 	defer func() {
 		cleanup, done := context.WithTimeout(context.Background(), p.cfg.CleanupTimeout)
 		defer done()
+		if timed && timeline != nil {
+			// Before the release, so the session's end event carries the measurement.
+			if err := timer.RecordTiming(cleanup, lease, timeline.timing(true)); err != nil {
+				p.cfg.Logger.Debug("session timing not recorded", "session", lease.SessionID, "error", err)
+			}
+		}
 		if err := p.cfg.Authority.Release(cleanup, lease, reason, touched); err != nil {
 			p.cfg.Metrics.unconfirmedRelease()
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
@@ -360,7 +374,20 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = client.Close(websocket.StatusInternalError, "session authority unavailable")
 		return
 	}
-	timeline := p.cfg.Metrics.sessionStarted()
+	timeline = p.cfg.Metrics.sessionStarted()
+	if timed {
+		measured := lease
+		timeline.onFirstOutput = func(time.Duration) {
+			// Off the relay path: the first reply is shown live, before the session ends.
+			go func() {
+				record, done := context.WithTimeout(context.WithoutCancel(ctx), p.cfg.CleanupTimeout)
+				defer done()
+				if err := timer.RecordTiming(record, measured, timeline.timing(false)); err != nil {
+					p.cfg.Logger.Debug("first output not recorded", "session", measured.SessionID, "error", err)
+				}
+			}()
+		}
+	}
 	reason, lease.PlaybackBoundary = p.relay(ctx, client, upstream, lease, timeline)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
 }

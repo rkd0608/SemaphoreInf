@@ -310,6 +310,9 @@ func (m *AppMetrics) sessionEnded(reason string, t *relayTimeline) {
 // payloads (model-agnostic, ADR-066).
 type relayTimeline struct {
 	connected time.Time
+	// onFirstOutput, when set, is called once, outside the lock, with the first app message's
+	// delay after connect.
+	onFirstOutput func(time.Duration)
 
 	mu          sync.Mutex
 	firstClient time.Time
@@ -318,6 +321,12 @@ type relayTimeline struct {
 	lastApp     time.Time
 	maxGap      time.Duration
 	appMessages int
+	// A reply starts at the first client message after the app last spoke (ADR-107).
+	replyStart  time.Time
+	replies     int
+	replyMS     []int
+	clientSince bool // a client message arrived since the last app message
+	maxStall    time.Duration
 }
 
 type timelineSnapshot struct {
@@ -336,6 +345,10 @@ func (t *relayTimeline) clientMessage(now time.Time) {
 	if t.firstClient.IsZero() {
 		t.firstClient = now
 	}
+	if t.replyStart.IsZero() {
+		t.replyStart = now
+	}
+	t.clientSince = true
 }
 
 // appMessage marks an app-to-client message starting now.
@@ -344,18 +357,57 @@ func (t *relayTimeline) appMessage(now time.Time) {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.firstApp.IsZero() {
+	first := t.firstApp.IsZero()
+	if first {
 		t.firstApp = now
 	}
 	if t.response.IsZero() && !t.firstClient.IsZero() && !now.Before(t.firstClient) {
 		t.response = now
 	}
 	if !t.lastApp.IsZero() {
-		t.maxGap = max(t.maxGap, now.Sub(t.lastApp))
+		gap := now.Sub(t.lastApp)
+		t.maxGap = max(t.maxGap, gap)
+		if !t.clientSince {
+			t.maxStall = max(t.maxStall, gap)
+		}
 	}
+	if !t.replyStart.IsZero() && !now.Before(t.replyStart) {
+		t.replies++
+		if len(t.replyMS) < appcontrol.MaxRecordedReplies {
+			t.replyMS = append(t.replyMS, millis(now.Sub(t.replyStart)))
+		}
+		t.replyStart = time.Time{}
+	}
+	t.clientSince = false
 	t.lastApp = now
 	t.appMessages++
+	hook, delay := t.onFirstOutput, now.Sub(t.connected)
+	t.mu.Unlock()
+	if first && hook != nil {
+		hook(delay)
+	}
+}
+
+func millis(d time.Duration) int { return int(d.Round(time.Millisecond) / time.Millisecond) }
+
+// timing is the session's measurement so far (ADR-107).
+func (t *relayTimeline) timing(final bool) appcontrol.SessionTiming {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := appcontrol.SessionTiming{Replies: t.replies, ReplyMS: append([]int(nil), t.replyMS...), Final: final}
+	if !t.firstApp.IsZero() {
+		v := millis(t.firstApp.Sub(t.connected))
+		out.FirstOutputMS = &v
+	}
+	if !t.response.IsZero() {
+		v := millis(t.response.Sub(t.firstClient))
+		out.FirstResponseMS = &v
+	}
+	if t.appMessages > 1 {
+		v := millis(t.maxStall)
+		out.MaxStallMS = &v
+	}
+	return out
 }
 
 func (t *relayTimeline) snapshot() timelineSnapshot {

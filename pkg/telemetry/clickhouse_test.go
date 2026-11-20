@@ -269,3 +269,45 @@ func TestRealClickHouseSeriesBucketsScopesAndZeroFills(t *testing.T) {
 		t.Fatalf("bad window: %v", err)
 	}
 }
+
+func TestRealClickHouseSeriesLatencyMedians(t *testing.T) {
+	c := realClickHouse(t)
+	ctx := context.Background()
+	if err := c.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 20, 12, 30, 20, 0, time.UTC)
+	ended := func(id int64, ago time.Duration, fields string) appdir.Event {
+		return appdir.Event{ID: id, At: now.Add(-ago), Kind: "session.ended", TenantID: "org_a", App: "voice", Subject: "s", Fields: json.RawMessage(fields)}
+	}
+	batch := []appdir.Event{
+		ended(1, 10*time.Second, `{"first_output_ms":100,"reply_p50_ms":300}`),
+		ended(2, 15*time.Second, `{"first_output_ms":300,"reply_p50_ms":500}`),
+		ended(3, 20*time.Second, `{"first_output_ms":200}`),
+		ended(4, 90*time.Second, `{"reason":"closed"}`), // ended without a measurement
+		{ID: 5, At: now.Add(-10 * time.Second), Kind: "session.ended", TenantID: "org_b", App: "voice", Subject: "s", Fields: json.RawMessage(`{"first_output_ms":9999}`)},
+	}
+	for range 2 { // re-sent rows must not tilt the median
+		if err := c.Insert(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := c.Series(ctx, SeriesQuery{Org: "org_a", App: "voice", Window: "1h", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, reply := s.Latency["first_output_p50_ms"], s.Latency["reply_p50_ms"]
+	if len(first) != 60 || first[59] == nil || *first[59] != 200 || reply[59] == nil || *reply[59] != 400 {
+		t.Fatalf("medians %v %v", deref(first[59]), deref(reply[59]))
+	}
+	if first[58] != nil || reply[58] != nil {
+		t.Fatal("a bucket whose session measured nothing shows a median")
+	}
+}
+
+func deref(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
