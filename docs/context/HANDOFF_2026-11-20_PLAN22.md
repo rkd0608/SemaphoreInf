@@ -25,7 +25,7 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 | B2 GPU worker image, AWS L4/A10G profile | — | open | Not started. NVIDIA driver, container toolkit, device check, simulated-host preflight. |
 | B3 Nebius adapter | 5d235a1 | open | Live CPU run, then one L40S run (needs service account key, gateway-only security group, approval). |
 | B4 images and weights per placement | — | open | Not started. |
-| B5 secret delivery | — | open | Not started. |
+| B5 secret delivery | 3e1af21 | ticked | — (hosted KMS stays under CORE-02e) |
 | B6 multi-placement fleet | c85c69b | open | Test that warm floors hold per pool; price from measured supply; per-cluster gauges in fleet mode; live two-cloud run. |
 | C1 drain and replace | 56b475e | ticked | — (browser test of the buttons is under D1) |
 | C2 test hygiene / CI lane | 380dea5 | open | ClickHouse, Docker and console steps are in the lane; the remote run is red on pre-existing lint/ruff/probe debt, not on the new steps. |

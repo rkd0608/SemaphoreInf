@@ -241,10 +241,24 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   digest and weight bundle are copied once to the placement's registry and storage (Nebius
   Container Registry and object storage for Nebius). Acceptance: a Nebius worker never uses
   AWS credentials; the digest it runs equals the revision's.
-- [ ] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
+- [x] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a
   disabled version stops reaching new workers.
+  - **Built earlier with the dedicated-worker path** (`3e1af21`), verified and marked here
+    2026-11-20. `PreparedWorkerClient.RuntimeSecrets` calls the epoch-authenticated
+    `POST /v1/agent/secrets`; `PreparedWorkerDirectory.ReplicaRuntimeSecrets` returns only the
+    pinned, enabled versions of that starting replica's exact revision, organization and agent
+    epoch, decrypted with the organization key. `runAgent` installs the source for prepared
+    workers (and keeps the local rollout's own key path), and the agent seeds a `noexec,nosuid`
+    tmpfs through the pinned helper, so no value reaches disk or Docker arguments/environment;
+    secret-bearing containers disable output capture. A disabled version refuses the join/new
+    epoch and no container starts; another replica, another epoch and a generic agent credential
+    are refused. Tests: `TestPreparedWorker...` in `pkg/appapi/worker_readiness_test.go`
+    (delivery to the starting replica, refusal for another replica, generic credential refusal,
+    disabled-version block, container/secret inspection) and the local rollout suite. The
+    organization key stands in for hosted KMS; KMS-backed keys and hosted proof remain under
+    CORE-02e.
 
 - [ ] **P22-B6 — Multi-placement scheduler: customers never choose a cloud** (user, 2026-11-19).
   The controller loads every catalog placement (for example AWS L4 and Nebius L40S) as a pool,

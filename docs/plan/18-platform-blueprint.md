@@ -259,6 +259,13 @@ This uses the real local CPU proof layer before the hosted CPU and GPU layers in
 through CORE-02d retain their hosted acceptance criteria. CORE-02e remains open for hosted KMS
 delivery and the explicit environment option. [Local secret verification](../verification/local-runtime-secrets.md)
 
+**CORE-02e prepared-worker delivery, verified 2026-11-20 (Plan 22 B5):** the epoch-authenticated
+prepared-worker channel now serves a starting replica's enabled pinned versions, decrypted at the
+control plane, and the agent seeds them into a noexec/nosuid tmpfs. A disabled version refuses the
+join/new epoch, another replica or epoch and a generic agent credential are refused, and the
+container never receives the value in its command or environment. The organization key stands in
+for KMS. [Worker readiness tests](../../pkg/appapi/worker_readiness_test.go)
+
 ### CORE-03 — WebSocket and browser WebRTC
 
 - [ ] **CORE-03 — Pass both transport gates with real clients.** The browser proof requires decoded media and a verified response to input through TURN, including fallback when client UDP is blocked.
