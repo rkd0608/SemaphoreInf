@@ -25,6 +25,9 @@ convention = "google"
 [format]
 quote-style = "double"
 indent-style = "space"
+# The echo fixture is embedded byte-for-byte in apps/examples/echo.json (command[3]); pkg/agent
+# tests refuse any drift, so the formatter must leave it alone.
+exclude = ["apps/echo/server.py"]
 
 [lint.per-file-ignores]
 "**/tests/**" = ["D"]
