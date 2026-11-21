@@ -677,7 +677,8 @@
     {
       "path": "docs/plan/testing-18.md",
       "claim": "Standing user-directed strict-observation stress plan, staging input checklist and append-only session log.",
-      "sha256": "673a2b79e4b8ce186f13f2eb9e5882819a9637ae87049154e3520305497cda20"
+      "sha256": "69ce2f7c3e5064ea72b639f1ae6ab3b0d2ca28390996570bd2b9ffb33d839c24",
+      "description": "Staging attempt log; 2026-11-21 adds R2 (gate failures), R3 attempts 1-2 (expired login; partial-apply teardown bug) and R3 pass."
     },
     {
       "path": "infra/terraform/modules/staging-turn/README.md",
@@ -697,7 +698,7 @@
     {
       "path": "infra/terraform/staging/tests/offline.tftest.hcl",
       "claim": "Mocked proof of worker subnet isolation, relay SSM access and shared port settings.",
-      "sha256": "391a18140604e643fbb1d7738a2d78a8eed711ec59240d5277a676b494101d57"
+      "sha256": "aa175a8ab10cc647b484524f0c650105872bc7c4c70de058690697b63697e859"
     },
     {
       "path": "infra/staging/turn-bootstrap.sh",
@@ -707,12 +708,12 @@
     {
       "path": "infra/staging/service-bootstrap.sh",
       "claim": "Separate API, gateway and controller startup with role-scoped runtime data and verified RDS TLS.",
-      "sha256": "a3f6cc6dade8fa51fa6073c9b143ea6198f7f8823e6a7e8cbc92d9a1c03c2491"
+      "sha256": "28f8da36961030427364d382d30fa30c907b9701e58d02440d805fef5b258d6a"
     },
     {
       "path": "infra/validation/staging_boot.py",
       "claim": "Bootstrap order and runtime dispatch using Terraform outputs and stdin-only secret upload.",
-      "sha256": "3236ea83e0c749001740bdf6aef4c9ecfea75ce7e1c029617ff626c8947c9725"
+      "sha256": "f728d7f8d0b245d18e3cdaeebb29569e592e240d48a0647a3e2af17d5ea110cb"
     },
     {
       "path": "infra/validation/staging_evidence.py",
@@ -727,7 +728,7 @@
     {
       "path": "infra/validation/staging_w0.py",
       "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
-      "sha256": "da99738f3a54e19a80404e6d4da59c3fa50827b68f6720a63891ac6ba0b4f6f5"
+      "sha256": "a8f2e65f3c84222a6c942417403e883031bd4698be7e614a434e025426e5263c"
     },
     {
       "path": "infra/validation/staging_freeze.py",
@@ -737,12 +738,12 @@
     {
       "path": "infra/validation/staging_pack.py",
       "claim": "Local build and hash of the pinned W0 fixture images, CLI and Linux agent.",
-      "sha256": "fe4ff61257d32224be2a32097fe6f0c6f18bde2aeb81d624fc68f0a66503f219"
+      "sha256": "7918fa9c6da6a4bf47bcd8009b1a299a59b099cbf144df5bc4229105f4c6af59"
     },
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
-      "sha256": "69a8fcc5db19261ea4420f31db5669a9dee0de7cd125f09ddd3ea9cd74782835"
+      "sha256": "1f8fe7db13a1a809bcd5796d9572f6c8243d47ab8aa1dc3777dd50a10978d8a5"
     },
     {
       "path": "docs/adr/0083-client-and-path-timing.md",
@@ -787,7 +788,7 @@
     {
       "path": "infra/validation/staging_capacity.py",
       "note": "Parameterized CPU staging profiles and separate P-family ...",
-      "sha256": "a0681b4df3078299260482cf83b9f7672544fc83a20d4e47dbe7f92175eca284"
+      "sha256": "6b9a646529cc56f7a76ad8ab0883cdeb1728a55bf5b6788a6db8a365cf23ba85"
     },
     {
       "path": "docs/adr/0088-nebius-second-provider.md",
