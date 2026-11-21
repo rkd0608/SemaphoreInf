@@ -1,0 +1,28 @@
+{
+  "profiles": [
+    {
+      "name": "aws-a10g",
+      "provider": "ec2",
+      "pricing": {"instance_micros_per_hour": 1006000, "gpu_micros_per_hour": 0},
+      "max_allocations": 8,
+      "config": {
+        "region": "us-east-1",
+        "availability_zone": "us-east-1a",
+        "account": "012345678901",
+        "image": "ami-00000000000000000",
+        "instance_type": "g5.xlarge",
+        "subnet": "subnet-private",
+        "vpc": "vpc-1",
+        "instance_profile": "arn:aws:iam::012345678901:instance-profile/worker",
+        "security_group": "sg-worker",
+        "control_url": "https://api.example.test",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "app_port": 18080,
+        "ingress_port": 18443,
+        "gpu": {"type": "A10G", "count": 1},
+        "billing": {"increment_seconds": 1, "minimum_seconds": 60}
+      }
+    }
+  ]
+}

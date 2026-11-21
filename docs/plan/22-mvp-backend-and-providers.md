@@ -225,6 +225,11 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   driver, container toolkit and device check (PROV-05, CORE-02b/c); an L4 (`g6`) or A10G
   (`g5`) profile; the smaller voice model as the fixture app. Acceptance locally: the image
   builds and passes its preflight in a simulated host; live: one approved run.
+  - **AWS L4/A10G catalog examples, 2026-11-20:** `infra/provider-catalog/aws-gpu-l4.json`
+    (`g6.xlarge`, L4, $0.8058/h) and `aws-gpu-a10g.json` (`g5.xlarge`, A10G, $1.006/h) parse
+    through the provider catalog, pin one accelerator, declare billing and carry no credential;
+    a test validates both. The Nebius image recipe already exists. The AMI/agent pins are
+    placeholders and the approved image build plus one GPU run remain open.
 - [ ] **P22-B3 — Nebius adapter** (PROV-08). Compute API client: create with an idempotency key,
   list by labels, inspect, terminate, operation polling; an allocation-bound launch
   credential for enrollment, checked against the Nebius API; the worker boot image; public
