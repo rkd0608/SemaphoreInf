@@ -248,6 +248,14 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     credential. Implement in this order: migration and record, `PlacementStore` interface plus a
     fake that rejects AWS inputs, Nebius S3-compatible adapter, grant routing, digest check
     before readiness.
+  - **Store contract and immutable record built, 2026-11-20** (`0067_placement_artifacts.sql`,
+    `placement_artifacts.go`). `PreparePlacementArtifacts` copies once per allowed placement,
+    verifies an existing copy without copying again, refuses a changed digest for an immutable
+    revision, and reports a placement with no store or a failed copy as missing (ineligible).
+    `PlacementCopy` refuses an unprepared placement. Tests use a provider-bound fake that would
+    reject another provider's target and any AWS identity. Open: call it from the preparation
+    job, add the Nebius S3-compatible adapter, route worker grants by placement, and verify the
+    digest the agent runs.
 - [x] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a
