@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-21: Plan 22 local build is broad: A0, A2, A3, B1, B5, C1, C2 ticked. A1 waiting/deployment outbox events (0072); A6 deploy --follow; B2 GPU bootstrap (pinned driver/toolkit/CDI), L4/A10G profiles and CORE-06a desk review; B4 placement copies local; cost/cold start/drain-replace/CI lane complete. Full Go race suite (PG, ClickHouse, Docker), vet, golangci-lint 0, ruff 0 and stack.py check (ClickHouse included) pass. Open: A1 load run, A4/A5 real-GPU/invoice, A6 contained fleet agent/live, B3/B4 Nebius live, B6 per-pool floors/gauges/live, D1 browser tests, AMI bake (needs artifacts+credentials+approval) and the coverage gate. No cloud run. No active resources.",
+  "status": "2026-11-21: Plan 22 local build is broad: A0, A2, A3, B1, B5, C1, C2 ticked. A1 waiting/deployment outbox events (0072); A6 deploy --follow; B2 GPU bootstrap (pinned driver/toolkit/CDI), L4/A10G profiles and CORE-06a desk review; B4 placement copies local; cost/cold start/drain-replace/CI lane complete. Full Go race suite (PG, ClickHouse, Docker), vet, golangci-lint 0, ruff 0 and stack.py check (ClickHouse included) pass. Open: A1 load run, A4/A5 real-GPU/invoice, A6 contained fleet agent/live, B3/B4 Nebius live, B6 per-pool floors/gauges/live, D1 browser tests, AMI bake (needs artifacts+credentials+approval) and the coverage gate. No cloud run. No active resources. AWS Agent Toolkit installed 2026-11-21 (AWS CLI 2.42.1, profile w0-console, root principal; MCP env AWS_MCP_PROXY_PROFILES; 130 skills; advanced rules in AGENTS/CLAUDE as ca57ac7). A W0 smoke packet is frozen at dist/w0-session.zOr5Ye/plan.json (t2.small topology, peak 6 vCPU, pack dist/w0-assets-20261121) but was not started: the runner needs a local terminal for the masked Auth0 secret. No AWS resources, no active jobs.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
+    "W0 SMOKE READY 2026-11-21: frozen packet dist/w0-session.zOr5Ye/plan.json, pack dist/w0-assets-20261121, owner/session claude-w0-20261121-a1 (packet released). Run in a local terminal (tmux/Terminal), not a non-interactive shell: python3 infra/validation/staging_w0.py --plan dist/w0-session.zOr5Ye/plan.json --artifacts dist/w0-assets-20261121 --work dist/w0-session.zOr5Ye/run --owner <writer> --run, with AWS_PROFILE=w0-console and W0_AUTH0_SUBJECT=auth0|6afb4996349c598be00d14da; it prompts for the Auth0 client secret (masked) and opens Chrome. Then run the six-workload suite and the run matrix. The AMI bake still needs the pinned NVIDIA artifacts, process-env AWS credentials and approval.",
     "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
     "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build; the real-environment matrix is docs/plan/22-real-environment-run-matrix.md. Ticked: A0, A2, A3, B1, B5, C1, C2. Next local: B6 per-pool warm-floor decision and cluster gauges, OPS-05 runbooks, OPS-09 sample binding/overhead; A1 load run and D1 browser tests need the Auth0 test user/network. B2 AMI bake needs the two pinned NVIDIA artifacts (or authorization to fetch), process-only AWS credentials and an approved frozen build packet; then one L4/A10G run. B3/B4 need Nebius keys and approval. The coverage gate needs a policy decision.",
     "Nebius: adapter built locally (P22-B3); live CPU run, then L40S, need a service account key, a gateway-only security group and approval.",
@@ -63,26 +64,6 @@
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
-    {
-      "path": "infra/engine/qualification/single-session-v1.resolved.json",
-      "sha256": "9ac5b4db859bd02a4d3bdcda306c56266edb1b153038214923f13fd62b2fab8e",
-      "claim": "Frozen unchanged single-session H100 development profile; not a measured production admission profile."
-    },
-    {
-      "path": "infra/engine/qualification/single-session-v1.lock.json",
-      "sha256": "9e53b121b996797ec188206fb4878d89e2f9f59ad7c2d4ad019555b0c02fb666",
-      "claim": "v0.56 profile lock with frozen resolved profile 9ac5b4db... unchanged."
-    },
-    {
-      "path": "docs/verification/wave2-campaign-20261106.md",
-      "sha256": "fee0531d77b26f166ded4bace55c7c778a0e776944be25cdfffd96caa0f85b46",
-      "claim": "Campaign through v0.55: native release passes on exact H100 after patches 0054-0056; cumulative reserved $1..."
-    },
-    {
-      "path": "docs/adr/0055-model-neutral-state-provider-contract.md",
-      "sha256": "ac1ce1e65410206f8b45324fd1a8b9d18a2b626ac5013adffe27ec8a9acdb54d",
-      "claim": "Proposed model-neutral state-provider contract, tiers, conformance kit and the MiniCPM-o mapping (stage-1/2..."
-    },
     {
       "path": "engine/manifest.json",
       "sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
