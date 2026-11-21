@@ -15,14 +15,14 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 | Item | Commit | Box | What is still open before it can be ticked |
 |---|---|---|---|
 | A0 mockup | b1d73cb | ticked | — (approved by the user 2026-11-20) |
-| A1 outbox + ClickHouse | 46332f6 | open | Local load run: ClickHouse counts equal Postgres settled sessions and allocations exactly; ClickHouse down a minute loses nothing. Waiting, refused and deployment events. |
+| A1 outbox + ClickHouse | 46332f6, bc703ee | open | Local load run: ClickHouse counts equal Postgres exactly; ClickHouse down a minute loses nothing. Waiting and deployment events built (0072); gateway refusal events open. |
 | A2 console read API | 3d9a061 | ticked | — (mockup numbers all served; stack runs with ClickHouse) |
 | A3 live event stream | 8250cd5 | ticked | — |
 | A4 measurements | 3de2c5e | open | Acceptance run against a load client on real GPUs (needs approval); cold start by step is built. |
 | A5 cost | 8a836c5 | open | Reconciling against a real provider invoice and the load run on real GPUs (needs approval). |
-| A6 live app logs | 07a956f | open | `deploy` streaming start-up output; contained fleet agent; live run. |
+| A6 live app logs | 07a956f, 763b423 | open | `deploy --follow` streams start-up output; contained fleet agent and the live within-2-s run open. |
 | B1 adapter contract | 764fd73 | ticked | — (live EC2 smoke stays under Plan 18 PROV-07) |
-| B2 GPU worker image, AWS L4/A10G profile | debd896 (Nebius half) | open | Nebius GPU image recipe built (toolkit, CDI at boot, simulated host). AWS g5/g6 profile and one approved run open. |
+| B2 GPU worker image, AWS L4/A10G profile | debd896, c82a314, 1a7030e | open | GPU bootstrap with pinned driver/toolkit/CDI, L4/A10G profiles, AWS catalog examples and CORE-06a desk review built. AMI bake (artifacts+credentials+approval) and one run open. |
 | B3 Nebius adapter | 5d235a1, debd896 | open | Boot image recipe built (`infra/worker-image-nebius`), not built on Nebius. Live CPU run, then one L40S run. |
 | B4 images and weights per placement | 1211b10, c7c8bdb | open | All local pieces built (copies, routing, readiness image check, registry mirror, Nebius VM-token pulls, cleanup, per-file reuse; migrations 0067-0071). Live Nebius run open. |
 | B5 secret delivery | 3e1af21 | ticked | — (hosted KMS stays under CORE-02e) |

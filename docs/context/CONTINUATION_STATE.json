@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-20: Plan 22 pieces A0, A1, A2, A3, A4, A5, A6, B1, B3, B6, C1, C2 and console D1 built locally; ticked A0, A2, A3, B1, B5, C1, C2. Full Go race suite (PG, ClickHouse, Docker), vet, golangci-lint 0 and ruff 0 pass; the local Plan 20 stack starts ClickHouse, API, gateways, controller, TURN, MinIO, registry, edge, Prometheus and Grafana and tears down clean (stack.py check EXIT=0). B5 proved already delivered on the prepared path; B4 local work (c7c8bdb, 0067-71) and Nebius image (debd896) pushed; A1 waiting/deployment outbox events built (0072, bc703ee); A5 cost/budgets (ADR-108), cold start (ADR-109), drain/replace (ADR-110), CI lane (ADR-111). Open: coverage gate in CI (long-standing package floors), and the live/GPU/Nebius proofs. No AWS/Nebius run. No active resources.",
+  "status": "2026-11-21: Plan 22 local build is broad: A0, A2, A3, B1, B5, C1, C2 ticked. A1 waiting/deployment outbox events (0072); A6 deploy --follow; B2 GPU bootstrap (pinned driver/toolkit/CDI), L4/A10G profiles and CORE-06a desk review; B4 placement copies local; cost/cold start/drain-replace/CI lane complete. Full Go race suite (PG, ClickHouse, Docker), vet, golangci-lint 0, ruff 0 and stack.py check (ClickHouse included) pass. Open: A1 load run, A4/A5 real-GPU/invoice, A6 contained fleet agent/live, B3/B4 Nebius live, B6 per-pool floors/gauges/live, D1 browser tests, AMI bake (needs artifacts+credentials+approval) and the coverage gate. No cloud run. No active resources.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
     "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
-    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build. Ticked: A0, A2, A3, B1, B5, C1, C2. The coverage gate is separate. Next: push 512c4f4..c7c8bdb on user OK; live Nebius runs (inputs: HANDOFF_2026-11-20_PLAN22.md); A1 load run, A6 deploy output and contained fleet agent, B6 supply pricing and fleet gauges, B2 GPU bootstrap/profile, A1 load run and D1 browser tests on the local stack. Resolve the CI coverage policy (write tests or an explicit ADR) before calling the lane green. Customers never choose a cloud; console keeps its exact look; live/staging paused; each paid run needs fresh approval.",
+    "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build; the real-environment matrix is docs/plan/22-real-environment-run-matrix.md. Ticked: A0, A2, A3, B1, B5, C1, C2. Next local: B6 per-pool warm-floor decision and cluster gauges, OPS-05 runbooks, OPS-09 sample binding/overhead; A1 load run and D1 browser tests need the Auth0 test user/network. B2 AMI bake needs the two pinned NVIDIA artifacts (or authorization to fetch), process-only AWS credentials and an approved frozen build packet; then one L4/A10G run. B3/B4 need Nebius keys and approval. The coverage gate needs a policy decision.",
     "Nebius: adapter built locally (P22-B3); live CPU run, then L40S, need a service account key, a gateway-only security group and approval.",
     "USER DIRECTION 2026-11-16: Continue Plan 18 and fast-forward push verified work. Close numbered items only when their full acceptance criteria pass. PROV-06 is complete. PROV-05 has a shared CPU preflight and GPU profile verifier, with the pinned image and actual H100 checks open. PROV-07 has the shared EC2 lifecycle and prepared W0 smoke with real EC2 proof open. Next prep the pinned GPU image and numeric launch-template binding for CORE-02b/c and CORE-06a, then the remaining W2 prerequisites. Keep local, simulated and hosted evidence distinct.",
     "USER DIRECTION 2026-11-15 (condensed 2026-11-18): finish plan 18's STAGE build order (docs/plan/18-platform-blueprint.md §1 and STAGE). Local done: OPS-03, OPS-04 (open: CORE-04 reconnect/state-loss counts, GPU health, INTEL-01 useful output, request IDs off org routes), OPS-01 local (pilot sign-off on ADR-068 open), CORE-02c container part, CORE-05b, CORE-05d graceful release, CLI-07 status, CLI-08 lifecycle, OPS-02 load (ADR-076), CORE-04a-d, PROV-01/02, PROV-03 verifier routing, PROV-04 route binding; ADR-082 narrow machine contract. Before W1: OPS-06 per-hop timing, OPS-07 phase/waste cost, OPS-08 telemetry store, CORE-06a desk review. Before W2: CORE-02a/b/c GPU work, voice canary, ADR-065 cache volumes, OPS-09, INTEL-01/03/08; W3 compares policies. Method: an ADR per decision, tests first, job wrapper for PostgreSQL/MinIO/Docker/browser runs, full race suite, one dated verification report and a plan 18 progress line per item. No paid staging, GPU or competitor spend without a frozen plan, an estimate, explicit approval and fresh process-only credentials. Record staging attempts per docs/plan/testing-18.md.",
@@ -374,16 +374,6 @@
       "sha256": "1eefd574fea2f30a6c6abb5e68ea74daea85af96100ef87b74b01612240d461e"
     },
     {
-      "path": "docs/verification/local-minio-artifact-preparation.md",
-      "sha256": "b86d97b68b8273186121182bbbab7612d025c9de4b75a450715c45321538af9e",
-      "claim": "Pinned real MinIO proof for versioned completion, signed reads and the compiled CPU preparation command."
-    },
-    {
-      "path": "docs/verification/local-artifact-preparation-gate.md",
-      "sha256": "258c35b42f2cab6020be77ad98440a8404703877361211e7b71149166c9d0bc4",
-      "claim": "Local MinIO, PostgreSQL, compiled CPU command and fake provider proof of job grants and allocation gating."
-    },
-    {
       "path": "infra/migrations/0027_app_artifact_preparation.sql",
       "sha256": "6d44035424f7c9661698e50d98a15833192d70fdcad27b5eff10cb9893868f19",
       "claim": "Revision-scoped preparation authority and allocation identity fields."
@@ -410,7 +400,7 @@
     },
     {
       "path": "infra/worker-ami/provision.sh",
-      "sha256": "1365f8799e07ce676a446db60e50cbc16b161421e2e9f2a7342416b5ef6c1499",
+      "sha256": "8657562be52700f1424fce656c510eb962a9bf6f443cf4a9fcb4c82ba04115db",
       "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image; fails the build without an init binary (2026-11-14) and, since 2026-11-15 (CORE-02c, ADR-069), enables userns-remap and daemon-wide no-new-privileges and fails unless container root maps to a non-root host UID (not run on a real build). W0 adds an optional regional ECR credential-helper configuration checked with sh -n; the hosted image bake has not run."
     },
     {
@@ -674,11 +664,6 @@
       "sha256": "141af54363d75a9d6d8bec23636f4d6302dc303763084d65059b069bb199e09f"
     },
     {
-      "path": "docs/verification/local-provider-profile-catalog.md",
-      "claim": "PostgreSQL refusal with zero intent or provider create, simulated EC2 placement, full local Go race suite and vet.",
-      "sha256": "7516931776c356c0cd0fbf8c6a11cfa38b0e63fdfa7096bd2d07201e9af0cfc5"
-    },
-    {
       "path": "docs/adr/0081-prepared-worker-capabilities.md",
       "claim": "Accepted prepared worker capability declaration and pre-intent placement.",
       "sha256": "7ee480378dd489713d027d82bade8189b54d7043d907a8ba9650a6187623f20f"
@@ -870,7 +855,7 @@
     },
     {
       "path": "docs/context/HANDOFF_2026-11-20_PLAN22.md",
-      "sha256": "4487ef3478e99dc6c5ff97abaac04ac3e6ddba397b6091382246adab10f1bfed",
+      "sha256": "87ac1d81eee7bf6817c30e5fcf7324247b9da4ea0e75f338c72c6690366be074",
       "claim": "Plan 22 handover 2026-11-20: built items with commits, open acceptance per item, limits and local verify commands."
     },
     {
@@ -927,6 +912,21 @@
       "path": "docs/adr/0112-placement-artifact-copies.md",
       "sha256": "6caf869ec72d1ec2e87314344f4ca84e600a045dfabc861f20c656724c570f56",
       "claim": "ADR-112 (proposed): prepare copies the exact image/bundle once per allowed placement; workers get placement-scoped grants, so Nebius never holds AWS credentials."
+    },
+    {
+      "path": "docs/adr/0113-pinned-gpu-worker-bootstrap.md",
+      "sha256": "0d5910c1804a377b37087790e8d5ca5b376263db0b8e6da0e65d422248bb82f8",
+      "claim": "ADR-113: operator-supplied SHA-256-pinned NVIDIA driver/toolkit, CDI at build, baked L4/A10G profile verified by the preflight."
+    },
+    {
+      "path": "docs/verification/gpu-profile-desk-review-20261121.md",
+      "sha256": "32a9a812fb60569822c9c36dec5f0162bb2b4d1f6e577f9cbb8a8c5c4cb80d84",
+      "claim": "CORE-06a desk review: g6.xlarge/L4 and g5.xlarge/A10G, prices, private network, versioned launch template; AMI/template IDs open."
+    },
+    {
+      "path": "docs/plan/22-real-environment-run-matrix.md",
+      "sha256": "0349b9fc88d5cc844b05083136b57b26a8ca15af1a586c4f33686238a72bba40",
+      "claim": "Plan 22 run matrix: concurrency, post-serving lifecycle, resilience, multi-cloud, GPU, data, security, operations and moat gates."
     }
   ]
 }
