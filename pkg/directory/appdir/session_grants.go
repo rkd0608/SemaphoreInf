@@ -170,29 +170,34 @@ type grantClaim struct {
 	tenant          string
 	hash, requestID string
 	queueUntil      time.Time
-	maxDuration     time.Duration
-	resident        bool
-	resumeGrant     string
+	// presentedAt is the directory time the grant was presented. Its expiry is judged then: a
+	// grant presented in time keeps its place in line until the client's own deadline.
+	presentedAt time.Time
+	maxDuration time.Duration
+	resident    bool
+	resumeGrant string
 	// attach is set for a WebRTC admission: the ticket is stored in the same transaction.
 	attach *attachTerms
 }
 
-func (s *Store) resolveGrant(ctx context.Context, token, app string) (tenant, hash string, err error) {
+// resolveGrant checks a presented grant and returns its organization, hash and the directory
+// time it was presented.
+func (s *Store) resolveGrant(ctx context.Context, token, app string) (tenant, hash string, presented time.Time, err error) {
 	if len(token) != len(appcontrol.SessionGrantPrefix)+64 || !strings.HasPrefix(token, appcontrol.SessionGrantPrefix) {
-		return "", "", appcontrol.ErrSessionGrant
+		return "", "", time.Time{}, appcontrol.ErrSessionGrant
 	}
 	if _, err := hex.DecodeString(token[len(appcontrol.SessionGrantPrefix):]); err != nil {
-		return "", "", appcontrol.ErrSessionGrant
+		return "", "", time.Time{}, appcontrol.ErrSessionGrant
 	}
 	hash = hashKey(token)
 	err = s.pool.QueryRow(ctx, `
-SELECT g.org_id FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
+SELECT g.org_id, clock_timestamp() FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
 WHERE g.token_hash=$1 AND g.app=$2 AND g.audience='app-websocket' AND g.session_id IS NULL
-  AND g.expires_at>clock_timestamp() AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`, hash, app).Scan(&tenant)
+  AND g.expires_at>clock_timestamp() AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`, hash, app).Scan(&tenant, &presented)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = appcontrol.ErrSessionGrant
 	}
-	return tenant, hash, err
+	return tenant, hash, presented, err
 }
 
 func (s *Store) sweepAbandonedGrants(ctx context.Context, m Member) error {
@@ -229,9 +234,9 @@ func lockGrant(ctx context.Context, tx pgx.Tx, claim *grantClaim, tenant, app st
 SELECT g.max_duration_s
 FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
 WHERE g.token_hash=$1 AND g.org_id=$2 AND g.app=$3 AND g.audience='app-websocket'
-  AND g.session_id IS NULL AND g.expires_at>clock_timestamp()
+  AND g.session_id IS NULL AND g.expires_at>$4
   AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
-FOR UPDATE OF g FOR SHARE OF k`, claim.hash, tenant, app).Scan(&seconds)
+FOR UPDATE OF g FOR SHARE OF k`, claim.hash, tenant, app, claim.presentedAt).Scan(&seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return appcontrol.ErrSessionGrant
 	}
@@ -250,7 +255,7 @@ const (
 func queueGrant(ctx context.Context, tx pgx.Tx, claim *grantClaim, member Member, app, reason string) error {
 	_, err := tx.Exec(ctx, `
 INSERT INTO app_waiters (waiter_id,app,gateway_id,expires_at,grant_hash,reason)
-SELECT $1,$2,$3,LEAST(g.expires_at,clock_timestamp()+make_interval(secs => $4)),g.token_hash,$6
+SELECT $1,$2,$3,clock_timestamp()+make_interval(secs => $4),g.token_hash,$6
 FROM app_session_grants g WHERE g.token_hash=$5 AND $4>0
 ON CONFLICT (grant_hash) DO UPDATE SET waiter_id=EXCLUDED.waiter_id,gateway_id=EXCLUDED.gateway_id,
     expires_at=EXCLUDED.expires_at,reason=EXCLUDED.reason
@@ -287,8 +292,8 @@ WHERE gateway.member_id=$1 AND gateway.epoch=$2 AND r.replica_id=$3`, m.ID, m.Ep
 	tag, err := tx.Exec(ctx, `
 UPDATE app_session_grants g SET session_id=$2
 FROM app_org_service_keys k
-WHERE g.token_hash=$1 AND g.session_id IS NULL AND g.expires_at>clock_timestamp()
-  AND k.key_id=g.issuer_id AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL`, claim.hash, a.SessionID)
+WHERE g.token_hash=$1 AND g.session_id IS NULL AND g.expires_at>$3
+  AND k.key_id=g.issuer_id AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL`, claim.hash, a.SessionID, claim.presentedAt)
 	if err != nil {
 		return err
 	}

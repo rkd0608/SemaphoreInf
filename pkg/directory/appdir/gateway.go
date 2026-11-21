@@ -168,7 +168,7 @@ func (g *Gateway) AcquireGrant(ctx context.Context, token, app string) (appcontr
 
 // grantClaim resolves a session grant before any slot is reserved.
 func (g *Gateway) grantClaim(ctx context.Context, token, app string) (*grantClaim, error) {
-	tenant, hash, err := g.cfg.Store.resolveGrant(ctx, token, app)
+	tenant, hash, presented, err := g.cfg.Store.resolveGrant(ctx, token, app)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (g *Gateway) grantClaim(ctx context.Context, token, app string) (*grantClai
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
 	}
-	return &grantClaim{tenant: tenant, hash: hash, requestID: "w_" + hex.EncodeToString(raw[:])}, nil
+	return &grantClaim{tenant: tenant, hash: hash, presentedAt: presented, requestID: "w_" + hex.EncodeToString(raw[:])}, nil
 }
 
 func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, error) {

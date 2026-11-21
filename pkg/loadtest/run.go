@@ -30,12 +30,22 @@ const (
 	OutcomeCancelled        = "cancelled"
 )
 
+// CapacityRefusal is one capacity refusal as the client saw it (ADR-090).
+type CapacityRefusal struct {
+	At           time.Time `json:"at"`
+	Status       int       `json:"status"`
+	Code         string    `json:"code,omitempty"`
+	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
+}
+
 // Result is one transport attempt. A fresh reconnect has the same index and a new attempt number.
 type Result struct {
 	Index   int `json:"index"`
 	Attempt int `json:"attempt"`
 	// CapacityRetries counts capacity refusals retried after their Retry-After (ADR-090).
 	CapacityRetries int `json:"capacity_retries,omitempty"`
+	// CapacityRefusals lists each capacity refusal the client received, in order.
+	CapacityRefusals []CapacityRefusal `json:"capacity_refusals,omitempty"`
 	// EdgeRetries counts upgrades refused before any session existed and retried at once with a
 	// fresh grant (ADR-095).
 	EdgeRetries int `json:"edge_retries,omitempty"`
@@ -161,6 +171,9 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 		if !errors.As(err, &upgrade) || (upgrade.Status != http.StatusServiceUnavailable && upgrade.Status != http.StatusTooManyRequests) {
 			return r.finish(OutcomeConnectError, err.Error())
 		}
+		r.CapacityRefusals = append(r.CapacityRefusals, CapacityRefusal{
+			At: time.Now(), Status: upgrade.Status, Code: upgrade.Code, RetryAfterMS: upgrade.RetryAfter.Milliseconds(),
+		})
 		// Retry a capacity refusal after its Retry-After, while the dial deadline allows.
 		deadline, _ := dial.Deadline()
 		if upgrade.RetryAfter <= 0 || time.Until(deadline) <= upgrade.RetryAfter {

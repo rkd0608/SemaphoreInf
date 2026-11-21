@@ -207,6 +207,9 @@ func TestCapacityRefusalsAreRetriedAfterTheirRetryAfter(t *testing.T) {
 			if r.QueueWaitMS < 900 {
 				t.Fatalf("retried session queue wait %.0f ms does not include the Retry-After wait", r.QueueWaitMS)
 			}
+			if len(r.CapacityRefusals) != r.CapacityRetries || r.CapacityRefusals[0].Status != 503 || r.CapacityRefusals[0].RetryAfterMS < 1000 || r.CapacityRefusals[0].At.Before(r.RequestedAt) {
+				t.Fatalf("capacity refusals not recorded one per retry with status and estimate: %+v", r.CapacityRefusals)
+			}
 		}
 	}
 	if retried != 2 {

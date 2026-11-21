@@ -18,13 +18,17 @@ const (
 
 // admissionWait decides how long one session keeps waiting for a slot (ADR-090): while the
 // app has capacity coming, up to the client's deadline and any operator ceiling. With nothing
-// coming it allows the controller one reaction window, then refuses.
+// coming it allows the controller one reaction window, then refuses, unless the client stated
+// its own deadline: such a session waits in line for a busy slot up to that deadline
+// (ADR-090 amendment of 2026-11-21).
 type admissionWait struct {
 	g                  *Gateway
 	app                string
 	deadline, ceiling  time.Time
 	idleSince, checked time.Time
 	typical            time.Duration
+	// idle is true when the last outlook read found nothing coming.
+	idle bool
 }
 
 func (g *Gateway) newAdmissionWait(ctx context.Context, app string) *admissionWait {
@@ -54,13 +58,17 @@ func (w *admissionWait) waiterUntil() time.Time {
 func (w *admissionWait) expired() error {
 	now := time.Now()
 	if (!w.deadline.IsZero() && now.After(w.deadline)) || (!w.ceiling.IsZero() && now.After(w.ceiling)) {
+		if w.idle {
+			return w.refuse(appcontrol.CapacityBusy)
+		}
 		return w.refuse(appcontrol.CapacityStarting)
 	}
 	return nil
 }
 
 // observe re-reads the outlook at most every outlookEvery and refuses when nothing has been
-// coming for the reaction window. A failed read keeps waiting; the deadline still applies.
+// coming for the reaction window, unless the client set a deadline: then the session keeps its
+// place in line until expired refuses it. A failed read keeps waiting; the deadline still applies.
 func (w *admissionWait) observe(ctx context.Context) error {
 	now := time.Now()
 	if now.Sub(w.checked) < outlookEvery {
@@ -72,6 +80,7 @@ func (w *admissionWait) observe(ctx context.Context) error {
 		return nil
 	}
 	w.typical = outlook.TypicalStart
+	w.idle = !outlook.Coming
 	if outlook.Coming {
 		w.idleSince = time.Time{}
 		return nil
@@ -80,7 +89,7 @@ func (w *admissionWait) observe(ctx context.Context) error {
 		w.idleSince = now
 		return nil
 	}
-	if now.Sub(w.idleSince) >= w.g.cfg.ScaleReaction {
+	if w.deadline.IsZero() && now.Sub(w.idleSince) >= w.g.cfg.ScaleReaction {
 		return w.refuse(appcontrol.CapacityBusy)
 	}
 	return nil

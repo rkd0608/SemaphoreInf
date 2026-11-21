@@ -135,3 +135,56 @@ func TestPgAdmissionHonorsTheClientsDeadline(t *testing.T) {
 		t.Fatalf("refused after %v, want the client's 500 ms", waited)
 	}
 }
+
+// CM-03, local R4 rehearsal 2026-11-21: with every slot held and nothing coming, a waiter was
+// refused after the scale reaction and lost its place to a younger one. A client that states
+// its patience now waits in line for a busy slot up to that deadline (ADR-090 amendment).
+func TestPgAdmissionWithClientDeadlineWaitsForABusySlot(t *testing.T) {
+	f := newAdmissionFixture(t, 300*time.Millisecond)
+	first, err := f.g.Acquire(f.ctx, f.tenant, f.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The slot stays busy with nothing coming for five reaction windows; then the session ends
+	// and the agent recycles the replica (the echo spec restarts after each session).
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		ctx := context.Background()
+		_ = f.g.Release(ctx, first, "closed", true)
+		for range 50 {
+			var state string
+			_ = f.s.pool.QueryRow(ctx, `SELECT state FROM app_replicas WHERE replica_id='r1'`).Scan(&state)
+			switch state {
+			case StateDraining:
+				_ = f.s.Transition(ctx, f.agent, "r1", StateDraining, StateRecycling)
+			case StateRecycling:
+				_ = f.s.Transition(ctx, f.agent, "r1", StateRecycling, StateReady)
+			case StateReady:
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	started := time.Now()
+	if _, err := f.g.Acquire(appcontrol.WithMaxWait(f.ctx, 10*time.Second), f.tenant, f.app); err != nil {
+		t.Fatalf("patient session refused while the busy slot was about to free: %v", err)
+	}
+	if waited := time.Since(started); waited < 1200*time.Millisecond {
+		t.Fatalf("admitted after %v, before the slot freed", waited)
+	}
+}
+
+func TestPgAdmissionBusyAtTheClientsDeadlineSaysBusy(t *testing.T) {
+	f := newAdmissionFixture(t, 300*time.Millisecond)
+	if _, err := f.g.Acquire(f.ctx, f.tenant, f.app); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err := f.g.Acquire(appcontrol.WithMaxWait(f.ctx, 1200*time.Millisecond), f.tenant, f.app)
+	if f.refusal(err).Code != appcontrol.CapacityBusy {
+		t.Fatalf("deadline refusal with nothing coming: %v, want %s", err, appcontrol.CapacityBusy)
+	}
+	if waited := time.Since(started); waited < 1100*time.Millisecond || waited > 2500*time.Millisecond {
+		t.Fatalf("refused after %v, want the client's 1.2 s", waited)
+	}
+}

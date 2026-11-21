@@ -286,6 +286,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		p.logAdmissionRefusal(route.app, transport, requested, err)
 		writeAdmissionError(w, err, err.Error())
 		return
 	}
@@ -957,4 +958,18 @@ func (p *AppProxy) reroute(ctx, admit context.Context, route appRoute, lease app
 	}
 	p.cfg.Metrics.reroute(rerouteMoved)
 	return next, true
+}
+
+// logAdmissionRefusal records each refused admission, so a refused waiter can be told apart from
+// one that waited (CM-03, 2026-11-21: refusals were invisible in gateway logs). A capacity
+// refusal carries its code and the retry estimate the client was given.
+func (p *AppProxy) logAdmissionRefusal(app, transport string, requested time.Time, err error) {
+	attrs := []any{"app", app, "transport", transport, "waited_ms", time.Since(requested).Milliseconds()}
+	var refusal *appcontrol.CapacityRefusal
+	if errors.As(err, &refusal) {
+		attrs = append(attrs, "code", refusal.Code, "retry_after_ms", refusal.RetryAfter.Milliseconds())
+		p.cfg.Logger.Info("admission refused for capacity", attrs...)
+		return
+	}
+	p.cfg.Logger.Warn("admission refused", append(attrs, "error", err)...)
 }
