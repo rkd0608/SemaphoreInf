@@ -7,7 +7,7 @@ umask 077
 export AWS_PAGER=
 export AWS_CLI_AUTO_PROMPT=off
 
-for name in RUN_ID REGION BUCKET AGENT_SHA256 TURN_HOSTNAME TURN_PRIVATE_IP TURN_PORT_RANGE TURN_CERTIFICATE_ARN; do
+for name in RUN_ID REGION BUCKET AGENT_SHA256 TURN_HOSTNAME TURN_PRIVATE_IP TURN_PORT_RANGE TURN_ZONE_ID; do
   eval "value=\${$name:-}"
   [ -n "$value" ] || { echo "missing $name" >&2; exit 2; }
 done
@@ -39,8 +39,7 @@ first, last = map(int, ports.groups())
 require(1024 <= first <= last <= 65535 and not first <= 8099 <= last, "TURN_PORT_RANGE")
 region = environ["REGION"]
 require(re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]+", region), "REGION")
-require(re.fullmatch(rf"arn:aws:acm:{region}:[0-9]{{12}}:certificate/[a-f0-9-]{{36}}",
-                     environ["TURN_CERTIFICATE_ARN"]), "TURN_CERTIFICATE_ARN")
+require(re.fullmatch(r"Z[A-Z0-9]{1,32}", environ["TURN_ZONE_ID"]), "TURN_ZONE_ID")
 PY
 
 runtime=/run/semaphore-turn
@@ -54,32 +53,16 @@ trap 'exit 1' HUP INT TERM
 aws s3 cp --only-show-errors --region "$REGION" "s3://$BUCKET/bootstrap/sema-app" "$scratch/sema-app"
 printf '%s  %s\n' "$AGENT_SHA256" "$scratch/sema-app" | sha256sum -c - >/dev/null
 
-openssl rand -hex -out "$scratch/passphrase.hex" 32
-tr -d '\n' <"$scratch/passphrase.hex" >"$scratch/passphrase"
-aws acm export-certificate --region "$REGION" --certificate-arn "$TURN_CERTIFICATE_ARN" \
-  --passphrase "fileb://$scratch/passphrase" --output json >"$scratch/export.json"
-
-python3 - "$scratch" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-root = Path(sys.argv[1])
-response = json.loads((root / "export.json").read_bytes())
-for field, filename in (
-    ("Certificate", "leaf.pem"),
-    ("CertificateChain", "chain.pem"),
-    ("PrivateKey", "encrypted.pem"),
-):
-    (root / filename).write_text(response[field].strip() + "\n")
-PY
-
-openssl verify -verify_hostname "$TURN_HOSTNAME" -untrusted "$scratch/chain.pem" "$scratch/leaf.pem" >/dev/null
-openssl pkey -in "$scratch/encrypted.pem" -passin "file:$scratch/passphrase" -out "$scratch/key.pem"
-openssl x509 -in "$scratch/leaf.pem" -pubkey -noout >"$scratch/cert-public.pem"
+# The relay's certificate comes from Let's Encrypt (DNS-01 in the run's zone); the role may only
+# write this hostname's challenge record. Verify the chain against the system roots, the name,
+# and that the key matches before the relay uses them.
+chmod +x "$scratch/sema-app"
+"$scratch/sema-app" acme-certificate --hostname "$TURN_HOSTNAME" --route53-zone-id "$TURN_ZONE_ID" \
+  --cert-out "$scratch/cert.pem" --key-out "$scratch/key.pem"
+openssl verify -verify_hostname "$TURN_HOSTNAME" -untrusted "$scratch/cert.pem" "$scratch/cert.pem" >/dev/null
+openssl x509 -in "$scratch/cert.pem" -pubkey -noout >"$scratch/cert-public.pem"
 openssl pkey -in "$scratch/key.pem" -pubout >"$scratch/key-public.pem"
 cmp -s "$scratch/cert-public.pem" "$scratch/key-public.pem"
-cat "$scratch/leaf.pem" "$scratch/chain.pem" >"$scratch/cert.pem"
 
 aws ssm get-parameter --region "$REGION" --with-decryption \
   --name "/semaphore/$RUN_ID/turn-control-token" --query Parameter.Value --output text >"$scratch/token"

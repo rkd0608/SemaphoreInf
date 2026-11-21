@@ -167,7 +167,7 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
             "TURN_HOSTNAME": relay["hostname"],
             "TURN_PRIVATE_IP": relay["private_ip"],
             "TURN_PORT_RANGE": relay["port_range"],
-            "TURN_CERTIFICATE_ARN": relay["certificate_arn"],
+            "TURN_ZONE_ID": relay["zone_id"],
         },
     )
     gateways = sorted(name for name in outputs["services"] if name.startswith("gateway-"))

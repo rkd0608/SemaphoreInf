@@ -1,4 +1,7 @@
 mock_provider "aws" {
+  mock_data "aws_route53_zone" {
+    defaults = { arn = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ", name = "staging.example.com" }
+  }
   mock_resource "aws_acm_certificate" {
     defaults = {
       arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
@@ -166,7 +169,7 @@ run "w0_staging_turn_foundation" {
     error_message = "Bootstrap artifacts are private and versioned."
   }
   assert {
-    condition     = output.relay_settings.control_url == "http://10.42.0.25:8099" && output.relay_settings.hostname == var.turn_hostname && output.relay_settings.worker_ice_port == var.worker_ice_port
+    condition     = output.relay_settings.control_url == "http://10.42.0.25:8099" && output.relay_settings.hostname == "w0-test.${var.turn_hostname}" && output.relay_settings.worker_ice_port == var.worker_ice_port
     error_message = "The root passes the same private control URL and exact worker ICE port to the run."
   }
 }

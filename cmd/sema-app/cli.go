@@ -54,6 +54,7 @@ var cliCommands = []cliCommand{
 	{name: "controller", summary: "Run the replica allocation controller"},
 	{name: "durable-gateway", summary: "Run the PostgreSQL-backed gateway"},
 	{name: "turn-relay", summary: "Run the scoped WebRTC media relay"},
+	{name: "acme-certificate", summary: "Issue the relay's TLS certificate from Let's Encrypt (DNS-01)"},
 	{name: "contained-gateway", summary: "Run a gateway inside an allocated app container"},
 	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create"},
 	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue"},

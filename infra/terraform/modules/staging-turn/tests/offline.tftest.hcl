@@ -1,18 +1,8 @@
 mock_provider "aws" {
-  mock_resource "aws_acm_certificate" {
+  mock_data "aws_route53_zone" {
     defaults = {
-      arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
-      domain_validation_options = [{
-        domain_name           = "turn.staging.example.com"
-        resource_record_name  = "_x.turn.staging.example.com."
-        resource_record_type  = "CNAME"
-        resource_record_value = "_y.acm-validations.aws."
-      }]
-    }
-  }
-  mock_resource "aws_acm_certificate_validation" {
-    defaults = {
-      certificate_arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
+      arn  = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ"
+      name = "staging.example.com"
     }
   }
   mock_resource "aws_eip" {
@@ -58,8 +48,8 @@ run "relay_edge_and_private_worker_path" {
     error_message = "Public TURN must resolve to the relay's attached Elastic IP."
   }
   assert {
-    condition     = aws_acm_certificate.relay.domain_name == var.hostname && aws_acm_certificate.relay.validation_method == "DNS" && aws_acm_certificate.relay.options[0].export == "ENABLED" && aws_route53_record.validation.zone_id == var.public_zone_id
-    error_message = "The relay must get its own exportable certificate validated in the supplied zone."
+    condition     = output.relay_settings.hostname == var.hostname && output.relay_settings.zone_id == var.public_zone_id && !can(output.relay_settings.certificate_arn)
+    error_message = "The relay gets its certificate from Let's Encrypt in the supplied zone; no exportable ACM certificate."
   }
   assert {
     condition = alltrue([
@@ -84,8 +74,14 @@ run "relay_edge_and_private_worker_path" {
     error_message = "The relay must require IMDSv2 and delete its encrypted boot disk at termination."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Resource == output.relay_settings.certificate_arn && jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Action == "acm:ExportCertificate"
-    error_message = "The relay may export only its own certificate."
+    condition = (
+      jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Action == "route53:ChangeResourceRecordSets" &&
+      jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Resource == "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ" &&
+      jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"] == ["_acme-challenge.turn.staging.example.com"] &&
+      jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[0].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsRecordTypes"] == ["TXT"] &&
+      jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[5].Action == "route53:GetChange"
+    )
+    error_message = "The relay may change only its own ACME challenge TXT record."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[1].Resource == var.binary_arn && jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[2].Resource == var.token_arn && jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[3].NotResource == var.token_arn && jsondecode(aws_iam_role_policy.bootstrap.policy).Statement[3].Effect == "Deny"

@@ -15,30 +15,12 @@ locals {
   }
 }
 
-resource "aws_acm_certificate" "relay" {
-  domain_name       = var.hostname
-  validation_method = "DNS"
-  options {
-    export = "ENABLED"
-  }
-  tags = local.tags
-}
-
-locals {
-  validation = one(aws_acm_certificate.relay.domain_validation_options)
-}
-
-resource "aws_route53_record" "validation" {
+# The relay serves TURN-over-TLS itself, so its certificate and key must live on the host. It gets
+# them from Let's Encrypt at boot (sema-app acme-certificate, DNS-01 in this zone) instead of an
+# exportable ACM certificate, which is charged per issuance. The role below may change only the
+# challenge TXT record for this hostname.
+data "aws_route53_zone" "public" {
   zone_id = var.public_zone_id
-  name    = local.validation.resource_record_name
-  type    = local.validation.resource_record_type
-  records = [local.validation.resource_record_value]
-  ttl     = 60
-}
-
-resource "aws_acm_certificate_validation" "relay" {
-  certificate_arn         = aws_acm_certificate.relay.arn
-  validation_record_fqdns = [aws_route53_record.validation.fqdn]
 }
 
 resource "aws_security_group" "relay" {
@@ -128,8 +110,14 @@ resource "aws_iam_role_policy" "bootstrap" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = "acm:ExportCertificate"
-      Resource = aws_acm_certificate_validation.relay.certificate_arn
+      Action   = "route53:ChangeResourceRecordSets"
+      Resource = data.aws_route53_zone.public.arn
+      Condition = {
+        "ForAllValues:StringEquals" = {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames" = ["_acme-challenge.${var.hostname}"]
+          "route53:ChangeResourceRecordSetsRecordTypes"           = ["TXT"]
+        }
+      }
       }, {
       Effect   = "Allow"
       Action   = "s3:GetObject"
@@ -147,6 +135,11 @@ resource "aws_iam_role_policy" "bootstrap" {
       Effect   = "Deny"
       Action   = "ssm:GetParametersByPath"
       Resource = "*"
+      }, {
+      # Waiting for the challenge record to propagate.
+      Effect   = "Allow"
+      Action   = "route53:GetChange"
+      Resource = "arn:aws:route53:::change/*"
     }]
   })
 }

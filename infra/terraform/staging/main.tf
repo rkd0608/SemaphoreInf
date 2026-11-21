@@ -43,8 +43,10 @@ module "turn" {
   source     = "../modules/staging-turn"
   depends_on = [aws_route_table_association.public]
 
-  run_id         = var.run_id
-  hostname       = var.turn_hostname
+  run_id = var.run_id
+  # Per run, so each window's Let's Encrypt certificate is a new name, not a duplicate
+  # (Let's Encrypt allows five duplicate certificates a week).
+  hostname       = "${var.run_id}.${var.turn_hostname}"
   public_zone_id = var.public_zone_id
   network = {
     vpc_id                    = aws_vpc.staging.id
