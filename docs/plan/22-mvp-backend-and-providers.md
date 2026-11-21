@@ -231,6 +231,12 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     through the provider catalog, pin one accelerator, declare billing and carry no credential;
     a test validates both. The Nebius image recipe already exists. The AMI/agent pins are
     placeholders and the approved image build plus one GPU run remain open.
+  - **GPU bootstrap and L4/A10G profiles built, 2026-11-21** ([ADR-113](../adr/0113-pinned-gpu-worker-bootstrap.md)).
+    `provision.sh` gains a `WORKER_GPU=l4|a10g` mode with required SHA-256 pins for the driver
+    `.run` and toolkit tarball, DKMS install, Docker NVIDIA runtime, CDI generation and a baked
+    profile that `worker-preflight` verifies. `infra/worker-ami/gpu/{l4,a10g}.json` pin driver,
+    toolkit, Docker, GPU model and memory; a test validates both. Open: the approved AMI build
+    and one GPU run.
 - [ ] **P22-B3 — Nebius adapter** (PROV-08). Compute API client: create with an idempotency key,
   list by labels, inspect, terminate, operation polling; an allocation-bound launch
   credential for enrollment, checked against the Nebius API; the worker boot image; public

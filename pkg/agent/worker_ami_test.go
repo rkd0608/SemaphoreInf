@@ -27,6 +27,8 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 		`sha256sum -c -`, "systemctl enable amazon-ssm-agent", "rm -f /root/.ssh/authorized_keys",
 		`/opt/semaphore/sema-app worker-preflight`,
 		`"userns-remap": "default"`, `"no-new-privileges": true`,
+		`nvidia-ctk runtime configure --runtime=docker`, `nvidia-ctk cdi generate`,
+		`NVIDIA_DRIVER_SHA256`, `NVIDIA_TOOLKIT_SHA256`, `/etc/semaphore/gpu-profile.json`,
 	} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)

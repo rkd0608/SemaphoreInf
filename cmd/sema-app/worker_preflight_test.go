@@ -70,3 +70,16 @@ esac`,
 		})
 	}
 }
+
+func TestPinnedGPUProfilesForL4AndA10G(t *testing.T) {
+	for _, tc := range []struct{ file, name string }{
+		{"../../infra/worker-ami/gpu/l4.json", "NVIDIA L4"},
+		{"../../infra/worker-ami/gpu/a10g.json", "NVIDIA A10G"},
+	} {
+		p, err := readWorkerGPUProfile(tc.file)
+		if err != nil || p == nil || p.GPUName != tc.name || p.MinimumMemoryMiB < 23000 ||
+			p.DriverVersion == "" || p.ToolkitVersion == "" || p.DockerVersion == "" {
+			t.Fatalf("%s: %+v %v", tc.file, p, err)
+		}
+	}
+}

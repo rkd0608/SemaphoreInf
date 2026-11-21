@@ -1,0 +1,7 @@
+{
+  "docker_version": "28.3.0",
+  "driver_version": "575.57.08",
+  "toolkit_version": "1.18.0",
+  "gpu_name": "NVIDIA A10G",
+  "minimum_memory_mib": 23000
+}

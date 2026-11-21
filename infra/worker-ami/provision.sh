@@ -8,7 +8,11 @@
 #   AGENT_SOURCE   path of the uploaded sema-app linux/amd64 binary on the build instance
 #   AGENT_SHA256   expected SHA-256 of that binary (64 lowercase hex)
 #   ECR_REGISTRY   optional regional staging registry (hostname only)
-#   WORKER_GPU_PROFILE optional path to a pinned GPU profile on a preconfigured guest
+#   WORKER_GPU     optional l4 or a10g: install the pinned driver and container toolkit
+#   NVIDIA_DRIVER_SOURCE / NVIDIA_DRIVER_SHA256   pinned NVIDIA .run installer and its digest
+#   NVIDIA_TOOLKIT_SOURCE / NVIDIA_TOOLKIT_SHA256 pinned toolkit tarball and its digest
+#   GPU_PROFILE_SOURCE pinned GPU runtime profile (infra/worker-ami/gpu/<name>.json)
+#   WORKER_GPU_PROFILE optional path to an already-installed pinned GPU profile
 set -eu
 umask 022
 helper='python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3'
@@ -43,6 +47,36 @@ systemctl start docker
 install -d -m 0755 /opt/semaphore
 install -m 0755 -o root -g root "$AGENT_SOURCE" /opt/semaphore/sema-app
 rm -f "$AGENT_SOURCE"
+
+# GPU worker: install exactly the pinned driver and container toolkit, generate CDI, and keep the
+# profile the preflight will verify. The caller supplies both artifacts with their digests; this
+# script never downloads a moving "latest" and refuses any missing pin.
+if [ -n "${WORKER_GPU:-}" ]; then
+  case "$WORKER_GPU" in
+    l4|a10g) ;;
+    *) echo 'WORKER_GPU must be l4 or a10g' >&2; exit 1 ;;
+  esac
+  for required in NVIDIA_DRIVER_SOURCE NVIDIA_DRIVER_SHA256 NVIDIA_TOOLKIT_SOURCE NVIDIA_TOOLKIT_SHA256 GPU_PROFILE_SOURCE; do
+    eval "value=\${$required:-}"
+    [ -n "$value" ] || { echo "$required is required for a GPU worker" >&2; exit 1; }
+  done
+  case "$NVIDIA_DRIVER_SHA256$NVIDIA_TOOLKIT_SHA256" in
+    *[!0-9a-f]*) echo 'GPU artifact digests must be lowercase hex' >&2; exit 1 ;;
+  esac
+  echo "$NVIDIA_DRIVER_SHA256  $NVIDIA_DRIVER_SOURCE" | sha256sum -c - >/dev/null
+  echo "$NVIDIA_TOOLKIT_SHA256  $NVIDIA_TOOLKIT_SOURCE" | sha256sum -c - >/dev/null
+  dnf -y install gcc make dkms "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)"
+  sh "$NVIDIA_DRIVER_SOURCE" --silent --dkms
+  modprobe nvidia
+  tar -xzf "$NVIDIA_TOOLKIT_SOURCE" -C /
+  nvidia-ctk runtime configure --runtime=docker
+  install -d -m 0755 /etc/cdi
+  nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+  install -d -m 0755 /etc/semaphore
+  install -m 0644 "$GPU_PROFILE_SOURCE" /etc/semaphore/gpu-profile.json
+  WORKER_GPU_PROFILE=/etc/semaphore/gpu-profile.json
+  rm -f "$NVIDIA_DRIVER_SOURCE" "$NVIDIA_TOOLKIT_SOURCE"
+fi
 
 # Pre-pull the pinned helper image (secret seeding and the egress forwarder) so a worker with
 # default-deny egress never needs a registry for platform containers.
