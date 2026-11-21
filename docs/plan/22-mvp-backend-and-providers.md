@@ -467,7 +467,7 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     read-back; API route and error mapping; CLI paths; demo transport. Open: whole-revision
     rolling replacement (deployment path), cancel/timeout for a replacement that cannot start,
     and the seeded-stack browser test.
-- [ ] **P22-C2 — Test hygiene.** A CI lane for the PostgreSQL, ClickHouse and Docker tests, and
+- [x] **P22-C2 — Test hygiene.** A CI lane for the PostgreSQL, ClickHouse and Docker tests, and
   linters that run on the current Go version.
   - **Built, 2026-11-20** ([ADR-111](../adr/0111-ci-lane-real-stores.md),
     [report](../verification/ci-lane-real-stores.md)). The Go job runs PostgreSQL 16 and

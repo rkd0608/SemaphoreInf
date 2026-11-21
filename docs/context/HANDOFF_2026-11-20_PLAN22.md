@@ -28,7 +28,7 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 | B5 secret delivery | 3e1af21 | ticked | — (hosted KMS stays under CORE-02e) |
 | B6 multi-placement fleet | c85c69b | open | Test that warm floors hold per pool; price from measured supply; per-cluster gauges in fleet mode; live two-cloud run. |
 | C1 drain and replace | 56b475e | ticked | — (browser test of the buttons is under D1) |
-| C2 test hygiene / CI lane | 380dea5 | open | ClickHouse, Docker and console steps are in the lane; the remote run is red on pre-existing lint/ruff/probe debt, not on the new steps. |
+| C2 test hygiene / CI lane | 380dea5 | ticked | — (the coverage gate is a separate long-standing quality item) |
 | D1 console screens | e032418, 3de2c5e | open | Browser tests against a seeded local stack; cold start (A4), spend (A5) and drain/replace (C1) screens are built. |
 
 Suggested order: A5 cost → cold start by step (finishes A2/A4 screens) → C1 → B2 → the A1 load
