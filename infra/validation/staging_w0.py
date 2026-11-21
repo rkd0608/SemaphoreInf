@@ -23,7 +23,13 @@ from staging_capacity import resolve
 from staging_evidence import join_w0_observations
 
 TRANSPORTS = ("websocket", "webrtc")
-PARAMETERS = ("api-runtime", "gateway-runtime", "controller-runtime", "turn-control-token")
+PARAMETERS = (
+    "api-runtime",
+    "gateway-runtime",
+    "controller-runtime",
+    "turn-control-token",
+    "analytics-runtime",
+)
 
 
 def temporary_aws_session() -> bool:
@@ -103,7 +109,7 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         )
     if not required <= plan["artifacts"].keys():
         raise ValueError("each fixture and bootstrap artifact requires a digest")
-    for name in ("agent", "cli", "rds_ca"):
+    for name in ("agent", "cli", "rds_ca", "clickhouse"):
         if config[f"{name}_sha256"] != plan["artifacts"][plan["files"][name]]:
             raise ValueError(f"bootstrap pin does not match the artifact manifest: {name}")
     for root, pinned in ((inputs, plan["artifacts"]), (ROOT, plan["sources"])):
@@ -312,6 +318,7 @@ class StagingRun(Run):
             self,
             cli=self.cli,
             rds_ca=self.artifacts / self.plan["files"]["rds_ca"],
+            clickhouse=self.artifacts / self.plan["files"]["clickhouse"],
             worker_ami=self.outputs["worker_ami"],
             oidc_secret=self.oidc_secret,
         )

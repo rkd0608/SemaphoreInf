@@ -33,6 +33,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import target  # noqa: E402
+from mvp_data import R3  # noqa: E402
 from workloads import (  # noqa: E402
     FAULTS,
     MORE_FAULTS,
@@ -76,6 +77,8 @@ TURN_PORTS = "49200-49299"
 ASSETS = ROOT / "dist/w0-assets-20261116-provider"
 AUTH0_CONFIG = ROOT / "dist/w0-config-20261116.json"
 AWS_CLI = ROOT / "dist/w0-aws-cli/aws"
+# Local workers are Docker containers; this nominal hourly price makes their cost visible.
+LOCAL_WORKER_PRICE_MICROS = 23000
 MINIO = ROOT / "dist/localstack/bin/minio"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BUCKET = "sema-local-artifacts"
@@ -316,17 +319,33 @@ class Stack:
         """A throwaway CA for the edge hostname, and the platform's worker ingress CA."""
         log("generating the local test CA and certificates")
         t = self.tls
-        ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+        # Named-curve keys and explicit key identifiers and usages, so strict X.509
+        # verification (Python 3.13+, VERIFY_X509_STRICT) accepts the chain with any openssl.
+        ec = [
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-pkeyopt",
+            "ec_param_enc:named_curve",
+            "-nodes",
+        ]
+        (t / "ca.cnf").write_text(
+            "[req]\ndistinguished_name = dn\nx509_extensions = ca\nprompt = no\n"
+            f"[dn]\nCN = Semaphore local test CA {self.run_id}\n"
+            "[ca]\nbasicConstraints = critical,CA:TRUE,pathlen:0\n"
+            "keyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n"
+        )
         quiet(
             [
                 "openssl",
                 "req",
                 "-x509",
+                "-config",
+                t / "ca.cnf",
                 *ec,
                 "-days",
                 "2",
-                "-subj",
-                f"/CN=Semaphore local test CA {self.run_id}",
                 "-keyout",
                 t / "ca-key.pem",
                 "-out",
@@ -346,7 +365,11 @@ class Stack:
                 t / "edge.csr",
             ]
         )
-        (t / "edge.ext").write_text(f"subjectAltName=DNS:{HOSTNAME}\nextendedKeyUsage=serverAuth\n")
+        (t / "edge.ext").write_text(
+            f"subjectAltName=DNS:{HOSTNAME}\nextendedKeyUsage=serverAuth\n"
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+            "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
+        )
         quiet(
             [
                 "openssl",
@@ -565,6 +588,9 @@ class Stack:
             str(self.dir / "workers"),
             "--max-allocations",
             "4",
+            # A nominal price (the staging t2.small's), so cost and budgets are exercised.
+            "--instance-hourly-cost-micros",
+            str(LOCAL_WORKER_PRICE_MICROS),
             "--metrics-listen",
             f"127.0.0.1:{METRICS['controller']}",
             env=self.service_env(
@@ -649,6 +675,11 @@ class Stack:
             )
             wrapper.chmod(0o700)
         return wrapper
+
+    @property
+    def cli_path(self):
+        """The CLI binary, for a long-running command such as a log follower."""
+        return self.bin
 
     def cli(self, *args, env=None, timeout=600):
         """Run the CLI and return its standard output, or raise with its error output."""
@@ -996,12 +1027,12 @@ def main():
     parser.add_argument(
         "--workload",
         default="steady-reuse",
-        help=f"one workload, a comma-separated list, 'suite' ({','.join(SUITE)}) "
+        help=f"one workload, a comma-separated list, 'suite' ({','.join(SUITE)}), 'r3' "
         f"or 'faults' ({','.join(FAULTS)}); "
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
-    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS}.get(
+    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS, "r3": R3}.get(
         args.workload
     ) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]

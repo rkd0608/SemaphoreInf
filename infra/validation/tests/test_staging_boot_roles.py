@@ -4,6 +4,7 @@ The 2026-11-19 rerun (s5-20261119-0012-0f6b) stopped at role startup: staging_bo
 controller a new variable the bootstrap's allowlist did not name. This test joins the two.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -22,11 +23,20 @@ def bootstrap_allowlist():
     """The role -> variable sets that service-bootstrap.sh requires, parsed from the script."""
     script = (ROOT / "infra/staging/service-bootstrap.sh").read_text()
     worker = set(re.search(r'worker = set\("""(.*?)"""', script, re.S).group(1).split())
-    api = set(re.search(r'"api": worker \| set\("""(.*?)"""', script, re.S).group(1).split())
-    controller = set(
-        re.search(r'"controller": worker \| set\("""(.*?)"""', script, re.S).group(1).split()
+    api = set(
+        re.search(r'"api": worker \| analytics \| set\("""(.*?)"""', script, re.S).group(1).split()
     )
-    return {"api": worker | api, "gateway": set(), "controller": worker | controller}
+    controller = set(
+        re.search(r'"controller": worker \| analytics \| set\("""(.*?)"""', script, re.S)
+        .group(1)
+        .split()
+    )
+    analytics = set(re.search(r'analytics = set\("""(.*?)"""', script, re.S).group(1).split())
+    return {
+        "api": worker | api | analytics,
+        "gateway": set(),
+        "controller": worker | controller | analytics,
+    }
 
 
 class FakeRun:
@@ -58,6 +68,7 @@ class FakeRun:
                 "api_origin": "https://api.example.test",
             },
             "relay_settings": {"worker_ice_port": 40000, "control_url": "http://10.0.0.5:8099"},
+            "services": {"analytics": {"instance_id": "i-analytics", "private_ip": "10.0.0.9"}},
         }
 
     def aws(self, *args, stdin=None, **_):
@@ -73,7 +84,13 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     cli, rds = tmp_path / "sema-cli", tmp_path / "rds.pem"
     cli.write_bytes(b"cli")
     rds.write_bytes(b"ca")
-    run.inputs.update(cli_sha256=staging_boot.digest(cli), rds_ca_sha256=staging_boot.digest(rds))
+    clickhouse = tmp_path / "clickhouse.tar"
+    clickhouse.write_bytes(b"image")
+    run.inputs.update(
+        cli_sha256=staging_boot.digest(cli),
+        rds_ca_sha256=staging_boot.digest(rds),
+        clickhouse_sha256=staging_boot.digest(clickhouse),
+    )
 
     def fake_cli(argv, **_):
         # ingress-ca writes the PEM files the payloads carry.
@@ -86,9 +103,23 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     monkeypatch.setattr(staging_boot.subprocess, "run", fake_cli)
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(
-            run, cli=cli, rds_ca=rds, worker_ami="ami-1", oidc_secret="s"
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
         )
     allowed = bootstrap_allowlist()
     for role in ("api", "gateway", "controller"):
         environment = json.loads(run.stored[f"{role}-runtime"])["environment"]
         assert set(environment) == allowed[role], (role, set(environment) ^ allowed[role])
+
+    # ClickHouse (ADR-101 on staging): the analytics host holds only the password's hash; the
+    # API and controller hold the password and the private URL.
+    analytics = json.loads(run.stored["analytics-runtime"])
+    assert set(analytics) == {"password_sha256"}
+    assert re.fullmatch(r"[a-f0-9]{64}", analytics["password_sha256"])
+    for role in ("api", "controller"):
+        payload = json.loads(run.stored[f"{role}-runtime"])
+        assert payload["clickhouse_url"] == "http://10.0.0.9:8123"
+        password = payload["environment"]["SEMA_CLICKHOUSE_PASSWORD"]
+        assert payload["environment"]["SEMA_CLICKHOUSE_USER"] == "sema"
+        assert hashlib.sha256(password.encode()).hexdigest() == analytics["password_sha256"]
+        assert password not in run.stored["analytics-runtime"]
+    assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])

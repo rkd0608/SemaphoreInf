@@ -58,14 +58,18 @@ SEMA_WORKER_EC2_ZONE SEMA_WORKER_EC2_TYPE SEMA_WORKER_EC2_SUBNET
 SEMA_WORKER_EC2_VPC SEMA_WORKER_EC2_INSTANCE_PROFILE SEMA_WORKER_EC2_SECURITY_GROUP
 SEMA_EC2_INGRESS_PORT SEMA_EC2_ICE_UDP_PORT
 """.split())
+# The console's ClickHouse (ADR-101), on the run's analytics host.
+analytics = set("""
+SEMA_CLICKHOUSE_USER SEMA_CLICKHOUSE_PASSWORD
+""".split())
 required = {
-    "api": worker | set("""
+    "api": worker | analytics | set("""
         SEMA_APP_ADMIN_TOKEN SEMA_APP_SECRET_KEY SEMA_APP_ORG_SECRET_KEY
         SEMA_OIDC_ISSUER SEMA_OIDC_CLIENT_ID SEMA_OIDC_CLIENT_SECRET
         SEMA_OIDC_PILOT_SUBJECTS SEMA_PUBLIC_ORIGIN
     """.split()),
     "gateway": set(),
-    "controller": worker | set("""
+    "controller": worker | analytics | set("""
         SEMA_EC2_CONTROL_URL SEMA_EC2_AGENT_PATH SEMA_EC2_AGENT_SHA256 SEMA_EC2_APP_PORT
         SEMA_EC2_DETAILED_MONITORING
     """.split()),
@@ -97,6 +101,19 @@ values["SEMA_APP_DSN"] = (
     f"@{hostname}:5432/sema?sslmode=verify-full&sslrootcert=/opt/semaphore/rds-ca.pem"
 )
 credentials = {}
+clickhouse = ""
+if role in ("api", "controller"):
+    url = urlsplit(settings["clickhouse_url"])
+    require(url.scheme == "http" and url.port == 8123 and url.path == "" and not url.query
+            and not url.fragment and url.username is None and url.hostname
+            and url.netloc == f"{url.hostname}:8123"
+            and IPv4Address(url.hostname).is_private, "private ClickHouse URL")
+    require(values["SEMA_CLICKHOUSE_USER"] == "sema"
+            and re.fullmatch(r"[a-f0-9]{64}", values["SEMA_CLICKHOUSE_PASSWORD"]),
+            "ClickHouse credentials")
+    clickhouse = f" --clickhouse-url {url.geturl()} --clickhouse-database sema"
+else:
+    require("clickhouse_url" not in settings, "ClickHouse URL outside the API and controller")
 if role == "api":
     command = "api --listen 127.0.0.1:8080 --hosted-organizations"
     values.update({
@@ -148,7 +165,8 @@ unit = [
 for name, filename in credentials.items():
     unit.extend((f"LoadCredential={filename}:/run/semaphore-service/{filename}",
                  f"Environment={name}=%d/{filename}"))
-unit.extend((f"ExecStart=/opt/semaphore/sema-app {command} --metrics-listen 127.0.0.1:9100",
+unit.extend((f"ExecStart=/opt/semaphore/sema-app {command}{clickhouse}"
+              " --metrics-listen 127.0.0.1:9100",
              "Restart=on-failure"))
 if role == "gateway":
     # Readiness wait 10 s + drain 30 s + closing sessions and leaving the directory.

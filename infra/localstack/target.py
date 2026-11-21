@@ -65,6 +65,10 @@ class Target(Protocol):
     def cli_env(self, profile: str = "", **extra: str) -> dict[str, str]:
         """Environment for a person's CLI; a profile is a second person."""
 
+    @property
+    def cli_path(self) -> Path:
+        """The CLI binary, for a long-running command such as a log follower."""
+
     def cli(self, *args: str, env: dict | None = None, timeout: int = 600) -> str:
         """Run the CLI and return its output, or raise with its error output."""
 

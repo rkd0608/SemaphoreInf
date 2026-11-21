@@ -17,7 +17,22 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_secret: str) -> None:
+# The console's ClickHouse (ADR-101) on its own staging host: the user the API and controller
+# use, the database they create, and the HTTP port reachable only from those two roles.
+CLICKHOUSE_USER = "sema"
+CLICKHOUSE_DATABASE = "sema"
+CLICKHOUSE_PORT = 8123
+
+
+def bootstrap_staging(
+    run,
+    *,
+    cli: Path,
+    rds_ca: Path,
+    clickhouse: Path,
+    worker_ami: str,
+    oidc_secret: str,
+) -> None:
     """Bootstrap the role hosts via the runner's AWS and SSM interfaces.
 
     The caller owns approval, deadline, run registration, and teardown. Secrets
@@ -28,6 +43,7 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
         (run.binary, inputs["agent_sha256"]),
         (cli, inputs["cli_sha256"]),
         (rds_ca, inputs["rds_ca_sha256"]),
+        (clickhouse, inputs["clickhouse_sha256"]),
     ):
         if digest(path) != expected:
             raise ValueError(f"staging artifact digest mismatch: {path.name}")
@@ -38,6 +54,14 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
     control = outputs["control_settings"]
     relay = outputs["relay_settings"]
     run_id, region = inputs["run_id"], inputs["region"]
+    analytics = outputs["services"]["analytics"]
+    # The analytics host stores only the hash; the two clients hold the password itself.
+    clickhouse_password = secrets.token_hex(32)
+    clickhouse_client = {
+        "SEMA_CLICKHOUSE_USER": CLICKHOUSE_USER,
+        "SEMA_CLICKHOUSE_PASSWORD": clickhouse_password,
+    }
+    clickhouse_url = f"http://{analytics['private_ip']}:{CLICKHOUSE_PORT}"
     worker = {
         "SEMA_WORKER_EC2_REGION": region,
         "SEMA_WORKER_EC2_ACCOUNT": inputs["account_id"],
@@ -61,6 +85,7 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
         "SEMA_OIDC_CLIENT_SECRET": oidc_secret,
         "SEMA_OIDC_PILOT_SUBJECTS": json.dumps(inputs["oidc_pilot_subjects"]),
         "SEMA_PUBLIC_ORIGIN": control["api_origin"],
+        **clickhouse_client,
     }
 
     def put_secret(name: str, value: str) -> None:
@@ -104,6 +129,7 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
             json.dumps(
                 {
                     "environment": api,
+                    "clickhouse_url": clickhouse_url,
                     "files": pem(ca, "ca.pem", "ca-key.pem"),
                 }
             ),
@@ -130,14 +156,24 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
                     "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
                     # One-minute CloudWatch points, so short workload windows have data.
                     "SEMA_EC2_DETAILED_MONITORING": "1",
+                    **clickhouse_client,
                 },
+                "clickhouse_url": clickhouse_url,
                 "instance_hourly_cost_micros": inputs["worker_hourly_cost_micros"],
             }
         ),
     )
     put_secret("turn-control-token", secrets.token_hex(32))
+    put_secret(
+        "analytics-runtime",
+        json.dumps({"password_sha256": hashlib.sha256(clickhouse_password.encode()).hexdigest()}),
+    )
 
-    for path, key in ((run.binary, "sema-app"), (rds_ca, "rds-ca.pem")):
+    for path, key in (
+        (run.binary, "sema-app"),
+        (rds_ca, "rds-ca.pem"),
+        (clickhouse, "clickhouse.tar"),
+    ):
         run.aws("s3", "cp", "--only-show-errors", str(path), f"s3://{bucket}/bootstrap/{key}")
     run.aws(
         "s3",
@@ -168,6 +204,16 @@ def bootstrap_staging(run, *, cli: Path, rds_ca: Path, worker_ami: str, oidc_sec
             "TURN_PRIVATE_IP": relay["private_ip"],
             "TURN_PORT_RANGE": relay["port_range"],
             "TURN_ZONE_ID": relay["zone_id"],
+        },
+    )
+    # ClickHouse first: the API and controller create its schema when they start.
+    start(
+        analytics["instance_id"],
+        "analytics-bootstrap.sh",
+        {
+            **common,
+            "CLICKHOUSE_SHA256": inputs["clickhouse_sha256"],
+            "SERVICE_IP": analytics["private_ip"],
         },
     )
     gateways = sorted(name for name in outputs["services"] if name.startswith("gateway-"))

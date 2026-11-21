@@ -315,6 +315,11 @@ class StagingTarget:
         )
         return env
 
+    @property
+    def cli_path(self):
+        """The frozen CLI binary, for a long-running command such as a log follower."""
+        return self.runner.cli
+
     def cli(self, *args, env=None, timeout=600):
         """Run the frozen CLI against the public origin."""
         result = subprocess.run(

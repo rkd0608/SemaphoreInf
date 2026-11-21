@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import target as caps
+from mvp_data import MVP_WORKLOADS
 from target import Unsupported, require
 
 ECHO_TAG = "local-echo-tag"
@@ -125,10 +126,12 @@ class Run:
         max_duration_s=None,
         env=(),
         startup_timeout_s=None,
+        command_prefix="",
     ):
         """Write an echo app spec for this run and return its path.
 
-        The worker cap is clamped to what the target can run at once, and recorded.
+        The worker cap is clamped to what the target can run at once, and recorded. A command
+        prefix is Python prepended to the fixture's -c source (the image stays the same).
         """
         if max_replicas > self.stack.max_workers:
             self.outcome["steps"].setdefault("capped", {})["max_replicas"] = {
@@ -148,6 +151,11 @@ class Run:
             spec["session"]["max_duration_s"] = max_duration_s
         if startup_timeout_s:
             spec["health"]["startup_timeout_s"] = startup_timeout_s
+        if command_prefix:
+            command = list(spec["command"])
+            if command[:3] != ["python", "-u", "-c"]:
+                raise ValueError("a command prefix needs the Python -c echo fixture")
+            spec["command"] = [*command[:3], command_prefix + command[3]]
         suffix = "-".join(e.split("=", 1)[1] for e in env) if env else ""
         spec_path = self.dir / (f"spec-{suffix}.json" if suffix else "spec.json")
         spec_path.write_text(json.dumps(spec))
@@ -162,6 +170,7 @@ class Run:
         max_duration_s=None,
         startup_timeout_s=None,
         wait=True,
+        command_prefix="",
     ):
         """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor."""
         org = self.org
@@ -172,6 +181,7 @@ class Run:
             sessions_per_replica=sessions_per_replica,
             max_duration_s=max_duration_s,
             startup_timeout_s=startup_timeout_s,
+            command_prefix=command_prefix,
         )
         uploaded = json.loads(
             self.stack.cli(
@@ -1509,6 +1519,8 @@ WORKLOADS = {
     "edge-outage": edge_outage,
     "turn-outage": turn_outage,
 }
+# R3 (Plan 22 MVP data): cost, budget alerts, app output and console reads.
+WORKLOADS.update(MVP_WORKLOADS)
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 MORE_FAULTS = [
     "ec2-timing",

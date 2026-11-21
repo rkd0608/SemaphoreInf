@@ -32,7 +32,7 @@ def resolve(
     if type(standard_vcpus) is not int or standard_vcpus < 1:
         raise ValueError("Standard vCPU budget must be a positive integer")
     gpu = window in ("w2", "w3")
-    service_type = service_type or ("t2.small" if standard_vcpus < 12 else "t3.small")
+    service_type = service_type or ("t2.small" if standard_vcpus < 14 else "t3.small")
     worker_type = worker_type or (H100_TYPE if gpu else "t3.small")
     if worker_count is None:
         worker_count = 2 if window in ("w1", "w3") else 1
@@ -42,7 +42,8 @@ def resolve(
         raise ValueError("unsupported CPU type for a staging service, relay or builder")
     if (gpu and worker_type != H100_TYPE) or (not gpu and worker_type not in CPU_TYPES):
         raise ValueError("choose a CPU worker for W0/W1 or p5.4xlarge for W2/W3")
-    base = (2 + gateway_count) * CPU_TYPES[service_type] + CPU_TYPES[relay_type]
+    # Service hosts: API, controller, ClickHouse analytics (ADR-101) and the gateways.
+    base = (3 + gateway_count) * CPU_TYPES[service_type] + CPU_TYPES[relay_type]
     cpu_workers = 0 if gpu else worker_count * CPU_TYPES[worker_type]
     peak = base + max(CPU_TYPES[builder_type], cpu_workers)
     if peak > standard_vcpus:

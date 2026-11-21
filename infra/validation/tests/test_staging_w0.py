@@ -21,7 +21,7 @@ from staging_w0 import StagingRun, cli_utc, validate
 def frozen(tmp_path):
     assets = tmp_path / "assets"
     assets.mkdir()
-    for filename in ("sema-client", "sema-linux", "rds-ca.pem"):
+    for filename in ("sema-client", "sema-linux", "rds-ca.pem", "clickhouse.tar"):
         (assets / filename).write_text(filename)
     fixtures = {}
     bundle = assets / "bundle"
@@ -99,11 +99,17 @@ def frozen(tmp_path):
             "agent_sha256": digest(assets / "sema-linux"),
             "cli_sha256": digest(assets / "sema-client"),
             "rds_ca_sha256": digest(assets / "rds-ca.pem"),
+            "clickhouse_sha256": digest(assets / "clickhouse.tar"),
             "browser_executable": "/browser",
             "worker_hourly_cost_micros": 20000,
         },
         "sources": sources,
-        "files": {"cli": "sema-client", "agent": "sema-linux", "rds_ca": "rds-ca.pem"},
+        "files": {
+            "cli": "sema-client",
+            "agent": "sema-linux",
+            "rds_ca": "rds-ca.pem",
+            "clickhouse": "clickhouse.tar",
+        },
         "fixtures": fixtures,
         "artifacts": {
             str(path.relative_to(assets)): digest(path)
@@ -402,7 +408,7 @@ def test_w0_runs_both_fixtures_reconciles_and_tears_down(frozen):
         "evidence",
     ]
     assert report["teardown"]["verified_empty"]
-    assert report["configuration"]["required_standard_vcpus"] == 12
+    assert report["configuration"]["required_standard_vcpus"] == 9
     assert report["configuration"]["gateway_count"] == 2
     assert json.loads((work / "auth-preflight.json").read_text()) == {
         "http_status": "302",
@@ -551,7 +557,7 @@ def test_w0_refuses_drift_before_provisioning(frozen):
         validate(plan, assets)
 
 
-@pytest.mark.parametrize(("budget", "service"), [(8, "t2.small"), (12, "t3.small")])
+@pytest.mark.parametrize(("budget", "service"), [(9, "t2.small"), (14, "t3.small")])
 def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, service):
     plan, assets, _ = frozen
     (assets / "release.json").write_text(
@@ -619,13 +625,13 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, se
 
 
 def test_capacity_rejects_overbudget_and_keeps_gpu_quota_separate():
-    with pytest.raises(ValueError, match="requires 12 Standard vCPUs"):
+    with pytest.raises(ValueError, match="requires 14 Standard vCPUs"):
         resolve(standard_vcpus=8, service_type="t3.small")
     with pytest.raises(ValueError, match="choose a CPU worker"):
         resolve(worker_type="p5.4xlarge")
     assert resolve(window="w2")["required_p_family_vcpus"] == 16
-    capacity = resolve(window="w3", standard_vcpus=8)
-    assert capacity["required_standard_vcpus"] == 8
+    capacity = resolve(window="w3", standard_vcpus=9)
+    assert capacity["required_standard_vcpus"] == 9
     assert capacity["required_p_family_vcpus"] == 32
     assert capacity["h100_count"] == 2
 
@@ -759,9 +765,10 @@ def suite_cloud(config, budget):
     return ReadOnly()
 
 
-# Plan 20 phase 5: the workload suite on staging. Three t2.small workers and two gateways fit
-# the applied 8 vCPU quota; the packet pins the harness that drives them.
-def test_suite_packet_fits_three_workers_in_eight_vcpus_and_pins_the_harness(frozen):
+# Plan 20 phase 5: the workload suite on staging. Two t2.small workers, two gateways and the
+# ClickHouse analytics host fit the applied 8 vCPU quota; the packet pins the harness that
+# drives them.
+def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(frozen):
     plan, assets, _ = frozen
     (assets / "release.json").write_text(
         json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
@@ -787,19 +794,19 @@ def test_suite_packet_fits_three_workers_in_eight_vcpus_and_pins_the_harness(fro
         standard_vcpus=8,
         relay_type="t2.small",
         worker_type="t2.small",
-        worker_count=3,
+        worker_count=2,
     )
     capacity = settled["inputs"]["capacity"]
     assert settled["kind"] == "aws-staging-suite"
     assert settled["inputs"]["run_id"].startswith("s5-")
-    assert capacity["window"] == "w1" and capacity["peak_worker_count"] == 3
+    assert capacity["window"] == "w1" and capacity["peak_worker_count"] == 2
     assert capacity["required_standard_vcpus"] == 8 and capacity["gateway_count"] == 2
     assert {"infra/localstack/target.py", "infra/localstack/staging_target.py"} <= set(
         settled["sources"]
     )
     validate(settled, assets)
     tampered = json.loads(json.dumps(settled))
-    tampered["inputs"]["capacity"]["peak_worker_count"] = 4
+    tampered["inputs"]["capacity"]["peak_worker_count"] = 3
     tampered["plan_sha256"] = plan_digest(tampered)
     with pytest.raises(ValueError, match=r"capacity|requires 9 Standard vCPUs"):
         validate(tampered, assets)
@@ -815,5 +822,5 @@ def test_suite_packet_fits_three_workers_in_eight_vcpus_and_pins_the_harness(fro
             standard_vcpus=8,
             relay_type="t2.small",
             worker_type="t2.small",
-            worker_count=4,
+            worker_count=3,
         )

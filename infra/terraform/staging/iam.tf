@@ -73,15 +73,16 @@ resource "aws_iam_role_policy" "service_bootstrap" {
   name     = "StagingServiceBootstrap"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    # The analytics host never reads the database secret.
+    Statement = concat([{
       Effect   = "Allow"
       Action   = "s3:GetObject"
       Resource = "${aws_s3_bucket.artifacts.arn}/bootstrap/*"
-      }, {
+      }], each.key == "analytics" ? [] : [{
       Effect   = "Allow"
       Action   = "secretsmanager:GetSecretValue"
       Resource = aws_db_instance.staging.master_user_secret[0].secret_arn
-      }, {
+      }], [{
       Effect      = "Deny"
       Action      = ["ssm:GetParameter", "ssm:GetParameters"]
       NotResource = local.service_parameter_arns[each.key]
@@ -89,7 +90,7 @@ resource "aws_iam_role_policy" "service_bootstrap" {
       Effect   = "Deny"
       Action   = "ssm:GetParametersByPath"
       Resource = "*"
-    }]
+    }])
   })
 }
 

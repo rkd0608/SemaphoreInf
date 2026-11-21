@@ -100,12 +100,25 @@ run "public_edge_private_control_and_database" {
     error_message = "RDS must manage the password, encrypt storage, keep backups and stay private across zones."
   }
   assert {
-    condition     = length(aws_instance.service) == 4 && aws_instance.service["gateway-a"].subnet_id != aws_instance.service["gateway-b"].subnet_id && length(aws_vpc_security_group_ingress_rule.database) == 3
+    condition     = length(aws_instance.service) == 5 && aws_instance.service["gateway-a"].subnet_id != aws_instance.service["gateway-b"].subnet_id && length(aws_vpc_security_group_ingress_rule.database) == 3
     error_message = "The API and controller are separate hosts, with two gateways in distinct zones and scoped database access."
   }
   assert {
     condition     = length(aws_vpc_endpoint.registry) == 2 && alltrue([for endpoint in aws_vpc_endpoint.registry : endpoint.private_dns_enabled]) && jsondecode(aws_iam_role_policy.worker_pull.policy).Statement[1].Resource == aws_ecr_repository.fixtures.arn && aws_ecr_repository.fixtures.image_tag_mutability == "IMMUTABLE"
     error_message = "Workers pull from the run's immutable ECR repository over private endpoints."
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_vpc_security_group_ingress_rule.clickhouse) == 2,
+      alltrue([for rule in aws_vpc_security_group_ingress_rule.clickhouse : rule.security_group_id == aws_security_group.analytics.id && rule.from_port == 8123 && rule.to_port == 8123]),
+      toset([for rule in aws_vpc_security_group_ingress_rule.clickhouse : rule.referenced_security_group_id]) == toset([aws_security_group.control["api"].id, aws_security_group.control["controller"].id]),
+      !contains(keys(local.database_clients), "analytics"),
+      !aws_instance.service["analytics"].associate_public_ip_address,
+      length(jsondecode(aws_iam_role_policy.service_bootstrap["analytics"].policy).Statement) == 3,
+      length(jsondecode(aws_iam_role_policy.service_bootstrap["api"].policy).Statement) == 4,
+    ])
+    error_message = "ClickHouse is private, reachable only from the API and controller, and its host cannot read the database secret."
   }
 }
 
@@ -118,8 +131,8 @@ run "compact_uses_same_roles_and_keeps_builder_size" {
   }
 
   assert {
-    condition     = length(aws_instance.service) == 4 && alltrue([for host in aws_instance.service : host.instance_type == "t2.small"]) && aws_instance.builder.instance_type == "t3.small"
-    error_message = "Compact staging keeps all four service hosts and a separately sized builder."
+    condition     = length(aws_instance.service) == 5 && alltrue([for host in aws_instance.service : host.instance_type == "t2.small"]) && aws_instance.builder.instance_type == "t3.small"
+    error_message = "Compact staging keeps all five service hosts and a separately sized builder."
   }
 }
 
@@ -148,7 +161,7 @@ run "single_gateway_has_one_target" {
   }
 
   assert {
-    condition     = length(aws_instance.service) == 3 && !contains(keys(aws_instance.service), "gateway-b") && length(aws_lb_target_group_attachment.service) == 3
+    condition     = length(aws_instance.service) == 4 && !contains(keys(aws_instance.service), "gateway-b") && length(aws_lb_target_group_attachment.service) == 3
     error_message = "A one-gateway topology provisions only the enabled host and target."
   }
 }

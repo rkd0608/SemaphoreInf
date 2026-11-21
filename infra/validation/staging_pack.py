@@ -11,6 +11,13 @@ from ec2_run import ROOT
 from staging_boot import digest
 
 CONSOLE_TAG = "console"
+# The staging analytics host's ClickHouse (ADR-101): the linux/amd64 manifest of
+# clickhouse/clickhouse-server:24.8-alpine (24.8.14.39), the version the local stack runs.
+CLICKHOUSE_IMAGE = (
+    "clickhouse/clickhouse-server@sha256:"
+    "0aed39f1983c18b4d20c9f2a19dff772e97bab13bc00b8639570950f2c4bfef3"
+)
+CLICKHOUSE_TAG = "sema-staging/clickhouse:24.8"
 
 
 def go_build(target: Path, package: str, tags: str = "") -> list[str]:
@@ -141,7 +148,15 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
             "workload": workload,
             "artifact_source": "bundle",
         }
-    files = {"cli": "sema-cli", "agent": "sema-linux", "rds_ca": "rds-ca.pem"}
+    run("docker", "pull", "--quiet", "--platform", "linux/amd64", CLICKHOUSE_IMAGE)
+    run("docker", "tag", CLICKHOUSE_IMAGE, CLICKHOUSE_TAG)
+    run("docker", "image", "save", "--output", str(output / "clickhouse.tar"), CLICKHOUSE_TAG)
+    files = {
+        "cli": "sema-cli",
+        "agent": "sema-linux",
+        "rds_ca": "rds-ca.pem",
+        "clickhouse": "clickhouse.tar",
+    }
     pinned = set(files.values()) | {"bundle/fixture.txt"}
     for fixture in fixtures.values():
         pinned.update(fixture[key] for key in ("image_archive", "spec", "workload"))

@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "infra/validation"))
 
 from ec2_run import Shell, plan_digest, register  # noqa: E402
+from mvp_data import R3  # noqa: E402
 from resilience import (  # noqa: E402
     OfflineTooLong,
     answer_within,
@@ -71,6 +72,8 @@ def auth0_secret(prompt=getpass.getpass) -> str:
 # Every workload staging allows, steady first as the baseline. Faults staging cannot inject
 # (storage, registry and edge outages; simulated workers) are skipped if named.
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
+# Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
+ROWS = {"r2": ["tenants", "team", *FAULTS[:3], "console"], "r3": R3}
 
 
 def main():
@@ -96,10 +99,14 @@ def main():
     parser.add_argument(
         "--workload",
         default="staging",
-        help=f"'staging' ({','.join(STAGING)}) or a comma-separated list",
+        help=f"'staging' ({','.join(STAGING)}), a matrix row ({', '.join(ROWS)}) or a list",
     )
     args = parser.parse_args()
-    names = STAGING if args.workload == "staging" else args.workload.split(",")
+    names = (
+        STAGING
+        if args.workload == "staging"
+        else ROWS.get(args.workload) or args.workload.split(",")
+    )
     if args.teardown_only and not args.attach:
         parser.error("--teardown-only resumes a registered run: use it with --attach")
     if args.attach and args.workload == "staging":

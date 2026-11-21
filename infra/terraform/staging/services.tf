@@ -1,5 +1,5 @@
 locals {
-  service_roles = toset(["api", "gateway", "controller"])
+  service_roles = toset(["api", "gateway", "controller", "analytics"])
   gateways = {
     for index, name in slice(["gateway-a", "gateway-b"], 0, var.gateway_count) :
     name => { role = "gateway", zone = index }
@@ -7,7 +7,47 @@ locals {
   services = merge({
     api        = { role = "api", zone = 0 }
     controller = { role = "controller", zone = 0 }
+    # The console's ClickHouse (ADR-101): reachable only from the API and controller.
+    analytics = { role = "analytics", zone = 0 }
   }, local.gateways)
+  service_groups = merge(local.database_clients, { analytics = aws_security_group.analytics.id })
+  clickhouse_clients = {
+    api        = aws_security_group.control["api"].id
+    controller = aws_security_group.control["controller"].id
+  }
+}
+
+resource "aws_security_group" "analytics" {
+  name_prefix = "${var.run_id}-analytics-"
+  description = "Staging ClickHouse"
+  vpc_id      = aws_vpc.staging.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "clickhouse" {
+  for_each                     = local.clickhouse_clients
+  security_group_id            = aws_security_group.analytics.id
+  referenced_security_group_id = each.value
+  ip_protocol                  = "tcp"
+  from_port                    = 8123
+  to_port                      = 8123
+}
+
+resource "aws_vpc_security_group_egress_rule" "clickhouse" {
+  for_each                     = local.clickhouse_clients
+  security_group_id            = each.value
+  referenced_security_group_id = aws_security_group.analytics.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8123
+  to_port                      = 8123
+}
+
+# Package repositories, the bootstrap archive in S3 and Systems Manager, all over HTTPS.
+resource "aws_vpc_security_group_egress_rule" "analytics_https" {
+  security_group_id = aws_security_group.analytics.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
 }
 
 resource "aws_security_group" "control" {
@@ -31,7 +71,7 @@ resource "aws_instance" "service" {
   ami                         = var.relay_ami
   instance_type               = var.service_instance_type
   subnet_id                   = aws_subnet.services[each.value.zone].id
-  vpc_security_group_ids      = [local.database_clients[each.value.role]]
+  vpc_security_group_ids      = [local.service_groups[each.value.role]]
   iam_instance_profile        = aws_iam_instance_profile.service[each.value.role].name
   associate_public_ip_address = false
   # One-minute CloudWatch points, so short workload windows have data (Plan 20).

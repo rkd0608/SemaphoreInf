@@ -121,6 +121,7 @@ resource "aws_vpc_security_group_ingress_rule" "ssm_https" {
     api        = aws_security_group.control["api"].id
     controller = aws_security_group.control["controller"].id
     gateway    = aws_security_group.gateway.id
+    analytics  = aws_security_group.analytics.id
   }
   security_group_id            = aws_security_group.endpoints.id
   referenced_security_group_id = each.value
