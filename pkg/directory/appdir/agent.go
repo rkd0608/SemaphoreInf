@@ -389,6 +389,9 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 			err = errors.New("start returned without readiness")
 		}
 	}
+	if err == nil && rec.ResolvedImage != nil {
+		err = a.reportRunningImage(ctx, row.ID, replica, true)
+	}
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateReady)
 		a.cfg.Metrics.startFinished(nil, err, phase, false)
@@ -451,6 +454,9 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 		return
 	}
 	err := a.restartTimed(ctx, id, replica)
+	if err == nil {
+		err = a.reportRunningImage(ctx, id, replica, false)
+	}
 	a.cfg.Metrics.recycleFinished(err)
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateReady)
@@ -636,4 +642,25 @@ func (a *agentRun) shutdown(parent context.Context, cause error) error {
 		return result
 	}
 	return errors.Join(cause, result)
+}
+
+// reportRunningImage tells a directory that checks readiness against the verified image which
+// image the current container runs (ADR-112). A replica that runs an exact image must name it;
+// required is false for a recycle, where a replica without an exact image reports nothing.
+func (a *agentRun) reportRunningImage(ctx context.Context, id string, replica appcontrol.ManagedReplica, required bool) error {
+	reporter, ok := a.cfg.Directory.(RunningImageReporter)
+	if !ok {
+		return nil
+	}
+	var image string
+	if named, ok := replica.(interface{ RunningImage() string }); ok {
+		image = named.RunningImage()
+	}
+	if image == "" {
+		if required {
+			return errors.New("agent: replica did not report its verified image")
+		}
+		return nil
+	}
+	return reporter.RecordRunningImage(ctx, a.member, id, image)
 }

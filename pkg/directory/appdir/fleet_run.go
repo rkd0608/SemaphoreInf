@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// copyCleanupEvery is how often the fleet looks for retired revisions' placement copies.
+const copyCleanupEvery = 10 * time.Minute
+
 // RunFleet runs a multi-placement controller (ADR-106) until ctx ends or a placement's lease is
 // lost (then ErrFenced: the caller rejoins every placement as a new controller). Each tick every
 // placement renews its lease, reconciles its own provider and confirms its suspect workers; then
@@ -40,7 +43,7 @@ func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 	}
 	ticker := time.NewTicker(cfg.Tick)
 	defer ticker.Stop()
-	var lastPurge time.Time
+	var lastPurge, lastCopyCleanup time.Time
 	for {
 		healthy := true
 		for i, pl := range f.placements {
@@ -102,6 +105,10 @@ func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 				if _, err := store.PurgeSessionTiming(ctx); err != nil && ctx.Err() == nil {
 					cfg.Logger.Warn("session timing purge", "error", err)
 				}
+			}
+			if time.Since(lastCopyCleanup) >= copyCleanupEvery {
+				lastCopyCleanup = time.Now()
+				f.CleanPlacementCopies(ctx) // background; retired revisions' placement copies
 			}
 		}
 		select {

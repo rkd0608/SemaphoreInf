@@ -5,34 +5,34 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 type fakePlacementStore struct {
-	provider string
-	ref      string
-	copied   []PlacementTarget
+	provider  string
+	ref       string
+	imageRepo string
+	copied    []PlacementTarget
 }
 
-func (f *fakePlacementStore) Copy(_ context.Context, target PlacementTarget) (string, error) {
+func (f *fakePlacementStore) Copy(_ context.Context, target PlacementTarget) (PlacementCopyResult, error) {
 	if f.provider != "" && target.Provider != f.provider {
-		return "", errors.New("another provider's target was routed here")
+		return PlacementCopyResult{}, errors.New("another provider's target was routed here")
 	}
 	if strings.Contains(target.ArtifactSHA256, "amazonaws") {
-		return "", errors.New("aws identity leaked into a placement copy")
+		return PlacementCopyResult{}, errors.New("aws identity leaked into a placement copy")
 	}
 	f.copied = append(f.copied, target)
-	return f.ref, nil
-}
-
-func (f *fakePlacementStore) SignDownload(_ context.Context, ref string, _ time.Duration) (string, error) {
-	return "https://" + f.provider + ".example.test/" + ref, nil
+	out := PlacementCopyResult{ObjectRef: f.ref}
+	if f.imageRepo != "" {
+		out.ImageRef = f.imageRepo + "@" + target.ImageDigest
+	}
+	return out, nil
 }
 
 func TestPgPreparePlacementArtifactsCopiesOncePerAllowedPlacement(t *testing.T) {
 	ctx := t.Context()
 	f := newCostFixture(t, ctx)
-	if err := f.Migrate(ctx, "../../../infra/migrations/0067_placement_artifacts.sql"); err != nil {
+	if err := f.Migrate(ctx, "../../../infra/migrations/0067_placement_artifacts.sql", "../../../infra/migrations/0070_placement_image_ref.sql", "../../../infra/migrations/0071_placement_copy_cleanup.sql"); err != nil {
 		t.Fatal(err)
 	}
 	targets := []PlacementTarget{
@@ -71,7 +71,7 @@ func TestPgPreparePlacementArtifactsCopiesOncePerAllowedPlacement(t *testing.T) 
 func TestPgPreparePlacementArtifactsReportsMissingPlacements(t *testing.T) {
 	ctx := t.Context()
 	f := newCostFixture(t, ctx)
-	if err := f.Migrate(ctx, "../../../infra/migrations/0067_placement_artifacts.sql"); err != nil {
+	if err := f.Migrate(ctx, "../../../infra/migrations/0067_placement_artifacts.sql", "../../../infra/migrations/0070_placement_image_ref.sql", "../../../infra/migrations/0071_placement_copy_cleanup.sql"); err != nil {
 		t.Fatal(err)
 	}
 	targets := []PlacementTarget{
@@ -93,5 +93,28 @@ func TestPgPreparePlacementArtifactsReportsMissingPlacements(t *testing.T) {
 		[]PlacementTarget{{Placement: "nebius-l40s", Provider: "nebius", ArtifactSHA256: "sha256:aa", ImageDigest: "sha256:11"}})
 	if err != nil || len(report.Missing) != 1 || len(report.Copied) != 0 {
 		t.Fatalf("refused copy: %+v %v", report, err)
+	}
+}
+
+func TestPgPlacementArtifactRecordToleratesASameIdentityRace(t *testing.T) {
+	ctx := t.Context()
+	f := newCostFixture(t, ctx)
+	if err := f.Migrate(ctx, "../../../infra/migrations/0067_placement_artifacts.sql", "../../../infra/migrations/0070_placement_image_ref.sql", "../../../infra/migrations/0071_placement_copy_cleanup.sql"); err != nil {
+		t.Fatal(err)
+	}
+	target := PlacementTarget{Placement: "nebius-l40s", Provider: "nebius", ArtifactSHA256: "sha256:aa", ImageDigest: "sha256:11"}
+	first, err := f.recordPlacementArtifact(ctx, "rev_cost_1", target, PlacementCopyResult{ObjectRef: "nebius/one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second controller that copied the same identities keeps the first record.
+	second, err := f.recordPlacementArtifact(ctx, "rev_cost_1", target, PlacementCopyResult{ObjectRef: "nebius/two"})
+	if err != nil || second.ObjectRef != first.ObjectRef {
+		t.Fatalf("same-identity race: %+v %v", second, err)
+	}
+	other := target
+	other.ImageDigest = "sha256:22"
+	if _, err := f.recordPlacementArtifact(ctx, "rev_cost_1", other, PlacementCopyResult{ObjectRef: "nebius/three"}); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("different identity: %v", err)
 	}
 }

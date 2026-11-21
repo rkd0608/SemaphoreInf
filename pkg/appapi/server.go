@@ -40,20 +40,22 @@ const (
 
 // Server serves the deploy API.
 type Server struct {
-	store          Store
-	agents         AgentStore
-	orgs           organizationStore
-	orgKey         []byte
-	artifacts      *appartifact.LocalStore
-	objects        *appartifact.ObjectStore
-	workerIdentity WorkerIdentityVerifier
-	workerIngress  *ingress.Authority
-	hosted         *hostedIdentity
-	adminToken     string
-	secretKey      []byte
-	log            *slog.Logger
-	series         SeriesReader
-	streamTiming   streamTiming
+	store     Store
+	agents    AgentStore
+	orgs      organizationStore
+	orgKey    []byte
+	artifacts *appartifact.LocalStore
+	objects   *appartifact.ObjectStore
+	// placementObjects sign grants for workers on placements with their own store (ADR-112).
+	placementObjects map[string]*appartifact.ObjectStore
+	workerIdentity   WorkerIdentityVerifier
+	workerIngress    *ingress.Authority
+	hosted           *hostedIdentity
+	adminToken       string
+	secretKey        []byte
+	log              *slog.Logger
+	series           SeriesReader
+	streamTiming     streamTiming
 }
 
 // New requires an admin token of at least 32 characters. secretKey may be nil, in which case

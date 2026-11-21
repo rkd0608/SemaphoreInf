@@ -237,6 +237,15 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     no proof check) fail it. Wired as a catalog entry (`"provider": "nebius"`) and as the API's
     `nebius` verifier. Found on the way: the SDK retries "resource exhausted" with the same
     idempotency key. Open: the live CPU run, then L40S after B2.
+  - **Worker boot image recipe, 2026-11-20** (`infra/worker-image-nebius/`). Ubuntu 24.04 from a
+    pinned public base (`ubuntu24.04-driverless` for CPU, `ubuntu24.04-cuda12` for GPU): the
+    verified agent, Docker with userns-remap, no-new-privileges and CDI, the pinned helper image
+    and `worker-preflight`; GPU images add the pinned NVIDIA container toolkit, the `nvidia`
+    runtime and a boot-time CDI regeneration unit (GPU UUIDs differ per VM). Tests: pins and
+    no credential material, and a Docker simulated host (CPU and GPU, stubbed system tools)
+    checking daemon config, order, CDI unit, cleanup and refusal of an unverified agent. Not
+    built on Nebius (needs an approved run). This also covers the image half of P22-B2 for
+    Nebius; the AWS g5/g6 profile stays open.
 - [ ] **P22-B4 — Images and weights per placement.** At prepare, a revision's exact image
   digest and weight bundle are copied once to the placement's registry and storage (Nebius
   Container Registry and object storage for Nebius). Acceptance: a Nebius worker never uses
@@ -256,6 +265,141 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     reject another provider's target and any AWS identity. Open: call it from the preparation
     job, add the Nebius S3-compatible adapter, route worker grants by placement, and verify the
     digest the agent runs.
+  - **S3-compatible bundle copy built, 2026-11-20** (`pkg/appartifact/placement_copy.go`,
+    `pkg/directory/appdir/placement_bundle_store.go`). `ObjectStore.CopyBundle` reads exactly
+    the source versions the completion receipt pins (a later overwrite cannot change what is
+    copied), checks each file's SHA-256 across its parts, writes 16 MiB parts with a SHA-256
+    content checksum, and publishes the placement's own receipt only after every file passed; a
+    repeated copy only verifies. `BundlePlacementStore` (the `PlacementStore` for any
+    S3-compatible placement, Nebius included) refuses another provider, an unpinned image and an
+    artifact digest that differs from the manifest before touching either store. Tests use an
+    in-process versioned S3 that records signing keys: the placement store sees only the
+    placement key, the platform store never sees it, worker grants are signed by the placement
+    host, a worker materializes the exact bytes from them, and altered bytes behind a pinned
+    version leave no receipt. `SignDownload` left the interface: the placement's own
+    `ObjectStore.DownloadGrants` signs worker grants. Open: image mirroring into the placement
+    registry, calling it from the preparation job, routing worker grants by placement, the digest
+    check before readiness, and the live Nebius run.
+  - **Fleet copies before the first worker on a placement, 2026-11-20**
+    (`fleet_placement_copy.go`, `cmd/sema-app/placement_artifacts.go`). The copy runs in the
+    controller, which holds the catalog, rather than in the per-host preparation job (ADR-112
+    amended). A catalog profile may carry `"artifacts": {endpoint, region, bucket,
+    credentials_env}`; credentials come only from the process environment under that prefix,
+    which must differ from the platform store's `SEMA_ARTIFACT_S3`, and the fleet refuses to
+    start if a placement store lacks its own keys. Before allocating on such a placement the
+    fleet checks for a recorded copy; without one it starts a single background copy (deduplicated
+    per placement and revision, bounded at two hours) and treats the placement as unavailable, so
+    the revision runs elsewhere or records the block "artifact copy to the placement is not ready".
+    A failed copy is retried on a later pass and records nothing. Two controllers racing after a
+    lease change keep one row if the identities match. Placements without a store behave as
+    before. Tests: `TestPgFleetCopiesArtifactsBeforeTheFirstWorkerOnAPlacement`,
+    `TestPgFleetKeepsAPlacementIneligibleWhenItsCopyFails`,
+    `TestPgPlacementArtifactRecordToleratesASameIdentityRace`, and the catalog/credential tests in
+    `cmd/sema-app/placement_artifacts_test.go`. Open: image mirroring, routing worker grants to
+    the placement copy, the digest check before readiness, and the live Nebius run.
+  - **Worker grants routed to the placement copy, 2026-11-20** (`0068_allocation_catalog_placement.sql`,
+    `pkg/appapi/placement_grants.go`). Fleet allocations record their catalog placement
+    (`catalog_placement`, distinct from the provider's own `placement`). The API reads the same
+    catalog's `artifacts` blocks from `SEMA_ARTIFACT_PLACEMENT_CATALOG` (provider configs are not
+    loaded) and signs a worker's grants from its placement's store when that placement has one:
+    the copy must exist and name the worker's exact revision and artifact digest, otherwise the
+    worker gets a conflict, never a platform URL. A recorded copy on a placement this API has no
+    store for is refused rather than served from the platform; workers on placements without a
+    store, and single-placement controllers, read the platform store as before. Tests:
+    `TestWorkerArtifactStoreRoutesGrantsToThePlacementCopy` (eight routing cases),
+    `TestEnablePlacementArtifactStoresRequiresObjectsAndALookup`, the allocation/copy lookup in
+    `TestPgFleetCopiesArtifactsBeforeTheFirstWorkerOnAPlacement`, and
+    `TestAPIPlacementArtifactStoresReadOnlyTheArtifactsBlocks`. Found on the way: 138fa07 had
+    reformatted `apps/echo/server.py`, which must match `echo.json` byte for byte, so `pkg/agent`
+    failed on HEAD; restored and excluded from `ruff format`. Open: image mirroring into the
+    placement registry, the digest check before readiness, and the live Nebius run.
+  - **Running image checked before readiness, 2026-11-20** (`0069_replica_running_image.sql`,
+    `pkg/directory/appdir/running_image.go`). After the agent's own check that the created
+    container's image matches the verified identity, it reports that image ID (new prepared-worker
+    call `image_identity`) before asking for `ready`; a replica running an exact image that cannot
+    name it never asks. The directory records it only for this epoch's own starting or recycling
+    replica and only if it is the revision's config or manifest digest, and a trigger refuses every
+    path into `ready` for a prepared worker unless the recorded image matches; entering
+    `recycling` clears it, so each new container reports again. Because the placement copy
+    records the same manifest digest, this also proves a placement worker runs the revision's
+    image. Tests: `TestPgReadinessRequiresTheRevisionsRunningImage` (no report, foreign image,
+    other epoch, manifest or config digest, recycle re-report, no report on a ready replica),
+    `TestAgentReportsTheRunningImageBeforeReadiness`, the updated epoch readiness steps, and
+    `TestEveryPreparedWorkerOperationIsRouted`, added after the first real-worker run found the
+    new call unrouted (404, workers never became ready). Real MinIO/Docker/compiled-worker runs
+    (`TestPgHostedArtifactUploadOnMinIO`, `TestPgDockerPreparedFleetRealWorkers`) pass through
+    the local job wrapper with confirmed cleanup (jobs b4-digest-minio-1..5); the full race suite
+    passes. Found on the way: `TestPgScopedSessionGrantsAcrossGateways` fails its compiled
+    WebSocket load-burst check (the second session retries for capacity and succeeds instead of
+    being refused) on untouched HEAD as well, so it predates this work; not fixed here. Local disk
+    is at 99%, near MinIO's write threshold (one run got HTTP 507). Open: image mirroring into the
+    placement registry and the live Nebius run.
+  - **Image mirrored into the placement registry, 2026-11-20** (`pkg/imagemirror`,
+    `0070_placement_image_ref.sql`). A catalog `artifacts` block may add `"registry":
+    {repository, credentials_env}`; the controller then mirrors the revision's exact child
+    manifest by digest into that repository with only `<prefix>_USERNAME/_PASSWORD` (its own
+    prefix, distinct from the object store's and the platform's), reading the source with the
+    host's Docker keychain; an image the placement already holds is only verified. The copy row
+    records `image_ref` (pinned to `image_digest` by a CHECK). A worker's claim keeps the verified
+    `ResolvedImage` and adds `pull_reference` = the mirror; `ValidateFor` requires the mirror to
+    carry the verified manifest digest, the agent creates the container from `Pull()`, and the
+    container and readiness checks still compare against the verified digests, so a mirror cannot
+    change what runs. Tests: an in-memory OCI registry pair that records basic-auth users (the
+    placement registry sees only its own user, the platform registry never sees it; tags and
+    missing images refused; repeat mirror verifies only), the store's mirror checks, the claim's
+    pull reference on PostgreSQL, the agent creating from the mirror on a fake Docker, catalog
+    validation, and the full race suite. After freeing disk space (the Go build cache; MinIO had
+    refused writes with HTTP 507 at 100% use), the real-worker MinIO runs pass again
+    (`TestPgHostedArtifactUploadOnMinIO`, `TestPgDockerPreparedFleetRealWorkers`,
+    `TestMinIOVersionedArtifactPreparation`; job b4-mirror-minio-2, cleanup confirmed). Open: worker pull credentials for a placement registry (Nebius
+    instance service account), a real-registry run, and the live Nebius run; then B4 can close.
+  - **Nebius workers pull the mirror with their VM token; copies on both clouds chosen,
+    2026-11-20.** `agent.NebiusRegistryAuth` reads the attached service account's rotating token
+    from `/mnt/cloud-metadata/token` at every pull and gives it only to `cr.<region>.nebius.cloud`
+    hosts; `prepared-worker --identity nebius` installs it, and the agent's pull step
+    (`agentPull`) pulls a placement mirror with it, refuses a mirror with another digest, and fails
+    the start rather than pulling anonymously when the token is missing. Decision (user asked for
+    the best long-term option): per-placement copies on both clouds, because cold start is the
+    product, cross-cloud egress is paid per start, and private images must not need AWS
+    credentials on Nebius; S3-direct stays as the fallback for a placement without an
+    `artifacts` block. Copies are immutable and digest-keyed per revision, so they never need
+    syncing; open: cleanup of retired revisions' copies and per-file reuse across revisions.
+    Tests: `TestNebiusRegistryAuthUsesTheVMsRotatingToken`,
+    `TestAgentPullUsesThePlacementCredentialForItsMirror`; full race suite with Docker tests and
+    the real-worker MinIO runs (job b4-pull-minio-1) pass. Open for B4: the live Nebius run.
+  - **Cleanup of retired revisions' copies, 2026-11-20** (`placement_copy_cleanup.go`,
+    `0071_placement_copy_cleanup.sql`). A copy is deleted when its revision is neither active nor
+    desired, no allocation of it is open or ended within the retention window (default 24 h, so a
+    quick rollback reuses it), and the copy is older than that window. The row is marked
+    `deleting_at` under the revision state's lock (a concurrent rollback either wins or waits),
+    so it is unusable and not re-copied while the placement deletes it; a bundle or image another
+    copy still names is kept; the row is removed only after the deletes succeed, and a failed
+    delete is retried. `ObjectStore.DeleteBundle` removes the completion receipt first, then every
+    object version under an exact release prefix; `imagemirror.Delete` removes the mirrored
+    manifest by digest from the placement repository only. The fleet runs it in the background
+    every 10 minutes, once at a time per placement. Tests: retirement rules (current revision,
+    recent and open allocations, shared bundle and image, marked copy unusable and not re-copied,
+    failed delete retried), the fleet's background run, versioned bundle deletion against the
+    in-process S3, registry deletion against an in-memory registry, and the store's keep rules;
+    full race suite with Docker tests and real-worker MinIO runs (job b4-cleanup-minio-1) pass.
+    Open: per-file reuse across revisions, and the live Nebius run.
+  - **Per-file reuse across revisions, 2026-11-20** (`pkg/appartifact/placement_blobs.go`). On a
+    placement store each file now lives once per organization as a content-addressed blob,
+    `release-artifacts/<org>/_blobs/<sha256>/<part>` (`_blobs` can never be an app name), with a
+    blob receipt written after the whole file verified; bundle receipts carry `layout: "blobs"`
+    and part keys are derived from each file's digest, never read from the receipt. A new revision
+    reuses a published blob after checking every part version still exists with its exact size,
+    so only changed files are copied. No reuse across organizations. Older copies keep the old
+    layout and stay readable. Cleanup now deletes the blobs of a retired copy that no other copy
+    of the same organization on the placement lists, after the bundle receipt; copy and cleanup on
+    one placement are serialized in the fleet, so cleanup never deletes a blob a running copy has
+    just reused. Tests: reuse within one organization (a one-file change writes 3 objects; each
+    revision's worker reads its own bytes), a full copy for another organization, blob deletion,
+    unshared-blob selection at cleanup, cleanup waiting for a running copy (fails without the
+    lock), and a real-MinIO run of copy, reuse, signed blob downloads and versioned deletes
+    (`TestMinIOPlacementCopyReusesBlobsAndDeletes`, job b4-reuse-minio-2); full race suite and
+    the real-worker runs (job b4-reuse-minio-1) pass. Open: the live Nebius run; serializing copy
+    and cleanup across controllers relies on one fenced controller per placement.
 - [x] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a

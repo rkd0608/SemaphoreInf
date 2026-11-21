@@ -174,9 +174,13 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 		}
 		identity := ingress.WorkerIdentity(m.ID, m.Epoch)
 		// The worker must load the pinned versions through its epoch credential before start.
+		image, err := placementImage(ctx, tx, m.ID, a.Revision, a.image, spec.Image)
+		if err != nil {
+			return err
+		}
 		rec = AppRecord{
 			App: a.App, TenantID: a.Organization, State: "active", Spec: a.Spec, SpecSHA256: a.SpecSHA256,
-			ResolvedImage: a.image, RuntimeSecrets: len(a.secretVersions) > 0,
+			ResolvedImage: image, RuntimeSecrets: len(a.secretVersions) > 0,
 		}
 		replica = Replica{
 			ID: claim.ReplicaID, App: a.App, SpecSHA256: a.SpecSHA256, Endpoint: endpoint, Capacity: spec.Capacity(),

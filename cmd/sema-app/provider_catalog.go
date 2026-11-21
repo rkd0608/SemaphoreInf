@@ -54,8 +54,11 @@ type catalogProfile struct {
 	Provider string          `json:"provider"`
 	Pricing  *appdir.Pricing `json:"pricing"`
 	// MaxAllocations caps this placement in a fleet (ADR-106); zero uses --max-allocations.
-	MaxAllocations int             `json:"max_allocations,omitempty"`
-	Config         json.RawMessage `json:"config"`
+	MaxAllocations int `json:"max_allocations,omitempty"`
+	// Artifacts is the placement's own artifact store (ADR-112); omitted, its workers read the
+	// platform store.
+	Artifacts *catalogArtifactStore `json:"artifacts,omitempty"`
+	Config    json.RawMessage       `json:"config"`
 }
 
 // catalogPlacement is one selected catalog profile.
@@ -64,6 +67,8 @@ type catalogPlacement struct {
 	factory        providerFactory
 	pricing        appdir.Pricing
 	maxAllocations int
+	provider       string
+	artifacts      *catalogArtifactStore
 }
 
 var catalogProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -108,11 +113,19 @@ func readProviderPlacements(path string, selected []string, requestedProvider st
 		if profile.MaxAllocations < 0 {
 			return nil, fmt.Errorf("profile %q: max_allocations must not be negative", profile.Name)
 		}
+		if profile.Artifacts != nil {
+			if err := profile.Artifacts.validate(); err != nil {
+				return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
+			}
+		}
 		factory, err := adapter.configure(profile.Config)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 		}
-		byName[profile.Name] = catalogPlacement{name: profile.Name, factory: factory, pricing: *profile.Pricing, maxAllocations: profile.MaxAllocations}
+		byName[profile.Name] = catalogPlacement{
+			name: profile.Name, factory: factory, pricing: *profile.Pricing, maxAllocations: profile.MaxAllocations,
+			provider: profile.Provider, artifacts: profile.Artifacts,
+		}
 		providers[profile.Name] = profile.Provider
 	}
 	if len(selected) == 0 {

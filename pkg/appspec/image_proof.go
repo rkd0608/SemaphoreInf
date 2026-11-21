@@ -36,16 +36,34 @@ type ResolvedImage struct {
 	Reference    string `json:"reference"`
 	ConfigDigest string `json:"config_digest"`
 	Platform     string `json:"platform"`
+	// PullReference is where a worker pulls the same manifest from, such as its placement's
+	// registry mirror (ADR-112). It is set per claim, never stored on the revision, and must
+	// carry Reference's digest.
+	PullReference string `json:"pull_reference,omitempty"`
 }
 
 func (r ResolvedImage) ValidateFor(source string) error {
 	sourceRepo, _, _ := strings.Cut(source, "@")
-	childRepo, _, _ := strings.Cut(r.Reference, "@")
+	childRepo, manifest, _ := strings.Cut(r.Reference, "@")
 	if !imageRef.MatchString(source) || !imageRef.MatchString(r.Reference) || childRepo != sourceRepo ||
 		!imageDigest.MatchString(r.ConfigDigest) || r.Platform != ExactImagePlatform {
 		return errors.New("image proof: invalid resolved image identity")
 	}
+	if r.PullReference != "" {
+		if _, pulled, _ := strings.Cut(r.PullReference, "@"); !imageRef.MatchString(r.PullReference) || pulled != manifest {
+			return errors.New("image proof: pull reference does not carry the verified manifest digest")
+		}
+	}
 	return nil
+}
+
+// Pull is the reference a worker pulls: the placement mirror when set, else Reference. Callers
+// validate first (ValidateFor), which binds the mirror to the verified digest.
+func (r ResolvedImage) Pull() string {
+	if r.PullReference != "" {
+		return r.PullReference
+	}
+	return r.Reference
 }
 
 type imagePlatform struct {

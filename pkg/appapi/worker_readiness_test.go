@@ -230,13 +230,23 @@ func (c *preparedReadinessCheck) requireExactEpochReadiness(db *pgx.Conn, revisi
 	c.requirePhase("waiting_for_claim")
 	c.requireStartupReports(second, c.client, member, first)
 	c.requireRecycleReport(second, c.client, member, first, db)
-	_, current, ok, err := c.claim(second, member, c.allocation+"-e2")
-	if err != nil || !ok {
+	currentRec, current, ok, err := c.claim(second, member, c.allocation+"-e2")
+	if err != nil || !ok || currentRec.ResolvedImage == nil {
 		t.Fatalf("reverified epoch could not claim: %v", err)
 	}
 	c.requirePhase("starting")
 	if err := second.BeginRetirement(ctx, member, current.ID); !errors.Is(err, appdir.ErrStateConflict) {
 		t.Fatalf("a current replica was retired: %v", err)
+	}
+	// Readiness needs the image the container runs, and only the revision's verified one (ADR-112).
+	if err := second.Transition(ctx, member, current.ID, appdir.StateStarting, appdir.StateReady); !errors.Is(err, appdir.ErrStateConflict) {
+		t.Fatalf("ready without a running image report: %v", err)
+	}
+	if err := second.RecordRunningImage(ctx, member, current.ID, "sha256:"+strings.Repeat("e", 64)); !errors.Is(err, appdir.ErrStateConflict) {
+		t.Fatalf("a foreign running image was accepted: %v", err)
+	}
+	if err := second.RecordRunningImage(ctx, member, current.ID, currentRec.ResolvedImage.ConfigDigest); err != nil {
+		t.Fatalf("verified running image report: %v", err)
 	}
 	if err := second.Transition(ctx, member, current.ID, appdir.StateStarting, appdir.StateReady); err != nil {
 		t.Fatalf("exact current epoch could not report readiness: %v", err)

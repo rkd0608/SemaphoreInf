@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appauth"
@@ -172,7 +173,12 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return fmt.Errorf("prepared-worker container limits: %w", err)
 	}
-	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store, agentMetrics, limits)
+	// Nebius workers pull placement mirrors with their VM's own service account token.
+	var placementAuth agent.PlacementRegistryAuth
+	if *identity == "nebius" {
+		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
+	}
+	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store, agentMetrics, limits, placementAuth)
 }
 
 // serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an

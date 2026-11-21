@@ -1,6 +1,17 @@
 # ADR-112 Placement-scoped artifact copies
 
-Status: proposed 2026-11-20 for P22-B4 (design accepted for implementation; not built yet).
+Status: proposed 2026-11-20 for P22-B4 (design accepted for implementation). Built locally:
+the copy record (0067), the S3-compatible bundle copy (`ObjectStore.CopyBundle`,
+`BundlePlacementStore`) and the fleet's copy-before-first-worker step with catalog `artifacts`
+stores, and worker grants signed by the placement's store (allocations record their catalog
+placement, migration 0068), and the readiness check of the image a worker's container runs
+(migration 0069), and image mirroring into a placement registry under the same digest, handed
+to workers as a pull reference (pkg/imagemirror, migration 0070). Worker pull credentials for a
+placement registry are done for Nebius (the VM's attached service account token, read per pull),
+and the user chose per-placement copies as the long-term layout on 2026-11-20. Cleanup of retired
+revisions' copies is built (migration 0071), and files are stored once per organization per
+placement as content-addressed blobs, so a new revision copies only changed files. Open: the
+live Nebius run.
 
 ## Context
 
@@ -17,7 +28,11 @@ holds AWS credentials, and the digest it runs equals the revision's.
    revision's `placement.providers` (ADR-104) names the providers it allows; each matching
    catalog placement is a copy target.
 
-2. **Preparation owns the copy.** After the existing artifact verification succeeds, the
+2. **Preparation owns the copy.** (Amended 2026-11-20 while building: the fleet controller runs
+   it, because only the controller holds the provider catalog. Before the first worker on a
+   placement with its own store, it starts one background copy and treats the placement as
+   unavailable until the row exists; the catalog entry names the store and a process-environment
+   credential prefix distinct from the platform store's.) After the existing artifact verification succeeds, the
    preparation job copies the exact verified object versions once per allowed placement and
    records a row in `app_placement_artifacts`:
    `(revision_id, placement, artifact_sha256, image_digest, object_ref, copied_at)`, unique on
@@ -39,9 +54,12 @@ holds AWS credentials, and the digest it runs equals the revision's.
    runs, which the control plane compares with the revision before readiness.
 
 5. **Adapters, not branches.** `PlacementStore` is an interface
-   (`Copy(ctx, source, revision, artifact, image) (ref, error)` and
-   `SignDownload(ctx, ref, ttl) (url, error)`); the Nebius implementation is an S3-compatible
-   client bound to its endpoint and credentials. Tests use a fake that fails if it sees an AWS
+   (`Copy(ctx, target) (ref, error)`); the S3-compatible implementation (`BundlePlacementStore`,
+   used for Nebius object storage) holds a target `ObjectStore` bound to the placement's endpoint
+   and credentials, and that same target store signs worker grants (`DownloadGrants`), so no
+   separate signing method is needed. (Amended 2026-11-20 while building: the original sketch
+   had `SignDownload(ctx, ref, ttl) (url, error)`, which cannot express a multi-file,
+   multi-part, version-pinned bundle grant.) Tests use a fake that fails if it sees an AWS
    endpoint or credential, so the "never uses AWS credentials" acceptance is a test property, not
    a review claim.
 

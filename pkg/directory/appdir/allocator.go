@@ -259,6 +259,10 @@ type AllocatorConfig struct {
 	// Fleet lists every cluster of a multi-placement controller, this one included (ADR-106).
 	// App and revision limits and demand count across all of them; empty means this cluster.
 	Fleet []string
+	// Placement is the catalog placement name, recorded on each prepared allocation so the
+	// API signs the worker's artifact grants from that placement's store (ADR-112). Empty
+	// records nothing (a single-placement controller); requires migration 0068 when set.
+	Placement string
 }
 
 // Pricing is an hourly price in micro-units of the operator's currency.
@@ -484,6 +488,11 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, alloc.ID,
 				intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
 			if err != nil {
 				return err
+			}
+			if a.cfg.Placement != "" {
+				if _, err := tx.Exec(ctx, `UPDATE app_allocations SET catalog_placement=$2 WHERE allocation_id=$1`, alloc.ID, a.cfg.Placement); err != nil {
+					return err
+				}
 			}
 			return a.leaseCacheVolume(ctx, tx, rec.TenantID, alloc.ID, request.CacheVolume, cacheExisting)
 		}

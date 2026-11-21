@@ -85,6 +85,8 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		data, err = putGPUSample(ctx, d, req)
 	case "startup_phase":
 		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
+	case "image_identity":
+		err = d.RecordRunningImage(ctx, m, req.ReplicaID, req.Image)
 	case "recycle_phase":
 		err = d.RecordRecyclePhase(ctx, m, req.ReplicaID, req.Phase)
 	case "startup_failure":
@@ -270,6 +272,13 @@ func (c *PreparedWorkerClient) RecordRecycleFailure(ctx context.Context, m appdi
 }
 
 var _ appdir.RecycleFailureReporter = (*PreparedWorkerClient)(nil)
+
+// RecordRunningImage makes the client an appdir.RunningImageReporter (ADR-112).
+func (c *PreparedWorkerClient) RecordRunningImage(ctx context.Context, m appdir.Member, replica, image string) error {
+	return c.call(ctx, "image_identity", agentRequest{Member: m, ReplicaID: replica, Image: image})
+}
+
+var _ appdir.RunningImageReporter = (*PreparedWorkerClient)(nil)
 
 func (c *PreparedWorkerClient) RecordStartupFailure(ctx context.Context, m appdir.Member, replica string, report appdir.StartupFailureWrite) error {
 	return c.call(ctx, "startup_failure", agentRequest{Member: m, ReplicaID: replica, Report: &report})

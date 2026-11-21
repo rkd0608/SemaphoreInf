@@ -251,7 +251,13 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 			s.preparationReply(w, 0, nil, appdir.ErrArtifactUnprepared)
 			return
 		}
-		grants, err := s.objects.DownloadGrantsUntil(ctx, input.Organization, input.App, *spec.Artifacts, input.ExpiresAt)
+		lookup, _ := store.(placementCopyLookup)
+		objects, err := s.workerArtifactStore(ctx, lookup, input)
+		if err != nil {
+			s.preparationReply(w, 0, nil, err)
+			return
+		}
+		grants, err := objects.DownloadGrantsUntil(ctx, input.Organization, input.App, *spec.Artifacts, input.ExpiresAt)
 		if err == nil {
 			err = store.MarkWorkerArtifactGrantsIssued(ctx, input.Allocation, bearer(r))
 		}

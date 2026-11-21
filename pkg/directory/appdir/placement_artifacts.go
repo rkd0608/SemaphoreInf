@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 // Placement-scoped artifact copies (P22-B4, ADR-112). Preparation copies the revision's verified
@@ -23,28 +26,46 @@ type PlacementTarget struct {
 	// ArtifactSHA256 and ImageDigest are the revision's exact verified identities.
 	ArtifactSHA256 string
 	ImageDigest    string
+	// Organization, App and Manifest locate the revision's verified bundle in the platform store.
+	Organization string
+	App          string
+	Manifest     appspec.ArtifactManifest
+	// SourceImage is the revision's pinned image reference, the source of a registry mirror.
+	SourceImage string
 }
 
 // PlacementArtifact is the recorded copy: the immutable identities plus the placement's own
 // object reference.
 type PlacementArtifact struct {
-	RevisionID     string    `json:"revision_id"`
-	Placement      string    `json:"placement"`
-	Provider       string    `json:"provider"`
-	ArtifactSHA256 string    `json:"artifact_sha256"`
-	ImageDigest    string    `json:"image_digest"`
-	ObjectRef      string    `json:"object_ref"`
-	CopiedAt       time.Time `json:"copied_at"`
+	RevisionID     string `json:"revision_id"`
+	Placement      string `json:"placement"`
+	Provider       string `json:"provider"`
+	ArtifactSHA256 string `json:"artifact_sha256"`
+	ImageDigest    string `json:"image_digest"`
+	ObjectRef      string `json:"object_ref"`
+	// ImageRef is the placement registry's copy of the image, pinned to ImageDigest; empty when
+	// the placement pulls from the platform registry.
+	ImageRef string    `json:"image_ref,omitempty"`
+	CopiedAt time.Time `json:"copied_at"`
+	// deleting means cleanup has started; the copy is not usable and is not copied again until
+	// the row is gone.
+	deleting bool
+}
+
+// PlacementCopyResult is where a placement holds its copy of the bundle and, when it mirrors
+// images, of the image.
+type PlacementCopyResult struct {
+	ObjectRef string
+	ImageRef  string
 }
 
 // PlacementStore is one placement's registry and object storage. Credentials live in the
-// implementation's process environment; none is passed in or persisted here.
+// implementation's process environment; none is passed in or persisted here. Worker download
+// grants are signed by the placement's own object store (see BundlePlacementStore).
 type PlacementStore interface {
-	// Copy copies the exact target's bundle and image into the placement and returns its object
-	// reference. It must refuse a digest that is not the one named.
-	Copy(ctx context.Context, target PlacementTarget) (string, error)
-	// SignDownload returns a short-lived URL a worker on this placement can read.
-	SignDownload(ctx context.Context, objectRef string, ttl time.Duration) (string, error)
+	// Copy copies the exact target's bundle and image into the placement and returns their
+	// placement references. It must refuse a digest that is not the one named.
+	Copy(ctx context.Context, target PlacementTarget) (PlacementCopyResult, error)
 }
 
 // PreparePlacementReport lists the placements that received or already had a copy, and those
@@ -69,6 +90,10 @@ func (s *Store) PreparePlacementArtifacts(ctx context.Context, stores map[string
 		if err != nil {
 			return report, err
 		}
+		if found && existing.deleting {
+			report.Missing = append(report.Missing, target.Placement)
+			continue
+		}
 		if found {
 			if existing.ArtifactSHA256 != target.ArtifactSHA256 || existing.ImageDigest != target.ImageDigest ||
 				existing.Provider != target.Provider {
@@ -84,7 +109,7 @@ func (s *Store) PreparePlacementArtifacts(ctx context.Context, stores map[string
 			continue
 		}
 		ref, err := store.Copy(ctx, target)
-		if err != nil || ref == "" {
+		if err != nil || ref.ObjectRef == "" || (ref.ImageRef != "" && !strings.HasSuffix(ref.ImageRef, "@"+target.ImageDigest)) {
 			report.Missing = append(report.Missing, target.Placement)
 			continue
 		}
@@ -100,25 +125,39 @@ func (s *Store) PreparePlacementArtifacts(ctx context.Context, stores map[string
 func (s *Store) placementArtifact(ctx context.Context, revision, placement string) (PlacementArtifact, bool, error) {
 	var a PlacementArtifact
 	err := s.pool.QueryRow(ctx, `
-SELECT revision_id, placement, provider, artifact_sha256, image_digest, object_ref, copied_at
+SELECT revision_id, placement, provider, artifact_sha256, image_digest, object_ref, COALESCE(image_ref, ''), copied_at,
+  deleting_at IS NOT NULL
 FROM app_placement_artifacts WHERE revision_id=$1 AND placement=$2`, revision, placement).
-		Scan(&a.RevisionID, &a.Placement, &a.Provider, &a.ArtifactSHA256, &a.ImageDigest, &a.ObjectRef, &a.CopiedAt)
+		Scan(&a.RevisionID, &a.Placement, &a.Provider, &a.ArtifactSHA256, &a.ImageDigest, &a.ObjectRef, &a.ImageRef, &a.CopiedAt,
+			&a.deleting)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, nil
 	}
 	return a, err == nil, err
 }
 
-func (s *Store) recordPlacementArtifact(ctx context.Context, revision string, target PlacementTarget, ref string) (PlacementArtifact, error) {
+func (s *Store) recordPlacementArtifact(ctx context.Context, revision string, target PlacementTarget, ref PlacementCopyResult) (PlacementArtifact, error) {
 	a := PlacementArtifact{
 		RevisionID: revision, Placement: target.Placement, Provider: target.Provider,
-		ArtifactSHA256: target.ArtifactSHA256, ImageDigest: target.ImageDigest, ObjectRef: ref,
+		ArtifactSHA256: target.ArtifactSHA256, ImageDigest: target.ImageDigest, ObjectRef: ref.ObjectRef, ImageRef: ref.ImageRef,
 	}
 	err := s.pool.QueryRow(ctx, `
-INSERT INTO app_placement_artifacts (revision_id, placement, provider, artifact_sha256, image_digest, object_ref)
-VALUES ($1,$2,$3,$4,$5,$6) RETURNING copied_at`,
-		a.RevisionID, a.Placement, a.Provider, a.ArtifactSHA256, a.ImageDigest, a.ObjectRef).Scan(&a.CopiedAt)
-	return a, err
+INSERT INTO app_placement_artifacts (revision_id, placement, provider, artifact_sha256, image_digest, object_ref, image_ref)
+VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')) ON CONFLICT (revision_id, placement) DO NOTHING RETURNING copied_at`,
+		a.RevisionID, a.Placement, a.Provider, a.ArtifactSHA256, a.ImageDigest, a.ObjectRef, a.ImageRef).Scan(&a.CopiedAt)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return a, err
+	}
+	// Another controller recorded the same placement first (after a lease change both may copy).
+	// The row stands if it names the same identities.
+	existing, found, err := s.placementArtifact(ctx, revision, target.Placement)
+	if err != nil || !found {
+		return a, errors.Join(err, ErrStateConflict)
+	}
+	if existing.ArtifactSHA256 != a.ArtifactSHA256 || existing.ImageDigest != a.ImageDigest || existing.Provider != a.Provider {
+		return a, ErrStateConflict
+	}
+	return existing, nil
 }
 
 // PlacementCopy returns the recorded copy for one placement, or ErrPlacementCopyMissing.
@@ -127,8 +166,31 @@ func (s *Store) PlacementCopy(ctx context.Context, revision, placement string) (
 	if err != nil {
 		return a, err
 	}
-	if !found {
+	if !found || a.deleting {
 		return a, ErrPlacementCopyMissing
 	}
 	return a, nil
+}
+
+// WorkerPlacementCopy returns the catalog placement a worker's allocation was made on and that
+// placement's copy of the allocation's revision, if one is recorded. An empty placement means
+// the worker reads the platform store. Requires migrations 0067 and 0068.
+func (s *Store) WorkerPlacementCopy(ctx context.Context, allocation string) (string, *PlacementArtifact, error) {
+	var placement, revision *string
+	err := s.pool.QueryRow(ctx, `SELECT catalog_placement, org_revision_id FROM app_allocations WHERE allocation_id = $1`, allocation).
+		Scan(&placement, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	if err != nil || placement == nil || revision == nil {
+		return "", nil, err
+	}
+	copied, err := s.PlacementCopy(ctx, *revision, *placement)
+	if errors.Is(err, ErrPlacementCopyMissing) {
+		return *placement, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return *placement, &copied, nil
 }

@@ -23,6 +23,10 @@ type Placement struct {
 	Name           string
 	Allocator      *Allocator
 	MaxAllocations int
+	// Provider and Artifacts are set for a placement with its own artifact store (ADR-112);
+	// its workers read only that store's copy of a revision's bundle.
+	Provider  string
+	Artifacts PlacementStore
 }
 
 // Fleet routes prepared starts across placements.
@@ -31,11 +35,18 @@ type Fleet struct {
 	// Cooldown is how long a placement that definitely refused a revision (capacity, quota or
 	// an invalid profile) is skipped for it.
 	Cooldown time.Duration
-	Logger   *slog.Logger
-	now      func() time.Time
+	// CopyRetention is how long a retired revision's placement copies stay (default a day).
+	CopyRetention time.Duration
+	Logger        *slog.Logger
+	now           func() time.Time
 
 	mu      sync.Mutex
 	cooling map[string]time.Time // placement + revision → until
+	copying map[string]bool      // placement + revision → background copy running
+	copies  sync.WaitGroup
+	// stores serializes copy and cleanup per placement, so cleanup never deletes a blob a copy
+	// running at the same time has just reused.
+	stores map[string]*sync.Mutex
 }
 
 const defaultPlacementCooldown = 2 * time.Minute
@@ -51,6 +62,9 @@ func NewFleet(placements []Placement) (*Fleet, error) {
 	for _, p := range placements {
 		if p.Name == "" || names[p.Name] || p.Allocator == nil || p.MaxAllocations < 1 {
 			return nil, errors.New("appdir fleet: placements need distinct names, an allocator and a cap")
+		}
+		if p.Artifacts != nil && p.Provider == "" {
+			return nil, fmt.Errorf("appdir fleet: placement %s has an artifact store but no provider", p.Name)
 		}
 		names[p.Name] = true
 		clusters = append(clusters, p.Allocator.cfg.Cluster)
@@ -71,7 +85,7 @@ func NewFleet(placements []Placement) (*Fleet, error) {
 	}
 	return &Fleet{
 		placements: slices.Clone(placements), Cooldown: defaultPlacementCooldown, Logger: slog.Default(),
-		now: time.Now, cooling: map[string]time.Time{},
+		now: time.Now, cooling: map[string]time.Time{}, copying: map[string]bool{}, stores: map[string]*sync.Mutex{},
 	}, nil
 }
 
@@ -166,6 +180,13 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 			continue
 		}
 		tried++
+		if ready, err := f.placementReady(ctx, pl, revision); err != nil {
+			return false, fmt.Errorf("placement %s artifact copy: %w", pl.Name, err)
+		} else if !ready {
+			unavailable++
+			lastBlock = errPlacementCopyPending
+			continue
+		}
 		var result Allocation
 		var err error
 		if start.surge {

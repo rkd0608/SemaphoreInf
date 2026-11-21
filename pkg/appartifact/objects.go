@@ -62,6 +62,18 @@ type objectReceipt struct {
 	Prefix   string     `json:"prefix"`
 	Versions []string   `json:"versions,omitempty"`
 	Parts    [][]string `json:"parts,omitempty"`
+	// Layout "blobs" means each file's parts live in the organization's content-addressed blobs
+	// (placement copies, ADR-112); the keys derive from the file's SHA-256, never from the receipt.
+	Layout string `json:"layout,omitempty"`
+}
+
+// partKey is the object key of one part of the i-th canonical file.
+func (r objectReceipt) partKey(i int, file appspec.ArtifactFile, part int) string {
+	if r.Layout == blobLayout {
+		org := strings.Split(r.Prefix, "/")[1]
+		return blobPartKey(org, file.SHA256, part)
+	}
+	return objectChunkKey(r.Prefix, i, part)
 }
 
 // Complete verifies a stable version of every file, then conditionally publishes their receipt.
@@ -160,7 +172,8 @@ func (s *ObjectStore) readReceipt(ctx context.Context, prefix string, manifest a
 		}
 		return receipt, nil
 	}
-	if len(receipt.Versions) != 0 || len(receipt.Parts) != len(manifest.Files) {
+	if len(receipt.Versions) != 0 || len(receipt.Parts) != len(manifest.Files) ||
+		(receipt.Layout != "" && receipt.Layout != blobLayout) {
 		return receipt, errors.New("invalid artifact completion receipt")
 	}
 	for i, file := range manifest.Canonical().Files {
@@ -220,7 +233,7 @@ func (s *ObjectStore) DownloadGrantsUntil(ctx context.Context, org, app string, 
 		}
 		grant := ObjectGrant{Parts: make([]ObjectGrant, 0, len(receipt.Parts[i]))}
 		for part, version := range receipt.Parts[i] {
-			p, err := s.signDownload(ctx, signer, objectChunkKey(prefix, i, part), version, expires)
+			p, err := s.signDownload(ctx, signer, receipt.partKey(i, file, part), version, expires)
 			if err != nil {
 				return nil, err
 			}

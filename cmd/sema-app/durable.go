@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/semaphoreinf/platform/console"
@@ -42,7 +41,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -326,7 +325,7 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if err != nil {
 		return fmt.Errorf("agent container limits: %w", err)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits)
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil)
 }
 
 type remoteRuntimeSecrets interface {
@@ -355,6 +354,7 @@ func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
 	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, limits agent.ContainerLimits,
+	placementAuth agent.PlacementRegistryAuth,
 ) error {
 	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
@@ -382,23 +382,7 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			}
 			return ports.iceBase + slot
 		},
-		Pull: func(ctx context.Context, rec appdir.AppRecord, spec appspec.Spec) error {
-			if len(rec.RegistryAuth) == 0 {
-				return nil
-			}
-			if secret == nil {
-				return errors.New("app needs private registry credentials but this agent has no operator key")
-			}
-			auth, err := appsecret.Open(secret, rec.RegistryAuth)
-			if err != nil {
-				return err
-			}
-			image := spec.Image
-			if rec.ResolvedImage != nil {
-				image = rec.ResolvedImage.Reference
-			}
-			return agent.PullWithAuth(ctx, "docker", image, auth)
-		},
+		Pull: agentPull(secret, placementAuth, agent.PullWithAuth),
 		NewReplica: func(_ context.Context, slot int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
 			ice, err := ports.iceBinding(spec, advertise, slot)
 			if err != nil {
@@ -577,6 +561,10 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 		}
 		providers[i], clusters[i] = provider, cluster+"-"+p.name
 	}
+	stores, err := placementArtifactStores(selected, platformArtifactStore)
+	if err != nil {
+		return err
+	}
 	for {
 		placements := make([]appdir.Placement, 0, len(selected))
 		var err error
@@ -585,6 +573,7 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 			alloc, err = appdir.NewAllocator(ctx, appdir.AllocatorConfig{
 				Store: store, Provider: providers[i], Cluster: clusters[i], ID: id + "-" + p.name, TTL: ttl,
 				CallTimeout: time.Minute, AbsentGrace: 30 * time.Second, Pricing: p.pricing, Fleet: clusters,
+				Placement: p.name,
 			})
 			if err != nil {
 				break
@@ -593,7 +582,11 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 			if limit == 0 {
 				limit = defaultMax
 			}
-			placements = append(placements, appdir.Placement{Name: p.name, Allocator: alloc, MaxAllocations: limit})
+			placement := appdir.Placement{Name: p.name, Allocator: alloc, MaxAllocations: limit}
+			if store, ok := stores[p.name]; ok {
+				placement.Provider, placement.Artifacts = store.Provider, store
+			}
+			placements = append(placements, placement)
 		}
 		var fleet *appdir.Fleet
 		if err == nil {
@@ -662,6 +655,16 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 			}
 			if err := server.EnableHostedArtifactUploads(objects); err != nil {
 				return err
+			}
+			if catalog := os.Getenv("SEMA_ARTIFACT_PLACEMENT_CATALOG"); catalog != "" {
+				// Workers on a placement with its own store get grants from it (ADR-112).
+				stores, err := apiPlacementArtifactStores(catalog)
+				if err != nil {
+					return err
+				}
+				if err := server.EnablePlacementArtifactStores(stores); err != nil {
+					return err
+				}
 			}
 			verifier, err := workerVerifiers(listen, os.Getenv)
 			if err != nil {
@@ -824,20 +827,20 @@ func ec2WorkerVerifier(region string) (*ec2prov.IdentityVerifier, error) {
 }
 
 func hostedArtifactStore(bucket string) (*appartifact.ObjectStore, error) {
-	endpoint := os.Getenv("SEMA_ARTIFACT_S3_ENDPOINT")
-	region := os.Getenv("SEMA_ARTIFACT_S3_REGION")
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery ||
-		u.Fragment != "" || (u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback())) ||
-		region == "" {
+	endpoint, region := os.Getenv("SEMA_ARTIFACT_S3_ENDPOINT"), os.Getenv("SEMA_ARTIFACT_S3_REGION")
+	if artifactEndpoint(endpoint) != nil || region == "" {
 		return nil, errors.New("artifact storage requires SEMA_ARTIFACT_S3_REGION and an HTTPS or numeric loopback SEMA_ARTIFACT_S3_ENDPOINT")
 	}
-	credentials, _, err := awsCredentials("SEMA_ARTIFACT_S3")
-	if err != nil {
-		return nil, err
+	return s3ArtifactStore(endpoint, region, bucket, platformArtifactPrefix)
+}
+
+// platformArtifactStore is the controller's read of the platform store, for placement copies.
+func platformArtifactStore() (*appartifact.ObjectStore, error) {
+	bucket := os.Getenv("SEMA_ARTIFACT_S3_BUCKET")
+	if bucket == "" {
+		return nil, errors.New("SEMA_ARTIFACT_S3_BUCKET is required")
 	}
-	client := s3.New(s3.Options{Region: region, BaseEndpoint: &endpoint, UsePathStyle: true, Credentials: credentials})
-	return appartifact.NewObjectStore(client, bucket)
+	return hostedArtifactStore(bucket)
 }
 
 func isLoopbackListen(listen string) bool {
@@ -1087,4 +1090,41 @@ func workerVerifiers(listen string, getenv func(string) string) (appapi.WorkerId
 		return appapi.NewWorkerIdentityRegistry(byProvider)
 	}
 	return nil, nil
+}
+
+// agentPull returns the agent's pull step. A placement mirror is pulled with the placement's own
+// credential (ADR-112); an app with operator-stored registry credentials uses those; anything
+// else is left to the runtime's pull on create.
+func agentPull(secret []byte, placementAuth agent.PlacementRegistryAuth,
+	pull func(context.Context, string, string, appsecret.RegistryAuth) error,
+) func(context.Context, appdir.AppRecord, appspec.Spec) error {
+	return func(ctx context.Context, rec appdir.AppRecord, spec appspec.Spec) error {
+		if rec.ResolvedImage != nil && rec.ResolvedImage.PullReference != "" && placementAuth != nil {
+			if err := rec.ResolvedImage.ValidateFor(spec.Image); err != nil {
+				return err
+			}
+			auth, ok, err := placementAuth(rec.ResolvedImage.Pull())
+			if err != nil {
+				return err
+			}
+			if ok {
+				return pull(ctx, "docker", rec.ResolvedImage.Pull(), auth)
+			}
+		}
+		if len(rec.RegistryAuth) == 0 {
+			return nil
+		}
+		if secret == nil {
+			return errors.New("app needs private registry credentials but this agent has no operator key")
+		}
+		auth, err := appsecret.Open(secret, rec.RegistryAuth)
+		if err != nil {
+			return err
+		}
+		image := spec.Image
+		if rec.ResolvedImage != nil {
+			image = rec.ResolvedImage.Pull()
+		}
+		return pull(ctx, "docker", image, auth)
+	}
 }

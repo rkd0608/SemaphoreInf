@@ -62,6 +62,9 @@ type AppReplica struct {
 	network      string
 	forwarder    string
 	secretHelper string
+	// runningImage is the image ID Docker reported for the current container after it matched
+	// the verified identity; the control plane checks it again before readiness (ADR-112).
+	runningImage string
 }
 
 func NewAppReplica(spec appspec.Spec, opts AppReplicaOptions) (*AppReplica, error) {
@@ -234,7 +237,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	}
 	image := r.spec.Image
 	if r.opts.ResolvedImage != nil {
-		image = r.opts.ResolvedImage.Reference
+		image = r.opts.ResolvedImage.Pull()
 		args = append(args, "--platform", r.opts.ResolvedImage.Platform)
 	}
 	var artifactSource string
@@ -287,6 +290,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		r.container = r.name
 		return errors.New("app replica: invalid create receipt; cleanup required")
 	}
+	r.runningImage = ""
 	if expected := r.opts.ResolvedImage; expected != nil {
 		if err := observe(ctx, appcontrol.StartupImage); err != nil {
 			return err
@@ -301,6 +305,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		if actual := strings.TrimSpace(actual); actual != expected.ConfigDigest && actual != manifestDigest {
 			return errors.New("app replica: container image differs from the verified manifest and config digests")
 		}
+		r.runningImage = strings.TrimSpace(actual)
 	}
 	if artifactSource != "" {
 		if err := observe(ctx, appcontrol.StartupMount); err != nil {
@@ -381,6 +386,14 @@ func (r *AppReplica) inspectMount(ctx context.Context, container, kind, source, 
 		return errors.New("app replica: expected one verified prepared mount")
 	}
 	return nil
+}
+
+// RunningImage is the verified image ID of the current container, or "" when the replica runs
+// no exact image or has no container yet.
+func (r *AppReplica) RunningImage() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.runningImage
 }
 
 func (r *AppReplica) Ready() bool {
