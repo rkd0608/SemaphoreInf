@@ -369,11 +369,6 @@
       "sha256": "71f17ce06a8cf97099fe65b213c31da90cd74a23f7cea31e663b00ab0453b770"
     },
     {
-      "path": "docs/verification/local-websocket-starter.md",
-      "claim": "CLI-04 local Docker starter, fixture exchanges, exact image and prepared artifact verification.",
-      "sha256": "48e633ba2de90328f1f639f4bdfa3cbe6ef2490172409a56b1c826a6127ca4bc"
-    },
-    {
       "path": "docs/verification/local-image-publication.md",
       "claim": "Real local BuildKit, authenticated OCI push and digest import, and exact PostgreSQL staging.",
       "sha256": "1eefd574fea2f30a6c6abb5e68ea74daea85af96100ef87b74b01612240d461e"
@@ -932,6 +927,11 @@
       "path": "docs/verification/local-stack-clickhouse.md",
       "sha256": "79d2f3de21e989d77da59faebdb9a9de361d04738dceb8d538115a498a13f91e",
       "claim": "P22-A2 close-out: the Plan 20 local stack starts ClickHouse and passes --clickhouse-url to the API and controller; check and teardown pass."
+    },
+    {
+      "path": "docs/adr/0112-placement-artifact-copies.md",
+      "sha256": "3493bdba027fe4b8c7a087eccb3fdbfe06eb38bbd4cb332bebb1bece0098f888",
+      "claim": "ADR-112 (proposed): prepare copies the exact image/bundle once per allowed placement; workers get placement-scoped grants, so Nebius never holds AWS credentials."
     }
   ]
 }

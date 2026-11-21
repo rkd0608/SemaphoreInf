@@ -241,6 +241,13 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   digest and weight bundle are copied once to the placement's registry and storage (Nebius
   Container Registry and object storage for Nebius). Acceptance: a Nebius worker never uses
   AWS credentials; the digest it runs equals the revision's.
+  - **Designed, 2026-11-20, not built** ([ADR-112](../adr/0112-placement-artifact-copies.md)).
+    Preparation copies the verified bundle once per allowed catalog placement into a new
+    `app_placement_artifacts` row (immutable digest, idempotent), and workers get a
+    placement-scoped grant from that store, so a Nebius worker never holds an AWS endpoint or
+    credential. Implement in this order: migration and record, `PlacementStore` interface plus a
+    fake that rejects AWS inputs, Nebius S3-compatible adapter, grant routing, digest check
+    before readiness.
 - [x] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a

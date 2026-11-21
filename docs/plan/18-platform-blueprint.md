@@ -449,6 +449,10 @@ and VPC route remain EC2 implementations.
   pinned on-demand GPU profile. Prove enrollment, both session transports,
   usage and cleanup on the second provider. Compare exact profiles across
   clouds once both are qualified. [ADR-088](../adr/0088-nebius-second-provider.md)
+  - **Placement-scoped artifact copies designed, 2026-11-20 (Plan 22 B4).** At prepare, copy the
+    exact verified image digest and bundle once per allowed placement and give workers a grant
+    from that placement's store, so no Nebius worker holds an AWS endpoint or credential. Not
+    built; the row shape, idempotency and fake-store test property are fixed. [ADR-112](../adr/0112-placement-artifact-copies.md)
   - [x] **Nebius adapter and two-cloud fleet, local, 2026-11-19/20 (Plan 22 B3, B6; 5d235a1, c85c69b).** Official Go SDK with a service account key, idempotent create, typed refusals, catalog entry `"nebius"`; one controller places workers across catalog profiles, cheapest allowed first, with fallback on a definite refusal. Customers never choose a cloud. The live CPU run, the L40S run, both transports, usage and cleanup on Nebius remain open. [ADR-105](../adr/0105-nebius-adapter.md) · [ADR-106](../adr/0106-multi-placement-fleet.md)
 
 ## 5. Usage, diagnostics, reliability, and release qualification
