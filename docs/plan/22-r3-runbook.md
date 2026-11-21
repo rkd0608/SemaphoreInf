@@ -41,6 +41,10 @@ when they start. The extra host makes the suite topology **8 of the 8** Standard
 
 2. **Sign in, check the harness and freeze** exactly as R2 steps 1–2, passing the new pack as
    `--artifacts`.
+   **Sign in again right before freezing** (`aws login --profile w0-console`), even if an earlier
+   sign-in still works: the session's lifetime is fixed from sign-in, and attempt 1 failed when a
+   morning session expired minutes into the apply. The runner's hint names `w0-run`, but that
+   profile only borrows the `w0-console` session.
 
 3. **Validate offline**:
 
