@@ -80,8 +80,11 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     mode; a late-committing lower event ID still ships; a row ClickHouse refuses is quarantined
     while an outage never is; deletions are recorded; and against the dev ClickHouse, a
     1,234-event outbox shipped through a refusing proxy by two racing shippers with equal
-    counts. Open: the acceptance's local load run, and
-    waiting, refused and deployment events (they come with A4 and the deployment work).
+    counts. Waiting and deployment events followed on 2026-11-20: triggers write
+    `session.waiting`/`session.waiting_ended` from `app_waiters`, `deployment.staged`/
+    `cancelled`/`superseded` from deployment operations, and `deployment.promoted` from the
+    active-revision pointer change (migration 0072). Open: the acceptance's local load run, and
+    gateway refusal events (a refusal happens before any durable row).
 - [x] **P22-A2 — Console read API.** Scoped endpoints for the screens: organization and app
   summaries, time series windows, session list and timeline, fleet list and worker timeline,
   activity, cold start by step. Acceptance: every number on the approved mockup comes from
