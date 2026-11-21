@@ -62,3 +62,36 @@ func TestAWSGPUProviderCatalogExamples(t *testing.T) {
 		}
 	}
 }
+
+// The EC2 catalog GPU type and the worker image profile must name the same accelerator; a catalog
+// or image edit that drops the mapping fails here (CORE-06a desk review).
+func TestGPUWorkerProfilesMatchCatalog(t *testing.T) {
+	for _, tc := range []struct{ catalog, worker, gpu, name string }{
+		{"aws-gpu-l4.json", "l4.json", "L4", "NVIDIA L4"},
+		{"aws-gpu-a10g.json", "a10g.json", "A10G", "NVIDIA A10G"},
+	} {
+		raw, err := os.ReadFile(filepath.Join("../../infra/provider-catalog", tc.catalog))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Profiles []struct {
+				Config struct {
+					GPU struct {
+						Type string `json:"type"`
+					} `json:"gpu"`
+				} `json:"config"`
+			} `json:"profiles"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Profiles) != 1 {
+			t.Fatalf("%s: %v", tc.catalog, err)
+		}
+		if doc.Profiles[0].Config.GPU.Type != tc.gpu {
+			t.Fatalf("%s gpu %q", tc.catalog, doc.Profiles[0].Config.GPU.Type)
+		}
+		profile, err := readWorkerGPUProfile(filepath.Join("../../infra/worker-ami/gpu", tc.worker))
+		if err != nil || profile == nil || profile.GPUName != tc.name || profile.MinimumMemoryMiB < 23000 {
+			t.Fatalf("%s: %+v %v", tc.worker, profile, err)
+		}
+	}
+}

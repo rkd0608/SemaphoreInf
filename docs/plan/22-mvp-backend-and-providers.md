@@ -235,8 +235,10 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     `provision.sh` gains a `WORKER_GPU=l4|a10g` mode with required SHA-256 pins for the driver
     `.run` and toolkit tarball, DKMS install, Docker NVIDIA runtime, CDI generation and a baked
     profile that `worker-preflight` verifies. `infra/worker-ami/gpu/{l4,a10g}.json` pin driver,
-    toolkit, Docker, GPU model and memory; a test validates both. Open: the approved AMI build
-    and one GPU run.
+    toolkit, Docker, GPU model and memory; a test validates both. The CORE-06a desk review
+    ([report](../verification/gpu-profile-desk-review-20261121.md)) fixes the numeric binding and
+    a test keeps the catalog GPU type, worker profile and memory floor aligned. Open: the
+    approved AMI build, template ID/version and one GPU run.
 - [ ] **P22-B3 — Nebius adapter** (PROV-08). Compute API client: create with an idempotency key,
   list by labels, inspect, terminate, operation polling; an allocation-bound launch
   credential for enrollment, checked against the Nebius API; the worker boot image; public
