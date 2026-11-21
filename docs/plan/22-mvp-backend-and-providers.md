@@ -5,6 +5,7 @@ checklist), [Plan 21](21-hosted-product-experience.md) (the product and console 
 [ADR-100](../adr/0100-one-control-plane-regional-edges.md) (topology),
 [ADR-101](../adr/0101-clickhouse-for-console-time-series.md) (console time series),
 [ADR-082](../adr/0082-machine-provider-boundary.md), [ADR-088](../adr/0088-nebius-second-provider.md).
+Real-environment cases, metrics and gates: [the run matrix](22-real-environment-run-matrix.md).
 
 ## The MVP, in one journey
 
