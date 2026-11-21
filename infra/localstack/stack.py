@@ -952,7 +952,11 @@ def auth0_inputs():
         os.environ.get("SEMA_LOCAL_AUTH0_SUBJECT")
         or input("Auth0 test user ID (User Management → Users): ").strip()
     )
-    secret = getpass.getpass("Auth0 client secret: ")
+    # From the Keychain via the environment when set (read once and removed, so no child process
+    # inherits it); otherwise the masked prompt.
+    secret = os.environ.pop("SEMA_AUTH0_CLIENT_SECRET", "") or getpass.getpass(
+        "Auth0 client secret: "
+    )
     if not subject or not secret:
         raise SystemExit("the Auth0 test user ID and client secret are required")
     return {

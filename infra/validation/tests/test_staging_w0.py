@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import staging_w0
 from ec2_run import ROOT, plan_digest
 from staging_boot import digest
 from staging_capacity import resolve
@@ -129,6 +130,7 @@ class SimulatedRun(StagingRun):
             sign_in=lambda _origin: None,
             poll_s=0,
         )
+        self.snapshot_poll_s = 0
         self.fail = fail
         self.app = ""
         self.commands = []
@@ -341,8 +343,11 @@ class SimulatedRun(StagingRun):
         if args[:2] == ("ssm", "describe-parameters"):
             return '{"Parameters":[]}'
         if args[:2] == ("rds", "describe-db-snapshots"):
+            self.snapshot_checks = getattr(self, "snapshot_checks", 0) + 1
             if self.fail == "snapshot-still-present":
                 return '{"DBSnapshots":[{"Status":"available"}]}'
+            if self.fail == "snapshot-being-deleted" and self.snapshot_checks <= 2:
+                return '{"DBSnapshots":[{"Status":"deleting"}]}'
             raise RuntimeError("DBSnapshotNotFound")
         for label, empty in {
             "describe-instances": "Reservations",
@@ -498,9 +503,20 @@ def test_w0_refuses_a_worker_with_mismatched_provider_tags(frozen):
 
 
 def test_w0_keeps_a_snapshot_that_rds_still_reports(frozen):
-    report = SimulatedRun(*frozen, fail="snapshot-still-present").execute()
+    runner = SimulatedRun(*frozen, fail="snapshot-still-present")
+    report = runner.execute()
     assert not report["teardown"]["verified_empty"]
     assert len(report["teardown"]["listings"]["tagged"]) == 1
+    # It was re-checked for the whole bounded wait before being reported.
+    assert runner.snapshot_checks == staging_w0.SNAPSHOT_CHECKS
+
+
+def test_w0_waits_for_rds_to_finish_deleting_its_automatic_snapshot(frozen):
+    # AWS removes a deleted database's automatic snapshot minutes later (2026-11-21 runs).
+    runner = SimulatedRun(*frozen, fail="snapshot-being-deleted")
+    report = runner.execute()
+    assert report["teardown"]["verified_empty"], report["teardown"]
+    assert runner.snapshot_checks == 3
 
 
 def test_w0_reports_unreachable_public_auth_before_opening_browser(frozen):

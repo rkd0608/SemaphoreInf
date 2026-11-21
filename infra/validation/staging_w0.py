@@ -188,6 +188,10 @@ def shielded_from_interrupts():
             signal.signal(number, handler)
 
 
+# An automatic RDS snapshot is re-checked SNAPSHOT_CHECKS times, 30 s apart (10 minutes).
+SNAPSHOT_CHECKS = 20
+
+
 class StagingRun(Run):
     """Reuse AWS/SSM polling and strictly observe the W0 release and transport path."""
 
@@ -202,6 +206,7 @@ class StagingRun(Run):
         self.docker = work / "docker"
         self.terraform = work / "terraform/staging"
         self.apply_started = False
+        self.snapshot_poll_s = 30
         super().__init__(
             plan, artifacts / plan["files"]["agent"], cloud, sign_in=sign_in, poll_s=poll_s
         )
@@ -825,26 +830,38 @@ class StagingRun(Run):
                     continue
             prefix = f":snapshot:rds:{self.run_id}-db-"
             if ":rds:" in arn and prefix in arn:
-                snapshot = arn.split(":snapshot:", 1)[1]
-                try:
-                    result = json.loads(
-                        self.aws(
-                            "rds",
-                            "describe-db-snapshots",
-                            "--db-snapshot-identifier",
-                            snapshot,
-                            "--snapshot-type",
-                            "automated",
-                        )
-                    )
-                except RuntimeError as error:
-                    if "DBSnapshotNotFound" not in str(error):
-                        raise
-                    continue
-                if not result["DBSnapshots"]:
+                if self.automated_snapshot_gone(arn.split(":snapshot:", 1)[1]):
                     continue
             remaining.append(entry)
         listings["tagged"] = remaining
+
+    def automated_snapshot_gone(self, snapshot):
+        """Wait, bounded, for RDS to remove the deleted database's automatic snapshot.
+
+        RDS deletes it asynchronously minutes after the instance; a single early check reported
+        clean runs as leaks (2026-11-21). Still present after the wait means it is reported.
+        """
+        for check in range(SNAPSHOT_CHECKS):
+            try:
+                result = json.loads(
+                    self.aws(
+                        "rds",
+                        "describe-db-snapshots",
+                        "--db-snapshot-identifier",
+                        snapshot,
+                        "--snapshot-type",
+                        "automated",
+                    )
+                )
+            except RuntimeError as error:
+                if "DBSnapshotNotFound" not in str(error):
+                    raise
+                return True
+            if not result["DBSnapshots"]:
+                return True
+            if check + 1 < SNAPSHOT_CHECKS:
+                time.sleep(self.snapshot_poll_s)
+        return False
 
     def verify_tagged_ec2(self, listings):
         """Confirm stale tagging-index entries against the owning EC2 APIs."""
@@ -971,7 +988,11 @@ def main():
         parser.error("temporary AWS access points to the wrong account")
     if not sys.stdin.isatty():
         parser.error("use a local terminal for masked Auth0 input and browser sign-in")
-    oidc = getpass.getpass("Auth0 client secret: ")
+    # From the Keychain via the environment when set (read once and removed, so no child process
+    # inherits it); otherwise the masked prompt.
+    oidc = os.environ.pop("SEMA_AUTH0_CLIENT_SECRET", "") or getpass.getpass(
+        "Auth0 client secret: "
+    )
     if not oidc:
         parser.error("the Auth0 client secret is required")
     work = args.work.resolve()
