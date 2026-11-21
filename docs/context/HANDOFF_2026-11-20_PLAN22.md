@@ -22,9 +22,9 @@ this Mac). Nothing has run on AWS or Nebius in Plan 22. All commits are on `main
 | A5 cost | 8a836c5 | open | Reconciling against a real provider invoice and the load run on real GPUs (needs approval). |
 | A6 live app logs | 07a956f | open | `deploy` streaming start-up output; contained fleet agent; live run. |
 | B1 adapter contract | 764fd73 | ticked | — (live EC2 smoke stays under Plan 18 PROV-07) |
-| B2 GPU worker image, AWS L4/A10G profile | — | open | Not started. NVIDIA driver, container toolkit, device check, simulated-host preflight. |
-| B3 Nebius adapter | 5d235a1 | open | Live CPU run, then one L40S run (needs service account key, gateway-only security group, approval). |
-| B4 images and weights per placement | — | open | Not started. |
+| B2 GPU worker image, AWS L4/A10G profile | debd896 (Nebius half) | open | Nebius GPU image recipe built (toolkit, CDI at boot, simulated host). AWS g5/g6 profile and one approved run open. |
+| B3 Nebius adapter | 5d235a1, debd896 | open | Boot image recipe built (`infra/worker-image-nebius`), not built on Nebius. Live CPU run, then one L40S run. |
+| B4 images and weights per placement | 1211b10, c7c8bdb | open | All local pieces built (copies, routing, readiness image check, registry mirror, Nebius VM-token pulls, cleanup, per-file reuse; migrations 0067-0071). Live Nebius run open. |
 | B5 secret delivery | 3e1af21 | ticked | — (hosted KMS stays under CORE-02e) |
 | B6 multi-placement fleet | c85c69b | open | Test that warm floors hold per pool; price from measured supply; per-cluster gauges in fleet mode; live two-cloud run. |
 | C1 drain and replace | 56b475e | ticked | — (browser test of the buttons is under D1) |
@@ -91,3 +91,31 @@ has about 65 older findings; only new findings in touched files must be zero. Th
 runs from `.claude/launch.json` (`console-demo`, port 5179); in demo mode, reloading a
 session's URL directly shows "not found" because fixtures regenerate — click through instead.
 New migrations must be added to the migration lists in tests and in `cmd/sema-app/durable.go`.
+
+## Update, 2026-11-20 evening (writer `claude-b079babf-601a-425e-b2fa-43daaef80ae8`)
+
+Committed locally, **not pushed**: `512c4f4` (echo fixture restored; 138fa07 had broken
+`pkg/agent`), `debd896` (Nebius worker image recipe), `c7c8bdb` (P22-B4 placement copies). The
+user asked to commit; pushing (`git push origin HEAD:main` and `git push origin HEAD`) still needs
+their go-ahead. The root `sema-app` binary stays uncommitted on purpose.
+
+- **Storage decision (user, 2026-11-20):** per-placement copies on both clouds for the long term
+  (cold start, per-start egress, private images without AWS credentials on Nebius); S3-direct is
+  the fallback for a profile without an `artifacts` block. One control plane on AWS; Nebius runs
+  only GPU workers.
+- **Nebius live runs need:** a controller service account key, a worker security group (TCP
+  18443 from the gateways only), a versioned Object Storage bucket with a bucket-scoped static
+  key, a Container Registry with a push credential, a pull-only service account attached to
+  worker VMs, L40S quota in `eu-north1` (API shows no explicit limit), a control plane Nebius can
+  reach over HTTPS (AWS staging, paused), the image built from the recipe, and per-run approval.
+  Project `project-e00grpdppr00rfn67esey8`, subnet `vpcsubnet-e00brjgpz749kg4r52`; no bucket,
+  registry or worker security group exists yet (read-only check, 2026-11-20).
+- **Nebius MCP server and CLI** are set up for this Mac (see the user memory
+  `nebius-mcp-setup`): CLI symlinked from `dist/nebius-tools/nebius`, pydantic pin, no
+  `--refresh-package`. The CLI profile `semaphoreinf` is signed in.
+- **Known pre-existing failure:** `TestPgScopedSessionGrantsAcrossGateways` fails its compiled
+  WebSocket load-burst check on untouched HEAD too (the second session retries for capacity
+  and succeeds instead of being refused). Not caused by this work; not fixed.
+- **Real MinIO runs:** the local MinIO binary is `dist/localstack/bin/minio`; the job wrapper
+  copy in the session scratchpad points at it (the old scratch path no longer exists). Disk was
+  at 100% once (MinIO HTTP 507); the Go build cache was cleared to free space.
