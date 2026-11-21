@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -80,6 +82,39 @@ func TestPinnedGPUProfilesForL4AndA10G(t *testing.T) {
 		if err != nil || p == nil || p.GPUName != tc.name || p.MinimumMemoryMiB < 23000 ||
 			p.DriverVersion == "" || p.ToolkitVersion == "" || p.DockerVersion == "" {
 			t.Fatalf("%s: %+v %v", tc.file, p, err)
+		}
+	}
+}
+
+// The bake's two NVIDIA artifacts are pinned by digest and match the profiles' versions, so a
+// driver or toolkit change is always a new profile and a new image (ADR-113).
+func TestGPUArtifactPinsMatchTheProfiles(t *testing.T) {
+	raw, err := os.ReadFile("../../infra/worker-ami/gpu/artifacts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pins map[string]struct {
+		File, URL, SHA256 string
+		Size              int64
+	}
+	if err := json.Unmarshal(raw, &pins); err != nil {
+		t.Fatal(err)
+	}
+	digest := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	for _, kind := range []string{"driver", "toolkit"} {
+		p := pins[kind]
+		if !digest.MatchString(p.SHA256) || p.Size <= 0 || !strings.HasPrefix(p.URL, "https://") || !strings.HasSuffix(p.URL, "/"+p.File) {
+			t.Fatalf("%s pin %+v", kind, p)
+		}
+	}
+	for _, file := range []string{"../../infra/worker-ami/gpu/l4.json", "../../infra/worker-ami/gpu/a10g.json"} {
+		profile, err := readWorkerGPUProfile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(pins["driver"].File, "-"+profile.DriverVersion+".run") ||
+			!strings.Contains(pins["toolkit"].File, "_"+profile.ToolkitVersion+"_rpm_x86_64") {
+			t.Fatalf("%s versions do not match the pinned artifacts", file)
 		}
 	}
 }

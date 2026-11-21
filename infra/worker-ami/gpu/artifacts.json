@@ -1,0 +1,16 @@
+{
+  "driver": {
+    "file": "NVIDIA-Linux-x86_64-575.57.08.run",
+    "url": "https://download.nvidia.com/XFree86/Linux-x86_64/575.57.08/NVIDIA-Linux-x86_64-575.57.08.run",
+    "sha256": "2aa701dac180a7b20a6e578cccd901ded8d44e57d60580f08f9d28dd1fffc6f2",
+    "size": 389558524,
+    "checked_against": "NVIDIA-Linux-x86_64-575.57.08.run.sha256sum published beside the driver"
+  },
+  "toolkit": {
+    "file": "nvidia-container-toolkit_1.18.0_rpm_x86_64.tar.gz",
+    "url": "https://github.com/NVIDIA/nvidia-container-toolkit/releases/download/v1.18.0/nvidia-container-toolkit_1.18.0_rpm_x86_64.tar.gz",
+    "sha256": "adc2ef9c14605039654b9bc22f40545ef6e83465621d5192fb4ec69ceb9f6916",
+    "size": 14299524,
+    "checked_against": "release asset digest and nvidia-container-toolkit_1.18.0_checksums.txt (v1.18.0, 2025-10-21)"
+  }
+}

@@ -245,6 +245,14 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   mutual-TLS ingress admitting only the gateways; L40S profile and prices. Acceptance
   locally: the recorded fake passes the conformance kit and the fault matrix; live: one
   approved CPU run, then one L40S run.
+  - **NVIDIA artifacts pinned and toolkit install fixed, 2026-11-21** (ADR-113 update). With the
+    user's permission: driver `NVIDIA-Linux-x86_64-575.57.08.run` (SHA-256 matches NVIDIA's
+    published `.sha256sum`) and `nvidia-container-toolkit_1.18.0_rpm_x86_64.tar.gz` (matches the
+    release digest), pinned in `infra/worker-ami/gpu/artifacts.json`. The tarball holds RPMs, so
+    `provision.sh` now installs the four runtime packages with dnf instead of unpacking over `/`;
+    checked against the real tarball. Tests keep the pins and profile versions in step and forbid
+    the old unpack. Open: process-only AWS credentials and an approved frozen build packet for
+    the AMI bake, then one L4/A10G run.
   - **Built, local, 2026-11-19** ([ADR-105](../adr/0105-nebius-adapter.md)). `pkg/provider/nebiusprov`
     on the official SDK with a service account key: create by allocation name with an
     allocation-derived idempotency key, typed refusals, project listing with ownership rechecked,

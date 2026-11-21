@@ -68,7 +68,19 @@ if [ -n "${WORKER_GPU:-}" ]; then
   dnf -y install gcc make dkms "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)"
   sh "$NVIDIA_DRIVER_SOURCE" --silent --dkms
   modprobe nvidia
-  tar -xzf "$NVIDIA_TOOLKIT_SOURCE" -C /
+  # The toolkit release tarball holds RPM packages, not a filesystem tree: install exactly the
+  # four runtime packages from the verified tarball (no debug, devel, static or operator parts).
+  toolkit_dir=$(mktemp -d)
+  tar -xzf "$NVIDIA_TOOLKIT_SOURCE" -C "$toolkit_dir"
+  toolkit_rpms=''
+  for package in libnvidia-container1 libnvidia-container-tools nvidia-container-toolkit-base nvidia-container-toolkit; do
+    set -- "$toolkit_dir"/release-*/packages/centos7/x86_64/"$package"-[0-9]*.x86_64.rpm
+    [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "toolkit tarball lacks exactly one $package package" >&2; exit 1; }
+    toolkit_rpms="$toolkit_rpms $1"
+  done
+  # shellcheck disable=SC2086 # the list is four verified paths without spaces
+  dnf -y install $toolkit_rpms
+  rm -rf "$toolkit_dir"
   nvidia-ctk runtime configure --runtime=docker
   install -d -m 0755 /etc/cdi
   nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml

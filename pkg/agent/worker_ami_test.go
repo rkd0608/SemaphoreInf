@@ -29,10 +29,15 @@ func TestWorkerAMIProvisioningMatchesTheAgentPins(t *testing.T) {
 		`"userns-remap": "default"`, `"no-new-privileges": true`,
 		`nvidia-ctk runtime configure --runtime=docker`, `nvidia-ctk cdi generate`,
 		`NVIDIA_DRIVER_SHA256`, `NVIDIA_TOOLKIT_SHA256`, `/etc/semaphore/gpu-profile.json`,
+		// The toolkit tarball holds RPMs; they are installed, never unpacked over /.
+		`dnf -y install $toolkit_rpms`, `nvidia-container-toolkit-base nvidia-container-toolkit`,
 	} {
 		if !strings.Contains(script, must) {
 			t.Fatalf("provisioning lacks %q", must)
 		}
+	}
+	if strings.Contains(script, `tar -xzf "$NVIDIA_TOOLKIT_SOURCE" -C /`) {
+		t.Fatal("the toolkit tarball (RPM packages) must not be unpacked over the root filesystem")
 	}
 	if regexp.MustCompile(`(?i)(aws_secret|access_key|session_token|SEMA_APP_ADMIN|SEMA_WORKER_ARTIFACT_TOKEN|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY)`).MatchString(script) {
 		t.Fatal("provisioning script references credential material")
