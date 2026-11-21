@@ -56,6 +56,18 @@ from workloads import (  # noqa: E402
     run_suite,
 )
 
+# tools/with-test-identity.sh fills this from the macOS Keychain, as for staging_w0.py.
+AUTH0_SECRET = "SEMA_AUTH0_CLIENT_SECRET"
+
+
+def auth0_secret(prompt=getpass.getpass) -> str:
+    """Read the Auth0 client secret once from the environment, else ask with a masked prompt.
+
+    The variable is removed after reading so no child process inherits it.
+    """
+    return os.environ.pop(AUTH0_SECRET, "") or prompt("Auth0 client secret: ")
+
+
 # Every workload staging allows, steady first as the baseline. Faults staging cannot inject
 # (storage, registry and edge outages; simulated workers) are skipped if named.
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
@@ -136,7 +148,7 @@ def main():
     if args.attach:
         oidc = ""  # the roles are already booted with it
     else:
-        oidc = getpass.getpass("Auth0 client secret: ")
+        oidc = auth0_secret()
         if not oidc:
             parser.error("the Auth0 client secret is required")
         work.mkdir(mode=0o700)

@@ -333,3 +333,19 @@ def test_resuming_suspends_only_this_runs_leftover_apps(staging, monkeypatch):
     result = staging.release_leftovers()
     assert result == {"suspended": ["org_a/tenants"], "failed": [], "still_live": []}
     assert ("app", "list", "--org", "org_x") not in asked
+
+
+def test_the_suite_reads_the_auth0_secret_once_from_the_environment(monkeypatch):
+    import staging_suite
+
+    asked = []
+    monkeypatch.setenv(staging_suite.AUTH0_SECRET, "from-keychain")
+    assert staging_suite.auth0_secret(prompt=asked.append) == "from-keychain"
+    assert staging_suite.AUTH0_SECRET not in __import__("os").environ and not asked
+
+
+def test_the_suite_prompts_for_the_auth0_secret_without_the_environment(monkeypatch):
+    import staging_suite
+
+    monkeypatch.delenv(staging_suite.AUTH0_SECRET, raising=False)
+    assert staging_suite.auth0_secret(prompt=lambda _text: "typed") == "typed"

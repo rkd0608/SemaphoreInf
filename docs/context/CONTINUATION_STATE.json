@@ -4,7 +4,7 @@
   "status": "2026-11-21: Plan 22 local build is broad: A0, A2, A3, B1, B5, C1, C2 ticked. A1 waiting/deployment outbox events (0072); A6 deploy --follow; B2 GPU bootstrap (pinned driver/toolkit/CDI), L4/A10G profiles and CORE-06a desk review; B4 placement copies local; cost/cold start/drain-replace/CI lane complete. Full Go race suite (PG, ClickHouse, Docker), vet, golangci-lint 0, ruff 0 and stack.py check (ClickHouse included) pass. Open: A1 load run, A4/A5 real-GPU/invoice, A6 contained fleet agent/live, B3/B4 Nebius live, B6 per-pool floors/gauges/live, D1 browser tests, AMI bake (NVIDIA artifacts pinned and downloaded 2026-11-21; needs AWS credentials + approval) and the coverage gate. Local suite 20261121-0401-84d9: 9/9, 349 sessions, 0 fail, usage exact. Relay cert: Let's Encrypt (ADR-114). R1 W0 passed on AWS 2026-11-21. No active resources. AWS toolkit installed (w0-console: root, expiring login). A W0 smoke packet is frozen at dist/w0-session.zOr5Ye/plan.json (t2.small topology, peak 6 vCPU, pack dist/w0-assets-20261121) but was not started: the runner needs a local terminal for the masked Auth0 secret. No AWS resources, no active jobs.",
   "blocker": "No paid staging rerun until the platform retry fixes and harness robustness below are built and verified locally; each paid run needs fresh explicit user approval.",
   "next_steps": [
-    "W0 SMOKE READY 2026-11-21: frozen packet dist/w0-session.zOr5Ye/plan.json, pack dist/w0-assets-20261121, owner/session claude-w0-20261121-a1 (packet released). Run in a local terminal (tmux/Terminal), not a non-interactive shell: python3 infra/validation/staging_w0.py --plan dist/w0-session.zOr5Ye/plan.json --artifacts dist/w0-assets-20261121 --work dist/w0-session.zOr5Ye/run --owner <writer> --run, with AWS_PROFILE=w0-console and W0_AUTH0_SUBJECT=auth0|6afb4996349c598be00d14da; it prompts for the Auth0 client secret (masked) and opens Chrome. Then run the six-workload suite and the run matrix. The AMI bake still needs the pinned NVIDIA artifacts, process-env AWS credentials and approval.",
+    "R1 W0 PASSED 2026-11-21 (w0-20261121-1244-342a; docs/plan/testing-18.md). Runbook docs/plan/22-r1-runbook.md: AWS_PROFILE=w0-run (refreshes from the w0-console aws-login session; re-login when stale), tools/with-test-identity.sh loads the Auth0 secret (Keychain) and IDs (~/.config/semaphore/auth0.env), freeze per network (t2.small, 8 vCPU), user signs in within 5m20s. R2 PREP 2026-11-21 (Claude writer claude-5000651b): staging_suite.py now reads SEMA_AUTH0_CLIENT_SECRET once from the environment (removed after reading) like staging_w0.py, tests added; runbook docs/plan/22-r2-runbook.md (workloads tenants,team,worker-kill,gateway-restart,controller-restart,console; w1 t2.small topology 2 gateways + 2 workers = 7 of 8 vCPU, resolved offline). Suite packet NOT yet frozen (agent freeze was blocked by permissions; user runs runbook step 2). NEXT: freeze + offline validate, then the paid R2 run only with fresh user approval. Offered, not built: persistent test Chrome profiles; Identity Center instead of root login.",
     "USER DIRECTION 2026-11-18 staging fix plan: items 1-12 DONE (docs/verification/local-suite-20261118.md, 'Staging fixes built and verified locally'). NEXT: local suite done 2026-11-19 (run 20261119-0104-8a17, 17/17 complete, teardown verified). Staging rerun s5-20261119-0012-0f6b stopped at role startup (bootstrap allowlist, fixed 8113474); propose one more approved rerun of tenants, team, worker-kill, gateway-restart, controller-restart, console with a fresh pack. Later only if asked: (13) EC2 warm pools, (14) vCPU quota.",
     "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build; the real-environment matrix is docs/plan/22-real-environment-run-matrix.md. Ticked: A0, A2, A3, B1, B5, C1, C2. Next local: B6 per-pool warm-floor decision and cluster gauges, OPS-05 runbooks, OPS-09 sample binding/overhead; A1 load run and D1 browser tests need the Auth0 test user/network. B2 AMI bake has the pinned NVIDIA artifacts (infra/worker-ami/gpu/artifacts.json); needs process-only AWS credentials and an approved frozen build packet; then one L4/A10G run. B3/B4 need Nebius keys and approval. The coverage gate needs a policy decision.",
     "Nebius set up 2026-11-21: controller SA key and CR push key in ~/.config/semaphore/nebius (user-held); S3 access key; bucket nebius-controller-artifacts; registry e00pte19fe1b9448k3 (worker SA pulls via group semaphore-registry-pullers). SG allows 18443 from anywhere until gateway CIDRs exist. Open: control plane, image build, approval.",
@@ -677,7 +677,7 @@
     {
       "path": "docs/plan/testing-18.md",
       "claim": "Standing user-directed strict-observation stress plan, staging input checklist and append-only session log.",
-      "sha256": "705cad9d583a3383e0e43493a6fee9a55526d9d2ad4e686f0d9082e206a651c6"
+      "sha256": "673a2b79e4b8ce186f13f2eb9e5882819a9637ae87049154e3520305497cda20"
     },
     {
       "path": "infra/terraform/modules/staging-turn/README.md",
@@ -687,7 +687,7 @@
     {
       "path": "infra/terraform/modules/staging-turn/tests/offline.tftest.hcl",
       "claim": "Offline Terraform checks for the public relay edge and private worker path.",
-      "sha256": "8c9fa25b582d7b6dab77c99e84f2d84169668e802c89b8779a1ef6d7fbc9ca46"
+      "sha256": "fd054e1f1761e6226a63dde85bb1c0b8fcb2c9f21f2beb97c37250d9b49e708f"
     },
     {
       "path": "infra/terraform/staging/README.md",
@@ -697,12 +697,12 @@
     {
       "path": "infra/terraform/staging/tests/offline.tftest.hcl",
       "claim": "Mocked proof of worker subnet isolation, relay SSM access and shared port settings.",
-      "sha256": "83d23dd77e4502aee04125778824a3fdda80d678b04aa2c59cc0e04dafbb66cd"
+      "sha256": "391a18140604e643fbb1d7738a2d78a8eed711ec59240d5277a676b494101d57"
     },
     {
       "path": "infra/staging/turn-bootstrap.sh",
       "claim": "Relay startup with digest guard, exact certificate and scoped secret retrieval.",
-      "sha256": "d665e42faa37474e3f303c8153da8be1d34db693daa1ec96a234bd0958707e56"
+      "sha256": "434c8bb278610bad48b38cfa7433a3668236097a104e536ce6c8392fba405bac"
     },
     {
       "path": "infra/staging/service-bootstrap.sh",
@@ -712,7 +712,7 @@
     {
       "path": "infra/validation/staging_boot.py",
       "claim": "Bootstrap order and runtime dispatch using Terraform outputs and stdin-only secret upload.",
-      "sha256": "434182932b3633b61fb10b99b9e0e5b433edd2de5fab945522c3169c26241b4f"
+      "sha256": "3236ea83e0c749001740bdf6aef4c9ecfea75ce7e1c029617ff626c8947c9725"
     },
     {
       "path": "infra/validation/staging_evidence.py",
@@ -727,7 +727,7 @@
     {
       "path": "infra/validation/staging_w0.py",
       "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
-      "sha256": "67e06e7f0b5f38f0be3c9db3f26be363750f2517e03fc560817cd77b48e12e76"
+      "sha256": "da99738f3a54e19a80404e6d4da59c3fa50827b68f6720a63891ac6ba0b4f6f5"
     },
     {
       "path": "infra/validation/staging_freeze.py",
@@ -742,7 +742,7 @@
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
-      "sha256": "220c816417e04e2cd6eff434350d8e4096ac730879428752061bc60ab1e77bea"
+      "sha256": "69a8fcc5db19261ea4420f31db5669a9dee0de7cd125f09ddd3ea9cd74782835"
     },
     {
       "path": "docs/adr/0083-client-and-path-timing.md",
