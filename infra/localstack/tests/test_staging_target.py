@@ -349,3 +349,23 @@ def test_the_suite_prompts_for_the_auth0_secret_without_the_environment(monkeypa
 
     monkeypatch.delenv(staging_suite.AUTH0_SECRET, raising=False)
     assert staging_suite.auth0_secret(prompt=lambda _text: "typed") == "typed"
+
+
+def test_a_failed_apply_is_still_torn_down_by_the_runner(staging):
+    """R3 attempts 1 and 2 (2026-11-21): the apply failed part-way, the target skipped the
+    runner's teardown because up() never finished, and reported verified_empty with 141 and
+    126 resources still in Terraform state. The runner decides what to remove and verify."""
+
+    def partial_apply():
+        staging.runner.apply_started = True
+        raise RuntimeError("terraform apply failed: ExpiredToken")
+
+    torn = []
+    staging.runner.stage = lambda _name, action: action()
+    staging.runner.infrastructure = partial_apply
+    staging.runner.teardown = lambda: torn.append(True) or {"verified_empty": False}
+    with pytest.raises(RuntimeError, match="ExpiredToken"):
+        staging.up()
+    result = staging.down()
+    assert torn == [True]
+    assert result["verified_empty"] is False

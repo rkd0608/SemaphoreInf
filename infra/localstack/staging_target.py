@@ -287,7 +287,10 @@ class StagingTarget:
         """Stop observing, then the runner's verified teardown of every AWS resource."""
         self.watcher.stop()
         self.metrics.stop()
-        teardown = self.runner.teardown() if self.started else {"verified_empty": True}
+        # Always the runner's: it knows whether an apply began (even one that failed part-way)
+        # and removes and verifies whatever exists. Skipping it once reported partial applies
+        # as verified empty (R3 attempts 1 and 2, 2026-11-21).
+        teardown = self.runner.teardown()
         left = self.metrics.left()
         if any(left.values()):
             teardown = {**teardown, "verified_empty": False, "local_left": left}
