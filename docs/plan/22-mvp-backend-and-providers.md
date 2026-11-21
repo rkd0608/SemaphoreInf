@@ -194,8 +194,10 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     connection. Tests: a line reaches a follower in about 60 ms; a 20,000-line flood ends with
     every line either kept or counted as dropped; batching, retries, incarnations, off pause;
     the Docker follower against a scripted runtime; CLI replay, resume, refusal, revoked
-    access, outage and silence. Open: `deploy` streaming the new revision's start-up output,
-    the contained fleet agent, the console's Logs tab (after the mockup), and a live run.
+    access, outage and silence. `deploy --follow` now streams the new revision's start-up output
+    through the same resumable stream (requires `--org`; `--since` supported), with a CLI
+    validation test. Open: the contained fleet agent, a live run, and the end-to-end
+    within-2-s acceptance against a real app.
 
 ### B — GPUs and providers
 

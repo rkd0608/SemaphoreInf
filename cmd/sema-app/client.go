@@ -53,7 +53,7 @@ func runClient(command string, args []string) error {
 	refs := flags.String("secret-versions", "", "comma-separated local secret version IDs")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for organization deployment")
 	artifactID := flags.String("artifact", "", "reuse a verified artifact bundle for organization deployment")
-	follow := flags.Bool("follow", false, "app logs --org: stream the app's output live (Ctrl-C to stop)")
+	follow := flags.Bool("follow", false, "app logs|deploy --org: stream the app's output live (Ctrl-C to stop)")
 	followSince := flags.Int("since", 120, "app logs --follow: first show the last this many seconds (0-3600)")
 	retentionHours := flags.Int("retention-hours", 0, "app output: keep the app's output this many hours (1-720), or 0 to turn it off")
 	textView := flags.Bool("text", false, "app diagnostics: plain text instead of JSON")
@@ -74,8 +74,12 @@ func runClient(command string, args []string) error {
 	}
 	followSet := false
 	flags.Visit(func(f *flag.Flag) { followSet = followSet || f.Name == "since" })
-	if (*follow || followSet) && command+" "+verb != "app logs" {
-		return usageError("--follow and --since apply only to app logs")
+	deployFollow := command == "app" && verb == "deploy" && *follow
+	if (*follow || followSet) && command+" "+verb != "app logs" && !deployFollow {
+		return usageError("--follow and --since apply to app logs and app deploy")
+	}
+	if deployFollow && *org == "" {
+		return usageError("app deploy --follow requires --org")
 	}
 	if followSet && !*follow {
 		return usageError("--since needs --follow")
@@ -259,7 +263,14 @@ func runClient(command string, args []string) error {
 		if *exportCSV {
 			link = nil // the CSV is the whole output
 		}
-		return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput, link: link}, osCLICredentials{})
+		if err := callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput, link: link}, osCLICredentials{}); err != nil {
+			return err
+		}
+		if deployFollow {
+			// Stream the new revision's start-up output through the same resumable log stream.
+			return runFollowLogs(base, *org, *name, token, followOptions{since: *followSince, json: *jsonOutput, out: os.Stdout, errOut: os.Stderr})
+		}
+		return nil
 	}
 	if token == "" {
 		return errors.New("credentials missing: set SEMA_API_KEY (or SEMA_APP_ADMIN_TOKEN for tenant create)")

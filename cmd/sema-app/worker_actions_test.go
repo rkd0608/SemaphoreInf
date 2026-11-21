@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -34,5 +36,21 @@ func TestWorkerDrainAndReplaceClient(t *testing.T) {
 	}
 	if err := runClient("app", []string{"drain", "--org", "org_fixture", "--name", "echo"}); err == nil {
 		t.Fatal("drain without --worker was accepted")
+	}
+}
+
+func TestDeployFollowRequiresAnOrganization(t *testing.T) {
+	t.Setenv("SEMA_API_URL", "http://127.0.0.1:1")
+	t.Setenv("SEMA_API_KEY", "fixture-key")
+	spec := t.TempDir() + "/app.json"
+	if err := os.WriteFile(spec, []byte(`{"name":"echo"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runClient("app", []string{"deploy", "--spec", spec, "--follow"}); err == nil ||
+		!strings.Contains(err.Error(), "requires --org") {
+		t.Fatalf("deploy --follow without --org: %v", err)
+	}
+	if err := runClient("app", []string{"status", "--org", "org_fixture", "--name", "echo", "--follow"}); err == nil {
+		t.Fatal("--follow was accepted for app status")
 	}
 }
