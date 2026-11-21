@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import target as caps
+from concurrency import CONCURRENCY_WORKLOADS
 from mvp_data import MVP_WORKLOADS
 from target import Unsupported, require
 
@@ -1521,6 +1522,8 @@ WORKLOADS = {
 }
 # R3 (Plan 22 MVP data): cost, budget alerts, app output and console reads.
 WORKLOADS.update(MVP_WORKLOADS)
+# R4 (run matrix CM-01..09): concurrency and admission.
+WORKLOADS.update(CONCURRENCY_WORKLOADS)
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 MORE_FAULTS = [
     "ec2-timing",

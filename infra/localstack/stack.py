@@ -33,6 +33,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import target  # noqa: E402
+from concurrency import R4  # noqa: E402
 from mvp_data import R3  # noqa: E402
 from workloads import (  # noqa: E402
     FAULTS,
@@ -1032,7 +1033,7 @@ def main():
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
-    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS, "r3": R3}.get(
+    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS, "r3": R3, "r4": R4}.get(
         args.workload
     ) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]
