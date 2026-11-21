@@ -781,7 +781,7 @@
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
-      "sha256": "8777dd468e1343c7c9c2f1ffde683edc90e4c7cf4ef44b4011a52f2a3879e3bf"
+      "sha256": "220c816417e04e2cd6eff434350d8e4096ac730879428752061bc60ab1e77bea"
     },
     {
       "path": "docs/adr/0083-client-and-path-timing.md",
@@ -875,7 +875,7 @@
     },
     {
       "path": "docs/context/HANDOFF_2026-11-20_PLAN22.md",
-      "sha256": "fc186dacbb57d3390d9101c2eea770a34f207d13548cdc2f2bf1fd45cbfddc96",
+      "sha256": "03a03a53acbc9510392dc6630f612032169db8ebc53b4915c9221babf6f9d9d5",
       "claim": "Plan 22 handover 2026-11-20: built items with commits, open acceptance per item, limits and local verify commands."
     },
     {
