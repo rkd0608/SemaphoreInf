@@ -195,3 +195,15 @@ def test_a_gateway_never_takes_fleet_settings(tmp_path):
     }
     root, result = run_step(tmp_path, "gateway", settings, node="gateway-a")
     assert result.returncode != 0 and "fleet" in result.stderr
+
+
+def test_a_fleet_controller_may_include_the_refusing_placement(tmp_path):
+    settings = controller_settings(fleet(profiles=["aws-cpu", "nebius-cpu", "nebius-refusing"]))
+    root, result = run_step(tmp_path, "controller", settings, fleet_files=True)
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "--provider-profile aws-cpu,nebius-cpu,nebius-refusing" in unit
+    other = controller_settings(fleet(profiles=["aws-cpu", "gcp-cpu"]))
+    (tmp_path / "other").mkdir()
+    _, refused = run_step(tmp_path / "other", "controller", other, fleet_files=True)
+    assert refused.returncode != 0 and "fleet settings" in refused.stderr

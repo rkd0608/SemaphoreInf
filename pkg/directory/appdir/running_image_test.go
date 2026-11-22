@@ -95,4 +95,25 @@ func TestPgReadinessRequiresTheRevisionsRunningImage(t *testing.T) {
 	if err := d.RecordRunningImage(f.ctx, worker, "image-replica", config); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("report on a ready replica: %v", err)
 	}
+	// R6 MC-05: the operator's allocation ledger shows the image the worker runs.
+	var cluster string
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT cluster FROM app_allocations WHERE allocation_id=$1`, allocation).Scan(&cluster); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.s.AllocationTimeline(f.ctx, cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == allocation {
+			found = true
+			if row.RunningImage != config {
+				t.Fatalf("ledger running image %q, want %q", row.RunningImage, config)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("allocation %s missing from its cluster's ledger", allocation)
+	}
 }

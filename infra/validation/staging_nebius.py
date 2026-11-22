@@ -26,6 +26,8 @@ from pathlib import Path
 
 AWS_PROFILE = "aws-cpu"
 NEBIUS_PROFILE = "nebius-cpu"
+# A Nebius region with no CPU quota: every create is refused at once (R6 MC-02/MC-04).
+REFUSING_PROFILE = "nebius-refusing"
 # The Nebius placement's object-store credential prefix (<prefix>_ACCESS_KEY / _SECRET_KEY).
 NEBIUS_STORE_ENV = "SEMA_PLACEMENT_NEBIUS_S3"
 WORKER_INGRESS_PORT = 18443
@@ -72,7 +74,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
     """
     billing = {"increment_seconds": 1, "minimum_seconds": 60}
     no_gpu = {"type": "", "count": 0}
-    return {
+    catalog = {
         "profiles": [
             {
                 "name": AWS_PROFILE,
@@ -125,6 +127,32 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
             },
         ]
     }
+    refusing = nebius.get("refusing")
+    if refusing:
+        # Priced below both, so the fleet always tries it first; one allocation at most, and no
+        # artifact copies, since it never creates anything.
+        cheapest = min(aws["price_micros"], nebius["price_micros"])
+        catalog["profiles"].append(
+            {
+                "name": REFUSING_PROFILE,
+                "provider": "nebius",
+                "pricing": {"instance_micros_per_hour": max(1, cheapest - 1)},
+                "max_allocations": 1,
+                "config": nebius_worker_profile(
+                    {**refusing, "disk_gib": nebius["disk_gib"]},
+                    control_url=control_url,
+                    agent_sha256=agent_sha256,
+                    app_port=app_port,
+                    ingress_port=ingress_port,
+                ),
+            }
+        )
+    return catalog
+
+
+def profile_names(catalog):
+    """The catalog's profile names, in the order the controller is given them."""
+    return [p["name"] for p in catalog["profiles"]]
 
 
 def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingress_port):
@@ -454,14 +482,33 @@ INPUT_PATTERNS = {
 INPUT_INTEGERS = {"disk_gib": (10, 1024), "price_micros": (1, 100_000_000), "cap": (1, 8)}
 
 
+REFUSING_PATTERNS = {
+    key: INPUT_PATTERNS[key]
+    for key in ("project", "region", "subnet", "network", "image_id", "platform", "preset")
+} | {
+    "security_group": r"vpcsecuritygroup-[a-z0-9]{12,40}",
+    "worker_service_account": INPUT_PATTERNS["worker_service_account"],
+}
+
+
 def validate_inputs(nebius):
     """Refuse a Nebius placement whose frozen inputs are malformed (no network calls).
 
-    The worker group is not an input: each run creates its own at boot.
+    The worker group is not an input: each run creates its own at boot. An optional
+    "refusing" block names a zero-quota region for a placement that always refuses.
     """
     expected = set(INPUT_PATTERNS) | set(INPUT_INTEGERS)
-    if set(nebius) != expected:
-        raise ValueError(f"Nebius inputs must be exactly {sorted(expected)}")
+    if set(nebius) - {"refusing"} != expected:
+        raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing)")
+    refusing = nebius.get("refusing")
+    if refusing is not None:
+        if set(refusing) != set(REFUSING_PATTERNS):
+            raise ValueError(f"refusing inputs must be exactly {sorted(REFUSING_PATTERNS)}")
+        for key, pattern in REFUSING_PATTERNS.items():
+            if not isinstance(refusing[key], str) or not re.fullmatch(pattern, refusing[key]):
+                raise ValueError(f"invalid refusing {key}")
+        if refusing["project"] == nebius["project"]:
+            raise ValueError("the refusing placement must be another project than the working one")
     for key, pattern in INPUT_PATTERNS.items():
         if not isinstance(nebius[key], str) or not re.fullmatch(pattern, nebius[key]):
             raise ValueError(f"invalid Nebius {key}")
@@ -473,7 +520,50 @@ def validate_inputs(nebius):
         raise ValueError("the controller and the workers must use different service accounts")
 
 
-def verify_inputs(cli, nebius):
+def preset_vcpus(preset):
+    """The vCPUs a Nebius preset asks for, from its name (for example 2vcpu-8gb)."""
+    match = re.match(r"(\d+)vcpu", preset)
+    if not match:
+        raise ValueError(f"cannot read the vCPUs of preset {preset}")
+    return int(match.group(1))
+
+
+def verify_refusing(cli, refusing, *, tenant):
+    """The refusing region must exist and have less CPU quota than its preset needs.
+
+    A quota raised later would turn the refusing placement into a real VM, so the freeze
+    refuses it.
+    """
+
+    def read(*args):
+        try:
+            return cli(*args)
+        except NebiusNotFound:
+            raise ValueError(f"Nebius {args[-1]} does not exist or is not visible") from None
+
+    project = read("iam", "v2", "project", "get", "--id", refusing["project"])
+    if project.get("spec", {}).get("region") != refusing["region"]:
+        raise ValueError("the refusing project is not in its frozen region")
+    subnet = read("vpc", "subnet", "get", "--id", refusing["subnet"])
+    if subnet.get("spec", {}).get("network_id") != refusing["network"]:
+        raise ValueError("the refusing subnet is not in its frozen network")
+    read("iam", "service-account", "get", "--id", refusing["worker_service_account"])
+    tenant = tenant or project.get("metadata", {}).get("parent_id")
+    allowances = read("quotas", "quota-allowance", "list", "--parent-id", tenant).get("items", [])
+    limits = [
+        int(item["spec"].get("limit") or 0)
+        for item in allowances
+        if item.get("metadata", {}).get("name") == "compute.instance.non-gpu.vcpu"
+        and item.get("spec", {}).get("region") == refusing["region"]
+    ]
+    if not limits or max(limits) >= preset_vcpus(refusing["preset"]):
+        raise ValueError(
+            f"the refusing region's CPU quota ({limits}) would admit the preset; "
+            "it is no longer a zero-quota placement"
+        )
+
+
+def verify_inputs(cli, nebius, *, tenant=None):
     """Check every frozen Nebius reference exists, read-only, through the operator's CLI."""
     validate_inputs(nebius)
 
@@ -500,3 +590,31 @@ def verify_inputs(cli, nebius):
     buckets = read("storage", "bucket", "list", "--parent-id", nebius["project"]).get("items", [])
     if not any(b.get("metadata", {}).get("name") == nebius["bucket"] for b in buckets):
         raise ValueError("the Nebius artifact bucket does not exist in the project")
+    if nebius.get("refusing"):
+        verify_refusing(cli, nebius["refusing"], tenant=tenant)
+
+
+def placement_table(inputs):
+    """Each placement's platform provider, declared price and cap, as the catalog sets them.
+
+    The staging target reads this to judge MC-01..06; it derives from the same values as
+    fleet_catalog, and a test holds the two together.
+    """
+    nebius = inputs["nebius"]
+    aws_price = inputs["worker_hourly_cost_micros"]
+    table = {
+        AWS_PROFILE: {"provider": "aws", "price": aws_price, "cap": AWS_CAP},
+        NEBIUS_PROFILE: {
+            "provider": "nebius",
+            "price": nebius["price_micros"],
+            "cap": nebius["cap"],
+        },
+    }
+    if nebius.get("refusing"):
+        table[REFUSING_PROFILE] = {
+            "provider": "nebius",
+            "price": max(1, min(aws_price, nebius["price_micros"]) - 1),
+            "cap": 1,
+            "refusing": True,
+        }
+    return table

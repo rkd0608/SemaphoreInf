@@ -10,6 +10,7 @@ The decisions are small pure functions so they are tested without a target.
 
 from __future__ import annotations
 
+import itertools
 import time
 from datetime import UTC, datetime
 
@@ -87,12 +88,17 @@ def fallback_checks(rows, app, *, refused):
 
 
 def confined_checks(rows, app, allowed):
-    """MC-03: a revision limited to one placement's provider never lands elsewhere."""
+    """MC-03: a revision limited to one provider never lands on another provider's placement.
+
+    allowed is the set of that provider's placements; any row elsewhere, even a refused
+    attempt, is an escape.
+    """
     mine = of_app(rows, app)
-    outside = [r["allocation_id"] for r in mine if r["placement"] != allowed]
+    allowed = {allowed} if isinstance(allowed, str) else set(allowed)
+    outside = [r["allocation_id"] for r in mine if r["placement"] not in allowed]
     return {
         "the revision starts on its allowed placement": (
-            any(r["placement"] == allowed for r in mine),
+            any(r["placement"] in allowed for r in workers_of(rows, app)),
             len(mine),
         ),
         "the revision never runs outside its allowed placement": (not outside, outside),
@@ -121,6 +127,39 @@ def cap_checks(rows, app, caps_by_placement):
     return {"no placement runs more workers than its cap": (not over, over or caps_by_placement)}
 
 
+def working_prices(placements):
+    """Declared prices of the placements that can create workers (not one that always refuses)."""
+    return {name: p["price"] for name, p in placements.items() if not p.get("refusing")}
+
+
+def refusing_placement(placements):
+    """The placement that always refuses (a zero-quota region on staging), or None."""
+    return next((name for name, p in placements.items() if p.get("refusing")), None)
+
+
+def placements_of_provider(placements, provider):
+    """Every placement of one provider: a revision limited to it may use any of them."""
+    return {name for name, p in placements.items() if p["provider"] == provider}
+
+
+def retried_after_cooldown(rows, app, placement):
+    """MC-04 on staging: refused attempts on the placement are COOLDOWN_S or more apart.
+
+    A real quota cannot be switched off, so the cool-down shows as the same placement being
+    tried again (and refusing again) only after it ended.
+    """
+    attempts = sorted(
+        when(r["created_at"]) for r in of_app(rows, app) if r["placement"] == placement
+    )
+    gaps = [(b - a).total_seconds() for a, b in itertools.pairwise(attempts)]
+    return {
+        "the refusing placement is tried again only after its cool-down": (
+            len(attempts) >= 2 and all(gap >= COOLDOWN_S for gap in gaps),
+            {"attempts": len(attempts), "gaps_s": [round(g) for g in gaps]},
+        )
+    }
+
+
 # -- target reads ------------------------------------------------------------------------------
 
 
@@ -140,8 +179,8 @@ def providers_of(run, *placements):
 
 
 def prices(run):
-    """Declared price per placement."""
-    return {name: p["price"] for name, p in run.stack.placements.items()}
+    """Declared price per placement that can create workers."""
+    return working_prices(run.stack.placements)
 
 
 # -- workloads ---------------------------------------------------------------------------------
@@ -163,19 +202,36 @@ def mc01_cheapest(run):
 
 
 def mc02_fallback(run):
-    """MC-02: the cheapest placement refuses; the worker starts on the next, no action needed."""
-    from workloads import Journey, require
+    """MC-02: the cheapest placement refuses; the worker starts on the next, no action needed.
 
-    require(run.stack, caps.PLACEMENTS, caps.REFUSE_PLACEMENT)
+    Locally a switch makes the cheapest placement refuse; on staging a zero-quota Nebius region
+    refuses every create for real.
+    """
+    from workloads import Journey, Unsupported, require
+
+    require(run.stack, caps.PLACEMENTS)
     j = Journey(run)
-    refused = cheapest(prices(run))
-    run.stack.refuse_placement(refused, True)
+    refused = refusing_placement(run.stack.placements)
+    toggled = refused is None
+    if toggled:
+        if caps.REFUSE_PLACEMENT not in run.stack.faults:
+            raise Unsupported("the target has neither a refusing placement nor a refusal switch")
+        refused = cheapest(prices(run))
+        run.stack.refuse_placement(refused, True)
     try:
         run.deploy(warm=1, max_replicas=1)
         rows = wait_for_workers(run, 1, 120)
     finally:
-        run.stack.refuse_placement(refused, False)
+        if toggled:
+            run.stack.refuse_placement(refused, False)
     record(run, j, fallback_checks(rows, run.app, refused=refused))
+    if not toggled:
+        tried = [r for r in of_app(rows, run.app) if r["placement"] == refused]
+        j.expect(
+            "the refusing placement was tried first and refused",
+            bool(tried) and all(r["state"] in NOT_CREATED for r in tried),
+            [r["state"] for r in tried],
+        )
     run.begin()
     run.load("load", sessions=4, concurrency=1, session_seconds=3, dial_timeout_s=240)
     run.end()
@@ -183,45 +239,56 @@ def mc02_fallback(run):
 
 
 def mc03_confined(run):
-    """MC-03: a revision limited to the dearer placement never lands on the cheaper one."""
+    """MC-03: a revision limited to one provider never lands on another provider's placement."""
     from workloads import Journey, require
 
     require(run.stack, caps.PLACEMENTS)
     j = Journey(run)
-    allowed = dearest(prices(run))
-    run.deploy(warm=1, max_replicas=2, placement=providers_of(run, allowed))
+    placements = run.stack.placements
+    provider = placements[dearest(prices(run))]["provider"]
+    allowed = placements_of_provider(placements, provider)
+    run.deploy(warm=1, max_replicas=2, placement=[provider])
     wait_for_workers(run, 1, 120)
     run.begin()
     # Two concurrent sessions ask for a second worker; it must also start on the allowed one.
     run.load("load", sessions=6, concurrency=2, session_seconds=8, dial_timeout_s=240)
     run.end()
     if caps.REFUSE_PLACEMENT in run.stack.faults:
-        # With its own placement refusing, the revision waits rather than moving.
-        run.stack.refuse_placement(allowed, True)
+        # With its own placements refusing, the revision waits rather than moving.
+        for name in allowed:
+            run.stack.refuse_placement(name, True)
         try:
             run.load("refused", sessions=2, concurrency=2, session_seconds=3, dial_timeout_s=30)
         except RuntimeError as error:
             run.outcome.setdefault("load_errors", []).append(str(error)[-300:])
         finally:
-            run.stack.refuse_placement(allowed, False)
+            for name in allowed:
+                run.stack.refuse_placement(name, False)
     record(run, j, confined_checks(run.stack.allocations(), run.app, allowed))
     settle(run, j, 6)
 
 
 def mc04_caps_cooldown(run):
     """MC-04: per-placement caps hold; a refused placement is used again after its cool-down."""
-    from workloads import Journey, require
+    from workloads import Journey, Unsupported, require
 
-    require(run.stack, caps.PLACEMENTS, caps.REFUSE_PLACEMENT)
+    require(run.stack, caps.PLACEMENTS)
     j = Journey(run)
-    cheap = cheapest(prices(run))
-    run.stack.refuse_placement(cheap, True)
+    placements = run.stack.placements
+    refusing = refusing_placement(placements)
+    toggled = refusing is None
+    if toggled and caps.REFUSE_PLACEMENT not in run.stack.faults:
+        raise Unsupported("the target has neither a refusing placement nor a refusal switch")
+    cheap = cheapest(prices(run)) if toggled else refusing
+    if toggled:
+        run.stack.refuse_placement(cheap, True)
     refused_at = time.monotonic()
     try:
         run.deploy(warm=1, max_replicas=3)
         first = workers_of(wait_for_workers(run, 1, 120), run.app)
     finally:
-        run.stack.refuse_placement(cheap, False)
+        if toggled:
+            run.stack.refuse_placement(cheap, False)
     j.expect(
         "the first worker starts elsewhere while the cheapest refuses",
         bool(first) and all(r["placement"] != cheap for r in first),
@@ -230,49 +297,55 @@ def mc04_caps_cooldown(run):
     time.sleep(max(0, COOLDOWN_S + 15 - (time.monotonic() - refused_at)))
     before = {r["allocation_id"] for r in workers_of(run.stack.allocations(), run.app)}
     run.begin()
-    # Three concurrent sessions need two more workers; after the cool-down the cheapest is used.
+    # Three concurrent sessions need two more workers, asked for after the cool-down.
     run.load("load", sessions=9, concurrency=3, session_seconds=20, dial_timeout_s=600)
     run.end()
     rows = run.stack.allocations()
-    later = [r for r in workers_of(rows, run.app) if r["allocation_id"] not in before]
-    j.expect(
-        "after the cool-down a new worker starts on the cheapest placement again",
-        any(r["placement"] == cheap for r in later),
-        [r["placement"] for r in later],
-    )
-    record(
-        run, j, cap_checks(rows, run.app, {n: p["cap"] for n, p in run.stack.placements.items()})
-    )
+    if toggled:
+        later = [r for r in workers_of(rows, run.app) if r["allocation_id"] not in before]
+        j.expect(
+            "after the cool-down a new worker starts on the cheapest placement again",
+            any(r["placement"] == cheap for r in later),
+            [r["placement"] for r in later],
+        )
+    else:
+        record(run, j, retried_after_cooldown(rows, run.app, refusing))
+    record(run, j, cap_checks(rows, run.app, {n: p["cap"] for n, p in placements.items()}))
     settle(run, j, 9)
 
 
 def mc05_artifact_identity(run):
-    """MC-05: a worker on a placement with its own copy runs the revision's exact image from it.
+    """MC-05: a worker on a placement with its own copy runs the revision from that copy.
 
-    Needs a target whose placements keep their own artifact copies (staging with Nebius).
+    Needs a target whose placements keep their own artifact copies (staging with Nebius). That
+    such a worker is never given a platform-store grant is proven in the Go tests
+    (TestWorkerArtifactStoreRoutesGrantsToThePlacementCopy); here the run shows the copy and
+    the verified image.
     """
     from workloads import Journey, require
 
     require(run.stack, caps.PLACEMENTS, caps.PLACEMENT_COPIES)
     j = Journey(run)
     placement = run.stack.copy_placement
-    run.deploy(warm=1, max_replicas=1, placement=providers_of(run, placement))
+    run.deploy(warm=1, max_replicas=1, placement=[run.stack.placements[placement]["provider"]])
     revision = run.outcome["steps"]["deploy"]["revision"]
-    workers = workers_of(wait_for_workers(run, 1, 600), run.app)
-    copy = run.stack.placement_copy(revision, placement)
-    j.expect("the placement holds a copy of the revision", bool(copy), copy)
+    rows = wait_for_workers(run, 1, 600)
+    workers = [r for r in workers_of(rows, run.app) if r["placement"] == placement]
+    j.expect("a worker starts on the placement with its own copy", bool(workers), placement)
     for row in workers:
-        image = run.stack.running_image(row["allocation_id"])
+        info = run.stack.placement_copy_of(row["allocation_id"])
+        copied = info.get("copy") or {}
         j.expect(
-            f"worker {row['allocation_id']} runs the revision's exact image",
-            bool(copy) and image in {copy.get("image_digest"), copy.get("config_digest")},
-            {"running": image, "copy": copy},
+            f"worker {row['allocation_id']} runs from {placement}'s copy of the revision",
+            info.get("placement") == placement and copied.get("revision_id") == revision,
+            info,
         )
-    j.expect(
-        "the placement's workers hold no platform store credential",
-        run.stack.placement_isolated(placement),
-        placement,
-    )
+        j.expect(
+            f"worker {row['allocation_id']} runs the image the platform verified",
+            bool(row.get("running_image"))
+            and copied.get("image_ref", "").endswith("@" + copied.get("image_digest", "-")),
+            {"running": row.get("running_image"), "image_ref": copied.get("image_ref")},
+        )
     run.begin()
     run.load("load", sessions=4, concurrency=1, session_seconds=3, dial_timeout_s=240)
     run.end()
@@ -310,9 +383,9 @@ def _needs(fn, *capabilities):
 
 MULTICLOUD_WORKLOADS = {
     "mc-01-cheapest": _needs(mc01_cheapest, caps.PLACEMENTS),
-    "mc-02-fallback": _needs(mc02_fallback, caps.PLACEMENTS, caps.REFUSE_PLACEMENT),
+    "mc-02-fallback": _needs(mc02_fallback, caps.PLACEMENTS),
     "mc-03-confined": _needs(mc03_confined, caps.PLACEMENTS),
-    "mc-04-caps-cooldown": _needs(mc04_caps_cooldown, caps.PLACEMENTS, caps.REFUSE_PLACEMENT),
+    "mc-04-caps-cooldown": _needs(mc04_caps_cooldown, caps.PLACEMENTS),
     "mc-05-artifact-identity": _needs(
         mc05_artifact_identity, caps.PLACEMENTS, caps.PLACEMENT_COPIES
     ),

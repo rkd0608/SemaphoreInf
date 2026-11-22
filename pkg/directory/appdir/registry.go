@@ -394,13 +394,24 @@ type AllocationTime struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// ReleaseReason says why the controller released it ("dead", "idle", ...), if it did.
 	ReleaseReason string `json:"release_reason,omitempty"`
+	// CatalogPlacement is the fleet placement the worker was made on (ADR-106), if any.
+	CatalogPlacement string `json:"catalog_placement,omitempty"`
+	// RunningImage is the image its newest replica reported before readiness (0069), if any.
+	RunningImage string `json:"running_image,omitempty"`
 }
 
 // AllocationTimeline lists a cluster's non-orphan allocations with their lifetimes.
 func (s *Store) AllocationTimeline(ctx context.Context, cluster string) ([]AllocationTime, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT allocation_id, app, state, created_at, updated_at, release_reason FROM app_allocations
-WHERE cluster=$1 AND NOT orphan ORDER BY created_at, allocation_id`, cluster)
+SELECT a.allocation_id, a.app, a.state, a.created_at, a.updated_at, a.release_reason,
+       -- Read through to_jsonb so a schema before migrations 0068/0069 answers '' rather
+       -- than failing the whole ledger read.
+       COALESCE(to_jsonb(a)->>'catalog_placement', ''),
+       COALESCE((SELECT to_jsonb(r)->>'running_image' FROM app_replicas r
+                 WHERE r.agent_id = a.allocation_id AND to_jsonb(r)->>'running_image' IS NOT NULL
+                 ORDER BY r.updated_at DESC LIMIT 1), '')
+FROM app_allocations a
+WHERE a.cluster=$1 AND NOT a.orphan ORDER BY a.created_at, a.allocation_id`, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +419,7 @@ WHERE cluster=$1 AND NOT orphan ORDER BY created_at, allocation_id`, cluster)
 	var out []AllocationTime
 	for rows.Next() {
 		var a AllocationTime
-		if err := rows.Scan(&a.ID, &a.App, &a.State, &a.CreatedAt, &a.UpdatedAt, &a.ReleaseReason); err != nil {
+		if err := rows.Scan(&a.ID, &a.App, &a.State, &a.CreatedAt, &a.UpdatedAt, &a.ReleaseReason, &a.CatalogPlacement, &a.RunningImage); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

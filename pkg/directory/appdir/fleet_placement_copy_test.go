@@ -142,6 +142,16 @@ func TestPgFleetCopiesArtifactsBeforeTheFirstWorkerOnAPlacement(t *testing.T) {
 	if _, _, err := f.s.WorkerPlacementCopy(f.ctx, "alloc-unknown"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown allocation: %v", err)
 	}
+	// R6: the operator's ledger names each worker's catalog placement.
+	ledger, err := f.s.AllocationTimeline(f.ctx, "fleet-nebius")
+	if err != nil || len(ledger) == 0 {
+		t.Fatalf("placement ledger: %+v %v", ledger, err)
+	}
+	for _, row := range ledger {
+		if row.ID == allocation && row.CatalogPlacement != "nebius-l40s" {
+			t.Fatalf("ledger placement %q, want nebius-l40s", row.CatalogPlacement)
+		}
+	}
 	if copied.ImageRef == "" || !strings.HasSuffix(copied.ImageRef, "@"+got.ImageDigest) {
 		t.Fatalf("copy recorded no placement image: %+v", copied)
 	}

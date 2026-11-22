@@ -264,6 +264,15 @@ class StagingTarget:
         self.ca_bundle = None  # the API certificate is public (ACM)
         self.assets = runner.artifacts  # the packet's pinned fixture pack
         self.max_workers = runner.inputs["capacity"]["peak_worker_count"]
+        # A fleet run (R6): the controller places workers on AWS and Nebius; the ledger is read
+        # per placement cluster. Only the Nebius copy placement keeps its own artifacts.
+        self.placements, self.copy_placement = {}, None
+        if runner.inputs.get("nebius"):
+            import staging_nebius
+
+            self.placements = staging_nebius.placement_table(runner.inputs)
+            self.copy_placement = staging_nebius.NEBIUS_PROFILE
+            self.faults = type(self).faults | {caps.PLACEMENTS, caps.PLACEMENT_COPIES}
         self.watcher = WorkerWatcher(self)
         self.metrics = Metrics(self)
         self.started = False
@@ -381,8 +390,23 @@ class StagingTarget:
         return self.operator("GET", "/v1/operator/integrity")
 
     def allocations(self):
-        """The run's allocation ledger, with release reasons."""
-        return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+        """The run's allocation ledger, with release reasons.
+
+        A fleet records each placement's workers under `<run>-<placement>`; each row then names
+        its placement.
+        """
+        if not self.placements:
+            return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+        rows = []
+        for name in self.placements:
+            cluster = f"{self.run_id}-{name}"
+            for row in self.operator("GET", f"/v1/operator/allocations?cluster={cluster}") or []:
+                rows.append({**row, "placement": name})
+        return rows
+
+    def placement_copy_of(self, allocation):
+        """The placement a worker was made on and that placement's copy of its revision."""
+        return self.operator("GET", f"/v1/operator/allocations/{allocation}/placement-copy") or {}
 
     def instance(self, component):
         """The EC2 instance that runs a component."""

@@ -106,7 +106,7 @@ def bootstrap_staging(
         }
         fleet_settings = {
             "catalog_sha256": hashlib.sha256(fleet_files["providers.json"]).hexdigest(),
-            "profiles": [staging_nebius.AWS_PROFILE, staging_nebius.NEBIUS_PROFILE],
+            "profiles": staging_nebius.profile_names(catalog),
         }
 
     def with_fleet(settings: dict, role: str) -> dict:

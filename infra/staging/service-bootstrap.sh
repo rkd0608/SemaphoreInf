@@ -102,7 +102,9 @@ fleet = settings.get("fleet")
 require(fleet is None or role in ("api", "controller"), "fleet settings outside the API and controller")
 if fleet is not None:
     require(set(fleet) <= {"catalog_sha256", "profiles", "nebius_profile_sha256"}
-            and fleet.get("profiles") == ["aws-cpu", "nebius-cpu"], "fleet settings")
+            and fleet.get("profiles") in (["aws-cpu", "nebius-cpu"],
+                                          ["aws-cpu", "nebius-cpu", "nebius-refusing"]),
+            "fleet settings")
 
     def pinned(name, digest, label):
         require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)

@@ -381,3 +381,45 @@ def test_a_failed_apply_is_still_torn_down_by_the_runner(staging):
     result = staging.down()
     assert torn == [True]
     assert result["verified_empty"] is False
+
+
+def test_a_fleet_run_offers_placements_and_reads_each_clusters_ledger(tmp_path):
+    # R6: with Nebius in the plan the target offers the fleet features; the ledger is read per
+    # placement cluster (<run>-<placement>) and each row names its placement.
+    runner = Runner(tmp_path)
+    runner.inputs["worker_hourly_cost_micros"] = 23000
+    runner.inputs["nebius"] = {
+        "price_micros": 30000,
+        "cap": 2,
+        "refusing": {"project": "project-e00x"},
+    }
+    calls = []
+
+    def operator(*args):
+        calls.append(args)
+        if args[:2] == ("call", "GET") and args[2].startswith("/v1/operator/allocations?cluster="):
+            cluster = args[2].split("=", 1)[1]
+            return json.dumps(
+                {"ok": True, "data": [{"allocation_id": f"{cluster}-a1", "app": "x"}]}
+            )
+        if args[2].endswith("/placement-copy"):
+            return json.dumps(
+                {"ok": True, "data": {"placement": "nebius-cpu", "copy": {"revision_id": "r"}}}
+            )
+        return json.dumps({"ok": True, "data": {}})
+
+    runner.operator = operator
+    staging = StagingTarget(runner)
+    assert {target.PLACEMENTS, target.PLACEMENT_COPIES} <= staging.faults
+    assert target.REFUSE_PLACEMENT not in staging.faults
+    assert set(staging.placements) == {"aws-cpu", "nebius-cpu", "nebius-refusing"}
+    assert staging.placements["nebius-refusing"]["refusing"]
+    assert staging.copy_placement == "nebius-cpu"
+    rows = staging.allocations()
+    assert {r["placement"] for r in rows} == {"aws-cpu", "nebius-cpu", "nebius-refusing"}
+    assert all(r["allocation_id"].startswith(f"s5-test-{r['placement']}") for r in rows)
+    assert staging.placement_copy_of("s5-test-nebius-cpu-a1")["copy"]["revision_id"] == "r"
+
+
+def test_a_run_without_nebius_keeps_the_single_cluster_ledger(staging):
+    assert target.PLACEMENTS not in staging.faults and not staging.placements

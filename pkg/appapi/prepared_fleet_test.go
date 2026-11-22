@@ -502,6 +502,18 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	if release.RequestedAt.IsZero() || !release.RequestedAt.Equal(retry.RequestedAt) {
 		t.Fatalf("release receipt did not survive a retry: %+v %+v", release, retry)
 	}
+	// R6 MC-05: the operator reads a worker's placement copy; this single-placement worker
+	// reads the platform store, so it has no placement and no copy.
+	var placementCopy struct {
+		Placement string                    `json:"placement"`
+		Copy      *appdir.PlacementArtifact `json:"copy"`
+	}
+	f.request(http.MethodGet, statusPath+"/placement-copy", f.writer.Token, nil, nil, http.StatusUnauthorized)
+	f.request(http.MethodGet, statusPath+"/placement-copy", admin, nil, &placementCopy, http.StatusOK)
+	if placementCopy.Placement != "" || placementCopy.Copy != nil {
+		t.Fatalf("single-placement worker copy: %+v", placementCopy)
+	}
+	f.request(http.MethodGet, "/v1/operator/allocations/alloc-unknown/placement-copy", admin, nil, nil, http.StatusNotFound)
 	var releaseStatus appdir.PreparedWorkerStatus
 	f.request(http.MethodGet, statusPath, admin, nil, &releaseStatus, http.StatusOK)
 	if releaseStatus.Phase != "draining" || releaseStatus.ReleaseRequestedAt == nil {

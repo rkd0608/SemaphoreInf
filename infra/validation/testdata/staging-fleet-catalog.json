@@ -42,25 +42,25 @@
       },
       "max_allocations": 2,
       "artifacts": {
-        "endpoint": "https://storage.eu-north1.nebius.cloud",
-        "region": "eu-north1",
-        "bucket": "nebius-controller-artifacts",
+        "endpoint": "https://storage.us-north1.nebius.cloud",
+        "region": "us-north1",
+        "bucket": "nebius-controller-artifacts-us-north1",
         "credentials_env": "SEMA_PLACEMENT_NEBIUS_S3",
         "registry": {
-          "repository": "cr.eu-north1.nebius.cloud/e00pte19fe1b9448k3/apps",
+          "repository": "cr.us-north1.nebius.cloud/u02w23yaxnw6np1c8w/apps",
           "auth": "nebius-service-account"
         }
       },
       "config": {
-        "project": "project-e00grpdppr00rfn67esey8",
-        "region": "eu-north1",
-        "subnet": "vpcsubnet-e00brjgpz749kg4r52",
-        "security_group": "vpcsecuritygroup-e00ddc5a11j8qbt36f",
+        "project": "project-u02jzrx9ig00hqks709xw6",
+        "region": "us-north1",
+        "subnet": "vpcsubnet-u02fg4djc9ej0xaw06",
+        "security_group": "vpcsecuritygroup-u02fixturegroup00",
         "platform": "cpu-d3",
         "preset": "2vcpu-8gb",
         "image_id": "computeimage-e00fixtureimage0000",
         "disk_gib": 20,
-        "service_account_id": "serviceaccount-e00cr8zx214mm31x8b",
+        "service_account_id": "serviceaccount-u02wj08z7q6m3y2tmp",
         "gpu": {
           "type": "",
           "count": 0

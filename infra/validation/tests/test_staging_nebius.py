@@ -34,19 +34,19 @@ AWS = {
     "cap": 2,
 }
 NEBIUS = {
-    "project": "project-e00grpdppr00rfn67esey8",
-    "region": "eu-north1",
-    "subnet": "vpcsubnet-e00brjgpz749kg4r52",
-    "security_group": "vpcsecuritygroup-e00ddc5a11j8qbt36f",
+    "project": "project-u02jzrx9ig00hqks709xw6",
+    "region": "us-north1",
+    "subnet": "vpcsubnet-u02fg4djc9ej0xaw06",
+    "security_group": "vpcsecuritygroup-u02fixturegroup00",
     "platform": "cpu-d3",
     "preset": "2vcpu-8gb",
     "image_id": "computeimage-e00fixtureimage0000",
     "disk_gib": 20,
-    "worker_service_account": "serviceaccount-e00cr8zx214mm31x8b",
+    "worker_service_account": "serviceaccount-u02wj08z7q6m3y2tmp",
     "controller_service_account": "serviceaccount-e00txs1ygf4hhjpqxr",
-    "bucket": "nebius-controller-artifacts",
-    "registry": "registry-e00pte19fe1b9448k3",
-    "network": "vpcnetwork-e00kskh1g1q5y9qfpq",
+    "bucket": "nebius-controller-artifacts-us-north1",
+    "registry": "registry-u02w23yaxnw6np1c8w",
+    "network": "vpcnetwork-u02e3pfgf9619xxxz0",
     "price_micros": 30000,
     "cap": 2,
 }
@@ -76,9 +76,9 @@ def test_the_catalog_places_aws_and_nebius_with_their_own_artifacts():
     assert nebius["provider"] == "nebius"
     store = nebius["artifacts"]
     assert store["credentials_env"] == sn.NEBIUS_STORE_ENV
-    assert store["endpoint"] == "https://storage.eu-north1.nebius.cloud"
+    assert store["endpoint"] == "https://storage.us-north1.nebius.cloud"
     assert store["registry"] == {
-        "repository": "cr.eu-north1.nebius.cloud/e00pte19fe1b9448k3/apps",
+        "repository": "cr.us-north1.nebius.cloud/u02w23yaxnw6np1c8w/apps",
         "auth": "nebius-service-account",
     }
     assert nebius["config"]["service_account_id"] == NEBIUS["worker_service_account"]
@@ -346,7 +346,7 @@ def test_nebius_inputs_are_checked_before_they_enter_a_plan():
         "price_micros": -1,
         "cap": 0,
         "bucket": "Bad_Bucket",
-        "controller_service_account": "serviceaccount-e00cr8zx214mm31x8b",  # the worker's
+        "controller_service_account": NEBIUS["worker_service_account"],
     }.items():
         with pytest.raises(ValueError):
             sn.validate_inputs({**frozen_inputs(), key: bad})
@@ -371,7 +371,7 @@ class ReadOnlyProject:
         if self.broken.get(kind):
             raise sn.NebiusNotFound(kind)
         if kind == "project":
-            return {"spec": {"region": "eu-north1"}, "status": {"container_state": "ACTIVE"}}
+            return {"spec": {"region": "us-north1"}, "status": {"container_state": "ACTIVE"}}
         if kind == "subnet":
             return {"spec": {"network_id": NEBIUS["network"]}}
         if kind == "image":
@@ -391,3 +391,95 @@ def test_the_freeze_checks_every_nebius_reference_read_only():
             sn.verify_inputs(ReadOnlyProject(**{kind: True}), frozen_inputs())
     with pytest.raises(ValueError):
         sn.verify_inputs(ReadOnlyProject(), {**frozen_inputs(), "network": "vpcnetwork-e00other"})
+
+
+REFUSING = {
+    "project": "project-e00grpdppr00rfn67esey8",
+    "region": "eu-north1",
+    "subnet": "vpcsubnet-e00brjgpz749kg4r52",
+    "network": "vpcnetwork-e00kskh1g1q5y9qfpq",
+    "security_group": "vpcsecuritygroup-e00tcpzsbmsyq13x4c",
+    "image_id": "computeimage-e00publicubuntu0000",
+    "worker_service_account": "serviceaccount-e00cr8zx214mm31x8b",
+    "platform": "cpu-d3",
+    "preset": "2vcpu-8gb",
+}
+
+
+def test_a_refusing_placement_is_the_cheapest_and_copies_nothing():
+    # MC-02/MC-04 on staging (user choice 2026-11-22): a real zero-quota Nebius region refuses
+    # every create (probe 2026-11-22: ResourceExhausted with QuotaFailure, nothing left).
+    with_refusing = sn.fleet_catalog(aws=AWS, nebius={**NEBIUS, "refusing": REFUSING}, **WORKER)
+    profiles = {p["name"]: p for p in with_refusing["profiles"]}
+    assert list(profiles) == [sn.AWS_PROFILE, sn.NEBIUS_PROFILE, sn.REFUSING_PROFILE]
+    refusing = profiles[sn.REFUSING_PROFILE]
+    price = "instance_micros_per_hour"
+    assert refusing["pricing"][price] < min(
+        profiles[n]["pricing"][price] for n in (sn.AWS_PROFILE, sn.NEBIUS_PROFILE)
+    )
+    assert refusing["max_allocations"] == 1 and "artifacts" not in refusing
+    assert refusing["config"]["project"] == REFUSING["project"]
+    assert refusing["config"]["image_id"] == REFUSING["image_id"]
+    assert sn.profile_names(with_refusing) == ["aws-cpu", "nebius-cpu", "nebius-refusing"]
+    assert sn.profile_names(catalog()) == ["aws-cpu", "nebius-cpu"]
+
+
+def test_the_refusing_inputs_are_checked_and_its_quota_must_stay_below_the_preset():
+    inputs = {**frozen_inputs(), "refusing": dict(REFUSING)}
+    sn.validate_inputs(inputs)
+    with pytest.raises(ValueError):
+        sn.validate_inputs({**inputs, "refusing": {**REFUSING, "project": "nope"}})
+    with pytest.raises(ValueError):
+        sn.validate_inputs({**inputs, "refusing": {**REFUSING, "project": NEBIUS["project"]}})
+
+    class Quota(ReadOnlyProject):
+        KINDS = (*ReadOnlyProject.KINDS, "quota-allowance")
+
+        def __init__(self, limit, **broken):
+            super().__init__(**broken)
+            self.limit = limit
+
+        def __call__(self, *args):
+            if "quota-allowance" in args:
+                self.calls.append(args)
+                return {
+                    "items": [
+                        {
+                            "metadata": {"name": "compute.instance.non-gpu.vcpu"},
+                            "spec": {"region": "eu-north1", "limit": str(self.limit)},
+                        },
+                        {
+                            "metadata": {"name": "compute.instance.non-gpu.vcpu"},
+                            "spec": {"region": "us-north1", "limit": "200"},
+                        },
+                    ]
+                }
+            if "project" in args and REFUSING["project"] in args:
+                return {"spec": {"region": "eu-north1"}, "status": {"container_state": "ACTIVE"}}
+            if "subnet" in args and REFUSING["subnet"] in args:
+                return {"spec": {"network_id": REFUSING["network"]}}
+            return super().__call__(*args)
+
+    sn.verify_inputs(Quota(0), inputs, tenant="tenant-e00m5gz4brmqv4maec")
+    with pytest.raises(ValueError, match="quota"):
+        sn.verify_inputs(Quota(8), inputs, tenant="tenant-e00m5gz4brmqv4maec")
+
+
+def test_the_targets_placement_table_matches_the_catalog():
+    inputs = {
+        "worker_hourly_cost_micros": AWS["price_micros"],
+        "nebius": {**frozen_inputs(), "refusing": dict(REFUSING)},
+    }
+    table = sn.placement_table(inputs)
+    built = sn.fleet_catalog(aws=AWS, nebius={**NEBIUS, "refusing": REFUSING}, **WORKER)
+    for profile in built["profiles"]:
+        row = table[profile["name"]]
+        assert row["price"] == profile["pricing"]["instance_micros_per_hour"]
+        assert row["cap"] == profile["max_allocations"]
+        assert row["provider"] == {"ec2": "aws", "nebius": "nebius"}[profile["provider"]]
+    assert table[sn.REFUSING_PROFILE]["refusing"] is True
+    assert not table[sn.NEBIUS_PROFILE].get("refusing")
+    assert set(sn.placement_table({**inputs, "nebius": frozen_inputs()})) == {
+        "aws-cpu",
+        "nebius-cpu",
+    }

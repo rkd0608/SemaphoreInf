@@ -138,3 +138,46 @@ def test_a_refused_attempt_is_a_failed_row_not_a_worker():
     assert mc.landed_checks([refused, worker], "mc", want="nebius-cpu")[
         "every worker starts on nebius-cpu"
     ][0]
+
+
+STAGING = {
+    "aws-cpu": {"provider": "aws", "price": 23000, "cap": 2},
+    "nebius-cpu": {"provider": "nebius", "price": 30000, "cap": 2},
+    "nebius-refusing": {"provider": "nebius", "price": 22999, "cap": 1, "refusing": True},
+}
+
+
+def test_the_cheapest_working_placement_skips_one_that_always_refuses():
+    assert mc.cheapest(mc.working_prices(STAGING)) == "aws-cpu"
+    assert mc.refusing_placement(STAGING) == "nebius-refusing"
+    assert (
+        mc.refusing_placement({k: v for k, v in STAGING.items() if k != "nebius-refusing"}) is None
+    )
+
+
+def test_confinement_is_by_provider_so_a_same_provider_refusal_is_no_escape():
+    allowed = mc.placements_of_provider(STAGING, "nebius")
+    assert allowed == {"nebius-cpu", "nebius-refusing"}
+    rows = [
+        alloc("r1", "nebius-refusing", 0, 0, state="failed"),
+        alloc("n1", "nebius-cpu", 1),
+    ]
+    assert all(passed(mc.confined_checks(rows, "mc", allowed)).values())
+    escaped = [*rows, alloc("a1", "aws-cpu", 5)]
+    assert not passed(mc.confined_checks(escaped, "mc", allowed))[
+        "the revision never runs outside its allowed placement"
+    ]
+
+
+def test_a_cooled_placement_is_tried_again_after_the_cool_down():
+    # Staging has no switch to stop a real refusal, so the cool-down shows as a second refused
+    # attempt on the same placement at least COOLDOWN_S after the first.
+    first = alloc("r1", "nebius-refusing", 0, 0, state="failed")
+    again = alloc("r2", "nebius-refusing", mc.COOLDOWN_S + 5, mc.COOLDOWN_S + 5, state="failed")
+    too_soon = alloc("r3", "nebius-refusing", 30, 30, state="failed")
+    retried = mc.retried_after_cooldown([first, again], "mc", "nebius-refusing")
+    assert passed(retried)["the refusing placement is tried again only after its cool-down"]
+    early = mc.retried_after_cooldown([first, too_soon, again], "mc", "nebius-refusing")
+    assert not passed(early)["the refusing placement is tried again only after its cool-down"]
+    once = mc.retried_after_cooldown([first], "mc", "nebius-refusing")
+    assert not passed(once)["the refusing placement is tried again only after its cool-down"]
