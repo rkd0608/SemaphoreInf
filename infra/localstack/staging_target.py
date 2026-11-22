@@ -251,6 +251,7 @@ class StagingTarget:
             caps.RESTART_CONTROLLER,
             caps.RESTART_DATABASE,
             caps.RESTART_RELAY,
+            caps.OUTAGE_ANALYTICS,
         }
     )
 
@@ -475,12 +476,27 @@ class StagingTarget:
         return round(time.monotonic() - started, 1)
 
     def stop_dependency(self, name):
-        """Managed services cannot be stopped."""
-        raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+        """Stop ClickHouse on the analytics host; AWS runs the other dependencies."""
+        if name != "analytics":
+            raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+        self.runner.ssm(self.analytics()["instance_id"], "docker stop clickhouse", timeout=120)
 
     def start_dependency(self, name):
-        """Managed services cannot be stopped."""
-        raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+        """Start ClickHouse again and wait until it answers."""
+        if name != "analytics":
+            raise Unsupported(f"AWS runs {name} on staging; it cannot be stopped")
+        host = self.analytics()
+        self.runner.ssm(
+            host["instance_id"],
+            "docker start clickhouse && for i in $(seq 60); do "
+            f"curl -fsS --max-time 2 http://{host['private_ip']}:8123/ping >/dev/null && exit 0; "
+            "sleep 1; done; exit 1",
+            timeout=120,
+        )
+
+    def analytics(self):
+        """The ClickHouse analytics host (ADR-101, ADR-115)."""
+        return self.runner.outputs["services"]["analytics"]
 
     # -- the operator's own connection ----------------------------------------------------
     def seconds_left(self):

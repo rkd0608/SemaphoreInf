@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE))
 import target  # noqa: E402
 from concurrency import R4  # noqa: E402
 from mvp_data import R3  # noqa: E402
+from resilience_faults import R5  # noqa: E402
 from workloads import (  # noqa: E402
     FAULTS,
     MORE_FAULTS,
@@ -830,11 +831,13 @@ class Stack:
         return round(time.monotonic() - started, 1)
 
     def stop_dependency(self, name):
-        """Stop object storage, the registry or the edge."""
+        """Stop object storage, the registry, the edge or ClickHouse."""
         if name == "storage":
             self.kill("minio")
         elif name in ("registry", "edge"):
             self.docker("stop", name)
+        elif name == "analytics":
+            self.docker("stop", "clickhouse")
         else:
             raise ValueError(f"unknown dependency {name}")
 
@@ -849,6 +852,9 @@ class Stack:
         elif name == "edge":
             self.docker("start", "edge")
             url, context = self.origin + "/", self.tls_context()
+        elif name == "analytics":
+            self.docker("start", "clickhouse")
+            url, context = f"http://127.0.0.1:{PORTS['clickhouse']}/ping", None
         else:
             raise ValueError(f"unknown dependency {name}")
         self.wait(name, lambda: self.reachable(url, context), timeout=60)
@@ -1033,9 +1039,14 @@ def main():
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
-    names = {"suite": SUITE, "faults": FAULTS, "more-faults": MORE_FAULTS, "r3": R3, "r4": R4}.get(
-        args.workload
-    ) or args.workload.split(",")
+    names = {
+        "suite": SUITE,
+        "faults": FAULTS,
+        "more-faults": MORE_FAULTS,
+        "r3": R3,
+        "r4": R4,
+        "r5": R5,
+    }.get(args.workload) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}; choose from {sorted(WORKLOADS)} or suite")

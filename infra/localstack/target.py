@@ -24,6 +24,7 @@ RESTART_RELAY = "restart-relay"  # kill the TURN relay, start it again
 OUTAGE_STORAGE = "outage-storage"  # object storage unavailable
 OUTAGE_REGISTRY = "outage-registry"  # image registry unavailable
 OUTAGE_EDGE = "outage-edge"  # the public edge unavailable
+OUTAGE_ANALYTICS = "outage-analytics"  # ClickHouse unavailable (RS-05)
 SIMULATED_WORKERS = "simulated-workers"  # boot delay, listing lag, never-enroll workers
 
 FAULTS = frozenset(
@@ -36,6 +37,7 @@ FAULTS = frozenset(
         OUTAGE_STORAGE,
         OUTAGE_REGISTRY,
         OUTAGE_EDGE,
+        OUTAGE_ANALYTICS,
         SIMULATED_WORKERS,
     }
 )

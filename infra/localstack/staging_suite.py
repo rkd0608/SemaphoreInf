@@ -40,6 +40,7 @@ from resilience import (  # noqa: E402
     credentials_expired,
     wait_until_online,
 )
+from resilience_faults import R5  # noqa: E402
 from staging_boot import digest  # noqa: E402
 from staging_target import StagingTarget  # noqa: E402
 from staging_w0 import (  # noqa: E402
@@ -74,7 +75,7 @@ def auth0_secret(prompt=getpass.getpass) -> str:
 # (storage, registry and edge outages; simulated workers) are skipped if named.
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
-ROWS = {"r2": ["tenants", "team", *FAULTS[:3], "console"], "r3": R3, "r4": R4}
+ROWS = {"r2": ["tenants", "team", *FAULTS[:3], "console"], "r3": R3, "r4": R4, "r5": R5}
 
 
 def main():

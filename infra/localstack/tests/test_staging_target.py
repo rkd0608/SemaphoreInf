@@ -42,7 +42,8 @@ class Runner:
             "services": {
                 name: {"instance_id": f"i-{name}"}
                 for name in ("api", "controller", "gateway-a", "gateway-b")
-            },
+            }
+            | {"analytics": {"instance_id": "i-analytics", "private_ip": "10.0.1.9"}},
             "turn_instance_id": "i-turn",
             "target_groups": {"public-gateway": "arn:tg"},
         }
@@ -114,6 +115,17 @@ def test_staging_skips_the_faults_aws_runs_for_it(staging, monkeypatch):
     workloads.run_suite(staging, names, outcome)
     assert {w["status"] for w in outcome["workloads"].values()} == {"skipped"}
     assert not [c for c in staging.runner.calls if c[0] in ("ssm", "aws")]
+
+
+def test_clickhouse_outage_stops_and_starts_the_analytics_container(staging):
+    # RS-05 (R5): ClickHouse runs as a container on the analytics host; staging can stop it.
+    assert target.OUTAGE_ANALYTICS in staging.faults
+    staging.stop_dependency("analytics")
+    staging.start_dependency("analytics")
+    stop, start = (c for c in staging.runner.calls if c[0] == "ssm")
+    assert stop[1] == start[1] == "i-analytics"
+    assert "docker stop clickhouse" in stop[2]
+    assert "docker start clickhouse" in start[2] and "10.0.1.9:8123/ping" in start[2]
 
 
 def test_watcher_times_each_worker_enrolling_itself_and_never_relays(staging):

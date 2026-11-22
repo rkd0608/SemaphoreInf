@@ -16,12 +16,13 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import target as caps
 from concurrency import CONCURRENCY_WORKLOADS
 from mvp_data import MVP_WORKLOADS
+from resilience_faults import RESILIENCE_WORKLOADS
 from target import Unsupported, require
 
 ECHO_TAG = "local-echo-tag"
@@ -41,6 +42,43 @@ SUITE = [
 def utc_stamp(moment):
     """Format a time as the CLI's RFC 3339 UTC form ending in Z."""
     return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+# The API refuses a usage window with more than 1000 sessions (HTTP 422).
+USAGE_TOO_LARGE = "more than 1000 sessions"
+
+
+def merge_usage(first, second):
+    """Two usage reports over adjacent windows as one report over both."""
+    return {
+        **first,
+        "to": second.get("to"),
+        "session_count": int(first.get("session_count") or 0)
+        + int(second.get("session_count") or 0),
+        "session_minutes": float(first.get("session_minutes") or 0)
+        + float(second.get("session_minutes") or 0),
+        "sessions": [*(first.get("sessions") or []), *(second.get("sessions") or [])],
+        "unconnected_count": int(first.get("unconnected_count") or 0)
+        + int(second.get("unconnected_count") or 0),
+        "unconnected": [*(first.get("unconnected") or []), *(second.get("unconnected") or [])],
+    }
+
+
+def usage_over(fetch, start, end):
+    """Settled usage over [start, end), read in slices the API accepts.
+
+    fetch(start, end) reads one window. A window the API refuses as too large is halved on a
+    whole second, as the CLI stamps times, until each slice fits (R4 staging CM-09 finding:
+    2400 churn sessions in one 30-minute window were refused). Other errors are raised.
+    """
+    try:
+        return fetch(start, end)
+    except RuntimeError as error:
+        span = int((end - start).total_seconds())
+        if USAGE_TOO_LARGE not in str(error) or span < 2:
+            raise
+    middle = start + timedelta(seconds=span // 2)
+    return merge_usage(usage_over(fetch, start, middle), usage_over(fetch, middle, end))
 
 
 class Suite:
@@ -361,17 +399,21 @@ class Run:
         if "deploy" not in self.outcome.get("steps", {}):
             return
         start = datetime.fromisoformat(self.outcome["window"]["start"])
-        self.outcome["usage"] = self.stack.api(
-            "app",
-            "usage",
-            "--org",
-            self.org,
-            "--name",
-            self.app,
-            "--from",
-            utc_stamp(start),
-            "--to",
-            utc_stamp(end),
+        self.outcome["usage"] = usage_over(
+            lambda since, until: self.stack.api(
+                "app",
+                "usage",
+                "--org",
+                self.org,
+                "--name",
+                self.app,
+                "--from",
+                utc_stamp(since),
+                "--to",
+                utc_stamp(until),
+            ),
+            start.replace(microsecond=0),
+            end.replace(microsecond=0),
         )
 
     def release(self):
@@ -1245,6 +1287,11 @@ def controller_restart(run):
         len(epochs) >= 2 and epochs[-1] != epochs[0],
         epochs,
     )
+    # RS-03: the restarted controller restores the app's warm floor (one ready replica).
+    deadline = time.monotonic() + 120 + run.stack.boot_allowance_s
+    while ready_replicas(run) < 1 and time.monotonic() < deadline:
+        time.sleep(2)
+    j.expect("the warm floor is restored", ready_replicas(run) >= 1, ready_replicas(run))
 
 
 @needs(caps.RESTART_DATABASE)
@@ -1524,6 +1571,8 @@ WORKLOADS = {
 WORKLOADS.update(MVP_WORKLOADS)
 # R4 (run matrix CM-01..09): concurrency and admission.
 WORKLOADS.update(CONCURRENCY_WORKLOADS)
+# R5 (run matrix RS-05, RS-08, PL-12): resilience and soak; RS-01..04 and RS-06 are above.
+WORKLOADS.update(RESILIENCE_WORKLOADS)
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 MORE_FAULTS = [
     "ec2-timing",

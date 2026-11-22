@@ -329,12 +329,32 @@ def write_report(stack, outcome, out_dir, name):
         "cloud": stack.cloud_metrics(start, end),
         "environment": stack.describe(),
     }
-    for step in report["steps"].values():
-        step.pop("status", None)
+    report["steps"] = clean_steps(report["steps"])
     path = out_dir / "report.json"
     path.write_text(json.dumps(report, indent=2, default=str))
     (out_dir / "report.md").write_text(markdown(report))
     return {"json": str(path), "markdown": str(out_dir / "report.md")}
+
+
+def clean_steps(steps):
+    """Steps without their status; a step may be a dict of timings or a bare number."""
+    return {
+        name: {k: v for k, v in step.items() if k != "status"} if isinstance(step, dict) else step
+        for name, step in steps.items()
+    }
+
+
+def step_lines(steps):
+    """One Markdown line per step: its timings, or its value when it is a bare number."""
+    lines = []
+    for name, step in steps.items():
+        if isinstance(step, dict):
+            lines.append(
+                f"- {name}: " + ", ".join(f"{k} {v}" for k, v in step.items() if k.endswith("_s"))
+            )
+        else:
+            lines.append(f"- {name}: {step}")
+    return lines
 
 
 def markdown(r):
@@ -350,10 +370,7 @@ def markdown(r):
             "Environment: " + ", ".join(f"{k} {v}" for k, v in r["environment"].items()),
             "",
         ]
-    for name, step in r["steps"].items():
-        lines.append(
-            f"- {name}: " + ", ".join(f"{k} {v}" for k, v in step.items() if k.endswith("_s"))
-        )
+    lines += step_lines(r["steps"])
     for name, step in r.get("extra", {}).items():
         lines.append(f"- {name}: {step}")
     phases = r.get("clients") or ({"load": r["client"]} if r["client"] else {})
