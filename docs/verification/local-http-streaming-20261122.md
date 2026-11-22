@@ -80,11 +80,25 @@ fresh grant and capacity refusals after their Retry-After), and the whole `pkg/l
 `cmd/sema-app` packages under `-race` (19.6 s, 12.1 s), with golangci-lint
 `--new-from-rev=HEAD` at 0 issues.
 
+## The localstack harness row
+
+The default local suite now includes `http-stream` (CORE-03f's end-to-end row): a
+weights-free streaming fixture app in the same pinned Python image — it answers the
+gateway-path health probe, and on its own `/v1/generate` path it streams twelve answer chunks
+with a flush each, chunked, without any platform-facing semantics — added to the pinned local
+asset pack as `http_stream-spec.json` and `http_stream.tar`. `Run.load` builds the streaming
+workload (one request per session, `first_media` matching the answer chunks, bounded gaps)
+against `/v1/apps/{app}/stream`, and the row deploys, loads and settles with the suite's
+shared invariants: usage reconciles with the sessions clients saw, every session ended, and
+no session, slot or provider resource is left open, held or doubly owned.
+
 ## Limits
 
-- The localstack suite still has no http_stream fixture workload (a streaming app in the
-  pinned image plus a harness row driving `sema load` end to end through the real stack);
-  that is the remaining local piece before any R7 staging row uses this transport.
+- The `http-stream` row's end-to-end proof needs one interactive local run
+  (`tools/with-test-identity.sh python3 infra/localstack/stack.py run --workload
+  http-stream`): the local stack's tenant sign-in is a person's Auth0 browser login, so the
+  rehearsal cannot run unattended. The row is registered in the default suite, so the next
+  local suite run exercises it too.
 - The in-process dev authority (`appcontrol.Control`) remains WebSocket-only by design; a
   stack wired to it answers `http_stream` with its clear "not implemented by this gateway"
   refusal.

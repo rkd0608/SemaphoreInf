@@ -35,6 +35,7 @@ SUITE = [
     "burst",
     "churn",
     "long-sessions",
+    "http-stream",
     "rollout",
     "tenants",
     "webrtc-steady",
@@ -463,6 +464,15 @@ class Run:
                 "media": [{"text": "red"}, {"text": "blue"}],
             }
             gateway = self.stack.origin
+        elif self.kind == "http_stream":
+            # CORE-03f: one admitted request per session; the fixture streams the answer
+            # chunks it produces itself, and the load client reads them opaquely.
+            probe = {
+                "request": {"text": json.dumps({"prompt": ECHO_TAG})},
+                "first_media": {"text_contains": "token"},
+                "max_gap_ms": 2000,
+            }
+            gateway = f"{self.stack.origin}/v1/apps/{self.app}/stream"
         else:
             probe = {
                 "cadence_ms": 250,
@@ -666,6 +676,22 @@ def long_sessions(run):
     run.begin()
     run.load("load", sessions=8, concurrency=8, session_seconds=180, dial_timeout_s=60)
     run.end()
+
+
+def http_stream(run):
+    """HTTP streaming (CORE-03f): one admitted request per session through the real gateway.
+
+    The fixture app streams answer chunks as it produces them; the load client reads them
+    opaquely, records first-chunk timing, and the run reconciles usage and slot release like
+    any session transport.
+    """
+    run.kind = "http_stream"
+    j = Journey(run)
+    run.deploy(warm=1, max_replicas=2)
+    run.begin()
+    run.load("load", sessions=6, concurrency=3, session_seconds=3, dial_timeout_s=180)
+    run.end()
+    settle_checks(run, j, fault_at=0, expected=6)
 
 
 class Background(threading.Thread):
@@ -1694,6 +1720,7 @@ WORKLOADS = {
     "burst": burst,
     "churn": churn,
     "long-sessions": long_sessions,
+    "http-stream": http_stream,
     "rollout": rollout,
     "tenants": tenants,
     "webrtc-steady": webrtc_steady,

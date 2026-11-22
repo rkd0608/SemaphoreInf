@@ -101,6 +101,14 @@ def test_r6_row_is_registered():
     assert staging_suite.ROWS["r6"] == mc.R6
 
 
+def test_http_stream_row_is_registered():
+    # CORE-03f: the streaming workload is part of the default suite, so every local run
+    # exercises the transport end to end alongside the WebSocket rows.
+    assert "http-stream" in workloads.SUITE
+    assert workloads.WORKLOADS["http-stream"] is workloads.http_stream
+    assert staging_suite.STAGING.count("http-stream") == 1
+
+
 def test_fleet_features_are_known_capabilities():
     # Local R6 rehearsal 2026-11-22: require() knew only faults, so every MC workload failed
     # with "unknown capabilities ['placements']" before doing anything.
