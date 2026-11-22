@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/imagemirror"
+	"github.com/semaphoreinf/platform/pkg/provider/nebiusprov"
 )
 
 // catalogArtifactStore is a placement's own S3-compatible artifact store (ADR-112). The catalog
@@ -30,12 +32,32 @@ type catalogArtifactStore struct {
 	Registry *catalogImageRegistry `json:"registry,omitempty"`
 }
 
-// catalogImageRegistry is a placement's container registry repository. Credentials come only
-// from <CredentialsEnv>_USERNAME and <CredentialsEnv>_PASSWORD in the process environment.
+// catalogImageRegistry is a placement's container registry repository. It authenticates either
+// with <CredentialsEnv>_USERNAME and <CredentialsEnv>_PASSWORD from the process environment, or,
+// with Auth "nebius-service-account", as the controller's Nebius service account using fresh
+// IAM tokens (no stored registry key; R6 per-run credentials).
 type catalogImageRegistry struct {
 	Repository     string `json:"repository"`
-	CredentialsEnv string `json:"credentials_env"`
+	CredentialsEnv string `json:"credentials_env,omitempty"`
+	Auth           string `json:"auth,omitempty"`
 }
+
+// registryAuthNebiusServiceAccount authenticates to Nebius Container Registry with the
+// service account in SEMA_NEBIUS_SERVICE_ACCOUNT_FILE.
+const registryAuthNebiusServiceAccount = "nebius-service-account"
+
+// nebiusRegistryHost matches Nebius Container Registry endpoints, cr.<region>.nebius.cloud.
+var nebiusRegistryHost = regexp.MustCompile(`^cr\.[a-z0-9-]+\.nebius\.cloud/`)
+
+// defaultNebiusRegistryTokens mints IAM tokens for the controller's service account.
+func defaultNebiusRegistryTokens() (nebiusprov.TokenSource, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), nebiusSDKInit)
+	defer cancel()
+	return nebiusprov.NewSDK(ctx, os.Getenv("SEMA_NEBIUS_SERVICE_ACCOUNT_FILE"))
+}
+
+// nebiusRegistryTokens is replaced in tests.
+var nebiusRegistryTokens = defaultNebiusRegistryTokens
 
 // platformArtifactPrefix is the platform store's own credential prefix; a placement never
 // reuses it, so a placement store cannot be the platform store under another name.
@@ -57,8 +79,15 @@ func (c catalogArtifactStore) validate() error {
 		if _, err := name.NewRepository(r.Repository, name.StrictValidation); err != nil || !strings.Contains(r.Repository, "/") {
 			return errors.New("artifacts.registry.repository must be a registry repository without tag or digest")
 		}
-		if !credentialEnvPrefix.MatchString(r.CredentialsEnv) || r.CredentialsEnv == platformArtifactPrefix ||
-			r.CredentialsEnv == c.CredentialsEnv {
+		switch {
+		case r.Auth == registryAuthNebiusServiceAccount && r.CredentialsEnv == "":
+			if !nebiusRegistryHost.MatchString(r.Repository) {
+				return errors.New("artifacts.registry auth nebius-service-account needs a cr.<region>.nebius.cloud repository")
+			}
+		case r.Auth != "":
+			return errors.New("artifacts.registry takes credentials_env or auth \"nebius-service-account\", not both or another")
+		case !credentialEnvPrefix.MatchString(r.CredentialsEnv) || r.CredentialsEnv == platformArtifactPrefix ||
+			r.CredentialsEnv == c.CredentialsEnv:
 			return errors.New("artifacts.registry.credentials_env must be its own SEMA_ prefix")
 		}
 	}
@@ -66,7 +95,17 @@ func (c catalogArtifactStore) validate() error {
 }
 
 // placementImageMirror builds the registry mirror for a placement from its own credentials.
-func placementImageMirror(r *catalogImageRegistry) (*imagemirror.Mirror, error) {
+func placementImageMirror(r *catalogImageRegistry, provider string) (*imagemirror.Mirror, error) {
+	if r.Auth == registryAuthNebiusServiceAccount {
+		if provider != "nebius" {
+			return nil, errors.New("only a Nebius placement may use the Nebius service account for its registry")
+		}
+		tokens, err := nebiusRegistryTokens()
+		if err != nil {
+			return nil, err
+		}
+		return imagemirror.New(imagemirror.Config{Target: r.Repository, TargetAuth: nebiusprov.RegistryTokenAuth{Source: tokens}})
+	}
 	user, password := os.Getenv(r.CredentialsEnv+"_USERNAME"), os.Getenv(r.CredentialsEnv+"_PASSWORD")
 	if user == "" || password == "" {
 		return nil, fmt.Errorf("placement registry requires process-only %s_USERNAME and %s_PASSWORD", r.CredentialsEnv, r.CredentialsEnv)
@@ -120,7 +159,7 @@ func placementArtifactStores(selected []catalogPlacement, platform func() (*appa
 		}
 		store := appdir.BundlePlacementStore{Provider: p.provider, Source: source, Target: target}
 		if a.Registry != nil {
-			mirror, err := placementImageMirror(a.Registry)
+			mirror, err := placementImageMirror(a.Registry, p.provider)
 			if err != nil {
 				return nil, fmt.Errorf("placement %s registry: %w", p.name, err)
 			}

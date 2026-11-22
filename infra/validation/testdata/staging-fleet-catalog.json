@@ -1,0 +1,80 @@
+{
+  "profiles": [
+    {
+      "name": "aws-cpu",
+      "provider": "ec2",
+      "pricing": {
+        "instance_micros_per_hour": 23000
+      },
+      "max_allocations": 2,
+      "config": {
+        "region": "us-east-1",
+        "availability_zone": "us-east-1a",
+        "account": "014498623375",
+        "image": "ami-0123456789abcdef0",
+        "instance_type": "t2.small",
+        "subnet": "subnet-0123456789abcdef0",
+        "vpc": "vpc-0123456789abcdef0",
+        "instance_profile": "arn:aws:iam::014498623375:instance-profile/s5-test-worker",
+        "security_group": "sg-0123456789abcdef0",
+        "control_url": "https://api.staging.example.test",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "app_port": 18080,
+        "ingress_port": 18443,
+        "ice_udp_port": 19302,
+        "gpu": {
+          "type": "",
+          "count": 0
+        },
+        "billing": {
+          "increment_seconds": 1,
+          "minimum_seconds": 60
+        },
+        "detailed_monitoring": true
+      }
+    },
+    {
+      "name": "nebius-cpu",
+      "provider": "nebius",
+      "pricing": {
+        "instance_micros_per_hour": 30000
+      },
+      "max_allocations": 2,
+      "artifacts": {
+        "endpoint": "https://storage.eu-north1.nebius.cloud",
+        "region": "eu-north1",
+        "bucket": "nebius-controller-artifacts",
+        "credentials_env": "SEMA_PLACEMENT_NEBIUS_S3",
+        "registry": {
+          "repository": "cr.eu-north1.nebius.cloud/e00pte19fe1b9448k3/apps",
+          "auth": "nebius-service-account"
+        }
+      },
+      "config": {
+        "project": "project-e00grpdppr00rfn67esey8",
+        "region": "eu-north1",
+        "subnet": "vpcsubnet-e00brjgpz749kg4r52",
+        "security_group": "vpcsecuritygroup-e00ddc5a11j8qbt36f",
+        "platform": "cpu-d3",
+        "preset": "2vcpu-8gb",
+        "image_id": "computeimage-e00fixtureimage0000",
+        "disk_gib": 20,
+        "service_account_id": "serviceaccount-e00cr8zx214mm31x8b",
+        "gpu": {
+          "type": "",
+          "count": 0
+        },
+        "billing": {
+          "increment_seconds": 1,
+          "minimum_seconds": 60
+        },
+        "control_url": "https://api.staging.example.test",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "app_port": 18080,
+        "ingress_port": 18443
+      }
+    }
+  ]
+}

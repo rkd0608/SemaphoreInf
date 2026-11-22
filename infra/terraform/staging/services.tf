@@ -133,5 +133,7 @@ output "control_settings" {
     worker_group   = aws_security_group.worker.id
     worker_profile = aws_iam_instance_profile.worker.arn
     worker_port    = var.worker_ingress_port
+    # The services' one outbound address (NAT): what a Nebius worker sees the gateways as (R6).
+    egress_ip = aws_eip.nat.public_ip
   }
 }

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"context"
+	"github.com/nebius/gosdk/auth"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
+	"github.com/semaphoreinf/platform/pkg/provider/nebiusprov"
 )
 
 const nebiusArtifacts = `{"endpoint":"https://storage.eu-north1.nebius.cloud","region":"eu-north1","bucket":"sema-artifacts","credentials_env":"SEMA_PLACEMENT_NEBIUS_S3"}`
@@ -168,4 +171,53 @@ func TestPlacementRegistryNeedsItsOwnRepositoryAndCredentials(t *testing.T) {
 	if err != nil || stores["nebius-l40s"].Images == nil {
 		t.Fatalf("registry mirror not configured: %+v %v", stores, err)
 	}
+}
+
+// R6 per-run credentials (user decision 2026-11-22): a Nebius placement's registry may
+// authenticate as the controller's service account with fresh IAM tokens, instead of a
+// static username and password in the environment.
+func TestNebiusRegistryCanUseTheServiceAccount(t *testing.T) {
+	store := catalogArtifactStore{
+		Endpoint: "https://storage.eu-north1.nebius.cloud", Region: "eu-north1", Bucket: "sema-artifacts",
+		CredentialsEnv: "SEMA_PLACEMENT_NEBIUS_S3",
+		Registry:       &catalogImageRegistry{Repository: "cr.eu-north1.nebius.cloud/reg/apps", Auth: registryAuthNebiusServiceAccount},
+	}
+	if err := store.validate(); err != nil {
+		t.Fatalf("service-account registry refused: %v", err)
+	}
+	for name, r := range map[string]catalogImageRegistry{
+		"both modes":        {Repository: store.Registry.Repository, Auth: registryAuthNebiusServiceAccount, CredentialsEnv: "SEMA_PLACEMENT_NEBIUS_CR"},
+		"neither mode":      {Repository: store.Registry.Repository},
+		"unknown auth":      {Repository: store.Registry.Repository, Auth: "magic"},
+		"not a nebius host": {Repository: "123.dkr.ecr.us-east-1.amazonaws.com/apps", Auth: registryAuthNebiusServiceAccount},
+	} {
+		c := store
+		c.Registry = &r
+		if c.validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	platform := func() (*appartifact.ObjectStore, error) {
+		return s3ArtifactStore("https://s3.us-east-1.amazonaws.com", "us-east-1", "platform", platformArtifactPrefix)
+	}
+	t.Setenv("SEMA_ARTIFACT_S3_ACCESS_KEY", "platform-key")
+	t.Setenv("SEMA_ARTIFACT_S3_SECRET_KEY", "platform-secret")
+	t.Setenv("SEMA_PLACEMENT_NEBIUS_S3_ACCESS_KEY", "nebius-key")
+	t.Setenv("SEMA_PLACEMENT_NEBIUS_S3_SECRET_KEY", "nebius-secret")
+	called := 0
+	nebiusRegistryTokens = func() (nebiusprov.TokenSource, error) { called++; return fakeTokens{}, nil }
+	t.Cleanup(func() { nebiusRegistryTokens = defaultNebiusRegistryTokens })
+	if _, err := placementArtifactStores([]catalogPlacement{{name: "aws-l4", provider: "ec2", artifacts: &store}}, platform); err == nil {
+		t.Fatal("an AWS placement used the Nebius service account for its registry")
+	}
+	stores, err := placementArtifactStores([]catalogPlacement{{name: "nebius-cpu", provider: "nebius", artifacts: &store}}, platform)
+	if err != nil || stores["nebius-cpu"].Images == nil || called != 1 {
+		t.Fatalf("service-account mirror not configured: %+v %v (token sources %d)", stores, err, called)
+	}
+}
+
+type fakeTokens struct{}
+
+func (fakeTokens) BearerToken(context.Context) (auth.BearerToken, error) {
+	return auth.BearerToken{Token: "t"}, nil
 }

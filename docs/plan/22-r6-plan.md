@@ -74,6 +74,46 @@ lists what exists, what is missing and the decisions needed. Nothing here author
 - Staging gaps 1-4, 7 wait until R5 finishes: the running suite reads `infra/staging/*.sh` at
   role startup.
 
+## Nebius side, read-only check (2026-11-22, CLI profile signed in)
+
+Project `project-e00grpdppr00rfn67esey8` (`default-project-eu-north1`, region **eu-north1**),
+subnet `vpcsubnet-e00brjgpz749kg4r52`, security group `nebius-worker-sg`
+(`vpcsecuritygroup-e00ddc5a11j8qbt36f`, one rule: TCP 18443 from 0.0.0.0/0), service accounts
+`nebius-controller-sa` (`serviceaccount-e00txs1ygf4hhjpqxr`) and `nebius-worker-sa`
+(`serviceaccount-e00cr8zx214mm31x8b`), registry `semaphore-workers` (`registry-e00pte19fe1b9448k3`),
+bucket `nebius-controller-artifacts`. No instances; no project images (the worker image is not
+built). Staging is in us-east-1, so gateway-to-worker traffic crosses the Atlantic (~100 ms).
+
+Credentials on this Mac (`~/.config/semaphore/nebius`): the controller service-account key (JSON)
+and `registry-push.json` (830 bytes, not JSON; not read). **No Nebius object-store key is on this
+Mac**, though the placement copy (and the API's worker grants) need one.
+
+What the code needs: controller `SEMA_NEBIUS_SERVICE_ACCOUNT_FILE`, `SEMA_NEBIUS_LAUNCH_KEY` (64 hex,
+shared with the API), object-store keys under the placement's `credentials_env` prefix, registry
+`<prefix>_USERNAME/_PASSWORD`; API `SEMA_WORKER_NEBIUS_PROFILE_FILE`, the launch key and the key file
+(worker verification), `SEMA_ARTIFACT_PLACEMENT_CATALOG` and the object-store keys (worker grants).
+
+## Per-run Nebius credentials (user decision 2026-11-22), built locally
+
+- **Registry:** the controller authenticates to the Nebius registry as its service account with a
+  freshly minted IAM token per session (username `iam`, per Nebius docs); catalog registry block
+  `"auth": "nebius-service-account"` (Nebius placements only). No push key is stored.
+- **Object store:** `staging_nebius.create_run_access_key` creates an access key for
+  `nebius-controller-sa` with `--expires-at` set to the run deadline and inline secret delivery;
+  teardown deletes it and checks it is gone.
+- **Delivery:** the secrets travel in a per-run SSM SecureString (`/semaphore/<run>/nebius-runtime`),
+  the existing runtime-settings path teardown already deletes, instead of a new Secrets Manager
+  secret (same properties, no new IAM or Terraform state).
+- **Worker ingress:** a rule's spec cannot be edited in place, so each run creates its own worker
+  security group (TCP 18443 from the staging NAT address only, all egress), deleted at teardown;
+  the standing `nebius-worker-sg` (open to 0.0.0.0/0) is no longer used by runs. Terraform now
+  outputs that address (`control_settings.egress_ip`).
+- **Catalog:** `staging_nebius.fleet_catalog` builds the two-placement catalog; a shared fixture
+  (`infra/validation/testdata/staging-fleet-catalog.json`) is pinned by the Python test and read
+  by the controller in `TestStagingFleetCatalogFixture`.
+- Open: wiring into the run (boot, bootstrap, teardown, freeze), MC-05 target reads, and the
+  Nebius worker image build run.
+
 ## Decisions (user, 2026-11-22: the four recommendations below)
 
 1. **Nebius worker type for R6**: CPU `cpu-d3`/`2vcpu-8gb` (cheap; GPUs are R7). Recommended.
