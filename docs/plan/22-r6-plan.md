@@ -121,6 +121,39 @@ shared with the API), object-store keys under the placement's `credentials_env` 
   copy and running-image reads); a real refusal for MC-02/MC-04 on staging; the Nebius worker
   image build run (its image ID goes into the `--nebius` file).
 
+## Quota finding (2026-11-22, read-only `nebius quotas quota-allowance list`)
+
+`compute.instance.non-gpu.vcpu` is **0 in eu-north1** (also eu-north2, us-central1) and 200 in
+us-north1, eu-west1, eu-south1, eu-west2, uk-south1/2 and me-west1. eu-north1 holds the GPU
+quota (8 each of L40S, H100, H200), so it stays R7's region, but a Nebius CPU worker cannot run
+there. The tenant has a default project in every region. A quota refusal maps to
+`quota_exceeded` (a definite refusal) if Nebius rejects the create synchronously; whether it does,
+and whether a boot disk could be created anyway, is unverified.
+
+User chose a real zero-quota refusal for MC-02/MC-04 (2026-11-22); with this finding the
+eu-north1 CPU profile is that refusing placement, and the working Nebius CPU placement needs a
+region with CPU quota.
+
+## us-north1 setup (user approved 2026-11-22; created and verified read-only)
+
+The working Nebius CPU placement is **us-north1** (200 vCPU quota, nearer the us-east-1 staging
+gateways). Project `project-u02jzrx9ig00hqks709xw6` (`default-project-us-north1`), subnet
+`vpcsubnet-u02fg4djc9ej0xaw06`, network `vpcnetwork-u02e3pfgf9619xxxz0`. Created:
+
+| Resource | ID |
+|---|---|
+| worker service account `nebius-worker-sa` | `serviceaccount-u02wj08z7q6m3y2tmp` |
+| registry `semaphore-workers` (`cr.us-north1.nebius.cloud`) | `registry-u02w23yaxnw6np1c8w` |
+| bucket `nebius-controller-artifacts-us-north1` (versioning ENABLED) | `storagebucket-u028010983888440010098` |
+| group `semaphore-registry-pullers` | `group-u02jzn596gbdh72kyr` |
+| access permit: group → registry `viewer` | `accesspermit-u02fsfv7wr3n1kdtq8` |
+| membership: worker SA in the group | `groupmembership-u02n0bve18kdam6z0h` |
+
+The controller reuses `nebius-controller-sa` (`serviceaccount-e00txs1ygf4hhjpqxr`, eu-north1 project),
+whose key is on this Mac: it is in the tenant-wide `editors` group (editor on the whole tenant),
+so it can act in us-north1. That grant is broad and predates R6; narrowing it to the two projects
+is a follow-up. eu-north1 (CPU quota 0) becomes the real refusing placement for MC-02/MC-04.
+
 ## Decisions (user, 2026-11-22: the four recommendations below)
 
 1. **Nebius worker type for R6**: CPU `cpu-d3`/`2vcpu-8gb` (cheap; GPUs are R7). Recommended.
