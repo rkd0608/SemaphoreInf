@@ -216,6 +216,20 @@ class Run:
         """The run's organization: the suite's own unless another was given."""
         return self._org or self.suite.organization()
 
+    def effective_scaling(self, warm, max_replicas):
+        """The scaling the target can actually run at once; a clamp is recorded, never hidden.
+
+        R6 (2026-11-22): the AWS peak clamped MC-06's spec to 2 replicas while deploy still
+        awaited the original 3 warm slots, timing out on capacity the spec prohibited.
+        """
+        if max_replicas > self.stack.max_workers:
+            self.outcome["steps"].setdefault("capped", {})["max_replicas"] = {
+                "asked": max_replicas,
+                "ran": self.stack.max_workers,
+            }
+            max_replicas = self.stack.max_workers
+        return min(warm, max_replicas), max_replicas
+
     def spec(
         self,
         *,
@@ -233,13 +247,7 @@ class Run:
         The worker cap is clamped to what the target can run at once, and recorded. A command
         prefix is Python prepended to the fixture's -c source (the image stays the same).
         """
-        if max_replicas > self.stack.max_workers:
-            self.outcome["steps"].setdefault("capped", {})["max_replicas"] = {
-                "asked": max_replicas,
-                "ran": self.stack.max_workers,
-            }
-            max_replicas = self.stack.max_workers
-        warm = min(warm, max_replicas)
+        warm, max_replicas = self.effective_scaling(warm, max_replicas)
 
         _, image = self.suite.publish(self.kind)
         spec = json.loads((self.stack.assets / f"{self.kind}-spec.json").read_text())
@@ -318,7 +326,10 @@ class Run:
         revision = deployment["active_revision_id"]
         self.stack.prepare(org, self.app, revision)
         if wait:
-            self.wait_slots(warm * sessions_per_replica, timeout=600)
+            # Await only the warm floor the written spec can run (R6: the clamped spec
+            # prohibited the third worker deploy still waited for).
+            warm_floor, _ = self.effective_scaling(warm, max_replicas)
+            self.wait_slots(warm_floor * sessions_per_replica, timeout=600)
         self.outcome["steps"]["deploy"] = {
             "revision": revision,
             "artifact_id": uploaded["artifact_id"],
@@ -385,6 +396,41 @@ class Run:
         if not lines:
             return " (no controller copy failure logged)"
         return " (controller: " + " | ".join(line[-600:] for line in lines[-3:]) + ")"
+
+    def failure_snapshot(self):
+        """Sanitized evidence for a workload that failed before its measurement window.
+
+        Teardown removes the controller, its journal and the database, so the failed
+        workload's own record must keep why nothing served (R6, 2026-11-22: MC-03/05 failed
+        with empty steps and checks, and their cause could not be diagnosed afterwards).
+        The reads are operator-facing only; none carries credentials, and a read failure
+        records itself rather than hiding the workload's own error.
+        """
+        snapshot = {}
+        org = self._org or self.suite.org
+        if org is None:
+            snapshot["status"] = "the workload failed before its organization existed"
+        else:
+            try:
+                snapshot["status"] = self.stack.api(
+                    "app", "status", "--org", org, "--name", self.app
+                )
+            except Exception as error:
+                snapshot["status_error"] = f"{type(error).__name__}: {str(error)[-200:]}"
+        try:
+            rows = self.stack.allocations()
+            snapshot["allocations"] = [r for r in rows if r.get("app") == self.app][-20:]
+        except Exception as error:
+            snapshot["allocations_error"] = f"{type(error).__name__}: {str(error)[-200:]}"
+        journal = {}
+        for text in ("cannot be placed", "placement refused a worker", "placement artifact copy"):
+            try:
+                found = self.stack.log_matches(caps.CONTROLLER, text) or []
+                journal[text] = [line[-600:] for line in found[-5:]]
+            except Exception as error:
+                journal[text] = [f"unreadable: {type(error).__name__}"]
+        snapshot["controller_journal"] = journal
+        return snapshot
 
     def allocations(self):
         """Return the app's live worker allocations."""
@@ -1783,6 +1829,12 @@ def run_workload(suite, stack, name, result, *, attempt):
         raise
     except Exception as error:
         result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
+        # Teardown removes the controller, its journal and the database: keep the failed
+        # workload's evidence now, even when it never reached a measurement window (R6).
+        try:
+            result["failure_evidence"] = run.failure_snapshot()
+        except Exception:
+            result["failure_evidence_error"] = "the failure snapshot itself failed"
         log(f"workload {name} failed: {result['error']}")
     finally:
         if sampler is not None:

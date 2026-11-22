@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import target as caps
+from multicloud import working_capacity
 from resilience import connectivity_error, credentials_expired
 from target import Unsupported
 
@@ -273,6 +274,9 @@ class StagingTarget:
             self.placements = staging_nebius.placement_table(runner.inputs)
             self.copy_placement = staging_nebius.NEBIUS_PROFILE
             self.faults = type(self).faults | {caps.PLACEMENTS, caps.PLACEMENT_COPIES}
+            # The fleet's usable capacity is every placement that can create workers; the AWS
+            # peak alone clamped MC-06's warm pool to 2 while deploy still awaited 3 (R6).
+            self.max_workers = working_capacity(self.placements)
         self.watcher = WorkerWatcher(self)
         self.metrics = Metrics(self)
         self.started = False

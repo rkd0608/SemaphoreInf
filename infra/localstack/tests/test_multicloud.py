@@ -1,5 +1,6 @@
 """R6 multi-cloud checks without a target (run matrix MC-01..MC-06)."""
 
+import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -205,6 +206,83 @@ def test_a_cooled_placement_is_tried_again_after_the_cool_down():
     assert not passed(once)["the refusing placement is tried again only after its cool-down"]
 
 
+def test_working_capacity_is_every_placement_that_can_create_workers():
+    # R6 (2026-11-22): the staging target took its worker cap from the AWS peak alone (2),
+    # not the fleet's usable capacity, so MC-06's warm pool was clamped to 2 workers.
+    assert mc.working_capacity(STAGING) == 4
+    without_refusing = {k: v for k, v in STAGING.items() if k != "nebius-refusing"}
+    assert mc.working_capacity(without_refusing) == 4
+    assert mc.working_capacity({"aws-cpu": STAGING["aws-cpu"]}) == 2
+
+
+R6_INPUTS = {
+    "capacity": {"peak_worker_count": 2},
+    "worker_hourly_cost_micros": 23000,
+    "nebius": {
+        "cap": 2,
+        "price_micros": 30000,
+        "refusing": {"project": "p", "region": "eu-north1"},
+    },
+}
+
+
+def test_mc06_is_refused_before_spending_when_the_packet_cannot_fill_two_pools():
+    # MC-06 asks for cheapest-cap + 1 warm workers across two working placements; the suite
+    # refuses a packet that cannot serve it before anything is created.
+    assert mc.mc06_fleet_requirement(R6_INPUTS) is None
+    reason = mc.mc06_fleet_requirement({k: v for k, v in R6_INPUTS.items() if k != "nebius"})
+    assert reason and "fleet packet" in reason
+    tight = {**R6_INPUTS, "nebius": {**R6_INPUTS["nebius"], "cap": 0}}
+    assert "usable workers" in mc.mc06_fleet_requirement(tight)
+    assert staging_suite.unservable(R6_INPUTS, ["mc-06-pools"]) is None
+    refused = staging_suite.unservable(tight, ["mc-01-cheapest", "mc-06-pools"])
+    assert refused[0] == "mc-06-pools" and "usable workers" in refused[1]
+
+
+class _SpecStack:
+    """The target facts Run.spec needs: a worker cap and the fixture pack directory."""
+
+    def __init__(self, max_workers, assets):
+        self.max_workers, self.assets = max_workers, assets
+
+
+def _spec_run(max_workers, work):
+    """A bare Run that can write a spec without a live stack, in MC-06's ask shape."""
+    work.mkdir(exist_ok=True)
+    (work / "websocket-spec.json").write_text("{}")
+
+    class Suite:
+        def publish(self, kind):
+            return Path("proof.json"), "image:fixture"
+
+    run = workloads.Run.__new__(workloads.Run)
+    run.stack = _SpecStack(max_workers, work)
+    run.suite = Suite()
+    run.outcome = {"steps": {}}
+    run.app, run.kind, run.dir = "mc", "websocket", work
+    return run
+
+
+def test_the_r6_capacity_shape_agrees_between_the_written_spec_and_the_awaited_count(tmp_path):
+    # The exact R6 packet shape (aws-cpu cap 2, nebius-cpu cap 2, one refusing profile): the
+    # fleet can run 4 workers, so MC-06's warm ask of 3 is written and awaited unchanged.
+    fleet = _spec_run(mc.working_capacity(STAGING), tmp_path / "fleet")
+    written = json.loads(fleet.spec(warm=3, max_replicas=3).read_text())["scaling"]
+    assert written == {"min_warm": 3, "max_replicas": 3}
+    warm_floor, _ = fleet.effective_scaling(3, 3)
+    assert warm_floor == written["min_warm"]  # deploy awaits what the spec runs
+    assert "capped" not in fleet.outcome["steps"]
+
+    # The pre-fix target semantics (the AWS peak alone): the spec is clamped and deploy must
+    # await the clamped floor, not the original ask that timed out for ~16 minutes.
+    clamped = _spec_run(2, tmp_path / "aws-only")
+    written = json.loads(clamped.spec(warm=3, max_replicas=3).read_text())["scaling"]
+    assert written == {"min_warm": 2, "max_replicas": 2}
+    warm_floor, _ = clamped.effective_scaling(3, 3)
+    assert warm_floor == written["min_warm"] == 2
+    assert clamped.outcome["steps"]["capped"]["max_replicas"] == {"asked": 3, "ran": 2}
+
+
 class _CopyLogStack:
     """A stack whose controller log holds the given lines (or raises on read)."""
 
@@ -244,3 +322,90 @@ def test_copy_detail_is_skipped_for_other_blocks_and_survives_log_errors():
     refused = "placement x artifact copy: refused"
     assert "unreadable" in _copy_run(stack).copy_failure_detail(refused)
     assert "no controller" in _copy_run(_CopyLogStack()).copy_failure_detail(refused)
+
+
+class _EvidenceStack:
+    """The reads a failure snapshot takes, as the failed R6 run would have shown them."""
+
+    name, run_id = "local", "r6-evidence"
+
+    def __init__(self, work, *, fail_reads=False):
+        self.dir, self.calls, self.fail_reads = work, [], fail_reads
+
+    def api(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("app", "status"):
+            return {
+                "placement_blocked": {
+                    "reason": (
+                        "provider profile cannot serve this revision: the revision does "
+                        "not allow this provider"
+                    )
+                }
+            }
+        raise AssertionError(f"unexpected api call {args}")
+
+    def allocations(self):
+        if self.fail_reads:
+            raise TimeoutError("ssm")
+        return [
+            {
+                "app": "evidence",
+                "placement": "nebius-cpu",
+                "state": "failed",
+                "allocation_id": "a1",
+            },
+            {"app": "other", "placement": "aws-cpu", "state": "running", "allocation_id": "a2"},
+        ]
+
+    def log_matches(self, component, text):
+        if self.fail_reads:
+            raise TimeoutError("ssm")
+        return [
+            "WARN revision cannot be placed app=evidence reason="
+            '"provider profile cannot serve this revision: '
+            'the revision does not allow this provider"'
+        ]
+
+    def sampler(self):
+        return None
+
+    def reset_database_statistics(self):
+        pass
+
+
+def test_a_failed_workload_keeps_its_evidence_before_teardown(tmp_path, monkeypatch):
+    # R6 (2026-11-22): MC-03/05 failed before any measurement window, and teardown removed
+    # the only evidence. A failed workload now records the live app status, its own ledger
+    # rows and the controller's own lines while the environment is still up.
+    stack = _EvidenceStack(tmp_path)
+    suite = workloads.Suite(stack)
+    suite.org = "org_evidence"  # the workload got as far as its organization
+
+    def boom(run):
+        raise RuntimeError("nothing served")
+
+    monkeypatch.setitem(workloads.WORKLOADS, "evidence", boom)
+    result = {"status": "running", "steps": {}}
+    workloads.run_workload(suite, stack, "evidence", result, attempt=1)
+    assert result["status"] == "failed" and "nothing served" in result["error"]
+    evidence = result["failure_evidence"]
+    assert "does not allow this provider" in evidence["status"]["placement_blocked"]["reason"]
+    assert ("app", "status") in [c[:2] for c in stack.calls]
+    assert [r["allocation_id"] for r in evidence["allocations"]] == ["a1"]  # this app's rows only
+    assert "does not allow this provider" in evidence["controller_journal"]["cannot be placed"][0]
+
+
+def test_failure_evidence_reads_never_create_a_session_or_hide_the_error(tmp_path):
+    stack = _EvidenceStack(tmp_path)
+    run = workloads.Run.__new__(workloads.Run)
+    run.stack, run.suite, run.app, run._org = stack, workloads.Suite(stack), "evidence", None
+    # Before the organization exists the snapshot records that, instead of signing in.
+    assert run.failure_snapshot()["status"] == "the workload failed before its organization existed"
+    assert not [c for c in stack.calls if c[:2] == ("app", "status")]
+    # A read that fails records itself; the workload's own error stays the recorded error.
+    run.stack = _EvidenceStack(tmp_path, fail_reads=True)
+    run.suite.org = "org_evidence"
+    snapshot = run.failure_snapshot()
+    assert "TimeoutError" in snapshot["allocations_error"]
+    assert snapshot["controller_journal"]["cannot be placed"] == ["unreadable: TimeoutError"]

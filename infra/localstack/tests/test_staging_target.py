@@ -412,6 +412,9 @@ def test_a_fleet_run_offers_placements_and_reads_each_clusters_ledger(tmp_path):
     staging = StagingTarget(runner)
     assert {target.PLACEMENTS, target.PLACEMENT_COPIES} <= staging.faults
     assert target.REFUSE_PLACEMENT not in staging.faults
+    # R6 (2026-11-22): a fleet's worker cap is every placement that can create workers
+    # (aws-cpu 2 + nebius-cpu 2), not the AWS peak alone that clamped MC-06's warm pool.
+    assert staging.max_workers == 4
     assert set(staging.placements) == {"aws-cpu", "nebius-cpu", "nebius-refusing"}
     assert staging.placements["nebius-refusing"]["refusing"]
     assert staging.copy_placement == "nebius-cpu"
@@ -423,3 +426,4 @@ def test_a_fleet_run_offers_placements_and_reads_each_clusters_ledger(tmp_path):
 
 def test_a_run_without_nebius_keeps_the_single_cluster_ledger(staging):
     assert target.PLACEMENTS not in staging.faults and not staging.placements
+    assert staging.max_workers == 3  # no fleet: the AWS peak stays the target's cap

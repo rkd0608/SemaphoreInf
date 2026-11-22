@@ -132,6 +132,15 @@ def working_prices(placements):
     return {name: p["price"] for name, p in placements.items() if not p.get("refusing")}
 
 
+def working_capacity(placements):
+    """A fleet's total usable worker capacity: every placement that can create workers.
+
+    R6 (2026-11-22): the staging target took its worker cap from the AWS peak alone (2), not
+    the fleet's usable capacity (4), so MC-06's warm pool was clamped to 2 workers.
+    """
+    return sum(p["cap"] for p in placements.values() if not p.get("refusing"))
+
+
 def refusing_placement(placements):
     """The placement that always refuses (a zero-quota region on staging), or None."""
     return next((name for name, p in placements.items() if p.get("refusing")), None)
@@ -392,3 +401,34 @@ MULTICLOUD_WORKLOADS = {
     "mc-06-pools": _needs(mc06_pools, caps.PLACEMENTS),
 }
 R6 = list(MULTICLOUD_WORKLOADS)
+
+
+def mc06_fleet_requirement(inputs):
+    """Judge MC-06's required fleet shape from the frozen packet, or say why it cannot serve.
+
+    The scenario asks for cheapest-cap + 1 warm workers across at least two placements that
+    can create workers; the suite refuses an unservable packet before anything is spent (R6:
+    the packet's AWS peak alone clamped the ask to 2 while deploy still awaited 3).
+    """
+    if not inputs.get("nebius"):
+        return "needs a fleet packet: two placements that can create workers"
+    import staging_nebius
+
+    working = {
+        name: p
+        for name, p in staging_nebius.placement_table(inputs).items()
+        if not p.get("refusing")
+    }
+    if len(working) < 2:
+        return "needs two placements that can create workers"
+    cheapest = min(working.values(), key=lambda p: p["price"])
+    if cheapest["cap"] + 1 > working_capacity(working):
+        return (
+            f"needs cheapest-cap + 1 usable workers; the packet's fleet can run "
+            f"{working_capacity(working)}"
+        )
+    return None
+
+
+# Workload scenarios a frozen packet must already be able to serve, judged before apply.
+FLEET_REQUIREMENTS = {"mc-06-pools": mc06_fleet_requirement}

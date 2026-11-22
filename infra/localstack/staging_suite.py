@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "infra/validation"))
 
 from concurrency import R4  # noqa: E402
 from ec2_run import Shell, plan_digest, register  # noqa: E402
-from multicloud import R6  # noqa: E402
+from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
 from resilience import (  # noqa: E402
     OfflineTooLong,
@@ -124,6 +124,9 @@ def main():
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
     validate(plan, assets, harness_may_drift=args.attach)
+    blocked = unservable(plan["inputs"], names)
+    if blocked:
+        parser.error(f"the frozen packet cannot serve {blocked[0]}: {blocked[1]}")
     if not args.run:
         print(json.dumps({"valid": True, "plan_sha256": plan_digest(plan), "workloads": names}))
         return
@@ -231,6 +234,20 @@ def unfinished(work):
             if w["status"] in ("complete", "skipped"):
                 done.add(name)
     return [n for n in STAGING if n not in done]
+
+
+def unservable(inputs, names):
+    """The first selected workload the frozen packet cannot serve, with its reason, or None.
+
+    Judged from the packet's declared topology before anything is created (R6, 2026-11-22:
+    MC-06 asked for 3 warm workers, the packet's AWS peak clamped the spec to 2 and deploy
+    timed out awaiting the third).
+    """
+    for name in names:
+        requirement = FLEET_REQUIREMENTS.get(name)
+        if requirement and (reason := requirement(inputs)):
+            return name, reason
+    return None
 
 
 def set_aside_proofs(work):
