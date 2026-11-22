@@ -1,0 +1,197 @@
+"""The host bootstrap's fleet mode, run for real against fake inputs (R6).
+
+infra/staging/service-bootstrap.sh embeds a Python step that turns the role's runtime settings
+into the service's environment, credential files and systemd unit. This test extracts that step
+and runs it in a temporary directory, so the fleet decisions (catalog digests, Nebius
+credentials as systemd credentials, the fleet controller command) are checked before any host.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "infra/staging/service-bootstrap.sh"
+CATALOG = ROOT / "infra/validation/testdata/staging-fleet-catalog.json"
+
+
+def embedded_step():
+    text = SCRIPT.read_text()
+    return re.search(r"python3 - \"\$scratch\" \"\$role\" <<'PY'\n(.*?)\nPY\n", text, re.S).group(1)
+
+
+WORKER = {
+    "SEMA_WORKER_EC2_REGION": "us-east-1",
+    "SEMA_WORKER_EC2_ACCOUNT": "1",
+    "SEMA_WORKER_EC2_AMI": "ami-1",
+    "SEMA_WORKER_EC2_ZONE": "us-east-1a",
+    "SEMA_WORKER_EC2_TYPE": "t2.small",
+    "SEMA_WORKER_EC2_SUBNET": "subnet-1",
+    "SEMA_WORKER_EC2_VPC": "vpc-1",
+    "SEMA_WORKER_EC2_INSTANCE_PROFILE": "arn:aws:iam::1:instance-profile/w",
+    "SEMA_WORKER_EC2_SECURITY_GROUP": "sg-1",
+    "SEMA_EC2_INGRESS_PORT": "18443",
+    "SEMA_EC2_ICE_UDP_PORT": "40000",
+}
+CLICKHOUSE = {"SEMA_CLICKHOUSE_USER": "sema", "SEMA_CLICKHOUSE_PASSWORD": "c" * 64}
+CONTROLLER = {
+    **WORKER,
+    **CLICKHOUSE,
+    "SEMA_EC2_CONTROL_URL": "https://api.example.test",
+    "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
+    "SEMA_EC2_AGENT_SHA256": "a" * 64,
+    "SEMA_EC2_APP_PORT": "18080",
+    "SEMA_EC2_DETAILED_MONITORING": "1",
+}
+API = {
+    **WORKER,
+    **CLICKHOUSE,
+    "SEMA_APP_ADMIN_TOKEN": "t",
+    "SEMA_APP_SECRET_KEY": "k",
+    "SEMA_APP_ORG_SECRET_KEY": "o",
+    "SEMA_OIDC_ISSUER": "https://idp.example.test/",
+    "SEMA_OIDC_CLIENT_ID": "client",
+    "SEMA_OIDC_CLIENT_SECRET": "secret",
+    "SEMA_OIDC_PILOT_SUBJECTS": '["auth0|x"]',
+    "SEMA_PUBLIC_ORIGIN": "https://api.example.test",
+}
+NEBIUS_SECRET = {
+    "service_account": json.dumps({"subject-credentials": {"private-key": "PEM", "kid": "k"}}),
+    "launch_key": "b" * 64,
+    "store_access_key": "NAKIA",
+    "store_secret_key": "store-secret",
+}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_step(tmp_path, role, settings, *, fleet_files=False, node="controller"):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    (root / "role.json").write_text(json.dumps(settings))
+    (root / "db.json").write_text(json.dumps({"username": "sema", "password": "db"}))
+    if fleet_files:
+        (root / "nebius.json").write_text(json.dumps(NEBIUS_SECRET))
+        (root / "providers.json").write_bytes(CATALOG.read_bytes())
+        profile = next(
+            p for p in json.loads(CATALOG.read_text())["profiles"] if p["name"] == "nebius-cpu"
+        )
+        (root / "nebius-profile.json").write_text(json.dumps(profile["config"]))
+    env = {
+        **os.environ,
+        "DB_ADDRESS": "db.example.internal",
+        "RUN_ID": "s5-test",
+        "SERVICE_IP": "10.42.1.10",
+        "BUCKET": "bucket",
+        "REGION": "us-east-1",
+        "NODE_NAME": node,
+    }
+    result = subprocess.run(
+        [sys.executable, "-", str(root), role],
+        input=embedded_step(),
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    return root, result
+
+
+def env_file(root):
+    out = {}
+    for line in (root / "service.env").read_text().splitlines():
+        key, value = line.split("=", 1)
+        out[key] = value.strip('"')
+    return out
+
+
+def controller_settings(fleet=None):
+    settings = {
+        "environment": dict(CONTROLLER),
+        "clickhouse_url": "http://10.0.0.9:8123",
+        "instance_hourly_cost_micros": 23000,
+    }
+    if fleet:
+        settings["fleet"] = fleet
+    return settings
+
+
+def fleet(**extra):
+    return {"catalog_sha256": sha(CATALOG), "profiles": ["aws-cpu", "nebius-cpu"], **extra}
+
+
+def test_without_a_fleet_the_controller_runs_the_single_ec2_provider(tmp_path):
+    root, result = run_step(tmp_path, "controller", controller_settings())
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "--provider ec2" in unit and "--instance-hourly-cost-micros 23000" in unit
+    assert "nebius" not in unit.lower()
+
+
+def test_a_fleet_controller_reads_the_catalog_and_its_nebius_credentials(tmp_path):
+    root, result = run_step(tmp_path, "controller", controller_settings(fleet()), fleet_files=True)
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "--provider-catalog /opt/semaphore/providers.json" in unit
+    assert "--provider-profile aws-cpu,nebius-cpu" in unit
+    assert "--provider ec2" not in unit and "--instance-hourly-cost-micros" not in unit
+    # The key file is a systemd credential, never an environment value.
+    assert "LoadCredential=nebius-sa.json:/run/semaphore-service/nebius-sa.json" in unit
+    assert "Environment=SEMA_NEBIUS_SERVICE_ACCOUNT_FILE=%d/nebius-sa.json" in unit
+    assert json.loads((root / "nebius-sa.json").read_text()) == json.loads(
+        NEBIUS_SECRET["service_account"]
+    )
+    env = env_file(root)
+    assert env["SEMA_NEBIUS_LAUNCH_KEY"] == "b" * 64
+    assert env["SEMA_PLACEMENT_NEBIUS_S3_ACCESS_KEY"] == "NAKIA"
+    assert env["SEMA_PLACEMENT_NEBIUS_S3_SECRET_KEY"] == "store-secret"
+    assert env["SEMA_EC2_LAUNCHER_CREDENTIALS"] == "instance-role"
+    assert "PEM" not in (root / "service.env").read_text()
+
+
+def test_a_fleet_api_verifies_nebius_workers_and_signs_from_the_placement_copy(tmp_path):
+    profile = tmp_path / "profile.json"
+    catalog = json.loads(CATALOG.read_text())
+    config = next(p for p in catalog["profiles"] if p["name"] == "nebius-cpu")["config"]
+    profile.write_text(json.dumps(config))
+    settings = {
+        "environment": dict(API),
+        "clickhouse_url": "http://10.0.0.9:8123",
+        "files": {"ca.pem": "pem", "ca-key.pem": "pem"},
+        "fleet": fleet(nebius_profile_sha256=sha(profile)),
+    }
+    root, result = run_step(tmp_path, "api", settings, fleet_files=True, node="api")
+    assert result.returncode == 0, result.stderr
+    env = env_file(root)
+    assert env["SEMA_ARTIFACT_PLACEMENT_CATALOG"] == "/opt/semaphore/providers.json"
+    assert env["SEMA_WORKER_NEBIUS_PROFILE_FILE"] == "/opt/semaphore/nebius-profile.json"
+    assert env["SEMA_NEBIUS_LAUNCH_KEY"] == "b" * 64
+    assert env["SEMA_PLACEMENT_NEBIUS_S3_ACCESS_KEY"] == "NAKIA"
+    unit = (root / "sema-stage.service").read_text()
+    assert "Environment=SEMA_NEBIUS_SERVICE_ACCOUNT_FILE=%d/nebius-sa.json" in unit
+
+
+def test_a_catalog_that_does_not_match_its_digest_is_refused(tmp_path):
+    root, result = run_step(
+        tmp_path,
+        "controller",
+        controller_settings(fleet(catalog_sha256="0" * 64)),
+        fleet_files=True,
+    )
+    assert result.returncode != 0 and "provider catalog" in result.stderr
+
+
+def test_a_gateway_never_takes_fleet_settings(tmp_path):
+    settings = {
+        "environment": {},
+        "turn_control_url": "http://10.0.0.5:8099",
+        "files": {"ca.pem": "p", "gateway.pem": "p", "gateway-key.pem": "p"},
+        "fleet": fleet(),
+    }
+    root, result = run_step(tmp_path, "gateway", settings, node="gateway-a")
+    assert result.returncode != 0 and "fleet" in result.stderr

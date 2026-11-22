@@ -39,6 +39,15 @@ def bootstrap_allowlist():
     }
 
 
+def fake_ingress_cli(argv, **_):
+    """ingress-ca writes the PEM files the payloads carry."""
+    out = Path(argv[argv.index("--dir" if "--dir" in argv else "--out-dir") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("ca.pem", "ca-key.pem", "gateway.pem", "gateway-key.pem"):
+        (out / name).write_text("pem")
+    return subprocess.CompletedProcess(argv, 0)
+
+
 class FakeRun:
     def __init__(self, tmp_path):
         self.binary = tmp_path / "sema-linux"
@@ -92,15 +101,7 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
         clickhouse_sha256=staging_boot.digest(clickhouse),
     )
 
-    def fake_cli(argv, **_):
-        # ingress-ca writes the PEM files the payloads carry.
-        out = Path(argv[argv.index("--dir" if "--dir" in argv else "--out-dir") + 1])
-        out.mkdir(parents=True, exist_ok=True)
-        for name in ("ca.pem", "ca-key.pem", "gateway.pem", "gateway-key.pem"):
-            (out / name).write_text("pem")
-        return subprocess.CompletedProcess(argv, 0)
-
-    monkeypatch.setattr(staging_boot.subprocess, "run", fake_cli)
+    monkeypatch.setattr(staging_boot.subprocess, "run", fake_ingress_cli)
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(
             run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
@@ -123,3 +124,69 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
         assert hashlib.sha256(password.encode()).hexdigest() == analytics["password_sha256"]
         assert password not in run.stored["analytics-runtime"]
     assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])
+
+
+def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(tmp_path, monkeypatch):
+    # R6: the API and controller get a pinned catalog and the Nebius secrets in their own
+    # SecureString; the gateways get neither.
+    import staging_nebius
+
+    run = FakeRun(tmp_path)
+    cli, rds = tmp_path / "sema-cli", tmp_path / "rds.pem"
+    cli.write_bytes(b"cli")
+    rds.write_bytes(b"ca")
+    clickhouse = tmp_path / "clickhouse.tar"
+    clickhouse.write_bytes(b"image")
+    run.inputs.update(
+        cli_sha256=staging_boot.digest(cli),
+        rds_ca_sha256=staging_boot.digest(rds),
+        clickhouse_sha256=staging_boot.digest(clickhouse),
+    )
+    uploads = {}
+
+    def aws(*args, stdin=None, **_):
+        if args[:2] == ("ssm", "put-parameter"):
+            name = args[args.index("--name") + 1].rsplit("/", 1)[1]
+            run.stored[name] = stdin.decode()
+            return "{}"
+        if args[:2] == ("s3", "cp") and args[-1].endswith((".json",)):
+            uploads[args[-1].rsplit("/", 1)[1]] = Path(args[-2]).read_bytes()
+            return ""
+        raise Captured
+
+    run.aws = aws
+    monkeypatch.setattr(staging_boot.subprocess, "run", fake_ingress_cli)
+    catalog = json.loads(
+        (ROOT / "infra/validation/testdata/staging-fleet-catalog.json").read_text()
+    )
+    secret = staging_nebius.runtime_secret(
+        service_account='{"subject-credentials": {"kid": "k"}}',
+        launch_key="b" * 64,
+        access_key={"id": "a", "access_key_id": "NAKIA", "secret_key": "s"},
+    )
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run,
+            cli=cli,
+            rds_ca=rds,
+            clickhouse=clickhouse,
+            worker_ami="ami-1",
+            oidc_secret="s",
+            fleet={"catalog": catalog, "secret": secret},
+        )
+    assert json.loads(uploads["providers.json"]) == catalog
+    profile = json.loads(uploads["nebius-profile.json"])
+    assert profile == next(p for p in catalog["profiles"] if p["name"] == "nebius-cpu")["config"]
+    assert run.stored["nebius-runtime"] == secret
+    for role in ("api", "controller"):
+        block = json.loads(run.stored[f"{role}-runtime"])["fleet"]
+        assert block["catalog_sha256"] == hashlib.sha256(uploads["providers.json"]).hexdigest()
+        assert block["profiles"] == ["aws-cpu", "nebius-cpu"]
+    api = json.loads(run.stored["api-runtime"])["fleet"]
+    assert (
+        api["nebius_profile_sha256"] == hashlib.sha256(uploads["nebius-profile.json"]).hexdigest()
+    )
+    assert "nebius_profile_sha256" not in json.loads(run.stored["controller-runtime"])["fleet"]
+    assert "fleet" not in json.loads(run.stored["gateway-runtime"])
+    for role in ("api", "controller", "gateway"):
+        assert "NAKIA" not in run.stored[f"{role}-runtime"]

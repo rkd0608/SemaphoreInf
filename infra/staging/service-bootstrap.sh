@@ -38,9 +38,19 @@ if [ "$role" = gateway ]; then
   aws ssm get-parameter --region "$REGION" --name "/semaphore/$RUN_ID/turn-control-token" --with-decryption \
     --query Parameter.Value --output text >"$scratch/token"
 fi
+# A fleet run (R6): the Nebius secrets and the pinned, credential-free catalog files.
+if python3 -c 'import json, sys; sys.exit(0 if "fleet" in json.load(open(sys.argv[1])) else 1)' \
+    "$scratch/role.json"; then
+  aws ssm get-parameter --region "$REGION" --name "/semaphore/$RUN_ID/nebius-runtime" --with-decryption \
+    --query Parameter.Value --output text >"$scratch/nebius.json"
+  for file in providers.json nebius-profile.json; do
+    aws s3 cp --only-show-errors --region "$REGION" "s3://$BUCKET/bootstrap/$file" "$scratch/$file"
+  done
+fi
 
 python3 - "$scratch" "$role" <<'PY'
 from ipaddress import IPv4Address
+import hashlib
 import json
 from os import environ
 from pathlib import Path
@@ -86,6 +96,32 @@ def require(valid, label):
 
 values = settings["environment"]
 require(set(values) == required[role], "role environment fields")
+# A fleet (R6): the controller places workers on AWS and Nebius from a provider catalog, and
+# the API verifies Nebius workers and signs their grants from the Nebius copy.
+fleet = settings.get("fleet")
+require(fleet is None or role in ("api", "controller"), "fleet settings outside the API and controller")
+if fleet is not None:
+    require(set(fleet) <= {"catalog_sha256", "profiles", "nebius_profile_sha256"}
+            and fleet.get("profiles") == ["aws-cpu", "nebius-cpu"], "fleet settings")
+
+    def pinned(name, digest, label):
+        require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                and hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, label)
+
+    pinned("providers.json", fleet.get("catalog_sha256"), "provider catalog digest")
+    if role == "api":
+        pinned("nebius-profile.json", fleet.get("nebius_profile_sha256"), "Nebius worker profile digest")
+    nebius = json.loads((root / "nebius.json").read_bytes())
+    require(set(nebius) == {"service_account", "launch_key", "store_access_key", "store_secret_key"}
+            and re.fullmatch(r"[0-9a-f]{64}", nebius["launch_key"])
+            and all(isinstance(nebius[k], str) and nebius[k] for k in nebius), "Nebius runtime secret")
+    json.loads(nebius["service_account"])
+    values.update({
+        "SEMA_NEBIUS_LAUNCH_KEY": nebius["launch_key"],
+        "SEMA_PLACEMENT_NEBIUS_S3_ACCESS_KEY": nebius["store_access_key"],
+        "SEMA_PLACEMENT_NEBIUS_S3_SECRET_KEY": nebius["store_secret_key"],
+    })
+    (root / "nebius-sa.json").write_text(nebius["service_account"])
 require(values.get("SEMA_EC2_DETAILED_MONITORING", "1") == "1", "detailed monitoring flag")
 files = settings.get("files", {})
 require(set(files) == file_names[role], "role credential files")
@@ -145,8 +181,22 @@ else:
     price = settings["instance_hourly_cost_micros"]
     require(type(price) is int and price > 0, "worker hourly price")
     values["SEMA_EC2_LAUNCHER_CREDENTIALS"] = "instance-role"
-    command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
-               f" --max-allocations 2 --instance-hourly-cost-micros {price}")
+    if fleet is None:
+        command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
+                   f" --max-allocations 2 --instance-hourly-cost-micros {price}")
+    else:
+        # Prices and caps are in the catalog (ADR-106).
+        command = (f"controller --id controller-{run_id} --cluster {run_id}"
+                   " --provider-catalog /opt/semaphore/providers.json"
+                   f" --provider-profile {','.join(fleet['profiles'])} --max-allocations 2")
+
+if fleet is not None:
+    credentials["SEMA_NEBIUS_SERVICE_ACCOUNT_FILE"] = "nebius-sa.json"
+    if role == "api":
+        values.update({
+            "SEMA_ARTIFACT_PLACEMENT_CATALOG": "/opt/semaphore/providers.json",
+            "SEMA_WORKER_NEBIUS_PROFILE_FILE": "/opt/semaphore/nebius-profile.json",
+        })
 
 with (root / "service.env").open("w") as env:
     for key, value in sorted(values.items()):
@@ -181,6 +231,10 @@ install -m 0644 "$scratch/rds-ca.pem" /opt/semaphore/rds-ca.pem
 install -m 0600 "$scratch/service.env" "$runtime/service.env"
 for pem in "$scratch"/ca*.pem "$scratch"/gateway*.pem; do
   if [ -f "$pem" ]; then install -m 0600 "$pem" "$runtime/"; fi
+done
+if [ -f "$scratch/nebius-sa.json" ]; then install -m 0600 "$scratch/nebius-sa.json" "$runtime/"; fi
+for file in providers.json nebius-profile.json; do
+  if [ -f "$scratch/$file" ]; then install -m 0644 "$scratch/$file" "/opt/semaphore/$file"; fi
 done
 install -m 0644 "$scratch/sema-stage.service" /etc/systemd/system/sema-stage.service
 

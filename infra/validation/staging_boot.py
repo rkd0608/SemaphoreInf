@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import staging_nebius
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -32,11 +34,17 @@ def bootstrap_staging(
     clickhouse: Path,
     worker_ami: str,
     oidc_secret: str,
+    fleet: dict | None = None,
 ) -> None:
     """Bootstrap the role hosts via the runner's AWS and SSM interfaces.
 
     The caller owns approval, deadline, run registration, and teardown. Secrets
     travel on stdin. SSH and Terraform state are outside this handoff.
+
+    With fleet ({"catalog": ..., "secret": ...}, R6) the controller places workers on AWS and
+    Nebius: the credential-free catalog and the Nebius worker profile go to the bootstrap bucket
+    and are pinned by digest in the API and controller settings; the Nebius secrets get their
+    own SecureString, which only those two roles read.
     """
     inputs, outputs = run.inputs, run.outputs
     for path, expected in (
@@ -88,6 +96,29 @@ def bootstrap_staging(
         **clickhouse_client,
     }
 
+    fleet_files, fleet_settings = {}, {}
+    if fleet is not None:
+        catalog = fleet["catalog"]
+        nebius = next(p for p in catalog["profiles"] if p["name"] == staging_nebius.NEBIUS_PROFILE)
+        fleet_files = {
+            "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
+            "nebius-profile.json": (json.dumps(nebius["config"], indent=2) + "\n").encode(),
+        }
+        fleet_settings = {
+            "catalog_sha256": hashlib.sha256(fleet_files["providers.json"]).hexdigest(),
+            "profiles": [staging_nebius.AWS_PROFILE, staging_nebius.NEBIUS_PROFILE],
+        }
+
+    def with_fleet(settings: dict, role: str) -> dict:
+        if not fleet_settings:
+            return settings
+        block = dict(fleet_settings)
+        if role == "api":
+            block["nebius_profile_sha256"] = hashlib.sha256(
+                fleet_files["nebius-profile.json"]
+            ).hexdigest()
+        return {**settings, "fleet": block}
+
     def put_secret(name: str, value: str) -> None:
         if len(value.encode()) > 4096:
             raise ValueError(f"staging parameter exceeds the standard tier limit: {name}")
@@ -127,11 +158,14 @@ def bootstrap_staging(
         put_secret(
             "api-runtime",
             json.dumps(
-                {
-                    "environment": api,
-                    "clickhouse_url": clickhouse_url,
-                    "files": pem(ca, "ca.pem", "ca-key.pem"),
-                }
+                with_fleet(
+                    {
+                        "environment": api,
+                        "clickhouse_url": clickhouse_url,
+                        "files": pem(ca, "ca.pem", "ca-key.pem"),
+                    },
+                    "api",
+                )
             ),
         )
         put_secret(
@@ -147,28 +181,41 @@ def bootstrap_staging(
     put_secret(
         "controller-runtime",
         json.dumps(
-            {
-                "environment": {
-                    **worker,
-                    "SEMA_EC2_CONTROL_URL": control["api_origin"],
-                    "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
-                    "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
-                    "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
-                    # One-minute CloudWatch points, so short workload windows have data.
-                    "SEMA_EC2_DETAILED_MONITORING": "1",
-                    **clickhouse_client,
+            with_fleet(
+                {
+                    "environment": {
+                        **worker,
+                        "SEMA_EC2_CONTROL_URL": control["api_origin"],
+                        "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
+                        "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
+                        "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
+                        # One-minute CloudWatch points, so short workload windows have data.
+                        "SEMA_EC2_DETAILED_MONITORING": "1",
+                        **clickhouse_client,
+                    },
+                    "clickhouse_url": clickhouse_url,
+                    "instance_hourly_cost_micros": inputs["worker_hourly_cost_micros"],
                 },
-                "clickhouse_url": clickhouse_url,
-                "instance_hourly_cost_micros": inputs["worker_hourly_cost_micros"],
-            }
+                "controller",
+            )
         ),
     )
     put_secret("turn-control-token", secrets.token_hex(32))
+    if fleet is not None:
+        put_secret("nebius-runtime", fleet["secret"])
     put_secret(
         "analytics-runtime",
         json.dumps({"password_sha256": hashlib.sha256(clickhouse_password.encode()).hexdigest()}),
     )
 
+    if fleet_files:
+        with tempfile.TemporaryDirectory(prefix="sema-fleet-") as directory:
+            for name, data in fleet_files.items():
+                local = Path(directory) / name
+                local.write_bytes(data)
+                run.aws(
+                    "s3", "cp", "--only-show-errors", str(local), f"s3://{bucket}/bootstrap/{name}"
+                )
     for path, key in (
         (run.binary, "sema-app"),
         (rds_ca, "rds-ca.pem"),

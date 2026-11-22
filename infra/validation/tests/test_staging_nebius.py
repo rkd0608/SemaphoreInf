@@ -204,3 +204,190 @@ def test_the_runtime_secret_fits_one_standard_parameter_and_is_well_formed():
             launch_key="short",
             access_key=parsed and {"id": "a", "access_key_id": "b", "secret_key": "c"},
         )
+
+
+class FakeProject(FakeNebius):
+    """Adds the project's instances and disks, labelled as the Nebius adapter labels them."""
+
+    def __init__(self, instances=(), disks=()):
+        super().__init__()
+        self.instances = dict(instances)
+        self.disks = dict(disks)
+
+    def __call__(self, *args):
+        if args[:3] == ("compute", "instance", "list"):
+            self.calls.append(args)
+            return {
+                "items": [
+                    {"metadata": {"id": i, "labels": lbl}} for i, lbl in self.instances.items()
+                ]
+            }
+        if args[:3] == ("compute", "disk", "list"):
+            self.calls.append(args)
+            return {
+                "items": [{"metadata": {"id": d, "labels": lbl}} for d, lbl in self.disks.items()]
+            }
+        if args[:3] == ("compute", "instance", "delete"):
+            self.calls.append(args)
+            self.instances.pop(args[args.index("--id") + 1], None)
+            return {}
+        if args[:3] == ("compute", "disk", "delete"):
+            self.calls.append(args)
+            self.disks.pop(args[args.index("--id") + 1], None)
+            return {}
+        return super().__call__(*args)
+
+
+def test_teardown_deletes_the_runs_nebius_leftovers_and_proves_them_gone():
+    run_label = {"semaphore-cluster": "s5-test-nebius-cpu", "semaphore-allocation": "a1"}
+    other = {"semaphore-cluster": "s5-other-nebius-cpu", "semaphore-allocation": "b1"}
+    cli = FakeProject(
+        instances=[("computeinstance-run", run_label), ("computeinstance-other", other)],
+        disks=[("computedisk-run", run_label), ("computedisk-other", other)],
+    )
+    key = sn.create_run_access_key(
+        cli, nebius=NEBIUS, run_id="s5-test", expires_at=datetime(2026, 11, 22, 16, 0, tzinfo=UTC)
+    )
+    group = sn.create_run_worker_group(
+        cli, nebius=NEBIUS, run_id="s5-test", gateway_ips=["3.1.2.3"]
+    )
+    result = sn.cleanup_run(
+        cli, nebius=NEBIUS, run_id="s5-test", state={"access_key": key["id"], "group": group}
+    )
+    assert result["errors"] == []
+    assert result["listings"] == {
+        "nebius_instances": [],
+        "nebius_disks": [],
+        "nebius_access_key": [],
+        "nebius_group": [],
+    }
+    # Another run's resources in the same project are never touched.
+    assert "computeinstance-other" in cli.instances and "computedisk-other" in cli.disks
+    deleted = [c for c in cli.calls if c[2] == "delete"]
+    assert deleted.index(next(c for c in deleted if c[1] == "instance")) < deleted.index(
+        next(c for c in deleted if c[1] == "disk")
+    ), "a VM's disks are deleted after the VM"
+
+
+def test_teardown_reports_what_it_could_not_remove():
+    run_label = {"semaphore-cluster": "s5-test-nebius-cpu", "semaphore-allocation": "a1"}
+
+    class Stuck(FakeProject):
+        def __call__(self, *args):
+            if args[:3] == ("compute", "instance", "delete"):
+                raise RuntimeError("nebius compute instance delete failed: busy")
+            return super().__call__(*args)
+
+    cli = Stuck(instances=[("computeinstance-run", run_label)])
+    result = sn.cleanup_run(cli, nebius=NEBIUS, run_id="s5-test", state={})
+    assert result["listings"]["nebius_instances"] == ["computeinstance-run"]
+    assert result["errors"]
+
+
+def test_boot_creates_the_group_before_the_key_and_saves_each_id_as_it_goes(tmp_path):
+    saved = []
+    cli = FakeNebius()
+    inputs = {
+        "run_id": "s5-test",
+        "region": "us-east-1",
+        "account_id": "014498623375",
+        "worker_instance_type": "t2.small",
+        "worker_hourly_cost_micros": 23000,
+        "worker_app_port": 18080,
+        "agent_sha256": "a" * 64,
+        "nebius": {k: v for k, v in NEBIUS.items() if k != "security_group"},
+    }
+    outputs = {
+        "worker_ami": "ami-0123456789abcdef0",
+        "control_settings": {
+            "api_origin": "https://api.staging.example.test",
+            "worker_zone": "us-east-1a",
+            "worker_subnet": "subnet-0123456789abcdef0",
+            "worker_vpc": "vpc-0123456789abcdef0",
+            "worker_profile": "arn:aws:iam::014498623375:instance-profile/s5-test-worker",
+            "worker_group": "sg-0123456789abcdef0",
+            "worker_port": 18443,
+            "egress_ip": "3.1.2.3",
+        },
+        "relay_settings": {"worker_ice_port": 19302},
+    }
+    fleet = sn.boot_fleet(
+        cli,
+        inputs=inputs,
+        outputs=outputs,
+        expires_at=datetime(2026, 11, 22, 16, 0, tzinfo=UTC),
+        service_account='{"subject-credentials": {"kid": "k"}}',
+        save_state=lambda state: saved.append(dict(state)),
+    )
+    assert saved == [
+        {"group": "vpcsecuritygroup-e00runscope"},
+        {"group": "vpcsecuritygroup-e00runscope", "access_key": "accesskey-e00run"},
+    ]
+    nebius = next(p for p in fleet["catalog"]["profiles"] if p["name"] == sn.NEBIUS_PROFILE)
+    assert nebius["config"]["security_group"] == "vpcsecuritygroup-e00runscope"
+    aws = next(p for p in fleet["catalog"]["profiles"] if p["name"] == sn.AWS_PROFILE)
+    assert aws["config"]["image"] == "ami-0123456789abcdef0"
+    secret = json.loads(fleet["secret"])
+    assert secret["store_access_key"] == "NAKIAFIXTURE" and len(secret["launch_key"]) == 64
+
+
+def frozen_inputs():
+    return {k: v for k, v in NEBIUS.items() if k != "security_group"}
+
+
+def test_nebius_inputs_are_checked_before_they_enter_a_plan():
+    sn.validate_inputs(frozen_inputs())
+    for key, bad in {
+        "project": "default-project",
+        "subnet": "subnet-1",
+        "region": "EU North",
+        "image_id": "",
+        "disk_gib": 0,
+        "price_micros": -1,
+        "cap": 0,
+        "bucket": "Bad_Bucket",
+        "controller_service_account": "serviceaccount-e00cr8zx214mm31x8b",  # the worker's
+    }.items():
+        with pytest.raises(ValueError):
+            sn.validate_inputs({**frozen_inputs(), key: bad})
+    with pytest.raises(ValueError):
+        sn.validate_inputs({**frozen_inputs(), "surprise": 1})
+    with pytest.raises(ValueError):
+        sn.validate_inputs({**frozen_inputs(), "security_group": "vpcsecuritygroup-e00x"})
+
+
+class ReadOnlyProject:
+    """Answers the freeze's read-only Nebius checks; fails the test if anything is changed."""
+
+    KINDS = ("project", "subnet", "image", "service-account", "bucket", "registry")
+
+    def __init__(self, **broken):
+        self.broken, self.calls = broken, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        assert "get" in args or "list" in args, f"freeze changed Nebius: {args}"
+        kind = next(a for a in args if a in self.KINDS)
+        if self.broken.get(kind):
+            raise sn.NebiusNotFound(kind)
+        if kind == "project":
+            return {"spec": {"region": "eu-north1"}, "status": {"container_state": "ACTIVE"}}
+        if kind == "subnet":
+            return {"spec": {"network_id": NEBIUS["network"]}}
+        if kind == "image":
+            return {"status": {"state": "READY"}}
+        if kind == "bucket":
+            return {"items": [{"metadata": {"name": NEBIUS["bucket"]}}]}
+        return {"metadata": {"id": args[-1]}}
+
+
+def test_the_freeze_checks_every_nebius_reference_read_only():
+    cli = ReadOnlyProject()
+    sn.verify_inputs(cli, frozen_inputs())
+    kinds = {next(a for a in c if a in ReadOnlyProject.KINDS) for c in cli.calls}
+    assert {"project", "subnet", "image", "service-account", "bucket", "registry"} <= kinds
+    for kind in ("image", "registry", "bucket"):
+        with pytest.raises(ValueError):
+            sn.verify_inputs(ReadOnlyProject(**{kind: True}), frozen_inputs())
+    with pytest.raises(ValueError):
+        sn.verify_inputs(ReadOnlyProject(), {**frozen_inputs(), "network": "vpcnetwork-e00other"})

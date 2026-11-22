@@ -9,6 +9,7 @@ import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
+import staging_nebius
 from ec2_run import ROOT, Shell, plan_digest
 from staging_boot import digest
 from staging_capacity import capacity_args, resolve
@@ -24,6 +25,8 @@ def freeze(
     cloud,
     worker_hourly_cost_micros=None,
     suite=False,
+    nebius=None,
+    nebius_cli=None,
     **capacity_options,
 ) -> dict:
     """Pin the release and choose a supported AWS topology without mutations.
@@ -153,6 +156,7 @@ def freeze(
             "staging_boot.py",
             "staging_capacity.py",
             "staging_evidence.py",
+            "staging_nebius.py",
             "ec2_run.py",
         )
     )
@@ -202,6 +206,12 @@ def freeze(
         "browser_executable": config["browser_executable"],
         "worker_hourly_cost_micros": worker_hourly_cost_micros,
     }
+    if nebius is not None:
+        # A fleet packet (R6): every Nebius reference is checked read-only, then frozen.
+        if not suite:
+            raise ValueError("a Nebius placement needs a suite packet")
+        staging_nebius.verify_inputs(nebius_cli or staging_nebius.nebius_cli, nebius)
+        inputs["nebius"] = dict(nebius)
     for name, path in release["files"].items():
         inputs[f"{name}_sha256"] = release["artifacts"][path]
     plan = {
@@ -229,6 +239,11 @@ def main():
     parser.add_argument(
         "--suite", action="store_true", help="a workload-suite packet (several workers, w1)"
     )
+    parser.add_argument(
+        "--nebius",
+        type=Path,
+        help="JSON of the Nebius placement's IDs, image and prices (R6 fleet; no secrets)",
+    )
     args = parser.parse_args()
     if not temporary_aws_session():
         parser.error("load temporary AWS credentials in this terminal first")
@@ -240,6 +255,7 @@ def main():
         cloud=Shell(),
         worker_hourly_cost_micros=args.worker_hourly_cost_micros,
         suite=args.suite,
+        nebius=json.loads(args.nebius.read_text()) if args.nebius else None,
         **{
             key: vars(args)[key]
             for key in (

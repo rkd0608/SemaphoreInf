@@ -622,6 +622,42 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, se
     assert settled["inputs"]["terraform"]["service_instance_type"] == service
     assert settled["inputs"]["terraform"]["builder_instance_type"] == "t3.small"
     assert "budget" not in settled and settled["plan_sha256"] == plan_digest(settled)
+    # R6: a Nebius placement is checked read-only and frozen, and only into a suite packet.
+    from test_staging_nebius import ReadOnlyProject, frozen_inputs
+
+    with pytest.raises(ValueError, match="suite"):
+        freeze(
+            config,
+            assets,
+            subject="auth0|fixture",
+            operator_cidr="192.0.2.1/32",
+            cloud=ReadOnly(),
+            standard_vcpus=budget,
+            nebius=frozen_inputs(),
+            nebius_cli=ReadOnlyProject(),
+        )
+
+    class SuiteQuota(ReadOnly):
+        def run(self, argv, **kwargs):
+            if argv[6] == "get-service-quota":
+                return json.dumps({"Quota": {"Value": 16}})
+            return super().run(argv, **kwargs)
+
+    nebius_cli = ReadOnlyProject()
+    fleet = freeze(
+        config,
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=SuiteQuota(),
+        standard_vcpus=16,
+        suite=True,
+        nebius=frozen_inputs(),
+        nebius_cli=nebius_cli,
+    )
+    assert fleet["inputs"]["nebius"] == frozen_inputs() and nebius_cli.calls
+    assert "infra/validation/staging_nebius.py" in fleet["sources"]
+    assert fleet["plan_sha256"] == plan_digest(fleet)
 
 
 def test_capacity_rejects_overbudget_and_keeps_gpu_quota_separate():

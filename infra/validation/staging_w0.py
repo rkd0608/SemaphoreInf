@@ -13,10 +13,11 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+import staging_nebius
 from ec2_run import ROOT, Run, Shell, plan_digest, register
 from staging_boot import bootstrap_staging, digest
 from staging_capacity import resolve
@@ -29,7 +30,10 @@ PARAMETERS = (
     "controller-runtime",
     "turn-control-token",
     "analytics-runtime",
+    "nebius-runtime",
 )
+# The controller's Nebius service-account key (user-held; read into memory only for a fleet run).
+NEBIUS_SERVICE_ACCOUNT = Path.home() / ".config/semaphore/nebius/controller-sa.json"
 
 
 def temporary_aws_session() -> bool:
@@ -164,6 +168,11 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         <= plan["sources"].keys()
     ) or (suite and not HARNESS_SOURCES <= plan["sources"].keys()):
         raise ValueError("the runner sources must be pinned")
+    if "nebius" in config:
+        # A fleet run (R6): its Nebius inputs and the code that acts on them are frozen too.
+        staging_nebius.validate_inputs(config["nebius"])
+        if "infra/validation/staging_nebius.py" not in plan["sources"]:
+            raise ValueError("the Nebius runner source must be pinned")
 
 
 def cli_utc(moment: datetime) -> str:
@@ -314,6 +323,7 @@ class StagingRun(Run):
             *(node["instance_id"] for node in self.outputs["services"].values()),
         ]:
             self.wait_online(instance)
+        fleet = self.boot_fleet() if self.inputs.get("nebius") else None
         bootstrap_staging(
             self,
             cli=self.cli,
@@ -321,6 +331,7 @@ class StagingRun(Run):
             clickhouse=self.artifacts / self.plan["files"]["clickhouse"],
             worker_ami=self.outputs["worker_ami"],
             oidc_secret=self.oidc_secret,
+            fleet=fleet,
         )
         self.oidc_secret = ""
         pending = dict(self.outputs["target_groups"])
@@ -340,6 +351,48 @@ class StagingRun(Run):
             if pending:
                 time.sleep(self.poll_s)
         return "TURN, API, gateway and controller boot scripts completed"
+
+    @property
+    def nebius_state_path(self):
+        """The run's Nebius resource IDs (not secrets), kept for a later teardown."""
+        return self.work / "nebius-run.json"
+
+    def boot_fleet(self):
+        """Create the run's Nebius worker group and access key; return the hosts' fleet (R6).
+
+        The access key expires at the run's wall-clock deadline, so it dies even without
+        teardown. The service-account key is read into memory and travels only in the run's
+        SecureString.
+        """
+        expires_at = datetime.now(UTC) + timedelta(
+            seconds=max(60, self.deadline - time.monotonic())
+        )
+
+        def save(state):
+            self.nebius_state_path.write_text(json.dumps(state))
+
+        return staging_nebius.boot_fleet(
+            staging_nebius.nebius_cli,
+            inputs=self.inputs,
+            outputs=self.outputs,
+            expires_at=expires_at,
+            service_account=NEBIUS_SERVICE_ACCOUNT.read_text(),
+            save_state=save,
+        )
+
+    def teardown_nebius(self, result):
+        """Delete what the run left on Nebius and add the proof to the teardown result."""
+        state = {}
+        if self.nebius_state_path.exists():
+            state = json.loads(self.nebius_state_path.read_text())
+        cleanup = staging_nebius.cleanup_run(
+            staging_nebius.nebius_cli,
+            nebius=self.inputs["nebius"],
+            run_id=self.run_id,
+            state=state,
+        )
+        result["listings"].update(cleanup["listings"])
+        result["errors"].extend(cleanup["errors"])
 
     def ami(self):
         """Bake the exact pinned worker binary and Docker recipe on the build host."""
@@ -823,6 +876,9 @@ class StagingRun(Run):
                 self.verify_tagged_backups(result["listings"])
         except Exception:
             result["errors"].append("staging parameter or Terraform state verification failed")
+        if self.inputs.get("nebius"):
+            # After the AWS side is gone, so no controller can start another Nebius VM.
+            self.teardown_nebius(result)
         result["verified_empty"] = not result["errors"] and not any(result["listings"].values())
         return result
 
