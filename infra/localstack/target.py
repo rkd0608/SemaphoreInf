@@ -76,6 +76,7 @@ OUTAGE_ANALYTICS = "outage-analytics"  # ClickHouse unavailable (RS-05)
 PLACEMENTS = "placements"  # one controller over several placements; allocations name theirs
 REFUSE_PLACEMENT = "refuse-placement"  # a placement can be made to refuse new workers
 PLACEMENT_COPIES = "placement-copies"  # a placement keeps its own image and bundle copies
+FEATURES = frozenset({PLACEMENTS, REFUSE_PLACEMENT, PLACEMENT_COPIES})
 SIMULATED_WORKERS = "simulated-workers"  # boot delay, listing lag, never-enroll workers
 
 FAULTS = frozenset(
@@ -210,7 +211,7 @@ class Target(Protocol):
 
 def require(target: Target, *capabilities: str) -> None:
     """Raise Unsupported naming each capability the target does not allow."""
-    unknown = set(capabilities) - FAULTS
+    unknown = set(capabilities) - FAULTS - FEATURES
     if unknown:
         raise ValueError(f"unknown capabilities {sorted(unknown)}")
     missing = sorted(set(capabilities) - target.faults)

@@ -58,7 +58,7 @@ def test_mc02_refusal_moves_the_worker_with_one_intent():
     leaked = mc.fallback_checks(
         [alloc("a0", "aws-cpu", 0, 1), alloc("a1", "nebius-cpu", 0)], "mc", refused="aws-cpu"
     )
-    assert not passed(leaked)["nothing is recorded on the refusing placement"]
+    assert not passed(leaked)["the refusing placement creates nothing"]
     two = mc.fallback_checks(
         [alloc("a1", "nebius-cpu", 0), alloc("a2", "nebius-cpu", 1)], "mc", refused="aws-cpu"
     )
@@ -98,3 +98,43 @@ def test_r6_row_is_registered():
     ]
     assert set(mc.R6) <= set(workloads.WORKLOADS)
     assert staging_suite.ROWS["r6"] == mc.R6
+
+
+def test_fleet_features_are_known_capabilities():
+    # Local R6 rehearsal 2026-11-22: require() knew only faults, so every MC workload failed
+    # with "unknown capabilities ['placements']" before doing anything.
+    import pytest
+    import target
+
+    class Fleet:
+        name = "local"
+        faults = target.FAULTS | {target.PLACEMENTS, target.REFUSE_PLACEMENT}
+
+    target.require(Fleet(), target.PLACEMENTS, target.REFUSE_PLACEMENT)
+    with pytest.raises(target.Unsupported):
+        target.require(Fleet(), target.PLACEMENT_COPIES)
+    with pytest.raises(ValueError):
+        target.require(Fleet(), "no-such-capability")
+
+
+def test_a_refused_attempt_is_a_failed_row_not_a_worker():
+    # Local R6 rehearsal 20261122-1105-1cf9: the refusing placement recorded its refused create
+    # as a `failed` allocation (nothing created, no slot held), as the allocator should; the
+    # checks counted it as a worker and failed MC-02 and MC-04.
+    refused = alloc("a0", "aws-cpu", 0, 0, state="failed")
+    worker = alloc("b1", "nebius-cpu", 1)
+    ok = mc.fallback_checks([refused, worker], "mc", refused="aws-cpu")
+    assert all(passed(ok).values()), ok
+    created = alloc("a0", "aws-cpu", 0, 5, state="terminated")
+    leaked = mc.fallback_checks([created, worker], "mc", refused="aws-cpu")
+    assert not passed(leaked)["the refusing placement creates nothing"]
+    caps = {"aws-cpu": 2, "nebius-cpu": 2}
+    rows = [
+        alloc("a1", "aws-cpu", 0),
+        alloc("a2", "aws-cpu", 1),
+        alloc("a3", "aws-cpu", 2, 2, state="failed"),
+    ]
+    assert all(passed(mc.cap_checks(rows, "mc", caps)).values())
+    assert mc.landed_checks([refused, worker], "mc", want="nebius-cpu")[
+        "every worker starts on nebius-cpu"
+    ][0]

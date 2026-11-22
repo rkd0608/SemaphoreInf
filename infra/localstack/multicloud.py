@@ -45,9 +45,21 @@ def of_app(rows, app):
     return [r for r in rows if r.get("app") == app]
 
 
+# A create that produced nothing: a definite refusal (`failed`) or a reconcile that found no
+# resource (`absent`). The ledger keeps the attempt; it is not a worker.
+NOT_CREATED = ("failed", "absent")
+# States in which a worker no longer runs.
+ENDED = ("terminated", *NOT_CREATED)
+
+
+def workers_of(rows, app):
+    """The app's allocations that created a worker."""
+    return [r for r in of_app(rows, app) if r.get("state") not in NOT_CREATED]
+
+
 def landed_checks(rows, app, *, want):
     """MC-01: the app's workers start on the wanted (cheapest allowed) placement."""
-    mine = of_app(rows, app)
+    mine = workers_of(rows, app)
     where = sorted({r["placement"] for r in mine})
     return {
         "a worker starts": (bool(mine), len(mine)),
@@ -56,14 +68,21 @@ def landed_checks(rows, app, *, want):
 
 
 def fallback_checks(rows, app, *, refused):
-    """MC-02: a refusal moves the worker to another placement, with one intent per worker."""
-    mine = of_app(rows, app)
-    on_refused = [r["allocation_id"] for r in mine if r["placement"] == refused]
-    elsewhere = [r for r in mine if r["placement"] != refused]
+    """MC-02: a refusal moves the worker to another placement, with one intent for it.
+
+    The refusing placement keeps its refused attempts as `failed` rows (nothing created, no
+    slot held); it must create nothing.
+    """
+    created = workers_of(rows, app)
+    on_refused = [r["allocation_id"] for r in created if r["placement"] == refused]
+    elsewhere = [r for r in created if r["placement"] != refused]
     return {
         "the worker starts on another placement": (bool(elsewhere), len(elsewhere)),
-        "nothing is recorded on the refusing placement": (not on_refused, on_refused),
-        "one intent for the one worker": (len(mine) == 1, [r["allocation_id"] for r in mine]),
+        "the refusing placement creates nothing": (not on_refused, on_refused),
+        "one intent for the one worker": (
+            len(created) == 1,
+            [r["allocation_id"] for r in created],
+        ),
     }
 
 
@@ -83,17 +102,17 @@ def confined_checks(rows, app, allowed):
 def cap_checks(rows, app, caps_by_placement):
     """MC-04: no placement ever runs more of the app's workers at once than its cap.
 
-    A worker lives from its creation to its last update once terminated, or on to the end of
-    the run while it is still live.
+    A worker lives from its creation to its last update once it ended, or on to the end of the
+    run while it is still live; refused attempts are not workers.
     """
     over = {}
     for placement, cap in caps_by_placement.items():
         intervals = [
             (
                 when(r["created_at"]),
-                when(r["updated_at"]) if r["state"] == "terminated" else FOREVER,
+                when(r["updated_at"]) if r["state"] in ENDED else FOREVER,
             )
-            for r in of_app(rows, app)
+            for r in workers_of(rows, app)
             if r["placement"] == placement
         ]
         peak = peak_overlap(intervals)
@@ -106,12 +125,12 @@ def cap_checks(rows, app, caps_by_placement):
 
 
 def wait_for_workers(run, n, seconds):
-    """Wait until the app has at least n allocations in the ledger; return them."""
+    """Wait until the app has at least n created workers; return the whole ledger."""
     deadline = time.monotonic() + seconds + run.stack.boot_allowance_s
     while True:
-        mine = of_app(run.stack.allocations(), run.app)
-        if len(mine) >= n or time.monotonic() > deadline:
-            return mine
+        rows = run.stack.allocations()
+        if len(workers_of(rows, run.app)) >= n or time.monotonic() > deadline:
+            return rows
         time.sleep(2)
 
 
@@ -200,7 +219,7 @@ def mc04_caps_cooldown(run):
     refused_at = time.monotonic()
     try:
         run.deploy(warm=1, max_replicas=3)
-        first = wait_for_workers(run, 1, 120)
+        first = workers_of(wait_for_workers(run, 1, 120), run.app)
     finally:
         run.stack.refuse_placement(cheap, False)
     j.expect(
@@ -209,13 +228,13 @@ def mc04_caps_cooldown(run):
         [r["placement"] for r in first],
     )
     time.sleep(max(0, COOLDOWN_S + 15 - (time.monotonic() - refused_at)))
-    before = {r["allocation_id"] for r in of_app(run.stack.allocations(), run.app)}
+    before = {r["allocation_id"] for r in workers_of(run.stack.allocations(), run.app)}
     run.begin()
     # Three concurrent sessions need two more workers; after the cool-down the cheapest is used.
     run.load("load", sessions=9, concurrency=3, session_seconds=20, dial_timeout_s=600)
     run.end()
     rows = run.stack.allocations()
-    later = [r for r in of_app(rows, run.app) if r["allocation_id"] not in before]
+    later = [r for r in workers_of(rows, run.app) if r["allocation_id"] not in before]
     j.expect(
         "after the cool-down a new worker starts on the cheapest placement again",
         any(r["placement"] == cheap for r in later),
@@ -239,7 +258,7 @@ def mc05_artifact_identity(run):
     placement = run.stack.copy_placement
     run.deploy(warm=1, max_replicas=1, placement=providers_of(run, placement))
     revision = run.outcome["steps"]["deploy"]["revision"]
-    workers = wait_for_workers(run, 1, 600)
+    workers = workers_of(wait_for_workers(run, 1, 600), run.app)
     copy = run.stack.placement_copy(revision, placement)
     j.expect("the placement holds a copy of the revision", bool(copy), copy)
     for row in workers:
@@ -270,7 +289,7 @@ def mc06_pools(run):
     run.deploy(warm=cap_cheap + 1, max_replicas=cap_cheap + 1)
     rows = wait_for_workers(run, cap_cheap + 1, 240)
     pools = {}
-    for r in of_app(rows, run.app):
+    for r in workers_of(rows, run.app):
         pools[r["placement"]] = pools.get(r["placement"], 0) + 1
     run.outcome["pools"] = {"workers": pools, "prices": prices(run)}
     j.expect(
