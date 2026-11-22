@@ -81,6 +81,25 @@ def usage_over(fetch, start, end):
     return merge_usage(usage_over(fetch, start, middle), usage_over(fetch, middle, end))
 
 
+def unclean_load_recorded(error, report_path):
+    """Whether a load that exited with an error still saved a report to judge.
+
+    The generator exits non-zero when its usage reconciliation flags sessions or when the
+    usage read itself fails (R5 staging RS-04: HTTP 503 after a database failover); in both
+    cases the report is written, with the findings or `read_failed`, and the workload's checks
+    should judge it rather than stop.
+    """
+    if not Path(report_path).exists():
+        return False
+    if "usage reconciliation" in str(error):
+        return True
+    try:
+        usage = json.loads(Path(report_path).read_text()).get("usage") or {}
+    except (OSError, ValueError):
+        return False
+    return bool(usage.get("read_failed"))
+
+
 class Suite:
     """One signed-in tester and organization shared by every workload in a run."""
 
@@ -379,9 +398,7 @@ class Run:
                 timeout=3600,
             )
         except RuntimeError as error:
-            if not (
-                report_unclean and "usage reconciliation" in str(error) and report_path.exists()
-            ):
+            if not (report_unclean and unclean_load_recorded(error, report_path)):
                 raise
             self.outcome.setdefault("load_errors", []).append(str(error)[-300:])
         self.outcome.setdefault("load_reports", []).append(str(report_path))

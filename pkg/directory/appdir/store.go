@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/semaphoreinf/platform/pkg/pgpool"
 )
 
 var (
@@ -75,7 +76,7 @@ type Store struct{ pool *pgxpool.Pool }
 
 // Open connects and pings.
 func Open(ctx context.Context, dsn string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("appdir: open pool: %w", err)
 	}

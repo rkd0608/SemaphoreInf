@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/semaphoreinf/platform/pkg/pgpool"
 )
 
 // PgLedger implements Ledger backed by Postgres (ADR-005: the ONLY authority; schema in
@@ -32,7 +33,7 @@ type PgLedger struct {
 
 // NewPgLedger opens + pings a pool against dsn.
 func NewPgLedger(ctx context.Context, dsn string, ttl time.Duration) (*PgLedger, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}

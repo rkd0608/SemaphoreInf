@@ -80,3 +80,21 @@ def test_a_one_second_window_over_the_cap_is_reported():
     fetch, _ = fake_api([0.0005 * i for i in range(1100)])
     with pytest.raises(RuntimeError, match="more than 1000 sessions"):
         workloads.usage_over(fetch, T0, T0 + timedelta(seconds=1))
+
+
+def test_a_load_whose_usage_read_failed_is_recorded_not_raised(tmp_path):
+    # R5 staging RS-04: the client's usage read got HTTP 503 after the database failover; the
+    # report was saved with read_failed, but the workload stopped before its checks ran.
+    report = tmp_path / "load.json"
+    report.write_text('{"usage": {"read_failed": true, "missing": ["a"]}, "sessions": []}')
+    failed_read = RuntimeError(
+        "sema-app load --workload exited 1: sema-app: usage: organization API returned HTTP 503"
+    )
+    assert workloads.unclean_load_recorded(failed_read, report)
+    flagged = RuntimeError("sema-app load exited 1: usage reconciliation found 2 missing")
+    assert workloads.unclean_load_recorded(flagged, report)
+    other = RuntimeError("sema-app load exited 2: invalid workload")
+    clean = tmp_path / "clean.json"
+    clean.write_text('{"usage": {"matched": 3}, "sessions": []}')
+    assert not workloads.unclean_load_recorded(other, clean)
+    assert not workloads.unclean_load_recorded(failed_read, tmp_path / "absent.json")
