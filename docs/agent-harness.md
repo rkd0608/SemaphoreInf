@@ -100,7 +100,8 @@ python3 tools/agent_harness.py claim --handover ID --session ALTERNATE_SESSION_I
 `--agent claude` is the manual alternate-agent route and can be used by another coding tool. It does
 not launch Claude, transfer credentials or make Codex hooks run in that other tool. Do not start the
 alternate agent until the previous writer has released and stopped. Releasing an older stale packet
-does not repair it; prepare a fresh one while still owning the checkout.
+does not repair it; prepare a fresh one while still owning the checkout. A released manual
+packet can also be claimed by Codex with the default `--agent codex`.
 
 ## Duplicate protection and recovery
 
@@ -183,3 +184,32 @@ The [integrated local exact-worker proof](verification/local-runtime-secrets.md)
 local gate with a pinned image, prepared artifact, dummy secret, and durable startup reports.
 Use the current curated state and the next prerequisite-ready item in the blueprint. The context
 index retains historical GPU evidence and authorization boundaries.
+
+## Recovery diagnostics (2026-11-22)
+
+The guard accepts literal coordinator commands through `Bash`, `exec_command`, and
+`functions.exec_command`. While locked, `printenv CODEX_THREAD_ID` is also allowed;
+`status` returns `requesting_session`. Use that native ID literally in a claim.
+Shell substitutions and arbitrary environment reads remain refused.
+
+A stale checkout, budget or evidence is a terminal claim failure, not a registration
+wait. Only a registration/ownership refusal is retried during `--wait-seconds`.
+Never reset changed files or rewrite an immutable packet to force a claim through.
+
+If an operator has confirmed the previous writer released ownership, the owner is
+`null`, no launch is pending and resources are settled, the operator can explicitly
+recover the existing checkout despite stale packet files:
+
+```sh
+python3 tools/agent_harness.py recover --expected-owner none --successor NATIVE_THREAD_ID --confirm-stopped
+```
+
+This checks the owner under lock and retains resource and pending-launch refusals.
+It does not authorize cloud spending. Refresh changed evidence hashes in the curated
+state after reviewing the changes. If ownership is non-null, use its exact recorded ID
+and the stopped-writer recovery procedure above.
+
+During the 2026-11-22 incident the user removed the harness PreToolUse registration
+from `.codex/hooks.json`. It remains disabled pending explicit reactivation and trust;
+unit tests do not prove live app hook compatibility. Agents must still follow the
+single-writer protocol.

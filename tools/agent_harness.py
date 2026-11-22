@@ -421,9 +421,7 @@ def claim(root: Path, identity: str, session: str, agent: str = "codex") -> dict
             and control["owner"] == session
             and transfer.get("phase") in {"handed_off", "claimed"}
         )
-        released = (
-            agent == "claude" and transfer.get("phase") == "released" and control["owner"] is None
-        )
+        released = transfer.get("phase") == "released" and control["owner"] is None
         if transfer.get("id") != identity or not (allowed or released):
             raise HandoverError("successor_not_registered_or_another_writer_owns_checkout")
         if not (released and transfer.get("carry_cleanup")):
@@ -815,7 +813,13 @@ def hook(root: Path, event: dict) -> dict:
             ):
                 transfer["launch_called"] = True
                 return {}
-            if tool == "Bash" and control_command(root, event):
+            if tool in {"Bash", "exec_command", "functions.exec_command"} and (
+                control_command(root, event)
+                or event.get("tool_input", {}).get(
+                    "cmd", event.get("tool_input", {}).get("command")
+                )
+                == "printenv CODEX_THREAD_ID"
+            ):
                 return {}
         return {
             "hookSpecificOutput": {
@@ -892,6 +896,7 @@ def main() -> None:
         elif args.action == "status":
             with locked(root) as control:
                 result = dict(control)
+                result["requesting_session"] = args.session
                 try:
                     result["active_resources"] = recovery_resources(root)
                 except (HandoverError, OSError, ValueError, KeyError, TypeError):
@@ -905,12 +910,19 @@ def main() -> None:
                 try:
                     result = claim(root, args.handover, args.session, args.agent)
                     break
-                except HandoverError:
+                except HandoverError as exc:
+                    if str(exc) != "successor_not_registered_or_another_writer_owns_checkout":
+                        raise
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.25)
         elif args.action == "recover":
-            result = recover(root, args.expected_owner, args.successor or "", args.confirm_stopped)
+            result = recover(
+                root,
+                None if args.expected_owner == "none" else args.expected_owner,
+                args.successor or "",
+                args.confirm_stopped,
+            )
         elif args.action == "recover-current":
             result = recover(root, args.expected_owner, args.session, False, native=True)
         elif args.action == "settle-local":

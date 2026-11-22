@@ -641,3 +641,78 @@ def test_local_cleanup_receipt_settles_only_the_exact_registered_job(checkout):
     state["active_resources"] = [dict(job, owner="next-session", deadline="next-run")]
     state_path.write_text(json.dumps(state))
     assert harness.recovery_resources(checkout)[0]["id"] == job["id"]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "exec_command", "functions.exec_command"])
+def test_locked_shell_allows_only_literal_coordinator_and_session_lookup(checkout, tool):
+    packet = prepared(checkout)
+    harness.release(checkout, packet["id"], "source-session")
+
+    def invoke(command):
+        return harness.hook(
+            checkout,
+            event(
+                "PreToolUse", session_id="next-session", tool_name=tool, tool_input={"cmd": command}
+            ),
+        )
+
+    assert invoke("printenv CODEX_THREAD_ID") == {}
+    assert invoke("python3 tools/agent_harness.py status") == {}
+    command = (
+        f"python3 tools/agent_harness.py claim --handover {packet['id']} "
+        "--session next-session --wait-seconds 30"
+    )
+    assert invoke(command) == {}
+    for unsafe in [
+        "printenv",
+        "printenv CODEX_THREAD_ID; touch unsafe",
+        command.replace("next-session", "$CODEX_THREAD_ID"),
+        command.replace("next-session", "wrong-session"),
+    ]:
+        assert invoke(unsafe)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_released_packet_accepts_codex_manual_takeover(checkout):
+    packet = prepared(checkout)
+    harness.release(checkout, packet["id"], "source-session")
+    assert harness.claim(checkout, packet["id"], "next-session")["writer"] == "next-session"
+    with pytest.raises(harness.HandoverError):
+        harness.claim(checkout, packet["id"], "competing-session")
+
+
+def test_operator_recovery_of_ownerless_checkout_preserves_changes(checkout):
+    packet = prepared(checkout)
+    harness.release(checkout, packet["id"], "source-session")
+    path = checkout / "unfinished.py"
+    path.write_text("VALUE = 2\n")
+    with pytest.raises(harness.HandoverError, match="checkout_or_budget"):
+        harness.claim(checkout, packet["id"], "next-session")
+    with pytest.raises(harness.HandoverError, match="confirmed_stopped"):
+        harness.recover(checkout, None, "next-session", False)
+    assert harness.recover(checkout, None, "next-session", True)["writer"] == "next-session"
+    assert path.read_text() == "VALUE = 2\n"
+
+
+def test_stale_claim_fails_without_waiting_for_registration(checkout):
+    packet = prepared(checkout)
+    (checkout / "unfinished.py").write_text("VALUE = 2\n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(harness.__file__)),
+            "claim",
+            "--root",
+            str(checkout),
+            "--handover",
+            packet["id"],
+            "--session",
+            "next-session",
+            "--wait-seconds",
+            "30",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert "checkout_or_budget_changed_since_handover" in result.stderr
