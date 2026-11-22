@@ -476,6 +476,20 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     placement is asked directly), a Nebius-only revision that never spills to AWS, retirement
     from the dearer placement. Open: price from measured supply and latency; per-cluster gauges
     in fleet mode; a live two-cloud run.
+- [ ] **P22-B7 — HTTP-streaming apps and a non-voice model in R7** (user, 2026-11-22). R7 must
+  show the base tier runs any model, not only ones that suit our transports. Finding: ADR-056
+  promises WebSocket, WebRTC signalling **and HTTP streaming**, and `appspec` accepts
+  `"protocol": "http_stream"`, but the gateway refuses it (`ErrUnsupportedProtocol`,
+  `pkg/directory/appdir/gateway.go:146`), placement refuses it (`provider_capabilities.go:89`),
+  and no worker, load client or harness code implements it. Plan 18 had deferred it ("separate
+  later qualification"); spec validation accepting it was never reconciled. Most real servers
+  stream over HTTP: LLM servers (vLLM, SGLang, TGI, Ollama with OpenAI-compatible SSE), TTS
+  servers (Kokoro-FastAPI) and Triton's HTTP API. Proposed: build the HTTP-streaming
+  pass-through (Plan 18 CORE-03f), then add a third R7 model that differs in engine, modality
+  and transport: vLLM serving a small open LLM (about 1–2B parameters) streaming tokens over
+  HTTP on the L40S. Until it is built, either refuse `http_stream` at deploy with a clear
+  message or narrow the stated claim to WebSocket and WebRTC. Awaiting the user's choice
+  between building it and a third WebSocket model.
 
 ### C — Operations and hygiene
 
@@ -556,6 +570,14 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
 5. **D1** console screens.
 6. When the network allows and the user approves: one AWS GPU run, one Nebius CPU run, one
    Nebius L40S run, then the full journey.
+7. **R7 (user, 2026-11-22; [R7 plan](22-r7-plan.md)):** Nebius L40S first, because the AWS
+   us-east-1 G and VT quota is 0 (increase request `a524dafc3384493195e54fc4d3ba5637dXm80WC0`,
+   0 → 8 vCPU, pending); the AWS half (B2 AMI bake, L4) follows when it is granted and the row
+   stays partial until then. Fixtures: the GPU echo app (`apps/fixtures/gpu-echo`, built and
+   tested with a fake CUDA library), Speaches (realtime WebSocket speech-to-text, pinned by
+   digest, weights through B4) and, with **B7**, an HTTP-streaming LLM on vLLM. Order: one R7
+   pack, a scripted Nebius L40S image from it, the `r7` harness row and GPU-01..04 checks with a
+   simulated-GPU rehearsal, freeze, run.
 
 ## Later, not MVP
 
@@ -565,5 +587,10 @@ and latency; EC2 warm pools; more providers; capacity discovery (Plan 21 P21-6, 
 ## Open decisions
 
 - **Which smaller open voice model** is the MVP fixture: it must fit a 24 GB L4/A10G and a
-  48 GB L40S, start under two minutes, and be licensed for a demo.
+  48 GB L40S, start under two minutes, and be licensed for a demo. **R7 proposal (2026-11-22):**
+  Speaches (faster-whisper speech-to-text over a realtime WebSocket), pinned
+  `ghcr.io/speaches-ai/speaches@sha256:bd2ca473ada8cf2b4e0fd48cc4b5ba5622e42c55b6a2ddee4d03c5dfb7be9973`;
+  its start time and licence are still to check.
+- **B7:** build HTTP streaming for R7's third model, or run a third WebSocket model and narrow
+  the "any model" claim to WebSocket and WebRTC.
 - **ClickHouse in staging and production:** managed or one machine (at STAGE-01).

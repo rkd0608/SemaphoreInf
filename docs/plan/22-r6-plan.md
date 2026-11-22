@@ -219,8 +219,8 @@ pack that carries this logging.
 PutObject to `nebius-controller-artifacts-us-north1` (default or when-required checksums,
 SHA-256 content checksum, If-None-Match) and the real CopyBundle returned
 `400 QuotaLimitExceeded: Quota "storage.bucket.size.standard" limit exceeded: used 0 of 0`.
-The project's quota list shows no size allowance for any bucket class (us-north1 and
-eu-north1). The registry mirror with the controller SA tokens passes (mirror, delete, gone).
+The CLI quota listing carries no limit values at all (the console shows eu-north1 Standard at
+10 TiB), so it proves nothing about limits; the server's `used 0 of 0` is the evidence. The registry mirror with the controller SA tokens passes (mirror, delete, gone).
 Cleanup verified: the access key is deleted, no object versions remain, the image is gone.
 
 Fix: request a `storage.bucket.size.standard` allowance for us-north1 (a few GiB is ample),
