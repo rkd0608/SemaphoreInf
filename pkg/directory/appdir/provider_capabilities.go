@@ -86,7 +86,7 @@ func CheckPreparedPlacement(provider PreparedRevisionProvider, spec appspec.Spec
 		return fmt.Errorf("%w: WebRTC requires UDP ingress", ErrPlacementUnavailable)
 	case spec.Protocol == "webrtc" && spec.WebRTC == nil:
 		return fmt.Errorf("%w: WebRTC requires an app ICE port", ErrPlacementUnavailable)
-	case spec.Protocol != "websocket" && spec.Protocol != "webrtc":
+	case spec.Protocol != "websocket" && spec.Protocol != "webrtc" && spec.Protocol != "http_stream":
 		return fmt.Errorf("%w: unsupported prepared worker transport", ErrPlacementUnavailable)
 	}
 	if err := checkRevisionAllows(provider, spec); err != nil {

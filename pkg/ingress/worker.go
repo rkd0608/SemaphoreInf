@@ -55,6 +55,9 @@ func NewWorker(appPort int, serving ServingCheck) (*Worker, error) {
 			r.SetURL(upstream)
 			r.Out.Host = upstream.Host
 		},
+		// Flush after every write so a streaming response reaches the gateway as it is
+		// produced, without inspecting the app's content type (CORE-03f).
+		FlushInterval: -1,
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
 			refuse(rw, RefusalAppUnavailable, "app unavailable", http.StatusBadGateway)
 		},

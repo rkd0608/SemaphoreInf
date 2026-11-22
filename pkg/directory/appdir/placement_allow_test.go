@@ -84,3 +84,17 @@ func TestRevisionGPUAllowList(t *testing.T) {
 		t.Fatalf("count mismatch: %v", err)
 	}
 }
+
+// CORE-03f: a prepared worker may serve an HTTP-streaming revision; a transport the platform
+// does not implement is still refused before any reservation.
+func TestPreparedPlacementServesHTTPStreaming(t *testing.T) {
+	provider := &namedFake{
+		preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}, name: "nebius",
+	}
+	if err := CheckPreparedPlacement(provider, appspec.Spec{Protocol: "http_stream"}); err != nil {
+		t.Fatalf("http_stream revision refused: %v", err)
+	}
+	if err := CheckPreparedPlacement(provider, appspec.Spec{Protocol: "grpc"}); !errors.Is(err, ErrPlacementUnavailable) {
+		t.Fatalf("unsupported transport accepted: %v", err)
+	}
+}

@@ -142,8 +142,9 @@ func (g *Gateway) servingApp(ctx context.Context, tenant, app string) (AppRecord
 		return AppRecord{}, appspec.Spec{}, fmt.Errorf("app registry record invalid: %w", err)
 	}
 	// A WebRTC app's signaling is an opaque WebSocket on its path (CORE-03b); media never
-	// passes through the gateway.
-	if spec.Protocol != "websocket" && spec.Protocol != "webrtc" {
+	// passes through the gateway. An http_stream app is served by the streaming request
+	// route (CORE-03f); nothing about its bytes is parsed here either.
+	if spec.Protocol != "websocket" && spec.Protocol != "webrtc" && spec.Protocol != "http_stream" {
 		return AppRecord{}, appspec.Spec{}, appcontrol.ErrUnsupportedProtocol
 	}
 	return rec, spec, nil

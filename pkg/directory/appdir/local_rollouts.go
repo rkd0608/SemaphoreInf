@@ -23,11 +23,13 @@ type LocalRolloutDirectory struct {
 
 // ParseOrgSpec admits organization revisions. They run on dedicated prepared workers, which
 // support GPUs and any warm floor the spec allows. WebRTC revisions must declare their ICE UDP
-// port (appspec.ValidateHosted); their signaling is the app's WebSocket on its path.
+// port (appspec.ValidateHosted); their signaling is the app's WebSocket on its path. HTTP
+// streaming revisions are served by the streaming request route (CORE-03f).
 func ParseOrgSpec(app string, raw []byte) (appspec.Spec, error) {
 	spec, err := appspec.Parse(raw)
-	if err != nil || spec.Name != app || (spec.Protocol != "websocket" && spec.Protocol != "webrtc") {
-		return appspec.Spec{}, errors.New("appdir: organization apps require a valid WebSocket or WebRTC spec with a matching name")
+	if err != nil || spec.Name != app ||
+		(spec.Protocol != "websocket" && spec.Protocol != "webrtc" && spec.Protocol != "http_stream") {
+		return appspec.Spec{}, errors.New("appdir: organization apps require a valid WebSocket, WebRTC or HTTP-streaming spec with a matching name")
 	}
 	if err := spec.ValidateHosted(); err != nil {
 		return appspec.Spec{}, fmt.Errorf("appdir: %w", err)

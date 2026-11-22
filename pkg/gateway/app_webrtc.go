@@ -33,6 +33,7 @@ const (
 	routeWebRTCSignaling
 	routeResidentResume
 	routeWebRTCResume
+	routeStream
 )
 
 type appRoute struct {
@@ -43,8 +44,10 @@ type appRoute struct {
 // maxWebRTCCreateBody bounds the optional JSON object a client may send to the create route.
 const maxWebRTCCreateBody = 1024
 
-// parseAppRoute recognizes /v1/apps/{app}/sessions, /v1/apps/{app}/webrtc-sessions and
-// /v1/apps/{app}/webrtc-sessions/{session}/signaling with a 32-hex session ID.
+// parseAppRoute recognizes /v1/apps/{app}/sessions, /v1/apps/{app}/webrtc-sessions,
+// /v1/apps/{app}/webrtc-sessions/{session}/signaling and /stream with a 32-hex session ID.
+// /v1/apps/{app}/stream[/anything] is the HTTP-streaming request route (CORE-03f); the
+// suffix is the app's own path and is never parsed here.
 func parseAppRoute(path string) (appRoute, bool) {
 	rest, ok := strings.CutPrefix(path, "/v1/apps/")
 	if !ok {
@@ -65,6 +68,8 @@ func parseAppRoute(path string) (appRoute, bool) {
 		return appRoute{kind: routeWebRTCResume, app: parts[0], session: parts[2]}, true
 	case len(parts) == 4 && parts[1] == "sessions" && parts[3] == "resume" && appcontrol.ValidSessionID(parts[2]):
 		return appRoute{kind: routeResidentResume, app: parts[0], session: parts[2]}, true
+	case len(parts) >= 2 && parts[1] == "stream":
+		return appRoute{kind: routeStream, app: parts[0]}, true
 	}
 	return appRoute{}, false
 }

@@ -3,13 +3,11 @@ package appdir
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -42,8 +40,8 @@ func TestOrgRevisionsRequireTheWebRTCSection(t *testing.T) {
 		t.Fatalf("webrtc revision without section: %v", err)
 	}
 	_, stream := echoSpecAs(t, "http_stream", nil)
-	if _, err := ParseLocalOrgSpec("echo", stream); err == nil {
-		t.Fatal("http_stream revision accepted")
+	if spec, err := ParseLocalOrgSpec("echo", stream); err != nil || spec.Protocol != "http_stream" {
+		t.Fatalf("http_stream revision: %v", err)
 	}
 	_, websocket := echoSpecAs(t, "websocket", nil)
 	if _, err := ParseLocalOrgSpec("echo", websocket); err != nil {
@@ -101,7 +99,13 @@ func TestPgGatewayAdmitsWebRTCSignaling(t *testing.T) {
 	if err := g.Release(ctx, lease, "client_closed", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Acquire(ctx, tenant, "stream"); !errors.Is(err, appcontrol.ErrUnsupportedProtocol) {
-		t.Fatalf("http_stream admitted: %v", err)
+	// CORE-03f: the durable gateway now admits an HTTP-streaming app's lease like any opaque
+	// session; the streaming request route in pkg/gateway serves it.
+	streamLease, err := g.Acquire(ctx, tenant, "stream")
+	if err != nil || streamLease.ReplicaID != "stream-replica:1" {
+		t.Fatalf("http_stream lease %+v %v", streamLease, err)
+	}
+	if err := g.Release(ctx, streamLease, "closed", true); err != nil {
+		t.Fatal(err)
 	}
 }

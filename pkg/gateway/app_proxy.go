@@ -247,6 +247,10 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveWebRTCAdmission(ctx, w, r, route)
 		return
 	}
+	if route.kind == routeStream {
+		p.serveStream(ctx, w, r, route)
+		return
+	}
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
@@ -789,6 +793,9 @@ type upstreamFailure struct {
 	stage   string
 	// suspect is the fixed reason when the dial never reached the app; empty otherwise.
 	suspect string
+	// reason, when set, is the release reason for a failure with its own platform code
+	// (a streaming request body that exceeded the bound).
+	reason string
 }
 
 const (
