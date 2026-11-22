@@ -111,8 +111,15 @@ shared with the API), object-store keys under the placement's `credentials_env` 
 - **Catalog:** `staging_nebius.fleet_catalog` builds the two-placement catalog; a shared fixture
   (`infra/validation/testdata/staging-fleet-catalog.json`) is pinned by the Python test and read
   by the controller in `TestStagingFleetCatalogFixture`.
-- Open: wiring into the run (boot, bootstrap, teardown, freeze), MC-05 target reads, and the
-  Nebius worker image build run.
+- **Wired into the run (9ebebf9):** `staging_freeze.py --suite --nebius <ids.json>` checks every
+  Nebius reference read-only and pins it; boot creates the group and key (IDs saved as they
+  appear) and hands the hosts a digest-pinned catalog plus the `nebius-runtime` SecureString; the
+  host bootstrap starts the controller as a fleet and gives the API its Nebius verifier (tested
+  by running the bootstrap's own Python); teardown, after AWS is destroyed, deletes the run's
+  Nebius VMs, disks, key and group and lists them again.
+- Open: the staging target's placement reads for MC-01..06 (allocations per placement, MC-05's
+  copy and running-image reads); a real refusal for MC-02/MC-04 on staging; the Nebius worker
+  image build run (its image ID goes into the `--nebius` file).
 
 ## Decisions (user, 2026-11-22: the four recommendations below)
 
