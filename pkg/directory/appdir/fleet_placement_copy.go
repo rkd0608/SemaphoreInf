@@ -25,6 +25,9 @@ const placementCopyTimeout = 2 * time.Hour
 // errPlacementCopyPending is the placement block reason while a copy is missing or running.
 var errPlacementCopyPending = fmt.Errorf("%w: artifact copy to the placement is not ready", ErrPlacementUnavailable)
 
+// errPlacementCopyRefused is the client-facing cause when a placement store refused a copy.
+var errPlacementCopyRefused = errors.New("placement store did not accept the copy")
+
 // placementTarget reads what a revision's copy to one placement must contain. ok is false when
 // the revision has no artifact bundle, so nothing needs copying.
 func (s *Store) placementTarget(ctx context.Context, revision, placement, provider string) (PlacementTarget, bool, error) {
@@ -99,12 +102,21 @@ func (f *Fleet) placementReady(ctx context.Context, pl Placement, revision strin
 		unlock := f.lockPlacementStore(pl.Name)
 		defer unlock()
 		report, err := store.PreparePlacementArtifacts(copyCtx, map[string]PlacementStore{pl.Name: pl.Artifacts}, revision, []PlacementTarget{target})
+		// The block reason reaches the organization; the store's own cause stays in this log.
+		blockReason := err
 		if err == nil && len(report.Missing) > 0 {
-			err = errors.New("placement store did not accept the copy")
+			err, blockReason = report.Failure(pl.Name), errPlacementCopyRefused
 		}
 		if err != nil {
 			f.Logger.Warn("placement artifact copy failed", "placement", pl.Name, "revision", revision, "error", err)
+			// A running copy is a normal wait; only a failed one is a placement block.
+			blockCtx := context.WithoutCancel(copyCtx)
+			pl.Allocator.notePlacementBlock(blockCtx, target.Organization, target.App, revision,
+				fmt.Errorf("placement %s artifact copy: %w", pl.Name, blockReason))
 			return
+		}
+		if err := pl.Allocator.clearPlacementBlock(copyCtx, revision); err != nil {
+			f.Logger.Debug("clear placement block", "placement", pl.Name, "revision", revision, "error", err)
 		}
 		f.Logger.Info("placement artifact copy recorded", "placement", pl.Name, "revision", revision)
 	})

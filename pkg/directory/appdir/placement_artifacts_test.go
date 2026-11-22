@@ -94,6 +94,26 @@ func TestPgPreparePlacementArtifactsReportsMissingPlacements(t *testing.T) {
 	if err != nil || len(report.Missing) != 1 || len(report.Copied) != 0 {
 		t.Fatalf("refused copy: %+v %v", report, err)
 	}
+	if cause := report.Failure("nebius-l40s"); !strings.Contains(cause.Error(), "no object reference") {
+		t.Fatalf("refused copy cause: %v", cause)
+	}
+	// The store's own error is kept for the operator log (R6 s5-20261122-1526-cecc lost it).
+	refused := errors.New("copy bundle to nebius-l40s: PutObject: 501 NotImplemented")
+	failing := &failingPlacementStore{err: refused}
+	report, err = f.PreparePlacementArtifacts(ctx, map[string]PlacementStore{"nebius-l40s": failing}, "rev_cost_1",
+		[]PlacementTarget{{Placement: "nebius-l40s", Provider: "nebius", ArtifactSHA256: "sha256:aa", ImageDigest: "sha256:11"}})
+	if err != nil || len(report.Missing) != 1 || !errors.Is(report.Failure("nebius-l40s"), refused) {
+		t.Fatalf("store error: %+v %v", report, err)
+	}
+	if report.Failure("aws-l4").Error() != "placement store did not accept the copy" {
+		t.Fatal("a placement without a recorded cause needs the generic refusal")
+	}
+}
+
+type failingPlacementStore struct{ err error }
+
+func (f *failingPlacementStore) Copy(context.Context, PlacementTarget) (PlacementCopyResult, error) {
+	return PlacementCopyResult{}, f.err
 }
 
 func TestPgPlacementArtifactRecordToleratesASameIdentityRace(t *testing.T) {

@@ -148,6 +148,9 @@ class Target(Protocol):
     def integrity(self) -> dict:
         """Open sessions, held slots and doubly owned resources (operator read)."""
 
+    def placement_copy_of(self, allocation: str) -> dict:
+        """The catalog placement and copy for one worker (operator read)."""
+
     def allocations(self) -> list[dict]:
         """The cluster's allocation ledger, with each allocation's release reason."""
 

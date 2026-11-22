@@ -60,6 +60,20 @@ def nebius_cli(*args, timeout=180):
 # -- catalog --------------------------------------------------------------------------------
 
 
+def artifact_store(nebius):
+    """Where the placement's artifact bucket lives: its project and region.
+
+    By default the workers' own; an optional "store" block names another (R6 2026-11-22: the
+    us-north1 project has no bucket-size quota, so its workers read from the eu-north1 bucket).
+    """
+    store = nebius.get("store") or {}
+    return {
+        "project": store.get("project", nebius["project"]),
+        "region": store.get("region", nebius["region"]),
+        "bucket": nebius["bucket"],
+    }
+
+
 def registry_repository(nebius):
     """The Nebius registry repository the controller mirrors revisions into."""
     registry = nebius["registry"].removeprefix("registry-")
@@ -74,6 +88,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
     """
     billing = {"increment_seconds": 1, "minimum_seconds": 60}
     no_gpu = {"type": "", "count": 0}
+    store = artifact_store(nebius)
     catalog = {
         "profiles": [
             {
@@ -108,9 +123,9 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                 "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
                 "max_allocations": nebius["cap"],
                 "artifacts": {
-                    "endpoint": f"https://storage.{nebius['region']}.nebius.cloud",
-                    "region": nebius["region"],
-                    "bucket": nebius["bucket"],
+                    "endpoint": f"https://storage.{store['region']}.nebius.cloud",
+                    "region": store["region"],
+                    "bucket": store["bucket"],
                     "credentials_env": NEBIUS_STORE_ENV,
                     "registry": {
                         "repository": registry_repository(nebius),
@@ -183,7 +198,8 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
 def create_run_access_key(cli, *, nebius, run_id, expires_at: datetime):
     """Create the run's object-store key for the controller's service account.
 
-    It expires at the run's deadline, so a run that never reaches teardown still loses it.
+    It is made in the artifact bucket's project, and expires at the run's deadline, so a run
+    that never reaches teardown still loses it.
     Returns its ID, access key ID and secret (kept in memory, delivered by SSM SecureString).
     """
     answer = cli(
@@ -192,7 +208,7 @@ def create_run_access_key(cli, *, nebius, run_id, expires_at: datetime):
         "access-key",
         "create",
         "--parent-id",
-        nebius["project"],
+        artifact_store(nebius)["project"],
         "--account-service-account-id",
         nebius["controller_service_account"],
         "--expires-at",
@@ -491,6 +507,9 @@ REFUSING_PATTERNS = {
 }
 
 
+STORE_PATTERNS = {key: INPUT_PATTERNS[key] for key in ("project", "region")}
+
+
 def validate_inputs(nebius):
     """Refuse a Nebius placement whose frozen inputs are malformed (no network calls).
 
@@ -498,8 +517,15 @@ def validate_inputs(nebius):
     "refusing" block names a zero-quota region for a placement that always refuses.
     """
     expected = set(INPUT_PATTERNS) | set(INPUT_INTEGERS)
-    if set(nebius) - {"refusing"} != expected:
-        raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing)")
+    if set(nebius) - {"refusing", "store"} != expected:
+        raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing, store)")
+    store = nebius.get("store")
+    if store is not None:
+        if not isinstance(store, dict) or set(store) != set(STORE_PATTERNS):
+            raise ValueError(f"store inputs must be exactly {sorted(STORE_PATTERNS)}")
+        for key, pattern in STORE_PATTERNS.items():
+            if not isinstance(store[key], str) or not re.fullmatch(pattern, store[key]):
+                raise ValueError(f"invalid store {key}")
     refusing = nebius.get("refusing")
     if refusing is not None:
         if set(refusing) != set(REFUSING_PATTERNS):
@@ -576,7 +602,7 @@ def verify_inputs(cli, nebius, *, tenant=None):
     project = read("iam", "v2", "project", "get", "--id", nebius["project"])
     if project.get("spec", {}).get("region") != nebius["region"]:
         raise ValueError("the Nebius project is not in the frozen region")
-    if project.get("status", {}).get("container_state") != "ACTIVE":
+    if project.get("status", {}).get("project_state") != "ACTIVE":
         raise ValueError("the Nebius project is not active")
     subnet = read("vpc", "subnet", "get", "--id", nebius["subnet"])
     if subnet.get("spec", {}).get("network_id") != nebius["network"]:
@@ -587,9 +613,17 @@ def verify_inputs(cli, nebius, *, tenant=None):
     for key in ("worker_service_account", "controller_service_account"):
         read("iam", "service-account", "get", "--id", nebius[key])
     read("registry", "get", "--id", nebius["registry"])
-    buckets = read("storage", "bucket", "list", "--parent-id", nebius["project"]).get("items", [])
-    if not any(b.get("metadata", {}).get("name") == nebius["bucket"] for b in buckets):
-        raise ValueError("the Nebius artifact bucket does not exist in the project")
+    store = artifact_store(nebius)
+    if store["project"] != nebius["project"]:
+        owner = read("iam", "v2", "project", "get", "--id", store["project"])
+        if owner.get("spec", {}).get("region") != store["region"]:
+            raise ValueError("the artifact store project is not in the frozen store region")
+    buckets = read("storage", "bucket", "list", "--parent-id", store["project"]).get("items", [])
+    named = [b for b in buckets if b.get("metadata", {}).get("name") == store["bucket"]]
+    if not named:
+        raise ValueError("the Nebius artifact bucket does not exist in its project")
+    if named[0].get("spec", {}).get("versioning_policy") != "ENABLED":
+        raise ValueError("the Nebius artifact bucket must keep object versions")
     if nebius.get("refusing"):
         verify_refusing(cli, nebius["refusing"], tenant=tenant)
 

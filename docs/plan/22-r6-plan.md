@@ -59,7 +59,8 @@ lists what exists, what is missing and the decisions needed. Nothing here author
    - MC-06: warm floors and pools per placement are observable through the operator reads
      (OBS); pricing by measured supply is recorded, not gated.
 9. Local rehearsal with two placements (two Docker profiles in one fleet, one forced to refuse),
-   so MC-01..04 run before any spend; MC-05 needs the real Nebius registry.
+   so MC-01..05 run before any spend; staging MC-05 still uses the real Nebius registry and
+   object store.
 
 ## Progress
 
@@ -68,9 +69,17 @@ lists what exists, what is missing and the decisions needed. Nothing here author
   capacity refusal; `cmd/sema-app/local_catalog.go`, tested). The local stack starts a two-
   placement fleet (`aws-sim` 23000, `nebius-sim` 30000 µ$/h, cap 2 each) when a selected
   workload needs placements; allocations carry their placement. Workloads MC-01..06
-  (`infra/localstack/multicloud.py`, row `r6`) with pure checks tested; MC-05 needs a target with
-  placement copies (staging). Not yet rehearsed: waiting for R5 to finish, since a busy local
-  stack could disturb R5's client-side timing.
+  (`infra/localstack/multicloud.py`, row `r6`) with pure checks tested.
+- 2026-11-22, local MC-05 runs through MinIO: `nebius-sim` keeps a second versioned MinIO bucket
+  (`sema-local-artifacts-nebius`) and its own repository (`127.0.0.1:5001/local-nebius/websocket`)
+  in the local registry. The API routes its worker grants to that store and the controller copies
+  the bundle and image there, so the same placement-copy path as staging is rehearsed without
+  Nebius. Rehearsal `20261122-1250-531a` (after `20261122-1240-f125` exposed both defects):
+  MC-01 7/7, MC-02 8/8, MC-03 7/7, MC-04 8/8, MC-05 8/8, MC-06 6/6, teardown verified.
+- 2026-11-22, two fixes from the MinIO rehearsal: a placement artifact copy still running is a
+  startup wait, not a placement block (the CLI failed MC-02 while the copy was pending; only a
+  failed copy now records a block, and a successful copy clears it), and the real-worker MinIO
+  fixture applies migrations 0067/0068/0070/0071, so its new placement-copy read passes.
 - Staging gaps 1-4, 7 wait until R5 finishes: the running suite reads `infra/staging/*.sh` at
   role startup.
 
@@ -124,9 +133,9 @@ shared with the API), object-store keys under the placement's `credentials_env` 
   2 minutes apart, MC-01/MC-06 ignore it. The operator ledger names each worker's
   `catalog_placement` and `running_image`; `GET /v1/operator/allocations/{id}/placement-copy`
   gives MC-05 the copy. The staging target reads the ledger per placement cluster.
-- Open: a local R6 rehearsal of the reworked MC workloads (needs a sign-in approval), and the
-  Nebius worker image build run in us-north1 (its image ID goes into the `--nebius` file), then
-  the R6 freeze and approved run.
+- Open: the Nebius worker image build run in us-north1 (its image ID goes into the `--nebius`
+  file), then the R6 freeze and approved run. The local rehearsal is complete
+  (`20261122-1250-531a`).
 
 ## Quota finding (2026-11-22, read-only `nebius quotas quota-allowance list`)
 
@@ -183,3 +192,56 @@ is a follow-up. eu-north1 (CPU quota 0) becomes the real refusing placement for 
 
 Staging as for R4 (about 1.5 h) plus Nebius CPU VMs for minutes at a time; the Nebius share is
 cents. The image build run is one small VM for well under an hour.
+
+## Run s5-20261122-1526-cecc: copy refusal diagnosis (2026-11-22, Claude)
+
+Teardown verified empty. All six MC workloads failed on `placement nebius-cpu artifact copy:
+placement store did not accept the copy`. The store's own error was lost:
+`PreparePlacementArtifacts` reported the placement missing without keeping `Copy`'s error, and
+the controller host is gone. Now the report keeps each cause for the controller's
+`placement artifact copy failed` warning (the organization-facing block reason stays generic),
+and the harness appends those controller lines to the workload error.
+
+Read-only: bucket `nebius-controller-artifacts-us-north1` is ACTIVE, versioning ENABLED,
+endpoint `storage.us-north1.nebius.cloud` (matches the catalog). Unconfirmed candidates:
+1. SDK s3 v1.114 over HTTPS sends aws-chunked trailing checksums on PutObject; the local
+   MinIO rehearsal is plain HTTP and never exercised that path.
+2. Conditional writes (`If-None-Match: *`) on receipts and blob receipts.
+3. The image mirror: ECR read or the push to `cr.us-north1.nebius.cloud/<registry>/apps`.
+
+Next: a user-approved Nebius-only probe (short-lived access key, a tiny bundle copy and image
+mirror against the real bucket and registry, then delete), or a re-frozen R6 rerun with a new
+pack that carries this logging.
+
+### Live probe nebius-copy-probe-20261122-174256 (user approved): cause confirmed
+
+`infra/validation/nebius_copy_probe.py` against the real us-north1 bucket and registry. Every
+PutObject to `nebius-controller-artifacts-us-north1` (default or when-required checksums,
+SHA-256 content checksum, If-None-Match) and the real CopyBundle returned
+`400 QuotaLimitExceeded: Quota "storage.bucket.size.standard" limit exceeded: used 0 of 0`.
+The project's quota list shows no size allowance for any bucket class (us-north1 and
+eu-north1). The registry mirror with the controller SA tokens passes (mirror, delete, gone).
+Cleanup verified: the access key is deleted, no object versions remain, the image is gone.
+
+Fix: request a `storage.bucket.size.standard` allowance for us-north1 (a few GiB is ample),
+rerun the probe until all 11 object steps pass, then build a new pack and re-freeze R6.
+
+### Decision (user, 2026-11-22): eu-north1 bucket for the us-north1 workers
+
+The us-north1 project has no bucket-size allowance; eu-north1 has 10 TiB of Standard storage.
+The Nebius CPU workers and their registry stay in us-north1 (eu-north1 has no CPU quota and is
+the refusing placement); their artifact store is the existing versioned eu-north1 bucket
+`nebius-controller-artifacts` (`storagebucket-e006817520001626669047`, project
+`project-e00grpdppr00rfn67esey8`). The run inputs gain `store: {project, region}`; the
+per-run access key is made in that project. The split costs one cross-region bundle download
+per worker boot; sessions never read the bucket. Inputs `dist/r6-session.XEf6El/nebius-r6d.json`
+pass the read-only freeze checks. Next: the live probe against that bucket, then a new pack and
+a re-frozen plan.
+
+### Probe nebius-copy-probe-20261122-175846: eu-north1 store passes
+
+Against `nebius-controller-artifacts` (eu-north1) with `nebius-r6d.json`: all 11 object steps
+pass (default and when-required checksums, SHA-256 content checksum, If-None-Match and its
+412 on overwrite, a real CopyBundle with either client), and the us-north1 registry mirror
+passes. The default S3 client needs no change. Cleanup verified (access key deleted, no
+object versions, probe image gone). Next: a new pack and a re-frozen R6 plan.

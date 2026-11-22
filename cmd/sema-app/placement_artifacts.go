@@ -96,6 +96,10 @@ func (c catalogArtifactStore) validate() error {
 
 // placementImageMirror builds the registry mirror for a placement from its own credentials.
 func placementImageMirror(r *catalogImageRegistry, provider string) (*imagemirror.Mirror, error) {
+	source, err := ecrSourceAuth()
+	if err != nil {
+		return nil, err
+	}
 	if r.Auth == registryAuthNebiusServiceAccount {
 		if provider != "nebius" {
 			return nil, errors.New("only a Nebius placement may use the Nebius service account for its registry")
@@ -104,14 +108,16 @@ func placementImageMirror(r *catalogImageRegistry, provider string) (*imagemirro
 		if err != nil {
 			return nil, err
 		}
-		return imagemirror.New(imagemirror.Config{Target: r.Repository, TargetAuth: nebiusprov.RegistryTokenAuth{Source: tokens}})
+		return imagemirror.New(imagemirror.Config{
+			SourceAuth: source, Target: r.Repository, TargetAuth: nebiusprov.RegistryTokenAuth{Source: tokens},
+		})
 	}
 	user, password := os.Getenv(r.CredentialsEnv+"_USERNAME"), os.Getenv(r.CredentialsEnv+"_PASSWORD")
 	if user == "" || password == "" {
 		return nil, fmt.Errorf("placement registry requires process-only %s_USERNAME and %s_PASSWORD", r.CredentialsEnv, r.CredentialsEnv)
 	}
 	return imagemirror.New(imagemirror.Config{
-		Target: r.Repository, TargetAuth: &authn.Basic{Username: user, Password: password},
+		SourceAuth: source, Target: r.Repository, TargetAuth: &authn.Basic{Username: user, Password: password},
 	})
 }
 

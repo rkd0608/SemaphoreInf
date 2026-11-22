@@ -183,6 +183,14 @@ else:
     price = settings["instance_hourly_cost_micros"]
     require(type(price) is int and price > 0, "worker hourly price")
     values["SEMA_EC2_LAUNCHER_CREDENTIALS"] = "instance-role"
+    # A fleet controller reads the platform bundle and mirrors images for placement copies.
+    values.update({
+        "SEMA_ARTIFACT_S3_BUCKET": environ["BUCKET"],
+        "SEMA_ARTIFACT_S3_REGION": environ["REGION"],
+        "SEMA_ARTIFACT_S3_ENDPOINT": f"https://s3.{environ['REGION']}.amazonaws.com",
+        "SEMA_ARTIFACT_S3_CREDENTIALS": "instance-role",
+        "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
+    })
     if fleet is None:
         command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
                    f" --max-allocations 2 --instance-hourly-cost-micros {price}")

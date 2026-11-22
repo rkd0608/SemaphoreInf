@@ -73,6 +73,29 @@ type PlacementStore interface {
 type PreparePlacementReport struct {
 	Copied  []PlacementArtifact `json:"copied"`
 	Missing []string            `json:"missing,omitempty"`
+	// Failures holds why each missing placement's store refused the copy. It is for operator
+	// logs only: store errors name endpoints and buckets, so it is never sent to clients.
+	Failures map[string]error `json:"-"`
+}
+
+// Failure returns why one placement is missing: its store's error, or a generic refusal.
+func (r PreparePlacementReport) Failure(placement string) error {
+	if err := r.Failures[placement]; err != nil {
+		return err
+	}
+	return errors.New("placement store did not accept the copy")
+}
+
+// withFailure returns the report with one more missing placement and its cause.
+func (r PreparePlacementReport) withFailure(placement string, cause error) PreparePlacementReport {
+	failures := make(map[string]error, len(r.Failures)+1)
+	for k, v := range r.Failures {
+		failures[k] = v
+	}
+	failures[placement] = cause
+	r.Failures = failures
+	r.Missing = append(append([]string(nil), r.Missing...), placement)
+	return r
 }
 
 // PreparePlacementArtifacts copies the revision once per allowed placement. A placement whose
@@ -109,8 +132,8 @@ func (s *Store) PreparePlacementArtifacts(ctx context.Context, stores map[string
 			continue
 		}
 		ref, err := store.Copy(ctx, target)
-		if err != nil || ref.ObjectRef == "" || (ref.ImageRef != "" && !strings.HasSuffix(ref.ImageRef, "@"+target.ImageDigest)) {
-			report.Missing = append(report.Missing, target.Placement)
+		if cause := copyRefusal(ref, err, target); cause != nil {
+			report = report.withFailure(target.Placement, cause)
 			continue
 		}
 		recorded, err := s.recordPlacementArtifact(ctx, revision, target, ref)
@@ -120,6 +143,19 @@ func (s *Store) PreparePlacementArtifacts(ctx context.Context, stores map[string
 		report.Copied = append(report.Copied, recorded)
 	}
 	return report, nil
+}
+
+// copyRefusal returns why a store's copy result is unusable, or nil when it may be recorded.
+func copyRefusal(ref PlacementCopyResult, err error, target PlacementTarget) error {
+	switch {
+	case err != nil:
+		return err
+	case ref.ObjectRef == "":
+		return errors.New("placement store returned no object reference")
+	case ref.ImageRef != "" && !strings.HasSuffix(ref.ImageRef, "@"+target.ImageDigest):
+		return fmt.Errorf("placement store mirrored image %q, not digest %s", ref.ImageRef, target.ImageDigest)
+	}
+	return nil
 }
 
 func (s *Store) placementArtifact(ctx context.Context, revision, placement string) (PlacementArtifact, bool, error) {

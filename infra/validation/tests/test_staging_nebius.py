@@ -361,8 +361,9 @@ class ReadOnlyProject:
 
     KINDS = ("project", "subnet", "image", "service-account", "bucket", "registry")
 
-    def __init__(self, **broken):
-        self.broken, self.calls = broken, []
+    def __init__(self, versioning="ENABLED", bucket=None, **broken):
+        self.broken, self.calls, self.versioning = broken, [], versioning
+        self.bucket = bucket or NEBIUS["bucket"]
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -371,13 +372,17 @@ class ReadOnlyProject:
         if self.broken.get(kind):
             raise sn.NebiusNotFound(kind)
         if kind == "project":
-            return {"spec": {"region": "us-north1"}, "status": {"container_state": "ACTIVE"}}
+            region = "eu-north1" if args[-1] == STORE["project"] else "us-north1"
+            return {"spec": {"region": region}, "status": {"project_state": "ACTIVE"}}
         if kind == "subnet":
             return {"spec": {"network_id": NEBIUS["network"]}}
         if kind == "image":
             return {"status": {"state": "READY"}}
         if kind == "bucket":
-            return {"items": [{"metadata": {"name": NEBIUS["bucket"]}}]}
+            item = {"metadata": {"name": self.bucket}, "spec": {}}
+            if self.versioning:
+                item["spec"]["versioning_policy"] = self.versioning
+            return {"items": [item]}
         return {"metadata": {"id": args[-1]}}
 
 
@@ -455,7 +460,7 @@ def test_the_refusing_inputs_are_checked_and_its_quota_must_stay_below_the_prese
                     ]
                 }
             if "project" in args and REFUSING["project"] in args:
-                return {"spec": {"region": "eu-north1"}, "status": {"container_state": "ACTIVE"}}
+                return {"spec": {"region": "eu-north1"}, "status": {"project_state": "ACTIVE"}}
             if "subnet" in args and REFUSING["subnet"] in args:
                 return {"spec": {"network_id": REFUSING["network"]}}
             return super().__call__(*args)
@@ -483,3 +488,63 @@ def test_the_targets_placement_table_matches_the_catalog():
         "aws-cpu",
         "nebius-cpu",
     }
+
+
+# R6 2026-11-22: the us-north1 project has no bucket-size quota, so its workers read from a
+# bucket in the eu-north1 project (probe nebius-copy-probe-20261122-174256).
+STORE = {"project": "project-e00grpdppr00rfn67esey8", "region": "eu-north1"}
+STORE_BUCKET = "nebius-controller-artifacts"
+
+
+def with_store():
+    return {**frozen_inputs(), "bucket": STORE_BUCKET, "store": dict(STORE)}
+
+
+def test_the_artifact_store_defaults_to_the_workers_project_and_region():
+    assert sn.artifact_store(frozen_inputs()) == {
+        "project": NEBIUS["project"],
+        "region": NEBIUS["region"],
+        "bucket": NEBIUS["bucket"],
+    }
+
+
+def test_a_separate_store_sets_the_catalog_endpoint_and_the_run_keys_project():
+    inputs = with_store()
+    sn.validate_inputs(inputs)
+    assert sn.artifact_store(inputs) == {**STORE, "bucket": "nebius-controller-artifacts"}
+    cli = FakeNebius()
+    sn.create_run_access_key(
+        cli, nebius=inputs, run_id="s5-test", expires_at=datetime(2026, 11, 22, 16, tzinfo=UTC)
+    )
+    create = cli.calls[0]
+    assert create[create.index("--parent-id") + 1] == STORE["project"]
+
+
+def test_a_separate_store_is_checked_in_its_own_project_and_must_be_versioned():
+    cli = ReadOnlyProject(bucket=STORE_BUCKET)
+    sn.verify_inputs(cli, with_store())
+    lists = [c for c in cli.calls if "bucket" in c]
+    assert lists and all(c[c.index("--parent-id") + 1] == STORE["project"] for c in lists)
+    with pytest.raises(ValueError, match="versions"):
+        sn.verify_inputs(ReadOnlyProject(versioning="SUSPENDED", bucket=STORE_BUCKET), with_store())
+    wrong_region = {**with_store(), "store": {**STORE, "region": "us-north1"}}
+    with pytest.raises(ValueError, match="store region"):
+        sn.verify_inputs(ReadOnlyProject(bucket=STORE_BUCKET), wrong_region)
+
+
+def test_store_inputs_are_exact():
+    for bad in ({"project": STORE["project"]}, {**STORE, "bucket": "x"}, {**STORE, "region": "EU"}):
+        with pytest.raises(ValueError):
+            sn.validate_inputs({**frozen_inputs(), "store": bad})
+
+
+def test_the_catalog_points_nebius_workers_at_a_separate_store():
+    inputs = {**NEBIUS, "bucket": "nebius-controller-artifacts", "store": STORE}
+    built = sn.fleet_catalog(aws=AWS, nebius=inputs, **WORKER)
+    nebius = {p["name"]: p for p in built["profiles"]}[sn.NEBIUS_PROFILE]
+    assert nebius["artifacts"]["endpoint"] == "https://storage.eu-north1.nebius.cloud"
+    assert nebius["artifacts"]["region"] == "eu-north1"
+    assert nebius["artifacts"]["bucket"] == "nebius-controller-artifacts"
+    # The workers, their registry and their project stay in us-north1.
+    assert nebius["config"]["region"] == "us-north1"
+    assert nebius["artifacts"]["registry"]["repository"].startswith("cr.us-north1.")

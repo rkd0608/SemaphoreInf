@@ -27,6 +27,8 @@ from resilience_faults import RESILIENCE_WORKLOADS
 from target import Unsupported, require
 
 ECHO_TAG = "local-echo-tag"
+# The controller's warning when a placement store refuses an artifact copy (with its cause).
+COPY_FAILURE_LOG = "placement artifact copy failed"
 SUITE = [
     "cold-start",
     "ramp",
@@ -358,12 +360,31 @@ class Run:
                 raise RuntimeError(f"{self.app} reported worker failures: {failures[:3]}")
             blocked = runtime.get("placement_blocked")
             if blocked:
-                raise RuntimeError(f"{self.app} cannot be placed: {blocked['reason']}")
+                raise RuntimeError(
+                    f"{self.app} cannot be placed: {blocked['reason']}"
+                    + self.copy_failure_detail(blocked["reason"])
+                )
             if status.get("available_slots", 0) >= slots:
                 return status
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{self.app} did not reach {slots} slots in {timeout}s")
             time.sleep(2)
+
+    def copy_failure_detail(self, reason):
+        """The controller's own cause for a refused artifact copy, for the run record.
+
+        The client-facing reason never names the placement store's error; the controller logs
+        it. Reading it here keeps it after teardown (R6 s5-20261122-1526-cecc lost it).
+        """
+        if "artifact copy" not in reason:
+            return ""
+        try:
+            lines = self.stack.log_matches(caps.CONTROLLER, COPY_FAILURE_LOG)
+        except Exception as exc:  # a log read failure must not hide the workload's own error
+            return f" (controller log unreadable: {type(exc).__name__})"
+        if not lines:
+            return " (no controller copy failure logged)"
+        return " (controller: " + " | ".join(line[-600:] for line in lines[-3:]) + ")"
 
     def allocations(self):
         """Return the app's live worker allocations."""

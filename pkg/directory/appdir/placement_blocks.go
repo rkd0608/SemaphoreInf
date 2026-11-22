@@ -18,8 +18,13 @@ type PlacementBlock struct {
 }
 
 // placementBlocked reports whether err means the revision cannot be placed until something
-// changes: no provider can serve it, or a pinned secret version is unavailable.
+// changes: no provider can serve it, or a pinned secret version is unavailable. A placement
+// artifact copy still running is a normal startup wait, not a block; only a copy that failed is
+// recorded (see Fleet.placementReady).
 func placementBlocked(err error) bool {
+	if errors.Is(err, errPlacementCopyPending) {
+		return false
+	}
 	return errors.Is(err, ErrPlacementUnavailable) || errors.Is(err, ErrRevisionSecretsUnavailable)
 }
 

@@ -117,8 +117,18 @@ run "public_edge_private_control_and_database" {
       !aws_instance.service["analytics"].associate_public_ip_address,
       length(jsondecode(aws_iam_role_policy.service_bootstrap["analytics"].policy).Statement) == 3,
       length(jsondecode(aws_iam_role_policy.service_bootstrap["api"].policy).Statement) == 4,
+      contains(jsondecode(aws_iam_role_policy.service_bootstrap["api"].policy).Statement[2].NotResource, "${local.parameter_prefix}/nebius-runtime"),
+      contains(jsondecode(aws_iam_role_policy.service_bootstrap["controller"].policy).Statement[2].NotResource, "${local.parameter_prefix}/nebius-runtime"),
     ])
     error_message = "ClickHouse is private, reachable only from the API and controller, and its host cannot read the database secret."
+  }
+
+  assert {
+    condition = alltrue([
+      anytrue([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : try(statement.Resource == "${aws_s3_bucket.artifacts.arn}/release-artifacts/*" && contains(statement.Action, "s3:GetObjectVersion"), false)]),
+      anytrue([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : try(statement.Resource == aws_ecr_repository.fixtures.arn && contains(statement.Action, "ecr:BatchGetImage"), false)]),
+    ])
+    error_message = "The controller reads the platform bundle and pulls the fixture image for placement copies."
   }
 }
 

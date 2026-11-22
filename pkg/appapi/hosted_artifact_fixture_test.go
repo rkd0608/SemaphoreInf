@@ -93,7 +93,9 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context) *hostedArtifact
 		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql",
 		migrations+"0051_worker_private_route.sql", migrations+"0063_worker_route_reach.sql",
 		migrations+"0039_app_output_opt_in.sql", migrations+"0040_recycle_failure_reports.sql",
-		migrations+"0069_replica_running_image.sql"); err != nil {
+		migrations+"0067_placement_artifacts.sql", migrations+"0068_allocation_catalog_placement.sql",
+		migrations+"0069_replica_running_image.sql", migrations+"0070_placement_image_ref.sql",
+		migrations+"0071_placement_copy_cleanup.sql"); err != nil {
 		t.Fatal(err)
 	}
 	f.issueOrganization()

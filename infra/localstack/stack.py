@@ -82,6 +82,12 @@ LOCAL_PLACEMENTS = {
     "aws-sim": {"provider": "local-aws", "price": 23000, "cap": 2},
     "nebius-sim": {"provider": "local-nebius", "price": 30000, "cap": 2},
 }
+# MC-05 locally: the simulated Nebius placement keeps its own versioned MinIO bucket and
+# registry repository, so the placement-copy path runs without Nebius (ADR-112).
+COPY_PLACEMENT = "nebius-sim"
+PLACEMENT_BUCKET = "sema-local-artifacts-nebius"
+PLACEMENT_S3_ENV = "SEMA_ARTIFACT_PLACEMENT_S3"
+PLACEMENT_REGISTRY_ENV = "SEMA_ARTIFACT_PLACEMENT_REGISTRY"
 ASSETS = ROOT / "dist/w0-assets-20261116-provider"
 AUTH0_CONFIG = ROOT / "dist/w0-config-20261116.json"
 AWS_CLI = ROOT / "dist/w0-aws-cli/aws"
@@ -148,8 +154,13 @@ class Stack:
         """
         self.run_id = run_id
         self.placements = dict(LOCAL_PLACEMENTS) if fleet else {}
+        self.copy_placement = COPY_PLACEMENT if fleet else None
         if fleet:
-            self.faults = target.FAULTS | {target.PLACEMENTS, target.REFUSE_PLACEMENT}
+            self.faults = target.FAULTS | {
+                target.PLACEMENTS,
+                target.REFUSE_PLACEMENT,
+                target.PLACEMENT_COPIES,
+            }
         self.dir = ROOT / "dist/localstack/runs" / run_id
         self.tls = self.dir / "tls"
         self.bin = self.dir / "bin/sema-app"
@@ -324,6 +335,9 @@ class Stack:
         self.minio()
         log("applying migrations")
         quiet([self.bin, "migrate"], cwd=ROOT, env=self.service_env())
+        if self.placements:
+            # The API reads the same catalog as the controller for placement grant routing.
+            self.write_provider_catalog()
         self.platform(auth0)
         log("starting the edge, Prometheus, Grafana and cAdvisor")
         self.compose("up", "-d", "edge", "prometheus", "grafana", "cadvisor")
@@ -442,10 +456,12 @@ class Stack:
         del targets
 
     def minio(self):
-        """Start MinIO on loopback and create the versioned artifact bucket."""
+        """Start MinIO on loopback and create the versioned artifact buckets."""
         log("starting MinIO")
         self.start_minio()
-        self._create_bucket()
+        self._create_bucket(BUCKET)
+        if self.copy_placement:
+            self._create_bucket(PLACEMENT_BUCKET)
 
     def start_minio(self):
         """Start the MinIO process; its data directory survives a restart (fault workloads)."""
@@ -474,8 +490,8 @@ class Stack:
         endpoint = f"http://127.0.0.1:{PORTS['minio']}"
         self.wait("MinIO", lambda: self.reachable(endpoint + "/minio/health/live"))
 
-    def _create_bucket(self):
-        """Create the versioned artifact bucket."""
+    def _create_bucket(self, name):
+        """Create one versioned artifact bucket."""
         endpoint = f"http://127.0.0.1:{PORTS['minio']}"
         aws = {
             **os.environ,
@@ -484,21 +500,44 @@ class Stack:
             "AWS_DEFAULT_REGION": "us-east-1",
             "AWS_EC2_METADATA_DISABLED": "true",
         }
-        for name in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE"):
-            aws.pop(name, None)
+        for variable in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE"):
+            aws.pop(variable, None)
         base = [str(AWS_CLI), "--endpoint-url", endpoint, "s3api"]
-        quiet([*base, "create-bucket", "--bucket", BUCKET], env=aws)
+        quiet([*base, "create-bucket", "--bucket", name], env=aws)
         quiet(
             [
                 *base,
                 "put-bucket-versioning",
                 "--bucket",
-                BUCKET,
+                name,
                 "--versioning-configuration",
                 "Status=Enabled",
             ],
             env=aws,
         )
+
+    def artifact_env(self):
+        """The platform artifact store the API serves and the controller copies from."""
+        return {
+            "SEMA_ARTIFACT_S3_BUCKET": BUCKET,
+            "SEMA_ARTIFACT_S3_REGION": "us-east-1",
+            "SEMA_ARTIFACT_S3_ENDPOINT": f"http://127.0.0.1:{PORTS['minio']}",
+            "SEMA_ARTIFACT_S3_CREDENTIALS": "keys",
+            "SEMA_ARTIFACT_S3_ACCESS_KEY": self.minio_user,
+            "SEMA_ARTIFACT_S3_SECRET_KEY": self.minio_password,
+        }
+
+    def placement_env(self):
+        """Process-only credentials for the copy placement's own MinIO store and registry."""
+        if not self.copy_placement:
+            return {}
+        return {
+            f"{PLACEMENT_S3_ENV}_CREDENTIALS": "keys",
+            f"{PLACEMENT_S3_ENV}_ACCESS_KEY": self.minio_user,
+            f"{PLACEMENT_S3_ENV}_SECRET_KEY": self.minio_password,
+            f"{PLACEMENT_REGISTRY_ENV}_USERNAME": "sema-local",
+            f"{PLACEMENT_REGISTRY_ENV}_PASSWORD": "sema-local",
+        }
 
     def platform(self, auth0):
         """Start the API, both gateways and the controller as staging configures them."""
@@ -511,17 +550,18 @@ class Stack:
             SEMA_OIDC_CLIENT_SECRET=auth0["client_secret"],
             SEMA_OIDC_PILOT_SUBJECTS=json.dumps([auth0["subject"]]),
             SEMA_PUBLIC_ORIGIN=self.origin,
-            SEMA_ARTIFACT_S3_BUCKET=BUCKET,
-            SEMA_ARTIFACT_S3_REGION="us-east-1",
-            SEMA_ARTIFACT_S3_ENDPOINT=f"http://127.0.0.1:{PORTS['minio']}",
-            SEMA_ARTIFACT_S3_CREDENTIALS="keys",
-            SEMA_ARTIFACT_S3_ACCESS_KEY=self.minio_user,
-            SEMA_ARTIFACT_S3_SECRET_KEY=self.minio_password,
             SEMA_WORKER_LOCAL_IDENTITY="1",
             SEMA_WORKER_INGRESS_CA_CERT=str(ingress / "ca/ca.pem"),
             SEMA_WORKER_INGRESS_CA_KEY=str(ingress / "ca/ca-key.pem"),
             SEMA_CLICKHOUSE_USER="sema",
             SEMA_CLICKHOUSE_PASSWORD=self.clickhouse_password,
+            **self.artifact_env(),
+            **self.placement_env(),
+            **(
+                {"SEMA_ARTIFACT_PLACEMENT_CATALOG": str(self.dir / "providers.json")}
+                if self.copy_placement
+                else {}
+            ),
         )
         log("starting the API")
         self.start(
@@ -608,6 +648,8 @@ class Stack:
                 SEMA_API_URL=self.api_url,
                 SEMA_CLICKHOUSE_USER="sema",
                 SEMA_CLICKHOUSE_PASSWORD=self.clickhouse_password,
+                **self.artifact_env(),
+                **self.placement_env(),
             ),
         )
         self.wait(
@@ -788,6 +830,40 @@ class Stack:
         """Open sessions, held slots and doubly owned resources, from the operator API."""
         return self.operator("GET", "/v1/operator/integrity")
 
+    def placement_copy_of(self, allocation):
+        """The placement a worker was made on and that placement's copy of its revision."""
+        return self.operator("GET", f"/v1/operator/allocations/{allocation}/placement-copy") or {}
+
+    def write_provider_catalog(self):
+        """Write the fleet catalog, giving the copy placement its own MinIO store and repository."""
+        profiles = []
+        for name, placement in self.placements.items():
+            profile = {
+                "name": name,
+                "provider": "local",
+                "pricing": {"instance_micros_per_hour": placement["price"]},
+                "max_allocations": placement["cap"],
+                "config": {
+                    "provider_name": placement["provider"],
+                    "refuse_file": str(self.refuse_file(name)),
+                },
+            }
+            if name == self.copy_placement:
+                profile["artifacts"] = {
+                    "endpoint": f"http://127.0.0.1:{PORTS['minio']}",
+                    "region": "us-east-1",
+                    "bucket": PLACEMENT_BUCKET,
+                    "credentials_env": PLACEMENT_S3_ENV,
+                    "registry": {
+                        "repository": f"127.0.0.1:{PORTS['registry']}/local-nebius/websocket",
+                        "credentials_env": PLACEMENT_REGISTRY_ENV,
+                    },
+                }
+            profiles.append(profile)
+        catalog = self.dir / "providers.json"
+        catalog.write_text(json.dumps({"profiles": profiles}, indent=2))
+        return catalog
+
     def provider_args(self):
         """The controller's worker provider: local workers, or a fleet over local placements."""
         if not self.placements:
@@ -798,21 +874,7 @@ class Stack:
                 "--instance-hourly-cost-micros",
                 str(LOCAL_WORKER_PRICE_MICROS),
             ]
-        profiles = [
-            {
-                "name": name,
-                "provider": "local",
-                "pricing": {"instance_micros_per_hour": p["price"]},
-                "max_allocations": p["cap"],
-                "config": {
-                    "provider_name": p["provider"],
-                    "refuse_file": str(self.refuse_file(name)),
-                },
-            }
-            for name, p in self.placements.items()
-        ]
-        catalog = self.dir / "providers.json"
-        catalog.write_text(json.dumps({"profiles": profiles}, indent=2))
+        catalog = self.write_provider_catalog()
         return [
             "--provider-catalog",
             str(catalog),

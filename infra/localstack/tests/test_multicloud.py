@@ -117,6 +117,28 @@ def test_fleet_features_are_known_capabilities():
         target.require(Fleet(), "no-such-capability")
 
 
+def test_the_local_copy_placement_keeps_its_own_minio_store(tmp_path):
+    # MC-05 runs locally through the same placement-copy path as staging: the simulated Nebius
+    # placement gets a second versioned MinIO bucket and its own registry repository.
+    import json
+
+    import stack
+    import target
+
+    s = stack.Stack("20261122-test", fleet=True)
+    s.dir = tmp_path
+    assert target.PLACEMENT_COPIES in s.faults
+    assert s.copy_placement == stack.COPY_PLACEMENT
+    profiles = json.loads(s.write_provider_catalog().read_text())["profiles"]
+    copy = next(p for p in profiles if p["name"] == stack.COPY_PLACEMENT)
+    artifacts = copy["artifacts"]
+    assert artifacts["bucket"] == stack.PLACEMENT_BUCKET
+    assert artifacts["credentials_env"] == stack.PLACEMENT_S3_ENV
+    assert artifacts["registry"]["credentials_env"] == stack.PLACEMENT_REGISTRY_ENV
+    assert artifacts["registry"]["repository"].endswith("/local-nebius/websocket")
+    assert all("artifacts" not in p for p in profiles if p["name"] != stack.COPY_PLACEMENT)
+
+
 def test_a_refused_attempt_is_a_failed_row_not_a_worker():
     # Local R6 rehearsal 20261122-1105-1cf9: the refusing placement recorded its refused create
     # as a `failed` allocation (nothing created, no slot held), as the allocator should; the
@@ -181,3 +203,44 @@ def test_a_cooled_placement_is_tried_again_after_the_cool_down():
     assert not passed(early)["the refusing placement is tried again only after its cool-down"]
     once = mc.retried_after_cooldown([first], "mc", "nebius-refusing")
     assert not passed(once)["the refusing placement is tried again only after its cool-down"]
+
+
+class _CopyLogStack:
+    """A stack whose controller log holds the given lines (or raises on read)."""
+
+    def __init__(self, lines=(), fail=False):
+        self.lines, self.fail, self.asked = list(lines), fail, []
+
+    def log_matches(self, component, text):
+        self.asked.append((component, text))
+        if self.fail:
+            raise TimeoutError("ssm")
+        return [line for line in self.lines if text in line]
+
+
+def _copy_run(stack):
+    run = workloads.Run.__new__(workloads.Run)
+    run.stack = stack
+    return run
+
+
+def test_a_refused_copy_carries_the_controllers_own_cause():
+    cause = (
+        'level=WARN msg="placement artifact copy failed" placement=nebius-cpu '
+        'error="copy bundle to nebius-cpu: PutObject: 501 NotImplemented"'
+    )
+    stack = _CopyLogStack(["unrelated line", cause])
+    detail = _copy_run(stack).copy_failure_detail(
+        "placement nebius-cpu artifact copy: placement store did not accept the copy"
+    )
+    assert "501 NotImplemented" in detail
+    assert stack.asked == [(workloads.caps.CONTROLLER, workloads.COPY_FAILURE_LOG)]
+
+
+def test_copy_detail_is_skipped_for_other_blocks_and_survives_log_errors():
+    stack = _CopyLogStack(fail=True)
+    assert _copy_run(stack).copy_failure_detail("no placement has capacity") == ""
+    assert stack.asked == []
+    refused = "placement x artifact copy: refused"
+    assert "unreadable" in _copy_run(stack).copy_failure_detail(refused)
+    assert "no controller" in _copy_run(_CopyLogStack()).copy_failure_detail(refused)

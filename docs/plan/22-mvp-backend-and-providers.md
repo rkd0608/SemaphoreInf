@@ -427,6 +427,17 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
     (`TestMinIOPlacementCopyReusesBlobsAndDeletes`, job b4-reuse-minio-2); full race suite and
     the real-worker runs (job b4-reuse-minio-1) pass. Open: the live Nebius run; serializing copy
     and cleanup across controllers relies on one fenced controller per placement.
+  - **Local MC-05 through MinIO, and a pending copy is not a placement block, 2026-11-22.** The
+    local R6 fleet now gives its simulated Nebius placement a second versioned MinIO bucket and
+    its own registry repository, so MC-05 exercises the same copy, grant routing and running-image
+    checks as staging without Nebius. The rehearsal exposed two defects, both fixed: a copy still
+    running was reported as a placement block, so a client waiting for slots failed MC-02 while
+    the copy completed (only a failed copy now records a block, and a successful copy clears it);
+    and the real-worker MinIO fixture did not apply migrations 0067/0068/0070/0071, so its new
+    placement-copy read returned 503 (`TestPgDockerPreparedFleetRealWorkers`). Rehearsal
+    `20261122-1250-531a`: MC-01..06 44/44 checks pass with teardown verified
+    ([report](../verification/local-r6-rehearsal-20261122.md)). Local evidence only; the live
+    Nebius run remains open.
 - [x] **P22-B5 — Secret delivery** (CORE-02e). The control plane hands a revision's secrets
   to the enrolled worker over its authenticated channel, the same on every provider.
   Acceptance: secrets never touch disk unencrypted on the worker, never appear in logs, and a

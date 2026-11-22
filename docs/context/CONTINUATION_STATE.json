@@ -1,10 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-22: real-environment matrix: R1 and R3 passed; R2 gate failures set aside; R4 CM-01..08 passed, CM-09 not judged; R5 rerun: RS-02/03/04/05/06/08 passed (RS-04 confirms ADR-116 bounded DB pools on AWS), PL-12 not judged (harness load timeout, fixed 795bf4b), RS-01 failed (known since R2). R6: staging AWS+Nebius fleet wiring built and pushed (b14c332..cd3805d): working Nebius CPU placement in us-north1 (set up 2026-11-22), real zero-quota refusing placement in eu-north1 (probe confirmed); local MC rehearsal passed before the last MC rework; Nebius worker image not built yet. No AWS or Nebius resources running; no active jobs.",
-  "blocker": "R6 cannot run until (1) the reworked MC workloads pass a local rehearsal (stack.py run --workload r6; the user must approve one Auth0 sign-in in Chrome) and (2) the Nebius worker image is built in us-north1 by an approved run (its image ID goes into the --nebius file). Every paid AWS or Nebius run needs fresh explicit user approval.",
+  "status": "2026-11-22: eu-north1 store probe passes all steps; R6 ready for a new pack and refreeze. 2026-11-22: R6 Nebius copy refusal root-caused to a zero us-north1 bucket-size quota (live probe). 2026-11-22 (Claude takeover of 1c93bc93086205ea8a2c802d): R6 copy-cause logging fixed locally (appdir Pg tests and localstack tests pass); cause of the Nebius copy refusal still unconfirmed. 2026-11-22: R6 staging run s5-20261122-1526-cecc finished PARTIAL; teardown verified empty. All six MC workloads failed with `placement nebius-cpu artifact copy: placement store did not accept the copy`; no workload gates were exercised. The prior attempt s5-20261122-1342-dda8 failed at boot on an SSM GetParameter deny for nebius-runtime. R6 local rehearsal 20261122-1250-531a still passes MC-01..06 44/44 on MinIO. R1/R3 pass; R2 gate failures set aside; R4 CM-01..08 pass, CM-09 not judged; R5 RS-02/03/04/05/06/08 pass, PL-12 not judged, RS-01 fails. No AWS or Nebius resources running; active_resources empty.",
+  "blocker": "No Nebius storage blocker remains. Probe nebius-copy-probe-20261122-175846 (user approved) against the eu-north1 bucket nebius-controller-artifacts with inputs dist/r6-session.XEf6El/nebius-r6d.json passed every step: default and when-required checksums, SHA-256 content checksums, If-None-Match and its overwrite refusal, and a real CopyBundle with the unchanged default client (no SDK checksum change needed); the registry mirror to cr.us-north1 also passed. Cleanup verified (access key accesskey-e00vttdbvsjgxgmhmv deleted, 0 object versions, probe image gone). The earlier us-north1 failure was only its zero bucket-size quota. Next: build a new W0 pack (carries the copy-cause logging and current working tree), refreeze the R6 suite plan with nebius-r6d.json, and get the user's explicit approval before any staging run.",
   "next_steps": [
-    "REAL-ENV MATRIX (history: docs/plan/testing-18.md; runbooks docs/plan/22-r1..r5-runbook.md; R6 plan docs/plan/22-r6-plan.md). R1, R3 passed. R2 gate failures set aside. R4 s5-20261121-2001-b7fb: CM-01..08 pass, CM-09 not judged (harness usage-read cap, fixed). CM-03 fixed by the ADR-090 amendment (18f70a4: a client deadline waits in line; grant expiry judged at presentation). R5 rerun s5-20261122-0234-bac2: RS-02/03/04/05/06/08 pass (RS-04 proves ADR-116 bounded DB pools, 1532453), PL-12 not judged (fixed: plan-based load budgets, graceful stop, 795bf4b), RS-01 fails. R6 NEXT: (1) local rehearsal `tools/with-test-identity.sh infra/validation/.venv/bin/python infra/localstack/stack.py run --workload r6` (user approves one Chrome sign-in; last pass 20261122-1120-d15a was before the 74a956d MC rework); (2) approved Nebius worker image build in us-north1 (infra/worker-image-nebius); (3) freeze: staging_pack, aws login --profile w0-console, staging_freeze.py --suite --nebius <ids.json with a refusing block> (IDs in docs/plan/22-r6-plan.md), then the approved R6 run (staging_suite.py --workload r6). Run tests via tools/with-test-identity.sh; register local jobs; verify every teardown with describe calls; never edit lazily-imported harness files during a live run.",
+    "CLAUDE 2026-11-22: R6 run s5-20261122-1526-cecc teardown verified (result.json verified_empty). Copy-cause visibility fixed in pkg/directory/appdir/placement_artifacts.go (PreparePlacementReport.Failures/Failure), fleet_placement_copy.go (logs store cause, block reason generic) and infra/localstack/workloads.py (copy_failure_detail reads controller log). Tests: appdir Placement/Copy Pg tests pass with -race; localstack tests 94 pass. A new pack/image must be built before any rerun (the r6c pack predates this). Ask the user to approve either a Nebius-only copy probe or a re-frozen R6 rerun; see blocker for candidate causes. Keep all uncommitted changes. PROBE BUILT 2026-11-22 (user chose the Nebius probe): infra/validation/nebius_copy_probe.py drives gated Go probes pkg/appartifact/nebius_probe_test.go (each S3 write variant: default vs when-required checksums, SHA-256 content checksum, If-None-Match and its 412 refusal, then a real CopyBundle from loopback MinIO) and pkg/imagemirror/nebius_probe_test.go (random image mirrored to cr.us-north1.nebius.cloud/<registry>/copy-probe with the controller SA tokens, deleted, verified gone). It registers in active_resources first, creates one 1-hour access key for the controller SA, deletes and verifies it, and settles only on verified cleanup. Dry run (MinIO stand-in, no Nebius call) passes 11/11 with cleanup verified. The live run needs the user's explicit go (it creates an access key and writes test objects and an image); command: python3 infra/validation/nebius_copy_probe.py --owner <writer> --run-local <scratch run_local.sh> --nebius dist/r6-session.XEf6El/nebius.json --out <scratch dir>. LIVE PROBE 2026-11-22 (user approved): result above in blocker. Next: user requests the us-north1 storage.bucket.size.standard quota; rerun nebius_copy_probe.py; then build a new pack (carries the copy-cause logging) and re-freeze R6. EU STORE 2026-11-22: staging_nebius.artifact_store + optional store block; tests 464 pass (infra/validation/tests, run from repo root). Next: live probe with --nebius dist/r6-session.XEf6El/nebius-r6d.json, then pack + freeze. EU PROBE PASSED 2026-11-22 (nebius-copy-probe-20261122-175846). Next: new pack, refreeze R6 with nebius-r6d.json, user approval, run.",
+    "REAL-ENV MATRIX (history: docs/plan/testing-18.md; runbooks docs/plan/22-r1..r5-runbook.md; R6 plan docs/plan/22-r6-plan.md). R1, R3 passed. R2 gate failures set aside. R4 s5-20261121-2001-b7fb: CM-01..08 pass, CM-09 not judged (harness usage-read cap, fixed). CM-03 fixed by the ADR-090 amendment (18f70a4). R5 rerun s5-20261122-0234-bac2: RS-02/03/04/05/06/08 pass, PL-12 not judged (fixed 795bf4b), RS-01 fails. R6 local rehearsal 20261122-1250-531a passes MC-01..06 44/44, including MC-05 on a MinIO-backed placement copy. R6 NEXT: the image is built (computeimage-u02sbf72mcj47p2k7k) and the staging packet is frozen (46286e20...), but run s5-20261122-1526-cecc failed on the Nebius placement artifact copy; finish its teardown and diagnose that copy before re-freezing/retrying. Run tests via tools/with-test-identity.sh; register local jobs; verify every teardown with describe calls; never edit lazily-imported harness files during a live run.",
+    "MINIO TEST SETUP (2026-11-22): MinIO is present at dist/localstack/bin/minio; the curated note saying absent was stale, and the old run_local.sh MINIO path is gone. Copy the wrapper into scratch and point MINIO at dist/localstack/bin/minio. Passing MinIO-gated runs: TestMinIOVersionedArtifactPreparation and TestMinIOPlacementCopyReusesBlobsAndDeletes (pkg/appartifact), TestPgHostedArtifactUploadOnMinIO and TestPgDockerPreparedFleetRealWorkers (pkg/appapi, with SEMA_TEST_APP_BINARY and SEMA_TEST_DOCKER=1). The 2026-11-22 fixture change applies migrations 0067/0068/0070/0071.",
     "OPEN FOLLOW-UPS (2026-11-22, user reviews run error scenarios later): PL-12 2 h soak and CM-09 need staging reruns to judge them after the load-budget fix (795bf4b) and the sliced usage read; RS-01 worker-kill loses 2/32 after-fault sessions on staging only (R2, R5 twice); RS-08 slow reader never forced a cut-off (flood too small, local and staging); nebius-controller-sa is in the tenant-wide editors group (broad, predates R6; narrow to the two projects); the standing eu-north1 nebius-worker-sg allows 18443 from 0.0.0.0/0 (no longer used by runs); w0-console aws login resolves to the account root user; PL-12 needs about 3.1 h of the 4 h suite cap.",
     "USER DIRECTION 2026-11-19/20: Plan 22 (docs/plan/22-mvp-backend-and-providers.md) is the active build; the real-environment matrix is docs/plan/22-real-environment-run-matrix.md. Ticked: A0, A2, A3, B1, B5, C1, C2. Next local: B6 per-pool warm-floor decision and cluster gauges, OPS-05 runbooks, OPS-09 sample binding/overhead; A1 load run and D1 browser tests need the Auth0 test user/network. B2 AMI bake has the pinned NVIDIA artifacts (infra/worker-ami/gpu/artifacts.json); needs process-only AWS credentials and an approved frozen build packet; then one L4/A10G run. B3/B4 need Nebius keys and approval. The coverage gate needs a policy decision.",
     "Nebius (2026-11-22, details and IDs in docs/plan/22-r6-plan.md): CPU quota 0 in eu-north1 (GPU region for R7; zero-quota refusing placement for R6); working CPU placement in us-north1 (worker SA, registry, versioned bucket, pullers group created); controller SA key is the only stored Nebius secret.",
@@ -36,7 +38,8 @@
     "The 2026-11-08 Claude transfer and earlier 2026-11-11 Codex transfers are historical. Future manual Claude takeovers require a fresh packet, release, and a distinct claim. The predecessor of the planning handoff claimed packet 19bc696f912bd37fad0c6ddf.",
     "Use the context index, dated verification reports and immutable historical handovers for older source inventories. Keep the live evidence list focused on the current task and retained qualification and budget records.",
     "Historical evidence references omitted from this bounded live index are preserved in immutable handovers 0a0a7a8f9a430d04c6bf314f and 36e98f90823994cbf3da7c84 (the latter still lists plans 10 and 13 and the 2026-11-13 EC2 CPU draft packets). Current Plan 18 and Testing 18 supersede dated build-order and staging statements.",
-    "User authorized manual release with pending AWS snapshot verification."
+    "User authorized manual release with pending AWS snapshot verification.",
+    "Historical evidence summaries in this live index are shortened to fit the handover cap; the full index is preserved in immutable packets 0a0a7a8f9a430d04c6bf314f and 36e98f90823994cbf3da7c84."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -54,18 +57,37 @@
     "s5_linux_amd64_binary": "/tmp/sema-s5-moshi.oXXMKU/sema-app-linux-amd64",
     "s5_moshi_source": "/tmp/sema-s3-moshi-source",
     "terraform_data_dir": "/private/tmp/claude-501/-Users-rakshitdwivedi--claude-spares-spare-BB47m0/616bd076-d43a-44b9-b627-345011a61e7f/scratchpad/tfdata (scratch; re-run terraform init with TF_DATA_DIR outside the repo if missing)",
-    "local_job_wrapper": "local_job.sh with run_local.sh, current copy (2026-11-14, also cleans core03e-media containers/networks and test Chrome processes) in /Users/rakshitdwivedi/Library/Application Support/Claude/side-session-notes/local_02807f20-931f-40ed-85e8-d6146772ce68/ (scratch scratchpad copies may be cleared). Copy both into your own scratchpad, export HARNESS_OWNER=<your claimed writer session ID>, then run: local_job.sh JOB_ID <go test args>. With MinIO absent, edit your copy of run_local.sh to start MinIO and set SEMA_TEST_MINIO only when the binary exists (the 2026-11-22 session did this); PostgreSQL 17 alone covers most Pg tests.",
-    "minio_binary": "Absent on this Mac since 2026-11-22 (the old scratch path is gone). MinIO-dependent Go tests skip, e.g. TestPgDockerPreparedFleetRealWorkers; the R6 placement-copy route is covered by pkg/appapi/placement_copy_route_test.go instead. Install a pinned MinIO or run it in Docker to exercise them.",
+    "local_job_wrapper": "local_job.sh with run_local.sh, current copy (2026-11-14) in /Users/rakshitdwivedi/Library/Application Support/Claude/side-session-notes/local_02807f20-931f-40ed-85e8-d6146772ce68/. Its MINIO path is stale; copy both into scratch and set MINIO=/Users/rakshitdwivedi/SemaphoreInf/dist/localstack/bin/minio. Export HARNESS_OWNER=<claimed writer session ID>, then run: local_job.sh JOB_ID <go test args>. PostgreSQL 17 alone covers most Pg tests.",
+    "minio_binary": "Present at dist/localstack/bin/minio (2026-11-22). The old scratch path is gone; point the scratch run_local.sh MINIO variable at this file. MinIO-gated Go tests pass; MinIO refuses writes near a full disk.",
     "sema_app_test_binary": "Build per session: go build -o <scratch>/sema-app ./cmd/sema-app; pass SEMA_TEST_APP_BINARY=<that path> SEMA_TEST_DOCKER=1 for the compiled-worker tests (TestPgDockerPreparedFleetRealWorkers, TestPgHostedArtifactUploadOnMinIO). SEMA_TEST_EXACT_IMAGE_PROOF stays unset: the echo image proof is not in the repo.",
     "lint_and_toolchain": "~/go/bin/golangci-lint (run, fmt) and ruff; 157 older golangci-lint findings remain outside touched files. go test -cover fails on packages without tests because this Go install lacks the covdata tool; use -race without -cover for the suite.",
     "nebius_cli": "~/.local/bin/nebius (symlink to dist/nebius-tools/nebius, CLI 0.12.307), profile semaphoreinf, signed in by the user 2026-11-22 (federated; expires, user renews with `nebius iam whoami`). Controller service-account key: ~/.config/semaphore/nebius/controller-sa.json (user-held; read only into process memory by staging_w0 for a fleet run). No Nebius object-store or registry key is stored: per-run access keys and service-account IAM tokens (docs/plan/22-r6-plan.md).",
-    "disk_space": "Mac data volume ~15 GiB free (2026-11-22); MinIO refuses writes near full. Re-downloadable Terraform provider caches under dist/*-session.*/run/terraform/staging/.terraform can be removed after a verified teardown."
+    "disk_space": "Mac data volume ~15 GiB free (2026-11-22); MinIO refuses writes near full. Re-downloadable Terraform provider caches under dist/*-session.*/run/terraform/staging/.terraform can be removed after a verified teardown.",
+    "r6_staging_session": "dist/r6-session.XEf6El (plan-r6c.json, nebius.json, run-r6c; scratch work dir)",
+    "r6_staging_pack": "dist/w0-assets-20261122-r6c (sema-linux sha256:5512bda536542d239f83bd15e959dae5e4f12d1628f724730f75ef404bf64bc9)",
+    "r6_nebius_image": "computeimage-u02sbf72mcj47p2k7k (sema-worker-5512bda5-ecb5, us-north1)",
+    "r6_live_log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/opencode/r6-live/log.txt (scratch; Review pane viewer)"
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "ec2-run-s5-20261122-1811-b00f",
+      "kind": "aws",
+      "owner": "claude-2e4b4117-a69b-4b4c-90e2-54a56a4675a2",
+      "run_id": "s5-20261122-1811-b00f",
+      "provider_ids": [],
+      "deadline": "2026-11-22T22:11:52.654059+00:00",
+      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261122-1811-b00f or semaphore:cluster=s5-20261122-1811-b00f; verify tag listings are empty."
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
+    {
+      "path": "docs/verification/local-r6-rehearsal-20261122.md",
+      "sha256": "b2846851be73d6a7f849e63fdf7f8f7858d66cf5417766b4941a1b3e1f1105be",
+      "claim": "Local R6 rehearsal 20261122-1250-531a: MC-01..06 44/44 checks pass, including MC-05 on a MinIO-backed placement copy; teardown verified. Records the pending-copy block and MinIO fixture fixes."
+    },
     {
       "path": "engine/manifest.json",
       "sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
@@ -263,98 +285,98 @@
     },
     {
       "path": "docs/verification/local-hosted-identity.md",
-      "claim": "Configuration and local OIDC browser and CLI proof, including PostgreSQL, macOS Keychain, and four architecture builds.",
+      "claim": "Configuration and local OIDC browser and CLI proof, inclu...",
       "sha256": "28ca80562a39255b35a6670ecf91f9ef176604d13717bf233a91637b0ae4c630"
     },
     {
       "path": "infra/migrations/0019_app_organization_archive.sql",
-      "claim": "Additive organization archive timestamps and pending reconciliation index.",
+      "claim": "Additive organization archive timestamps and pending reco...",
       "sha256": "31727c77a2963be51e1c7346e07a09b0f4853894fec80e9b8e3d8285da811d77"
     },
     {
       "path": "docs/verification/local-organization-archive.md",
-      "claim": "Archive API and CLI workflow with local drain, worker stop, and ledger evidence.",
+      "claim": "Archive API and CLI workflow with local drain, worker sto...",
       "sha256": "6b099b7b645187527687676cabd9d77739a2f3e927be27d2b877e130c2ab5faf"
     },
     {
       "path": "infra/migrations/0020_app_invitation_lifecycle.sql",
-      "claim": "Additive cancellation timestamp, replacement link and pagination index.",
+      "claim": "Additive cancellation timestamp, replacement link and pag...",
       "sha256": "2d1a9343c6068d1fe2dc4fdfa7fbb67c7c3b6ef32a9c1a7fe5657658d016e968"
     },
     {
       "path": "infra/migrations/0021_app_service_key_rotation_audit.sql",
-      "claim": "Adds service-key successor metadata and audit result and request ID.",
+      "claim": "Adds service-key successor metadata and audit result and...",
       "sha256": "cff721944cc6a5809b6b3c9b558cde1c1bd59e9bfb6144ae8935db1ba2d2aa52"
     },
     {
       "path": "infra/migrations/0022_app_service_key_permissions.sql",
-      "claim": "Adds app-bound log and usage scopes and last-use metadata while retaining legacy read access across replays.",
+      "claim": "Adds app-bound log and usage scopes and last-use metadata...",
       "sha256": "3d85e3f3549cb8816b21d57a7e0dd9133c8721a3d78111205b4aa49149685e63"
     },
     {
       "path": "infra/migrations/0023_app_session_duration_policy.sql",
-      "claim": "Adds independent operator duration and held limits to the PostgreSQL policy table.",
+      "claim": "Adds independent operator duration and held limits to the...",
       "sha256": "b0349700aa6538f622c3a407bad3712393416e386e2e048e9f71686e926f5cf3"
     },
     {
       "path": ".codex/hooks.json",
-      "claim": "Project hook configuration includes the native wait result verifier for stopped-writer recovery.",
+      "claim": "Project hook configuration includes the native wait resul...",
       "sha256": "4101ed6501468ff5d7245e4d6754d25e293c30111a131b81e4865340103ca5ac"
     },
     {
       "path": "infra/migrations/0024_app_revision_image_identity.sql",
-      "claim": "Stores the resolved image identity on immutable organization revisions.",
+      "claim": "Stores the resolved image identity on immutable organizat...",
       "sha256": "54c82cc7243d5ce9796219666b3a640d640630abc6543c23c0a4e6494259cc9a"
     },
     {
       "path": "docs/verification/local-exact-image.md",
-      "claim": "Pinned image proof and links to artifact, failure-report, and runtime secret evidence.",
+      "claim": "Pinned image proof and links to artifact, failure-report,...",
       "sha256": "09d4bd9fde1e8df2116da33fdada7bf9f1870a63da4283808bd9885171fb68c6"
     },
     {
       "path": "docs/verification/local-startup-reports.md",
-      "claim": "Durable phase and log proof and the later secret-bearing startup policy.",
+      "claim": "Durable phase and log proof and the later secret-bearing...",
       "sha256": "fb537256d6cf8380793d97b503e326540e9cf27bec1190f249e88951392fcf2d"
     },
     {
       "path": "infra/migrations/0025_local_startup_reports.sql",
-      "claim": "Additive phase and terminal report storage plus a loss trigger on fenced starting replicas.",
+      "claim": "Additive phase and terminal report storage plus a loss tr...",
       "sha256": "ca400d5f1e1e682880c0c6e6d8e07911ece6811c553798df8b35ddd687f1e143"
     },
     {
       "path": "docs/verification/local-runtime-secrets.md",
-      "claim": "Three real local rollouts, disabled and foreign version refusal, read-only tmpfs, reaping, and cleanup.",
+      "claim": "Three real local rollouts, disabled and foreign version r...",
       "sha256": "d1fd74ef4e2fe6120867d4f4efe03068a3b5689c0b55a1f25682515426ea5e01"
     },
     {
       "path": "infra/migrations/0004_app_directory.sql",
-      "claim": "Replayable dial-intent column conservatively marks rows created by gateways that did not record possible contact.",
+      "claim": "Replayable dial-intent column conservatively marks rows c...",
       "sha256": "dbb460d9935283025744729a911aab78c4375e5a232b91e8c830147c057bbfef"
     },
     {
       "path": "infra/migrations/0026_app_cli_auth.sql",
-      "claim": "Replayable migration for CLI login metadata and single-use digest-stored exchange codes.",
+      "claim": "Replayable migration for CLI login metadata and single-us...",
       "sha256": "da4668f95b507fd705a1d6a76301ba229e0e99059d862ae89e73b68471995987"
     },
     {
       "path": "docs/verification/local-cli-release.md",
-      "claim": "CLI commands, reproducible package, doctor, and clean install and upgrade on all four targets.",
+      "claim": "CLI commands, reproducible package, doctor, and clean ins...",
       "sha256": "71f17ce06a8cf97099fe65b213c31da90cd74a23f7cea31e663b00ab0453b770"
     },
     {
       "path": "docs/verification/local-image-publication.md",
-      "claim": "Real local BuildKit, authenticated OCI push and digest import, and exact PostgreSQL staging.",
+      "claim": "Real local BuildKit, authenticated OCI push and digest im...",
       "sha256": "1eefd574fea2f30a6c6abb5e68ea74daea85af96100ef87b74b01612240d461e"
     },
     {
       "path": "infra/migrations/0027_app_artifact_preparation.sql",
       "sha256": "6d44035424f7c9661698e50d98a15833192d70fdcad27b5eff10cb9893868f19",
-      "claim": "Revision-scoped preparation authority and allocation identity fields."
+      "claim": "Revision-scoped preparation authority and allocation iden..."
     },
     {
       "path": "docs/verification/local-worker-enrollment.md",
       "sha256": "0d9d6822b1f1233d2cb321d2e10667626a07e57862543618285d8dfc11f29adf",
-      "claim": "Enrollment through AMI recipe and SSM relay proofs of 2026-11-13, with runbook, findings and boundaries."
+      "claim": "Enrollment through AMI recipe and SSM relay proofs of 202..."
     },
     {
       "path": "infra/migrations/0028_app_worker_enrollment.sql",
@@ -364,7 +386,7 @@
     {
       "path": "infra/migrations/0029_app_worker_readiness.sql",
       "sha256": "bb7c8f0706d1421de297d29462019d253c8bc8252b10d5cbe0e8b5dee3706c8f",
-      "claim": "Enrollment epoch columns and the readiness trigger: exact revision and spec, https with epoch ingress identity, and live, joined and verified epochs."
+      "claim": "Enrollment epoch columns and the readiness trigger: exact..."
     },
     {
       "path": "infra/migrations/0030_app_replica_ingress.sql",
@@ -374,42 +396,42 @@
     {
       "path": "infra/worker-ami/provision.sh",
       "sha256": "d736aba3425c6f7ec24991db0741799bf7816f038b19f1335afb2528c806fc65",
-      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning with pinned agent and helper image; fails the build without an init binary (2026-11-14) and, since 2026-11-15 (CORE-02c, ADR-069), enables userns-remap and daemon-wide no-new-privileges and fails unless container root maps to a non-root host UID (not run on a real build). W0 adds an optional regional ECR credential-helper configuration checked with sh -n; the hosted image bake has not run."
+      "claim": "Credential-free Amazon Linux 2023 worker AMI provisioning..."
     },
     {
       "path": "infra/worker-ami/README.md",
       "sha256": "1a2c8ba5bc8fc2f3ae1a9f0e3be1e2f9c4bec1d95191470b29936c58cd2844bb",
-      "claim": "Worker AMI, network, endpoint, IMDS, IAM and SSM relay requirements."
+      "claim": "Worker AMI, network, endpoint, IMDS, IAM and SSM relay re..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/README.md",
       "sha256": "b10e4ad11e2b5bb407c7f65010b8fa7be123b0f53b9789ab95a9734440c05e75",
-      "claim": "Hosted run infrastructure shape, user inputs, offline checks and state handling."
+      "claim": "Hosted run infrastructure shape, user inputs, offline che..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/main.tf",
       "sha256": "e431a25ed1b023b28786f351b13df83a1b76048c1b4e0359d6689282da6f0004",
-      "claim": "Run VPC, subnets, NAT for control only, a worker route table without an internet route, and endpoints."
+      "claim": "Run VPC, subnets, NAT for control only, a worker route ta..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/security.tf",
       "sha256": "cd11fb2a23c2d6a0379cbbcabf897af0e219722ed6248e96d1998447f3427370",
-      "claim": "Run security groups: operator-only public ALB, worker-only internal ALB, worker ingress and egress."
+      "claim": "Run security groups: operator-only public ALB, worker-onl..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/iam.tf",
       "sha256": "487e6ad4dd1c194f4fcc6e8cc6e3aad5c10cb9f63cff6af08dc68653d9948479",
-      "claim": "Worker SSM-only role; tag-scoped control role incl. relay and run-parameter access, and (2026-11-13) tag-on-launch, describe and tag-scoped deletion of worker volumes, interfaces and addresses."
+      "claim": "Worker SSM-only role; tag-scoped control role incl. relay..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/edge.tf",
       "sha256": "390de4d034ccc42fcac169f53850812e44d76a8bb76e4bbebb7617174f072e14",
-      "claim": "ACM certificate with statically keyed validation, and split-horizon public and internal load balancers on one name."
+      "claim": "ACM certificate with statically keyed validation, and spl..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/control.tf",
       "sha256": "5e96647217854ee535b1ffb1a19a1082927a6fc18a494abc8e738da0f049bc75",
-      "claim": "Versioned private artifact bucket and IMDSv2 hop-limit-1 control instance."
+      "claim": "Versioned private artifact bucket and IMDSv2 hop-limit-1..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/.terraform.lock.hcl",
@@ -419,12 +441,12 @@
     {
       "path": "infra/terraform/hosted-cpu-run/tests/offline.tftest.hcl",
       "sha256": "d9e613a9e5ae88a2af9d4eaa47939e6f132d70a9901a8a92ab9bca6456790226",
-      "claim": "Offline mocked-provider assertions for worker isolation, edges, the private control plane and storage, and tag-scoped IAM."
+      "claim": "Offline mocked-provider assertions for worker isolation,..."
     },
     {
       "path": "infra/validation/ec2_run.py",
       "sha256": "c3ed3bea0e863828e465a7f23244df141b00ce166155bd610d933ad4335c7bac",
-      "claim": "Hosted run orchestrator: plan validation, single-use claim, registration, nine stages, tag-scoped teardown (including cluster-tagged worker volumes and interfaces) and verification."
+      "claim": "Hosted run orchestrator: plan validation, single-use clai..."
     },
     {
       "path": "infra/validation/ec2_run_simulated.py",
@@ -434,146 +456,146 @@
     {
       "path": "infra/validation/tests/test_ec2_run.py",
       "sha256": "31288a6614432c625469460313dcb3c78c189c30bf6bda1fd6435383789e68f0",
-      "claim": "Orchestrator tests: full pass, per-stage failures, guards, leak, leaked or stuck worker children, wall clock, drift, claim and registry."
+      "claim": "Orchestrator tests: full pass, per-stage failures, guards..."
     },
     {
       "path": "infra/hosted-run/control-boot.sh",
       "sha256": "be555e38d5294d87af09ea3d4ab7e74b10f82607c332a66ef0dab77b411711c5",
-      "claim": "Control-plane boot: secrets generated on-instance in tmpfs, pinned images, services and the local TLS proxy."
+      "claim": "Control-plane boot: secrets generated on-instance in tmpf..."
     },
     {
       "path": "infra/hosted-run/control-admin.sh",
       "sha256": "792156de5a881048ee145c38c9c061ac155ac8729c91310a8e644e41db9e802f",
-      "claim": "On-instance admin steps (relay, artifact preparation) with the token on stdin."
+      "claim": "On-instance admin steps (relay, artifact preparation) wit..."
     },
     {
       "path": "infra/hosted-run/README.md",
       "sha256": "1e7b77b836d91c5403c088b46550432a7b186a5110fcf1c686dc3e9f5c1d6184",
-      "claim": "Orchestration modes, stages, teardown, verification and limits."
+      "claim": "Orchestration modes, stages, teardown, verification and l..."
     },
     {
       "path": "infra/terraform/hosted-cpu-run/outputs.tf",
       "sha256": "f44075455a664a9e6a7648c9e332243bbeba5141a868afd4b7b10f39c923b4c5",
-      "claim": "Non-secret run outputs incl. control subnet, group and role for the AMI build."
+      "claim": "Non-secret run outputs incl. control subnet, group and ro..."
     },
     {
       "path": "docs/verification/local-websocket-transport.md",
       "sha256": "0d0bbd5be74ee2adeeed8830417e005aa26da98b647082ba08ed702b5bd826b7",
-      "claim": "CORE-03a opaque WebSocket hardening: handshake, carriers, origin, stripping, close forwarding and bounds, verified with Chromium, Python and Node clients and the PostgreSQL suite on 2026-11-13."
+      "claim": "CORE-03a opaque WebSocket hardening: handshake, carriers,..."
     },
     {
       "path": "docs/verification/local-prepared-fleet.md",
       "sha256": "14f23ab4625243785d43067c1f29f874b6153ef80f33b7cd3bbcc00a5a8e9a3b",
-      "claim": "CORE-05: prepared-worker surge, revision-aware demand and release, probe-gated promotion on real PostgreSQL (part 1), and the same path on real compiled CPU workers with PostgreSQL, MinIO, Docker, gateway and worker ingress (part 2), 2026-11-13."
+      "claim": "CORE-05: prepared-worker surge, revision-aware demand and..."
     },
     {
       "path": "docs/verification/local-allocator-reconciliation.md",
       "sha256": "ecf85a845cbfe7fc3f7acd7205f11f8493e7e25c27ff45ce180364b1f827dff1",
-      "claim": "CORE-05a part 1: allocator intent identity, complete paged listings, phases, authoritative absence, unique verified adoption and quarantine reasons, on PostgreSQL with an injected provider and an EC2 stub, 2026-11-13."
+      "claim": "CORE-05a part 1: allocator intent identity, complete page..."
     },
     {
       "path": "infra/migrations/0031_allocation_intent.sql",
       "sha256": "e5063de81c819ee0bd3bf151e70d0a5be0852902238fa403d82e6768119d4b66",
-      "claim": "CORE-05a ledger migration: immutable intent identity, observation phase and quarantine reason."
+      "claim": "CORE-05a ledger migration: immutable intent identity, obs..."
     },
     {
       "path": "infra/migrations/0032_allocation_children.sql",
       "sha256": "1aab468c8ba950b7c0c5d6b1083fef16e4a385442b47e46b998fa04daf52e00b",
-      "claim": "CORE-05a/05d ledger migration: reservation and expected children recorded with an immutable intent."
+      "claim": "CORE-05a/05d ledger migration: reservation and expected c..."
     },
     {
       "path": "docs/verification/local-recycle-and-teardown.md",
       "sha256": "2cdd78f3a36bc5d102861a218ebb3d921d05b7c0bac6e9619dd7a03d44edde90",
-      "claim": "CORE-05d part 1: recycle replaces the container (fresh filesystem) and stale workers confirm their own stop before release, recorded as inner_cleanup, on real compiled workers, 2026-11-14."
+      "claim": "CORE-05d part 1: recycle replaces the container (fresh fi..."
     },
     {
       "path": "infra/migrations/0033_worker_stop_receipts.sql",
       "sha256": "2fd867b070ab5d408be524e8795af38c1bc9db958ddb1c656e235f0396b3b5ee",
-      "claim": "CORE-05d migration: worker stop receipts, stale grace start and inner cleanup outcome."
+      "claim": "CORE-05d migration: worker stop receipts, stale grace sta..."
     },
     {
       "path": "docs/verification/local-org-fleet-quotas.md",
       "sha256": "c27782e4168dc36461a2f75a20721b30cf0c4e73ca5e8e59e799aa873b73884d",
-      "claim": "CORE-05b part 1: operator-owned organization fleet limits enforced in the allocation transaction, release reasons and retire cooldown, on PostgreSQL, 2026-11-14."
+      "claim": "CORE-05b part 1: operator-owned organization fleet limits..."
     },
     {
       "path": "infra/migrations/0034_org_fleet_limits.sql",
       "sha256": "7165d78a5019a782a30fd6229ad709c00e679db7589db74ad3cec499f41cc06c",
-      "claim": "CORE-05b migration: organization fleet limits and release reason/time."
+      "claim": "CORE-05b migration: organization fleet limits and release..."
     },
     {
       "path": "docs/verification/local-fleet-acceptance.md",
       "sha256": "7f6faff4c50537d0916f26ffa504fc0aa83cdb0d071b551d691667cb09fe7107",
-      "claim": "CORE-05e local acceptance matrix with fault-injected dedicated-worker scenarios and per-pass invariants, 2026-11-14."
+      "claim": "CORE-05e local acceptance matrix with fault-injected dedi..."
     },
     {
       "path": "docs/verification/local-webrtc-signaling.md",
       "sha256": "e7f1d69aa5764fbbc561a516d27d13b634f9a8803b27166fa27bf61a7f18a4e1",
-      "claim": "CORE-03b WebRTC signaling contract: optional ICE UDP spec section, hosted requirement, launch values, UDP publication on real Docker (direct and isolated) and gateway signaling admission, 2026-11-14."
+      "claim": "CORE-03b WebRTC signaling contract: optional ICE UDP spec..."
     },
     {
       "path": "docs/verification/local-web-console.md",
-      "claim": "CONSOLE-01 local browser and live API proof with PostgreSQL, a Docker echo worker, two organizations and verified cleanup.",
+      "claim": "CONSOLE-01 local browser and live API proof with PostgreS...",
       "sha256": "d612f92508aa444b5dad7648c066c9a458bda22f7fbfbccee32073705eadeeac"
     },
     {
       "path": "docs/adr/0070-admission-and-staged-deployment-limits.md",
-      "claim": "CORE-05b queue and staging policy, serialisation and operator API.",
+      "claim": "CORE-05b queue and staging policy, serialisation and oper...",
       "sha256": "6170d1fe1b48daf441332afa245d8612e35ff244fd74fe55fd90ff5577dc21cc"
     },
     {
       "path": "docs/verification/local-org-admission-and-deployment-limits.md",
-      "claim": "Concurrent PostgreSQL and gateway evidence for queue and staged-deployment limits with verified cleanup.",
+      "claim": "Concurrent PostgreSQL and gateway evidence for queue and...",
       "sha256": "0a4f9aa567738e69a730de1fb5d940367fc3619949db366ec7259348408a851a"
     },
     {
       "path": "docs/adr/0071-gpu-type-quotas-and-fleet-fairness.md",
-      "claim": "CORE-05b operator GPU type patch contract and durable round-robin prepared worker scheduling.",
+      "claim": "CORE-05b operator GPU type patch contract and durable rou...",
       "sha256": "d2775d80b0d540d0d7c2928be022f99a23baa04d5ce868a635324d6c2695f375"
     },
     {
       "path": "docs/verification/local-gpu-type-quotas-and-fleet-fairness.md",
-      "claim": "PostgreSQL and injected provider proof of typed quota retention across clusters and scheduling after controller restart.",
+      "claim": "PostgreSQL and injected provider proof of typed quota ret...",
       "sha256": "ff0c8c5d4a2ac4fbd4a5b84c2adc4acaee19feacab1997842d35e6d9a52f9a39"
     },
     {
       "path": "docs/adr/0072-app-fleet-budgets.md",
-      "claim": "App-level operator budget API contract, reservation scope, and allocation transaction.",
+      "claim": "App-level operator budget API contract, reservation scope...",
       "sha256": "5581da37b656e3ca0b8bdc97bc195e2b51068fe1ff99df2d75e052008ed32d40"
     },
     {
       "path": "docs/verification/local-app-fleet-budgets.md",
-      "claim": "PostgreSQL and injected provider proof of independent app and organization budgets, with verified cleanup.",
+      "claim": "PostgreSQL and injected provider proof of independent app...",
       "sha256": "1d01c62b25c112ad11d19133b9fe456a4b7ef658f836b0e9f01af97b86518a56"
     },
     {
       "path": "docs/adr/0073-graceful-operator-worker-release.md",
-      "claim": "Durable graceful operator release contract, status, session drain and provider cleanup semantics.",
+      "claim": "Durable graceful operator release contract, status, sessi...",
       "sha256": "f55622ef61c6adab6b2d738ff312ecb412eb36f132eba132b7840d6f314fda09"
     },
     {
       "path": "docs/verification/local-graceful-worker-release.md",
-      "claim": "PostgreSQL fault scenarios and compiled CPU worker live WebSocket drain through confirmed cleanup.",
+      "claim": "PostgreSQL fault scenarios and compiled CPU worker live W...",
       "sha256": "5a2feed7d62932d4303708510bb0f8476a2c6812b2005cfc78b38dacda095bf7"
     },
     {
       "path": "docs/adr/0074-app-runtime-status.md",
-      "claim": "CLI-07 runtime status, slot eligibility, current instances and safe failure contract.",
+      "claim": "CLI-07 runtime status, slot eligibility, current instance...",
       "sha256": "57a1c7928b0880673c0ae25f3127d0a56080b92236491916f63c25cfd6c41687"
     },
     {
       "path": "docs/verification/local-cli-app-status.md",
-      "claim": "PostgreSQL status proof and compiled CLI read during real local CPU worker drain, with verified cleanup.",
+      "claim": "PostgreSQL status proof and compiled CLI read during real...",
       "sha256": "0012d6d77f76386342c9b5295a46ca592b0c9e4ddd8cb04e72e7ac98108f78c1"
     },
     {
       "path": "docs/adr/0075-organization-session-end.md",
-      "claim": "Authorized, idempotent session termination and client lifecycle contract.",
+      "claim": "Authorized, idempotent session termination and client lif...",
       "sha256": "e647405752debc4ce0560760aee1c9bfbd6797859519fe25354cb23d5b8fa170"
     },
     {
       "path": "docs/verification/local-cli-session-lifecycle.md",
-      "claim": "Compiled CLI, live WebSocket, PostgreSQL cleanup and Chrome WebRTC end and fresh reconnect proof.",
+      "claim": "Compiled CLI, live WebSocket, PostgreSQL cleanup and Chro...",
       "sha256": "5a7683924fb6a750b6149b576554064009f8652f701eb19e75698637d0587477"
     },
     {
@@ -583,12 +605,12 @@
     },
     {
       "path": "docs/adr/0076-profiled-load-and-decoded-media.md",
-      "claim": "Seeded load, exact usage reconciliation, and decoded CPU browser probe contract.",
+      "claim": "Seeded load, exact usage reconciliation, and decoded CPU...",
       "sha256": "0078f6bd8fe9bb1a1857360108f4ca05c54f06e1319f1089beea30be51e20742"
     },
     {
       "path": "docs/verification/local-profiled-load.md",
-      "claim": "Compiled WebSocket burst and Chrome WebRTC load with PostgreSQL and TURN.",
+      "claim": "Compiled WebSocket burst and Chrome WebRTC load with Post...",
       "sha256": "ce229a52c67645b2b1de677b43014de53b9b0efa87d9a8d9ebb8c61de2ecd3e9"
     },
     {
@@ -598,108 +620,108 @@
     },
     {
       "path": "docs/adr/0078-webrtc-resident-reattach.md",
-      "claim": "Accepted WebRTC resume endpoint, epoch-specific TURN relay and worker lifecycle contract.",
+      "claim": "Accepted WebRTC resume endpoint, epoch-specific TURN rela...",
       "sha256": "a74576a9d3652229c2d78f4b00889b0b5896ccdff69ddca84b4b252768f6ee31"
     },
     {
       "path": "docs/verification/local-resident-websocket.md",
-      "claim": "Local PostgreSQL and two-gateway same-worker WebSocket evidence.",
+      "claim": "Local PostgreSQL and two-gateway same-worker WebSocket ev...",
       "sha256": "f96f153e8540989a123defc466bccc14e0cbf5acae77b6dba7d1fd08e7323601"
     },
     {
       "path": "docs/verification/local-resident-webrtc.md",
-      "claim": "Local WebRTC resident reattach with decoded Chrome media and separate TURN relays, plus two-worker promotion during detach and fresh admission to the promoted revision.",
+      "claim": "Local WebRTC resident reattach with decoded Chrome media...",
       "sha256": "b6d67d7cf3c00b93a9b054ba9561f6269edbbf1869689aa68b3bdbd53e6e3ff6"
     },
     {
       "path": "docs/adr/0079-resident-websocket-playback.md",
-      "claim": "Optional WebSocket playback metadata and trusted detach frontier contract.",
+      "claim": "Optional WebSocket playback metadata and trusted detach f...",
       "sha256": "726d50bb17f917908cd4ca1488d4d8029790f8d962ea77eae79a756f87ce3ef6"
     },
     {
       "path": "docs/verification/local-resident-playback.md",
-      "claim": "Verified optional acknowledged-prefix recovery on WebSocket and stale gateway refusal. Includes passing full serialized race suite, vet, and parallel warm-pool failure disposition.",
+      "claim": "Verified optional acknowledged-prefix recovery on WebSock...",
       "sha256": "62f11a89c792e78c8416a8bb5bb3b6fa1cb9094778282773b9eef3949fb1b78d"
     },
     {
       "path": "docs/adr/0080-provider-profile-catalog.md",
-      "claim": "Accepted named per-cluster typed EC2 profile catalog and exact pre-intent check.",
+      "claim": "Accepted named per-cluster typed EC2 profile catalog and...",
       "sha256": "141af54363d75a9d6d8bec23636f4d6302dc303763084d65059b069bb199e09f"
     },
     {
       "path": "docs/adr/0081-prepared-worker-capabilities.md",
-      "claim": "Accepted prepared worker capability declaration and pre-intent placement.",
+      "claim": "Accepted prepared worker capability declaration and pre-i...",
       "sha256": "7ee480378dd489713d027d82bade8189b54d7043d907a8ba9650a6187623f20f"
     },
     {
       "path": "docs/adr/0082-machine-provider-boundary.md",
-      "claim": "User-selected narrow machine provider scope, with EC2 native paths behind platform contracts.",
+      "claim": "User-selected narrow machine provider scope, with EC2 nat...",
       "sha256": "b95c83234461c2b22fd4f693fa698d13e2110a8c3a1677a2d0b1d174e7fbe06d"
     },
     {
       "path": "docs/verification/local-provider-capabilities.md",
-      "claim": "Local capability placement evidence and Docker TLS rerun disposition.",
+      "claim": "Local capability placement evidence and Docker TLS rerun...",
       "sha256": "0e6fc81f0659bae5bd41195df43bac6cbe7d7656b88c6af785086d1c4e323eaa"
     },
     {
       "path": "docs/verification/local-worker-identity-routing.md",
-      "claim": "Local recorded-profile worker verifier routing, PostgreSQL challenge fencing and compiled worker enrollment.",
+      "claim": "Local recorded-profile worker verifier routing, PostgreSQ...",
       "sha256": "547a5e7e98b9eab5ddb1a40da53582b0eea2262e130aa4bf74bedeb0b7e72250"
     },
     {
       "path": "docs/verification/local-worker-private-route.md",
-      "claim": "Verified EC2 private route binding, rejected route changes and compiled CPU worker compatibility.",
+      "claim": "Verified EC2 private route binding, rejected route change...",
       "sha256": "7d13ea9b75ea48d6e5c95b5b12039eb6ccd8f12d87f0bdc74983bba9e5ed0f27"
     },
     {
       "path": "infra/migrations/0051_worker_private_route.sql",
-      "claim": "Additive schema for the independently verified private address and configured ports.",
+      "claim": "Additive schema for the independently verified private ad...",
       "sha256": "d736bdcd19d905f72d6117359ba811f5f15f1daf7b4e55767e183013fa32843f"
     },
     {
       "path": "docs/plan/testing-18.md",
-      "claim": "Standing user-directed strict-observation stress plan, staging input checklist and append-only session log.",
+      "claim": "Standing user-directed strict-observation stress plan, st...",
       "sha256": "6bfbfa5a752dbc191286e2b689a6ce38fba08f690131cf3095d41bb7b3f46421",
       "description": "Staging attempt log; 2026-11-21 adds R2 (gate failures), R3 attempts 1-2 (expired login; partial-apply teardown bug) and R3 pass."
     },
     {
       "path": "infra/terraform/modules/staging-turn/README.md",
-      "claim": "Offline-tested staging TURN host, certificate, DNS and scoped networking module.",
+      "claim": "Offline-tested staging TURN host, certificate, DNS and sc...",
       "sha256": "0da3353bf8cf47d3c0a35cf822657341827f43b3d4365d91672ad617ce6e5ae2"
     },
     {
       "path": "infra/terraform/modules/staging-turn/tests/offline.tftest.hcl",
-      "claim": "Offline Terraform checks for the public relay edge and private worker path.",
+      "claim": "Offline Terraform checks for the public relay edge and pr...",
       "sha256": "fd054e1f1761e6226a63dde85bb1c0b8fcb2c9f21f2beb97c37250d9b49e708f"
     },
     {
       "path": "infra/terraform/staging/README.md",
-      "claim": "Account-pinned staging network, TURN integration and offline verification.",
+      "claim": "Account-pinned staging network, TURN integration and offl...",
       "sha256": "859caf2024bee5b80cb2d5fa0e4899b7786238fd68f63ba38ed7aa531ead56de"
     },
     {
       "path": "infra/terraform/staging/tests/offline.tftest.hcl",
-      "claim": "Mocked proof of worker subnet isolation, relay SSM access and shared port settings.",
-      "sha256": "aa175a8ab10cc647b484524f0c650105872bc7c4c70de058690697b63697e859"
+      "claim": "Mocked proof of worker subnet isolation, relay SSM access...",
+      "sha256": "4bd037a811b041d43e5418cd07c3a7c780e9a5aa929575f178a02792a3510561"
     },
     {
       "path": "infra/staging/turn-bootstrap.sh",
-      "claim": "Relay startup with digest guard, exact certificate and scoped secret retrieval.",
+      "claim": "Relay startup with digest guard, exact certificate and sc...",
       "sha256": "434c8bb278610bad48b38cfa7433a3668236097a104e536ce6c8392fba405bac"
     },
     {
       "path": "infra/staging/service-bootstrap.sh",
-      "claim": "Separate API, gateway and controller startup with role-scoped runtime data and verified RDS TLS.",
-      "sha256": "4de49dc8b75002f321cab6b3d2b9364438dd2154054c21981adc403cc286ac3c"
+      "claim": "Separate API, gateway and controller startup with role-sc...",
+      "sha256": "1734fec65be30cd72bbbea62ea53cd5108383bf0681e8a4097de9c4c5ea623af"
     },
     {
       "path": "infra/validation/staging_boot.py",
-      "claim": "Bootstrap order and runtime dispatch using Terraform outputs and stdin-only secret upload.",
+      "claim": "Bootstrap order and runtime dispatch using Terraform outp...",
       "sha256": "a84abe2d3215909d0d5e118978f77a1a0b161059d53fec6210139ded7535ec73"
     },
     {
       "path": "infra/validation/staging_evidence.py",
-      "claim": "Exact joins for W0 client observations, usage, worker launch and phase cost estimates.",
+      "claim": "Exact joins for W0 client observations, usage, worker lau...",
       "sha256": "fc8d91f0d0a024d6b811a3a9e21ae6335df66534290ae3ae5d4ae5396f67990e"
     },
     {
@@ -709,22 +731,22 @@
     },
     {
       "path": "infra/validation/staging_w0.py",
-      "claim": "W0 AWS runner with strict fixture outcomes, private relay closure checks, and verified teardown.",
+      "claim": "W0 AWS runner with strict fixture outcomes, private relay...",
       "sha256": "04468130967fd4b292950934009d7396eb6bdc9dbe1ed04e710af5c4a861d01c"
     },
     {
       "path": "infra/validation/staging_freeze.py",
-      "claim": "Read-only account and AWS topology resolution and frozen W0 packet.",
+      "claim": "Read-only account and AWS topology resolution and frozen...",
       "sha256": "b00d0262ef59b617d927895cf9fdd4595ade1ee86e6a90d17108f7b383fdb0b1"
     },
     {
       "path": "infra/validation/staging_pack.py",
-      "claim": "Local build and hash of the pinned W0 fixture images, CLI and Linux agent.",
+      "claim": "Local build and hash of the pinned W0 fixture images, CLI...",
       "sha256": "7918fa9c6da6a4bf47bcd8009b1a299a59b099cbf144df5bc4229105f4c6af59"
     },
     {
       "path": "infra/validation/tests/test_staging_w0.py",
-      "claim": "Simulated full W0, failed-session cleanup, no artifact drift and read-only freeze checks.",
+      "claim": "Simulated full W0, failed-session cleanup, no artifact dr...",
       "sha256": "00407b34eb2e406f55823dc4fc13c69c00672dfa9a354393af832e65cd26cc38"
     },
     {
@@ -820,77 +842,77 @@
     {
       "path": "docs/context/HANDOFF_2026-11-20_PLAN22.md",
       "sha256": "e9dfe185454c05d35babe3d33a36a3fe96e47a9b61bf3d9289a60efffb035abf",
-      "claim": "Plan 22 handover 2026-11-20: built items with commits, open acceptance per item, limits and local verify commands."
+      "claim": "Plan 22 handover 2026-11-20: built items with commits, op..."
     },
     {
       "path": "docs/adr/0108-cost-attribution.md",
       "sha256": "2292100284dbff2fec5b03ad9b813b04de6e6a922cebd50c01ac3968dd4ecc4b",
-      "claim": "ADR-108: ledger-only cost attribution at frozen reservation prices, minute split, budgets and in-band alerts."
+      "claim": "ADR-108: ledger-only cost attribution at frozen reservati..."
     },
     {
       "path": "docs/verification/local-cost-attribution.md",
       "sha256": "24116581e18047e5d5fb849b953e4e03dd570c5d5914cef880270ffc6267d072",
-      "claim": "P22-A5 local proof: billed = serving + idle warm for every group; organization isolation; alert idempotency; demo transport invariant."
+      "claim": "P22-A5 local proof: billed = serving + idle warm for ever..."
     },
     {
       "path": "infra/migrations/0065_cost_attribution.sql",
       "sha256": "362ece4341cd85836ede083432a50621ecb03bb14c595911e2d387b81d657af9",
-      "claim": "Cost budget table with alerted period/level, and guarded read indexes."
+      "claim": "Cost budget table with alerted period/level, and guarded..."
     },
     {
       "path": "docs/adr/0109-cold-start-by-step.md",
       "sha256": "a7d9f3b6a20d7d278ade388efdd23c766be9aef6fd20144372ed75ec58aae31c",
-      "claim": "ADR-109: cold start by step reads the existing launch timelines; nearest-rank medians; no new write path."
+      "claim": "ADR-109: cold start by step reads the existing launch tim..."
     },
     {
       "path": "docs/verification/local-cold-start-by-step.md",
       "sha256": "3178b38e5345b44c1e63e8aa8a028678bf6a2fdac5e12c66ecf3753410133158",
-      "claim": "P22-A2/A4 local proof: exact launch step deltas, step order, nearest-rank medians, worker-detail launch and a demo transport test."
+      "claim": "P22-A2/A4 local proof: exact launch step deltas, step ord..."
     },
     {
       "path": "docs/adr/0110-worker-drain-and-replace.md",
       "sha256": "167841d42ef24d9f940e94787709766577f1b071e9b5d403e09c3ae14da1cb44",
-      "claim": "ADR-110: organization-authorized drain on the ADR-073 ledger mark; replace as one pending desired worker drained only after an extra admittable replica exists."
+      "claim": "ADR-110: organization-authorized drain on the ADR-073 led..."
     },
     {
       "path": "docs/verification/local-worker-drain-and-replace.md",
       "sha256": "334818422b1d74c7119402e579371ef71b2e02521ce2e8fcc09a1cb76f1451c4",
-      "claim": "P22-C1 local proof: drain refuses a spare slot, ends after the last session and audits the actor; replace starts before draining, is idempotent and readable; CLI and console paths."
+      "claim": "P22-C1 local proof: drain refuses a spare slot, ends afte..."
     },
     {
       "path": "docs/adr/0111-ci-lane-real-stores.md",
       "sha256": "28679fc0f4f256768b820c606196c141e622bfaabb70288b1c1483fe9df1b46b",
-      "claim": "ADR-111: CI runs PostgreSQL and ClickHouse services, Docker-gated tests and the console job; migration-list test; versions pinned."
+      "claim": "ADR-111: CI runs PostgreSQL and ClickHouse services, Dock..."
     },
     {
       "path": "docs/verification/ci-lane-real-stores.md",
       "sha256": "e9aec86531d8d5a277e18770a1993d3c7a381ddab709cbd42bcbba3885dbcee3",
-      "claim": "P22-C2 local evidence: YAML parses, the same commands pass locally including real Docker containers, migration-list test passes; first remote run open."
+      "claim": "P22-C2 local evidence: YAML parses, the same commands pas..."
     },
     {
       "path": "docs/verification/local-stack-clickhouse.md",
       "sha256": "79d2f3de21e989d77da59faebdb9a9de361d04738dceb8d538115a498a13f91e",
-      "claim": "P22-A2 close-out: the Plan 20 local stack starts ClickHouse and passes --clickhouse-url to the API and controller; check and teardown pass."
+      "claim": "P22-A2 close-out: the Plan 20 local stack starts ClickHou..."
     },
     {
       "path": "docs/adr/0112-placement-artifact-copies.md",
       "sha256": "6caf869ec72d1ec2e87314344f4ca84e600a045dfabc861f20c656724c570f56",
-      "claim": "ADR-112 (proposed): prepare copies the exact image/bundle once per allowed placement; workers get placement-scoped grants, so Nebius never holds AWS credentials."
+      "claim": "ADR-112 (proposed): prepare copies the exact image/bundle..."
     },
     {
       "path": "docs/adr/0113-pinned-gpu-worker-bootstrap.md",
       "sha256": "21eb4976cb275540327a5079a13379f5d03511effd5919bc1e8dea7045fa8e17",
-      "claim": "ADR-113: operator-supplied SHA-256-pinned NVIDIA driver/toolkit, CDI at build, baked L4/A10G profile verified by the preflight."
+      "claim": "ADR-113: operator-supplied SHA-256-pinned NVIDIA driver/t..."
     },
     {
       "path": "docs/verification/gpu-profile-desk-review-20261121.md",
       "sha256": "32a9a812fb60569822c9c36dec5f0162bb2b4d1f6e577f9cbb8a8c5c4cb80d84",
-      "claim": "CORE-06a desk review: g6.xlarge/L4 and g5.xlarge/A10G, prices, private network, versioned launch template; AMI/template IDs open."
+      "claim": "CORE-06a desk review: g6.xlarge/L4 and g5.xlarge/A10G, pr..."
     },
     {
       "path": "docs/plan/22-real-environment-run-matrix.md",
       "sha256": "0349b9fc88d5cc844b05083136b57b26a8ca15af1a586c4f33686238a72bba40",
-      "claim": "Plan 22 run matrix: concurrency, post-serving lifecycle, resilience, multi-cloud, GPU, data, security, operations and moat gates."
+      "claim": "Plan 22 run matrix: concurrency, post-serving lifecycle,..."
     }
   ]
 }

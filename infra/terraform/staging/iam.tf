@@ -62,7 +62,10 @@ locals {
   service_parameter_arns = {
     for role in local.service_roles : role => concat(
       ["${local.parameter_prefix}/${role}-runtime"],
-      role == "gateway" ? ["${local.parameter_prefix}/turn-control-token"] : []
+      role == "gateway" ? ["${local.parameter_prefix}/turn-control-token"] : [],
+      # A fleet run's boot reads the Nebius service account, launch key and per-run store key
+      # from one parameter on the API and controller hosts (R6).
+      contains(["api", "controller"], role) ? ["${local.parameter_prefix}/nebius-runtime"] : []
     )
   }
 }
@@ -163,6 +166,19 @@ resource "aws_iam_role_policy" "controller" {
       Action    = "iam:PassRole"
       Resource  = aws_iam_role.worker.arn
       Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } }
+      }, {
+      # Placement copies read the receipt-pinned platform bundle and mirror the fixture image.
+      Effect   = "Allow"
+      Action   = ["s3:GetObject", "s3:GetObjectVersion"]
+      Resource = "${aws_s3_bucket.artifacts.arn}/release-artifacts/*"
+      }, {
+      Effect   = "Allow"
+      Action   = "ecr:GetAuthorizationToken"
+      Resource = "*"
+      }, {
+      Effect   = "Allow"
+      Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+      Resource = aws_ecr_repository.fixtures.arn
     }]
   })
 }

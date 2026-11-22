@@ -101,6 +101,16 @@ func TestPgFleetCopiesArtifactsBeforeTheFirstWorkerOnAPlacement(t *testing.T) {
 	if _, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil {
 		t.Fatal(err)
 	}
+	// A running copy is a startup wait, not a placement block: a client waiting for slots must
+	// not be told the revision cannot be placed (local R6 MC-02, 20261122-1240-f125).
+	var blocks int
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_org_placement_blocks WHERE revision_id=$1`,
+		f.activeRevision()).Scan(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if blocks != 0 {
+		t.Fatal("a running artifact copy was reported as a placement block")
+	}
 	close(store.release)
 	f.fleet.waitCopies()
 	calls := store.calls()
@@ -214,5 +224,9 @@ func TestPgFleetKeepsAPlacementIneligibleWhenItsCopyFails(t *testing.T) {
 	if err := f.s.pool.QueryRow(f.ctx, `SELECT reason FROM app_org_placement_blocks WHERE revision_id=$1`, f.activeRevision()).Scan(&reason); err != nil ||
 		!strings.Contains(reason, "artifact copy") {
 		t.Fatalf("placement block reason %q %v", reason, err)
+	}
+	// The store's cause names provider internals; the organization sees only the refusal.
+	if strings.Contains(reason, "bucket refused") || !strings.Contains(reason, "did not accept the copy") {
+		t.Fatalf("placement block reason leaked or lost the cause: %q", reason)
 	}
 }

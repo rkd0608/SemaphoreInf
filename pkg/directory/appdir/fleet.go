@@ -234,8 +234,11 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		report.StartsHalted += deferred.StartsHalted
 	case unavailable == tried:
 		// No placement can serve the revision: record the block once, as one controller would.
+		// A copy still running is a normal startup wait, not a placement block.
 		report.Unallocatable++
-		f.placements[0].Allocator.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, lastBlock)
+		if placementBlocked(lastBlock) {
+			f.placements[0].Allocator.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, lastBlock)
+		}
 	}
 	return false, nil
 }
