@@ -278,3 +278,13 @@ resource stays registered. Also for the fix: `ec2_run.teardown` filters worker r
 `semaphore:cluster=<run_id>`, which would miss per-placement clusters (`<run_id>-aws-cpu`); no
 worker started in this run, so nothing leaked, but the filter must cover `<run_id>-*` before a
 rerun.
+
+### Local worker-start fixes (Codex, 2026-11-22)
+
+Launch/cleanup/SSM IAM conditions and teardown filters now cover exact and per-placement
+clusters. Freeze rejects disks smaller than the image minimum; create failures log their
+provider cause. [Verification and prepared pack](../verification/r6-worker-start-fixes-20261122.md):
+47 Python checks, six mocked Terraform cases and Nebius Go race tests pass. New inputs
+`nebius-r6e.json` request 30 GiB. Local pack `w0-assets-20261122-r6e` contains agent
+88115d03…, requiring a newly built Nebius image before R6 can be frozen. No paid run
+or cloud image build was started; image-build and R6 approval remain separate gates.

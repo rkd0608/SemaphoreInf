@@ -248,3 +248,17 @@ def test_registration_precedes_creation_and_clears_only_when_resolved(plan, tmp_
     assert "semaphore:cluster=cpu-run-1" in state["active_resources"][0]["cleanup"]
     ec2_run.register(registry, value, "owner-1", resolved=True)
     assert json.loads(registry.read_text()) == {"active_resources": [], "safe_to_handoff": True}
+
+
+def test_teardown_queries_include_fleet_cluster_suffixes(plan):
+    value, binary = plan
+    report, cloud = run(value, binary, leak_worker_child="available")
+    expected = "Name=tag:semaphore:cluster,Values=cpu-run-1,cpu-run-1-*"
+    child_reads = [
+        call
+        for call in cloud.calls
+        if "describe-volumes" in call or "describe-network-interfaces" in call
+    ]
+    assert child_reads and all(expected in call for call in child_reads)
+    assert any("describe-instances" in call and expected in call for call in cloud.calls)
+    assert report["teardown"]["verified_empty"] and cloud.children == {}

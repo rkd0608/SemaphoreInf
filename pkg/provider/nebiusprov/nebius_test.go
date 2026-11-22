@@ -1,7 +1,10 @@
 package nebiusprov
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +13,8 @@ import (
 	"time"
 
 	compute "github.com/nebius/gosdk/proto/nebius/compute/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -140,5 +145,25 @@ func TestWorkerIdentityReadsItsVMAndProvesOnlyItsOwnChallenges(t *testing.T) {
 	}
 	if _, err := NewInstanceIdentity(""); err == nil {
 		t.Fatal("no credential file accepted")
+	}
+}
+
+func TestCreateRefusalLogsProviderCauseAndKeepsCategory(t *testing.T) {
+	f := newNebiusFake(t)
+	req := preparedRequest(t)
+	cause := "disk size below image minimum"
+	f.mu.Lock()
+	f.refused[createKey(req.AllocationID)] = status.Error(codes.InvalidArgument, cause)
+	f.mu.Unlock()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	_, err := f.launcher.CreatePreparedRevision(t.Context(), req)
+	if !errors.Is(err, appdir.ProviderInvalidProfile) {
+		t.Fatalf("refusal lost its classification: %v", err)
+	}
+	if !strings.Contains(logs.String(), cause) || !strings.Contains(logs.String(), req.AllocationID) {
+		t.Fatalf("provider cause or allocation missing: %s", logs.String())
 	}
 }

@@ -118,7 +118,7 @@ resource "aws_iam_role_policy" "api" {
       Effect    = "Allow"
       Action    = "ssm:SendCommand"
       Resource  = "${local.ec2_prefix}:instance/*"
-      Condition = { StringEquals = { "ssm:resourceTag/semaphore:cluster" = var.run_id } }
+      Condition = { StringLike = { "ssm:resourceTag/semaphore:cluster" = [var.run_id, "${var.run_id}-*"] } }
       }, {
       Effect   = "Allow"
       Action   = "ssm:SendCommand"
@@ -140,7 +140,7 @@ resource "aws_iam_role_policy" "controller" {
       Effect    = "Allow"
       Action    = "ec2:RunInstances"
       Resource  = "${local.ec2_prefix}:instance/*"
-      Condition = { StringEquals = { "aws:RequestTag/semaphore:cluster" = var.run_id } }
+      Condition = { StringLike = { "aws:RequestTag/semaphore:cluster" = [var.run_id, "${var.run_id}-*"] } }
       }, {
       Effect = "Allow"
       Action = "ec2:RunInstances"
@@ -160,7 +160,7 @@ resource "aws_iam_role_policy" "controller" {
       Effect    = "Allow"
       Action    = ["ec2:TerminateInstances", "ec2:DeleteVolume", "ec2:DeleteNetworkInterface", "ec2:ReleaseAddress"]
       Resource  = [for kind in ["instance", "volume", "network-interface", "elastic-ip"] : "${local.ec2_prefix}:${kind}/*"]
-      Condition = { StringEquals = { "ec2:ResourceTag/semaphore:cluster" = var.run_id } }
+      Condition = { StringLike = { "ec2:ResourceTag/semaphore:cluster" = [var.run_id, "${var.run_id}-*"] } }
       }, {
       Effect    = "Allow"
       Action    = "iam:PassRole"

@@ -610,6 +610,15 @@ def verify_inputs(cli, nebius, *, tenant=None):
     image = read("compute", "image", "get", "--id", nebius["image_id"])
     if image.get("status", {}).get("state") != "READY":
         raise ValueError("the Nebius worker image is not ready")
+    minimum = image.get("status", {}).get("min_disk_size_bytes")
+    try:
+        minimum = int(minimum)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "the Nebius worker image minimum disk size is missing or invalid"
+        ) from None
+    if minimum <= 0 or nebius["disk_gib"] * 1024**3 < minimum:
+        raise ValueError(f"Nebius disk_gib is below the image minimum ({minimum} bytes)")
     for key in ("worker_service_account", "controller_service_account"):
         read("iam", "service-account", "get", "--id", nebius[key])
     read("registry", "get", "--id", nebius["registry"])

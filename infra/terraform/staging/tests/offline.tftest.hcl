@@ -196,3 +196,16 @@ run "w0_staging_turn_foundation" {
     error_message = "The root passes the same private control URL and exact worker ICE port to the run."
   }
 }
+
+run "fleet_worker_lifecycle_is_scoped_to_run_clusters" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      jsondecode(aws_iam_role_policy.controller.policy).Statement[1].Condition.StringLike["aws:RequestTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"],
+      jsondecode(aws_iam_role_policy.controller.policy).Statement[4].Condition.StringLike["ec2:ResourceTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"],
+      jsondecode(aws_iam_role_policy.api.policy).Statement[3].Condition.StringLike["ssm:resourceTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"]
+    ])
+    error_message = "Launch, cleanup and SSM enrollment must cover only this run and its placement clusters."
+  }
+}

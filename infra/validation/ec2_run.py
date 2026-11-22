@@ -536,7 +536,7 @@ class Run:
         """Remove everything tagged with the run, then require empty listings."""
         errors: list[str] = []
         tag = f"Name=tag:semaphore:run,Values={self.run_id}"
-        cluster = f"Name=tag:semaphore:cluster,Values={self.run_id}"
+        cluster = f"Name=tag:semaphore:cluster,Values={self.run_id},{self.run_id}-*"
 
         def attempt(name: str, step: Callable[[], object]) -> None:
             try:

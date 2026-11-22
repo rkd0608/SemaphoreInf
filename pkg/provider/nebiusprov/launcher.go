@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -159,6 +160,7 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 		}
 		return appdir.CreateResult{}, fmt.Errorf("nebius create: name taken but not confirmed: %w", errors.Join(err, getErr))
 	}
+	slog.WarnContext(ctx, "nebius worker create failed", "allocation", req.AllocationID, "error", err)
 	return appdir.CreateResult{}, classifyCreate(err)
 }
 

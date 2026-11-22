@@ -377,7 +377,7 @@ class ReadOnlyProject:
         if kind == "subnet":
             return {"spec": {"network_id": NEBIUS["network"]}}
         if kind == "image":
-            return {"status": {"state": "READY"}}
+            return {"status": {"state": "READY", "min_disk_size_bytes": str(20 * 1024**3)}}
         if kind == "bucket":
             item = {"metadata": {"name": self.bucket}, "spec": {}}
             if self.versioning:
@@ -548,3 +548,29 @@ def test_the_catalog_points_nebius_workers_at_a_separate_store():
     # The workers, their registry and their project stay in us-north1.
     assert nebius["config"]["region"] == "us-north1"
     assert nebius["artifacts"]["registry"]["repository"].startswith("cr.us-north1.")
+
+
+@pytest.mark.parametrize(
+    "minimum,ok",
+    [
+        (30 * 1024**3, False),
+        (20 * 1024**3, True),
+        (20 * 1024**3 + 1, False),
+        (None, False),
+        (0, False),
+    ],
+)
+def test_freeze_checks_image_minimum_disk_bytes(minimum, ok):
+    base = ReadOnlyProject()
+
+    def cli(*args):
+        value = base(*args)
+        if args[:2] == ("compute", "image"):
+            value["status"]["min_disk_size_bytes"] = minimum
+        return value
+
+    if ok:
+        sn.verify_inputs(cli, frozen_inputs())
+    else:
+        with pytest.raises(ValueError, match="minimum"):
+            sn.verify_inputs(cli, frozen_inputs())
