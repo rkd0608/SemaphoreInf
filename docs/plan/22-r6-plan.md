@@ -117,9 +117,16 @@ shared with the API), object-store keys under the placement's `credentials_env` 
   host bootstrap starts the controller as a fleet and gives the API its Nebius verifier (tested
   by running the bootstrap's own Python); teardown, after AWS is destroyed, deletes the run's
   Nebius VMs, disks, key and group and lists them again.
-- Open: the staging target's placement reads for MC-01..06 (allocations per placement, MC-05's
-  copy and running-image reads); a real refusal for MC-02/MC-04 on staging; the Nebius worker
-  image build run (its image ID goes into the `--nebius` file).
+- **Refusing placement and placement reads (74a956d):** `nebius-refusing` (eu-north1 CPU, zero
+  quota, cheapest, cap 1, no copies) joins the catalog when the `--nebius` file has a `refusing`
+  block; the freeze refuses it if the region's CPU quota would admit the preset. MC-02 uses it,
+  MC-03 is confined by provider, MC-04 on staging shows the cool-down as refused attempts at least
+  2 minutes apart, MC-01/MC-06 ignore it. The operator ledger names each worker's
+  `catalog_placement` and `running_image`; `GET /v1/operator/allocations/{id}/placement-copy`
+  gives MC-05 the copy. The staging target reads the ledger per placement cluster.
+- Open: a local R6 rehearsal of the reworked MC workloads (needs a sign-in approval), and the
+  Nebius worker image build run in us-north1 (its image ID goes into the `--nebius` file), then
+  the R6 freeze and approved run.
 
 ## Quota finding (2026-11-22, read-only `nebius quotas quota-allowance list`)
 
