@@ -1,4 +1,5 @@
 {
+  "gpu_type": "L4",
   "docker_version": "28.3.0",
   "driver_version": "575.57.08",
   "toolkit_version": "1.18.0",

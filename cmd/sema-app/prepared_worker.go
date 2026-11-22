@@ -59,6 +59,7 @@ func runPreparedWorker(args []string) error {
 	self := flags.Bool("enroll-self", false, "enroll by claiming a challenge with the provider identity (ADR-091)")
 	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2, nebius, or local-test (numeric loopback API only)")
 	providerRef := flags.String("provider-ref", "", "local-test identity: the provider reference this worker runs as")
+	gpuProfile := flags.String("gpu-profile", "", "pinned single-GPU runtime profile JSON; the worker verifies it before taking the allocation")
 	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
 	var slotLimits slotLimitFlags
 	slotLimits.register(flags)
@@ -70,6 +71,7 @@ func runPreparedWorker(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	var gpuSlot []slotPlan
 	if *allocation == "" || base == "" {
 		return errors.New("prepared-worker requires --allocation and SEMA_API_URL")
 	}
@@ -79,12 +81,19 @@ func runPreparedWorker(args []string) error {
 	if *advertise == "" || *basePort < 1 || *basePort > 65535 || *ingressPort < 1 || *ingressPort > 65535 || *ingressPort == *basePort {
 		return errors.New("prepared-worker requires --advertise-host, and distinct valid --base-port and --ingress-port")
 	}
-	if *requireRemap {
+	if *requireRemap || *gpuProfile != "" {
 		// Before enrolling: a worker that cannot isolate container root must never take an
-		// allocation (CORE-02c, ADR-069).
-		if err := verifyWorkerRuntime(context.Background(), nil); err != nil {
+		// allocation (CORE-02c, ADR-069), and a GPU worker that cannot serve its pinned
+		// profile — exact runtime, one device, CDI exposure — must not either (R7).
+		profile, err := readWorkerGPUProfile(*gpuProfile)
+		if err != nil {
 			return err
 		}
+		device, err := verifyWorkerRuntime(context.Background(), profile)
+		if err != nil {
+			return err
+		}
+		gpuSlot = gpuSlotLayout(profile, device)
 	}
 	registry := metrics.NewRegistry()
 	var agentMetrics *appdir.AgentMetrics
@@ -178,7 +187,17 @@ func runPreparedWorker(args []string) error {
 	if *identity == "nebius" {
 		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
 	}
-	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, []slotPlan{{}}, *ttl, store, agentMetrics, limits, placementAuth)
+	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth)
+}
+
+// gpuSlotLayout is the single-GPU prepared worker's slot plan, built only from the preflight's
+// attested inventory: the platform type from the pinned profile, the one exact device CDI
+// exposed. A CPU worker keeps one plain slot, as before.
+func gpuSlotLayout(profile *workerGPUProfile, device workerGPU) []slotPlan {
+	if profile == nil {
+		return []slotPlan{{}}
+	}
+	return []slotPlan{{slot: appdir.Slot{GPUType: profile.GPUType, GPUCount: 1}, gpus: []string{device.UUID}}}
 }
 
 // serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an

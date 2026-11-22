@@ -259,3 +259,16 @@ func TestWorkerSelfEnrollmentClaimsThenRedeemsItsOwnChallenge(t *testing.T) {
 		t.Fatalf("a worker with another identity enrolled: %v", err)
 	}
 }
+
+// R7: the single-GPU prepared worker's slot plan comes only from the preflight's attested
+// inventory — the platform type from the pinned profile, the one exact CDI-verified device.
+func TestGPUSlotLayoutComesFromTheAttestedInventory(t *testing.T) {
+	if plan := gpuSlotLayout(nil, workerGPU{}); len(plan) != 1 || plan[0].slot.GPUType != "" || plan[0].slot.GPUCount != 0 || len(plan[0].gpus) != 0 {
+		t.Fatalf("CPU worker layout changed: %+v", plan)
+	}
+	const device = "GPU-12345678-1234-1234-1234-123456789abc"
+	plan := gpuSlotLayout(&workerGPUProfile{GPUType: "L40S"}, workerGPU{UUID: device})
+	if len(plan) != 1 || plan[0].slot.GPUType != "L40S" || plan[0].slot.GPUCount != 1 || len(plan[0].gpus) != 1 || plan[0].gpus[0] != device {
+		t.Fatalf("GPU worker layout: %+v", plan)
+	}
+}

@@ -118,12 +118,12 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 		}
 		opts.ResolvedImage = &image
 	}
-	if opts.LoadSecrets != nil && (opts.ResolvedImage == nil || spec.GPU.Count != 0) {
-		return nil, errors.New("app replica: runtime secrets require an exact local Docker CPU revision")
+	if opts.LoadSecrets != nil && opts.ResolvedImage == nil {
+		return nil, errors.New("app replica: runtime secrets require an exact local Docker revision")
 	}
 	if spec.Artifacts != nil {
-		if opts.ArtifactStore == nil || opts.Organization == "" || opts.ResolvedImage == nil || spec.GPU.Count != 0 {
-			return nil, errors.New("app replica: artifacts require an exact local Docker CPU revision and an operator store")
+		if opts.ArtifactStore == nil || opts.Organization == "" || opts.ResolvedImage == nil {
+			return nil, errors.New("app replica: artifacts require an exact local Docker revision and an operator store")
 		}
 		manifest := *spec.Artifacts
 		manifest.Files = append([]appspec.ArtifactFile(nil), manifest.Files...)

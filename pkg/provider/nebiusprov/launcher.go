@@ -81,14 +81,12 @@ func (l *Launcher) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilitie
 	return caps
 }
 
-// CheckPreparedPlacement narrows the shared checks to this profile's accelerator. GPU workers
-// wait for the GPU worker image (P22-B2), as on EC2.
+// CheckPreparedPlacement narrows the shared checks to this profile's accelerator: the
+// revision must match it exactly, so a GPU revision is admitted only on the GPU profile that
+// provides that type and count, and a CPU profile still refuses every GPU revision (R7).
 func (l *Launcher) CheckPreparedPlacement(spec appspec.Spec) error {
 	if !spec.AllowsGPU(l.profile.GPU) {
 		return fmt.Errorf("%w: Nebius GPU type and count must match the selected profile", appdir.ErrPlacementUnavailable)
-	}
-	if spec.GPU.Count != 0 {
-		return fmt.Errorf("%w: the prepared worker currently serves CPU revisions only", appdir.ErrPlacementUnavailable)
 	}
 	return nil
 }

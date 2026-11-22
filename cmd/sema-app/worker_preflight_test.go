@@ -15,6 +15,7 @@ func TestWorkerPreflightChecksRuntimeAndExactCDIDevice(t *testing.T) {
 	t.Setenv("PATH", dir)
 	profile := filepath.Join(dir, "gpu.json")
 	if err := os.WriteFile(profile, []byte(`{
+	  "gpu_type":"H100",
 	  "docker_version":"28.3.0",
 	  "driver_version":"575.57.08",
 	  "toolkit_version":"1.18.0",
@@ -73,14 +74,17 @@ esac`,
 	}
 }
 
-func TestPinnedGPUProfilesForL4AndA10G(t *testing.T) {
-	for _, tc := range []struct{ file, name string }{
-		{"../../infra/worker-ami/gpu/l4.json", "NVIDIA L4"},
-		{"../../infra/worker-ami/gpu/a10g.json", "NVIDIA A10G"},
+func TestPinnedGPUProfilesForL4A10GAndL40S(t *testing.T) {
+	for _, tc := range []struct{ file, name string; minimum int }{
+		{"../../infra/worker-ami/gpu/l4.json", "NVIDIA L4", 23000},
+		{"../../infra/worker-ami/gpu/a10g.json", "NVIDIA A10G", 23000},
+		// The R7 freeze candidate: the same pinned driver and toolkit as the baked AMI; the
+		// approved L40S bake's real-device preflight verifies the exact name and memory.
+		{"../../infra/worker-ami/gpu/l40s.json", "NVIDIA L40S", 46000},
 	} {
 		p, err := readWorkerGPUProfile(tc.file)
-		if err != nil || p == nil || p.GPUName != tc.name || p.MinimumMemoryMiB < 23000 ||
-			p.DriverVersion == "" || p.ToolkitVersion == "" || p.DockerVersion == "" {
+		if err != nil || p == nil || p.GPUName != tc.name || p.MinimumMemoryMiB < tc.minimum ||
+			p.GPUType == "" || p.DriverVersion == "" || p.ToolkitVersion == "" || p.DockerVersion == "" {
 			t.Fatalf("%s: %+v %v", tc.file, p, err)
 		}
 	}

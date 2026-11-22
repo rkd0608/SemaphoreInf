@@ -17,6 +17,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -323,5 +325,51 @@ func TestRuntimeStopRefusalHoldsReplica(t *testing.T) {
 	}
 	if err := replica.Close(context.Background()); err == nil {
 		t.Fatal("uncertain close reported success")
+	}
+}
+
+// R7: GPU revisions take the exact image path with artifacts and runtime secrets, like CPU
+// revisions; the device binding still must match the spec exactly.
+func TestAppReplicaAcceptsArtifactsAndSecretsForGPURevisions(t *testing.T) {
+	spec := echoSpec(t)
+	spec.GPU = appspec.GPU{Type: "L40S", Count: 1}
+	spec.Artifacts = &appspec.ArtifactManifest{
+		MountPath: "/semaphore/artifacts",
+		Files:     []appspec.ArtifactFile{{Path: "weights.bin", Size: 40, SHA256: "sha256:" + strings.Repeat("d", 64)}},
+	}
+	image := appspec.ResolvedImage{
+		Reference: "python@sha256:" + strings.Repeat("b", 64), ConfigDigest: "sha256:" + strings.Repeat("c", 64),
+		Platform: appspec.ExactImagePlatform,
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := appartifact.OpenLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := func(context.Context, []string) (map[string]int, error) { return map[string]int{}, nil }
+	secrets := func(context.Context) ([]appsecret.RuntimeSecret, error) { return nil, nil }
+	device := "GPU-12345678-1234-1234-1234-123456789abc"
+	opts := AppReplicaOptions{
+		HostPort: freePort(t), ResolvedImage: &image, GPUs: []string{device},
+		Organization: "org_fixture", ArtifactStore: store, LoadSecrets: secrets, Sample: sample,
+	}
+	if _, err := NewAppReplica(spec, opts); err != nil {
+		t.Fatalf("GPU revision with artifacts and secrets refused: %v", err)
+	}
+	missing := opts
+	missing.GPUs = nil
+	if _, err := NewAppReplica(spec, missing); err == nil {
+		t.Fatal("a GPU spec without its exact devices was accepted")
+	}
+	cpu := opts
+	cpu.GPUs = nil
+	cpuSpec := spec
+	cpuSpec.GPU = appspec.GPU{}
+	cpuSpec.Artifacts = nil
+	if _, err := NewAppReplica(cpuSpec, cpu); err != nil {
+		t.Fatalf("CPU revision refused: %v", err)
 	}
 }

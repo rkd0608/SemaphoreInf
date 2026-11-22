@@ -28,6 +28,9 @@ test "$count" -gt 0`
 // workerGPUProfile is the pinned runtime contract for the first dedicated single-GPU worker.
 // Device UUID is discovered on the allocated machine and checked again inside its container.
 type workerGPUProfile struct {
+	// GPUType is the platform's catalog name for the accelerator ("L40S"); the worker's slot
+	// declares it so a revision's placement matches exactly (R7, CORE-02b).
+	GPUType          string `json:"gpu_type"`
 	DockerVersion    string `json:"docker_version"`
 	DriverVersion    string `json:"driver_version"`
 	ToolkitVersion   string `json:"toolkit_version"`
@@ -57,7 +60,8 @@ func runWorkerPreflight(args []string) error {
 	if err != nil {
 		return err
 	}
-	return verifyWorkerRuntime(context.Background(), gpu)
+	_, err = verifyWorkerRuntime(context.Background(), gpu)
+	return err
 }
 
 func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
@@ -80,9 +84,9 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 	if err := dec.Decode(&p); err != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return nil, errors.New("worker preflight: invalid GPU profile JSON")
 	}
-	for _, version := range []string{p.DockerVersion, p.DriverVersion, p.ToolkitVersion} {
+	for _, version := range []string{p.GPUType, p.DockerVersion, p.DriverVersion, p.ToolkitVersion} {
 		if len(version) > 64 || version == "" || strings.ContainsAny(version, " \r\n\t") {
-			return nil, errors.New("worker preflight: pin exact runtime, driver and toolkit versions")
+			return nil, errors.New("worker preflight: pin exact GPU type, runtime, driver and toolkit versions")
 		}
 	}
 	if p.GPUName == "" || len(p.GPUName) > 120 || strings.ContainsAny(p.GPUName, "\r\n,") || p.MinimumMemoryMiB <= 0 {
@@ -91,15 +95,18 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 	return &p, nil
 }
 
-func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) error {
+// verifyWorkerRuntime checks the container runtime a prepared worker needs, and with a GPU
+// profile the exact pinned accelerator: versions, one host device, and its CDI exposure inside
+// a container. It returns the attested device the worker's slot is built from.
+func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) (workerGPU, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	remapped, err := dockerUsernsRemap(ctx)
 	if err != nil {
-		return fmt.Errorf("worker preflight: user namespace check: %w", err)
+		return workerGPU{}, fmt.Errorf("worker preflight: user namespace check: %w", err)
 	}
 	if !remapped {
-		return errors.New("worker preflight: Docker user-namespace remapping is required")
+		return workerGPU{}, errors.New("worker preflight: Docker user-namespace remapping is required")
 	}
 	// Use the same pre-pulled trusted helper as the app worker. The probe uses a local
 	// image, no network, no mount or credential, and leaves no running container.
@@ -109,43 +116,43 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) error {
 	}
 	if _, err := workerPreflightCommand(ctx, "docker", append(probe, "--entrypoint", "/bin/sh",
 		agent.WorkerHelperImage, "-ec", workerRuntimeProbe)...); err != nil {
-		return errors.New("worker preflight: container init or effective UID mapping failed")
+		return workerGPU{}, errors.New("worker preflight: container init or effective UID mapping failed")
 	}
 	if profile == nil {
-		return nil
+		return workerGPU{}, nil
 	}
 	return verifyWorkerGPU(ctx, profile, probe)
 }
 
-func verifyWorkerGPU(ctx context.Context, p *workerGPUProfile, probe []string) error {
+func verifyWorkerGPU(ctx context.Context, p *workerGPUProfile, probe []string) (workerGPU, error) {
 	docker, err := workerPreflightCommand(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 	if err != nil || strings.TrimSpace(docker) != p.DockerVersion {
-		return errors.New("worker preflight: Docker version differs from the GPU profile")
+		return workerGPU{}, errors.New("worker preflight: Docker version differs from the GPU profile")
 	}
 	ctk, err := workerPreflightCommand(ctx, "nvidia-ctk", "--version")
 	first, _, _ := strings.Cut(ctk, "\n")
 	if err != nil || strings.TrimSpace(first) != "NVIDIA Container Toolkit CLI version "+p.ToolkitVersion {
-		return errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
+		return workerGPU{}, errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
 	}
 	query := []string{"--query-gpu=uuid,name,memory.total,driver_version", "--format=csv,noheader,nounits"}
 	raw, err := workerPreflightCommand(ctx, "nvidia-smi", query...)
 	if err != nil {
-		return errors.New("worker preflight: host GPU inventory unavailable")
+		return workerGPU{}, errors.New("worker preflight: host GPU inventory unavailable")
 	}
 	host, err := readWorkerGPU(raw)
 	if err != nil || host.Name != p.GPUName || host.MemoryMiB < p.MinimumMemoryMiB || host.Driver != p.DriverVersion {
-		return errors.New("worker preflight: host GPU inventory differs from the pinned profile")
+		return workerGPU{}, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
 	}
 	args := append(probe, "--device=nvidia.com/gpu="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
 	raw, err = workerPreflightCommand(ctx, "docker", append(args, query...)...)
 	if err != nil {
-		return errors.New("worker preflight: Docker could not start the exact CDI device probe")
+		return workerGPU{}, errors.New("worker preflight: Docker could not start the exact CDI device probe")
 	}
 	inside, err := readWorkerGPU(raw)
 	if err != nil || inside != host {
-		return errors.New("worker preflight: CDI did not expose the exact host GPU")
+		return workerGPU{}, errors.New("worker preflight: CDI did not expose the exact host GPU")
 	}
-	return nil
+	return host, nil
 }
 
 func readWorkerGPU(raw string) (workerGPU, error) {

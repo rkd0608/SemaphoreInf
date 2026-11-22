@@ -121,7 +121,7 @@ func (d PreparedWorkerDirectory) Join(ctx context.Context, kind, id, address str
 // ClaimSlot reports no claim until this epoch has verified the exact bundle (enrolling).
 // The replica row carries the allocation's revision and spec for the readiness check.
 func (d PreparedWorkerDirectory) ClaimSlot(ctx context.Context, m Member, claim SlotClaim) (AppRecord, Replica, bool, error) {
-	if m.Kind != KindAgent || claim.Slot.GPUType != "" || claim.Slot.GPUCount != 0 || claim.ReplicaID == "" || claim.Host == "" ||
+	if m.Kind != KindAgent || claim.ReplicaID == "" || claim.Host == "" ||
 		claim.Port < 0 || claim.Port > 65535 {
 		return AppRecord{}, Replica{}, false, errors.New("appdir: invalid prepared worker slot")
 	}
@@ -151,8 +151,13 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
 			return err
 		}
 		spec, err := appspec.Parse(a.Spec)
-		if err != nil || spec.GPU.Count != 0 {
-			return errors.New("appdir: prepared worker slots currently run CPU revisions only")
+		if err != nil {
+			return err
+		}
+		// The revision must match the worker's attested accelerator exactly (R7): a GPU slot
+		// serves only its own GPU type and count, and a CPU slot still serves only CPU.
+		if !spec.AllowsGPU(appspec.GPU{Type: claim.Slot.GPUType, Count: claim.Slot.GPUCount}) {
+			return errors.New("appdir: the revision does not match this worker slot's accelerator")
 		}
 		if err := checkWorkerRoute(a.profile, route); err != nil {
 			return err

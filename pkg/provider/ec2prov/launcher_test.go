@@ -260,9 +260,15 @@ func TestCatalogPlacementRefusesIncompatibleAppsAndPinsZone(t *testing.T) {
 		t.Fatalf("GPU app on a CPU profile: %v", err)
 	}
 	l.profile.GPU = gpu.GPU
-	if err := appdir.CheckPreparedPlacement(l, gpu); !errors.Is(err, appdir.ErrPlacementUnavailable) ||
-		!strings.Contains(err.Error(), "CPU revisions only") {
-		t.Fatalf("GPU request reached the CPU-only worker path: %v", err)
+	// R7: a GPU revision whose type and count match the profile is admitted on it; the exact
+	// device binding and runtime are the worker's pinned preflight, not a placement refusal.
+	if err := appdir.CheckPreparedPlacement(l, gpu); err != nil {
+		t.Fatalf("matching GPU app on a GPU profile refused: %v", err)
+	}
+	mismatched := gpu
+	mismatched.GPU.Count = 2
+	if err := appdir.CheckPreparedPlacement(l, mismatched); !errors.Is(err, appdir.ErrPlacementUnavailable) {
+		t.Fatalf("GPU count mismatch accepted: %v", err)
 	}
 	l.profile.GPU = appspec.GPU{}
 	req := preparedRequest(t)
