@@ -245,3 +245,36 @@ pass (default and when-required checksums, SHA-256 content checksum, If-None-Mat
 412 on overwrite, a real CopyBundle with either client), and the us-north1 registry mirror
 passes. The default S3 client needs no change. Cleanup verified (access key deleted, no
 object versions, probe image gone). Next: a new pack and a re-frozen R6 plan.
+
+## Run s5-20261122-1811-b00f (plan fb72344f…, 2026-11-22): stopped early, no worker placed
+
+Inputs `nebius-r6d.json` (us-north1 workers, eu-north1 store), pack `w0-assets-20261122-r6c`
+reused (its agent is baked into the Nebius image). Infrastructure, AMI and role startup passed;
+MC-01 failed at 19:02 UTC (`did not reach 1 slots in 600s`); the user had the run stopped during
+MC-02 (SIGINT → verified teardown) because no placement could create a worker.
+
+- **Nebius copy works:** the controller logged `placement artifact copy recorded
+  placement=nebius-cpu` for MC-01 and MC-02 (the eu-north1 store decision holds).
+- **AWS creates denied (confirmed, CloudTrail):** `RunInstances` → `Client.UnauthorizedOperation`
+  for the run's controller role. `infra/terraform/staging/iam.tf` allows `RunInstances` only
+  when `aws:RequestTag/semaphore:cluster` equals `var.run_id`, but the fleet tags each
+  placement's cluster `<run_id>-<placement>` (`s5-20261122-1811-b00f-aws-cpu`). Terminate and
+  the other lifecycle conditions use the same exact match. Fix: match `<run_id>` and
+  `<run_id>-*`, and check that teardown listings cover per-placement cluster tags. The r6c run
+  never reached a create, so this was hidden.
+- **Nebius creates refused as `invalid_profile` (likely cause, read-only):** the worker image
+  `computeimage-u02sbf72mcj47p2k7k` has `min_disk_size_bytes` 32212254720 (30 GiB) and the inputs
+  ask for `disk_gib: 20`. The provider's error text is not logged (the classifier keeps only the
+  category), so this is not confirmed. Ruled out: the run's security group (READY, same project
+  and network as the subnet), the image (READY, AMD64, same project), the worker service account
+  and the allocation-ID pattern. Fix: `disk_gib` ≥ 30; the freeze refuses a disk below the
+  image's minimum; log the provider error with every create refusal.
+- `nebius-refusing` refused as designed.
+
+Outcome: `result.json` status `interrupted` (MC-01 failed, MC-02 interrupted); teardown
+**verified empty** on the third attempt (the first two failed on network errors reaching the EC2
+and IAM endpoints during `terraform destroy`); every AWS and Nebius listing is empty and no
+resource stays registered. Also for the fix: `ec2_run.teardown` filters worker resources by
+`semaphore:cluster=<run_id>`, which would miss per-placement clusters (`<run_id>-aws-cpu`); no
+worker started in this run, so nothing leaked, but the filter must cover `<run_id>-*` before a
+rerun.
