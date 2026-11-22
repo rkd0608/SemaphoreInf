@@ -127,8 +127,15 @@ shared with the API), object-store keys under the placement's `credentials_env` 
 us-north1, eu-west1, eu-south1, eu-west2, uk-south1/2 and me-west1. eu-north1 holds the GPU
 quota (8 each of L40S, H100, H200), so it stays R7's region, but a Nebius CPU worker cannot run
 there. The tenant has a default project in every region. A quota refusal maps to
-`quota_exceeded` (a definite refusal) if Nebius rejects the create synchronously; whether it does,
-and whether a boot disk could be created anyway, is unverified.
+`quota_exceeded` (a definite refusal) if Nebius rejects the create synchronously.
+
+**Probe, 2026-11-22 12:04 UTC (user approved):** one `compute instance create` in eu-north1
+(`cpu-d3`/`2vcpu-8gb`, managed 20 GiB boot disk from the public `ubuntu22.04-driverless` family,
+default subnet) was refused in 2 s with `ResourceExhausted` and a structured `QuotaFailure`
+(`compute.instance.non-gpu.vcpu`, limit 0, requested 2); request `46b2dfb5-92e5-456d-a077-78dde1642477`.
+Instances and disks in the project: 0 before, 0 after, so no boot disk is left behind. The
+adapter's `classifyCreate` checks `QuotaFailure` first and returns `quota_exceeded`, a definite
+refusal: the fleet cools the placement and tries the next in the same pass.
 
 User chose a real zero-quota refusal for MC-02/MC-04 (2026-11-22); with this finding the
 eu-north1 CPU profile is that refusing placement, and the working Nebius CPU placement needs a
