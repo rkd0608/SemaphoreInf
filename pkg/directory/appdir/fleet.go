@@ -165,7 +165,7 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 	if start.surge {
 		revision = d.candidate
 	}
-	var tried, unavailable int
+	var tried, unavailable, ineligible int
 	var lastBlock error
 	var deferred ScaleReport
 	for _, i := range f.byPrice(d.spec, false) {
@@ -213,6 +213,9 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		case errors.Is(err, ErrPlacementUnavailable):
 			unavailable++
 			lastBlock = err
+			if placementBlocked(err) {
+				ineligible++
+			}
 		case errors.Is(err, ErrNoCapacity):
 			if start.surge {
 				report.SurgeRefused++
@@ -233,10 +236,13 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		report.StartBackoff += deferred.StartBackoff
 		report.StartsHalted += deferred.StartsHalted
 	case unavailable == tried:
-		// No placement can serve the revision: record the block once, as one controller would.
-		// A copy still running is a normal startup wait, not a placement block.
+		// Nothing could start this pass. The revision is blocked only when every placement
+		// in the fleet is permanently unable to serve it; a placement skipped as full,
+		// cooling or deferred, or waiting on a copy, makes this a wait, not a block (R6,
+		// 2026-11-22: a disallowed placement's rejection became a revision-wide block while
+		// the eligible placement merely cooled, aborting MC-03/05 before any check).
 		report.Unallocatable++
-		if placementBlocked(lastBlock) {
+		if ineligible == len(f.placements) {
 			f.placements[0].Allocator.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, lastBlock)
 		}
 	}

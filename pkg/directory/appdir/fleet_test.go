@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,38 @@ func (f *fleetFixture) clusterCounts() map[string]int {
 		out[c] = n
 	}
 	return out
+}
+
+// stageProviderListed deploys, prepares and activates a revision only the named providers
+// may serve, and points the app's demand (the registry spec) at it.
+func (f *fleetFixture) stageProviderListedRevision(t *testing.T, name string, providers []string, minWarm, maxReplicas int) string {
+	f.t.Helper()
+	spec := f.spec
+	spec.Scaling.MinWarm, spec.Scaling.MaxReplicas = minWarm, maxReplicas
+	spec.Placement = &appspec.Placement{Providers: providers}
+	staged, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp, name, f.specJSON(spec), f.digest(spec), nil, f.proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.prepare(staged.RevisionID)
+	if _, err := f.s.pool.Exec(f.ctx, `UPDATE app_org_revision_state SET active_revision_id=$1, desired_revision_id=$1 WHERE org_id=$2 AND app=$3`,
+		staged.RevisionID, f.org, fleetApp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.pool.Exec(f.ctx, `UPDATE app_registry SET spec=$2::jsonb WHERE app=$1`, fleetApp, string(f.specJSON(spec))); err != nil {
+		t.Fatal(err)
+	}
+	return staged.RevisionID
+}
+
+// revisionBlocks counts the revision-wide placement blocks passes have recorded.
+func (f *fleetFixture) revisionBlocks(revision string) int {
+	f.t.Helper()
+	var n int
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_org_placement_blocks WHERE revision_id=$1`, revision).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
 }
 
 func TestPgFleetPlacesCheapestFirstAndFallsBackOnRefusal(t *testing.T) {
@@ -252,5 +285,86 @@ func TestNewFleetRefusesAnInconsistentFleet(t *testing.T) {
 	plain := &Allocator{cfg: AllocatorConfig{Cluster: "z", Provider: newFake()}}
 	if _, err := NewFleet([]Placement{{Name: "p", Allocator: plain, MaxAllocations: 1}}); err == nil {
 		t.Fatal("a placement without prepared revisions accepted")
+	}
+}
+
+// R6 MC-03/05 (2026-11-22): on staging a revision confined to Nebius aborted with a
+// revision-wide "provider profile cannot serve this revision" block while its only eligible
+// placement was temporarily out. A placement skipped as cooling or full is a wait, so a
+// disallowed placement's rejection must not become the revision's fatal block.
+func TestPgFleetACooledEligiblePlacementIsAWaitNotARevisionBlock(t *testing.T) {
+	f := newFleetFixture(t, 8, 8)
+	revision := f.stageProviderListedRevision(t, "nebius-cooling", []string{"nebius"}, 1, 1)
+	// The allowed placement has just refused definitively (R6's zero-quota region): it cools.
+	f.fleet.cool("nebius-l40s", revision)
+	if _, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if f.cheap.launched() != 0 {
+		t.Fatal("the confined revision spilled onto its disallowed provider")
+	}
+	if blocks := f.revisionBlocks(revision); blocks != 0 {
+		t.Fatalf("a cooling eligible placement was recorded as a revision block: %d", blocks)
+	}
+	// Supply returns: the revision admits on its allowed placement once the cool-down ends.
+	f.fleet.now = func() time.Time { return time.Now().Add(time.Hour) }
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Allocated != 1 {
+		t.Fatalf("admission after the cool-down: %+v %v", report, err)
+	}
+	if f.dear.launched() != 1 || f.cheap.launched() != 0 {
+		t.Fatalf("the revision did not return to its allowed placement: aws=%d nebius=%d",
+			f.cheap.launched(), f.dear.launched())
+	}
+}
+
+// The same invariant with the eligible placement full instead of cooling (R6 listed both).
+func TestPgFleetAFullEligiblePlacementIsAWaitNotARevisionBlock(t *testing.T) {
+	f := newFleetFixture(t, 8, 1) // the allowed placement holds one worker
+	revision := f.stageProviderListedRevision(t, "nebius-full", []string{"nebius"}, 1, 1)
+	if _, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if f.dear.launched() != 1 || f.cheap.launched() != 0 {
+		t.Fatalf("the confined revision did not start on its allowed placement: aws=%d nebius=%d",
+			f.cheap.launched(), f.dear.launched())
+	}
+	// More warm workers are wanted but the allowed placement is full: the fleet waits,
+	// and the disallowed placement's rejection is not the revision's block.
+	f.scaling(2, 2)
+	if _, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if f.cheap.launched() != 0 {
+		t.Fatal("demand beyond the allowed placement's cap spilled onto a disallowed provider")
+	}
+	if blocks := f.revisionBlocks(revision); blocks != 0 {
+		t.Fatalf("a full eligible placement was recorded as a revision block: %d", blocks)
+	}
+	// Capacity returns: the next worker admits on the allowed placement alone.
+	f.fleet.placements[0].MaxAllocations = 2
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Allocated != 1 {
+		t.Fatalf("admission with room again: %+v %v", report, err)
+	}
+	if f.dear.launched() != 2 || f.cheap.launched() != 0 {
+		t.Fatalf("the extra worker did not return to the allowed placement: aws=%d nebius=%d",
+			f.cheap.launched(), f.dear.launched())
+	}
+}
+
+// The other half of the R6 contract: a revision no placement can ever serve is still
+// blocked, with the honest reason.
+func TestPgFleetStillBlocksARevisionNoPlacementCanEverServe(t *testing.T) {
+	f := newFleetFixture(t, 8, 8)
+	revision := f.stageProviderListedRevision(t, "gcp-only", []string{"gcp"}, 1, 1)
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Unallocatable != 1 {
+		t.Fatalf("pass: %+v %v", report, err)
+	}
+	var reason string
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT reason FROM app_org_placement_blocks WHERE revision_id=$1`,
+		revision).Scan(&reason); err != nil || !strings.Contains(reason, "does not allow this provider") {
+		t.Fatalf("a permanently unplaceable revision was not blocked: %q %v", reason, err)
 	}
 }
