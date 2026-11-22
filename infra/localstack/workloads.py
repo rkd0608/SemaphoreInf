@@ -21,6 +21,7 @@ from pathlib import Path
 
 import target as caps
 from concurrency import CONCURRENCY_WORKLOADS
+from multicloud import MULTICLOUD_WORKLOADS
 from mvp_data import MVP_WORKLOADS
 from resilience_faults import RESILIENCE_WORKLOADS
 from target import Unsupported, require
@@ -79,6 +80,44 @@ def usage_over(fetch, start, end):
             raise
     middle = start + timedelta(seconds=span // 2)
     return merge_usage(usage_over(fetch, start, middle), usage_over(fetch, middle, end))
+
+
+# How long the generator may take beyond its plan before it is stopped: sessions start late
+# when admission queues them, so the plan is a floor, not a promise.
+LOAD_BUDGET_FACTOR = 1.25
+LOAD_BUDGET_SLACK_S = 600
+LOAD_BUDGET_FLOOR_S = 3600
+# After its budget the generator gets this long to cancel, read usage and write its report.
+LOAD_STOP_GRACE_S = 180
+LOAD_SETTLE_S = 45
+
+
+def planned_load_seconds(
+    *, sessions, concurrency, session_seconds, arrival_interval_ms=0, profile=None
+):
+    """How long the load generator plans to run, from its own schedule (pkg/loadtest).
+
+    Without a profile each session waits for one of `concurrency` slots, and the next starts at
+    least `arrival_interval_ms` later; so the plan is the longer of the arrival schedule plus
+    one session, and the slot-bound run of sessions back to back. A profile's arrivals average
+    the same interval, and its length distribution's longest session counts.
+    """
+    longest = session_seconds
+    length = (profile or {}).get("length")
+    if length:
+        longest = max(longest, float(length.get("max_seconds", 0)))
+    arrivals = max(0, sessions - 1) * arrival_interval_ms / 1000 + longest
+    back_to_back = -(-sessions // max(1, concurrency)) * longest
+    return max(arrivals, back_to_back)
+
+
+def load_budget_seconds(*, planned, dial_timeout_s, settle_s=LOAD_SETTLE_S):
+    """The most a load may take: its plan with headroom, one dial and the usage settle.
+
+    Never below an hour, the fixed limit every load had before (R5 rerun finding, 2026-11-22).
+    """
+    budget = planned * LOAD_BUDGET_FACTOR + dial_timeout_s + settle_s + LOAD_BUDGET_SLACK_S
+    return max(LOAD_BUDGET_FLOOR_S, int(budget + 0.999))
 
 
 def unclean_load_recorded(error, report_path):
@@ -185,6 +224,7 @@ class Run:
         env=(),
         startup_timeout_s=None,
         command_prefix="",
+        placement=None,
     ):
         """Write an echo app spec for this run and return its path.
 
@@ -205,6 +245,8 @@ class Run:
         spec["sessions_per_replica"] = sessions_per_replica
         spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
         spec["env"] = [*spec.get("env", []), *env]
+        if placement:
+            spec["placement"] = {"providers": list(placement)}
         if max_duration_s:
             spec["session"]["max_duration_s"] = max_duration_s
         if startup_timeout_s:
@@ -229,8 +271,12 @@ class Run:
         startup_timeout_s=None,
         wait=True,
         command_prefix="",
+        placement=None,
     ):
-        """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor."""
+        """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor.
+
+        placement lists the provider names the revision may run on (ADR-104); None allows any.
+        """
         org = self.org
         proof, _ = self.suite.publish(self.kind)
         spec_path = self.spec(
@@ -240,6 +286,7 @@ class Run:
             max_duration_s=max_duration_s,
             startup_timeout_s=startup_timeout_s,
             command_prefix=command_prefix,
+            placement=placement,
         )
         uploaded = json.loads(
             self.stack.cli(
@@ -377,6 +424,18 @@ class Run:
             # A comparison run: clients behave as before ADR-095 and do not retry refusals.
             workload["no_edge_retry"] = True
             self.outcome["edge_retry"] = "off (comparison run)"
+        planned = planned_load_seconds(
+            sessions=sessions,
+            concurrency=concurrency,
+            session_seconds=session_seconds,
+            arrival_interval_ms=extra.get("arrival_interval_ms", 0),
+            profile=extra.get("profile"),
+        )
+        budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
+        self.outcome.setdefault("load_budgets", {})[label] = {
+            "planned_s": round(planned),
+            "budget_s": budget,
+        }
         workload_path, report_path = self.dir / f"{label}-workload.json", self.dir / f"{label}.json"
         workload_path.write_text(json.dumps(workload))
         log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
@@ -389,13 +448,14 @@ class Run:
                 "--out",
                 str(report_path),
                 "--settle",
-                "45s",
+                f"{LOAD_SETTLE_S}s",
                 *browser,
                 env=self.stack.cli_env(
                     SEMA_API_KEY=self.keys["usage:read"],
                     SEMA_LOAD_SESSION_KEY=self.keys["sessions:mint"],
                 ),
-                timeout=3600,
+                timeout=budget,
+                stop_grace=LOAD_STOP_GRACE_S,
             )
         except RuntimeError as error:
             if not (report_unclean and unclean_load_recorded(error, report_path)):
@@ -1590,6 +1650,8 @@ WORKLOADS.update(MVP_WORKLOADS)
 WORKLOADS.update(CONCURRENCY_WORKLOADS)
 # R5 (run matrix RS-05, RS-08, PL-12): resilience and soak; RS-01..04 and RS-06 are above.
 WORKLOADS.update(RESILIENCE_WORKLOADS)
+# R6 (run matrix MC-01..06): placement across clouds.
+WORKLOADS.update(MULTICLOUD_WORKLOADS)
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 MORE_FAULTS = [
     "ec2-timing",
@@ -1669,6 +1731,10 @@ def connection_failure(stack, result):
     from resilience import connectivity_error, credentials_expired
 
     text = result.get("error", "")
+    # The harness's own time budget ran out: retrying would only overrun again (R5 rerun,
+    # 2026-11-22, when "timed out" in a TimeoutExpired read as a network failure).
+    if text.startswith(("CommandOverran:", "TimeoutExpired:")):
+        return False
     return stack.online() is not None or connectivity_error(text) or credentials_expired(text)
 
 

@@ -343,7 +343,7 @@ def test_a_comparison_run_turns_the_client_retry_off(tmp_path, monkeypatch):
         def cli_env(self, **extra):
             return extra
 
-        def cli(self, *args, env=None, timeout=600):
+        def cli(self, *args, env=None, timeout=600, stop_grace=0):
             self.written = json.loads(Path(args[args.index("--workload") + 1]).read_text())
             return ""
 

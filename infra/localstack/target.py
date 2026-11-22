@@ -11,9 +11,56 @@ and observation. That is the line between a test environment and a live one.
 
 from __future__ import annotations
 
+import signal
+import subprocess
 import urllib.error
 from pathlib import Path
 from typing import Protocol
+
+
+class CommandOverran(Exception):
+    """A command ran past its time budget and was stopped.
+
+    Deliberately not a RuntimeError, and its text never says "timed out": an overrun is the
+    harness's own budget, not the operator's connection, so it is never retried as one.
+    """
+
+
+def run_command(argv, *, cwd, env, timeout=600, stop_grace=0, label=None):
+    """Run a command and return its standard output, or raise with its error output.
+
+    Past timeout the command gets SIGTERM and stop_grace seconds to finish (the load generator
+    writes its report on SIGTERM), then SIGKILL; either way CommandOverran is raised. Without
+    stop_grace it is killed at once.
+    """
+    label = label or " ".join(str(a) for a in argv[:2])
+    process = subprocess.Popen(
+        [str(a) for a in argv],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stopped = "killed"
+        if stop_grace > 0:
+            process.send_signal(signal.SIGTERM)
+            try:
+                process.communicate(timeout=stop_grace)
+                stopped = "stopped"
+            except subprocess.TimeoutExpired:
+                pass
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+        raise CommandOverran(f"{label} ran past its {timeout} s budget and was {stopped}") from None
+    if process.returncode:
+        raise RuntimeError(f"{label} exited {process.returncode}: {err.strip()[-600:]}")
+    return out
+
 
 # Faults a target can inject. Each one disrupts a running platform.
 KILL_WORKER = "kill-worker"  # lose one worker at once, as a VM that dies
@@ -25,6 +72,10 @@ OUTAGE_STORAGE = "outage-storage"  # object storage unavailable
 OUTAGE_REGISTRY = "outage-registry"  # image registry unavailable
 OUTAGE_EDGE = "outage-edge"  # the public edge unavailable
 OUTAGE_ANALYTICS = "outage-analytics"  # ClickHouse unavailable (RS-05)
+# Not faults: what a target's fleet offers (R6, ADR-106).
+PLACEMENTS = "placements"  # one controller over several placements; allocations name theirs
+REFUSE_PLACEMENT = "refuse-placement"  # a placement can be made to refuse new workers
+PLACEMENT_COPIES = "placement-copies"  # a placement keeps its own image and bundle copies
 SIMULATED_WORKERS = "simulated-workers"  # boot delay, listing lag, never-enroll workers
 
 FAULTS = frozenset(

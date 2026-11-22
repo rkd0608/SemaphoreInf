@@ -324,22 +324,20 @@ class StagingTarget:
         """The frozen CLI binary, for a long-running command such as a log follower."""
         return self.runner.cli
 
-    def cli(self, *args, env=None, timeout=600):
-        """Run the frozen CLI against the public origin."""
-        result = subprocess.run(
-            [str(self.runner.cli), *args],
+    def cli(self, *args, env=None, timeout=600, stop_grace=0):
+        """Run the frozen CLI against the public origin.
+
+        Past timeout the CLI is stopped (gracefully within stop_grace) and
+        target.CommandOverran is raised.
+        """
+        return caps.run_command(
+            [self.runner.cli, *args],
             cwd=self.dir,
             env=env or self.cli_env(),
-            capture_output=True,
-            text=True,
             timeout=timeout,
+            stop_grace=stop_grace,
+            label=f"sema-app {args[0]} {args[1] if len(args) > 1 else ''}".rstrip(),
         )
-        if result.returncode:
-            raise RuntimeError(
-                f"sema-app {args[0]} {args[1] if len(args) > 1 else ''} exited "
-                f"{result.returncode}: {result.stderr.strip()[-600:]}"
-            )
-        return result.stdout
 
     def api(self, *args, env=None):
         """Run a CLI command with JSON output and return its data."""

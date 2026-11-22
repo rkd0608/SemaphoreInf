@@ -76,6 +76,12 @@ METRICS = {
 }
 # Per-session TURN listener ports for browser WebRTC (UDP, and TCP for TURN over TLS).
 TURN_PORTS = "49200-49299"
+# R6 local fleet: two placements of local workers standing in for two clouds. The prices
+# mirror the staging catalog's order (AWS t2.small cheaper than the Nebius CPU VM).
+LOCAL_PLACEMENTS = {
+    "aws-sim": {"provider": "local-aws", "price": 23000, "cap": 2},
+    "nebius-sim": {"provider": "local-nebius", "price": 30000, "cap": 2},
+}
 ASSETS = ROOT / "dist/w0-assets-20261116-provider"
 AUTH0_CONFIG = ROOT / "dist/w0-config-20261116.json"
 AWS_CLI = ROOT / "dist/w0-aws-cli/aws"
@@ -134,9 +140,16 @@ class Stack:
     boot_allowance_s = 0  # local workers start in seconds
     assets = ASSETS  # the pinned fixture pack: specs, bundle and image archives
 
-    def __init__(self, run_id):
-        """Name the run and generate its throwaway secrets in memory."""
+    def __init__(self, run_id, fleet=False):
+        """Name the run and generate its throwaway secrets in memory.
+
+        With fleet, one controller places workers across two local placements standing in for
+        two clouds (R6), and the stack can make either refuse.
+        """
         self.run_id = run_id
+        self.placements = dict(LOCAL_PLACEMENTS) if fleet else {}
+        if fleet:
+            self.faults = target.FAULTS | {target.PLACEMENTS, target.REFUSE_PLACEMENT}
         self.dir = ROOT / "dist/localstack/runs" / run_id
         self.tls = self.dir / "tls"
         self.bin = self.dir / "bin/sema-app"
@@ -580,8 +593,7 @@ class Stack:
             f"controller-{self.run_id}",
             "--cluster",
             self.run_id,
-            "--provider",
-            "local",
+            *self.provider_args(),
             "--clickhouse-url",
             self.clickhouse_url,
             "--clickhouse-database",
@@ -590,9 +602,6 @@ class Stack:
             str(self.dir / "workers"),
             "--max-allocations",
             "4",
-            # A nominal price (the staging t2.small's), so cost and budgets are exercised.
-            "--instance-hourly-cost-micros",
-            str(LOCAL_WORKER_PRICE_MICROS),
             "--metrics-listen",
             f"127.0.0.1:{METRICS['controller']}",
             env=self.service_env(
@@ -683,22 +692,20 @@ class Stack:
         """The CLI binary, for a long-running command such as a log follower."""
         return self.bin
 
-    def cli(self, *args, env=None, timeout=600):
-        """Run the CLI and return its standard output, or raise with its error output."""
-        result = subprocess.run(
-            [str(self.bin), *args],
+    def cli(self, *args, env=None, timeout=600, stop_grace=0):
+        """Run the CLI and return its standard output, or raise with its error output.
+
+        Past timeout the CLI is stopped (gracefully within stop_grace) and
+        target.CommandOverran is raised.
+        """
+        return target.run_command(
+            [self.bin, *args],
             cwd=self.dir,
             env=env or self.cli_env(),
-            capture_output=True,
-            text=True,
             timeout=timeout,
+            stop_grace=stop_grace,
+            label=f"sema-app {args[0]} {args[1] if len(args) > 1 else ''}".rstrip(),
         )
-        if result.returncode:
-            raise RuntimeError(
-                f"sema-app {args[0]} {args[1] if len(args) > 1 else ''} exited "
-                f"{result.returncode}: {result.stderr.strip()[-600:]}"
-            )
-        return result.stdout
 
     def api(self, *args, env=None):
         """Run a CLI command with JSON output and return its data."""
@@ -781,9 +788,64 @@ class Stack:
         """Open sessions, held slots and doubly owned resources, from the operator API."""
         return self.operator("GET", "/v1/operator/integrity")
 
+    def provider_args(self):
+        """The controller's worker provider: local workers, or a fleet over local placements."""
+        if not self.placements:
+            # A nominal price (the staging t2.small's), so cost and budgets are exercised.
+            return [
+                "--provider",
+                "local",
+                "--instance-hourly-cost-micros",
+                str(LOCAL_WORKER_PRICE_MICROS),
+            ]
+        profiles = [
+            {
+                "name": name,
+                "provider": "local",
+                "pricing": {"instance_micros_per_hour": p["price"]},
+                "max_allocations": p["cap"],
+                "config": {
+                    "provider_name": p["provider"],
+                    "refuse_file": str(self.refuse_file(name)),
+                },
+            }
+            for name, p in self.placements.items()
+        ]
+        catalog = self.dir / "providers.json"
+        catalog.write_text(json.dumps({"profiles": profiles}, indent=2))
+        return [
+            "--provider-catalog",
+            str(catalog),
+            "--provider-profile",
+            ",".join(self.placements),
+        ]
+
+    def refuse_file(self, placement):
+        """While this file exists the local placement refuses new workers."""
+        return self.dir / f"refuse-{placement}"
+
+    def refuse_placement(self, placement, refusing):
+        """Make a local placement refuse new workers, or accept them again."""
+        path = self.refuse_file(placement)
+        if refusing:
+            path.touch()
+        else:
+            path.unlink(missing_ok=True)
+
     def allocations(self):
-        """This cluster's allocation ledger, from the operator API."""
-        return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+        """The run's allocation ledger, from the operator API.
+
+        A fleet records each placement's workers under `<run>-<placement>`; each row then names
+        its placement.
+        """
+        if not self.placements:
+            return self.operator("GET", f"/v1/operator/allocations?cluster={self.run_id}") or []
+        rows = []
+        for name in self.placements:
+            cluster = f"{self.run_id}-{name}"
+            for row in self.operator("GET", f"/v1/operator/allocations?cluster={cluster}") or []:
+                rows.append({**row, "placement": name})
+        return rows
 
     def logs(self, component):
         """A platform process's log file."""
@@ -1039,6 +1101,10 @@ def main():
         f"choices: {', '.join(sorted(WORKLOADS))}",
     )
     args = parser.parse_args()
+    # Imported here, not at the top: a running suite imports this module for its helpers and
+    # must not load workloads newer than its own (R5 rerun, 2026-11-22).
+    from multicloud import R6
+
     names = {
         "suite": SUITE,
         "faults": FAULTS,
@@ -1046,6 +1112,7 @@ def main():
         "r3": R3,
         "r4": R4,
         "r5": R5,
+        "r6": R6,
     }.get(args.workload) or args.workload.split(",")
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
@@ -1070,7 +1137,9 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
-    stack = Stack(run_id)
+    # A fleet of two local placements runs only for workloads that need one (R6).
+    fleet = any(target.PLACEMENTS in getattr(WORKLOADS[n], "needs", ()) for n in names)
+    stack = Stack(run_id, fleet=fleet)
 
     def interrupt(_number, _frame):
         raise KeyboardInterrupt

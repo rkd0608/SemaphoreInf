@@ -53,6 +53,11 @@ type localWorkerConfig struct {
 	Docker string
 	// Faults inject cloud timing and enrollment failures (fault workloads only).
 	Faults localWorkerFaults
+	// Name is the platform name reported for these workers; empty means "local". A catalog
+	// placement standing in for a cloud sets "local-<name>".
+	Name string
+	// RefuseFile, when set and present, makes each create a definite capacity refusal.
+	RefuseFile string
 }
 
 // Local workers declare no launch profile. A profiled allocation must enroll with a verified
@@ -122,7 +127,12 @@ func workerAlive(pid int, allocation string) bool {
 // PreparedWorkerCapabilities declares the hosted placement contract so organization revisions
 // place here. The local host does not provide VM isolation; it stands in for one that does.
 // ProviderName is the platform's name for local workers (ADR-104).
-func (p *localWorkerProvider) ProviderName() string { return "local" }
+func (p *localWorkerProvider) ProviderName() string {
+	if p.cfg.Name != "" {
+		return p.cfg.Name
+	}
+	return "local"
+}
 
 func (p *localWorkerProvider) PreparedWorkerCapabilities() appdir.PreparedWorkerCapabilities {
 	// UDPIngress: each worker publishes a loopback UDP port for a WebRTC app's ICE.
@@ -139,6 +149,11 @@ func (p *localWorkerProvider) Create(context.Context, appdir.CreateRequest) (app
 func (p *localWorkerProvider) CreatePreparedRevision(_ context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
 	if req.AllocationID == "" || req.Revision == "" || req.ResolvedImage == nil || req.AgentToken != "" {
 		return appdir.CreateResult{}, fmt.Errorf("create request is not an exact prepared release: %w", appdir.ErrNotCreated)
+	}
+	if p.cfg.RefuseFile != "" {
+		if _, err := os.Stat(p.cfg.RefuseFile); err == nil {
+			return appdir.CreateResult{}, fmt.Errorf("%w: local placement %s is refusing new workers", appdir.ProviderCapacityUnavailable, p.ProviderName())
+		}
 	}
 	ref := "local-" + req.AllocationID
 	p.mu.Lock()

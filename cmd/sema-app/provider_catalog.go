@@ -26,20 +26,25 @@ func controllerProviderAdapters(docker dockerprov.Config, command []string) map[
 	return map[string]controllerProviderAdapter{
 		"docker": {legacy: func() (appdir.Provider, error) { return dockerprov.New(docker) }},
 		"exec":   {legacy: func() (appdir.Provider, error) { return execprov.New(command) }},
-		"local": {legacy: func() (appdir.Provider, error) {
-			binary, err := os.Executable()
-			if err != nil {
-				return nil, err
-			}
-			faults, err := parseLocalWorkerFaults(os.Getenv("SEMA_LOCAL_WORKER_FAULTS"))
-			if err != nil {
-				return nil, err
-			}
-			return newLocalWorkerProvider(localWorkerConfig{
-				Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), WorkDir: docker.WorkDir,
-				Faults: faults,
-			})
-		}},
+		"local": {
+			legacy: func() (appdir.Provider, error) {
+				binary, err := os.Executable()
+				if err != nil {
+					return nil, err
+				}
+				faults, err := parseLocalWorkerFaults(os.Getenv("SEMA_LOCAL_WORKER_FAULTS"))
+				if err != nil {
+					return nil, err
+				}
+				return newLocalWorkerProvider(localWorkerConfig{
+					Binary: binary, APIURL: os.Getenv("SEMA_API_URL"), WorkDir: docker.WorkDir,
+					Faults: faults,
+				})
+			},
+			configure: func(raw json.RawMessage) (providerFactory, error) {
+				return configureLocalPlacement(raw, docker.WorkDir)
+			},
+		},
 		"ec2": {
 			legacy:    func() (appdir.Provider, error) { return ec2Launcher() },
 			configure: configureEC2Provider,
