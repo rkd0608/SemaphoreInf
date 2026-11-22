@@ -77,6 +77,8 @@ func runLoad(args []string) error {
 		if generatorErr != nil && results == nil {
 			return generatorErr
 		}
+	} else if w.Transport == "http_stream" {
+		results, generator = loadtest.ExecuteStream(ctx, w, key, issue)
 	} else {
 		results, generator = loadtest.Execute(ctx, w, key, issue)
 	}

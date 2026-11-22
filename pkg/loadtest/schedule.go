@@ -75,6 +75,14 @@ func Execute(ctx context.Context, w Workload, key string, issue GrantIssuer) ([]
 	})
 }
 
+// ExecuteStream runs an HTTP-streaming workload (CORE-03f): one admitted streaming request
+// per session, with the same admission contract and grant issuance as WebSocket load.
+func ExecuteStream(ctx context.Context, w Workload, key string, issue GrantIssuer) ([]Result, Generator) {
+	return runSchedule(ctx, w, func(ctx context.Context, r Result, duration time.Duration, action behavior) Result {
+		return httpStreamAttempt(ctx, w, key, issue, r, duration, action)
+	})
+}
+
 func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, Generator) {
 	ownCPU, ownOK := processCPU(syscall.RUSAGE_SELF)
 	start := time.Now()

@@ -43,6 +43,10 @@ type FirstMedia struct {
 type Probe struct {
 	Setup      []Message  `json:"setup"`
 	Media      []Message  `json:"media"`
+	// Request is the one request body an HTTP-streaming session sends (CORE-03f): its
+	// payload rides as the request's bytes, text as application/json and binary as
+	// application/octet-stream. The streamed answer's chunks are matched like media.
+	Request    *Message   `json:"request,omitempty"`
 	CadenceMS  int        `json:"cadence_ms"`
 	FirstMedia FirstMedia `json:"first_media"`
 	// MaxGapMS bounds the silence between received frames after first media (0: unchecked).
@@ -85,11 +89,13 @@ func (w Workload) Validate() error {
 	switch {
 	case w.App == "" || err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "":
 		return errors.New("workload: app and a valid gateway_url required")
-	case w.Transport != "" && w.Transport != "websocket" && w.Transport != "webrtc":
-		return errors.New("workload: transport must be websocket or webrtc")
+	case w.Transport != "" && w.Transport != "websocket" && w.Transport != "webrtc" && w.Transport != "http_stream":
+		return errors.New("workload: transport must be websocket, webrtc or http_stream")
 	case w.Transport == "webrtc" && (w.Organization == "" || !browserGatewayOrigin(endpoint)):
 		return errors.New("workload: WebRTC requires org and an HTTPS or numeric loopback HTTP gateway origin")
-	case w.Transport != "webrtc" && endpoint.Scheme != "ws" && endpoint.Scheme != "wss":
+	case w.Transport == "http_stream" && endpoint.Scheme != "http" && endpoint.Scheme != "https":
+		return errors.New("workload: http_stream requires an http:// or https:// gateway_url")
+	case w.Transport != "webrtc" && w.Transport != "http_stream" && endpoint.Scheme != "ws" && endpoint.Scheme != "wss":
 		return errors.New("workload: WebSocket requires a ws:// or wss:// gateway_url")
 	case w.Sessions < 1 || w.Sessions > 10000 || w.Concurrency < 1 || w.Concurrency > 1000:
 		return errors.New("workload: sessions 1-10000 and concurrency 1-1000 required")
@@ -97,8 +103,8 @@ func (w Workload) Validate() error {
 		w.SessionSeconds > 24*3600 || math.IsNaN(w.SessionSeconds) || w.DialTimeoutS < 1 || w.DialTimeoutS > 3600 ||
 		w.ArrivalIntervalMS < 0 || w.ArrivalIntervalMS > 24*3600*1000:
 		return errors.New("workload: positive bounded session_seconds and dial_timeout_s required")
-	case len(w.Probe.Media) == 0 || w.Probe.CadenceMS < 1 || w.Probe.CadenceMS > 24*3600*1000 ||
-		w.Probe.MaxGapMS < 0 || w.Probe.MaxGapMS > 24*3600*1000:
+	case w.Transport != "http_stream" && (len(w.Probe.Media) == 0 || w.Probe.CadenceMS < 1 || w.Probe.CadenceMS > 24*3600*1000 ||
+		w.Probe.MaxGapMS < 0 || w.Probe.MaxGapMS > 24*3600*1000):
 		return errors.New("workload: probe media and a positive cadence_ms required")
 	case w.Prices.GPUHourUSD < 0 || w.Prices.ControlPlaneHourUSD < 0 || w.MinWarm < 0:
 		return errors.New("workload: prices and min_warm must be non-negative")
@@ -123,6 +129,28 @@ func (w Workload) Validate() error {
 			}
 		}
 		return nil
+	}
+	if w.Transport == "http_stream" {
+		// One request per session: reconnect profiles are the WebSocket resident machinery.
+		if w.Profile != nil {
+			return errors.New("workload: http_stream takes no profile (reconnect plans are WebSocket sessions)")
+		}
+		if w.Probe.Request == nil || len(w.Probe.Setup) != 0 || len(w.Probe.Media) != 0 || w.Probe.CadenceMS != 0 || w.Probe.EchoTiming {
+			return errors.New("workload: an http_stream probe is one request with no setup, media, cadence or echo timing")
+		}
+		if _, _, err := w.Probe.Request.payload(); err != nil {
+			return fmt.Errorf("workload: %w", err)
+		}
+		if (w.Probe.FirstMedia.BinaryPrefixHex == "") == (w.Probe.FirstMedia.TextContains == "") {
+			return errors.New("workload: first_media needs exactly one matcher")
+		}
+		if _, err := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex); err != nil {
+			return fmt.Errorf("workload: binary_prefix_hex: %w", err)
+		}
+		return nil
+	}
+	if w.Probe.Request != nil {
+		return errors.New("workload: request is for http_stream probes")
 	}
 	if (w.Probe.FirstMedia.BinaryPrefixHex == "") == (w.Probe.FirstMedia.TextContains == "") {
 		return errors.New("workload: first_media needs exactly one matcher")

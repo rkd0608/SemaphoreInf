@@ -7,13 +7,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
@@ -125,12 +129,23 @@ func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssu
 	return nil, "", errors.New("WebSocket connection failed")
 }
 
-func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, duration time.Duration, action behavior) Result {
-	dial, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
-	defer cancel()
-	r.RequestedAt = time.Now()
-	var conn *websocket.Conn
-	var id string
+// dialAttempt is one admission dial's outcome: the admitted session, how to release the
+// transport without using it further, and the refusal error when it failed.
+type dialAttempt struct {
+	session string
+	release func()
+	err     error
+}
+
+// admissionDial performs one dial with the given one-use credential.
+type admissionDial func(ctx context.Context, credential string) dialAttempt
+
+// attemptAdmission dials with the session admission contract (ADR-095, ADR-090): each attempt
+// spends its own grant, an edge refusal before any session existed retries at once with a
+// fresh grant, and a capacity refusal retries after its Retry-After while the dial deadline
+// allows. ok is false when the returned result already carries the failure; the credential is
+// the one the admitted session spent.
+func attemptAdmission(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, dial admissionDial) (Result, dialAttempt, string, bool) {
 	edge := sessionclient.DefaultUpgradeRetry()
 	var firstEdgeRefusal time.Time
 	for {
@@ -138,62 +153,79 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 		credential := key
 		if issue != nil {
 			var err error
-			if credential, err = issue(dial); err != nil {
-				return r.finish(OutcomeConnectError, "session grant issuance failed")
+			if credential, err = issue(ctx); err != nil {
+				return r.finish(OutcomeConnectError, "session grant issuance failed"), dialAttempt{}, "", false
 			}
 		}
-		var err error
-		conn, id, err = dialLoadSocket(dial, w, credential, issue)
-		if err == nil {
-			key = credential
-			break
+		attempt := dial(ctx, credential)
+		if attempt.err == nil {
+			return r, attempt, credential, true
 		}
 		var upgrade sessionclient.UpgradeError
-		if !w.NoEdgeRetry && sessionclient.TransientRefusal(err) {
+		if !w.NoEdgeRetry && sessionclient.TransientRefusal(attempt.err) {
 			// No session exists for this refusal (ADR-095): retry at once with a fresh grant.
 			if firstEdgeRefusal.IsZero() {
 				firstEdgeRefusal = time.Now()
 			}
-			_ = errors.As(err, &upgrade)
-			deadline, _ := dial.Deadline()
+			_ = errors.As(attempt.err, &upgrade)
+			deadline, _ := ctx.Deadline()
 			if wait, ok := edge.Next(r.EdgeRetries, time.Since(firstEdgeRefusal), upgrade.RetryAfter, time.Until(deadline)); ok {
 				r.EdgeRetries++
 				select {
-				case <-dial.Done():
-					return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+				case <-ctx.Done():
+					return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status)), dialAttempt{}, "", false
 				case <-time.After(wait):
 				}
 				continue
 			}
 			// The quick retries are spent: this is not a capacity refusal to wait out.
-			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status)), dialAttempt{}, "", false
 		}
-		if !errors.As(err, &upgrade) || (upgrade.Status != http.StatusServiceUnavailable && upgrade.Status != http.StatusTooManyRequests) {
-			return r.finish(OutcomeConnectError, err.Error())
+		if !errors.As(attempt.err, &upgrade) || (upgrade.Status != http.StatusServiceUnavailable && upgrade.Status != http.StatusTooManyRequests) {
+			return r.finish(OutcomeConnectError, attempt.err.Error()), dialAttempt{}, "", false
 		}
 		r.CapacityRefusals = append(r.CapacityRefusals, CapacityRefusal{
 			At: time.Now(), Status: upgrade.Status, Code: upgrade.Code, RetryAfterMS: upgrade.RetryAfter.Milliseconds(),
 		})
 		// Retry a capacity refusal after its Retry-After, while the dial deadline allows.
-		deadline, _ := dial.Deadline()
+		deadline, _ := ctx.Deadline()
 		if upgrade.RetryAfter <= 0 || time.Until(deadline) <= upgrade.RetryAfter {
 			reason := fmt.Sprintf("HTTP %d", upgrade.Status)
 			if upgrade.Code != "" {
 				reason += " " + upgrade.Code
 			}
-			return r.finish(OutcomeRefused, reason)
+			return r.finish(OutcomeRefused, reason), dialAttempt{}, "", false
 		}
 		r.CapacityRetries++
 		select {
-		case <-dial.Done():
-			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status))
+		case <-ctx.Done():
+			return r.finish(OutcomeRefused, fmt.Sprintf("HTTP %d", upgrade.Status)), dialAttempt{}, "", false
 		case <-time.After(upgrade.RetryAfter):
 		}
+	}
+}
+
+func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, duration time.Duration, action behavior) Result {
+	dial, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
+	defer cancel()
+	r.RequestedAt = time.Now()
+	var conn *websocket.Conn
+	var id string
+	r, _, credential, ok := attemptAdmission(dial, w, key, issue, r, func(ctx context.Context, oneUse string) dialAttempt {
+		c, session, err := dialLoadSocket(ctx, w, oneUse, issue)
+		if err != nil {
+			return dialAttempt{err: err}
+		}
+		conn, id = c, session
+		return dialAttempt{session: session, release: func() { _ = c.CloseNow() }}
+	})
+	if !ok {
+		return r
 	}
 	cancel()
 	defer func() { _ = conn.CloseNow() }()
 	r.UpgradedAt, r.SessionID = time.Now(), id
-	if key != "" {
+	if credential != "" {
 		r.AdmittedAt = r.UpgradedAt
 		r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
 	}
@@ -408,4 +440,185 @@ func matches(kind websocket.MessageType, data, prefix []byte, text string) bool 
 		return kind == websocket.MessageBinary && bytes.HasPrefix(data, prefix)
 	}
 	return kind == websocket.MessageText && strings.Contains(string(data), text)
+}
+
+// matchesChunk reports whether one streamed answer chunk counts as useful output.
+func matchesChunk(data []byte, prefix []byte, text string) bool {
+	if len(prefix) > 0 {
+		return bytes.HasPrefix(data, prefix)
+	}
+	return strings.Contains(string(data), text)
+}
+
+// streamDial opens one streaming request. The request lives on requestCtx — an admitted
+// stream must survive the dial phase's deadline — while headerTimeout bounds the wait for
+// the app's answer, as the WebSocket handshake deadline bounds its dial.
+func streamDial(requestCtx context.Context, w Workload, credential, contentType string, body []byte, headerTimeout time.Duration) (*http.Response, string, error) {
+	u, err := url.Parse(w.GatewayURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+		(u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback())) {
+		return nil, "", errors.New("gateway must use https or numeric loopback http")
+	}
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, "", err
+	}
+	request.Header = sessionclient.AdmissionHeaders(requestCtx, "Bearer "+credential)
+	request.Header.Set("Content-Type", contentType)
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     &http.Transport{ResponseHeaderTimeout: max(headerTimeout, time.Millisecond)},
+	}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
+	if err != nil {
+		if requestCtx.Err() != nil {
+			return nil, "", requestCtx.Err()
+		}
+		return nil, "", errors.New("could not reach the streaming session endpoint")
+	}
+	id := response.Header.Get("X-Semaphore-Session-ID")
+	if !appcontrol.ValidSessionID(id) {
+		// The platform refused before the app answered; an app answer always names its session.
+		refused := sessionclient.RefusalFrom(response)
+		if refused.Status == 0 {
+			return nil, "", errors.New("the gateway returned no session and no refusal")
+		}
+		return nil, "", refused
+	}
+	return response, id, nil
+}
+
+// httpStreamAttempt runs one admitted streaming HTTP request as a load session (CORE-03f):
+// it sends the probe's one request, reads the answer's chunks until the planned seconds or the
+// stream's own end, and records first-chunk and gap observations without parsing bytes.
+func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantIssuer, r Result, duration time.Duration, action behavior) Result {
+	dial, cancel := context.WithTimeout(ctx, time.Duration(w.DialTimeoutS)*time.Second)
+	defer cancel()
+	r.RequestedAt = time.Now()
+	binary, body, err := w.Probe.Request.payload()
+	if err != nil {
+		return r.finish(OutcomeConnectError, err.Error())
+	}
+	contentType := "application/octet-stream"
+	if !binary {
+		contentType = "application/json"
+	}
+	// The streaming request must outlive the dial deadline: it lives on its own context,
+	// cancelled when the attempt ends, while the response-header wait is bounded per dial.
+	requestCtx, requestCancel := context.WithCancel(ctx)
+	defer requestCancel()
+	var response *http.Response
+	r, attempt, credential, ok := attemptAdmission(dial, w, key, issue, r, func(dctx context.Context, oneUse string) dialAttempt {
+		headerTimeout := 10 * time.Second
+		if deadline, has := dctx.Deadline(); has {
+			headerTimeout = min(headerTimeout, time.Until(deadline))
+		}
+		answer, session, err := streamDial(requestCtx, w, oneUse, contentType, body, headerTimeout)
+		if err != nil {
+			return dialAttempt{err: err}
+		}
+		response = answer
+		return dialAttempt{session: session, release: func() { _ = answer.Body.Close() }}
+	})
+	if !ok {
+		return r
+	}
+	cancel()
+	defer attempt.release()
+	r.UpgradedAt, r.SessionID = time.Now(), attempt.session
+	if credential != "" {
+		r.AdmittedAt = r.UpgradedAt
+		r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
+	}
+	if action == abandonSession {
+		r.ServiceEndedAt = time.Now()
+		return r.finish(OutcomeAbandoned, "client closed before reading the stream")
+	}
+	// The request is the session's one input; the answer's chunks are its media.
+	r.FirstInputAt = r.UpgradedAt
+	r.Sent = 1
+	prefix, _ := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex)
+	contains := w.Probe.FirstMedia.TextContains
+	maxGap := time.Duration(w.Probe.MaxGapMS) * time.Millisecond
+	serviceDeadline := r.UpgradedAt.Add(duration)
+	type readChunk struct {
+		data []byte
+		err  error
+	}
+	reads := make(chan readChunk, 1)
+	go func() {
+		buffer := make([]byte, 32*1024)
+		for {
+			n, err := response.Body.Read(buffer)
+			var data []byte
+			if n > 0 {
+				data = make([]byte, n)
+				copy(data, buffer[:n])
+			}
+			reads <- readChunk{data: data, err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	var lastUseful time.Time
+	var readErr error
+	serviceTimer := time.NewTimer(duration)
+	defer serviceTimer.Stop()
+	for {
+		select {
+		case c := <-reads:
+			now := time.Now()
+			if len(c.data) > 0 && !now.After(serviceDeadline) {
+				r.Received++
+				if matchesChunk(c.data, prefix, contains) {
+					if lastUseful.IsZero() {
+						r.FirstMediaAt = now
+						r.FirstUsefulMS = max(0, ms(now.Sub(r.FirstInputAt)))
+						r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
+					} else {
+						gap := now.Sub(lastUseful)
+						r.MaxGapMS = max(r.MaxGapMS, ms(gap))
+						if maxGap == 0 || gap <= maxGap {
+							r.HealthySeconds += gap.Seconds()
+						}
+					}
+					lastUseful = now
+				}
+			}
+			if c.err == nil {
+				continue
+			}
+			readErr = c.err
+			r.ServiceEndedAt = minTime(now, serviceDeadline)
+		case <-serviceTimer.C:
+			r.ServiceEndedAt = minTime(time.Now(), serviceDeadline)
+		case <-ctx.Done():
+			r.ServiceEndedAt = minTime(time.Now(), serviceDeadline)
+			readErr = ctx.Err()
+		}
+		break
+	}
+	// Closing the body ends a stalled upstream read and finishes the reader goroutine.
+	_ = response.Body.Close()
+	if !lastUseful.IsZero() && r.ServiceEndedAt.After(lastUseful) {
+		gap := r.ServiceEndedAt.Sub(lastUseful)
+		r.MaxGapMS = max(r.MaxGapMS, ms(gap))
+		if maxGap == 0 || gap <= maxGap {
+			r.HealthySeconds += gap.Seconds()
+		}
+	}
+	r.EndedAt = time.Now()
+	switch {
+	case errors.Is(readErr, context.Canceled):
+		return r.finish(OutcomeCancelled, "run cancelled during the stream")
+	case readErr != nil && !errors.Is(readErr, io.EOF):
+		return r.finish(OutcomeDisconnected, "the stream ended unexpectedly")
+	case r.FirstMediaAt.IsZero():
+		return r.finish(OutcomeNoMedia, "no answer chunk matched first_media")
+	case maxGap > 0 && r.MaxGapMS > float64(w.Probe.MaxGapMS):
+		return r.finish(OutcomeMediaStall, "useful media gap exceeded max_gap_ms")
+	}
+	return r.finish(OutcomeOK, "")
 }

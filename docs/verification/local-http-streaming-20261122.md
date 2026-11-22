@@ -57,11 +57,34 @@ the client contract. Full `-race` runs: `pkg/gateway` 9.0 s, `pkg/directory/appd
 `pkg/sessionclient` 5.8 s, `pkg/ingress` 1.4 s (job `b7-appdir-ingress-race-7`, loopback
 PostgreSQL 17, cleanup confirmed); golangci-lint `--new-from-rev=HEAD` reports 0 issues.
 
+## The load generator speaks the transport (added same day)
+
+`sema load` now runs `"transport": "http_stream"` workloads (CORE-03f's load client): each
+session is one admitted streaming request — the probe's single `request` body is sent, the
+answer's chunks are matched against `first_media`, and gaps are bounded by `max_gap_ms`,
+with first-chunk and gap observations recorded without interpreting bytes. The WebSocket
+attempt's admission contract (fresh grant per attempt, edge-retry before any session
+existed, capacity retry after its Retry-After) was extracted into one `attemptAdmission`
+shared by both transports; the existing WebSocket retry tests pass unchanged. A streaming
+request lives on a service context cancelled when the attempt ends, with the handshake
+(response headers, upload included) bounded separately: the first draft tied the request to
+the dial deadline and canceling it after admission killed the stream mid-read — caught by
+the load tests and fixed with `http.Transport.ResponseHeaderTimeout` on a per-dial bound.
+Workload validation accepts exactly one request with no setup, media, cadence, echo timing
+or reconnect profile, and refuses a `request` on WebSocket workloads.
+
+Evidence: seven new streaming tests in `pkg/loadtest` (validation; matched chunks with
+settle-once; unmatched → `no_media`; endless stream held to its planned seconds; silence
+before any byte; the app dying mid-stream → `disconnected`; edge refusals retried with a
+fresh grant and capacity refusals after their Retry-After), and the whole `pkg/loadtest` and
+`cmd/sema-app` packages under `-race` (19.6 s, 12.1 s), with golangci-lint
+`--new-from-rev=HEAD` at 0 issues.
+
 ## Limits
 
-- The load generator (`sema load`) still speaks WebSocket and WebRTC only, and the
-  localstack suite has no http_stream fixture workload yet; those are the next bounded
-  pieces before any R7 staging row uses this transport.
+- The localstack suite still has no http_stream fixture workload (a streaming app in the
+  pinned image plus a harness row driving `sema load` end to end through the real stack);
+  that is the remaining local piece before any R7 staging row uses this transport.
 - The in-process dev authority (`appcontrol.Control`) remains WebSocket-only by design; a
   stack wired to it answers `http_stream` with its clear "not implemented by this gateway"
   refusal.
