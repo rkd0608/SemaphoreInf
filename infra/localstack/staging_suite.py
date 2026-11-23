@@ -78,7 +78,14 @@ def auth0_secret(prompt=getpass.getpass) -> str:
 # (storage, registry and edge outages; simulated workers) are skipped if named.
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
-ROWS = {"r2": ["tenants", "team", *FAULTS[:3], "console"], "r3": R3, "r4": R4, "r5": R5, "r6": R6}
+ROWS = {
+    "r2": ["tenants", "team", *FAULTS[:3], "console"],
+    "r3": R3,
+    "r4": R4,
+    "r5": R5,
+    "r6": R6,
+    "r7": R7,
+}
 
 
 def main():
@@ -91,6 +98,11 @@ def main():
     parser.add_argument("--work", type=Path)
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--owner")
+    parser.add_argument(
+        "--image-preflight",
+        action="store_true",
+        help="verify remote image proofs with the frozen CLI; no infrastructure or sign-in",
+    )
     parser.add_argument(
         "--attach",
         action="store_true",
@@ -129,6 +141,14 @@ def main():
     blocked = unservable(plan["inputs"], names)
     if blocked:
         parser.error(f"the frozen packet cannot serve {blocked[0]}: {blocked[1]}")
+    if args.image_preflight:
+        if args.run or args.attach or not args.work:
+            parser.error("--image-preflight requires a new --work directory and no --run/--attach")
+        work = args.work.resolve()
+        work.mkdir(mode=0o700)
+        runner = StagingRun(plan, assets, work, None, oidc_secret="", sign_in=lambda _: None)
+        print(runner.preflight_images())
+        return
     if not args.run:
         print(json.dumps({"valid": True, "plan_sha256": plan_digest(plan), "workloads": names}))
         return
@@ -167,6 +187,8 @@ def main():
         if not oidc:
             parser.error("the Auth0 client secret is required")
         work.mkdir(mode=0o700)
+        if any(name in R7 for name in names):
+            claim_r7(plan, work)
         register(registry, plan, args.owner)
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
@@ -274,6 +296,8 @@ def unservable(inputs, names):
     timed out awaiting the third).
     """
     for name in names:
+        if name in R7 and (reason := r7_requirement(inputs)):
+            return name, reason
         requirement = FLEET_REQUIREMENTS.get(name)
         if requirement and (reason := requirement(inputs)):
             return name, reason

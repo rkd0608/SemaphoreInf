@@ -243,6 +243,7 @@ class StagingTarget:
     """The hosted staging topology as a target (target.Target)."""
 
     name = "staging"
+    gpu_evidence_environment = "real GPU"
     # EC2 boot, Systems Manager registration and enrollment: minutes, not seconds.
     boot_allowance_s = 360
     faults = frozenset(
@@ -272,7 +273,11 @@ class StagingTarget:
             import staging_nebius
 
             self.placements = staging_nebius.placement_table(runner.inputs)
-            self.copy_placement = staging_nebius.NEBIUS_PROFILE
+            self.copy_placement = (
+                staging_nebius.L40S_PROFILE
+                if runner.inputs["nebius"].get("gpu")
+                else staging_nebius.NEBIUS_PROFILE
+            )
             self.faults = type(self).faults | {caps.PLACEMENTS, caps.PLACEMENT_COPIES}
             # The fleet's usable capacity is every placement that can create workers; the AWS
             # peak alone clamped MC-06's warm pool to 2 while deploy still awaited 3 (R6).
@@ -287,6 +292,7 @@ class StagingTarget:
     # -- lifecycle -------------------------------------------------------------------------
     def up(self):
         """Apply the topology, bake the worker image, boot the roles, start observing."""
+        self.runner.stage("image_preflight", self.runner.preflight_images)
         print("staging: applying infrastructure", file=sys.stderr, flush=True)
         self.runner.stage("infrastructure", self.runner.infrastructure)
         self.started = True
@@ -378,6 +384,34 @@ class StagingTarget:
             wrapper.write_text(f'#!/bin/sh\nexec "{CHROME}" "$@"\n')
             wrapper.chmod(0o700)
         return wrapper
+
+    def r7_probe(self, run, mode):
+        """Run the frozen fixture protocol client with a process-only session-mint key."""
+        report = run.dir / f"{mode}-probe.json"
+        args = [
+            str(self.assets / self.runner.plan["files"]["r7_probe"]),
+            "--mode",
+            mode,
+            "--origin",
+            self.origin,
+            "--org",
+            run.org,
+            "--app",
+            run.app,
+            "--out",
+            str(report),
+        ]
+        if mode == "speech":
+            args += [
+                "--audio",
+                str(self.assets / "speech.pcm.gz"),
+                "--model",
+                self.runner.plan["fixtures"]["speaches"]["model_id"],
+            ]
+        self.runner.process(
+            *args, env=self.cli_env(SEMA_LOAD_SESSION_KEY=run.keys["sessions:mint"]), timeout=240
+        )
+        return json.loads(report.read_text())
 
     # -- the operator side -----------------------------------------------------------------
     def operator(self, method, path, body=None):

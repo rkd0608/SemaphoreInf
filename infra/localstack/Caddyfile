@@ -9,7 +9,7 @@
 https://{$SEMA_LOCAL_HOSTNAME}:8443 {
 	tls /certs/edge.pem /certs/edge-key.pem
 
-	@sessions path_regexp ^/v1/apps/[^/]+/(sessions|sessions/[^/]+/resume|webrtc-sessions|webrtc-sessions/.*)$
+	@sessions path_regexp ^/v1/apps/[^/]+/(sessions|sessions/[^/]+/resume|webrtc-sessions|webrtc-sessions/.*|stream|stream/.*)$
 	handle @sessions {
 		# Exactly like the staging ALB (infra/terraform/staging/edge.tf, ADR-094): round robin,
 		# active checks of /readyz every 5 s with a 2 s timeout, out after 2 failures and back

@@ -21,11 +21,12 @@ import json
 import re
 import secrets
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 AWS_PROFILE = "aws-cpu"
 NEBIUS_PROFILE = "nebius-cpu"
+L40S_PROFILE = "nebius-l40s"
 # A Nebius region with no CPU quota: every create is refused at once (R6 MC-02/MC-04).
 REFUSING_PROFILE = "nebius-refusing"
 # The Nebius placement's object-store credential prefix (<prefix>_ACCESS_KEY / _SECRET_KEY).
@@ -118,7 +119,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                 },
             },
             {
-                "name": NEBIUS_PROFILE,
+                "name": L40S_PROFILE if nebius.get("gpu") else NEBIUS_PROFILE,
                 "provider": "nebius",
                 "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
                 "max_allocations": nebius["cap"],
@@ -142,6 +143,10 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
             },
         ]
     }
+    if nebius.get("gpu"):
+        catalog["profiles"] = catalog["profiles"][1:]
+        if nebius.get("refusing"):
+            raise ValueError("R7 has one working L40S placement; no refusing CPU placement")
     refusing = nebius.get("refusing")
     if refusing:
         # Priced below both, so the fleet always tries it first; one allocation at most, and no
@@ -172,6 +177,7 @@ def profile_names(catalog):
 
 def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingress_port):
     """The Nebius catalog entry's config; the API reads it alone to verify Nebius workers."""
+    runtime = gpu_runtime(nebius)
     return {
         "project": nebius["project"],
         "region": nebius["region"],
@@ -182,7 +188,8 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "image_id": nebius["image_id"],
         "disk_gib": nebius["disk_gib"],
         "service_account_id": nebius["worker_service_account"],
-        "gpu": {"type": "", "count": 0},
+        "gpu": nebius.get("gpu", {"type": "", "count": 0}),
+        **runtime,
         "billing": {"increment_seconds": 1, "minimum_seconds": 60},
         "control_url": control_url,
         "agent_path": "/opt/semaphore/sema-app",
@@ -190,6 +197,25 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "app_port": app_port,
         "ingress_port": ingress_port,
     }
+
+
+def gpu_runtime(nebius):
+    """Refuse a GPU shape without the exact R7 runtime pin; never reinterpret it as CPU."""
+    keys = {"gpu", "gpu_profile_path", "gpu_profile_sha256"}
+    if not keys.intersection(nebius) and not nebius["platform"].startswith("gpu-"):
+        return {}
+    if (
+        nebius.get("gpu") != {"type": "L40S", "count": 1}
+        or nebius["platform"] != "gpu-l40s-a"
+        or nebius["preset"] != "1gpu-8vcpu-32gb"
+        or nebius["region"] != "eu-north1"
+        or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", nebius.get("gpu_profile_path", ""))
+        or not re.fullmatch(r"[0-9a-f]{64}", nebius.get("gpu_profile_sha256", ""))
+        or nebius.get("cap") != 1
+        or nebius.get("refusing") is not None
+    ):
+        raise ValueError("R7 requires one eu-north1 L40S with its pinned runtime profile")
+    return {key: nebius[key] for key in keys - {"gpu"}}
 
 
 # -- per-run access key ---------------------------------------------------------------------
@@ -326,7 +352,7 @@ def create_run_worker_group(cli, *, nebius, run_id, gateway_ips):
 def delete_run_worker_group(cli, group):
     """Delete the run's worker group and its rules; one already gone is fine."""
     try:
-        rules = cli("vpc", "security-rule", "list", "--parent-id", group).get("items", [])
+        rules = cli("vpc", "security-rule", "list", "--parent-id", group, "--all").get("items", [])
     except NebiusNotFound:
         return
     for rule in rules:
@@ -461,7 +487,7 @@ def cleanup_run(cli, *, nebius, run_id, state):
 
     def listed(kind):
         return run_labelled(
-            cli("compute", kind, "list", "--parent-id", project).get("items", []), run_id
+            cli("compute", kind, "list", "--parent-id", project, "--all").get("items", []), run_id
         )
 
     for kind in ("instance", "disk"):
@@ -583,7 +609,11 @@ def validate_inputs(nebius):
     "refusing" block names a zero-quota region for a placement that always refuses.
     """
     expected = set(INPUT_PATTERNS) | set(INPUT_INTEGERS)
-    if set(nebius) - {"refusing", "store"} != expected:
+    gpu_runtime(nebius)
+    if (
+        set(nebius) - {"refusing", "store", "gpu", "gpu_profile_path", "gpu_profile_sha256"}
+        != expected
+    ):
         raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing, store)")
     store = nebius.get("store")
     if store is not None:
@@ -693,7 +723,9 @@ def verify_inputs(cli, nebius, *, tenant=None):
         owner = read("iam", "v2", "project", "get", "--id", store["project"])
         if owner.get("spec", {}).get("region") != store["region"]:
             raise ValueError("the artifact store project is not in the frozen store region")
-    buckets = read("storage", "bucket", "list", "--parent-id", store["project"]).get("items", [])
+    buckets = read("storage", "bucket", "list", "--parent-id", store["project"], "--all").get(
+        "items", []
+    )
     named = [b for b in buckets if b.get("metadata", {}).get("name") == store["bucket"]]
     if not named:
         raise ValueError("the Nebius artifact bucket does not exist in its project")
@@ -719,6 +751,9 @@ def placement_table(inputs):
             "cap": nebius["cap"],
         },
     }
+    if nebius.get("gpu"):
+        gpu_runtime(nebius)
+        return {L40S_PROFILE: table[NEBIUS_PROFILE]}
     if nebius.get("refusing"):
         table[REFUSING_PROFILE] = {
             "provider": "nebius",

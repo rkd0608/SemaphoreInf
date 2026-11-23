@@ -101,10 +101,17 @@ require(set(values) == required[role], "role environment fields")
 fleet = settings.get("fleet")
 require(fleet is None or role in ("api", "controller"), "fleet settings outside the API and controller")
 if fleet is not None:
-    require(set(fleet) <= {"catalog_sha256", "profiles", "nebius_profile_sha256"}
-            and fleet.get("profiles") in (["aws-cpu", "nebius-cpu"],
-                                          ["aws-cpu", "nebius-cpu", "nebius-refusing"]),
-            "fleet settings")
+    # The invariant is self-consistency: the profiles the controller is told must be exactly
+    # the pinned catalog's names. A literal list here rejected the first GPU fleet twice
+    # (R7 runs s5-20261123-0411/1221: nebius-l40s alone, no aws-cpu).
+    catalog_profiles = [
+        p["name"] for p in json.loads((root / "providers.json").read_bytes())["profiles"]
+    ]
+    require(
+        set(fleet) <= {"catalog_sha256", "profiles", "nebius_profile_sha256"}
+        and fleet.get("profiles") == catalog_profiles,
+        "fleet settings",
+    )
 
     def pinned(name, digest, label):
         require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)

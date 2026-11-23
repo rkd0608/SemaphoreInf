@@ -31,6 +31,8 @@ type Profile struct {
 	// ServiceAccountID, when set, is attached to the VM. It plays no part in enrollment.
 	ServiceAccountID string                  `json:"service_account_id,omitempty"`
 	GPU              appspec.GPU             `json:"gpu"`
+	GPUProfilePath   string                  `json:"gpu_profile_path,omitempty"`
+	GPUProfileSHA256 string                  `json:"gpu_profile_sha256,omitempty"`
 	Billing          *appdir.ProviderBilling `json:"billing,omitempty"`
 	// ControlURL is the HTTPS control-plane API the worker enrolls with.
 	ControlURL string `json:"control_url"`
@@ -70,6 +72,13 @@ func (p Profile) Validate() error {
 	}
 	if err := p.GPU.Validate(); err != nil {
 		return err
+	}
+	if p.GPU.Count > 0 {
+		if !agentPath.MatchString(p.GPUProfilePath) || !digestHex.MatchString(p.GPUProfileSHA256) {
+			return errors.New("nebius GPU profile requires a pinned runtime profile path and SHA-256")
+		}
+	} else if p.GPUProfilePath != "" || p.GPUProfileSHA256 != "" {
+		return errors.New("nebius CPU profile cannot carry a GPU runtime profile")
 	}
 	if p.Billing != nil {
 		if err := p.Billing.Validate(); err != nil {

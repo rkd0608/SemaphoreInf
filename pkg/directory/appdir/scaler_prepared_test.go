@@ -20,14 +20,14 @@ import (
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
-// bufLogger captures one line per Warn/Info record so tests can assert controller logging.
+// bufLogger captures one line per record so tests can assert controller logging.
 type bufLogger struct {
 	mu  sync.Mutex
 	out []string
 }
 
 func (b *bufLogger) logger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(&lockedWriter{b: b}, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	return slog.New(slog.NewTextHandler(&lockedWriter{b: b}, &slog.HandlerOptions{Level: slog.LevelInfo}))
 }
 
 func (b *bufLogger) has(substr string) bool {

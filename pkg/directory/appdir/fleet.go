@@ -40,10 +40,11 @@ type Fleet struct {
 	Logger        *slog.Logger
 	now           func() time.Time
 
-	mu      sync.Mutex
-	cooling map[string]time.Time // placement + revision → until
-	copying map[string]bool      // placement + revision → background copy running
-	copies  sync.WaitGroup
+	mu         sync.Mutex
+	cooling    map[string]time.Time // placement + revision → until
+	copying    map[string]bool      // placement + revision → background copy running
+	copies     sync.WaitGroup
+	demandWait map[string]bool // app + revision → demand-wait episode logged
 	// stores serializes copy and cleanup per placement, so cleanup never deletes a blob a copy
 	// running at the same time has just reused.
 	stores map[string]*sync.Mutex
@@ -201,6 +202,7 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 				p.open[i]++
 				if result.CreateFailure == "" {
 					f.clearNoCapacity(d.rec.App, revision)
+					f.clearDemandWait(d.rec.App, revision)
 					if cerr := a.clearPlacementBlock(ctx, revision); cerr != nil {
 						f.Logger.Debug("clear placement block", "revision", revision, "error", cerr)
 					}
@@ -249,6 +251,13 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		if ineligible == len(f.placements) {
 			f.placements[0].Allocator.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, lastBlock)
 		}
+		// A demanded start that no placement can serve must say why, once per episode: a
+		// copy-pending wait used to be fully silent for up to two hours (R7 run
+		// s5-20261123-1838-5bd3 starved 600s with zero evidence).
+		f.noteDemandWait(d.rec.App, revision, lastBlock)
+		if ineligible == len(f.placements) {
+			f.placements[0].Allocator.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision, lastBlock)
+		}
 	}
 	return false, nil
 }
@@ -260,6 +269,35 @@ func (f *Fleet) clearNoCapacity(app, revision string) {
 	for _, pl := range f.placements {
 		pl.Allocator.clearNoCapacity(app, revision)
 	}
+}
+
+// noteDemandWait warns once per episode that a demanded start is waiting on placements
+// (a pending artifact copy, or a profile that cannot serve the revision). The episode
+// clears on the revision's next successful create.
+func (f *Fleet) noteDemandWait(app, revision string, cause error) {
+	key := coolKey("wait", app+"\x00"+revision)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.demandWait == nil {
+		f.demandWait = map[string]bool{}
+	}
+	if f.demandWait[key] {
+		return
+	}
+	f.demandWait[key] = true
+	reason := "unknown"
+	if cause != nil {
+		reason = cause.Error()
+	}
+	f.Logger.Warn("no placement can start the revision yet; waiting", "app", app, "revision", revision, "reason", reason)
+}
+
+// clearDemandWait ends the demand-wait episode for one app/revision.
+func (f *Fleet) clearDemandWait(app, revision string) {
+	key := coolKey("wait", app+"\x00"+revision)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.demandWait, key)
 }
 
 // retireOne releases an idle worker from the dearest placement that has one.

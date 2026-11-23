@@ -21,6 +21,7 @@ from pathlib import Path
 
 import target as caps
 from concurrency import CONCURRENCY_WORKLOADS
+from gpu_workers import GPU_WORKLOADS
 from multicloud import MULTICLOUD_WORKLOADS
 from mvp_data import MVP_WORKLOADS
 from resilience_faults import RESILIENCE_WORKLOADS
@@ -45,7 +46,7 @@ SUITE = [
 
 def utc_stamp(moment):
     """Format a time as the CLI's RFC 3339 UTC form ending in Z."""
-    return moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 # The API refuses a usage window with more than 1000 sessions (HTTP 422).
@@ -197,6 +198,8 @@ class Suite:
 class Run:
     """One workload's app, keys, load runs and timing window."""
 
+    fixture = None
+
     def __init__(self, suite, name, outcome, *, org=None, app=None, attempt=1):
         """Bind the workload to the suite, an organization and its output directory.
 
@@ -211,6 +214,7 @@ class Run:
         self.app = app or (base[:20] if attempt == 1 else f"{base[:18]}r{attempt}")
         self.keys, self._org = {}, org
         self.kind = "websocket"
+        self.fixture = None
 
     @property
     def org(self):
@@ -242,6 +246,7 @@ class Run:
         startup_timeout_s=None,
         command_prefix="",
         placement=None,
+        recycle="reuse",
     ):
         """Write an echo app spec for this run and return its path.
 
@@ -250,9 +255,10 @@ class Run:
         """
         warm, max_replicas = self.effective_scaling(warm, max_replicas)
 
-        _, image = self.suite.publish(self.kind)
-        spec = json.loads((self.stack.assets / f"{self.kind}-spec.json").read_text())
-        spec.update(name=self.app, image=image, recycle="reuse")
+        fixture = self.fixture or self.kind
+        _, image = self.suite.publish(fixture)
+        spec = json.loads((self.stack.assets / f"{fixture}-spec.json").read_text())
+        spec.update(name=self.app, image=image, recycle=recycle)
         spec["sessions_per_replica"] = sessions_per_replica
         spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
         spec["env"] = [*spec.get("env", []), *env]
@@ -281,15 +287,20 @@ class Run:
         max_duration_s=None,
         startup_timeout_s=None,
         wait=True,
+        wait_timeout_s=600,
         command_prefix="",
         placement=None,
+        recycle="reuse",
     ):
         """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor.
 
         placement lists the provider names the revision may run on (ADR-104); None allows any.
+        wait_timeout_s bounds the slot wait; a placement with its own artifact store spends
+        part of it mirroring the revision (ADR-112) before any worker can start.
         """
         org = self.org
-        proof, _ = self.suite.publish(self.kind)
+        fixture = self.fixture or self.kind
+        proof, _ = self.suite.publish(fixture)
         spec_path = self.spec(
             warm=warm,
             max_replicas=max_replicas,
@@ -298,19 +309,29 @@ class Run:
             startup_timeout_s=startup_timeout_s,
             command_prefix=command_prefix,
             placement=placement,
+            recycle=recycle,
         )
-        uploaded = json.loads(
-            self.stack.cli(
-                "artifact",
-                "upload",
-                "--org",
-                org,
-                "--spec",
-                str(spec_path),
-                "--source",
-                str(self.stack.assets / "bundle"),
+        uploaded = {}
+        if json.loads(spec_path.read_text()).get("artifacts"):
+            uploaded = json.loads(
+                self.stack.cli(
+                    "artifact",
+                    "upload",
+                    "--org",
+                    org,
+                    "--spec",
+                    str(spec_path),
+                    "--source",
+                    str(
+                        self.stack.assets
+                        / (
+                            self.stack.runner.plan["fixtures"][fixture]["artifact_source"]
+                            if self.fixture
+                            else "bundle"
+                        )
+                    ),
+                )
             )
-        )
         deployed_at = time.time()
         deployment = self.stack.api(
             "app",
@@ -321,19 +342,19 @@ class Run:
             str(spec_path),
             "--image-proof",
             str(proof),
-            "--artifact",
-            uploaded["artifact_id"],
+            *(["--artifact", uploaded["artifact_id"]] if uploaded else []),
         )
         revision = deployment["active_revision_id"]
-        self.stack.prepare(org, self.app, revision)
+        if uploaded:
+            self.stack.prepare(org, self.app, revision)
         if wait:
             # Await only the warm floor the written spec can run (R6: the clamped spec
             # prohibited the third worker deploy still waited for).
             warm_floor, _ = self.effective_scaling(warm, max_replicas)
-            self.wait_slots(warm_floor * sessions_per_replica, timeout=600)
+            self.wait_slots(warm_floor * sessions_per_replica, timeout=wait_timeout_s)
         self.outcome["steps"]["deploy"] = {
             "revision": revision,
-            "artifact_id": uploaded["artifact_id"],
+            "artifact_id": uploaded.get("artifact_id"),
             "deploy_to_ready_s": round(time.time() - deployed_at, 2),
         }
         for scope in ("sessions:mint", "usage:read"):
@@ -500,7 +521,9 @@ class Run:
                 "first_media": {"text_contains": "token"},
                 "max_gap_ms": 2000,
             }
-            gateway = f"{self.stack.origin}/v1/apps/{self.app}/stream"
+            fixture = self.fixture or self.kind
+            app_path = json.loads((self.stack.assets / f"{fixture}-spec.json").read_text())["path"]
+            gateway = f"{self.stack.origin}/v1/apps/{self.app}/stream{app_path}"
         else:
             probe = {
                 "cadence_ms": 250,
@@ -594,8 +617,8 @@ class Run:
                 "--to",
                 utc_stamp(until),
             ),
-            start.replace(microsecond=0),
-            end.replace(microsecond=0),
+            start,
+            end,
         )
 
     def release(self):
@@ -719,6 +742,16 @@ def http_stream(run):
     run.begin()
     run.load("load", sessions=6, concurrency=3, session_seconds=3, dial_timeout_s=180)
     run.end()
+    report = json.loads(Path(run.outcome["load_reports"][-1]).read_text())
+    sessions = report.get("sessions") or []
+    j.expect(
+        "all six HTTP sessions received streamed output",
+        len(sessions) == 6
+        and all(
+            session.get("outcome") == "ok" and session.get("received", 0) >= 2
+            for session in sessions
+        ),
+    )
     settle_checks(run, j, fault_at=0, expected=6)
 
 
@@ -1774,6 +1807,7 @@ WORKLOADS.update(CONCURRENCY_WORKLOADS)
 WORKLOADS.update(RESILIENCE_WORKLOADS)
 # R6 (run matrix MC-01..06): placement across clouds.
 WORKLOADS.update(MULTICLOUD_WORKLOADS)
+WORKLOADS.update(GPU_WORKLOADS)
 FAULTS = ["worker-kill", "gateway-restart", "controller-restart", "postgres-restart"]
 MORE_FAULTS = [
     "ec2-timing",
@@ -1808,6 +1842,9 @@ def run_suite(stack, names, outcome):
             continue
         result.update(prepare_workload(stack))
         run_workload(suite, stack, name, result, attempt=1)
+        if name in GPU_WORKLOADS and result["status"] != "complete":
+            outcome["aborted_after"] = name
+            break
         if result["status"] == "failed" and connection_failure(stack, result):
             log(f"workload {name} failed on the connection; running it once more")
             first = {k: v for k, v in result.items() if k != "attempts"}
@@ -1875,6 +1912,11 @@ def run_workload(suite, stack, name, result, *, attempt):
     try:
         suite.refresh()
         WORKLOADS[name](run)
+        failed_checks = [
+            key for key, check in result.get("checks", {}).items() if not check.get("pass")
+        ]
+        if failed_checks:
+            raise RuntimeError("workload checks failed: " + ", ".join(failed_checks))
         result["status"] = "complete"
     except Unsupported as reason:
         result.update(status="skipped", reason=str(reason))
@@ -1904,6 +1946,8 @@ def run_workload(suite, stack, name, result, *, attempt):
                 run.release()
             except Exception as error:
                 result["release_error"] = f"{type(error).__name__}: {error}"
+                if name in GPU_WORKLOADS:
+                    result["status"] = "failed"
     log(f"workload {name} {result['status']}")
 
 

@@ -126,8 +126,10 @@ func TestNebiusPlacementCopyProbe(t *testing.T) {
 	put(strict, "put-sha256-when-required", &s3.PutObjectInput{Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))), ChecksumSHA256: aws.String(checksum)})
 	put(strict, "put-if-none-match-when-required", &s3.PutObjectInput{Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))), IfNoneMatch: aws.String("*")})
 	// 7. A second conditional create of the same key must be refused (412), as receipts rely on.
-	_, err = client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(root + "probe/put-if-none-match"),
-		Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))), IfNoneMatch: aws.String("*")})
+	_, err = client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String(root + "probe/put-if-none-match"),
+		Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data))), IfNoneMatch: aws.String("*"),
+	})
 	if err == nil {
 		err = errors.New("a second conditional create was accepted")
 	} else if strings.Contains(err.Error(), "PreconditionFailed") || strings.Contains(err.Error(), "412") {
@@ -194,8 +196,10 @@ func probePublish(t *testing.T, ctx context.Context, platform *ObjectStore, org,
 		t.Fatal(err)
 	}
 	for path, data := range files {
-		if _, err := platform.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(platform.bucket),
-			Key: aws.String(prefix + "files/" + path), Body: bytes.NewReader(data)}); err != nil {
+		if _, err := platform.client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: aws.String(platform.bucket),
+			Key:    aws.String(prefix + "files/" + path), Body: bytes.NewReader(data),
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

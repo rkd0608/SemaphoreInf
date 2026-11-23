@@ -71,7 +71,7 @@ func runPreparedWorker(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
-	var gpuSlot []slotPlan
+	gpuSlot := gpuSlotLayout(nil, workerGPU{})
 	if *allocation == "" || base == "" {
 		return errors.New("prepared-worker requires --allocation and SEMA_API_URL")
 	}

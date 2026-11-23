@@ -71,16 +71,19 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_step(tmp_path, role, settings, *, fleet_files=False, node="controller"):
+def run_step(tmp_path, role, settings, *, fleet_files=False, node="controller", catalog=CATALOG):
     root = tmp_path / "scratch"
     root.mkdir()
     (root / "role.json").write_text(json.dumps(settings))
     (root / "db.json").write_text(json.dumps({"username": "sema", "password": "db"}))
     if fleet_files:
         (root / "nebius.json").write_text(json.dumps(NEBIUS_SECRET))
-        (root / "providers.json").write_bytes(CATALOG.read_bytes())
+        (root / "providers.json").write_bytes(catalog.read_bytes())
+        catalog_profiles = json.loads(catalog.read_text())["profiles"]
         profile = next(
-            p for p in json.loads(CATALOG.read_text())["profiles"] if p["name"] == "nebius-cpu"
+            p
+            for p in catalog_profiles
+            if p["name"] == "nebius-cpu" or p["name"] == "nebius-l40s"
         )
         (root / "nebius-profile.json").write_text(json.dumps(profile["config"]))
     env = {
@@ -198,8 +201,17 @@ def test_a_gateway_never_takes_fleet_settings(tmp_path):
 
 
 def test_a_fleet_controller_may_include_the_refusing_placement(tmp_path):
-    settings = controller_settings(fleet(profiles=["aws-cpu", "nebius-cpu", "nebius-refusing"]))
-    root, result = run_step(tmp_path, "controller", settings, fleet_files=True)
+    catalog = json.loads(CATALOG.read_text())
+    # fleet_catalog appends the refusing placement when nebius.refusing is set (R6).
+    catalog["profiles"].append({"name": "nebius-refusing", "provider": "nebius"})
+    refusing_catalog = tmp_path / "refusing-catalog.json"
+    refusing_catalog.write_text(json.dumps(catalog))
+    settings = controller_settings(
+        fleet(profiles=["aws-cpu", "nebius-cpu", "nebius-refusing"],
+              catalog_sha256=sha(refusing_catalog))
+    )
+    root, result = run_step(tmp_path, "controller", settings, fleet_files=True,
+                            catalog=refusing_catalog)
     assert result.returncode == 0, result.stderr
     unit = (root / "sema-stage.service").read_text()
     assert "--provider-profile aws-cpu,nebius-cpu,nebius-refusing" in unit
@@ -207,3 +219,23 @@ def test_a_fleet_controller_may_include_the_refusing_placement(tmp_path):
     (tmp_path / "other").mkdir()
     _, refused = run_step(tmp_path / "other", "controller", other, fleet_files=True)
     assert refused.returncode != 0 and "fleet settings" in refused.stderr
+
+
+def test_the_gpu_fleets_catalog_is_admitted(tmp_path):
+    """R7 regression: the real GPU catalog is nebius-l40s ALONE (fleet_catalog drops aws-cpu).
+
+    The first two GPU boots were rejected by a literal allowlist that assumed aws-cpu was
+    present; the bootstrap now requires the profiles list to equal the pinned catalog's names.
+    """
+    catalog = json.loads(CATALOG.read_text())
+    catalog["profiles"] = [
+        p for p in catalog["profiles"] if p["name"] == "nebius-cpu"
+    ]
+    catalog["profiles"][0]["name"] = "nebius-l40s"
+    gpu_catalog = tmp_path / "gpu-catalog.json"
+    gpu_catalog.write_text(json.dumps(catalog))
+    settings = controller_settings(fleet(profiles=["nebius-l40s"], catalog_sha256=sha(gpu_catalog)))
+    root, result = run_step(tmp_path, "controller", settings, fleet_files=True, catalog=gpu_catalog)
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "--provider-profile nebius-l40s" in unit

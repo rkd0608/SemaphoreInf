@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestWorkerPreflightChecksRuntimeAndExactCDIDevice(t *testing.T) {
+func TestWorkerPreflightChecksRuntimeAndExactGPUSDevice(t *testing.T) {
 	const device = "GPU-12345678-1234-1234-1234-123456789abc"
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -30,11 +30,12 @@ info) printf '%s\n' "[\"name=${REMAP:-userns}\"]" ;;
 version) printf '%s\n' '28.3.0' ;;
 run)
   case " $* " in
-    *" --device=nvidia.com/gpu=` + device + ` "*)
+    *" --gpus device=` + device + ` "*)
+      test "${FAILED_GPU:-0}" = 0 || exit 1
       printf '%s\n' "${INSIDE_UUID:-` + device + `}, NVIDIA H100 80GB HBM3, 81559, 575.57.08" ;;
     *" --pull=never --network=none --init "*"/proc/self/uid_map"*)
       test "${FAILED_INIT:-0}" = 0 ;;
-    *) exit 1 ;;
+    *) echo "unexpected docker args: $*" >&2; exit 1 ;;
   esac ;;
 *) exit 1 ;;
 esac`,
@@ -56,6 +57,7 @@ esac`,
 		{name: "unusable container init", env: "FAILED_INIT", value: "1", errorText: "init or effective UID"},
 		{name: "toolkit drift", env: "TOOLKIT", value: "1.18.1", gpu: true, errorText: "toolkit version"},
 		{name: "different container GPU", env: "INSIDE_UUID", value: "GPU-00000000-1234-1234-1234-123456789abc", gpu: true, errorText: "exact host GPU"},
+		{name: "GPU device probe failure", env: "FAILED_GPU", value: "1", gpu: true, errorText: "GPU device probe"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,7 +77,10 @@ esac`,
 }
 
 func TestPinnedGPUProfilesForL4A10GAndL40S(t *testing.T) {
-	for _, tc := range []struct{ file, name string; minimum int }{
+	for _, tc := range []struct {
+		file, name string
+		minimum    int
+	}{
 		{"../../infra/worker-ami/gpu/l4.json", "NVIDIA L4", 23000},
 		{"../../infra/worker-ami/gpu/a10g.json", "NVIDIA A10G", 23000},
 		// The R7 freeze candidate: the same pinned driver and toolkit as the baked AMI; the

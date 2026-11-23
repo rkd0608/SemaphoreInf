@@ -76,7 +76,7 @@ func preparedRequest(t *testing.T) appdir.CreateRequest {
 	}
 	return appdir.CreateRequest{
 		AllocationID: "cluster-a-0123456789abcdef", Cluster: "cluster-a", App: "echo", Spec: spec,
-		Organization: "org_1", Revision: "rev_1", ArtifactSHA256: strings.Repeat("b", 64),
+		Organization: "org_1", Revision: "rev_1",
 		ResolvedImage: &appspec.ResolvedImage{Reference: "python@sha256:" + strings.Repeat("c", 64)},
 	}
 }

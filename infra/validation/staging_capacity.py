@@ -25,6 +25,7 @@ def resolve(
     builder_type="t3.small",
     worker_type=None,
     worker_count=None,
+    nebius_gpu=False,
 ):
     """Compute peak vCPUs per quota family with a builder-before-workers schedule."""
     if window not in ("w0", "w1", "w2", "w3") or gateway_count not in (1, 2):
@@ -35,7 +36,9 @@ def resolve(
     service_type = service_type or ("t2.small" if standard_vcpus < 14 else "t3.small")
     worker_type = worker_type or (H100_TYPE if gpu else "t3.small")
     if worker_count is None:
-        worker_count = 2 if window in ("w1", "w3") else 1
+        worker_count = 1 if nebius_gpu else (2 if window in ("w1", "w3") else 1)
+    if nebius_gpu and (window != "w1" or worker_count != 1 or worker_type not in CPU_TYPES):
+        raise ValueError("R7 uses one Nebius L40S, a W1 CPU control plane and CPU builder")
     if type(worker_count) is not int or worker_count < 1 or (window == "w0" and worker_count != 1):
         raise ValueError("choose a positive worker count; W0 runs one fixture worker at a time")
     if any(kind not in CPU_TYPES for kind in (service_type, relay_type, builder_type)):
@@ -44,7 +47,7 @@ def resolve(
         raise ValueError("choose a CPU worker for W0/W1 or p5.4xlarge for W2/W3")
     # Service hosts: API, controller, ClickHouse analytics (ADR-101) and the gateways.
     base = (3 + gateway_count) * CPU_TYPES[service_type] + CPU_TYPES[relay_type]
-    cpu_workers = 0 if gpu else worker_count * CPU_TYPES[worker_type]
+    cpu_workers = 0 if gpu or nebius_gpu else worker_count * CPU_TYPES[worker_type]
     peak = base + max(CPU_TYPES[builder_type], cpu_workers)
     if peak > standard_vcpus:
         raise ValueError(
@@ -62,6 +65,7 @@ def resolve(
         "builder_instance_type": builder_type,
         "worker_instance_type": worker_type,
         "peak_worker_count": worker_count,
+        **({"nebius_gpu": True, "nebius_l40s_count": 1} if nebius_gpu else {}),
     }
 
 
@@ -74,6 +78,9 @@ def capacity_args(parser):
     parser.add_argument("--builder-type", choices=CPU_TYPES, default="t3.small")
     parser.add_argument("--worker-type", choices=(*CPU_TYPES, H100_TYPE))
     parser.add_argument("--worker-count", type=int)
+    parser.add_argument(
+        "--nebius-gpu", action="store_true", help="R7: one Nebius L40S, AWS CPU services only"
+    )
 
 
 if __name__ == "__main__":

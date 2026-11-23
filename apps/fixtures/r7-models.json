@@ -1,0 +1,12 @@
+{
+  "speaches": {
+    "image": "ghcr.io/speaches-ai/speaches@sha256:bd2ca473ada8cf2b4e0fd48cc4b5ba5622e42c55b6a2ddee4d03c5dfb7be9973",
+    "model": "Systran/faster-distil-whisper-small.en",
+    "revision": "ef77d90526ccd62cde3808ee70626a01e5cf83e4"
+  },
+  "http_llm": {
+    "image": "docker.io/vllm/vllm-openai@sha256:df2607b26bdda2875de4832f4d08da0055b4b6e3570347f3a849bcc652771dd6",
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+  }
+}

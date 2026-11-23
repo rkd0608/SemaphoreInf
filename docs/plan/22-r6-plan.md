@@ -288,3 +288,13 @@ provider cause. [Verification and prepared pack](../verification/r6-worker-start
 `nebius-r6e.json` request 30 GiB. Local pack `w0-assets-20261122-r6e` contains agent
 88115d03…, requiring a newly built Nebius image before R6 can be frozen. No paid run
 or cloud image build was started; image-build and R6 approval remain separate gates.
+
+### Final r6e attempt (Codex, 2026-11-22)
+
+Run `s5-20261122-2030-94ab`, work `run-r6e-authfix`: **partial**. MC-01/02/04
+complete (AWS served); MC-03/05 fail provider eligibility, underlying sequence unverified.
+MC-06 is a confirmed harness mismatch: AWS peak workers 2 clamps the fleet app to 2 while
+its deployment wait still demands 3. No timeout increase can fix that generated spec.
+[Full result, evidence limits and prevention](../verification/r6-result-20261122.md).
+Teardown verified empty on the first attempt across AWS and Nebius; no errors or registered
+resources remain. Reusable Nebius CPU image retained intentionally. No retry started.

@@ -104,13 +104,16 @@ func (l *Launcher) labels(cluster, allocation string) map[string]string {
 // project, so a repeated or retried create finds the existing VM instead of making a second.
 // It returns as soon as Nebius accepts the request; reconciliation observes the outcome.
 func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.CreateRequest) (appdir.CreateResult, error) {
-	if req.Organization == "" || req.Revision == "" || req.ArtifactSHA256 == "" || req.ResolvedImage == nil ||
+	if req.Organization == "" || req.Revision == "" || req.ResolvedImage == nil ||
 		req.AgentToken != "" || !safeID.MatchString(req.AllocationID) || !safeID.MatchString(req.Cluster) {
 		return appdir.CreateResult{}, fmt.Errorf("%w: not an exact prepared revision request", appdir.ProviderInvalidProfile)
 	}
 	spec, err := appspec.Parse(req.Spec)
 	if err != nil {
 		return appdir.CreateResult{}, fmt.Errorf("%w: invalid prepared app spec", appdir.ProviderInvalidProfile)
+	}
+	if (spec.Artifacts == nil) != (req.ArtifactSHA256 == "") {
+		return appdir.CreateResult{}, fmt.Errorf("%w: artifact identity does not match prepared spec", appdir.ProviderInvalidProfile)
 	}
 	if err := appdir.CheckPreparedPlacement(l, spec); err != nil {
 		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)

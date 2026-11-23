@@ -22,7 +22,8 @@ func testCompiledWebSocketLoad(t *testing.T, ctx context.Context, api http.Handl
 	input, output := filepath.Join(dir, "workload.json"), filepath.Join(dir, "report.json")
 	w := loadtest.Workload{
 		App: app, Organization: org, GatewayURL: endpoint, Sessions: 2, Concurrency: 2,
-		SessionSeconds: 1.2, ArrivalIntervalMS: 500, DialTimeoutS: 5,
+		// Keep the refusal case: patience ends before the occupied slot or Retry-After.
+		SessionSeconds: 1.2, ArrivalIntervalMS: 500, DialTimeoutS: 1,
 		Profile: &loadtest.Profile{Arrival: "burst", Seed: 17, BurstSize: 2},
 		Probe: loadtest.Probe{
 			Media: []loadtest.Message{{Text: "ping"}}, CadenceMS: 50,

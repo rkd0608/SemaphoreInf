@@ -247,8 +247,17 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 			return
 		}
 		spec, err := appspec.Parse(input.Spec)
-		if err != nil || spec.Artifacts == nil {
+		if err != nil {
 			s.preparationReply(w, 0, nil, appdir.ErrArtifactUnprepared)
+			return
+		}
+		if spec.Artifacts == nil {
+			if input.ArtifactSHA256 != "" {
+				s.preparationReply(w, 0, nil, appdir.ErrStateConflict)
+				return
+			}
+			err = store.MarkWorkerArtifactGrantsIssued(ctx, input.Allocation, bearer(r))
+			s.preparationReply(w, http.StatusOK, WorkerArtifactDelivery{WorkerArtifactInput: input}, err)
 			return
 		}
 		lookup, _ := store.(placementCopyLookup)

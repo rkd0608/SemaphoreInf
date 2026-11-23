@@ -9,12 +9,46 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import staging_nebius
 import staging_w0
 from ec2_run import ROOT, plan_digest
 from staging_boot import digest
 from staging_capacity import resolve
 from staging_freeze import freeze
 from staging_w0 import StagingRun, cli_utc, validate
+
+
+def test_image_failure_keeps_safe_cli_diagnostic_but_other_commands_do_not(frozen, monkeypatch):
+    plan, assets, work = frozen
+    run = StagingRun(plan, assets, work, None, oidc_secret="", sign_in=lambda _: None)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 1, b"", b"digest reference required"),
+    )
+    with pytest.raises(RuntimeError, match="image publish exited 1: digest reference required"):
+        run.client("image", "publish", "--image", "python@sha256:" + "a" * 64)
+    with pytest.raises(RuntimeError) as error:
+        run.client("org-key", "create")
+    assert "digest reference required" not in str(error.value)
+
+
+def test_image_preflight_uses_frozen_cli_for_every_remote_fixture(frozen, monkeypatch):
+    plan, assets, work = frozen
+    plan["fixtures"]["gpu"] = {
+        "remote_image": "registry.test/team/gpu@sha256:" + "a" * 64,
+        "spec": "websocket-spec.json",
+    }
+    run = StagingRun(plan, assets, work, None, oidc_secret="", sign_in=lambda _: None)
+    calls = []
+    monkeypatch.setattr(run, "client", lambda *a: calls.append(a) or '{"image":"resolved"}')
+    run.preflight_images()
+    assert calls[0] == ("validate", "--spec", str(assets / "websocket-spec.json"))
+    assert calls[1][:4] == ("image", "publish", "--image", plan["fixtures"]["gpu"]["remote_image"])
+    proof, image = run.publish(plan["fixtures"]["gpu"], "after-infrastructure")
+    assert proof == work / "preflight-gpu-proof.json"
+    assert image == "resolved"
+    assert len(calls) == 2
 
 
 @pytest.fixture
@@ -672,6 +706,14 @@ def test_capacity_rejects_overbudget_and_keeps_gpu_quota_separate():
     assert capacity["h100_count"] == 2
 
 
+def test_gpu_accounted_capacity_without_nebius_is_refused_before_apply(frozen):
+    plan, assets, _ = frozen
+    plan["inputs"]["capacity"]["nebius_gpu"] = True
+    plan["plan_sha256"] = plan_digest(plan)
+    with pytest.raises(ValueError, match="GPU profile and capacity"):
+        validate(plan, assets)
+
+
 class InstanceStateRun(SimulatedRun):
     """Use the runner's real wait for a worker, with EC2 and SSM answers scripted."""
 
@@ -860,3 +902,65 @@ def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(froze
             worker_type="t2.small",
             worker_count=3,
         )
+
+
+def _worker_evidence_run(frozen, instances):
+    """A StagingRun whose Nebius side answers with the given instance items."""
+    plan, assets, work = frozen
+    plan["inputs"]["nebius"] = {"project": "project-test"}
+    (work / "nebius-run.json").write_text(json.dumps({"group": "group-1", "access_key": "key-1"}))
+    run = StagingRun(plan, assets, work, None, oidc_secret="", sign_in=lambda _: None)
+
+    def fake_cli(*args, **options):
+        if args[:2] == ("compute", "instance") and args[2] == "list":
+            return {"items": instances}
+        if args[:2] == ("compute", "disk") and args[2] == "list":
+            return {"items": []}
+        if args[:3] == ("compute", "instance", "get-serial-console"):
+            return "agent boot log: enrolling"
+        if args[:3] == ("vpc", "security-group", "get"):
+            return {"metadata": {"id": "group-1"}}
+        raise AssertionError(f"unexpected cli call {args}")
+
+    return run, fake_cli
+
+
+def _run_instance(run):
+    """One worker instance the Nebius adapter labelled for this run."""
+    return {
+        "metadata": {
+            "id": "instance-1",
+            "name": "worker",
+            "labels": {"semaphore-cluster": f"{run.run_id}-workers"},
+        },
+        "status": "READY",
+    }
+
+
+def test_capture_worker_evidence_keeps_provider_state(frozen, monkeypatch):
+    """R7: a failed GPU run's only chance to see the worker is this capture."""
+    run, fake_cli = _worker_evidence_run(frozen, [])
+    instances = [_run_instance(run)]
+    _, fake_cli_with_worker = _worker_evidence_run(frozen, instances)
+    monkeypatch.setattr(staging_nebius, "nebius_cli", fake_cli_with_worker)
+    run.capture_worker_evidence()
+    evidence = json.loads((run.work / "worker-evidence.json").read_text())
+    assert evidence["instances"] == [{"id": "instance-1", "name": "worker", "status": "READY"}]
+    assert evidence["serial_console"]["instance-1"] == "agent boot log: enrolling"
+    assert evidence["group"] == {"id": "group-1", "exists": True}
+    assert "do not share" in evidence["warning"]
+
+
+def test_capture_worker_evidence_records_cli_errors_without_raising(frozen, monkeypatch):
+    """A failing Nebius CLI still produces an evidence file; the error is the evidence."""
+    run, _ = _worker_evidence_run(frozen, [])
+
+    def broken_cli(*args, **options):
+        raise RuntimeError("nebius offline")
+
+    monkeypatch.setattr(staging_nebius, "nebius_cli", broken_cli)
+    run.capture_worker_evidence()
+    evidence = json.loads((run.work / "worker-evidence.json").read_text())
+    assert evidence["errors"] and "nebius offline" in evidence["errors"][0]
+
+

@@ -488,8 +488,18 @@ a Plan 18 progress note. A box is ticked only when its acceptance passes.
   pass-through (Plan 18 CORE-03f), then add a third R7 model that differs in engine, modality
   and transport: vLLM serving a small open LLM (about 1–2B parameters) streaming tokens over
   HTTP on the L40S. Until it is built, either refuse `http_stream` at deploy with a clear
-  message or narrow the stated claim to WebSocket and WebRTC. Awaiting the user's choice
-  between building it and a third WebSocket model.
+  message or narrow the stated claim to WebSocket and WebRTC. The subsequent user review requests this gap and its build preparation in
+  [the R6/R7 handoff](../context/HANDOFF_2026-11-22_R6_R7.md). Transport implementation
+  and exact third-model/runtime pins remain open; no HTTP-stream qualification is claimed.
+  - **Transport built, local, 2026-11-22** ([report](../verification/local-http-streaming-20261122.md)):
+    the streaming request route (`/v1/apps/{app}/stream[/app-path]`) admits one request with
+    the session machinery, proxies bytes opaquely with credentials stripped, meters usage
+    from first byte to stream end, and bounds request, startup, idle and duration; the org
+    spec parser, durable gateway and prepared placement accept `http_stream`; the worker
+    ingress flushes incrementally; `sessionclient.StreamHTTP` is the grant-based client.
+    Go acceptance under `-race` covers the local matrix (see the report). Open: the load
+    generator's streaming mode, a localstack fixture workload, and the hosted vLLM/L40S
+    acceptance with its separately approved bake and run.
 
 ### C — Operations and hygiene
 

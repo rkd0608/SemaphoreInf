@@ -1,0 +1,67 @@
+"""R7 freezes one L40S without allocating an AWS GPU or permitting CPU fallback."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import staging_nebius as sn
+from staging_capacity import resolve
+from test_staging_nebius import AWS, NEBIUS, WORKER
+
+
+def l40s():
+    return {
+        **NEBIUS,
+        "region": "eu-north1",
+        "platform": "gpu-l40s-a",
+        "preset": "1gpu-8vcpu-32gb",
+        "gpu": {"type": "L40S", "count": 1},
+        "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "b" * 64,
+        "cap": 1,
+    }
+
+
+def test_r7_capacity_keeps_nebius_gpu_out_of_aws_cpu_and_p_quotas():
+    c = resolve(window="w1", standard_vcpus=9, nebius_gpu=True, worker_count=1)
+    assert c["required_standard_vcpus"] == 9
+    assert c["required_p_family_vcpus"] == 0
+    assert c["h100_count"] == 0
+    assert c["nebius_l40s_count"] == 1
+    assert c["peak_worker_count"] == 1
+    for options in ({"window": "w0"}, {"worker_count": 2}, {"worker_type": "p5.4xlarge"}):
+        with pytest.raises(ValueError):
+            resolve(nebius_gpu=True, **options)
+
+
+def test_r7_catalog_contains_only_the_exact_gpu_placement():
+    cat = sn.fleet_catalog(aws=AWS, nebius=l40s(), **WORKER)
+    assert [p["name"] for p in cat["profiles"]] == ["nebius-l40s"]
+    p = cat["profiles"][0]
+    assert p["config"]["gpu"] == {"type": "L40S", "count": 1}
+    assert p["config"]["gpu_profile_sha256"] == "b" * 64
+    assert p["config"]["gpu_profile_path"] == "/opt/semaphore/gpu-profile.json"
+    assert p["max_allocations"] == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"gpu": {"type": "L4", "count": 1}},
+        {"gpu": {"type": "L40S", "count": 2}},
+        {"gpu": {"type": "", "count": 0}},
+        {"gpu_profile_sha256": ""},
+        {"gpu_profile_path": "/tmp/profile'bad"},
+        {"platform": "cpu-d3"},
+        {"preset": "2vcpu-8gb"},
+        {"refusing": {"project": "project-e00refusing"}},
+    ],
+)
+def test_malformed_gpu_input_is_never_silently_made_cpu(change):
+    with pytest.raises(ValueError):
+        sn.nebius_worker_profile(
+            {**l40s(), **change},
+            **{k: v for k, v in WORKER.items() if k != "ice_udp_port"},
+        )

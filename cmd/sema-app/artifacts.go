@@ -413,6 +413,23 @@ func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, i
 		return "", errors.New("invalid worker artifact input")
 	}
 	expected := appdir.ArtifactPreparationResult{SpecSHA256: input.SpecSHA256, ArtifactSHA256: input.ArtifactSHA256}
+	spec, err := appspec.Parse(input.Spec)
+	if err != nil {
+		return "", err
+	}
+	if spec.Artifacts == nil {
+		digest, err := spec.Digest()
+		if err != nil || digest != input.SpecSHA256 || spec.Name != input.App || input.ArtifactSHA256 != "" || len(input.Grants) != 0 {
+			return "", errors.New("invalid artifact-free worker revision")
+		}
+		body, err := json.Marshal(expected)
+		if err != nil {
+			return "", err
+		}
+		jobCtx, cancel := context.WithDeadline(ctx, input.ExpiresAt)
+		defer cancel()
+		return "", api.request(jobCtx, http.MethodPost, "/artifacts/verified", body, -1, nil)
+	}
 	return api.materialize(ctx, store, input.Organization, input.App, input.Spec, input.Grants, expected, input.ExpiresAt, "/artifacts/verified")
 }
 

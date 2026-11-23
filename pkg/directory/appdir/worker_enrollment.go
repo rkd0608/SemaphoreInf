@@ -95,9 +95,9 @@ func lockWorkerAllocation(ctx context.Context, tx pgx.Tx, id string) (workerAllo
 	var a workerAllocation
 	a.Allocation = id
 	err := tx.QueryRow(ctx, `
-SELECT org_id,app,org_revision_id,spec_sha256,artifact_sha256,provider_ref,profile_id
+SELECT org_id,app,org_revision_id,spec_sha256,COALESCE(artifact_sha256,''),provider_ref,profile_id
 FROM app_allocations WHERE allocation_id=$1 AND state='running' AND NOT orphan
-  AND org_id IS NOT NULL AND org_revision_id IS NOT NULL AND artifact_sha256 IS NOT NULL
+  AND org_id IS NOT NULL AND org_revision_id IS NOT NULL
   AND provider_ref IS NOT NULL AND provider_ref<>''`, id).
 		Scan(&a.Organization, &a.App, &a.Revision, &a.SpecSHA256, &a.ArtifactSHA256, &a.ref, &a.profile)
 	if errors.Is(err, pgx.ErrNoRows) {

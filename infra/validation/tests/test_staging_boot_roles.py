@@ -126,9 +126,12 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])
 
 
-def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(tmp_path, monkeypatch):
+def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
+    tmp_path, monkeypatch, gpu_name="nebius-cpu"
+):
     # R6: the API and controller get a pinned catalog and the Nebius secrets in their own
-    # SecureString; the gateways get neither.
+    # SecureString; the gateways get neither. The GPU fleet's profile is nebius-l40s (R7):
+    # boot must upload that profile's config, not look up nebius-cpu and crash.
     import staging_nebius
 
     run = FakeRun(tmp_path)
@@ -159,6 +162,12 @@ def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(tmp_pa
     catalog = json.loads(
         (ROOT / "infra/validation/testdata/staging-fleet-catalog.json").read_text()
     )
+    for row in catalog["profiles"]:
+        if row["name"] == staging_nebius.NEBIUS_PROFILE:
+            row["name"] = gpu_name
+    if gpu_name != staging_nebius.NEBIUS_PROFILE:
+        # The real GPU catalog carries only the L40S placement (fleet_catalog drops aws-cpu).
+        catalog["profiles"] = [p for p in catalog["profiles"] if p["name"] == gpu_name]
     secret = staging_nebius.runtime_secret(
         service_account='{"subject-credentials": {"kid": "k"}}',
         launch_key="b" * 64,
@@ -176,12 +185,12 @@ def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(tmp_pa
         )
     assert json.loads(uploads["providers.json"]) == catalog
     profile = json.loads(uploads["nebius-profile.json"])
-    assert profile == next(p for p in catalog["profiles"] if p["name"] == "nebius-cpu")["config"]
+    assert profile == next(p for p in catalog["profiles"] if p["name"] == gpu_name)["config"]
     assert run.stored["nebius-runtime"] == secret
     for role in ("api", "controller"):
         block = json.loads(run.stored[f"{role}-runtime"])["fleet"]
         assert block["catalog_sha256"] == hashlib.sha256(uploads["providers.json"]).hexdigest()
-        assert block["profiles"] == ["aws-cpu", "nebius-cpu"]
+        assert block["profiles"] == [p["name"] for p in catalog["profiles"]]
     api = json.loads(run.stored["api-runtime"])["fleet"]
     assert (
         api["nebius_profile_sha256"] == hashlib.sha256(uploads["nebius-profile.json"]).hexdigest()
@@ -190,3 +199,10 @@ def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(tmp_pa
     assert "fleet" not in json.loads(run.stored["gateway-runtime"])
     for role in ("api", "controller", "gateway"):
         assert "NAKIA" not in run.stored[f"{role}-runtime"]
+
+
+def test_a_gpu_fleet_boot_uploads_the_l40s_profile(tmp_path, monkeypatch):
+    """R7 regression: the first GPU fleet boot must not look up nebius-cpu (StopIteration)."""
+    test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
+        tmp_path, monkeypatch, gpu_name="nebius-l40s"
+    )

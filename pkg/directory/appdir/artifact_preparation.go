@@ -66,14 +66,16 @@ FOR SHARE OF s`, org, app, revision).Scan(&v.Spec, &v.SpecSHA256, &v.Image, &v.S
 		return v, err
 	}
 	spec, err := appspec.Parse(v.Spec)
-	if err != nil || spec.Name != app || spec.Artifacts == nil || v.Image == nil {
+	if err != nil || spec.Name != app || v.Image == nil {
 		return v, ErrArtifactUnprepared
 	}
 	digest, err := spec.Digest()
 	if err != nil || digest != v.SpecSHA256 || v.Image.ValidateFor(spec.Image) != nil {
 		return v, ErrArtifactUnprepared
 	}
-	v.ArtifactSHA256, err = spec.Artifacts.Digest()
+	if spec.Artifacts != nil {
+		v.ArtifactSHA256, err = spec.Artifacts.Digest()
+	}
 	return v, err
 }
 
@@ -91,6 +93,9 @@ func (s *Store) EnrollArtifactPreparation(ctx context.Context, org, app, revisio
 	v, err := artifactRevision(ctx, tx, org, app, revision)
 	if err != nil {
 		return ArtifactPreparationJob{}, err
+	}
+	if v.ArtifactSHA256 == "" {
+		return ArtifactPreparationJob{}, ErrArtifactUnprepared
 	}
 	job.SpecSHA256, job.ArtifactSHA256 = v.SpecSHA256, v.ArtifactSHA256
 	err = tx.QueryRow(ctx, `

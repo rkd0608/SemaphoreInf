@@ -14,6 +14,18 @@ bootstrap stage then gpu-echo starved 600 s with no replica attempted — the wa
 and single-scheduler regression tests. The worker-side cause of the failed Nebius
 enrollment remains unverified.
 
+**Artifact-free local serving, 2026-11-23:** the [worker/streaming correction](../verification/artifact-free-workers-20261123.md)
+passes real local HTTP serving (6/6 sessions, matched usage, empty teardown), alongside
+earlier steady/rollout/tenant checks. Absent manifests are explicit through the worker
+lifecycle. False-pass oracles and local edge routing were fixed; the approved staging
+route source validates, but real ALB/GPU qualification remains open.
+
+**R7 local-first correction, 2026-11-23:** the [run 4 diagnosis](../verification/r7-local-first-20261123.md)
+reproduces an unqualified image-reference failure in the exact frozen CLI. The corrected
+reference, all three image imports and local stack startup pass; image proofs now precede
+infrastructure creation and are reused at deployment. Full customer-journey rehearsal and
+real R7 GPU qualification remain open. No paid retry from this correction.
+
 **Current provider placement proof, 2026-11-16:** the [named EC2 catalog](../verification/local-provider-profile-catalog.md)
 and [prepared worker capability gate](../verification/local-provider-capabilities.md) passed
 local verification. [ADR-082](../adr/0082-machine-provider-boundary.md) records the narrow

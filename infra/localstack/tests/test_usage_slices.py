@@ -53,6 +53,35 @@ def test_a_window_that_fits_is_read_once():
     assert len(calls) == 1
 
 
+def test_subsecond_run_usage_keeps_a_nonempty_window(monkeypatch):
+    from types import SimpleNamespace
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return T0 + timedelta(microseconds=900000)
+
+        fromisoformat = staticmethod(datetime.fromisoformat)
+
+    monkeypatch.setattr(workloads, "datetime", Clock)
+    calls = []
+    run = SimpleNamespace(
+        org="org",
+        app="stream",
+        outcome={
+            "window": {"start": (T0 + timedelta(microseconds=100000)).isoformat()},
+            "steps": {"deploy": {}},
+        },
+        stack=SimpleNamespace(api=lambda *a: calls.append(a) or {}),
+    )
+    workloads.Run.end(run)
+    args = calls[0]
+    start = datetime.fromisoformat(args[args.index("--from") + 1])
+    end = datetime.fromisoformat(args[args.index("--to") + 1])
+    assert start == T0 + timedelta(microseconds=100000)
+    assert end == T0 + timedelta(microseconds=900000)
+
+
 def test_a_large_window_is_read_in_slices_with_every_session_once():
     # CM-09 on staging: 2400 sessions over 30 minutes.
     ends = [i * 0.75 for i in range(2400)]

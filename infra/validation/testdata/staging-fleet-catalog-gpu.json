@@ -1,0 +1,48 @@
+{
+  "profiles": [
+    {
+      "name": "nebius-l40s",
+      "provider": "nebius",
+      "pricing": {
+        "instance_micros_per_hour": 1550000
+      },
+      "max_allocations": 1,
+      "artifacts": {
+        "endpoint": "https://storage.eu-north1.nebius.cloud",
+        "region": "eu-north1",
+        "bucket": "nebius-controller-artifacts",
+        "credentials_env": "SEMA_PLACEMENT_NEBIUS_S3",
+        "registry": {
+          "repository": "cr.eu-north1.nebius.cloud/e00pte19fe1b9448k3/apps",
+          "auth": "nebius-service-account"
+        }
+      },
+      "config": {
+        "project": "project-e00grpdppr00rfn67esey8",
+        "region": "eu-north1",
+        "subnet": "vpcsubnet-e00brjgpz749kg4r52",
+        "security_group": "vpcsecuritygroup-e00runworkerplaceholder00",
+        "platform": "gpu-l40s-a",
+        "preset": "1gpu-8vcpu-32gb",
+        "image_id": "computeimage-e00fae43gm3dbsnv4s",
+        "disk_gib": 60,
+        "service_account_id": "serviceaccount-e00cr8zx214mm31x8b",
+        "gpu": {
+          "type": "L40S",
+          "count": 1
+        },
+        "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "8763f0411f5cb193838f9b05ba1e5a0b5912bf302c24309fd7fdaf74895368d7",
+        "billing": {
+          "increment_seconds": 1,
+          "minimum_seconds": 60
+        },
+        "control_url": "https://api.example.test",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "a10210a324cc070252bcf220d1a454665dd6a65279a10ab84f10f9cf1b7948ae",
+        "app_port": 18080,
+        "ingress_port": 18443
+      }
+    }
+  ]
+}

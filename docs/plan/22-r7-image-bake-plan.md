@@ -1,5 +1,12 @@
 # R7 L40S image bake plan (draft for approval), 2026-11-22
 
+**2026-11-23 UTC update:** bake B failed on upload and verified temporary cleanup.
+Corrected immutable packet D downloads the same verified vendor bytes on the builder;
+one operator command performs the corrected bake and then R7 after real preflight.
+No D authorization/claim exists until explicit operator execution. See
+[current evidence and commands](../verification/r7-preparation-and-bake-20261123.md),
+which supersede older open-pin/readiness statements below.
+
 This is the **pre-approval draft** of the bounded Nebius L40S worker-image bake — the R7
 readiness report's step 4 ("pin L40S runtime profile and exact CUDA base; perform a
 separately approved bounded L40S image bake from that pack. Require real-device preflight
@@ -12,15 +19,19 @@ generated from this draft only after explicit user approval, and the bake runs o
   — platform type `L40S`, Docker 28.3.0, driver 575.57.08, toolkit 1.18.0, 48 GB memory
   floor, matching the digested [`artifacts.json`](../../infra/worker-ami/gpu/artifacts.json)
   pins the B2 AMI recipe already uses.
-- The **worker agent** is the pinned r6e build (`sema-linux`,
-  SHA-256 `88115d03…aabb68c6c6`), unchanged by the GPU path (the bake follows the
-  readiness order: the agent pack was frozen before any bake).
+- The **worker agent is not yet pinned for R7**. The retained r6e `sema-linux`
+  (`88115d03…aabb68c6c6`) is the R6 artifact, not an accepted R7 agent pin. The hosted
+  GPU implementation changed `cmd/sema-app/prepared_worker.go` and runtime preflight
+  (`6f7f2b3`); build and freeze a new agent/fixture pack after those changes and the
+  remaining R7 work settle, then record its full SHA-256 before baking.
 - The **real-device preflight** is the shipped command: `sema-app worker-preflight
   --gpu-profile l40s.json` — pinned Docker/driver/toolkit versions, exactly one host
   device, and the same device through CDI inside a container.
 
 ## Open pins the approval must resolve
 
+0. **The final R7 agent/fixture pack**, including the newly built agent's full SHA-256
+   and source provenance. Do not use the older R6 binary merely because it is pinned.
 1. **The CUDA base image** in eu-north1 (a stock Ubuntu image ID from Nebius's catalog).
    Not chosen yet; the frozen plan carries the exact ID and its minimum disk.
 2. **The cost envelope.** One `gpu-l40s-a` builder (offered preset `1gpu-8vcpu-32gb`) for at

@@ -3,6 +3,7 @@ package ec2prov
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -78,7 +79,7 @@ func preparedRequest(t *testing.T) appdir.CreateRequest {
 	}
 	return appdir.CreateRequest{
 		AllocationID: "cluster-a-0123456789abcdef", Cluster: "cluster-a", App: "echo", Spec: spec,
-		Organization: "org_1", Revision: "rev_1", ArtifactSHA256: strings.Repeat("b", 64),
+		Organization: "org_1", Revision: "rev_1",
 		ResolvedImage: &appspec.ResolvedImage{Reference: "python@sha256:" + strings.Repeat("c", 64)},
 	}
 }
@@ -585,5 +586,39 @@ func TestLauncherEnablesDetailedMonitoringOnlyWhenAsked(t *testing.T) {
 		if (detailed && got != "true") || (!detailed && got != "") {
 			t.Fatalf("detailed=%v: Monitoring.Enabled=%q", detailed, got)
 		}
+	}
+}
+
+func TestPreparedArtifactPresenceMatchesSpec(t *testing.T) {
+	l, stub := newStubLauncher(t, func(url.Values) (int, string, error) {
+		return 200, "<RunInstancesResponse><instancesSet><item><instanceId>i-0123456789abcdef0</instanceId></item></instancesSet></RunInstancesResponse>", nil
+	})
+	req := preparedRequest(t)
+	req.ArtifactSHA256 = "unexpected"
+	if _, err := l.CreatePreparedRevision(t.Context(), req); !errors.Is(err, appdir.ProviderInvalidProfile) {
+		t.Fatalf("invented manifest: %v", err)
+	}
+	spec, err := appspec.Parse(req.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{{Path: "weights", Size: 1, SHA256: "sha256:" + strings.Repeat("ab", 32)}}}
+	req.Spec, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ArtifactSHA256 = ""
+	if _, err := l.CreatePreparedRevision(t.Context(), req); !errors.Is(err, appdir.ProviderInvalidProfile) {
+		t.Fatalf("missing required manifest: %v", err)
+	}
+	if len(stub.requests) != 0 {
+		t.Fatal("invalid artifact binding reached provider create")
+	}
+	req.ArtifactSHA256, err = spec.Artifacts.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CreatePreparedRevision(t.Context(), req); err != nil {
+		t.Fatalf("artifact-backed revision refused: %v", err)
 	}
 }

@@ -41,8 +41,8 @@ type FirstMedia struct {
 
 // Probe is the protocol-aware part of a workload, expressed as data.
 type Probe struct {
-	Setup      []Message  `json:"setup"`
-	Media      []Message  `json:"media"`
+	Setup []Message `json:"setup"`
+	Media []Message `json:"media"`
 	// Request is the one request body an HTTP-streaming session sends (CORE-03f): its
 	// payload rides as the request's bytes, text as application/json and binary as
 	// application/octet-stream. The streamed answer's chunks are matched like media.

@@ -148,22 +148,28 @@ resource "aws_lb_listener" "api" {
 
 resource "aws_lb_listener_rule" "sessions" {
   for_each = {
-    websocket = 10
-    webrtc    = 11
+    websocket = {
+      priority = 10
+      paths    = ["/v1/apps/*/sessions", "/v1/apps/*/sessions/*/resume"]
+    }
+    webrtc = {
+      priority = 11
+      paths    = ["/v1/apps/*/webrtc-sessions", "/v1/apps/*/webrtc-sessions/*"]
+    }
+    http_stream = {
+      priority = 12
+      paths    = ["/v1/apps/*/stream", "/v1/apps/*/stream/*"]
+    }
   }
   listener_arn = aws_lb_listener.api["public"].arn
-  priority     = each.value
+  priority     = each.value.priority
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.service["public-gateway"].arn
   }
   condition {
     path_pattern {
-      values = each.key == "websocket" ? [
-        "/v1/apps/*/sessions", "/v1/apps/*/sessions/*/resume"
-        ] : [
-        "/v1/apps/*/webrtc-sessions", "/v1/apps/*/webrtc-sessions/*"
-      ]
+      values = each.value.paths
     }
   }
 }

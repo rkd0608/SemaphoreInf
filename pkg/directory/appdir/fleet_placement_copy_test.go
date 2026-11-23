@@ -230,3 +230,36 @@ func TestPgFleetKeepsAPlacementIneligibleWhenItsCopyFails(t *testing.T) {
 		t.Fatalf("placement block reason leaked or lost the cause: %q", reason)
 	}
 }
+
+// TestPgFleetCopyStartIsVisible pins the R7 starvation lesson: a placement skipped for a
+// running artifact copy must say so in the log the suite collects, and the pass must be
+// counted, not silent (run s5-20261123-1838-5bd3 waited 600s with zero evidence).
+func TestPgFleetCopyStartIsVisible(t *testing.T) {
+	f := newFleetFixture(t, 8, 8)
+	store := &gatedPlacementStore{release: make(chan struct{})}
+	nebiusOnlyWithStore(t, f, store)
+	f.scaling(2, 2)
+	var logs bufLogger
+	f.fleet.Logger = logs.logger()
+	t.Cleanup(func() { close(store.release); f.fleet.waitCopies() })
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Unallocatable != 1 {
+		t.Fatalf("copy-pending pass: %+v, want Unallocatable 1", report)
+	}
+	if !logs.has("placement artifact copy started") || !logs.hasAttr("placement", "nebius-l40s") {
+		t.Fatalf("the running copy was not announced: %q", logs.lines())
+	}
+	if f.dear.launched() != 0 {
+		t.Fatal("a worker started on a placement with no artifact copy")
+	}
+	// A second pass while the copy runs is a wait, not a second announcement.
+	if _, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if n := logs.count("placement artifact copy started"); n != 1 {
+		t.Fatalf("copy start logged %d times, want 1", n)
+	}
+}

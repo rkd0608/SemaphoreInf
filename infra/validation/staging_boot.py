@@ -99,7 +99,14 @@ def bootstrap_staging(
     fleet_files, fleet_settings = {}, {}
     if fleet is not None:
         catalog = fleet["catalog"]
-        nebius = next(p for p in catalog["profiles"] if p["name"] == staging_nebius.NEBIUS_PROFILE)
+        # A GPU fleet names its Nebius profile nebius-l40s (fleet_catalog picks by nebius.gpu);
+        # the CPU fleet's is nebius-cpu. A bare lookup of one name crashed the first GPU boot
+        # (R7 run s5-20261123-0411-8c48) with a bare StopIteration before any workload ran.
+        nebius = next(
+            p
+            for p in catalog["profiles"]
+            if p["name"] in (staging_nebius.NEBIUS_PROFILE, staging_nebius.L40S_PROFILE)
+        )
         fleet_files = {
             "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
             "nebius-profile.json": (json.dumps(nebius["config"], indent=2) + "\n").encode(),

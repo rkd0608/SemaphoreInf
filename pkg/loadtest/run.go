@@ -465,9 +465,15 @@ func streamDial(requestCtx context.Context, w Workload, credential, contentType 
 	}
 	request.Header = sessionclient.AdmissionHeaders(requestCtx, "Bearer "+credential)
 	request.Header.Set("Content-Type", contentType)
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, "", errors.New("streaming load requires an HTTP transport with header timeout support")
+	}
+	transport := base.Clone()
+	transport.ResponseHeaderTimeout = max(headerTimeout, time.Millisecond)
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     &http.Transport{ResponseHeaderTimeout: max(headerTimeout, time.Millisecond)},
+		Transport:     transport,
 	}
 	defer client.CloseIdleConnections()
 	response, err := client.Do(request)

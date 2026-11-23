@@ -63,6 +63,9 @@ class Runner:
         self.calls.append(("aws", *args))
         return "{}"
 
+    def preflight_images(self):
+        self.calls.append(("preflight_images",))
+
     def worker_instance(self, allocation):
         return self.instances.get(allocation, "")
 
@@ -82,6 +85,64 @@ def test_operator_calls_go_through_the_api_host_allowlist(staging):
     assert calls[0] == ("operator", "call", "GET", "/v1/operator/integrity")
     assert calls[1][:4] == ("operator", "call", "PUT", "/v1/operator/orgs/o/session-limits")
     assert json.loads(calls[1][4]) == {"app": "a", "max_held": 1}
+
+
+def test_image_preflight_failure_prevents_infrastructure_creation(staging):
+    calls = []
+
+    def preflight():
+        raise RuntimeError("fixture image refused")
+
+    staging.runner.preflight_images = preflight
+    staging.runner.stage = lambda name, action: (calls.append(name), action())[1]
+    staging.runner.infrastructure = lambda: calls.append("created")
+    with pytest.raises(RuntimeError, match="fixture image refused"):
+        staging.up()
+    assert calls == ["image_preflight"]
+    assert staging.started is False
+
+
+def test_image_preflight_command_needs_no_cloud_or_identity(tmp_path, monkeypatch):
+    import staging_suite
+
+    plan = tmp_path / "plan.json"
+    plan.write_text('{"kind":"aws-staging-suite","inputs":{}}')
+    work = tmp_path / "proofs"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "staging_suite.py",
+            "--plan",
+            str(plan),
+            "--artifacts",
+            str(tmp_path),
+            "--work",
+            str(work),
+            "--workload",
+            "r7",
+            "--image-preflight",
+        ],
+    )
+    monkeypatch.setattr(staging_suite, "validate", lambda *a, **kw: None)
+    monkeypatch.setattr(staging_suite, "unservable", lambda *a: None)
+    checked = []
+    monkeypatch.setattr(
+        staging_suite,
+        "StagingRun",
+        lambda *a, **kw: __import__("types").SimpleNamespace(
+            preflight_images=lambda: checked.append(True),
+        ),
+    )
+
+    def forbidden(*a, **kw):
+        pytest.fail("image preflight must not request identity, claim spending or contact cloud")
+
+    for name in ("Shell", "temporary_aws_session", "auth0_secret", "claim_r7", "register"):
+        monkeypatch.setattr(staging_suite, name, forbidden)
+    staging_suite.main()
+    assert checked == [True]
+    assert work.is_dir()
 
 
 def test_faults_reach_the_right_host_unit_instance_and_database(staging):

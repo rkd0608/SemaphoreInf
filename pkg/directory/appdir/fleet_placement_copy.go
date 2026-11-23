@@ -91,6 +91,11 @@ func (f *Fleet) placementReady(ctx context.Context, pl Placement, revision strin
 	}
 	f.copying[key] = true
 	f.mu.Unlock()
+	started := f.now()
+	// Say the copy exists: a placement skipped for a running copy is silent otherwise, and
+	// a slow first mirror (docker.io → placement registry through the controller) is a
+	// legitimate wait an operator must be able to see (R7 2026-11-23 starved invisibly).
+	f.Logger.Info("placement artifact copy started", "placement", pl.Name, "revision", revision)
 	f.copies.Go(func() {
 		defer func() {
 			f.mu.Lock()
@@ -107,8 +112,9 @@ func (f *Fleet) placementReady(ctx context.Context, pl Placement, revision strin
 		if err == nil && len(report.Missing) > 0 {
 			err, blockReason = report.Failure(pl.Name), errPlacementCopyRefused
 		}
+		took := f.now().Sub(started)
 		if err != nil {
-			f.Logger.Warn("placement artifact copy failed", "placement", pl.Name, "revision", revision, "error", err)
+			f.Logger.Warn("placement artifact copy failed", "placement", pl.Name, "revision", revision, "took", took.String(), "error", err)
 			// A running copy is a normal wait; only a failed one is a placement block.
 			blockCtx := context.WithoutCancel(copyCtx)
 			pl.Allocator.notePlacementBlock(blockCtx, target.Organization, target.App, revision,
@@ -118,7 +124,7 @@ func (f *Fleet) placementReady(ctx context.Context, pl Placement, revision strin
 		if err := pl.Allocator.clearPlacementBlock(copyCtx, revision); err != nil {
 			f.Logger.Debug("clear placement block", "placement", pl.Name, "revision", revision, "error", err)
 		}
-		f.Logger.Info("placement artifact copy recorded", "placement", pl.Name, "revision", revision)
+		f.Logger.Info("placement artifact copy recorded", "placement", pl.Name, "revision", revision, "took", took.String())
 	})
 	return false, nil
 }

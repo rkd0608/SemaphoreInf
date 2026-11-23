@@ -416,16 +416,18 @@ func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLim
 			if err := CheckPreparedPlacement(a.cfg.Provider.(PreparedRevisionProvider), spec); err != nil {
 				return err
 			}
-			var prepared bool
-			err = tx.QueryRow(ctx, `
+			if spec.Artifacts != nil {
+				var prepared bool
+				err = tx.QueryRow(ctx, `
 SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app=$2 AND revision_id=$3
  AND spec_sha256=$4 AND artifact_sha256=$5 AND prepared_at IS NOT NULL)`,
-				rec.TenantID, rec.App, revision, v.SpecSHA256, v.ArtifactSHA256).Scan(&prepared)
-			if err != nil {
-				return err
-			}
-			if !prepared {
-				return ErrArtifactUnprepared
+					rec.TenantID, rec.App, revision, v.SpecSHA256, v.ArtifactSHA256).Scan(&prepared)
+				if err != nil {
+					return err
+				}
+				if !prepared {
+					return ErrArtifactUnprepared
+				}
 			}
 			if err := validateRevisionSecrets(ctx, tx, rec.TenantID, rec.App, v.SecretVersions); err != nil {
 				return err
@@ -487,7 +489,7 @@ WHERE cluster = ANY($1) AND app=$2 AND state IN ('intent','running','unknown','t
 			_, err := tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256,
   request_sha256,provider_token,profile_id,placement,reservation,expected_children)
-VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14,$15)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
 				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256,
 				intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
 			if err != nil {

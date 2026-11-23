@@ -82,6 +82,26 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         raise ValueError("Terraform identity and window must match the packet")
     tf = config["terraform"]
     capacity = config["capacity"]
+    if bool(capacity.get("nebius_gpu")) != bool((config.get("nebius") or {}).get("gpu")):
+        raise ValueError("Nebius GPU profile and capacity mode must agree")
+    if capacity.get("nebius_gpu"):
+        receipt = config.get("r7_preflight") or {}
+        nebius = config["nebius"]
+        if (
+            plan.get("maximum_attempts") != 1
+            or plan.get("no_retries") is not True
+            or receipt.get("environment") != "real GPU"
+            or receipt.get("passed") is not True
+            or receipt.get("cleanup_verified") is not True
+            or not receipt.get("gpu_uuid")
+            or receipt.get("gpu_uuid") != receipt.get("cdi_uuid")
+            or receipt.get("image_id") != nebius["image_id"]
+            or receipt.get("profile_sha256") != nebius["gpu_profile_sha256"]
+            or receipt.get("agent_sha256") != config["agent_sha256"]
+        ):
+            raise ValueError(
+                "R7 requires the matching real-device bake/cleanup receipt and one attempt"
+            )
     if capacity.get("window") != window:
         raise ValueError("frozen capacity window does not match the packet kind")
     expected_capacity = resolve(
@@ -93,18 +113,46 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         relay_type=tf["relay_instance_type"],
         builder_type=tf["builder_instance_type"],
         worker_type=config["worker_instance_type"],
+        nebius_gpu=capacity.get("nebius_gpu", False),
     )
     if capacity != expected_capacity or (
         config["applied_standard_vcpu_quota"] < capacity["required_standard_vcpus"]
     ):
         raise ValueError("frozen W0 capacity does not match the topology and quota")
-    if set(plan["fixtures"]) != set(TRANSPORTS):
+    if capacity.get("nebius_gpu"):
+        if "r7_probe" not in plan["files"] or "gpu-profile.json" not in plan["artifacts"]:
+            raise ValueError("R7 needs its frozen fixture client and GPU runtime profile")
+        if plan["artifacts"]["gpu-profile.json"] != config["nebius"]["gpu_profile_sha256"]:
+            raise ValueError("R7 runtime profile differs from its frozen artifact")
+    expected_fixtures = set(TRANSPORTS) | (
+        {"gpu_echo", "speaches", "http_llm"} if capacity.get("nebius_gpu") else set()
+    )
+    if set(plan["fixtures"]) != expected_fixtures:
         raise ValueError("W0 requires both fixtures")
     if not re.fullmatch(r"ami-[a-f0-9]{17}", config["terraform"]["relay_ami"]):
         raise ValueError("a pinned Amazon Linux base AMI is required")
     required = set(plan["files"].values())
     for fixture in plan["fixtures"].values():
-        required.update(fixture[key] for key in ("image_archive", "spec", "workload"))
+        required.update(fixture[key] for key in ("spec", "workload"))
+        if fixture.get("remote_image"):
+            if not suite or not capacity.get("nebius_gpu") or "image_archive" in fixture:
+                raise ValueError(
+                    "remote GPU fixture needs an R7 suite packet, without a local archive"
+                )
+            required.add(fixture["image_descriptor"])
+            descriptor = json.loads((inputs / fixture["image_descriptor"]).read_text())
+            spec = json.loads((inputs / fixture["spec"]).read_text())
+            if (
+                descriptor != {"image": fixture["remote_image"]}
+                or spec.get("image") != fixture["remote_image"]
+                or not re.fullmatch(r"[a-z0-9./_-]+@sha256:[0-9a-f]{64}", fixture["remote_image"])
+                or spec.get("gpu") != {"type": "L40S", "count": 1}
+            ):
+                raise ValueError(
+                    "remote image/spec/descriptor must name the same pinned GPU fixture"
+                )
+        else:
+            required.add(fixture["image_archive"])
         source = (inputs / fixture["artifact_source"]).resolve()
         if not source.is_relative_to(inputs.resolve()) or not source.is_dir():
             raise ValueError("fixture artifact source must be in the frozen packet")
@@ -217,6 +265,7 @@ class StagingRun(Run):
         self.oidc_secret = oidc_secret
         self.origin = f"https://{plan['inputs']['terraform']['api_hostname']}"
         self.workers, self.reports = [], {}
+        self.remote_image_proofs = {}
         self.terminal_workers = {}
         self.docker = work / "docker"
         self.terraform = work / "terraform/staging"
@@ -244,6 +293,12 @@ class StagingRun(Run):
             check=False,
         )
         if check and result.returncode:
+            # Image publication emits safe diagnostics; other commands may return credentials.
+            if argv[1:3] == ("image", "publish"):
+                detail = result.stderr.decode(errors="replace").strip()[-800:]
+                raise RuntimeError(
+                    f"{Path(argv[0]).name} image publish exited {result.returncode}: {detail}"
+                )
             raise RuntimeError(f"{Path(argv[0]).name} {argv[1]} exited {result.returncode}")
         return result.stdout.decode()
 
@@ -591,8 +646,33 @@ class StagingRun(Run):
         self.organization = org["id"]
         return "signed into the staged API and created the isolated test organization"
 
+    def preflight_images(self):
+        """Exercise remote fixture specs and image import before any infrastructure is created."""
+        for kind, fixture in self.plan["fixtures"].items():
+            if fixture.get("remote_image"):
+                self.client("validate", "--spec", str(self.artifacts / fixture["spec"]))
+                self.publish(fixture, f"preflight-{kind}")
+        return "remote fixture specs and registry image proofs verified by the frozen CLI"
+
     def publish(self, fixture, tag):
         """Push the pinned fixture archive and collect image proof."""
+        if fixture.get("remote_image"):
+            image = fixture["remote_image"]
+            if image in self.remote_image_proofs:
+                return self.remote_image_proofs[image]
+            proof_path = self.work / f"{tag}-proof.json"
+            published = json.loads(
+                self.client(
+                    "image",
+                    "publish",
+                    "--image",
+                    fixture["remote_image"],
+                    "--proof-out",
+                    str(proof_path),
+                )
+            )
+            self.remote_image_proofs[image] = (proof_path, published["image"])
+            return self.remote_image_proofs[image]
         repository = self.outputs["fixture_repository"]
         hostname = repository.split("/", 1)[0]
         password = self.process("aws", "--region", self.region, "ecr", "get-login-password")

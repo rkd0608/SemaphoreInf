@@ -1,5 +1,65 @@
 # Implementation and evidence snapshot
 
+**Artifact-free workers and local streaming, 2026-11-23 UTC.** Optional-manifest
+allocation/enrollment/verification is fixed without dummy bundles or a migration.
+Real local artifact-backed steady sessions (30/30), rollout and tenants passed in run
+1421; focused HTTP run 1436 passed 6/6 sessions, 12 body reads each, clean usage and
+verified teardown. This is scoped evidence across runs, not native GPU R7. Streaming
+TLS trust, subsecond usage windows, edge routing, application paths and false-positive
+workload status were corrected. The proposer-reviewed dedicated streaming ALB rule
+was source-edited with explicit user approval and validates offline; no deployment.
+[Implementation, historical false passes and exact verification](../verification/artifact-free-workers-20261123.md).
+
+**R7 local-first correction, 2026-11-23 UTC.** Run 4 passed fleet startup but failed
+before app deployment: its frozen image-publication CLI rejects the unqualified `python@`
+reference. The later generic app-status 404 did not establish an organization defect.
+The same digest with a qualified reference and all three R7 image imports pass locally.
+Staging now checks remote specs/image proofs before creating infrastructure and reuses those
+proofs at deployment. The real local stack startup/teardown also passes. Full customer-journey
+rehearsal and real R7 GPU-01..04 remain open; no paid retry was launched.
+[Diagnosis, exact checks and next gates](../verification/r7-local-first-20261123.md)
+supersede older readiness and suspected-organization-failure summaries for this failure.
+
+**R7 manual-launch handoff, 2026-11-23 UTC.** The selected artifact-backed Nebius R7 code,
+fixtures and local checks are complete. One L40S bake failed on upload and its temporary
+resources were verified deleted; no successful GPU preflight or live R7 result yet.
+The corrected, reviewed bake and full-run operator command are prepared. The user now
+requests commands and a successor handoff, so no further paid run is started here.
+[Current verification and commands](../verification/r7-preparation-and-bake-20261123.md)
+supersede older readiness/implementation statements below. GPU: one NVIDIA L40S 48GB;
+AWS remains the CPU control plane. Current reservations $259.309999, not billed spend.
+
+**R7 launch assessment after takeover, 2026-11-22.** Not ready. This supersedes the
+older same-day implementation statements below. The [hosted single-GPU path](../verification/local-hosted-gpu-path-20261122.md)
+and [HTTP-streaming transport/client/load row](../verification/local-http-streaming-20261122.md)
+are implemented with local evidence; GPU observations are simulated. Source inspection
+still finds a CPU-only Nebius staging profile, no L40S capacity/freeze mode, no `r7`
+suite row with GPU-01..04 judgments, and missing packed GPU/model fixtures. The
+interactive HTTP-stream rehearsal remains open. [R6 fixes](../verification/r6-mc-fixes-20261122.md)
+passed locally, but forced working-Nebius serving remains unqualified. Freeze a fresh
+R7 agent/fixture pack before the [L40S bake](../plan/22-r7-image-bake-plan.md): its
+older r6e binary reference was not valid R7 provenance and is corrected. Exact base
+image and cost pins, approved bake with real-device preflight/cleanup, and a separately
+approved frozen R7 run remain open. No cloud calls or paid runs during this assessment.
+
+**R6 closeout, 2026-11-22.** Run s5-20261122-2030-94ab is partial: MC-01/02/04
+complete; MC-03/05 fail provider eligibility; MC-06 awaits three slots after the harness
+clamps the app to two. AWS and Nebius teardown verified empty, no errors, registration
+cleared. MC-03/05 underlying cause still needs local reproduction; AWS fallback success
+does not qualify Nebius serving. [Result and prevention](../verification/r6-result-20261122.md).
+
+**R7 and HTTP streaming, 2026-11-22.** Nebius eu-north1 L40S quota 8/usage 0;
+AWS us-east-1 G/VT quota 0, request CASE_OPENED. Hosted GPU capability/readiness,
+UUID/preflight and artifact/secret paths still need implementation, plus image and
+fixture/harness qualification. HTTP streaming is accepted in the spec/ADR but rejected
+by placement/gateway. [Readiness](../verification/r7-readiness-20261122.md) and
+[ordered handoff/build work](HANDOFF_2026-11-22_R6_R7.md). No R7 launch.
+
+**Authentication repair, 2026-11-22.** The distinct refreshable credential-process
+bridge passed the real launcher gate/plan and this run's infrastructure startup.
+Helper/tests remain uncommitted. AWS MCP authentication is a separate expired session.
+[Evidence](../verification/staging-auth-20261122.md).
+
 **Second provider, 2026-11-17.** Nebius is selected for PROV-08, now in
 parallel with AWS qualification. The read-only profile checker validates an
 exact project, subnet and CPU or H100 preset. Both shapes passed project checks

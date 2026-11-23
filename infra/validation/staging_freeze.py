@@ -11,6 +11,7 @@ from pathlib import Path
 
 import staging_nebius
 from ec2_run import ROOT, Shell, plan_digest
+from r7_authorization import budget as r7_budget
 from staging_boot import digest
 from staging_capacity import capacity_args, resolve
 from staging_w0 import temporary_aws_session, validate
@@ -27,6 +28,7 @@ def freeze(
     suite=False,
     nebius=None,
     nebius_cli=None,
+    r7_preflight=None,
     **capacity_options,
 ) -> dict:
     """Pin the release and choose a supported AWS topology without mutations.
@@ -41,6 +43,9 @@ def freeze(
     if region != "us-east-1":
         raise ValueError("this rehearsal packet uses the supplied us-east-1 staging region")
     capacity = resolve(window="w1" if suite else "w0", **capacity_options)
+    if bool(capacity.get("nebius_gpu")) != bool(nebius and nebius.get("gpu")):
+        if capacity.get("nebius_gpu") or (nebius and nebius.get("gpu")):
+            raise ValueError("R7 GPU capacity and the Nebius GPU profile must be selected together")
     if worker_hourly_cost_micros is None and capacity["worker_instance_type"] == "t3.small":
         worker_hourly_cost_micros = 20800
     if type(worker_hourly_cost_micros) is not int or worker_hourly_cost_micros <= 0:
@@ -157,6 +162,7 @@ def freeze(
             "staging_capacity.py",
             "staging_evidence.py",
             "staging_nebius.py",
+            "r7_authorization.py",
             "ec2_run.py",
         )
     )
@@ -212,8 +218,17 @@ def freeze(
             raise ValueError("a Nebius placement needs a suite packet")
         staging_nebius.verify_inputs(nebius_cli or staging_nebius.nebius_cli, nebius)
         inputs["nebius"] = dict(nebius)
+    if capacity.get("nebius_gpu"):
+        if not r7_preflight:
+            raise ValueError("R7 needs the approved bake's real-device preflight receipt")
+        inputs["r7_preflight"] = r7_preflight
     for name, path in release["files"].items():
         inputs[f"{name}_sha256"] = release["artifacts"][path]
+    for name, sha256 in release.get("source_provenance", {}).items():
+        path = ROOT / name
+        if digest(path) != sha256:
+            raise ValueError(f"built source drift: {name}")
+        paths.add(path)
     plan = {
         **release,
         "kind": "aws-staging-suite" if suite else "aws-staging-w0",
@@ -222,6 +237,9 @@ def freeze(
         "sources": {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)},
     }
     plan["plan_sha256"] = plan_digest(plan)
+    if capacity.get("nebius_gpu"):
+        plan.update(maximum_attempts=1, no_retries=True, budget=r7_budget(20))
+        plan["plan_sha256"] = plan_digest(plan)
     validate(plan, assets)
     return plan
 
@@ -235,6 +253,9 @@ def main():
     parser.add_argument("--operator-cidr", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--worker-hourly-cost-micros", type=int)
+    parser.add_argument(
+        "--r7-preflight", type=Path, help="real-device receipt from the approved GPU bake"
+    )
     capacity_args(parser)
     parser.add_argument(
         "--suite", action="store_true", help="a workload-suite packet (several workers, w1)"
@@ -256,6 +277,7 @@ def main():
         worker_hourly_cost_micros=args.worker_hourly_cost_micros,
         suite=args.suite,
         nebius=json.loads(args.nebius.read_text()) if args.nebius else None,
+        r7_preflight=json.loads(args.r7_preflight.read_text()) if args.r7_preflight else None,
         **{
             key: vars(args)[key]
             for key in (
@@ -266,6 +288,7 @@ def main():
                 "builder_type",
                 "worker_type",
                 "worker_count",
+                "nebius_gpu",
             )
         },
     )

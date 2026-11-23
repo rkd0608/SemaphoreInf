@@ -1,0 +1,76 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "writer",
+  "instructions": ["docs/agent-operating-model.md"],
+
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "allow" },
+
+    // One writer per checkout: a primary agent may not spawn another writer.
+    { "action": "subagent", "resource": "writer", "effect": "deny" },
+    { "action": "subagent", "resource": "writer-fast", "effect": "deny" },
+
+    // Money, cloud mutation and history rewrite are never agent actions.
+    { "action": "shell", "resource": "aws *", "effect": "allow" },
+    { "action": "shell", "resource": "nebius *", "effect": "allow" },
+    { "action": "shell", "resource": "terraform apply*", "effect": "deny" },
+    { "action": "shell", "resource": "terraform destroy*", "effect": "deny" },
+    { "action": "shell", "resource": "terraform import*", "effect": "deny" },
+    { "action": "shell", "resource": "terraform state *", "effect": "deny" },
+    { "action": "shell", "resource": "git push --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push --mirror*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git clean -*", "effect": "deny" },
+    { "action": "shell", "resource": "git rebase*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit --amend*", "effect": "deny" },
+    { "action": "shell", "resource": "git filter-branch*", "effect": "deny" },
+    { "action": "shell", "resource": "git reflog expire*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -fr *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -r -f *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -f -r *", "effect": "deny" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    { "action": "shell", "resource": "docker system prune*", "effect": "deny" },
+    { "action": "shell", "resource": "docker volume prune*", "effect": "deny" },
+    { "action": "shell", "resource": "docker image prune*", "effect": "deny" },
+    { "action": "shell", "resource": "docker container prune*", "effect": "deny" },
+    { "action": "shell", "resource": "ssh *", "effect": "ask" },
+    { "action": "shell", "resource": "scp *", "effect": "ask" },
+
+    // Contract and infrastructure edits need a human decision.
+    { "action": "edit", "resource": "infra/terraform/**", "effect": "ask" },
+    { "action": "edit", "resource": "infra/worker-ami/**", "effect": "ask" },
+    { "action": "edit", "resource": "infra/migrations/**", "effect": "ask" },
+    { "action": "edit", "resource": ".agent-harness/**", "effect": "ask" },
+    { "action": "edit", "resource": "tools/agent_harness.py", "effect": "ask" },
+    { "action": "edit", "resource": ".codex/hooks.json", "effect": "ask" },
+    { "action": "edit", "resource": ".github/workflows/**", "effect": "ask" },
+    { "action": "edit", "resource": "AGENTS.md", "effect": "ask" },
+    { "action": "edit", "resource": "CLAUDE.md", "effect": "ask" },
+    { "action": "edit", "resource": ".opencode/**", "effect": "ask" },
+    { "action": "edit", "resource": "docs/adr/**", "effect": "ask" },
+    { "action": "edit", "resource": "go.mod", "effect": "ask" },
+    { "action": "edit", "resource": "go.sum", "effect": "ask" },
+    { "action": "edit", "resource": "sema-app", "effect": "ask" },
+
+    // Cloud MCP tools: ask first, even for read-only calls.
+    { "action": "aws-mcp_*", "resource": "*", "effect": "ask" },
+    { "action": "nebius_*", "resource": "*", "effect": "ask" }
+  ],
+
+  "agents": {
+    "build": { "disabled": false },
+
+    "explore": {
+      "model": "opencode/glm-5.3-flash#low"
+    },
+    "general": {
+      "model": "opencode/glm-5.3#high"
+    },
+    "plan": {
+      "model": "opencode-go/deepseek-v4-pro#high"
+    }
+  }
+}

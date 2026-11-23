@@ -132,3 +132,22 @@ both decoded fixture colors. The release archives and both final CLI
 binaries were built locally and checked against the release manifest.
 Live SSM, certificate issuance, service startup, and browser media remain
 part of W0.
+
+## Local AWS login compatibility
+
+An AWS CLI login can work while a pinned Terraform provider fails to resolve its
+`login_session`. Launch staging commands through `tools/with_staging_auth.py`:
+
+```sh
+python3 tools/with_staging_auth.py \
+  --profile w0-console --expected-account 014498623375 \
+  --state-dir dist/staging-auth -- terraform -chdir=infra/terraform/staging plan
+```
+
+The wrapper verifies the AWS account, then provides a refreshable credential_process
+bridge to the original CLI profile. Only configuration is written; credentials stay
+in process pipes. It preserves the target's terminal and signals. Optional
+`--nebius-profile`, `--nebius-project` and `--nebius-image` verify the selected image
+before a multi-provider launch. Read-only Terraform planning is a required consumer
+preflight; successful CLI STS alone is insufficient. See the
+[staging authentication evidence](../../../docs/verification/staging-auth-20261122.md).

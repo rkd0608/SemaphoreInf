@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -96,8 +97,9 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 }
 
 // verifyWorkerRuntime checks the container runtime a prepared worker needs, and with a GPU
-// profile the exact pinned accelerator: versions, one host device, and its CDI exposure inside
-// a container. It returns the attested device the worker's slot is built from.
+// profile the exact pinned accelerator: versions, one host device, and the same device injected
+// inside a container through the platform's GPU contract (--gpus device=<uuid>, the injection
+// app replicas request). It returns the attested device the worker's slot is built from.
 func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) (workerGPU, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
@@ -143,10 +145,14 @@ func verifyWorkerGPU(ctx context.Context, p *workerGPUProfile, probe []string) (
 	if err != nil || host.Name != p.GPUName || host.MemoryMiB < p.MinimumMemoryMiB || host.Driver != p.DriverVersion {
 		return workerGPU{}, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
 	}
-	args := append(probe, "--device=nvidia.com/gpu="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
+	// The platform's GPU injection contract is --gpus device=<uuid> (app_replica.go): the legacy
+	// NVIDIA runtime hook runs as host root and is compatible with userns-remapped containers.
+	// CDI --device is not: its createContainer hook cannot read the OCI bundle under a user
+	// namespace (NVIDIA container toolkit issue 648), so the platform never requests CDI devices.
+	args := append(probe, "--gpus", "device="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
 	raw, err = workerPreflightCommand(ctx, "docker", append(args, query...)...)
 	if err != nil {
-		return workerGPU{}, errors.New("worker preflight: Docker could not start the exact CDI device probe")
+		return workerGPU{}, errors.New("worker preflight: Docker could not start the exact GPU device probe")
 	}
 	inside, err := readWorkerGPU(raw)
 	if err != nil || inside != host {
@@ -176,5 +182,17 @@ func readWorkerGPU(raw string) (workerGPU, error) {
 
 func workerPreflightCommand(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil {
+		// Surface the command's own stderr: a bare exit code once turned a one-line Docker
+		// error into three burned GPU bakes.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			detail := exit.Stderr
+			if len(detail) > 400 {
+				detail = detail[len(detail)-400:]
+			}
+			return string(out), fmt.Errorf("%w: %s", err, bytes.TrimSpace(detail))
+		}
+	}
 	return string(out), err
 }

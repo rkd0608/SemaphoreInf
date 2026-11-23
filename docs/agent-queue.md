@@ -1,0 +1,160 @@
+# Agent queue
+
+Approved work only. The operating model is [agent-operating-model.md](agent-operating-model.md).
+
+Rules:
+
+- One item per slice. Start the first `queued` item with `approval: none`.
+- `approval: human` means prepare the patch or exact commands, then stop.
+- `approval: paid-run` means prepare the frozen packet, then stop; the user launches.
+- `blocked` means do not start; work the blocker named in the item.
+- An agent may change only `status`, `evidence` and `result` lines. Never edit
+  `acceptance`, `scope`, `approval` or `risk`, and never add or remove items.
+- New work goes to [agent-proposals.md](agent-proposals.md).
+
+Statuses: `queued` · `in-progress` · `blocked` · `done`.
+Approvals: `none` · `human` · `paid-run`.
+
+**Verified 2026-11-22 against `docs/context/CONTINUATION_STATE.json`, the R6 MC-fix report
+and the R7 readiness report.** These are already done; do not redo them:
+
+- R6 MC-06 capacity/spec/wait fix (`7cac261`).
+- R6 MC-03/05 false revision-wide block fix (`f2fe1ff`).
+- Failure evidence captured before teardown (in `7cac261`).
+- Refreshable staging auth bridge (`ed90842`).
+- Hosted single-GPU path with the pinned L40S profile (`6f7f2b3`).
+- HTTP-streaming transport, client, load mode and localstack row (`f7c5243`, `ccce51d`,
+  `b7f0177`).
+
+The current milestone is: qualify the working-Nebius path with one forced-Nebius R6 smoke,
+then R7 on Nebius L40S. Everything below serves that.
+
+---
+
+## Q-001 — Freeze a forced-Nebius R6 packet offline
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `docs/plan/22-r6-plan.md`, `infra/validation/staging_*.py`,
+  `infra/localstack/staging_suite.py`, a new `dist/w0-assets-*` packet
+- acceptance: A new frozen packet validates offline through the existing freeze/validate
+  path and its SHA-256 is recorded. It names one forced working-Nebius revision, the exact
+  R6 capacity shape, the retained Nebius CPU image, the expected teardown and the exact
+  launch command. The offline preflight exercises the actual launcher chain and
+  temporary-session export, not STS alone. No `terraform apply`, no cloud call, no run.
+- evidence:
+- result:
+
+## Q-002 — R7 Nebius L40S catalog profile and capacity/freeze mode
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `infra/validation/staging_nebius.py`, `infra/validation/staging_capacity.py`,
+  `infra/localstack/staging_target.py`, related tests
+- acceptance: `nebius_worker_profile` can return the L40S shape
+  `gpu-l40s-a/1gpu-8vcpu-32gb` for the eu-north1 project, and `staging_capacity.resolve`
+  accepts an R7 mode with Nebius L40S workers plus an AWS CPU control plane. A CPU-only
+  packet still resolves exactly as before, and a GPU-only packet is never silently admitted
+  as CPU. Tests cover both. No cloud call and no GPU launch.
+- evidence:
+- result:
+
+## Q-003 — R7 row with executable GPU-01..04 judgments
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `infra/localstack/staging_suite.py`, `infra/localstack/*.py`, related tests
+- acceptance: An `r7` suite row exists with four executable GPU checks (GPU-01..04), each
+  with a pass/fail judgment and reconciliation. A simulated run produces a per-check result
+  labelled `simulated`; no check claims real GPU evidence. A missing observation fails its
+  check instead of being skipped silently.
+- evidence:
+- result:
+
+## Q-004 — Pack GPU echo, pinned Speaches and the third HTTP-stream fixture
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `infra/validation/staging_pack.py`, `apps/**`, `infra/localstack/**`, fixture
+  manifests
+- acceptance: Offline pack verification passes for a GPU echo spec, a Speaches spec with a
+  pinned faster-whisper model revision and every bundle file, and the third HTTP-stream
+  fixture. No multi-GB download starts without a stated storage plan and the user's
+  approval. The pack is frozen only after the agent changes settle.
+- evidence:
+- result:
+
+## Q-005 — Rehearse HTTP streaming end to end locally
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `infra/localstack/**`, `docs/verification/**`
+- acceptance: A local interactive rehearsal through the real gateway, worker ingress and
+  CLI/load client shows incremental opaque chunks with no full-response buffering,
+  first-byte usage, tenant/token isolation, single admission and pinning, disconnect
+  before and after the first byte, upstream error, and request/idle/duration limits, with
+  exact-once usage and hold cleanup. Evidence is labelled local.
+- evidence:
+- result:
+
+## Q-006 — R6 rerun with one forced working-Nebius revision
+
+- status: blocked
+- blocked-by: Q-001
+- approval: paid-run
+- risk: high
+- scope: the frozen packet from Q-001; no runtime source changes unless a reproduced
+  defect requires them
+- acceptance: The run starts with the forced working-Nebius revision and aborts dependent
+  cross-cloud tests if it cannot enroll and serve. MC-01..MC-06 pass, teardown is verified
+  empty for the run's scope, and no AWS fallback is counted as Nebius qualification. The
+  user launches after fresh explicit approval.
+- evidence:
+- result:
+
+## Q-007 — Bake the L40S image and pass a real-device preflight
+
+- status: blocked
+- blocked-by: Q-002, Q-003, Q-004
+- approval: paid-run
+- risk: high
+- scope: the frozen fixture/agent pack, the pinned L40S profile and a bounded image build
+- acceptance: A separately approved bounded L40S bake from the final pack produces a
+  versioned image with real-device preflight, the persisted profile, and verified builder
+  cleanup. The exact CUDA base and cost envelope are pinned before launch. No R7 run starts
+  from an image that did not pass the preflight.
+- evidence:
+- result:
+
+## Q-008 — Decide worker-kill session-loss semantics
+
+- status: queued
+- approval: human
+- risk: medium
+- scope: decision record and `infra/localstack/resilience.py`; no runtime change until
+  approved
+- acceptance: A written decision states whether the 2/32 after-fault `connection_lost`
+  sessions are acceptable, and distinguishes in-flight from post-fault losses. The RS-01
+  check encodes that decision: either it reports the in-flight count separately, or a fix
+  is scoped with its own acceptance. The user approves before any code change.
+- evidence:
+- result:
+
+## Q-009 — Narrow the Nebius controller service account and remove the standing SG rule
+
+- status: queued
+- approval: human
+- risk: high
+- scope: Nebius IAM group membership and the eu-north1 worker security group; read-only
+  inventory first
+- acceptance: A read-only inventory shows the current `nebius-controller-sa` group
+  memberships and the standing eu-north1 worker SG rule. After the user-approved change,
+  the controller SA has only the two required project roles and the unused `0.0.0.0/0`
+  rule on port 18443 is removed. Evidence: before/after group and SG reads.
+- evidence:
+- result:
