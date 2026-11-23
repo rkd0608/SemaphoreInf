@@ -383,6 +383,72 @@ def run_labelled(items, run_id):
     ]
 
 
+def run_workers(items, run_id):
+    """The full instance items the Nebius adapter labelled for one of this run's clusters."""
+    prefix = f"{run_id}-"
+    return [
+        item
+        for item in items
+        if (item["metadata"].get("labels") or {}).get("semaphore-cluster", "").startswith(prefix)
+    ]
+
+
+def worker_evidence(cli, *, nebius, run_id, state):
+    """Read-only worker-side state: instances, disks, worker group, serial consoles.
+
+    Evidence, not judgment: a run whose worker never enrolled shows what the provider
+    still knows. The serial console is best effort — a console failure is recorded as
+    evidence, never raised (shortcut: the console verb is unverified against the live
+    CLI; a real run's captured error settles the exact form).
+    """
+    evidence: dict = {
+        "run_id": run_id,
+        "captured_at": datetime.now(UTC).isoformat(),
+        "errors": [],
+    }
+    items = []
+    try:
+        listed = cli(
+            "compute", "instance", "list", "--parent-id", nebius["project"], "--all", timeout=30
+        )
+        items = run_workers(listed.get("items", []), run_id)
+        evidence["instances"] = [
+            {
+                "id": i["metadata"]["id"],
+                "name": i["metadata"].get("name", ""),
+                "status": str(i.get("status", "")),
+            }
+            for i in items
+        ]
+    except Exception as error:
+        evidence["errors"].append(f"instance list: {str(error)[-200:]}")
+    consoles = {}
+    for item in items:
+        try:
+            console = cli(
+                "compute", "instance", "get-serial-console", "--id", item["metadata"]["id"],
+                timeout=30,
+            )
+            consoles[item["metadata"]["id"]] = str(console)[-4000:]
+        except Exception as error:
+            consoles[item["metadata"]["id"]] = f"unavailable: {str(error)[-200:]}"
+    evidence["serial_console"] = consoles
+    try:
+        listed = cli(
+            "compute", "disk", "list", "--parent-id", nebius["project"], "--all", timeout=30
+        )
+        evidence["disks"] = run_labelled(listed.get("items", []), run_id)
+    except Exception as error:
+        evidence["errors"].append(f"disk list: {str(error)[-200:]}")
+    group = state.get("group")
+    if group:
+        try:
+            evidence["group"] = {"id": group, "exists": worker_group_exists(cli, group)}
+        except Exception as error:
+            evidence["group"] = {"id": group, "exists": None, "error": str(error)[-200:]}
+    return evidence
+
+
 def cleanup_run(cli, *, nebius, run_id, state):
     """Delete everything this run left on Nebius, then list it again to prove it is gone.
 

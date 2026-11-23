@@ -154,7 +154,10 @@ Rules:
   capability, no new cloud-write calls)
 - approval: none
 - effort: one day
-- status: proposed
+- status: implemented 2026-11-23 (design corrected in review: capture after a failed
+  GPU run, before teardown — a pre-workload gate is impossible because the controller
+  launches the worker VM only on the first deploy; see
+  docs/verification/r7-worker-evidence-capture-20261123.md)
 
 ## 2026-11-23 — Local simulated gpu-echo starvation that self-diagnoses via the new no-capacity signal
 

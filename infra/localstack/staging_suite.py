@@ -31,8 +31,10 @@ sys.path.insert(0, str(ROOT / "infra/validation"))
 
 from concurrency import R4  # noqa: E402
 from ec2_run import Shell, plan_digest, register  # noqa: E402
+from gpu_workers import R7, r7_requirement  # noqa: E402
 from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
+from r7_authorization import claim as claim_r7  # noqa: E402
 from resilience import (  # noqa: E402
     OfflineTooLong,
     answer_within,
@@ -194,9 +196,7 @@ def main():
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
-        print("staging: tearing down", file=sys.stderr, flush=True)
-        with shielded_from_interrupts():
-            teardown = teardown_until_verified(staging)
+        teardown = final_work(staging, runner, names, outcome)
     result = {
         "plan_sha256": plan_digest(plan),
         "run_id": plan["inputs"]["run_id"],
@@ -224,6 +224,36 @@ def main():
     print(f"staging suite {outcome.get('status')}; teardown verified {teardown['verified_empty']}")
     print(f"result: {work / name}")
     raise SystemExit(0 if outcome.get("status") == "complete" and teardown["verified_empty"] else 1)
+
+
+def capture_worker_evidence(runner, names, outcome):
+    """After the workloads, before teardown: keep the Nebius worker's provider state.
+
+    A failed or interrupted GPU run is the last chance to see why the worker never
+    enrolled (R7 2026-11-23: teardown deleted the worker and the failure stayed a
+    mystery). Returns True when evidence was captured. CPU-only suites and complete
+    runs capture nothing.
+    """
+    if not (names and set(names) & set(R7)) or outcome.get("status") == "complete":
+        return False
+    runner.capture_worker_evidence()
+    return True
+
+
+def final_work(staging, runner, names, outcome):
+    """Capture worker evidence, then the runner's verified teardown.
+
+    Both are shielded: a Ctrl-C or SIGTERM during the capture must never skip teardown
+    and leave a billing worker behind. Evidence runs first — teardown deletes the worker
+    it describes — but a capture failure never skips teardown or masks the outcome.
+    """
+    with shielded_from_interrupts():
+        print("staging: tearing down", file=sys.stderr, flush=True)
+        try:
+            capture_worker_evidence(runner, names, outcome)
+        except Exception as error:
+            print(f"staging: worker evidence capture failed: {error}", file=sys.stderr, flush=True)
+        return teardown_until_verified(staging)
 
 
 def unfinished(work):

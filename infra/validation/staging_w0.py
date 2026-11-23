@@ -357,6 +357,33 @@ class StagingRun(Run):
         """The run's Nebius resource IDs (not secrets), kept for a later teardown."""
         return self.work / "nebius-run.json"
 
+    def capture_worker_evidence(self):
+        """Write the Nebius worker's provider-side evidence into the run directory (R7).
+
+        Called after a GPU workload fails and before teardown deletes the worker: the
+        2026-11-23 retry lost its only chance to see why the worker never enrolled. The
+        evidence carries IDs and states plus best-effort serial consoles; console output
+        can contain enrollment material, so the file is run evidence, never a report.
+        """
+        state = {}
+        if self.nebius_state_path.exists():
+            state = json.loads(self.nebius_state_path.read_text())
+        evidence = staging_nebius.worker_evidence(
+            staging_nebius.nebius_cli,
+            nebius=self.inputs["nebius"],
+            run_id=self.run_id,
+            state=state,
+        )
+        evidence["warning"] = (
+            "serial console output may contain enrollment material; do not share this file"
+        )
+        # 0o600: console tails can hold enrollment material; match the run dir's privacy.
+        fd = os.open(
+            self.work / "worker-evidence.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )
+        with os.fdopen(fd, "w") as file:
+            json.dump(evidence, file, indent=2)
+
     def boot_fleet(self):
         """Create the run's Nebius worker group and access key; return the hosts' fleet (R6).
 

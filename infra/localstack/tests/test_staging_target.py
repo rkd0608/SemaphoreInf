@@ -427,3 +427,77 @@ def test_a_fleet_run_offers_placements_and_reads_each_clusters_ledger(tmp_path):
 def test_a_run_without_nebius_keeps_the_single_cluster_ledger(staging):
     assert target.PLACEMENTS not in staging.faults and not staging.placements
     assert staging.max_workers == 3  # no fleet: the AWS peak stays the target's cap
+
+
+def test_worker_evidence_wiring_r7_failed_run_captures():
+    """The suite captures worker evidence for a failed R7 run, before teardown."""
+    import staging_suite
+
+    captured = []
+
+    class FakeRunner:
+        def capture_worker_evidence(self):
+            captured.append(True)
+
+    outcome = {"status": "failed", "workloads": {"gpu-echo": {"status": "failed"}}}
+    assert staging_suite.capture_worker_evidence(FakeRunner(), ["gpu-echo"], outcome) is True
+    assert captured == [True]
+
+
+def test_worker_evidence_wiring_skips_cpu_suites_and_complete_runs():
+    """CPU-only suites and complete runs capture nothing."""
+    import staging_suite
+
+    class FakeRunner:
+        def capture_worker_evidence(self):
+            raise AssertionError("must not capture")
+
+    failed = {"status": "failed", "workloads": {"steady-reuse": {"status": "failed"}}}
+    assert staging_suite.capture_worker_evidence(FakeRunner(), ["steady-reuse"], failed) is False
+    complete = {"status": "complete", "workloads": {"gpu-echo": {"status": "complete"}}}
+    assert staging_suite.capture_worker_evidence(FakeRunner(), ["gpu-echo"], complete) is False
+
+
+def test_final_work_captures_evidence_before_teardown_and_survives_capture_failure(monkeypatch):
+    """Evidence capture runs first, is shielded with teardown, and never blocks teardown."""
+    import staging_suite
+
+    order = []
+
+    def fake_capture(runner, names, outcome):
+        order.append("capture")
+        raise RuntimeError("capture broke")
+
+    def fake_teardown(*args, **kwargs):
+        order.append("teardown")
+        return {"verified_empty": True}
+
+    monkeypatch.setattr(staging_suite, "capture_worker_evidence", fake_capture)
+    monkeypatch.setattr(staging_suite, "teardown_until_verified", fake_teardown)
+    result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "failed"})
+    assert result == {"verified_empty": True}
+    assert order == ["capture", "teardown"]
+
+
+def test_final_work_survives_a_signal_during_capture(monkeypatch):
+    """A SIGTERM landing inside the capture is ignored by the shield; teardown still runs."""
+    import signal
+
+    import staging_suite
+
+    order = []
+
+    def fake_capture(runner, names, outcome):
+        order.append("capture")
+        signal.raise_signal(signal.SIGTERM)  # the shield's handler ignores it
+        order.append("capture finished")
+
+    def fake_teardown(*args, **kwargs):
+        order.append("teardown")
+        return {"verified_empty": True}
+
+    monkeypatch.setattr(staging_suite, "capture_worker_evidence", fake_capture)
+    monkeypatch.setattr(staging_suite, "teardown_until_verified", fake_teardown)
+    result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "failed"})
+    assert result == {"verified_empty": True}
+    assert order == ["capture", "capture finished", "teardown"]
