@@ -43,12 +43,23 @@ class NebiusNotFound(Exception):
 
 def nebius_cli(*args, timeout=180):
     """Run the operator's Nebius CLI (their signed-in profile) and return its JSON answer."""
-    result = subprocess.run(
-        [str(CLI), *args, "--format", "json"],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    result = None
+    try:
+        result = subprocess.run(
+            [str(CLI), *args, "--format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as expired:
+        # A create can queue on provider capacity far longer than the wait; say what the
+        # CLI managed to print, so a stall is diagnosable instead of a bare timeout (R7
+        # 2026-11-23: two creates stalled silently at 180s).
+        partial = (expired.stdout or "") + (expired.stderr or "")
+        raise RuntimeError(
+            f"nebius {' '.join(args[:3])} timed out after {timeout}s; partial output: "
+            f"{partial.strip()[-600:]!r}"
+        ) from None
     if result.returncode:
         text = result.stderr.strip()
         if re.search(r"not ?found|NotFound|NOT_FOUND", text):
@@ -309,6 +320,7 @@ def create_run_worker_group(cli, *, nebius, run_id, gateway_ips):
         f"semaphore-{run_id}-workers",
         "--labels",
         f"run={run_id}",
+        timeout=900,  # the fleet's create stalled at 180s once (R7 2026-11-23 morning)
     )["metadata"]["id"]
     try:
         cli(

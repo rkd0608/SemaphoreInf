@@ -964,3 +964,15 @@ def test_capture_worker_evidence_records_cli_errors_without_raising(frozen, monk
     assert evidence["errors"] and "nebius offline" in evidence["errors"][0]
 
 
+
+
+def test_nebius_cli_timeout_carries_partial_output(monkeypatch):
+    """A stalled create says what the CLI printed, instead of a bare TimeoutExpired string."""
+    import subprocess as sp
+
+    def stalled(*a, **kw):
+        raise sp.TimeoutExpired("nebius", 180, output="operation queued: waiting for capacity\n")
+
+    monkeypatch.setattr(sp, "run", stalled)
+    with pytest.raises(RuntimeError, match="timed out after 180s.*waiting for capacity"):
+        staging_nebius.nebius_cli("compute", "instance", "create", "--x")

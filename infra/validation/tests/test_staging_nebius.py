@@ -93,7 +93,7 @@ class FakeNebius:
     def __init__(self):
         self.calls, self.keys = [], {}
 
-    def __call__(self, *args):
+    def __call__(self, *args, timeout=180):
         self.calls.append(args)
         if args[:4] == ("iam", "v2", "access-key", "create"):
             self.keys["accesskey-e00run"] = True
@@ -214,7 +214,7 @@ class FakeProject(FakeNebius):
         self.instances = dict(instances)
         self.disks = dict(disks)
 
-    def __call__(self, *args):
+    def __call__(self, *args, timeout=180):
         if args[:3] == ("compute", "instance", "list"):
             self.calls.append(args)
             return {
@@ -273,7 +273,7 @@ def test_teardown_reports_what_it_could_not_remove():
     run_label = {"semaphore-cluster": "s5-test-nebius-cpu", "semaphore-allocation": "a1"}
 
     class Stuck(FakeProject):
-        def __call__(self, *args):
+        def __call__(self, *args, timeout=180):
             if args[:3] == ("compute", "instance", "delete"):
                 raise RuntimeError("nebius compute instance delete failed: busy")
             return super().__call__(*args)
@@ -365,7 +365,7 @@ class ReadOnlyProject:
         self.broken, self.calls, self.versioning = broken, [], versioning
         self.bucket = bucket or NEBIUS["bucket"]
 
-    def __call__(self, *args):
+    def __call__(self, *args, timeout=180):
         self.calls.append(args)
         assert "get" in args or "list" in args, f"freeze changed Nebius: {args}"
         kind = next(a for a in args if a in self.KINDS)
@@ -444,7 +444,7 @@ def test_the_refusing_inputs_are_checked_and_its_quota_must_stay_below_the_prese
             super().__init__(**broken)
             self.limit = limit
 
-        def __call__(self, *args):
+        def __call__(self, *args, timeout=180):
             if "quota-allowance" in args:
                 self.calls.append(args)
                 return {

@@ -1140,9 +1140,18 @@
       "purpose": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; max four hours including teardown",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261123-retry2/run-r7"
+    },
+    {
+      "id": "dd30314fa26b4bfcb05da7ed1c855b9d",
+      "reserved_usd": 5,
+      "gpu": true,
+      "plan_sha256": "9450aabda70e54717488cc1e1754e35fa2e5eea3fab7b5805ba233283df66f0d",
+      "purpose": "One corrected Nebius L40S image bake, max one GPU, max two hours, verified cleanup",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261123-retry3/bake"
     }
   ],
-  "approved_compute_allowance_usd": 434.309999,
+  "approved_compute_allowance_usd": 439.309999,
   "settlement_binding_retest_authorization": {
     "date": "2026-11-06",
     "user_instruction": "Ok run it on hardware and check? will a L4 gpu work or H100 only? dont do any workarounds. its ok to use h100 if that is the way to move forward",
@@ -2668,6 +2677,16 @@
       "no_retries": true,
       "envelope_usd": 20,
       "claimed_by": "7336f4cc7aab489c945051e6bfb49eaf"
+    },
+    "9450aabda70e54717488cc1e1754e35fa2e5eea3fab7b5805ba233283df66f0d": {
+      "date": "2026-11-23T20:41:28.547312+00:00",
+      "source_chat": "claude-takeover-20261123-explain-a1",
+      "user_instruction": "Operator executed launch-full-r7.sh --run --approve-costs in the shared terminal",
+      "scope": "One corrected Nebius L40S image bake, max one GPU, max two hours, verified cleanup",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 5,
+      "claimed_by": "dd30314fa26b4bfcb05da7ed1c855b9d"
     }
   }
 }

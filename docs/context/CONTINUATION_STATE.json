@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-23 evening: R7 retry2 (s5-20261123-1838-5bd3) failed with the root cause FINALLY visible: worker-evidence.json shows the Nebius worker VM was NEVER created (instances: []) and the controller never attempted a create. Diagnosis: the Nebius placement's artifact copy (ADR-112) pends up to 2h silently (Unallocatable++ never logged, single-placement fleet, 600s wait) \u2014 a legitimate slow first mirror through the t2.small controller starved the run. Fixes committed: copy-start/duration logging, once-per-episode demand-wait warn, R7 slot waits 600->1800s, worker-evidence capture (7280358), NoCapacity signal (167141f), self-diagnosis (9aa15d0); the R7 localfix base (prior session) is now committed too (528bc8f, 100 files). Gates: go race 32 pkgs exit 0, localstack 122, validation 496/7skipped, ruff clean. AWS quota: standard vCPU 32, G/VT GPU 0 (case open). retry3 packet READY and validated offline: dist/r7-session-20261123-retry3, bake plan 0b111446..., controller m5.xlarge (4 vCPU/10Gbps, ~10/32 vCPUs), agent 8ca12c66..., one bake ($5) + one suite ($20), one attempt each. Operator: aws login --profile w0-console, nebius iam whoami, then launch-full-r7.sh --run --approve-costs. Branch pushed to origin (checkpoint + main fast-forward) per user request.",
+  "status": "2026-11-23 evening: retry3's BAKE failed \u2014 compute instance create TimeoutExpired at the old 180s CLI timeout (same species as the morning's SG-create stall; no instance materialized, project list verified empty, no orphans). Fix committed: Nebius create timeouts 180->900s (bake cli + fleet SG create) and nebius_cli TimeoutExpired now carries the CLI partial output (the diagnostic gap flagged at session start). Suite unchanged: validation 497/7skipped, localstack 122, ruff clean. retry4 packet READY: dist/r7-session-20261123-retry4, bake plan b3a6f6e1... (ledger basis 439.309999), assets reused from retry3 (agent 8ca12c66... unchanged), controller m5.xlarge, waits 1800s, one bake ($5) + one suite ($20). Operator: aws login --profile w0-console, nebius iam whoami, then launch-full-r7.sh --run --approve-costs. Pushed through this commit; main = branch.",
   "blocker": "Nebius fleet security-group create did not return in180seconds. Saved evidence establishes the failed operation, not why it stalled. Do not blame authentication/providerlatency/network or increase timeout blindly. User explicitly forbids fixing in this request; handoff preserves investigation scope and no paid retry authorization.",
   "next_steps": [
     "SUCCESSOR: read released packet and claim same dirtycheckout with your own session identity before edits. Preserve all source,packets,evidence and retainedimage.",
@@ -64,15 +64,7 @@
     "r7_operator_launcher": "dist/r7-session-20261122/launch-full-r7.sh and run_full_r7.py pinned by D; offline --check passed. Uses host FrameworkPython3.11 cryptography for bake and validation venv for suite, verified certifi CA, process-only test identity/Keychain + refreshable w0-console AWS CLI bridge. AWS MCP separate credentials expired. Existing Nebius CLI credentials may expire; no auth secrets in packet.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path."
   },
-  "active_resources": [
-    {
-      "id": "r7slice3-full-race-sh_209fd83c7001mJ3BnEfaAmpmEi",
-      "kind": "local",
-      "owner": "claude-takeover-20261123-explain-a1",
-      "deadline": "2026-11-23T21:00:00+00:00",
-      "cleanup": "go test process; self-terminates; verify with pkill -f 'go test' if orphaned"
-    }
-  ],
+  "active_resources": [],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,

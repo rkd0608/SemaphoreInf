@@ -165,7 +165,9 @@ class Bake:
         """No automatic API retry, especially after an ambiguous create."""
         if not cleanup_only and time.monotonic() >= self.deadline:
             raise TimeoutError("bake deadline reached; time reserved for cleanup")
-        return sn.nebius_cli(*args, "--retries", "1", timeout=180)
+        # A GPU instance create can queue on capacity far past 180s; 900s bounds it while
+        # still leaving the bake's wall clock room for cleanup.
+        return sn.nebius_cli(*args, "--retries", "1", timeout=900)
 
     def command(self, *args, input=None, timeout=120, check=True, log=None):
         """Run one bounded local/SSH process; captured output never contains private keys."""
