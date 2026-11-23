@@ -4,6 +4,15 @@ The [master platform blueprint](../plan/18-platform-blueprint.md) is the active 
 checklist. Earlier plans retain their design context and evidence.
 The [Testing 18 plan and session log](../plan/testing-18.md) tracks staging readiness,
 stress scenarios, observations, and recordings for each attempt.
+The [architecture walkthrough](ARCHITECTURE.md) maps the platform end to end with code paths.
+
+**R7 GPU starvation signal, 2026-11-23:** run `s5-20261123-1556-a3bc` passed every
+bootstrap stage then gpu-echo starved 600 s with no replica attempted — the warm-start
+`ErrNoCapacity` path was silent on both scheduler paths. The
+[slot-bound refusal signal](../verification/r7-no-capacity-signal-20261123.md) adds the
+`NoCapacity` counter, once-per-episode warn and `scale_decisions` export, with fleet-path
+and single-scheduler regression tests. The worker-side cause of the failed Nebius
+enrollment remains unverified.
 
 **Current provider placement proof, 2026-11-16:** the [named EC2 catalog](../verification/local-provider-profile-catalog.md)
 and [prepared worker capability gate](../verification/local-provider-capabilities.md) passed
