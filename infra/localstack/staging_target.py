@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -296,8 +297,11 @@ class StagingTarget:
         print("staging: applying infrastructure", file=sys.stderr, flush=True)
         self.runner.stage("infrastructure", self.runner.infrastructure)
         self.started = True
-        print("staging: baking the worker image", file=sys.stderr, flush=True)
-        self.runner.stage("worker_ami", self.runner.ami)
+        if self.runner.inputs["terraform"].get("build_worker_ami", True):
+            print("staging: baking the AWS worker image", file=sys.stderr, flush=True)
+            self.runner.stage("worker_ami", self.runner.ami)
+        else:
+            print("staging: using the qualified Nebius worker image", file=sys.stderr, flush=True)
         print("staging: booting the relay, API, gateways and controller", file=sys.stderr)
         self.runner.stage("role_startup", self.runner.boot)
         self.watcher.start()
@@ -471,6 +475,43 @@ class StagingTarget:
             timeout=120,
         )
         return [line for line in out.splitlines() if text in line]
+
+    def controller_failure_snapshot(self, phrases):
+        """Capture supervisor state and bounded controller decisions in one SSM call."""
+        unit = self.unit(caps.CONTROLLER)
+        phrases = (
+            *phrases,
+            "controller joined",
+            "controller lease lost",
+            "allocator reconcile",
+            "scale pass",
+            "no placement can start the revision yet",
+            "nebius worker create failed",
+        )
+        script = [
+            "set -eu",
+            f"systemctl show {unit} -p ActiveState -p SubState -p Result"
+            " -p ExecMainStatus -p NRestarts",
+        ]
+        for index, phrase in enumerate(phrases):
+            script.append(f"echo __SEMA_CONTROLLER_JOURNAL_{index}__")
+            script.append(
+                f"journalctl -u {unit} --no-pager -o cat | grep -F -- {shlex.quote(phrase)}"
+                " | tail -n 3 | cut -c 1-600"
+            )
+        out = self.runner.ssm(self.instance(caps.CONTROLLER), "\n".join(script), timeout=120)
+        sections = re.split(r"(?m)^__SEMA_CONTROLLER_JOURNAL_\d+__\s*\n?", out)
+        if len(sections) != len(phrases) + 1:
+            raise ValueError("controller failure snapshot incomplete")
+        return {
+            "controller_service": dict(
+                line.split("=", 1) for line in sections[0].splitlines() if "=" in line
+            ),
+            "controller_journal": {
+                phrase: records.splitlines()
+                for phrase, records in zip(phrases, sections[1:], strict=True)
+            },
+        }
 
     def logs(self, component):
         """The component's journal for this run, from its host."""

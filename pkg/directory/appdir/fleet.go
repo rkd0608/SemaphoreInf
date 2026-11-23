@@ -213,6 +213,10 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 			f.cool(pl.Name, revision)
 			f.Logger.Info("placement refused a worker; trying the next", "placement", pl.Name, "app", d.rec.App,
 				"revision", revision, "reason", string(result.CreateFailure))
+			if len(f.placements) == 1 && result.CreateFailure == ProviderCreatePermissionDenied {
+				a.notePlacementBlock(ctx, d.rec.TenantID, d.rec.App, revision,
+					fmt.Errorf("placement %s: %w", pl.Name, result.CreateFailure))
+			}
 		case errors.Is(err, ErrPlacementUnavailable):
 			unavailable++
 			lastBlock = err

@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import staging_nebius as sn
 from staging_capacity import resolve
-from test_staging_nebius import AWS, NEBIUS, WORKER
+from test_staging_nebius import NEBIUS, WORKER
 
 
 def l40s():
@@ -26,7 +26,8 @@ def l40s():
 
 def test_r7_capacity_keeps_nebius_gpu_out_of_aws_cpu_and_p_quotas():
     c = resolve(window="w1", standard_vcpus=9, nebius_gpu=True, worker_count=1)
-    assert c["required_standard_vcpus"] == 9
+    assert c["required_standard_vcpus"] == 7
+    assert c["build_worker_ami"] is False
     assert c["required_p_family_vcpus"] == 0
     assert c["h100_count"] == 0
     assert c["nebius_l40s_count"] == 1
@@ -36,8 +37,29 @@ def test_r7_capacity_keeps_nebius_gpu_out_of_aws_cpu_and_p_quotas():
             resolve(nebius_gpu=True, **options)
 
 
+def test_r7_m5_services_fit_exact_launcher_budget():
+    options = {
+        "window": "w1",
+        "gateway_count": 2,
+        "service_type": "m5.xlarge",
+        "relay_type": "t2.small",
+        "builder_type": "t2.small",
+        "worker_type": "t2.small",
+        "worker_count": 1,
+        "nebius_gpu": True,
+    }
+    capacity = resolve(standard_vcpus=32, **options)
+    assert capacity["required_standard_vcpus"] == 21
+    assert capacity["required_p_family_vcpus"] == 0
+    assert capacity["nebius_l40s_count"] == 1
+    with pytest.raises(ValueError, match="requires 21 Standard vCPUs"):
+        resolve(standard_vcpus=20, **options)
+    historical = resolve(standard_vcpus=32, build_worker_ami=True, **options)
+    assert historical["required_standard_vcpus"] == 22
+
+
 def test_r7_catalog_contains_only_the_exact_gpu_placement():
-    cat = sn.fleet_catalog(aws=AWS, nebius=l40s(), **WORKER)
+    cat = sn.fleet_catalog(aws=None, nebius=l40s(), **WORKER)
     assert [p["name"] for p in cat["profiles"]] == ["nebius-l40s"]
     p = cat["profiles"][0]
     assert p["config"]["gpu"] == {"type": "L40S", "count": 1}

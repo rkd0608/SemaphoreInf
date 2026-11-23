@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -23,13 +24,9 @@ def bootstrap_allowlist():
     """The role -> variable sets that service-bootstrap.sh requires, parsed from the script."""
     script = (ROOT / "infra/staging/service-bootstrap.sh").read_text()
     worker = set(re.search(r'worker = set\("""(.*?)"""', script, re.S).group(1).split())
-    api = set(
-        re.search(r'"api": worker \| analytics \| set\("""(.*?)"""', script, re.S).group(1).split()
-    )
+    api = set(re.search(r'"api": analytics \| set\("""(.*?)"""', script, re.S).group(1).split())
     controller = set(
-        re.search(r'"controller": worker \| analytics \| set\("""(.*?)"""', script, re.S)
-        .group(1)
-        .split()
+        re.search(r'worker_launcher = set\("""(.*?)"""', script, re.S).group(1).split()
     )
     analytics = set(re.search(r'analytics = set\("""(.*?)"""', script, re.S).group(1).split())
     return {
@@ -179,7 +176,7 @@ def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
             cli=cli,
             rds_ca=rds,
             clickhouse=clickhouse,
-            worker_ami="ami-1",
+            worker_ami="ami-1" if gpu_name == staging_nebius.NEBIUS_PROFILE else None,
             oidc_secret="s",
             fleet={"catalog": catalog, "secret": secret},
         )
@@ -188,7 +185,11 @@ def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
     assert profile == next(p for p in catalog["profiles"] if p["name"] == gpu_name)["config"]
     assert run.stored["nebius-runtime"] == secret
     for role in ("api", "controller"):
-        block = json.loads(run.stored[f"{role}-runtime"])["fleet"]
+        runtime = json.loads(run.stored[f"{role}-runtime"])
+        assert ("SEMA_WORKER_EC2_AMI" in runtime["environment"]) == (
+            gpu_name == staging_nebius.NEBIUS_PROFILE
+        )
+        block = runtime["fleet"]
         assert block["catalog_sha256"] == hashlib.sha256(uploads["providers.json"]).hexdigest()
         assert block["profiles"] == [p["name"] for p in catalog["profiles"]]
     api = json.loads(run.stored["api-runtime"])["fleet"]
@@ -205,4 +206,51 @@ def test_a_gpu_fleet_boot_uploads_the_l40s_profile(tmp_path, monkeypatch):
     """R7 regression: the first GPU fleet boot must not look up nebius-cpu (StopIteration)."""
     test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
         tmp_path, monkeypatch, gpu_name="nebius-l40s"
+    )
+
+
+def test_independent_role_boots_overlap_after_their_dependencies(tmp_path, monkeypatch):
+    run = FakeRun(tmp_path)
+    cli, rds, analytics = [tmp_path / name for name in ("cli", "rds.pem", "analytics.tar")]
+    for path in (cli, rds, analytics):
+        path.write_text(path.name)
+    run.inputs.update(
+        cli_sha256=staging_boot.digest(cli),
+        rds_ca_sha256=staging_boot.digest(rds),
+        clickhouse_sha256=staging_boot.digest(analytics),
+        capacity={"gateway_count": 2},
+    )
+    run.outputs["turn_instance_id"] = "i-turn"
+    run.outputs["relay_settings"].update(
+        hostname="turn.example.test", private_ip="10.0.0.5", port_range="50000:50007", zone_id="Z1"
+    )
+    run.outputs["control_settings"].update(db_address="db.example.test", db_secret_arn="db-secret")
+    names = ("api", "gateway-a", "gateway-b", "controller")
+    for index, name in enumerate(names, start=20):
+        run.outputs["services"][name] = {
+            "instance_id": f"i-{name}",
+            "private_ip": f"10.0.0.{index}",
+        }
+    run.aws = lambda *_args, **_kwargs: "{}"
+    infra_start = threading.Barrier(2, timeout=5)
+    serving_start = threading.Barrier(3, timeout=5)
+    api_finished = threading.Event()
+    analytics_finished = threading.Event()
+
+    def ssm(instance, _command):
+        if instance in ("i-turn", "i-analytics"):
+            infra_start.wait()
+            if instance == "i-analytics":
+                analytics_finished.set()
+        elif instance == "i-api":
+            assert analytics_finished.is_set()
+            api_finished.set()
+        else:
+            assert api_finished.is_set()
+            serving_start.wait()
+
+    run.ssm = ssm
+    monkeypatch.setattr(staging_boot.subprocess, "run", fake_ingress_cli)
+    staging_boot.bootstrap_staging(
+        run, cli=cli, rds_ca=rds, clickhouse=analytics, worker_ami="ami-1", oidc_secret="s"
     )

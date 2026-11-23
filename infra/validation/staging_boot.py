@@ -5,7 +5,10 @@ import json
 import secrets
 import shlex
 import subprocess
+import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import staging_nebius
@@ -32,7 +35,7 @@ def bootstrap_staging(
     cli: Path,
     rds_ca: Path,
     clickhouse: Path,
-    worker_ami: str,
+    worker_ami: str | None,
     oidc_secret: str,
     fleet: dict | None = None,
 ) -> None:
@@ -70,19 +73,37 @@ def bootstrap_staging(
         "SEMA_CLICKHOUSE_PASSWORD": clickhouse_password,
     }
     clickhouse_url = f"http://{analytics['private_ip']}:{CLICKHOUSE_PORT}"
-    worker = {
-        "SEMA_WORKER_EC2_REGION": region,
-        "SEMA_WORKER_EC2_ACCOUNT": inputs["account_id"],
-        "SEMA_WORKER_EC2_AMI": worker_ami,
-        "SEMA_WORKER_EC2_ZONE": control["worker_zone"],
-        "SEMA_WORKER_EC2_TYPE": inputs["worker_instance_type"],
-        "SEMA_WORKER_EC2_SUBNET": control["worker_subnet"],
-        "SEMA_WORKER_EC2_VPC": control["worker_vpc"],
-        "SEMA_WORKER_EC2_INSTANCE_PROFILE": control["worker_profile"],
-        "SEMA_WORKER_EC2_SECURITY_GROUP": control["worker_group"],
-        "SEMA_EC2_INGRESS_PORT": str(control["worker_port"]),
-        "SEMA_EC2_ICE_UDP_PORT": str(relay["worker_ice_port"]),
-    }
+    aws_workers = fleet is None or any(p["provider"] == "ec2" for p in fleet["catalog"]["profiles"])
+    if aws_workers and not worker_ami:
+        raise ValueError("an AWS worker placement requires the prepared AMI")
+    worker = (
+        {
+            "SEMA_WORKER_EC2_REGION": region,
+            "SEMA_WORKER_EC2_ACCOUNT": inputs["account_id"],
+            "SEMA_WORKER_EC2_AMI": worker_ami,
+            "SEMA_WORKER_EC2_ZONE": control["worker_zone"],
+            "SEMA_WORKER_EC2_TYPE": inputs["worker_instance_type"],
+            "SEMA_WORKER_EC2_SUBNET": control["worker_subnet"],
+            "SEMA_WORKER_EC2_VPC": control["worker_vpc"],
+            "SEMA_WORKER_EC2_INSTANCE_PROFILE": control["worker_profile"],
+            "SEMA_WORKER_EC2_SECURITY_GROUP": control["worker_group"],
+            "SEMA_EC2_INGRESS_PORT": str(control["worker_port"]),
+            "SEMA_EC2_ICE_UDP_PORT": str(relay["worker_ice_port"]),
+        }
+        if aws_workers
+        else {}
+    )
+    launcher = (
+        {
+            "SEMA_EC2_CONTROL_URL": control["api_origin"],
+            "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
+            "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
+            "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
+            "SEMA_EC2_DETAILED_MONITORING": "1",
+        }
+        if aws_workers
+        else {}
+    )
     api = {
         **worker,
         "SEMA_APP_ADMIN_TOKEN": secrets.token_hex(32),
@@ -192,12 +213,7 @@ def bootstrap_staging(
                 {
                     "environment": {
                         **worker,
-                        "SEMA_EC2_CONTROL_URL": control["api_origin"],
-                        "SEMA_EC2_AGENT_PATH": "/opt/semaphore/sema-app",
-                        "SEMA_EC2_AGENT_SHA256": inputs["agent_sha256"],
-                        "SEMA_EC2_APP_PORT": str(inputs["worker_app_port"]),
-                        # One-minute CloudWatch points, so short workload windows have data.
-                        "SEMA_EC2_DETAILED_MONITORING": "1",
+                        **launcher,
                         **clickhouse_client,
                     },
                     "clickhouse_url": clickhouse_url,
@@ -238,10 +254,17 @@ def bootstrap_staging(
         f"s3://{bucket}/bootstrap/migrations/",
     )
 
-    def start(instance: str, script: str, env: dict) -> None:
+    def start(role: str, instance: str, script: str, env: dict) -> None:
         assignments = [f"export {key}={shlex.quote(str(value))}" for key, value in env.items()]
         command = "\n".join([*assignments, (ROOT / "infra/staging" / script).read_text()])
+        started = time.monotonic()
+        print(f"staging: booting {role}", file=sys.stderr, flush=True)
         run.ssm(instance, command)
+        print(
+            f"staging: {role} booted in {time.monotonic() - started:.1f}s",
+            file=sys.stderr,
+            flush=True,
+        )
 
     common = {
         "RUN_ID": run_id,
@@ -249,33 +272,26 @@ def bootstrap_staging(
         "BUCKET": bucket,
         "AGENT_SHA256": inputs["agent_sha256"],
     }
-    start(
-        outputs["turn_instance_id"],
-        "turn-bootstrap.sh",
-        {
-            **common,
-            "TURN_HOSTNAME": relay["hostname"],
-            "TURN_PRIVATE_IP": relay["private_ip"],
-            "TURN_PORT_RANGE": relay["port_range"],
-            "TURN_ZONE_ID": relay["zone_id"],
-        },
-    )
-    # ClickHouse first: the API and controller create its schema when they start.
-    start(
-        analytics["instance_id"],
-        "analytics-bootstrap.sh",
-        {
-            **common,
-            "CLICKHOUSE_SHA256": inputs["clickhouse_sha256"],
-            "SERVICE_IP": analytics["private_ip"],
-        },
-    )
+    turn_env = {
+        **common,
+        "TURN_HOSTNAME": relay["hostname"],
+        "TURN_PRIVATE_IP": relay["private_ip"],
+        "TURN_PORT_RANGE": relay["port_range"],
+        "TURN_ZONE_ID": relay["zone_id"],
+    }
+    analytics_env = {
+        **common,
+        "CLICKHOUSE_SHA256": inputs["clickhouse_sha256"],
+        "SERVICE_IP": analytics["private_ip"],
+    }
     gateways = sorted(name for name in outputs["services"] if name.startswith("gateway-"))
     if len(gateways) != inputs["capacity"]["gateway_count"]:
         raise ValueError("provisioned gateway count differs from the frozen staging capacity")
-    for name in ("api", *gateways, "controller"):
+
+    def start_service(name):
         host = outputs["services"][name]
         start(
+            name,
             host["instance_id"],
             "service-bootstrap.sh",
             {
@@ -287,3 +303,17 @@ def bootstrap_staging(
                 "SERVICE_IP": host["private_ip"],
             },
         )
+
+    # Analytics must be up before its clients and the API must migrate before the other roles.
+    # Wait for sent commands even if one fails so teardown cannot race sibling bootstrap work.
+    with ThreadPoolExecutor(max_workers=len(gateways) + 1) as pool:
+        relay_ready = pool.submit(
+            start, "relay", outputs["turn_instance_id"], "turn-bootstrap.sh", turn_env
+        )
+        pool.submit(
+            start, "analytics", analytics["instance_id"], "analytics-bootstrap.sh", analytics_env
+        ).result()
+        start_service("api")
+        relay_ready.result()
+        for task in [pool.submit(start_service, name) for name in (*gateways, "controller")]:
+            task.result()

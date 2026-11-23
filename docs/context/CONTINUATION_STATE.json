@@ -1,21 +1,19 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-23 evening: retry3's BAKE failed \u2014 compute instance create TimeoutExpired at the old 180s CLI timeout (same species as the morning's SG-create stall; no instance materialized, project list verified empty, no orphans). Fix committed: Nebius create timeouts 180->900s (bake cli + fleet SG create) and nebius_cli TimeoutExpired now carries the CLI partial output (the diagnostic gap flagged at session start). Suite unchanged: validation 497/7skipped, localstack 122, ruff clean. retry4 packet READY: dist/r7-session-20261123-retry4, bake plan b3a6f6e1... (ledger basis 439.309999), assets reused from retry3 (agent 8ca12c66... unchanged), controller m5.xlarge, waits 1800s, one bake ($5) + one suite ($20). Operator: aws login --profile w0-console, nebius iam whoami, then launch-full-r7.sh --run --approve-costs. Pushed through this commit; main = branch.",
-  "blocker": "Nebius fleet security-group create did not return in180seconds. Saved evidence establishes the failed operation, not why it stalled. Do not blame authentication/providerlatency/network or increase timeout blindly. User explicitly forbids fixing in this request; handoff preserves investigation scope and no paid retry authorization.",
+  "status": "2026-11-23: new R7 freeze and Terraform omit AWS CPU worker AMI and builder; retry4 controls need21 vs22 Standard vCPUs. Independent role boot overlaps after migration/relay dependencies. Single-placement fleet exposes definite Nebius permission denial immediately. Simulated freeze, 7 mocked Terraform cases, focused Go/Postgres tests and 110 Python tests (1 skipped) pass. IAM recheck confirms controller editors membership and tenant editor grant since Nov17, and successful worker-SA/image reads as controller. No paid run or IAM mutation. Credential follow-up: run access key is Object Storage only; Compute uses SDK bearer exchange. First/last historical denied creates authenticated and share masked credential values with successful Compute lists. Audit has no issue/expiry claims or failed check. Tenant Editor publicly covers subnet use and security-group assignment. No policy changes. Retry5 operator packet prepared locally; fresh agent requires one new bake. Offline check and simulated exact-topology freeze pass; no paid action.",
+  "blocker": "Nebius denies exact controller InstanceService/Create despite existing tenant editor VM-create grant. Audit exposes no failed action/resource. Use request 936e748b-4460-45a6-bd9c-fba9b2f6d166 / trace 0bf7a2335d0ae2f98bc4801e88c7c4d0.",
   "next_steps": [
-    "SUCCESSOR: read released packet and claim same dirtycheckout with your own session identity before edits. Preserve all source,packets,evidence and retainedimage.",
-    "Explain exact runfailure from docs/verification/r7-localfix-failure-20261123.md and actualresult. No fixes or paid retry authorized by latestuserrequest. Await userdirection before changing code; any subsequent diagnostic must distinguish recorded evidence from hypotheses.",
-    "If user later authorizes investigation, recover available CLI/provider operation evidence for timed-out securitygroup creation and assess actual bootstrap contract. Do not launch paid test as diagnosis. Newpaidattempt requires fresh plan/explicitapproval.",
-    "Local serving and approvedsource-onlyALB corrections remain validated at their statedscope; no fullR7GPUqualification. Changes uncommitted,never stage rootsema-app binary."
+    "Operator may execute retry5 launch-full-r7.sh --run --approve-costs for one $5 bake and one $20 suite; known Nebius Create denial remains unresolved.",
+    "Inspect actual result and verify cleanup; no automatic retry."
   ],
   "constraints": [
-    "Latest user2026-11-23: explain why run failed,DONTFIX,then preparehandoffforanotheragent. Do not restart watcher (userstopped it),implement fixes,or launch paid work from this request. Earlier operator launch consumed onebake and oneR7attempt; no retryauthorization.",
+    "Latest user 2026-11-23 requests faster R7 and asks whether a missing compute-write grant is the cause. Local speed and rejection handling verified and IAM inventoried. No blanket privilege changes, external support message, or paid run authorized.",
     "Keep the same local checkout, including all modified and untracked files. Do not create a worktree, broadly revert/stage/commit, change branches or push unless the user separately requests it.",
     "The user explicitly prohibited workarounds. Keep the frozen one-session V1 TP1/PP1/DP1 BF16 eager H100 profile. No L4 substitution, quantization, offload, reduced context, weaker pass criteria, hidden owners, forced flags or blind retries.",
     "Actual confirmed playback, fresh naturally completed audio and advancing native input/output counters in the same identity/epoch are required for a productive continuation claim. Native release is distinct from process/container termination.",
     "No GPU or cloud job remains owned by completed tests. Register any new long-running command, test container or remote job in active_resources BEFORE starting it; record its ID, owner, deadline and cleanup mechanism. Disable safe_to_handoff until resolved.",
-    "Latest operator run consumed5USD bake and20USD suite; cumulative reserved compute 389.309999USD, not verified billed spend. No unused retry follows from failed run.",
+    "Retry4 consumed5 USD bake plus20 USD suite reservations; cumulative464.309999 USD, not billed spend. No automatic retry.",
     "Credentials are used only as process environment for the launcher. Never copy transcripts, credentials, environment values, auth files or tokens into files or handovers. Modal test credentials are not available to a new session: ask the user to provide them for process environment use when a hardware run is due. User correction on 2026-11-07: do not remind the user to revoke the test tokens; they know they are test-only.",
     "User authorized automatic fresh Codex chats on excessive context, and portable Claude/other-agent handovers. Use the native create_thread tool only after an atomic dispatch claim; preserve default model and existing local project. Confirm successor registration before relinquishing ownership. Never start duplicate writers or bypass automatic review/hook trust.",
     "User correction on 2026-11-06: do not rerun agent_harness tests for routine messages or unrelated engine/product changes. Run tests relevant to changed behavior; run handover tests only when harness behavior changes or a concrete harness failure warrants them. Do not substitute test counts or handover maintenance for completing Wave 2.",
@@ -62,7 +60,8 @@
     "r7_budget": "Reserved259.309999USD, allowance279.309999USD, not billed spend. Failed bakeB5 consumed/cleaned. No D authorization/reservation. Operator --run --approve-costs explicitly accepts corrected bake5 + R7run20; launcher records plan-matched consent/allowance284.309999 and one claim per stage. Combined workflow reservations30 including failed5.",
     "r7_bake_result": "dist/r7-session-20261122/bake-b/result.json fail: SCP upload600s; cleanup.verified_empty true, remaining all empty, errors[], retained_image null. Corrected transfer downloads same pinned packages directly on builder; bake-d has not started.",
     "r7_operator_launcher": "dist/r7-session-20261122/launch-full-r7.sh and run_full_r7.py pinned by D; offline --check passed. Uses host FrameworkPython3.11 cryptography for bake and validation venv for suite, verified certifi CA, process-only test identity/Keychain + refreshable w0-console AWS CLI bridge. AWS MCP separate credentials expired. Existing Nebius CLI credentials may expire; no auth secrets in packet.",
-    "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path."
+    "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
+    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Original retained image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -192,8 +191,8 @@
     },
     {
       "path": "infra/validation/staging_boot.py",
-      "claim": "Bootstrap order and runtime dispatch using Terraform outp...",
-      "sha256": "a4c70ffc52856ef7d8443f6879107eefcf544ed3c3613e34dccc33c4c0a77863"
+      "claim": "Independent staging roles overlap after prerequisites and Nebius-only roles omit EC2 worker variables.",
+      "sha256": "d96181c2a9c60d5957803ff50065bf86e67e04ea51d811b97aa5fdb6b3147b26"
     },
     {
       "path": "infra/validation/staging_evidence.py",
@@ -202,24 +201,24 @@
     },
     {
       "path": "infra/validation/staging_w0.py",
-      "claim": "Adds frozen-CLI remote image preflight, bounded safe image diagnostics and reuse of verified proofs; locally tested, no new GPU qualification.",
-      "sha256": "c239c3d20655a335620a1a586f803faf2fd6cd1686a00a0f820f54c38da44e21"
+      "claim": "Staging validation ties builder mode to capacity and boot reads optional worker AMI.",
+      "sha256": "0c585d20ae5223cc82fec317f1d210c1fed569f66f53bb8a1494495ac51ee515"
     },
     {
       "path": "infra/validation/staging_freeze.py",
-      "claim": "Current R7 selected-path implementation/plan; locally verified, real GPU qualification pending. See preparation-and-bake report.",
-      "sha256": "49cf858ee5befbc74f5d6e3c4a019350dd8b5fcac78e7f6e15aa2022070441a6"
+      "claim": "New R7 freezes omit the AWS builder and its offering requirements.",
+      "sha256": "7a92cbbc1198986c4d899372aea8da2a02d6b980ce96013a7172092bf186ac83"
     },
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Local staging preflight/image-diagnostic regressions and GPUcapacity refusal; reflects reviewed earlier localfix changes, not new post-failure fixes.",
-      "sha256": "01b48293622caa6c936f0a024d144697a799894311f5ab532ca281cf89b84d59"
+      "sha256": "c6f19953e7e517b8af329a3dae7f6180af15757b67afdaf5375b2393ca0a2dcf"
     },
     {
       "path": "infra/validation/staging_capacity.py",
       "note": "Parameterized CPU staging profiles and separate P-family ...",
-      "sha256": "9ce1c873be8203bbb07755bf6d885f7b77a6d6fbf6e67a894e6fffd9d8c90bfb",
-      "claim": "Current R7 selected-path implementation/plan; locally verified, real GPU qualification pending. See preparation-and-bake report."
+      "sha256": "50aee3ee6287f87f9078f513f6be30255b870621c0c158466d70085ea049596d",
+      "claim": "R7 no-builder capacity resolves 21 Standard vCPUs with retry4 controls; historical build mode remains 22."
     },
     {
       "path": "docs/adr/0113-pinned-gpu-worker-bootstrap.md",
@@ -238,8 +237,8 @@
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "Operator localfix launch consumed fresh5USD bake and20USD suite claims; cumulative reservations 389.309999USD,not billed spend; no retry authorization.",
-      "sha256": "dd052328198ff4075d658c08d82dbcea9117d60b5bcde0d2bdc70fd530fdde96"
+      "claim": "Retry4 suite20 USD consumed; total464.309999 USD reservations, not billed spend; no retry authorization.",
+      "sha256": "947c27d7e05bbd13f5e2835587e7406e806d2ee72574a2831545f1ae04b960c3"
     },
     {
       "path": "dist/r7-session-20261122/image-plan-d.json",
@@ -279,12 +278,12 @@
     {
       "path": "infra/validation/nebius_gpu_bake.py",
       "claim": "Bounded one-L40S image bake; real preflight, independent cleanup and single claim.",
-      "sha256": "75cf29583389df037d96c74036b24ab621b7dbb73b4fdcd73bae4a312e4072df"
+      "sha256": "b5d4d855f63c8db5b4a5d281b6d7729f952897f47f7d4b4d686e1d35305e3fac"
     },
     {
       "path": "infra/localstack/gpu_workers.py",
       "claim": "R7 executable judgments; simulated checks only until actual suite.",
-      "sha256": "99fa449b6500ee6d68c6d758d5d6646c78ece1726e6b9c8eca1a015a44416abe"
+      "sha256": "ccfb5119fa4b5050c57b56a902a8de985bf618fd801c2b0e5cd6c4e3194e9100"
     },
     {
       "path": "apps/fixtures/r7-models.json",
@@ -430,6 +429,136 @@
       "path": "docs/verification/r7-localfix-failure-20261123.md",
       "sha256": "a1ab4a6889c72a0e5822e51ffc76179b769e6835919dbcbc3dd2b1f491fccd33",
       "claim": "Failureexplanation-onlyhandoff; exactfailedoperation established, underlyingCLI stallunverified; nofix/retry."
+    },
+    {
+      "path": "docs/verification/r7-no-capacity-signal-20261123.md",
+      "note": "Warm-start slot-bound refusal signal: NoCapacity counter, once-per-episode warn, scale_decisions export; fleet+single regression tests, mutation-verified. Local.",
+      "sha256": "edd9ae517a0b68315ab16d586cfb39d2e3ad1d3bd4648408543a4269cac9a438"
+    },
+    {
+      "path": "docs/verification/r7-worker-evidence-capture-20261123.md",
+      "note": "Failed GPU runs keep worker-evidence.json (instances, disks, group, serial console, 0600) captured before teardown; design corrected in review (pre-workload gate impossible). Local.",
+      "sha256": "e0cf3a46bf3ca7cf169fa6fa64d269fc276833db2624ff6aa42305966cd77e06"
+    },
+    {
+      "path": "docs/verification/r7-starvation-self-diagnosis-20261123.md",
+      "note": "wait_slots timeout carries the controller's slot-bound warn; failure_snapshot keeps it. Simulated.",
+      "sha256": "2f8c9d5f2ef5062ac449b400765b7a6bedff24ce566e9e348c082578e3025d7b"
+    },
+    {
+      "path": "docs/context/ARCHITECTURE.md",
+      "note": "Platform end-to-end walkthrough with code paths (2026-11-23).",
+      "sha256": "30c0bdec710ff7fbe698b6d0a0e50119d45901c90e098322edad882693628904"
+    },
+    {
+      "path": "docs/verification/r7-retry4-freeze-failure-20261123.md",
+      "sha256": "4e0ab9ddd49cd2cb6c4ce2880d39c32737b3226eb231105ea308d3272d5ed1a9",
+      "claim": "Confirmed local capacity mismatch; exact launcher arguments reproduce in resolve/freeze with zero cloud calls. Diagnosis only."
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/bake/result.json",
+      "sha256": "8b1c66ead5f17c1dc0a55c089ccaad5c65de7a780225df5ddb72047d2c24ce5b",
+      "claim": "Real L40S bake/preflight pass; temporary cleanup verified empty; qualified image retained. Not suite qualification."
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/run_full_r7.py",
+      "sha256": "77ba4a2b8f14c315b8690467985ad98aeb89ee7bf1adc14ef45dd7efd25cae19",
+      "claim": "Prepared continuation launcher: early exact capacity validation and mandatory pinned successful bake reuse; no new bake path."
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/image-plan.json",
+      "sha256": "13fd70126e965066b74d5a968f6efb23f1611efb1beff67b84b2af7cc6c5ddf3",
+      "claim": "Retry4 immutable bake packet pins matching launcher, resolver and freezer despite their capacity mismatch."
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/continuation-plan.json",
+      "claim": "Validation-only continuation pins updated source and original immutable bake evidence. No paid claim.",
+      "sha256": "0068aaa9a3f886ba6dd469a4d4c39b35469bcdc48045f36009d720b2664f658b"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/continuation-readiness.json",
+      "claim": "Offline full freeze/validate pass with real assets and simulated discovery, no provider calls.",
+      "sha256": "dce704d54b22dad635b849de42b470cf1cdb53c6ebbae2c9909a64c561ec677b"
+    },
+    {
+      "path": "docs/verification/r7-retry4-continuation-ready-20261123.md",
+      "claim": "User-authorized fix, continuation pins, verification and exact operator command.",
+      "sha256": "38b2f8c58a58ea4ebfea157ab4b4d800ca64bedec9e16def4bc16b4aac2d9cbd"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/run-r7/result.json",
+      "sha256": "9e3701368cd90b2a8c59f24adcfd7a81ab0817f83809e6a126b8f563f7011f7f",
+      "claim": "Hosted partial result; prepared demand but no allocations/replicas; all captured journal searches empty; verified cleanup."
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/run-r7/worker-evidence.json",
+      "sha256": "a17b19b67f993aeb9aebf205ccaebfc0a63a7e9907f72d899bb3c7f3a51eb0f1",
+      "claim": "Before teardown no instances/disks; temporary group existed. Private serial-evidence file; do not share raw."
+    },
+    {
+      "path": "docs/verification/r7-retry4-starvation-plan-20261123.md",
+      "sha256": "56728c0a94989640c8da7ba56fe4095e6737b9b04d3a67cac2d0ce6c11a08202",
+      "claim": "Measured timing, verified cleanup, unresolved allocation cause and ordered local/diagnostic/speed plan."
+    },
+    {
+      "path": "docs/verification/r7-retry4-nebius-create-denied-20261123.md",
+      "claim": "Confirmed provider authorization rejection, request/trace, bake comparison, verified cleanup, local corrections and next gate.",
+      "sha256": "ef8f55243c1426698fe9385115faaa228239774fe9eba4ee74239b7ff82f030f"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/run-r7/provider-create-audit-summary.json",
+      "claim": "Redacted live Nebius audit evidence: 2163 exact matching creates, all PermissionDenied and distinct allocation labels.",
+      "sha256": "6b6d1dda71b1a9cf8912a6a9bda599b69694f7d30d15b3c9448ff8f3a218f68e"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry4/run-r7/local-allocation-replay.log",
+      "claim": "Local PostgreSQL/fake provider replay of exact archived gpu-echo spec/proof. Legacy path has no copy; one-placement fleet copies before allocation.",
+      "sha256": "52a4e6a18b5a8e0386160012765a95bcdd1b116eb52599c0c1208f889bad69e3"
+    },
+    {
+      "path": "cmd/sema-app/durable.go",
+      "claim": "Select fleet controller for single profile with placement store; maintain telemetry/budget loops.",
+      "sha256": "557b0c8e385ba0e86f411f7cadd128031a4667201cafa440e169b48cf08a7ca9"
+    },
+    {
+      "path": "infra/localstack/staging_target.py",
+      "claim": "R7 skips AWS CPU bake and captures controller failures.",
+      "sha256": "12d48e84453b75ce01d2f965339814c527754b549999cbbcbdcf1940293f42e4"
+    },
+    {
+      "path": "infra/validation/staging_nebius.py",
+      "claim": "Nebius-only fleet needs no AWS image and inventory checks both cluster label forms.",
+      "sha256": "01431f487aeaa11fd540c05fdabf7a3b15d91931ad684cdccff334b459f89b9f"
+    },
+    {
+      "path": "docs/verification/r7-faster-startup-and-iam-20261123.md",
+      "claim": "Faster R7 validation, current permit, distinct S3 vs Compute credentials and historical masked-credential comparison.",
+      "sha256": "8baaa4695bc185be489ca4f4eb2ce7709b7c930d1686a4eddda768fdc22ce7cf"
+    },
+    {
+      "path": "infra/staging/service-bootstrap.sh",
+      "claim": "Role env follows pinned catalog providers and permits Nebius-only worker verification.",
+      "sha256": "bb34d9bf26a33e9bec0a8d64d9e02430560fcca04f8f86a24cdba9950f664a51"
+    },
+    {
+      "path": "infra/terraform/staging/builder.tf",
+      "claim": "Optional AWS worker image builder and associated resources, mock-verified.",
+      "sha256": "0118b2698b4d296575badca79658d1b11890556122c0bffcb5a03fa5bee0ef27"
+    },
+    {
+      "path": "pkg/provider/nebiusprov/launcher.go",
+      "claim": "Classifies definite Nebius PermissionDenied explicitly.",
+      "sha256": "ba3f08f0d476bdcc33049d2dd62bae96a46a44ca1ae1fbafae5266a09121257a"
+    },
+    {
+      "path": "pkg/directory/appdir/fleet.go",
+      "claim": "Single-placement deny becomes a visible block and clears on later success.",
+      "sha256": "0554bc4255962b0af923a692014816e77b288da3c1569ed7e846099edf6351a8"
+    },
+    {
+      "path": "docs/verification/r7-retry5-ready-20261123.md",
+      "claim": "Retry5 fresh release/bake operator packet; offline and simulated validation only; no paid run.",
+      "sha256": "bf3ed0f74b70c160438d092525c000680d8b69ec00b6210e07b101cab4c5caa9"
     }
   ]
 }

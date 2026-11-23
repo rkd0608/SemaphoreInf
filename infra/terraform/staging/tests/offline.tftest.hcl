@@ -92,7 +92,7 @@ run "public_edge_private_control_and_database" {
     error_message = "The API hostname uses split DNS and distinct public and private load balancers."
   }
   assert {
-    condition     = alltrue([for rule in aws_lb_listener_rule.sessions : rule.listener_arn == aws_lb_listener.api["public"].arn]) && length(aws_lb_listener_rule.sessions) == 2 && aws_vpc_security_group_egress_rule.worker_to_api.referenced_security_group_id == aws_security_group.edge["internal"].id
+    condition     = alltrue([for rule in aws_lb_listener_rule.sessions : rule.listener_arn == aws_lb_listener.api["public"].arn]) && toset(keys(aws_lb_listener_rule.sessions)) == toset(["websocket", "webrtc", "http_stream"]) && aws_vpc_security_group_egress_rule.worker_to_api.referenced_security_group_id == aws_security_group.edge["internal"].id
     error_message = "Only the public listener routes session paths; private workers dial the internal API."
   }
   assert {
@@ -141,8 +141,28 @@ run "compact_uses_same_roles_and_keeps_builder_size" {
   }
 
   assert {
-    condition     = length(aws_instance.service) == 5 && alltrue([for host in aws_instance.service : host.instance_type == "t2.small"]) && aws_instance.builder.instance_type == "t3.small"
+    condition     = length(aws_instance.service) == 5 && alltrue([for host in aws_instance.service : host.instance_type == "t2.small"]) && one(aws_instance.builder).instance_type == "t3.small"
     error_message = "Compact staging keeps all five service hosts and a separately sized builder."
+  }
+}
+
+run "nebius_only_omits_aws_image_builder" {
+  command = apply
+
+  variables {
+    build_worker_ami = false
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_instance.builder) == 0,
+      length(aws_iam_role.builder) == 0,
+      length(aws_security_group.builder) == 0,
+      !contains(keys(aws_vpc_security_group_ingress_rule.ssm_https), "builder"),
+      output.builder_instance_id == null,
+      length(aws_instance.service) == 5,
+    ])
+    error_message = "Nebius-only staging omits the AWS builder and keeps the control-plane roles."
   }
 }
 

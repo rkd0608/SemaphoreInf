@@ -201,11 +201,12 @@ func (m *ControllerMetrics) observeScale(r ScaleReport, err error, took time.Dur
 		m.scaleDecisions.WithLabelValues(decision).Add(float64(n))
 	}
 	for reason, n := range map[ProviderCreateFailure]int{
-		ProviderCapacityUnavailable: r.ProviderFailures.Capacity,
-		ProviderQuotaExceeded:       r.ProviderFailures.Quota,
-		ProviderInvalidProfile:      r.ProviderFailures.InvalidProfile,
-		ProviderCreateAmbiguous:     r.ProviderFailures.Ambiguous,
-		ProviderCreateRejected:      r.ProviderFailures.Rejected,
+		ProviderCapacityUnavailable:    r.ProviderFailures.Capacity,
+		ProviderQuotaExceeded:          r.ProviderFailures.Quota,
+		ProviderInvalidProfile:         r.ProviderFailures.InvalidProfile,
+		ProviderCreateAmbiguous:        r.ProviderFailures.Ambiguous,
+		ProviderCreateRejected:         r.ProviderFailures.Rejected,
+		ProviderCreatePermissionDenied: r.ProviderFailures.PermissionDenied,
 	} {
 		m.providerFailures.WithLabelValues(string(reason)).Add(float64(n))
 	}

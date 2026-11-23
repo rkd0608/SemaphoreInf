@@ -169,6 +169,18 @@ func TestCreateRefusalLogsProviderCauseAndKeepsCategory(t *testing.T) {
 	}
 }
 
+func TestCreatePermissionDeniedIsDistinctFromCapacityAndAmbiguity(t *testing.T) {
+	f := newNebiusFake(t)
+	req := preparedRequest(t)
+	f.mu.Lock()
+	f.refused[createKey(req.AllocationID)] = status.Error(codes.PermissionDenied, "permission denied")
+	f.mu.Unlock()
+	_, err := f.launcher.CreatePreparedRevision(t.Context(), req)
+	if !errors.Is(err, appdir.ErrNotCreated) || appdir.ClassifyProviderCreate(err) != appdir.ProviderCreatePermissionDenied {
+		t.Fatalf("permission denial must be a definite, identifiable refusal: %v", err)
+	}
+}
+
 func TestPreparedArtifactPresenceMatchesSpec(t *testing.T) {
 	f := newNebiusFake(t)
 	l := f.launcher

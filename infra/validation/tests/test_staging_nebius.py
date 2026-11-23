@@ -240,10 +240,19 @@ class FakeProject(FakeNebius):
 
 def test_teardown_deletes_the_runs_nebius_leftovers_and_proves_them_gone():
     run_label = {"semaphore-cluster": "s5-test-nebius-cpu", "semaphore-allocation": "a1"}
+    bare = {"semaphore-cluster": "s5-test", "semaphore-allocation": "a2"}
     other = {"semaphore-cluster": "s5-other-nebius-cpu", "semaphore-allocation": "b1"}
     cli = FakeProject(
-        instances=[("computeinstance-run", run_label), ("computeinstance-other", other)],
-        disks=[("computedisk-run", run_label), ("computedisk-other", other)],
+        instances=[
+            ("computeinstance-run", run_label),
+            ("computeinstance-bare", bare),
+            ("computeinstance-other", other),
+        ],
+        disks=[
+            ("computedisk-run", run_label),
+            ("computedisk-bare", bare),
+            ("computedisk-other", other),
+        ],
     )
     key = sn.create_run_access_key(
         cli, nebius=NEBIUS, run_id="s5-test", expires_at=datetime(2026, 11, 22, 16, 0, tzinfo=UTC)
@@ -263,6 +272,7 @@ def test_teardown_deletes_the_runs_nebius_leftovers_and_proves_them_gone():
     }
     # Another run's resources in the same project are never touched.
     assert "computeinstance-other" in cli.instances and "computedisk-other" in cli.disks
+    assert "computeinstance-bare" not in cli.instances and "computedisk-bare" not in cli.disks
     deleted = [c for c in cli.calls if c[2] == "delete"]
     assert deleted.index(next(c for c in deleted if c[1] == "instance")) < deleted.index(
         next(c for c in deleted if c[1] == "disk")

@@ -66,7 +66,7 @@ type ScaleReport struct {
 }
 
 type ProviderCreateFailures struct {
-	Capacity, Quota, InvalidProfile, Ambiguous, Rejected int
+	Capacity, Quota, InvalidProfile, Ambiguous, Rejected, PermissionDenied int
 }
 
 // recordCreate reports usable receipts as allocations. A lost receipt still consumes a
@@ -83,6 +83,8 @@ func (r *ScaleReport) recordCreate(a Allocation, surge bool) bool {
 		r.ProviderFailures.Ambiguous++
 	case ProviderCreateRejected:
 		r.ProviderFailures.Rejected++
+	case ProviderCreatePermissionDenied:
+		r.ProviderFailures.PermissionDenied++
 	default:
 		if surge {
 			r.CandidateAllocated++

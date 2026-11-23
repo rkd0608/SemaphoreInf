@@ -81,9 +81,7 @@ def run_step(tmp_path, role, settings, *, fleet_files=False, node="controller", 
         (root / "providers.json").write_bytes(catalog.read_bytes())
         catalog_profiles = json.loads(catalog.read_text())["profiles"]
         profile = next(
-            p
-            for p in catalog_profiles
-            if p["name"] == "nebius-cpu" or p["name"] == "nebius-l40s"
+            p for p in catalog_profiles if p["name"] == "nebius-cpu" or p["name"] == "nebius-l40s"
         )
         (root / "nebius-profile.json").write_text(json.dumps(profile["config"]))
     env = {
@@ -207,11 +205,14 @@ def test_a_fleet_controller_may_include_the_refusing_placement(tmp_path):
     refusing_catalog = tmp_path / "refusing-catalog.json"
     refusing_catalog.write_text(json.dumps(catalog))
     settings = controller_settings(
-        fleet(profiles=["aws-cpu", "nebius-cpu", "nebius-refusing"],
-              catalog_sha256=sha(refusing_catalog))
+        fleet(
+            profiles=["aws-cpu", "nebius-cpu", "nebius-refusing"],
+            catalog_sha256=sha(refusing_catalog),
+        )
     )
-    root, result = run_step(tmp_path, "controller", settings, fleet_files=True,
-                            catalog=refusing_catalog)
+    root, result = run_step(
+        tmp_path, "controller", settings, fleet_files=True, catalog=refusing_catalog
+    )
     assert result.returncode == 0, result.stderr
     unit = (root / "sema-stage.service").read_text()
     assert "--provider-profile aws-cpu,nebius-cpu,nebius-refusing" in unit
@@ -228,14 +229,14 @@ def test_the_gpu_fleets_catalog_is_admitted(tmp_path):
     present; the bootstrap now requires the profiles list to equal the pinned catalog's names.
     """
     catalog = json.loads(CATALOG.read_text())
-    catalog["profiles"] = [
-        p for p in catalog["profiles"] if p["name"] == "nebius-cpu"
-    ]
+    catalog["profiles"] = [p for p in catalog["profiles"] if p["name"] == "nebius-cpu"]
     catalog["profiles"][0]["name"] = "nebius-l40s"
     gpu_catalog = tmp_path / "gpu-catalog.json"
     gpu_catalog.write_text(json.dumps(catalog))
     settings = controller_settings(fleet(profiles=["nebius-l40s"], catalog_sha256=sha(gpu_catalog)))
+    settings["environment"] = dict(CLICKHOUSE)
     root, result = run_step(tmp_path, "controller", settings, fleet_files=True, catalog=gpu_catalog)
     assert result.returncode == 0, result.stderr
     unit = (root / "sema-stage.service").read_text()
     assert "--provider-profile nebius-l40s" in unit
+    assert "SEMA_WORKER_EC2_AMI" not in env_file(root)

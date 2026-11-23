@@ -468,12 +468,21 @@ class Run:
         except Exception as error:
             snapshot["allocations_error"] = f"{type(error).__name__}: {str(error)[-200:]}"
         journal = {}
-        for text in (
+        phrases = (
             "cannot be placed",
             "placement refused a worker",
             "placement artifact copy",
             "slot bound fully held",
-        ):
+        )
+        hosted_snapshot = getattr(self.stack, "controller_failure_snapshot", None)
+        if hosted_snapshot is not None:
+            try:
+                snapshot.update(hosted_snapshot(phrases))
+            except Exception as error:
+                snapshot["controller_evidence_error"] = type(error).__name__
+            else:
+                return snapshot
+        for text in phrases:
             try:
                 found = self.stack.log_matches(caps.CONTROLLER, text) or []
                 journal[text] = [line[-600:] for line in found[-5:]]

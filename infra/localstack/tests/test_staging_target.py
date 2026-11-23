@@ -87,6 +87,27 @@ def test_operator_calls_go_through_the_api_host_allowlist(staging):
     assert json.loads(calls[1][4]) == {"app": "a", "max_held": 1}
 
 
+def test_controller_failure_snapshot_preserves_provider_denial(staging):
+    denied = 'level=WARN msg="nebius worker create failed" error="PermissionDenied"'
+
+    def ssm(instance, command, timeout):
+        assert instance == "i-controller"
+        lines = ["ActiveState=active", "NRestarts=0"]
+        for marker, lookup in zip(
+            command.splitlines()[2::2], command.splitlines()[3::2], strict=True
+        ):
+            lines.append(marker.removeprefix("echo "))
+            if "nebius worker create failed" in lookup:
+                lines.append(denied)
+        return "\n".join(lines) + "\n"
+
+    staging.runner.ssm = ssm
+    evidence = staging.controller_failure_snapshot(("slot bound fully held",))
+    assert evidence["controller_service"] == {"ActiveState": "active", "NRestarts": "0"}
+    assert evidence["controller_journal"]["slot bound fully held"] == []
+    assert evidence["controller_journal"]["nebius worker create failed"] == [denied]
+
+
 def test_image_preflight_failure_prevents_infrastructure_creation(staging):
     calls = []
 

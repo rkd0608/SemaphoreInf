@@ -193,7 +193,9 @@ func classifyCreate(err error) error {
 		return fmt.Errorf("%w: %w", appdir.ProviderCapacityUnavailable, err)
 	case codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound, codes.OutOfRange:
 		return fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
-	case codes.PermissionDenied, codes.Unauthenticated:
+	case codes.PermissionDenied:
+		return fmt.Errorf("%w: %w", appdir.ProviderCreatePermissionDenied, err)
+	case codes.Unauthenticated:
 		return fmt.Errorf("%w: %w", appdir.ProviderCreateRejected, err)
 	}
 	return fmt.Errorf("nebius create outcome unknown: %w", err)

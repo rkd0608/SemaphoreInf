@@ -38,6 +38,15 @@ func TestControllerAcceptsTheRealGPUFleetCatalog(t *testing.T) {
 		p.artifacts.Registry.Auth != "nebius-service-account" {
 		t.Fatalf("nebius placement artifacts %+v", p.artifacts)
 	}
+	if !needsFleetController(placements) {
+		t.Fatal("a single placement with its own artifact store must run the fleet controller")
+	}
+}
+
+func TestSingleProfileWithoutPlacementStoreKeepsSingleController(t *testing.T) {
+	if needsFleetController([]catalogPlacement{{name: "aws-cpu"}}) {
+		t.Fatal("single profile without a placement store changed controller path")
+	}
 }
 
 func TestTheGPUCatalogProfileValidatesAsANebiusLaunchProfile(t *testing.T) {

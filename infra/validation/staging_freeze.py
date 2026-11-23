@@ -83,12 +83,10 @@ def freeze(
         )["AvailabilityZones"]
     }
     service_type = capacity["service_instance_type"]
-    primary_types = {
-        service_type,
-        capacity["builder_instance_type"],
-        capacity["relay_instance_type"],
-        capacity["worker_instance_type"],
-    }
+    build_worker_ami = capacity.get("build_worker_ami", True)
+    primary_types = {service_type, capacity["relay_instance_type"]}
+    if build_worker_ami:
+        primary_types.update((capacity["builder_instance_type"], capacity["worker_instance_type"]))
     offerings = aws(
         "ec2",
         "describe-instance-type-offerings",
@@ -182,6 +180,7 @@ def freeze(
         "turn_hostname": config["turn_hostname"],
         "api_hostname": config["api_hostname"],
         "relay_ami": ami,
+        **({"build_worker_ami": False} if not build_worker_ami else {}),
         **{
             key: capacity[key]
             for key in (

@@ -114,6 +114,7 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         builder_type=tf["builder_instance_type"],
         worker_type=config["worker_instance_type"],
         nebius_gpu=capacity.get("nebius_gpu", False),
+        build_worker_ami=tf.get("build_worker_ami", True),
     )
     if capacity != expected_capacity or (
         config["applied_standard_vcpu_quota"] < capacity["required_standard_vcpus"]
@@ -384,7 +385,7 @@ class StagingRun(Run):
             cli=self.cli,
             rds_ca=self.artifacts / self.plan["files"]["rds_ca"],
             clickhouse=self.artifacts / self.plan["files"]["clickhouse"],
-            worker_ami=self.outputs["worker_ami"],
+            worker_ami=self.outputs.get("worker_ami"),
             oidc_secret=self.oidc_secret,
             fleet=fleet,
         )

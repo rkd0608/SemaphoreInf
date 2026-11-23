@@ -114,15 +114,14 @@ resource "aws_vpc_endpoint" "ssm" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssm_https" {
-  for_each = {
-    builder    = aws_security_group.builder.id
+  for_each = merge(var.build_worker_ami ? { builder = aws_security_group.builder[0].id } : {}, {
     relay      = module.turn.security_group_id
     worker     = aws_security_group.worker.id
     api        = aws_security_group.control["api"].id
     controller = aws_security_group.control["controller"].id
     gateway    = aws_security_group.gateway.id
     analytics  = aws_security_group.analytics.id
-  }
+  })
   security_group_id            = aws_security_group.endpoints.id
   referenced_security_group_id = each.value
   ip_protocol                  = "tcp"

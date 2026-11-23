@@ -1,5 +1,48 @@
 # Implementation and evidence snapshot
 
+**Faster R7 startup, 2026-11-23.** New R7 plans omit the AWS CPU worker builder
+and AMI, stage independent roles in parallel, and expose single-placement
+Nebius permission denials to the slot wait. Mocked Terraform, simulated freeze,
+local PostgreSQL and focused harness tests pass. The controller's tenant
+`editor` permit predates the failures and includes VM create. Nebius has yet
+to identify the exact check that denied the full request.
+[Startup, IAM and verification details](../verification/r7-faster-startup-and-iam-20261123.md).
+
+**R7 retry4 root cause, 2026-11-23.** Nebius audit records show the authenticated
+controller's 2,163 worker creates all returned `PERMISSION_DENIED`. Its specific
+denied policy check remains unknown. The operator bake used a different identity
+and no attached service account. A local exact-spec replay verified the separate
+single-profile routing defect and its correction. Failure snapshots and worker
+inventory were also corrected locally. Read-only inventory confirmed no retry4
+Nebius instances or disks under either label. [Audit evidence, local verification
+and next gate](../verification/r7-retry4-nebius-create-denied-20261123.md).
+
+**R7 retry4 hosted result, 2026-11-23.** Suite reached prepared gpu-echo but timed
+out after 1800 s with no replicas, allocations or recent failures; collected
+controller phrase searches were empty. Underlying allocation cause remains
+unresolved. Final runner report verifies AWS/Nebius cleanup, no errors; no active
+jobs. Measured CPU-image bake took 6m33s and serial role boot 3m48s. The
+[diagnosis and ordered plan](../verification/r7-retry4-starvation-plan-20261123.md)
+prioritize exact local allocation reproduction and decisive diagnostics before a
+shorter, separately approved hosted attempt. No retry launched.
+
+**R7 retry4 continuation prepared, 2026-11-23.** User-authorized capacity fix
+accepts `m5.xlarge`; exact topology resolves to 22/32 Standard vCPUs. The same
+operator command now checks topology offline and requires the pinned successful
+bake, with no new bake path. Full freeze/validation passes with real release
+assets and simulated discovery; focused tests pass. No paid run was launched.
+[Preparation and run command](../verification/r7-retry4-continuation-ready-20261123.md).
+
+**R7 retry4 diagnosis, 2026-11-23.** The L40S bake passed real-device preflight
+and verified temporary cleanup, retaining `computeimage-e00w6ne605nmhcha4m`.
+The launcher then failed locally before cloud discovery or suite launch:
+it requests `m5.xlarge`, absent from the capacity resolver's supported types.
+The exact options reproduce the error offline with zero cloud calls; the
+launcher and validators match their frozen pins. No R7 run plan/work directory
+was created. The offline launcher check does not exercise capacity resolution.
+No fix or paid retry was performed. This supersedes the handover's transient
+discovery hypothesis. [Diagnosis and evidence](../verification/r7-retry4-freeze-failure-20261123.md).
+
 **Artifact-free workers and local streaming, 2026-11-23 UTC.** Optional-manifest
 allocation/enrollment/verification is fixed without dummy bundles or a migration.
 Real local artifact-backed steady sessions (30/30), rollout and tenants passed in run

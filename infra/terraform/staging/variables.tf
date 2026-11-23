@@ -55,6 +55,12 @@ variable "builder_instance_type" {
   default = "t3.small"
 }
 
+variable "build_worker_ami" {
+  description = "Provision the temporary builder needed by an AWS worker placement."
+  type        = bool
+  default     = true
+}
+
 variable "gateway_count" {
   type    = number
   default = 2

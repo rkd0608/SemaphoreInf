@@ -207,12 +207,11 @@ func runDurable(command string, args []string) error {
 			if pricingFlags {
 				return errors.New("set prices in the selected provider profile")
 			}
-			if names := strings.Split(*providerProfile, ","); len(names) > 1 {
-				// Several catalog profiles: one controller places workers across them (ADR-106).
-				placements, err := readProviderPlacements(*providerCatalog, names, requestedProvider, adapters)
-				if err != nil {
-					return err
-				}
+			placements, err := readProviderPlacements(*providerCatalog, strings.Split(*providerProfile, ","), requestedProvider, adapters)
+			if err != nil {
+				return err
+			}
+			if needsFleetController(placements) {
 				if *retireCooldown <= 0 {
 					return errors.New("--retire-cooldown must be positive")
 				}
@@ -222,13 +221,16 @@ func runDurable(command string, args []string) error {
 						return err
 					}
 				}
+				shipper, err := eventShipper(store, *clickhouseURL, *clickhouseDB, os.Getenv)
+				if err != nil {
+					return err
+				}
+				go shipper.Run(ctx)
+				go runCostBudgets(ctx, store)
 				return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
 					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace}, fleetMetrics)
 			}
-			factory, pricing, err = readProviderCatalog(*providerCatalog, *providerProfile, requestedProvider, adapters)
-			if err != nil {
-				return err
-			}
+			factory, pricing = placements[0].factory, placements[0].pricing
 		}
 		if factory == nil {
 			return errors.New("unknown controller provider")

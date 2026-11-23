@@ -76,6 +76,12 @@ type catalogPlacement struct {
 	artifacts      *catalogArtifactStore
 }
 
+// A placement with its own artifact store needs the fleet's copy and grant path,
+// even when the catalog selection has only one profile.
+func needsFleetController(placements []catalogPlacement) bool {
+	return len(placements) > 1 || (len(placements) == 1 && placements[0].artifacts != nil)
+}
+
 var catalogProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func readProviderCatalog(path, selected, requestedProvider string, adapters map[string]controllerProviderAdapter) (providerFactory, appdir.Pricing, error) {

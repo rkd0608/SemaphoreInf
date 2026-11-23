@@ -5,6 +5,7 @@ import json
 
 # x86_64 types used by the current staging images. Values are default vCPUs.
 CPU_TYPES = {
+    "m5.xlarge": 4,
     "t2.small": 1,
     "t2.medium": 2,
     "t3.small": 2,
@@ -26,6 +27,7 @@ def resolve(
     worker_type=None,
     worker_count=None,
     nebius_gpu=False,
+    build_worker_ami=None,
 ):
     """Compute peak vCPUs per quota family with a builder-before-workers schedule."""
     if window not in ("w0", "w1", "w2", "w3") or gateway_count not in (1, 2):
@@ -38,7 +40,11 @@ def resolve(
     if worker_count is None:
         worker_count = 1 if nebius_gpu else (2 if window in ("w1", "w3") else 1)
     if nebius_gpu and (window != "w1" or worker_count != 1 or worker_type not in CPU_TYPES):
-        raise ValueError("R7 uses one Nebius L40S, a W1 CPU control plane and CPU builder")
+        raise ValueError("R7 uses one Nebius L40S and a W1 CPU control plane")
+    if build_worker_ami is None:
+        build_worker_ami = not nebius_gpu
+    if type(build_worker_ami) is not bool or (not build_worker_ami and not nebius_gpu):
+        raise ValueError("only the Nebius GPU suite can omit the AWS worker image")
     if type(worker_count) is not int or worker_count < 1 or (window == "w0" and worker_count != 1):
         raise ValueError("choose a positive worker count; W0 runs one fixture worker at a time")
     if any(kind not in CPU_TYPES for kind in (service_type, relay_type, builder_type)):
@@ -48,7 +54,7 @@ def resolve(
     # Service hosts: API, controller, ClickHouse analytics (ADR-101) and the gateways.
     base = (3 + gateway_count) * CPU_TYPES[service_type] + CPU_TYPES[relay_type]
     cpu_workers = 0 if gpu or nebius_gpu else worker_count * CPU_TYPES[worker_type]
-    peak = base + max(CPU_TYPES[builder_type], cpu_workers)
+    peak = base + max(CPU_TYPES[builder_type] if build_worker_ami else 0, cpu_workers)
     if peak > standard_vcpus:
         raise ValueError(
             f"selected topology requires {peak} Standard vCPUs, budget is {standard_vcpus}"
@@ -66,6 +72,7 @@ def resolve(
         "worker_instance_type": worker_type,
         "peak_worker_count": worker_count,
         **({"nebius_gpu": True, "nebius_l40s_count": 1} if nebius_gpu else {}),
+        **({"build_worker_ami": False} if not build_worker_ami else {}),
     }
 
 

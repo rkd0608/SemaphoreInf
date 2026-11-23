@@ -7,11 +7,12 @@ import "errors"
 type ProviderCreateFailure string
 
 const (
-	ProviderCapacityUnavailable ProviderCreateFailure = "capacity_unavailable"
-	ProviderQuotaExceeded       ProviderCreateFailure = "quota_exceeded"
-	ProviderInvalidProfile      ProviderCreateFailure = "invalid_profile"
-	ProviderCreateAmbiguous     ProviderCreateFailure = "ambiguous"
-	ProviderCreateRejected      ProviderCreateFailure = "rejected"
+	ProviderCapacityUnavailable    ProviderCreateFailure = "capacity_unavailable"
+	ProviderQuotaExceeded          ProviderCreateFailure = "quota_exceeded"
+	ProviderInvalidProfile         ProviderCreateFailure = "invalid_profile"
+	ProviderCreateAmbiguous        ProviderCreateFailure = "ambiguous"
+	ProviderCreateRejected         ProviderCreateFailure = "rejected"
+	ProviderCreatePermissionDenied ProviderCreateFailure = "permission_denied"
 )
 
 func (r ProviderCreateFailure) Error() string { return "provider create: " + string(r) }
@@ -21,7 +22,7 @@ func (r ProviderCreateFailure) Is(target error) bool {
 		return false
 	}
 	switch r {
-	case ProviderCapacityUnavailable, ProviderQuotaExceeded, ProviderInvalidProfile, ProviderCreateRejected:
+	case ProviderCapacityUnavailable, ProviderQuotaExceeded, ProviderInvalidProfile, ProviderCreateRejected, ProviderCreatePermissionDenied:
 		return true
 	default:
 		return false
@@ -36,7 +37,7 @@ func ClassifyProviderCreate(err error) ProviderCreateFailure {
 	if !errors.Is(err, ErrNotCreated) {
 		return ProviderCreateAmbiguous
 	}
-	for _, reason := range []ProviderCreateFailure{ProviderCapacityUnavailable, ProviderQuotaExceeded, ProviderInvalidProfile} {
+	for _, reason := range []ProviderCreateFailure{ProviderCapacityUnavailable, ProviderQuotaExceeded, ProviderInvalidProfile, ProviderCreatePermissionDenied} {
 		if errors.Is(err, reason) {
 			return reason
 		}

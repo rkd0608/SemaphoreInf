@@ -1149,9 +1149,27 @@
       "purpose": "One corrected Nebius L40S image bake, max one GPU, max two hours, verified cleanup",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261123-retry3/bake"
+    },
+    {
+      "id": "4ad37dfaae6d4ec8b6bd3ab9eda46d23",
+      "reserved_usd": 5,
+      "gpu": true,
+      "plan_sha256": "b3a6f6e11491a3d9525a48d28e920d8a7a0a3fdcd7209063b8fb1c260f04316e",
+      "purpose": "One corrected Nebius L40S image bake, max one GPU, max two hours, verified cleanup",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261123-retry4/bake"
+    },
+    {
+      "id": "f5a586974a5642e3b8c22b54ce687b2f",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "8fc55431f6290acc9166309b1057dc9071d20831290c52473d33686cc8ca3cef",
+      "purpose": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; max four hours including teardown",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261123-retry4/run-r7"
     }
   ],
-  "approved_compute_allowance_usd": 439.309999,
+  "approved_compute_allowance_usd": 464.309999,
   "settlement_binding_retest_authorization": {
     "date": "2026-11-06",
     "user_instruction": "Ok run it on hardware and check? will a L4 gpu work or H100 only? dont do any workarounds. its ok to use h100 if that is the way to move forward",
@@ -2687,6 +2705,26 @@
       "no_retries": true,
       "envelope_usd": 5,
       "claimed_by": "dd30314fa26b4bfcb05da7ed1c855b9d"
+    },
+    "b3a6f6e11491a3d9525a48d28e920d8a7a0a3fdcd7209063b8fb1c260f04316e": {
+      "date": "2026-11-23T20:59:14.867527+00:00",
+      "source_chat": "claude-takeover-20261123-explain-a1",
+      "user_instruction": "Operator executed launch-full-r7.sh --run --approve-costs in the shared terminal",
+      "scope": "One corrected Nebius L40S image bake, max one GPU, max two hours, verified cleanup",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 5,
+      "claimed_by": "4ad37dfaae6d4ec8b6bd3ab9eda46d23"
+    },
+    "8fc55431f6290acc9166309b1057dc9071d20831290c52473d33686cc8ca3cef": {
+      "date": "2026-11-23T21:28:26.613671+00:00",
+      "source_chat": "01a20a42-1264-71a3-aa47-67fbc203b512",
+      "user_instruction": "Operator executed launch-full-r7.sh --run --approve-costs in the shared terminal",
+      "scope": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; max four hours including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "f5a586974a5642e3b8c22b54ce687b2f"
     }
   }
 }

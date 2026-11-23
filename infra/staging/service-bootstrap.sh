@@ -68,21 +68,22 @@ SEMA_WORKER_EC2_ZONE SEMA_WORKER_EC2_TYPE SEMA_WORKER_EC2_SUBNET
 SEMA_WORKER_EC2_VPC SEMA_WORKER_EC2_INSTANCE_PROFILE SEMA_WORKER_EC2_SECURITY_GROUP
 SEMA_EC2_INGRESS_PORT SEMA_EC2_ICE_UDP_PORT
 """.split())
+worker_launcher = set("""
+SEMA_EC2_CONTROL_URL SEMA_EC2_AGENT_PATH SEMA_EC2_AGENT_SHA256 SEMA_EC2_APP_PORT
+SEMA_EC2_DETAILED_MONITORING
+""".split())
 # The console's ClickHouse (ADR-101), on the run's analytics host.
 analytics = set("""
 SEMA_CLICKHOUSE_USER SEMA_CLICKHOUSE_PASSWORD
 """.split())
 required = {
-    "api": worker | analytics | set("""
+    "api": analytics | set("""
         SEMA_APP_ADMIN_TOKEN SEMA_APP_SECRET_KEY SEMA_APP_ORG_SECRET_KEY
         SEMA_OIDC_ISSUER SEMA_OIDC_CLIENT_ID SEMA_OIDC_CLIENT_SECRET
         SEMA_OIDC_PILOT_SUBJECTS SEMA_PUBLIC_ORIGIN
     """.split()),
     "gateway": set(),
-    "controller": worker | analytics | set("""
-        SEMA_EC2_CONTROL_URL SEMA_EC2_AGENT_PATH SEMA_EC2_AGENT_SHA256 SEMA_EC2_APP_PORT
-        SEMA_EC2_DETAILED_MONITORING
-    """.split()),
+    "controller": set(analytics),
 }
 file_names = {
     "api": {"ca.pem", "ca-key.pem"},
@@ -95,18 +96,18 @@ def require(valid, label):
         raise SystemExit(f"invalid {label}")
 
 values = settings["environment"]
-require(set(values) == required[role], "role environment fields")
 # A fleet (R6): the controller places workers on AWS and Nebius from a provider catalog, and
 # the API verifies Nebius workers and signs their grants from the Nebius copy.
 fleet = settings.get("fleet")
 require(fleet is None or role in ("api", "controller"), "fleet settings outside the API and controller")
+ec2_workers = fleet is None
 if fleet is not None:
     # The invariant is self-consistency: the profiles the controller is told must be exactly
     # the pinned catalog's names. A literal list here rejected the first GPU fleet twice
     # (R7 runs s5-20261123-0411/1221: nebius-l40s alone, no aws-cpu).
-    catalog_profiles = [
-        p["name"] for p in json.loads((root / "providers.json").read_bytes())["profiles"]
-    ]
+    profiles = json.loads((root / "providers.json").read_bytes())["profiles"]
+    catalog_profiles = [p["name"] for p in profiles]
+    ec2_workers = any(p["provider"] == "ec2" for p in profiles)
     require(
         set(fleet) <= {"catalog_sha256", "profiles", "nebius_profile_sha256"}
         and fleet.get("profiles") == catalog_profiles,
@@ -125,12 +126,18 @@ if fleet is not None:
             and re.fullmatch(r"[0-9a-f]{64}", nebius["launch_key"])
             and all(isinstance(nebius[k], str) and nebius[k] for k in nebius), "Nebius runtime secret")
     json.loads(nebius["service_account"])
+    (root / "nebius-sa.json").write_text(nebius["service_account"])
+if ec2_workers and role in ("api", "controller"):
+    required[role].update(worker)
+    if role == "controller":
+        required[role].update(worker_launcher)
+require(set(values) == required[role], "role environment fields")
+if fleet is not None:
     values.update({
         "SEMA_NEBIUS_LAUNCH_KEY": nebius["launch_key"],
         "SEMA_PLACEMENT_NEBIUS_S3_ACCESS_KEY": nebius["store_access_key"],
         "SEMA_PLACEMENT_NEBIUS_S3_SECRET_KEY": nebius["store_secret_key"],
     })
-    (root / "nebius-sa.json").write_text(nebius["service_account"])
 require(values.get("SEMA_EC2_DETAILED_MONITORING", "1") == "1", "detailed monitoring flag")
 files = settings.get("files", {})
 require(set(files) == file_names[role], "role credential files")
@@ -189,7 +196,8 @@ elif role == "gateway":
 else:
     price = settings["instance_hourly_cost_micros"]
     require(type(price) is int and price > 0, "worker hourly price")
-    values["SEMA_EC2_LAUNCHER_CREDENTIALS"] = "instance-role"
+    if ec2_workers:
+        values["SEMA_EC2_LAUNCHER_CREDENTIALS"] = "instance-role"
     # A fleet controller reads the platform bundle and mirrors images for placement copies.
     values.update({
         "SEMA_ARTIFACT_S3_BUCKET": environ["BUCKET"],

@@ -101,8 +101,41 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
     billing = {"increment_seconds": 1, "minimum_seconds": 60}
     no_gpu = {"type": "", "count": 0}
     store = artifact_store(nebius)
+    gpu = bool(nebius.get("gpu"))
+    if gpu and nebius.get("refusing"):
+        raise ValueError("R7 has one working L40S placement; no refusing CPU placement")
+    if not gpu and aws is None:
+        raise ValueError("CPU fleet requires its AWS worker image")
     catalog = {
         "profiles": [
+            {
+                "name": L40S_PROFILE if nebius.get("gpu") else NEBIUS_PROFILE,
+                "provider": "nebius",
+                "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
+                "max_allocations": nebius["cap"],
+                "artifacts": {
+                    "endpoint": f"https://storage.{store['region']}.nebius.cloud",
+                    "region": store["region"],
+                    "bucket": store["bucket"],
+                    "credentials_env": NEBIUS_STORE_ENV,
+                    "registry": {
+                        "repository": registry_repository(nebius),
+                        "auth": "nebius-service-account",
+                    },
+                },
+                "config": nebius_worker_profile(
+                    nebius,
+                    control_url=control_url,
+                    agent_sha256=agent_sha256,
+                    app_port=app_port,
+                    ingress_port=ingress_port,
+                ),
+            },
+        ]
+    }
+    if not gpu:
+        catalog["profiles"].insert(
+            0,
             {
                 "name": AWS_PROFILE,
                 "provider": "ec2",
@@ -129,35 +162,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                     "detailed_monitoring": True,
                 },
             },
-            {
-                "name": L40S_PROFILE if nebius.get("gpu") else NEBIUS_PROFILE,
-                "provider": "nebius",
-                "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
-                "max_allocations": nebius["cap"],
-                "artifacts": {
-                    "endpoint": f"https://storage.{store['region']}.nebius.cloud",
-                    "region": store["region"],
-                    "bucket": store["bucket"],
-                    "credentials_env": NEBIUS_STORE_ENV,
-                    "registry": {
-                        "repository": registry_repository(nebius),
-                        "auth": "nebius-service-account",
-                    },
-                },
-                "config": nebius_worker_profile(
-                    nebius,
-                    control_url=control_url,
-                    agent_sha256=agent_sha256,
-                    app_port=app_port,
-                    ingress_port=ingress_port,
-                ),
-            },
-        ]
-    }
-    if nebius.get("gpu"):
-        catalog["profiles"] = catalog["profiles"][1:]
-        if nebius.get("refusing"):
-            raise ValueError("R7 has one working L40S placement; no refusing CPU placement")
+        )
     refusing = nebius.get("refusing")
     if refusing:
         # Priced below both, so the fleet always tries it first; one allocation at most, and no
@@ -411,24 +416,17 @@ def runtime_secret(*, service_account, launch_key, access_key):
 # -- teardown ---------------------------------------------------------------------------------
 
 
-def run_labelled(items, run_id):
-    """The IDs of items the Nebius adapter labelled for one of this run's clusters."""
-    prefix = f"{run_id}-"
-    return [
-        item["metadata"]["id"]
-        for item in items
-        if (item["metadata"].get("labels") or {}).get("semaphore-cluster", "").startswith(prefix)
-    ]
-
-
-def run_workers(items, run_id):
-    """The full instance items the Nebius adapter labelled for one of this run's clusters."""
-    prefix = f"{run_id}-"
-    return [
-        item
-        for item in items
-        if (item["metadata"].get("labels") or {}).get("semaphore-cluster", "").startswith(prefix)
-    ]
+def list_run_workers(cli, kind, project, run_id, *, timeout=180):
+    """List instances or disks for the run's bare cluster and fleet placements."""
+    listed = cli("compute", kind, "list", "--parent-id", project, "--all", timeout=timeout)
+    if listed.get("next_page_token"):
+        raise RuntimeError(f"Nebius {kind} inventory has an unconsumed page")
+    matches = []
+    for item in listed.get("items", []):
+        cluster = (item["metadata"].get("labels") or {}).get("semaphore-cluster", "")
+        if cluster == run_id or cluster.startswith(f"{run_id}-"):
+            matches.append(item)
+    return matches
 
 
 def worker_evidence(cli, *, nebius, run_id, state):
@@ -446,10 +444,7 @@ def worker_evidence(cli, *, nebius, run_id, state):
     }
     items = []
     try:
-        listed = cli(
-            "compute", "instance", "list", "--parent-id", nebius["project"], "--all", timeout=30
-        )
-        items = run_workers(listed.get("items", []), run_id)
+        items = list_run_workers(cli, "instance", nebius["project"], run_id, timeout=30)
         evidence["instances"] = [
             {
                 "id": i["metadata"]["id"],
@@ -464,7 +459,11 @@ def worker_evidence(cli, *, nebius, run_id, state):
     for item in items:
         try:
             console = cli(
-                "compute", "instance", "get-serial-console", "--id", item["metadata"]["id"],
+                "compute",
+                "instance",
+                "get-serial-console",
+                "--id",
+                item["metadata"]["id"],
                 timeout=30,
             )
             consoles[item["metadata"]["id"]] = str(console)[-4000:]
@@ -472,10 +471,10 @@ def worker_evidence(cli, *, nebius, run_id, state):
             consoles[item["metadata"]["id"]] = f"unavailable: {str(error)[-200:]}"
     evidence["serial_console"] = consoles
     try:
-        listed = cli(
-            "compute", "disk", "list", "--parent-id", nebius["project"], "--all", timeout=30
-        )
-        evidence["disks"] = run_labelled(listed.get("items", []), run_id)
+        evidence["disks"] = [
+            item["metadata"]["id"]
+            for item in list_run_workers(cli, "disk", nebius["project"], run_id, timeout=30)
+        ]
     except Exception as error:
         evidence["errors"].append(f"disk list: {str(error)[-200:]}")
     group = state.get("group")
@@ -498,9 +497,7 @@ def cleanup_run(cli, *, nebius, run_id, state):
     errors = []
 
     def listed(kind):
-        return run_labelled(
-            cli("compute", kind, "list", "--parent-id", project, "--all").get("items", []), run_id
-        )
+        return [item["metadata"]["id"] for item in list_run_workers(cli, kind, project, run_id)]
 
     for kind in ("instance", "disk"):
         try:
@@ -556,7 +553,9 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
     state["access_key"] = key["id"]
     save_state(state)
     catalog = fleet_catalog(
-        aws={
+        aws=None
+        if nebius.get("gpu")
+        else {
             "region": inputs["region"],
             "zone": control["worker_zone"],
             "account": inputs["account_id"],

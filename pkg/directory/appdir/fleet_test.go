@@ -370,6 +370,36 @@ func TestPgFleetStillBlocksARevisionNoPlacementCanEverServe(t *testing.T) {
 	}
 }
 
+func TestPgFleetSinglePlacementPermissionDenialIsVisibleImmediately(t *testing.T) {
+	f := newFleetFixture(t, 1, 1)
+	placement := f.fleet.placements[0]
+	placement.Allocator.cfg.Fleet = []string{placement.Allocator.cfg.Cluster}
+	fleet, err := NewFleet([]Placement{placement})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := f.stageProviderListedRevision(t, "nebius-denied", []string{"nebius"}, 1, 1)
+	f.dear.refuse = ProviderCreatePermissionDenied
+	report, err := fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.ProviderFailures.PermissionDenied != 1 || f.revisionBlocks(revision) != 1 {
+		t.Fatalf("the first denied create must expose the block: %+v %v", report, err)
+	}
+	if counts := f.clusterCounts(); counts[placement.Allocator.cfg.Cluster] != 0 {
+		t.Fatalf("a definite refusal cannot hold a slot: %v", counts)
+	}
+	var reason string
+	if err := f.s.pool.QueryRow(f.ctx, "SELECT reason FROM app_org_placement_blocks WHERE revision_id=$1", revision).Scan(&reason); err != nil ||
+		!strings.Contains(reason, "permission_denied") {
+		t.Fatalf("missing operator-visible permission denial: %q %v", reason, err)
+	}
+	f.dear.refuse = ""
+	fleet.now = func() time.Time { return time.Now().Add(time.Hour) }
+	report, err = fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Allocated != 1 || f.revisionBlocks(revision) != 0 {
+		t.Fatalf("the next successful create clears the block: %+v %v", report, err)
+	}
+}
+
 // TestPgFleetWarmStartSlotBoundRefusalIsCounted pins the fleet-path half of the R7
 // starvation signal (the controller runs RunFleet): a warm start whose revision's slot
 // bound is fully held must be counted, warned once and exported, not silent.
