@@ -379,7 +379,11 @@ class Run:
             if status.get("available_slots", 0) >= slots:
                 return status
             if time.monotonic() > deadline:
-                raise TimeoutError(f"{self.app} did not reach {slots} slots in {timeout}s")
+                reason = self.slot_wait_reason()
+                raise TimeoutError(
+                    f"{self.app} did not reach {slots} slots in {timeout}s"
+                    + (f": {reason}" if reason else "")
+                )
             time.sleep(2)
 
     def copy_failure_detail(self, reason):
@@ -397,6 +401,25 @@ class Run:
         if not lines:
             return " (no controller copy failure logged)"
         return " (controller: " + " | ".join(line[-600:] for line in lines[-3:]) + ")"
+
+    def slot_wait_reason(self):
+        """The controller's own explanation for a starved wait, if it logged one.
+
+        Read once at the timeout, not per poll: a journal grep per poll would cost more
+        than the wait. A read failure records nothing; the workload's own timeout stands.
+        """
+        try:
+            for text in (
+                "cannot be placed",
+                "placement refused a worker",
+                "slot bound fully held",
+            ):
+                found = self.stack.log_matches(caps.CONTROLLER, text) or []
+                if found:
+                    return f"{text}: " + " | ".join(line[-300:] for line in found[-2:])
+        except Exception:  # a log read failure must not hide the workload's own error
+            return ""
+        return ""
 
     def failure_snapshot(self):
         """Sanitized evidence for a workload that failed before its measurement window.
@@ -424,7 +447,12 @@ class Run:
         except Exception as error:
             snapshot["allocations_error"] = f"{type(error).__name__}: {str(error)[-200:]}"
         journal = {}
-        for text in ("cannot be placed", "placement refused a worker", "placement artifact copy"):
+        for text in (
+            "cannot be placed",
+            "placement refused a worker",
+            "placement artifact copy",
+            "slot bound fully held",
+        ):
             try:
                 found = self.stack.log_matches(caps.CONTROLLER, text) or []
                 journal[text] = [line[-600:] for line in found[-5:]]
