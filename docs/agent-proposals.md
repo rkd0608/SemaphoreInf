@@ -1,0 +1,180 @@
+# Agent proposals
+
+Agents append proposals here. They never add directly to
+[the queue](agent-queue.md).
+
+Each proposal is a candidate slice, not an approved task. The user decides whether to move
+it into the queue.
+
+Format:
+
+```md
+## YYYY-MM-DD — <title>
+
+- why now: <observed failure or qualification gate>
+- acceptance: <executable check or exact artifact>
+- scope: <expected paths>
+- risk: low | medium | high
+- approval: none | human | paid-run
+- effort: <hours or days>
+- status: proposed | accepted | rejected
+```
+
+Rules:
+
+- Prefer work that closes an observed selected-path failure or an accepted qualification
+  gate.
+- No proposal without an observable failure, a qualification requirement or a named risk.
+- Do not duplicate an item already in the queue.
+- Keep proposals short. The acceptance is the important part.
+
+---
+
+## 2026-11-22 — Make the real Nebius store accept the placement copy
+
+- why now: R6 `run-r6c` failed every MC workload with `placement nebius-cpu artifact copy:
+  placement store did not accept the copy`. Local MC-05 passes on MinIO, so the gap is in
+  the real Nebius object-store/registry path. A forced-Nebius run will hit it first.
+- acceptance: A written diagnosis names the exact bucket, policy or credential condition
+  and the failing API response, using read-only evidence and a local test that reproduces
+  the failure class. No write and no paid run.
+- scope: `pkg/appartifact/**`, `pkg/directory/appdir/**`, `infra/validation/staging_nebius.py`,
+  `docs/verification/**`
+- risk: high
+- approval: human (read-only cloud)
+- effort: half a day
+- status: proposed
+
+## 2026-11-22 — CM-09 beyond 1000 sessions
+
+- why now: R4 CM-09 failed on the 1000-session usage-export cap (HTTP 422), not on the
+  platform invariants.
+- acceptance: A local CM-09 run with more than 1000 sessions reconciles usage exactly, or
+  the export paginates/aggregates without the cap. The 422 behavior is removed with a
+  bounded alternative or named as a harness limit with evidence.
+- scope: `pkg/directory/appdir/usage_report.go`, `infra/localstack/workloads.py`, tests
+- risk: medium
+- approval: none
+- effort: half a day
+- status: proposed
+
+## 2026-11-22 — Judge the 2 h PL-12 soak
+
+- why now: R5 timed out at 3600 s against a 2 h / 7,200-session workload; the load-budget
+  fix landed but the soak has not been judged.
+- acceptance: An approved local soak runs the full profile with the corrected budget and
+  timeout, and its pass/fail is recorded with the exact workload shape. The suite refuses an
+  unservable profile before starting.
+- scope: `infra/localstack/stack.py`, `workloads.py`, `resilience.py`, tests
+- risk: low
+- approval: none (long local run; register it first)
+- effort: one run plus a short report
+- status: proposed
+
+## 2026-11-22 — Make the slow-reader fault force a cut-off
+
+- why now: RS-08 passed without ever forcing the cut-off; the flood was too small locally and
+  on staging, so the check proves less than its name says.
+- acceptance: A local fault-injection test drives the reader past the bounded buffer and
+  observes the cut-off, the release and the exact-once settlement. The check fails if the
+  cut-off does not happen.
+- scope: `infra/localstack/resilience.py`, `resilience_faults.py`, tests
+- risk: medium
+- approval: none
+- effort: half a day
+- status: proposed
+
+## 2026-11-22 — Warm-vs-cold start and a non-generator-limited concurrency run
+
+- why now: R3 cold start is 48.5 s with 43.4 s in enrollment and R4 was partly limited by
+  the 8 vCPU / t2.small generator, so the saturation curve is not measured.
+- acceptance: Two staged runs with the same frozen packet report cold and warm start by
+  phase and a concurrency sweep whose last point is generator-independent (CPU headroom
+  above a stated threshold). No paid run without approval.
+- scope: `infra/validation/staging_capacity.py`, `docs/verification/**`
+- risk: medium
+- approval: paid-run
+- effort: one day plus run time
+- status: proposed
+
+## 2026-11-22 — AWS GPU half of R7, after the quota grant
+
+- why now: AWS us-east-1 G/VT quota is 0; request a524dafc… is CASE_OPENED. The Nebius L40S
+  path is the first half of R7.
+- acceptance: After the quota grant, a distinct AWS GPU image is baked and qualified with
+  the same GPU-01..04 judgments and exact device evidence, without weakening the Nebius
+  gate.
+- scope: `infra/terraform/**`, `infra/worker-ami/gpu/**`, `docs/verification/**`
+- risk: high
+- approval: paid-run
+- effort: multi-day
+- status: proposed
+
+## 2026-11-23 — Count and log the warm-start no-capacity refusal (the silent path behind R7 starvation)
+
+- why now: R7 `s5-20261123-1556-a3bc` gpu-echo starved with `replicas: []`, `allocations: []`,
+  `recent_failures: []` and empty controller journals for "cannot be placed" / "placement refused
+  a worker" / "placement artifact copy". The one path that produces exactly that evidence shape is
+  `pkg/directory/appdir/fleet.go:219-223`: on `ErrNoCapacity` for a non-surge (warm) start the
+  scaler returns silently — no log, no `ScaleReport` counter, no placement block (only
+  `start.surge` bumps `report.SurgeRefused`). The scaler's own logging (`scaler.go:159-164`) and
+  `observeScale` (`controller_metrics.go:191-201`) never see it. This is the highest-probability
+  root cause and closes both user concerns (diagnose-beforehand, production debuggability).
+- acceptance: A Go regression test (mirroring `fleet_test.go` / `scaler_prepared_test.go`) drives
+  `ScaleOnce` with a warm start whose eligible placement returns `ErrNoCapacity` and asserts
+  (1) the returned `ScaleReport` has a nonzero new counter (e.g. `CapacityRefused`),
+  (2) `observeScale` exports it as a `scale_decisions` label, and (3) a `scale pass` log line
+  names placement, app and revision. Test fails before the change (field absent/zero), passes
+  after. Gates green: `go build ./...`, `go vet ./...`, `go test -race -count=1 ./...`.
+- scope: `pkg/directory/appdir/fleet.go`, `pkg/directory/appdir/scaler.go`,
+  `pkg/directory/appdir/controller_metrics.go`, `pkg/directory/appdir/fleet_test.go`
+- risk: low (additive counter + log; no placement-decision change)
+- approval: none
+- effort: half a day
+- status: proposed
+
+## 2026-11-23 — Pre-workload Nebius enrollment gate with worker-side evidence capture on starvation
+
+- why now: `staging_boot.py` `role_startup` proves only AWS roles booted; nothing waits for the
+  Nebius GPU worker to enroll and offer a slot before gpu-echo's 600 s `wait_slots` clock starts.
+  A dead Nebius worker costs ~10 paid minutes and ends in an undiagnosable timeout because
+  teardown deletes the instance before any Nebius state (instance list, serial console, bootstrap
+  status) is captured — `enrollments.json` (`staging_target.py:131`) tracks only AWS worker
+  children via the allocation ledger, and a worker that never enrolls produces no ledger row.
+- acceptance: A pytest regression (mirroring `infra/localstack/tests/test_staging_target.py`)
+  drives a simulated run whose required placement never offers an enrolled slot and asserts it
+  (1) raises a typed pre-workload failure naming the placement and the wait allowance BEFORE any
+  workload/load starts, and (2) writes worker-side evidence (Nebius compute instance list with
+  state, worker group, any serial console) into the run directory before teardown. A run whose
+  worker enrolls proceeds through the gate. The local pytest suite stays green.
+- scope: `infra/localstack/staging_target.py`, `infra/localstack/staging_suite.py`,
+  `infra/localstack/tests/test_staging_target.py`, possibly a read-only describe helper in
+  `infra/validation/staging_nebius.py`
+- risk: medium (suite flow + evidence ordering; reuses the existing `cleanup_run` list
+  capability, no new cloud-write calls)
+- approval: none
+- effort: one day
+- status: proposed
+
+## 2026-11-23 — Local simulated gpu-echo starvation that self-diagnoses via the new no-capacity signal
+
+- why now: the user wants failures found before $20 runs. A local/simulated reproduction of the
+  exact R7 shape — spec `placement.providers=["nebius"]`, `scaling.min_warm=1`, controller never
+  offers a slot → readiness stuck at `available_slots: 0` — costs $0 and turns the R7 failure
+  into a repeatable, non-paid gate. It depends on the first proposal: today this scenario
+  produces three empty arrays; with the counter it self-diagnoses.
+- acceptance: A local simulated test (mirroring `infra/localstack/tests/test_gpu_workers.py` and
+  the localstack run flow) builds a `gpu-echo` spec with `placement=["nebius"]`, `warm=1` against
+  a stub placement that never offers a slot, and asserts the run reaches the refuse path with
+  controller evidence that includes the no-capacity signal from the first proposal. Evidence
+  labelled `simulated`. Local pytest green.
+- scope: `infra/localstack/tests/test_gpu_workers.py` (or a new fixture/test), possibly a small
+  stub in `infra/localstack/gpu_workers.py` / `workloads.py`
+- risk: low
+- approval: none
+- effort: half a day
+- status: proposed
+
+Ranking: 1 → 2 → 3 (3 depends on 1). Proposer caveats retained: it did not confirm
+`ErrNoCapacity` is the only silent abort path on the provider-create side, and the counter is a
+signal, not the worker-enrollment root-cause fix.

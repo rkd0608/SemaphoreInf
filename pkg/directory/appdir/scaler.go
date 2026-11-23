@@ -53,6 +53,11 @@ type ScaleReport struct {
 	CandidateAllocated, SurgeRefused int
 	// QuotaRefused counts creates an organization's fleet limits refused this pass.
 	QuotaRefused int
+	// NoCapacity counts warm starts the ledger refused because the revision's or app's slot
+	// bound is fully held (a dead or released worker keeps its slot until reconciliation)
+	// while live supply is below demand. The R7 gpu-echo starvation produced 600s of these
+	// with no other evidence (2026-11-23).
+	NoCapacity int
 	// StartBackoff counts starts deferred after a revision's recent dead starts. StartsHalted
 	// counts starts refused because the revision reached its bound of consecutive dead starts.
 	StartBackoff, StartsHalted int
@@ -156,11 +161,11 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused+report.StartBackoff+report.StartsHalted > 0 ||
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused+report.NoCapacity+report.StartBackoff+report.StartsHalted > 0 ||
 				report.ProviderFailures != (ProviderCreateFailures{}) {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
 					"released_stale", report.ReleasedStale, "released_operator", report.ReleasedOperator, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
-					"quota_refused", report.QuotaRefused, "start_backoff", report.StartBackoff, "starts_halted", report.StartsHalted,
+					"quota_refused", report.QuotaRefused, "no_capacity", report.NoCapacity, "start_backoff", report.StartBackoff, "starts_halted", report.StartsHalted,
 					"provider_failures", report.ProviderFailures)
 			}
 			if replaced, err := a.cfg.Store.ReconcileReplacements(ctx); err != nil && ctx.Err() == nil {

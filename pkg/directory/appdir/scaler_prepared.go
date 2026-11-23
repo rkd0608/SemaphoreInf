@@ -255,6 +255,7 @@ func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, repo
 	switch {
 	case err == nil:
 		if result.CreateFailure == "" {
+			a.clearNoCapacity(d.rec.App, revision)
 			if cerr := a.clearPlacementBlock(ctx, revision); cerr != nil {
 				a.cfg.Logger.Debug("clear placement block", "revision", revision, "error", cerr)
 			}
@@ -263,6 +264,9 @@ func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, repo
 	case errors.Is(err, ErrNoCapacity):
 		if start.surge {
 			report.SurgeRefused++
+		} else {
+			report.NoCapacity++
+			a.noteNoCapacity(d.rec.App, revision)
 		}
 	case errors.Is(err, ErrOrgQuota):
 		report.QuotaRefused++
@@ -295,6 +299,36 @@ WHERE replica_id = (
 RETURNING agent_id`, a.cfg.Cluster, app, revision, idle.Seconds(), cooldown.Seconds()).Scan(&allocation)
 	})
 	return allocation, err == nil && allocation != ""
+}
+
+// noteNoCapacity logs a warm start's slot-bound wait once per starvation episode, so a
+// revision whose bound is fully held by dead or unconfirmed workers is named in the
+// controller log instead of failing with empty evidence (R7 run s5-20261123-1556-a3bc).
+// The wait is transient, so unlike a placement block it is in-memory only and clears on
+// the revision's next successful create. An entry whose revision is deleted or superseded
+// mid-episode lingers until then: bounded by the number of distinct starved revisions,
+// never read again, and cleared on process restart.
+func (a *Allocator) noteNoCapacity(app, revision string) {
+	key := a.cfg.Cluster + "/" + app + "/" + revision
+	a.starvedMu.Lock()
+	defer a.starvedMu.Unlock()
+	if a.starved == nil {
+		a.starved = map[string]bool{}
+	}
+	if a.starved[key] {
+		return
+	}
+	a.starved[key] = true
+	a.cfg.Logger.Warn("revision or app slot bound fully held; demand waiting for a live worker",
+		"cluster", a.cfg.Cluster, "app", app, "revision", revision)
+}
+
+// clearNoCapacity ends the starvation episode for one app/revision.
+func (a *Allocator) clearNoCapacity(app, revision string) {
+	key := a.cfg.Cluster + "/" + app + "/" + revision
+	a.starvedMu.Lock()
+	defer a.starvedMu.Unlock()
+	delete(a.starved, key)
 }
 
 // notePlacementBlock records why the revision cannot be placed and logs it once, when the

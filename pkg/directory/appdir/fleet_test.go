@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -366,5 +367,110 @@ func TestPgFleetStillBlocksARevisionNoPlacementCanEverServe(t *testing.T) {
 	if err := f.s.pool.QueryRow(f.ctx, `SELECT reason FROM app_org_placement_blocks WHERE revision_id=$1`,
 		revision).Scan(&reason); err != nil || !strings.Contains(reason, "does not allow this provider") {
 		t.Fatalf("a permanently unplaceable revision was not blocked: %q %v", reason, err)
+	}
+}
+
+// TestPgFleetWarmStartSlotBoundRefusalIsCounted pins the fleet-path half of the R7
+// starvation signal (the controller runs RunFleet): a warm start whose revision's slot
+// bound is fully held must be counted, warned once and exported, not silent.
+func TestPgFleetWarmStartSlotBoundRefusalIsCounted(t *testing.T) {
+	f := newFleetFixture(t, 8, 8)
+	var logs bufLogger
+	for _, pl := range f.fleet.Placements() {
+		pl.Allocator.cfg.Logger = logs.logger()
+	}
+	f.scaling(1, 2)
+	// Warm the floor: cheapest first, so the single worker lands on the aws placement.
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Allocated != 1 {
+		t.Fatalf("warm pass: %+v %v", report, err)
+	}
+	// Demand a second replica and hold both slots, then release the newest without
+	// reconciling: the dead worker keeps its revision slot while demand waits — the R7 shape.
+	// Both warm workers started cheapest-first, so they live on the aws placement.
+	gateway, err := f.s.Join(f.ctx, KindGateway, "starve-gateway", "127.0.0.1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := f.s.AddWaiter(f.ctx, gateway, fleetApp, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if report, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil || report.Allocated != 1 {
+		t.Fatalf("second warm pass: %+v %v", report, err)
+	}
+	var aws *Allocator
+	for _, pl := range f.fleet.Placements() {
+		if pl.Name == "aws-l4" {
+			aws = pl.Allocator
+		}
+	}
+	if aws == nil {
+		t.Fatal("no aws placement")
+	}
+	all, err := aws.Allocations(f.ctx, fleetApp)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("aws allocations: %v %v", all, err)
+	}
+	if err := aws.Release(f.ctx, all[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	report, err = f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.NoCapacity != 1 {
+		t.Fatalf("starved warm start: %+v, want NoCapacity 1", report)
+	}
+	const slotWait = "slot bound fully held"
+	if !logs.has(slotWait) {
+		t.Fatalf("starvation was not logged: lines=%q", logs.lines())
+	}
+	if n := logs.count(slotWait); n != 1 {
+		t.Fatalf("warn fired %d times in one episode, want 1: lines=%q", n, logs.lines())
+	}
+
+	// Reconcile frees the slot; the warm start succeeds and ends the episode. Releasing
+	// the new worker again starves a fresh episode and warns a second time, proving the
+	// create cleared the first episode's flag.
+	if _, err := aws.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil || report.Allocated != 1 || report.NoCapacity != 0 {
+		t.Fatalf("post-reconcile pass: %+v %v", report, err)
+	}
+	if n := logs.count(slotWait); n != 1 {
+		t.Fatalf("warn should stay at 1 after a successful create, got %d", n)
+	}
+	all, err = aws.Allocations(f.ctx, fleetApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := ""
+	for _, x := range all {
+		if x.State == "running" {
+			second = x.ID
+		}
+	}
+	if second == "" {
+		t.Fatalf("no running aws allocation: %v", all)
+	}
+	if err := aws.Release(f.ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil || report.NoCapacity != 1 {
+		t.Fatalf("second-episode pass: %+v %v", report, err)
+	}
+	if n := logs.count(slotWait); n != 2 {
+		t.Fatalf("fresh episode should warn again: got %d warns, want 2", n)
+	}
+
+	// The controller's scale_decisions metric exports the signal. The metric input is the
+	// second starved pass's report (starved), not any later shadowed report.
+	m, _ := newControllerMetrics(t)
+	m.observeScale(ScaleReport{NoCapacity: 1}, nil, time.Second)
+	if exported := testutil.ToFloat64(m.scaleDecisions.WithLabelValues("no_capacity")); exported != 1 {
+		t.Fatalf("scale_decisions no_capacity = %v, want 1", exported)
 	}
 }

@@ -278,6 +278,10 @@ type Allocator struct {
 	// suspectChecked bounds direct provider inspections of suspect workers (ADR-093).
 	suspectMu      sync.Mutex
 	suspectChecked map[string]time.Time
+	// starved remembers the app/revision pairs whose no-capacity wait already logged, so a
+	// placement that never gets a worker warns once per episode instead of every pass.
+	starvedMu sync.Mutex
+	starved   map[string]bool
 }
 
 // NewAllocator joins as the cluster's controller with a new epoch, fencing any previous one.

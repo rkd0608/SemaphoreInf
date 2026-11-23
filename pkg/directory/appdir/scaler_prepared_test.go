@@ -12,9 +12,76 @@ import (
 	"testing"
 	"time"
 
+	"log/slog"
+	"slices"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
+
+// bufLogger captures one line per Warn/Info record so tests can assert controller logging.
+type bufLogger struct {
+	mu  sync.Mutex
+	out []string
+}
+
+func (b *bufLogger) logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(&lockedWriter{b: b}, &slog.HandlerOptions{Level: slog.LevelWarn}))
+}
+
+func (b *bufLogger) has(substr string) bool {
+	return b.count(substr) > 0
+}
+
+func (b *bufLogger) hasAttr(key, value string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	needle := key + "=" + value
+	for _, line := range b.out {
+		for from := 0; ; {
+			at := strings.Index(line[from:], needle)
+			if at < 0 {
+				break
+			}
+			at += from
+			end := at + len(needle)
+			if end == len(line) || line[end] == ' ' || line[end] == '\n' {
+				return true
+			}
+			from = at + 1 // advance past this partial match
+		}
+	}
+	return false
+}
+
+// count sums how many captured lines contain substr.
+func (b *bufLogger) count(substr string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, line := range b.out {
+		if strings.Contains(line, substr) {
+			n++
+		}
+	}
+	return n
+}
+
+func (b *bufLogger) lines() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.out)
+}
+
+type lockedWriter struct{ b *bufLogger }
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.b.mu.Lock()
+	w.b.out = append(w.b.out, string(p))
+	w.b.mu.Unlock()
+	return len(p), nil
+}
 
 // preparedFake is the injected provider for dedicated workers. It records the exact revision
 // each allocation was created for.
@@ -662,5 +729,121 @@ func TestPgProviderQuotaRefusalLeavesCapacityForAnotherApp(t *testing.T) {
 	if err := f.s.pool.QueryRow(f.ctx, "SELECT state,detail FROM app_allocations WHERE app=$1", fleetApp).Scan(&state, &detail); err != nil ||
 		state != AllocFailed || detail != ProviderQuotaExceeded.Error() || p.rejections != 1 || p.running() != 1 {
 		t.Fatalf("unexpected provider failure state=%s detail=%q rejections=%d running=%d: %v", state, detail, p.rejections, p.running(), err)
+	}
+}
+
+// TestPgPreparedFleetWarmStartNoCapacityIsCounted pins the R7 starvation signal: a warm
+// start whose placement has no usable capacity must be counted, logged once and exported,
+// not return three empty arrays (R7 run s5-20261123-1556-a3bc).
+func TestPgPreparedFleetWarmStartNoCapacityIsCounted(t *testing.T) {
+	f := newPreparedFleet(t)
+	f.deployPreparedApp(f.key, f.org, "alpha", "")
+	var logs bufLogger
+	f.alloc.cfg.Logger = logs.logger()
+
+	// Fill the warm floors (baseline echo + alpha) with no reconcile, so no worker ever
+	// enrolls — exactly the R7 shape.
+	for range 2 {
+		if _, err := ScaleOnce(f.ctx, f.cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Real demand for a second alpha replica: two queued waiters drive desired past the
+	// one warm worker.
+	gateway, err := f.s.Join(f.ctx, KindGateway, "starve-gateway", "127.0.0.1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := f.s.AddWaiter(f.ctx, gateway, "alpha", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ScaleOnce(f.ctx, f.cfg); err != nil || got.Allocated != 1 {
+		t.Fatalf("second warm start: got %+v %v, want Allocated 1", got, err)
+	}
+
+	// Release the newest still-running worker (terminated rows remain listed) without
+	// reconciling: the dead worker keeps its revision slot while demand waits — the R7
+	// starvation shape. The next warm start must be counted, not silent.
+	all, err := f.alloc.Allocations(f.ctx, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := ""
+	for _, x := range all {
+		if x.State == "running" {
+			second = x.ID
+		}
+	}
+	if second == "" {
+		t.Fatalf("no running alpha allocation: %v", all)
+	}
+	if err := f.alloc.Release(f.ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ScaleOnce(f.ctx, f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NoCapacity != 1 {
+		t.Fatalf("starved warm start: got %+v, want NoCapacity 1", got)
+	}
+	const slotWait = "slot bound fully held"
+	if !logs.has(slotWait) || !logs.hasAttr("app", "alpha") {
+		t.Fatalf("starvation was not logged with the app: lines=%q", logs.lines())
+	}
+
+	// Still starved on the next pass (the released worker keeps its slot): the warning
+	// stays once per episode.
+	if got, err := ScaleOnce(f.ctx, f.cfg); err != nil || got.NoCapacity != 1 {
+		t.Fatalf("second starved pass: got %+v %v", got, err)
+	}
+	if n := logs.count(slotWait); n != 1 {
+		t.Fatalf("warn fired %d times in one episode, want 1", n)
+	}
+
+	// Reconcile confirms the release; the freed slot lets the warm start succeed and ends
+	// the episode. Releasing again starves a fresh episode, which warns a second time —
+	// proving the success cleared the first episode's flag. (Both episodes starve the same
+	// allocator; the fleet-wide cross-placement clear loop is not covered by these tests.)
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ScaleOnce(f.ctx, f.cfg); err != nil || got.Allocated != 1 || got.NoCapacity != 0 {
+		t.Fatalf("post-reconcile pass: got %+v %v, want Allocated 1", got, err)
+	}
+	if n := logs.count(slotWait); n != 1 {
+		t.Fatalf("warn should stay at 1 after a successful create, got %d", n)
+	}
+	all, err = f.alloc.Allocations(f.ctx, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second = ""
+	for _, x := range all {
+		if x.State == "running" {
+			second = x.ID
+		}
+	}
+	if second == "" {
+		t.Fatalf("no running alpha allocation: %v", all)
+	}
+	if err := f.alloc.Release(f.ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ScaleOnce(f.ctx, f.cfg); err != nil || got.NoCapacity != 1 {
+		t.Fatalf("second-episode pass: got %+v %v", got, err)
+	}
+	if n := logs.count(slotWait); n != 2 {
+		t.Fatalf("fresh episode should warn again: got %d warns, want 2", n)
+	}
+
+	// The controller's scale_decisions metric exports the signal.
+	m, _ := newControllerMetrics(t)
+	m.observeScale(got, nil, time.Second)
+	if exported := testutil.ToFloat64(m.scaleDecisions.WithLabelValues("no_capacity")); exported != float64(got.NoCapacity) {
+		t.Fatalf("scale_decisions no_capacity = %v, want %d", exported, got.NoCapacity)
 	}
 }

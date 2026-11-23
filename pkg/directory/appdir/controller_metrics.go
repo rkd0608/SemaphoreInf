@@ -196,7 +196,7 @@ func (m *ControllerMetrics) observeScale(r ScaleReport, err error, took time.Dur
 		"allocated": r.Allocated, "retired": r.Retired, "released_dead": r.ReleasedDead, "released_stale": r.ReleasedStale,
 		"released_operator":   r.ReleasedOperator,
 		"candidate_allocated": r.CandidateAllocated, "surge_refused": r.SurgeRefused, "quota_refused": r.QuotaRefused,
-		"unallocatable": r.Unallocatable,
+		"unallocatable": r.Unallocatable, "no_capacity": r.NoCapacity,
 	} {
 		m.scaleDecisions.WithLabelValues(decision).Add(float64(n))
 	}

@@ -200,6 +200,7 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 			if recorded {
 				p.open[i]++
 				if result.CreateFailure == "" {
+					f.clearNoCapacity(d.rec.App, revision)
 					if cerr := a.clearPlacementBlock(ctx, revision); cerr != nil {
 						f.Logger.Debug("clear placement block", "revision", revision, "error", cerr)
 					}
@@ -219,6 +220,9 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		case errors.Is(err, ErrNoCapacity):
 			if start.surge {
 				report.SurgeRefused++
+			} else {
+				report.NoCapacity++
+				a.noteNoCapacity(d.rec.App, revision)
 			}
 			return false, nil
 		case errors.Is(err, ErrOrgQuota):
@@ -247,6 +251,15 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 		}
 	}
 	return false, nil
+}
+
+// clearNoCapacity ends the starvation episode on every placement, so a create on one
+// placement re-arms the warning on the others. The note stays per-allocator: only the
+// placement that refused logs the wait.
+func (f *Fleet) clearNoCapacity(app, revision string) {
+	for _, pl := range f.placements {
+		pl.Allocator.clearNoCapacity(app, revision)
+	}
 }
 
 // retireOne releases an idle worker from the dearest placement that has one.
