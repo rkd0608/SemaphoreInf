@@ -4,7 +4,7 @@
   "status": "2026-11-24: user-approved bounded permission test PASSED. Exact retry6 L40S shape (attached worker SA) created as controller SA (CLI impersonation), reached RUNNING, deleted, teardown verified 0 instances/0 disks; audit event 245617db... accepted. The retry6 PERMISSION_DENIED cause (admin required for VM-with-attached-SA) is fixed by the project-admin grant. CPU test attempt separately blocked by tenant non-gpu.vcpu quota 0 in eu-north1 (unrelated to R7). Reservations509.309999USD unchanged; billed test spend ~0.07USD. Full R7 suite still unqualified; retry5/retry6 claims consumed.",
   "blocker": null,
   "next_steps": [
-    "R7 permission gate is cleared: see r7-permission-test-20261124.md. Fresh retry7 packet dist/r7-session-20261124-retry7 (continuation-plan sha256 222260e9..., offline --check valid) reuses the exact retry5 release and retained image computeimage-e00sgpthhg16d48gpv with no new bake. Operator runs: bash dist/r7-session-20261124-retry7/launch-full-r7.sh --run --approve-costs in a shared terminal (one 20USD suite reservation, single attempt).",
+    "R7 retry7 (s5-20261124-0128-9000) failed: controller aborted its own in-flight worker create 0.6s in after a reconcile absent-race (30s AbsentGrace vs ~100s-old allocation row); create API authorization and permission path PROVED working under the real suite. See r7-retry7-aborted-create-20261124.md. Next: user-approved local repro test of the reconcile race, then a targeted product fix (absence judgment must respect an in-flight create operation), then a fresh packet. Reservation basis now 529.309999USD; retry7 claim consumed.",
     "Optional later cleanup: tenant non-gpu.vcpu quota is 0 in eu-north1 (blocks CPU-only VMs there); raise only if a CPU-in-eu-north1 need appears. Q-009 tightening of the controller SA should be revisited after R7 qualification since the new project-admin permit is intentionally broad."
   ],
   "constraints": [
@@ -620,6 +620,16 @@
       "path": "dist/r7-session-20261124-retry7/offline-readiness.json",
       "claim": "Offline launcher check: valid, reuse_image computeimage-e00sgpthhg16d48gpv, r7 envelope 20USD, 21 required Standard vCPUs, agent 14571f6e..., continuation plan ee72362d...",
       "sha256": "367810379e51cde450ef2e3685c0102ad30bf91115687ab0746c3df0100d5f39"
+    },
+    {
+      "path": "dist/r7-session-20261124-retry7/run-r7/result.json",
+      "claim": "Actual retry7 partial result: stages pass, gpu-echo failed provisioning exited_before_ready, teardown verified empty.",
+      "sha256": "3a535a4c4a6b8ac377f13b77847c013ba6e275a7445cb1557b397aa4907b2d09"
+    },
+    {
+      "path": "docs/verification/r7-retry7-aborted-create-20261124.md",
+      "claim": "Latest R7 failure diagnosis: create API authorized and accepted; controller recorded exited_before_ready 0.44s after initiating create and its delete aborted the in-flight create operation (OperationAborted). 30s AbsentGrace vs ~100s-old allocation row + listing lag is the established mechanism; SG/image/quota/permission ruled out. No fix applied.",
+      "sha256": "4b12d944ad93b1d75f651019fc148085817c6d51d3baa51a94bed6330f82f0e3"
     }
   ]
 }
