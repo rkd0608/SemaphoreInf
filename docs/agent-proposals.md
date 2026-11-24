@@ -181,3 +181,41 @@ Rules:
 Ranking: 1 → 2 → 3 (3 depends on 1). Proposer caveats retained: it did not confirm
 `ErrNoCapacity` is the only silent abort path on the provider-create side, and the counter is a
 signal, not the worker-enrollment root-cause fix.
+
+## 2026-11-24 — Operation-aware absence: never abort an in-flight create (R7 retry7 root cause)
+
+- why now: R7 retry7 (`s5-20261124-0128-9000`, see
+  docs/verification/r7-retry7-aborted-create-20261124.md) proved the controller aborts its own
+  in-flight worker create: the launcher is fire-and-forget and discards the operation id, the
+  reconciler's absence judgment is anchored to a 30s row-age grace (not create issuance), and
+  Nebius's read surface (list / get-by-name / get-by-id) returns not-found while the create
+  operation is pending (~104s measured for one L40S). The controller recorded
+  exited_before_ready 0.44s after initiating create and its delete aborted the create
+  (OperationAborted, aborted by its own delete op). Production impact: every Nebius L40S cold
+  start races this; the dead-start machine (maxDeadStarts=3) then HALTs the revision —
+  customer-facing outage mode plus billed create/delete churn. Consulted with the proposer
+  subagent (2026-11-24); its ranking and caveats retained below.
+- proposals (proposer-ranked):
+  1. Operation-aware, issuance-anchored absence — persist `create_issued_at` and
+     `create_operation` on the allocation row (new migration), add optional provider capability
+     `CreateObserver` (Nebius via the operation service), and rewrite the absence branches in
+     `resolveIntent`/`observeRunning` to three-way semantics: pending op => uncertain; concluded
+     => adopt or absent; no op capability => per-provider create-window fallback. Restores the
+     invariant "a controller with an unresolved create in flight never issues a negative
+     existence judgment or a delete for that resource". approval: human (new migration +
+     core reconcile change). effort: 2-3 days.
+  2. Regression gate first (free): a lagging-listing fake provider proves an intent/unknown
+     row older than AbsentGrace with an in-flight create is never marked absent/terminated and
+     never deleted, and is adopted once the listing catches up. Fails today, passes after (1);
+     also pins the exact firing branch (resolveIntent vs observeRunning) that the torn-down
+     controller log left unproven. approval: none. effort: half a day.
+  3. Release-side guard + create-call budget: refuse/retry a Terminate while the row's create
+     op is pending ("never abort your own in-flight create"), and give the create call a
+     deadline >= max create duration (today CallTimeout=60s < the 104s op). Defense in depth
+     independent of (1)'s correctness. approval: human (release path). effort: 1 day.
+- proposer caveats retained: the exact R7 firing branch is unproven until (2) lands; the Nebius
+  SDK operation-service surface must be confirmed during (1); spot queues longer than any
+  window need the op API for definitive state; (1) changes the core reconcile branch and needs
+  the (2) test landed first plus full /verify and /review. No paid run is involved in any of
+  the three.
+- status: proposed
