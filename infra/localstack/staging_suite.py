@@ -225,7 +225,7 @@ def main():
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
-        keep = args.keep_on_failure and outcome.get("status") in ("failed", "interrupted", "offline")
+        keep = args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
         teardown = final_work(staging, runner, names, outcome, keep=keep)
     result = {
         "plan_sha256": plan_digest(plan),
