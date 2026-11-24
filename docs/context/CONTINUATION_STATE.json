@@ -1,13 +1,16 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-23: new R7 freeze and Terraform omit AWS CPU worker AMI and builder; retry4 controls need21 vs22 Standard vCPUs. Independent role boot overlaps after migration/relay dependencies. Single-placement fleet exposes definite Nebius permission denial immediately. Simulated freeze, 7 mocked Terraform cases, focused Go/Postgres tests and 110 Python tests (1 skipped) pass. IAM recheck confirms controller editors membership and tenant editor grant since Nov17, and successful worker-SA/image reads as controller. No paid run or IAM mutation. Credential follow-up: run access key is Object Storage only; Compute uses SDK bearer exchange. First/last historical denied creates authenticated and share masked credential values with successful Compute lists. Audit has no issue/expiry claims or failed check. Tenant Editor publicly covers subnet use and security-group assignment. No policy changes. Retry5 operator packet prepared locally; fresh agent requires one new bake. Offline check and simulated exact-topology freeze pass; no paid action.",
-  "blocker": "Nebius denies exact controller InstanceService/Create despite existing tenant editor VM-create grant. Audit exposes no failed action/resource. Use request 936e748b-4460-45a6-bd9c-fba9b2f6d166 / trace 0bf7a2335d0ae2f98bc4801e88c7c4d0.",
+  "status": "2026-11-24: user-approved bounded permission test PASSED. Exact retry6 L40S shape (attached worker SA) created as controller SA (CLI impersonation), reached RUNNING, deleted, teardown verified 0 instances/0 disks; audit event 245617db... accepted. The retry6 PERMISSION_DENIED cause (admin required for VM-with-attached-SA) is fixed by the project-admin grant. CPU test attempt separately blocked by tenant non-gpu.vcpu quota 0 in eu-north1 (unrelated to R7). Reservations509.309999USD unchanged; billed test spend ~0.07USD. Full R7 suite still unqualified; retry5/retry6 claims consumed.",
+  "blocker": null,
   "next_steps": [
-    "Operator may execute retry5 launch-full-r7.sh --run --approve-costs for one $5 bake and one $20 suite; known Nebius Create denial remains unresolved.",
-    "Inspect actual result and verify cleanup; no automatic retry."
+    "R7 permission gate is cleared: see r7-permission-test-20261124.md. Fresh retry7 packet dist/r7-session-20261124-retry7 (continuation-plan sha256 222260e9..., offline --check valid) reuses the exact retry5 release and retained image computeimage-e00sgpthhg16d48gpv with no new bake. Operator runs: bash dist/r7-session-20261124-retry7/launch-full-r7.sh --run --approve-costs in a shared terminal (one 20USD suite reservation, single attempt).",
+    "Optional later cleanup: tenant non-gpu.vcpu quota is 0 in eu-north1 (blocks CPU-only VMs there); raise only if a CPU-in-eu-north1 need appears. Q-009 tightening of the controller SA should be revisited after R7 qualification since the new project-admin permit is intentionally broad."
   ],
   "constraints": [
+    "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
+    "Latest user authorizes temporary ownership only to prepare a fresh R7 freeze and release updated handover; no fixes or paid run by agent.",
+    "Latest user 2026-11-23: read failed run, do not fix it; prepare handover so next agent can take over.",
     "Latest user 2026-11-23 requests faster R7 and asks whether a missing compute-write grant is the cause. Local speed and rejection handling verified and IAM inventoried. No blanket privilege changes, external support message, or paid run authorized.",
     "Keep the same local checkout, including all modified and untracked files. Do not create a worktree, broadly revert/stage/commit, change branches or push unless the user separately requests it.",
     "The user explicitly prohibited workarounds. Keep the frozen one-session V1 TP1/PP1/DP1 BF16 eager H100 profile. No L4 substitution, quantization, offload, reduced context, weaker pass criteria, hidden owners, forced flags or blind retries.",
@@ -57,11 +60,14 @@
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
     "r7_active_prep": "All local prep and bakeB jobs resolved; no active resources. Earlier exec85713,60546,58362 are finished, not pending. Operator offline validation and simulated freeze passed and settled. Scratch /private/tmp/sema-r7 retained; broad Go final log copied into dist/r7-session-20261122/full-go-race-final.log.",
     "r7_final_pack": "dist/r7-assets-20261122-c; agent d73e7fd556ce000ec619f3c9bd663bc15148e84d1af4cc421169d77baa201c16; release artifacts and source provenance passed offline check. Final corrected bake D dist/r7-session-20261122/image-plan-d.json plan_sha256 cec99e90053ba3ea662f0ad97ddb6af6b8c00d9c803c0c86474086dae5dd9e30. One driverless Ubuntu base computeimage-e00xp676xfsp3nnn62 rv1; exact runtime manifest dist/r7-image-artifacts-a/manifest.json. Earlier a/b/c preserved, do not execute.",
-    "r7_budget": "Reserved259.309999USD, allowance279.309999USD, not billed spend. Failed bakeB5 consumed/cleaned. No D authorization/reservation. Operator --run --approve-costs explicitly accepts corrected bake5 + R7run20; launcher records plan-matched consent/allowance284.309999 and one claim per stage. Combined workflow reservations30 including failed5.",
+    "r7_budget": "Reservations509.309999USD, not billed spend; retry6 $20 consumed. No new paid authorization.",
     "r7_bake_result": "dist/r7-session-20261122/bake-b/result.json fail: SCP upload600s; cleanup.verified_empty true, remaining all empty, errors[], retained_image null. Corrected transfer downloads same pinned packages directly on builder; bake-d has not started.",
     "r7_operator_launcher": "dist/r7-session-20261122/launch-full-r7.sh and run_full_r7.py pinned by D; offline --check passed. Uses host FrameworkPython3.11 cryptography for bake and validation venv for suite, verified certifi CA, process-only test identity/Keychain + refreshable w0-console AWS CLI bridge. AWS MCP separate credentials expired. Existing Nebius CLI credentials may expire; no auth secrets in packet.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
-    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Original retained image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed."
+    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Original retained image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed.",
+    "r7_retry5": "dist/r7-session-20261123-retry5; bake pass, suite partial permission_denied, teardown verified; both claims consumed; image computeimage-e00sgpthhg16d48gpv retained.",
+    "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
+    "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -160,12 +166,12 @@
     },
     {
       "path": "tools/agent_harness.py",
-      "sha256": "416cebc649f77c5377f43321d9c5c9b09b32c0c55d3fa2af5175e2120d9981f3",
+      "sha256": "cd810dbb98eebda9d0c6bc397b6e2d28adef0c69a2dcdaf9b0d6f714ff675055",
       "claim": "Short native launch prompt, session-bound claim, and locked recovery of dispatch before launch admission."
     },
     {
       "path": "docs/agent-harness.md",
-      "sha256": "2953166a2ef13a540f84339fc5e86178b946ff8157be00aa4e6625e1d7b269a5",
+      "sha256": "e1158bff27e3e63246bfb14abc999658f8fdf23896c21dee01a5195ecfeda5b9",
       "claim": "Native packet pointer, claim, and stopped pre-launch recovery runbook."
     },
     {
@@ -238,7 +244,7 @@
     {
       "path": "docs/verification/gpu-budget.json",
       "claim": "Retry4 suite20 USD consumed; total464.309999 USD reservations, not billed spend; no retry authorization.",
-      "sha256": "947c27d7e05bbd13f5e2835587e7406e806d2ee72574a2831545f1ae04b960c3"
+      "sha256": "d6d3ef18dfea2f30d9e9a099d5b130821da85501cbeaa63ae2f0fd4900e0a80b"
     },
     {
       "path": "dist/r7-session-20261122/image-plan-d.json",
@@ -559,6 +565,61 @@
       "path": "docs/verification/r7-retry5-ready-20261123.md",
       "claim": "Retry5 fresh release/bake operator packet; offline and simulated validation only; no paid run.",
       "sha256": "bf3ed0f74b70c160438d092525c000680d8b69ec00b6210e07b101cab4c5caa9"
+    },
+    {
+      "path": "docs/verification/r7-retry5-result-20261123.md",
+      "claim": "Latest retry5 failure and stop instruction.",
+      "sha256": "a5c4c737f55f68a548b7300baa6667dcf741a53751775fbff0ec994624ff72ec"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry5/bake/result.json",
+      "claim": "Real bake pass, retained image and cleanup receipt.",
+      "sha256": "d7ae653b74ed693c04da8ba7307306ce7583e54fad5f70b9f4f828b35d1b14d1"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry5/run-r7/result.json",
+      "claim": "Partial suite: controller PermissionDenied, empty teardown.",
+      "sha256": "92257ad4dd02c352c43752d86176c4c2d6204d51202c052b07b33d5489847b7b"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry6/continuation-plan.json",
+      "claim": "Fresh retry6 continuation pins; no paid claim.",
+      "sha256": "f8ba56b175433d8ef657eba4102e6d50a5bcd0f417d160bc8eb7f0aa6a694b11"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry6/offline-readiness.json",
+      "claim": "Simulated exact topology freeze validation only.",
+      "sha256": "e07ae509e2f2c183a9174efd8183409f8d89d5f92d610d44e2639b4df68de329"
+    },
+    {
+      "path": "docs/verification/r7-retry6-readonly-denial-20261123.md",
+      "claim": "Latest exact denied request, quota scope and fresh-controller checks; no mutation.",
+      "sha256": "b6485692bca46e7ee002b6d2411ba4c41802acb661586335d461a51406083339"
+    },
+    {
+      "path": "dist/r7-session-20261123-retry6/run-r7/result.json",
+      "claim": "Retry6 final failure and completed teardown result.",
+      "sha256": "a014395ede55f5c101e08f178c453cee515f6192afa97453b226d29b2f685a4d"
+    },
+    {
+      "path": "docs/verification/r7-controller-project-admin-20261123.md",
+      "claim": "User-approved project admin grant applied and verified; no paid launch.",
+      "sha256": "5d68b1169ac6cc468d82191827fb21c996fa767772da32645252ca958e8e2c28"
+    },
+    {
+      "path": "docs/verification/r7-permission-test-20261124.md",
+      "claim": "User-approved bounded test: exact retry6 L40S shape created as controller SA, RUNNING, deleted, teardown verified; PERMISSION_DENIED fixed; tenant non-gpu.vcpu=0 in eu-north1 documented as unrelated CPU-only blocker.",
+      "sha256": "b20a98bae35410c9ad110c19740768570c19ab912a968f94f63cf89b1942a161"
+    },
+    {
+      "path": "dist/r7-session-20261124-retry7/continuation-plan.json",
+      "claim": "Fresh single-attempt R7 continuation pins: reuses retry5 bake receipt and image, live 509.309999USD reservation basis, current harness pin; operator /32 unchanged; offline --check valid.",
+      "sha256": "61a197c87e6c3dc6279aaa9969f4424f5afcd46a50719ba585731c61ccc706aa"
+    },
+    {
+      "path": "dist/r7-session-20261124-retry7/offline-readiness.json",
+      "claim": "Offline launcher check: valid, reuse_image computeimage-e00sgpthhg16d48gpv, r7 envelope 20USD, 21 required Standard vCPUs, agent 14571f6e...",
+      "sha256": "30e33a618ddee69965888b07923961d1f08fb3abbcfc21e398b9d2255c78dee4"
     }
   ]
 }
