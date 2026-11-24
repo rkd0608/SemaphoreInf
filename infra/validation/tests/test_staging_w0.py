@@ -916,7 +916,7 @@ def _worker_evidence_run(frozen, instances):
             return {"items": instances}
         if args[:2] == ("compute", "disk") and args[2] == "list":
             return {"items": []}
-        if args[:3] == ("compute", "instance", "get-serial-console"):
+        if args[:3] == ("compute", "instance", "logs"):
             return "agent boot log: enrolling"
         if args[:3] == ("vpc", "security-group", "get"):
             return {"metadata": {"id": "group-1"}}

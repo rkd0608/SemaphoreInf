@@ -461,7 +461,7 @@ def worker_evidence(cli, *, nebius, run_id, state):
             console = cli(
                 "compute",
                 "instance",
-                "get-serial-console",
+                "logs",
                 "--id",
                 item["metadata"]["id"],
                 timeout=30,
