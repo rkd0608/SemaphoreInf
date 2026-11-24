@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED (computeimage-e00kmacbv845zv35g5, agent c406dba1...). Attempt 1 suite (s5-20261124-0358-71c3): worker created, lived ~9min, released dead at the 10min provision grace (never_ready) \u2014 the agent never enrolled; the enrollment path (worker -> ControlURL -> TLS edge -> controller) has never been exercised against real infra before, and the actual control_url lives only in the operator's SSM catalog. The env was torn down because the keep-gate missed 'partial' (fixed 1003e24); partial results now keep the controller live for SSM journal diagnosis. Watcher rule fixed: pass receipts fire regardless of plan generation; reprepare.sh re-basis (450073aa10bbe89d..., live 564.309999USD). Awaiting operator relaunch: reuse bake receipt, fresh 20USD suite single-attempt with --keep-on-failure.",
+  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED (computeimage-e00kmacbv845zv35g5); attempt 1 suite failed never_ready (worker never enrolled in 9min; enrollment path never exercised on real infra; env torn down by the keep-gate bug, now fixed 1003e24). Programs built: B-core fe9940f (boot-stage retry 2m, --enroll-timeout 6m in Nebius UserData, stage logging), A-read-only 5992a6a (seam_probe: quota pass, control_url unverified pending catalog value), C 5992a6a+run_bundle (generator, 4 tests, idempotence proven). New pack r7-assets-20261124-fix2 (agent 324e1b78 with B-core); plan cfaa0227fd8a on live 564.309999USD basis via reprepare.sh->run_bundle; --check valid. Awaiting operator relaunch: 5USD bake (new agent) + 20USD suite, single attempts, --keep-on-failure.",
   "blocker": null,
   "next_steps": [
     "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
@@ -69,7 +69,17 @@
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
   },
-  "active_resources": [],
+  "active_resources": [
+    {
+      "id": "r7-run-watcher-20261124",
+      "kind": "local-background-watcher",
+      "owner": "ses_df4f84bbaffeyZHCLhy1LDbIYp",
+      "purpose": "Armed on bake plan cfaa0227...; wakes on bake fail, suite verdict, or 7h deadline. Must be restarted after any plan regeneration (reads the plan hash at start).",
+      "deadline": "2026-11-24T16:00:00Z",
+      "cleanup": "Watcher exits at a decision point; settle after the outcome is recorded.",
+      "cost_estimate_usd": 0
+    }
+  ],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
@@ -660,6 +670,16 @@
       "path": "docs/verification/platform-robustness-audit-20261124.md",
       "claim": "Robustness audit from two explorers + proposer: single-component discipline is strong; structural fragility = real-infra seams qualified only on first contact, seam-failure diagnostics often unreachable post-mortem, 11+-point operator consistency pile. Three ranked hardening programs with honest still-slips-through.",
       "sha256": "8573ac8351d0616651ca770755f10989e14d49f5188671568e989756c101a0c7"
+    },
+    {
+      "path": "infra/validation/run_bundle.py",
+      "claim": "Program C core: packet generator (live-basis re-anchor, pin refresh, digest recompute, consumed-claim run-id bump); idempotence/drift/basis tests green.",
+      "sha256": "193ee1f017a9336464b0e8e92223e1233b7906d898c71a18a44958a1452dd242"
+    },
+    {
+      "path": "infra/validation/seam_probe.py",
+      "claim": "Program A read-only probe: image quota headroom + control_url reachability, fail-closed JSON verdict; live quota check passed (1 image, limit 5).",
+      "sha256": "56d9700bdac7ea2c3970c6ffb7bf6e0a64b08c15ddbad9071c6a52d360ee5472"
     }
   ]
 }
