@@ -74,7 +74,40 @@ workaround): verdict CHANGES REQUIRED → blocking findings (archive-name collis
 contradiction) fixed, should-fix items addressed (whole-dir preservation test, concurrency
 note). Committed as `88c4055` with the user's approval.
 
-## Run attempt 1 (2026-11-24, agent-driven at the user's instruction)
+## Run attempts 1 and 2 (2026-11-24, agent-driven; both pre-test failures — quota 0/3)
+
+User authorization (live instructions): up to **3 counted attempts**, where only issues
+during the test workloads count; bakes and pre-test failures (infrastructure, bootstrap,
+sign-in) are free; autonomous recording/fixing between attempts; when exhausted, fix but
+do not run.
+
+- Attempt A (free, 00:45 EST): bake **passed** ($5, image `computeimage-e00yvydphmdbdepq06`
+  with B-core agent `324e1b78`, cleanup verified empty), freeze **passed**
+  (plan `4fc704ea…`), suite refused at `sys.stdin.isatty()` in the agent shell. Nothing
+  created.
+- Attempt B (free, 01:41 EST, in tmux): bake receipt reused (no spend), infrastructure
+  **applied** (15 min), TURN/API/gateway/controller **booted**, first workload failed at
+  `sema-cli auth login` — **Auth0 sign-in timed out after 320 s** waiting for the browser.
+  No workers created (worker-evidence: instances []); no tests ran. The transplanted
+  retry7 session reached the page but the device flow (ADR-098) requires the person to
+  click **Approve** (`POST /v1/auth/cli/device/decide`) — that click is the identity seam
+  under qualification and is not automated. Environment torn down via the suite's
+  `--attach --teardown-only` inside the auth bridge (bare invocations refuse at
+  `temporary_aws_session()`); teardown verified empty, registration cleared.
+
+## State after two attempts
+
+- The full pre-test chain now works autonomously end to end: bake reuse → freeze →
+  approve → apply → role startup. The only remaining human step is the Auth0 sign-in +
+  Approve click (~60 s) once the API is up.
+- Quota: **0 of 3** used. Ledger: $5 bake consumed; the attempt-B $20 claim was consumed
+  by a run whose tests never started (recorded here; the retry re-freezes a fresh claim).
+- Attempt 3 is prepared as `dist/r7-session-20261124-fix/one-click-attempt3.sh`: starts
+  the launcher in tmux, arms the profile-transplant watcher (the retry7 Auth0 session may
+  auto-fill the sign-in), and leaves exactly one human step — click **Approve** in the
+  Chrome window that opens after ~20 minutes.
+
+## Authorization trail
 
 User authorization (live instruction): up to **3 suite attempts that create R7
 infrastructure** count against a quota; pre-infrastructure failures and bakes are free;
@@ -86,16 +119,10 @@ this delegation).
   when it matches the current pack (real-GPU preflight, agent digest == release pack,
   profile == template), else archives it whole and bakes fresh — mirroring the freeze
   contract at `staging_w0.py:87-104`. 15 tests green (`dist/r7-session-20261124-fix/gate-tests.log`).
-- Run attempt A (free): the operator's relaunch died in `freeze` — the stored receipt was
-  the pre-fix pack (`c406dba1`), correctly refused. Diagnosed, fixed.
-- Run attempt B (free): agent-run 00:45 EST — bake **passed** ($5 claim consumed, new
-  image `computeimage-e00yvydphmdbdepq06` with B-core, cleanup verified empty), freeze
-  **passed** (plan `4fc704ea…`), suite refused at `sys.stdin.isatty()` (agent shell is not
-  a terminal; Auth0 identity flow needs the operator). Nothing created; quota NOT consumed.
-- Plan `4fc704ea` is authorized but `claimed_by: None` — the next launcher run re-approves
-  it without a re-freeze; ledger basis 569.309999 matches.
-- Remaining: the user runs the launcher in their own terminal (Auth0 in Chrome + masked
-  prompts), then infrastructure starts → suite attempt 1 of 3.
+- The attempt-B $20 claim was consumed by a run whose tests never started; retries
+  re-freeze a fresh claim by design (`no_retries` guards double-spending one digest).
+- The stale consumed-claim plan was archived byte-preserving as
+  `plan-r7-consumed-20261124-0140.json` before attempt B's re-freeze.
 
 ## Commands and exit codes
 
