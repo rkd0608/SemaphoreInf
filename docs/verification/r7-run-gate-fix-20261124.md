@@ -124,6 +124,28 @@ this delegation).
 - The stale consumed-claim plan was archived byte-preserving as
   `plan-r7-consumed-20261124-0140.json` before attempt B's re-freeze.
 
+## Final night record (2026-11-24, handover prepared)
+
+- **Quota final: 2 of 3 counted attempts consumed** (both `gpu-echo` `exited_before_ready`
+  during the tests phase; the user canceled the third). All other failures were pre-test
+  and free.
+- **What works end to end, autonomously:** bake reuse, freeze, approve, terraform apply,
+  role startup (with the ACME retry), the Auth0 sign-in (the user's click), workload
+  deployment onto a real Nebius L40S.
+- **The one blocker:** the worker container exits during provisioning. Its boot logs were
+  lost twice (the `get-serial-console` capture bug — fixed — and Nebius purging logs at
+  deletion start). Attempt 3's exit reason is therefore unknown; the poller now grabs
+  instance logs **during** provisioning.
+- **Cleanup:** attempt 3's partial AWS environment (122 resources incl. RDS, NAT, EIP)
+  destroyed via direct bridge-wrapped `terraform destroy` — **121 destroyed, state empty**;
+  `teardown-20261124-0805.log`. Registration cleared, `safe_to_handoff` true.
+- **The user's morning:** run `dist/r7-session-20261124-fix/one-click-attempt3.sh` when
+  ready for the third counted attempt — the only human step is the sign-in/Approve click
+  in the Chrome window (~20 min in, 10-minute window). The poller must be armed first
+  (`instance-log-poller.sh`).
+- Ledger: reservations ceiling grew through the consumed pre-test claims; **billed spend
+  stayed minimal** (every environment verified empty). The budget file is the authority.
+
 ## Commands and exit codes
 
 - `python3 tools/agent_harness.py status` → owner null; exit 0.
