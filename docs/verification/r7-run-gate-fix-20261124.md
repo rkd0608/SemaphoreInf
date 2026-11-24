@@ -69,23 +69,33 @@ changed. The operator relaunch remains a paid run the user launches.
 
 ## Review status
 
-First reviewer attempt (default model) failed on a provider billing refusal (insufficient
-OpenCode Models credit balance; no workaround attempted). Re-run on `opencode-go/gpt-5.6-luna`
-per the user; verdict **CHANGES REQUIRED**, then fixed:
+Reviewed on `opencode-go/gpt-5.6-luna` (first attempt: provider billing refusal, no
+workaround): verdict CHANGES REQUIRED → blocking findings (archive-name collision, state
+contradiction) fixed, should-fix items addressed (whole-dir preservation test, concurrency
+note). Committed as `88c4055` with the user's approval.
 
-- Blocking: archive-name second-precision collision (`rename` crash on an existing
-  `run-r7-failed-<ts>`) → collision-safe `-N` suffix loop + regression test with a fixed
-  clock (`test_existing_archive_of_the_same_stamp_does_not_crash`).
-- Blocking: state contradiction (status still described the resolved decision as open) →
-  status rewritten to the resolved state.
-- Should-fix: whole-dir preservation now asserted (nested evidence file survives the
-  archive); concurrency bounded by the shared terminal + single-use ledger claim, noted in
-  code rather than adding lock machinery (the bake gate this mirrors has none).
-- Nit (missing-dir test weakness) accepted as-is: the launcher's proceed path beyond the
-  gate is the paid workflow and is not executable offline.
-- Raw test output: `dist/r7-session-20261124-fix/gate-tests.log` (11 passed).
+## Run attempt 1 (2026-11-24, agent-driven at the user's instruction)
 
-Commit made with the user's explicit approval.
+User authorization (live instruction): up to **3 suite attempts that create R7
+infrastructure** count against a quota; pre-infrastructure failures and bakes are free;
+autonomous recording/fixing between attempts; when exhausted, fix but do not run. Recorded
+here as the ledger-authorization trail (the launcher's `user_instruction` string predates
+this delegation).
+
+- Bake-gate fix (this session, tested): the gate now reuses a verified pass receipt only
+  when it matches the current pack (real-GPU preflight, agent digest == release pack,
+  profile == template), else archives it whole and bakes fresh — mirroring the freeze
+  contract at `staging_w0.py:87-104`. 15 tests green (`dist/r7-session-20261124-fix/gate-tests.log`).
+- Run attempt A (free): the operator's relaunch died in `freeze` — the stored receipt was
+  the pre-fix pack (`c406dba1`), correctly refused. Diagnosed, fixed.
+- Run attempt B (free): agent-run 00:45 EST — bake **passed** ($5 claim consumed, new
+  image `computeimage-e00yvydphmdbdepq06` with B-core, cleanup verified empty), freeze
+  **passed** (plan `4fc704ea…`), suite refused at `sys.stdin.isatty()` (agent shell is not
+  a terminal; Auth0 identity flow needs the operator). Nothing created; quota NOT consumed.
+- Plan `4fc704ea` is authorized but `claimed_by: None` — the next launcher run re-approves
+  it without a re-freeze; ledger basis 569.309999 matches.
+- Remaining: the user runs the launcher in their own terminal (Auth0 in Chrome + masked
+  prompts), then infrastructure starts → suite attempt 1 of 3.
 
 ## Commands and exit codes
 
