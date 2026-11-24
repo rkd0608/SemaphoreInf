@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: R7 retry7 root cause FIXED and committed (f32593b: operation-aware absence \u2014 migration 0073 create_issued_at/create_operation, CreateObserver shield on every row-ending reconcile path, per-provider CreateWindow fallback, launcher CreateConcluded via FinishedAt; reviewer GPT-5.6-luna verdict COMMIT-READY after two rounds). Regression gate: five appdir tests fail pre-fix, pass post-fix; full appdir+nebiusprov+cmd suites and full ./... race sweep green (one unrelated flake TestPgEventStreamHoldsBack re-ran clean twice). R7 keep-on-failure implemented: a failed suite captures worker evidence and stays live for diagnosis; --attach --teardown-only finishes it. Fresh post-fix release pack dist/r7-assets-20261124-fix (agent c406dba1..., model bytes reused) and bake packet dist/r7-session-20261124-fix (plan f4c2dccab8..., operator /32 68.33.200.34, offline --check valid) prepared; one 5USD bake then one 20USD suite, each single attempt, awaiting operator launch. Reservations 529.309999USD before launch.",
+  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Bake plan regenerated c5e4d1525b1a91ca3ce6c6d32374c83bf980dc3307f9a8d8ae1513e475ec1cb7 on the live 534.309999USD basis; offline --check valid; awaiting operator relaunch (5USD bake + 20USD suite, single attempts, --keep-on-failure).",
   "blocker": null,
   "next_steps": [
     "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
@@ -69,8 +69,18 @@
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "r7-run-watcher-20261124",
+      "kind": "local-background-watcher",
+      "owner": "ses_df4f84bbaffeyZHCLhy1LDbIYp",
+      "purpose": "Sleep until bake/result.json or run-r7/result.json decides (terminal status only), then wake the session once with a one-line verdict. Deadline 7h from relaunch.",
+      "deadline": "2026-11-24T12:00:00Z",
+      "cleanup": "Watcher exits on its own at a decision point or the deadline; settle after the outcome is recorded.",
+      "cost_estimate_usd": 0
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
