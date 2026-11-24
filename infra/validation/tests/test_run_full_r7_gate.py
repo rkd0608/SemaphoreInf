@@ -99,3 +99,63 @@ def test_verified_complete_receipt_refuses_relaunch(tmp_path, monkeypatch):
         launcher.prepare_run_work()
     assert work.exists()
     assert not list(tmp_path.glob("run-r7-failed-*"))
+
+
+# --- bake gate: only a verified pass receipt matching the current pack is reused ---
+
+AGENT_NEW = "324e1b789a50c835b125c772dbdf527bad30d31607303ab18294fbee4ad61df7"
+AGENT_OLD = "c406dba1d46edc0ed47ae5a2b0afd2fea9bd7c44d212afafd122a5f5e3595bfc"
+PROFILE = "8763f0411f5cb193838f9b05ba1e5a0b5912bf302c24309fd7fdaf74895368d7"
+RELEASE = {"artifacts": {"sema-linux": AGENT_NEW}}
+
+
+def set_bake_work(tmp_path, monkeypatch, status, agent, preflight_ok=True):
+    session = tmp_path / "session"
+    session.mkdir()
+    (session / "nebius-r7-template.json").write_text(json.dumps({"gpu_profile_sha256": PROFILE}))
+    bake = session / "bake"
+    bake.mkdir()
+    (bake / "result.json").write_text(
+        json.dumps({"status": status, "cleanup": {"verified_empty": True}})
+    )
+    preflight = {
+        "environment": "real GPU",
+        "passed": preflight_ok,
+        "cleanup_verified": preflight_ok,
+        "gpu_uuid": "GPU-x",
+        "cdi_uuid": "GPU-x",
+        "agent_sha256": agent,
+        "profile_sha256": PROFILE,
+        "image_id": "computeimage-x",
+    }
+    (bake / "preflight.json").write_text(json.dumps(preflight))
+    monkeypatch.setattr(launcher, "BAKE_WORK", bake)
+    monkeypatch.setattr(launcher, "SESSION", session)
+    return bake
+
+
+def test_matching_verified_bake_receipt_is_reused(tmp_path, monkeypatch):
+    bake = set_bake_work(tmp_path, monkeypatch, "pass", AGENT_NEW)
+    assert launcher.prepare_bake_work(RELEASE) is True
+    assert bake.exists()
+    assert not list(tmp_path.glob("bake-failed-*"))
+
+
+def test_pre_fix_agent_bake_receipt_is_archived_and_rebaked(tmp_path, monkeypatch):
+    bake = set_bake_work(tmp_path, monkeypatch, "pass", AGENT_OLD)
+    assert launcher.prepare_bake_work(RELEASE) is False
+    assert not bake.exists()
+    assert len(list(bake.parent.glob("bake-failed-*"))) == 1
+
+
+def test_bake_receipt_without_preflight_is_archived(tmp_path, monkeypatch):
+    bake = set_bake_work(tmp_path, monkeypatch, "pass", AGENT_NEW)
+    (bake / "preflight.json").unlink()
+    assert launcher.prepare_bake_work(RELEASE) is False
+    assert len(list(bake.parent.glob("bake-failed-*"))) == 1
+
+
+def test_failed_bake_receipt_is_archived_even_if_preflight_matches(tmp_path, monkeypatch):
+    bake = set_bake_work(tmp_path, monkeypatch, "fail", AGENT_NEW)
+    assert launcher.prepare_bake_work(RELEASE) is False
+    assert len(list(bake.parent.glob("bake-failed-*"))) == 1
