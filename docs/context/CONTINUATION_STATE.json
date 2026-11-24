@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED (computeimage-e00kmacbv845zv35g5); attempt 1 suite failed never_ready (worker never enrolled in 9min; enrollment path never exercised on real infra; env torn down by the keep-gate bug, now fixed 1003e24). Programs built: B-core fe9940f (boot-stage retry 2m, --enroll-timeout 6m in Nebius UserData, stage logging), A-read-only 5992a6a (seam_probe: quota pass, control_url unverified pending catalog value), C 5992a6a+run_bundle (generator, 4 tests, idempotence proven). New pack r7-assets-20261124-fix2 (agent 324e1b78 with B-core); plan cfaa0227fd8a on live 564.309999USD basis via reprepare.sh->run_bundle; --check valid. Awaiting operator relaunch: 5USD bake (new agent) + 20USD suite, single attempts, --keep-on-failure.",
+  "status": "2026-11-24: handover to a fresh session. Session state: the robustness audit (77e074f) found the structural fragility (real-infra seams qualified only on first contact); three hardening programs built and committed \u2014 B-core fe9940f (boot-stage retry 2m, --enroll-timeout 6m in Nebius UserData, stage logging; targets the never_ready boot race), A-read-only 5992a6a (seam_probe: quota headroom pass 1/5, control_url unverified pending the operator's catalog value), C 471c3a6 (run_bundle generator + reprepare.sh, idempotence tested). Guards: passive-watcher exemption (8b9efbb/e41a64d), keep-gate covers partial (1003e24). Packet r7-session-20261124-fix: pack r7-assets-20261124-fix2 (agent 324e1b78 WITH B-core), bake plan cfaa0227fd8a on live 564.309999USD basis, --check valid, qualified old bake receipt (computeimage-e00kmacbv845zv35g5, agent c406dba1 pre-fix) reusable. The operator's latest relaunch crashed on the launcher's RUN_WORK guard: the earlier failed suite's run-r7 dir exists and the launcher refuses before archiving (only the bake gate archives; the run gate does not). No spend consumed by that crash. Reservations 564.309999USD, not billed spend. safe_to_handoff true; no active jobs.",
   "blocker": null,
   "next_steps": [
-    "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
-    "After the run: if failed, diagnose from the live environment first (worker-evidence + controller logs), then settle the resource in CONTINUATION_STATE after verified teardown. Proposal 3's remaining piece (a create-call deadline >= max create duration) is still open; the reconciler-side never-delete guard is implemented."
+    "Claim this handover, then FIRST fix the run-gate gap in dist/r7-session-20261124-fix/run_full_r7.py: extend the bake-gate archive pattern to RUN_WORK (archive a non-complete run-r7 dir as run-r7-failed-<ts> and proceed; refuse only a verified-complete receipt), mirror the tested bake-gate semantics, and re-run --check.",
+    "Then operator relaunch: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs (5USD bake with agent 324e1b78 carrying B-core, then 20USD suite; single attempts; --keep-on-failure covers partial). Watcher dist/r7-session-20261124-fix/watcher.sh must be restarted AFTER any plan regeneration (it reads the plan hash at start).",
+    "On failure: the environment stays live; SSM to the controller and read the enrollment journal (worker -> ControlURL -> TLS edge -> controller has never been exercised on real infra). B-core stage logging ships in the worker this time. The catalog control_url value is in the operator's SSM catalog (not in the repo); feed it to seam_probe.py --control-url for the reachability check.",
+    "Then Program A's canary (~0.10USD, create -> enroll -> heartbeat -> delete through the real controller path) to institutionalize first-contact checks before any further 20USD suite."
   ],
   "constraints": [
     "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
@@ -69,17 +71,7 @@
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
   },
-  "active_resources": [
-    {
-      "id": "r7-run-watcher-20261124",
-      "kind": "local-background-watcher",
-      "owner": "ses_df4f84bbaffeyZHCLhy1LDbIYp",
-      "purpose": "Armed on bake plan cfaa0227...; wakes on bake fail, suite verdict, or 7h deadline. Must be restarted after any plan regeneration (reads the plan hash at start).",
-      "deadline": "2026-11-24T16:00:00Z",
-      "cleanup": "Watcher exits at a decision point; settle after the outcome is recorded.",
-      "cost_estimate_usd": 0
-    }
-  ],
+  "active_resources": [],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
