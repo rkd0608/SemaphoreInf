@@ -310,7 +310,7 @@ def prepare(root: Path, session: str, trigger: str) -> dict:
         # A claimed outbound transfer is historical once this session owns the checkout again.
         reclaimed = (
             previous
-            and previous["phase"] in {"claimed", "abandoned"}
+            and previous["phase"] in {"claimed", "abandoned", "released"}
             and control["owner"] == session
         )
         if previous and previous["phase"] != "prepared" and not reclaimed:

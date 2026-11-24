@@ -213,3 +213,8 @@ During the 2026-11-22 incident the user removed the harness PreToolUse registrat
 from `.codex/hooks.json`. It remains disabled pending explicit reactivation and trust;
 unit tests do not prove live app hook compatibility. Agents must still follow the
 single-writer protocol.
+
+A writer recovered explicitly from owner=null after releasing its own packet can
+prepare a fresh packet once it owns the checkout again. The prior released packet
+is retained immutable. This recovered-release path is covered by the 2026-11-23
+regression; 46 harness tests pass locally. No hook trust setting was changed.

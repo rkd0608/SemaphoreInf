@@ -346,6 +346,19 @@ def test_manual_release_can_transfer_cleanup_for_finished_jobs(checkout):
         harness.claim(checkout, packet["id"], "another-session", "claude")
 
 
+def test_recovered_released_writer_can_prepare_fresh_packet(checkout):
+    first = harness.prepare(checkout, "source-session", "manual")
+    harness.release(checkout, first["id"], "source-session")
+    # An unowned released packet remains immutable until ownership is explicitly recovered.
+    assert harness.prepare(checkout, "source-session", "manual")["id"] == first["id"]
+    harness.recover(checkout, None, "source-session", True)
+    (checkout / "unfinished.py").write_text("VALUE = 2\n")
+    second = harness.prepare(checkout, "source-session", "manual")
+    assert second["id"] != first["id"]
+    harness.release(checkout, second["id"], "source-session")
+    harness.claim(checkout, second["id"], "successor-session", "claude")
+
+
 def test_reclaimed_writer_can_edit_and_prepare_a_fresh_packet(checkout):
     first = harness.prepare(checkout, "source-session", "manual")
     harness.release(checkout, first["id"], "source-session")
