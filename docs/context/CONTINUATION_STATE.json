@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: user-approved bounded permission test PASSED. Exact retry6 L40S shape (attached worker SA) created as controller SA (CLI impersonation), reached RUNNING, deleted, teardown verified 0 instances/0 disks; audit event 245617db... accepted. The retry6 PERMISSION_DENIED cause (admin required for VM-with-attached-SA) is fixed by the project-admin grant. CPU test attempt separately blocked by tenant non-gpu.vcpu quota 0 in eu-north1 (unrelated to R7). Reservations509.309999USD unchanged; billed test spend ~0.07USD. Full R7 suite still unqualified; retry5/retry6 claims consumed.",
+  "status": "2026-11-24: R7 retry7 root cause FIXED and committed (f32593b: operation-aware absence \u2014 migration 0073 create_issued_at/create_operation, CreateObserver shield on every row-ending reconcile path, per-provider CreateWindow fallback, launcher CreateConcluded via FinishedAt; reviewer GPT-5.6-luna verdict COMMIT-READY after two rounds). Regression gate: five appdir tests fail pre-fix, pass post-fix; full appdir+nebiusprov+cmd suites and full ./... race sweep green (one unrelated flake TestPgEventStreamHoldsBack re-ran clean twice). R7 keep-on-failure implemented: a failed suite captures worker evidence and stays live for diagnosis; --attach --teardown-only finishes it. Fresh post-fix release pack dist/r7-assets-20261124-fix (agent c406dba1..., model bytes reused) and bake packet dist/r7-session-20261124-fix (plan f4c2dccab8..., operator /32 68.33.200.34, offline --check valid) prepared; one 5USD bake then one 20USD suite, each single attempt, awaiting operator launch. Reservations 529.309999USD before launch.",
   "blocker": null,
   "next_steps": [
-    "R7 retry7 (s5-20261124-0128-9000) failed: controller aborted its own in-flight worker create 0.6s in after a reconcile absent-race (30s AbsentGrace vs ~100s-old allocation row); create API authorization and permission path PROVED working under the real suite. See r7-retry7-aborted-create-20261124.md. Next: user-approved local repro test of the reconcile race, then a targeted product fix (absence judgment must respect an in-flight create operation), then a fresh packet. Reservation basis now 529.309999USD; retry7 claim consumed.",
-    "Optional later cleanup: tenant non-gpu.vcpu quota is 0 in eu-north1 (blocks CPU-only VMs there); raise only if a CPU-in-eu-north1 need appears. Q-009 tightening of the controller SA should be revisited after R7 qualification since the new project-admin permit is intentionally broad."
+    "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
+    "After the run: if failed, diagnose from the live environment first (worker-evidence + controller logs), then settle the resource in CONTINUATION_STATE after verified teardown. Proposal 3's remaining piece (a create-call deadline >= max create duration) is still open; the reconciler-side never-delete guard is implemented."
   ],
   "constraints": [
     "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
@@ -630,6 +630,26 @@
       "path": "docs/verification/r7-retry7-aborted-create-20261124.md",
       "claim": "Latest R7 failure diagnosis: create API authorized and accepted; controller recorded exited_before_ready 0.44s after initiating create and its delete aborted the in-flight create operation (OperationAborted). 30s AbsentGrace vs ~100s-old allocation row + listing lag is the established mechanism; SG/image/quota/permission ruled out. No fix applied.",
       "sha256": "4b12d944ad93b1d75f651019fc148085817c6d51d3baa51a94bed6330f82f0e3"
+    },
+    {
+      "path": "docs/agent-proposals.md",
+      "claim": "Operation-aware absence proposals: 1 implemented (f32593b, reviewer COMMIT-READY), 2 implemented as the five regression tests, 3 partially (reconciler never-delete guard done; create-call budget open).",
+      "sha256": "ecb76d6f58247d571a8cf59ece1844cd1d3fa52a2e207c5355e51e4ad8f531a9"
+    },
+    {
+      "path": "dist/r7-session-20261124-fix/image-plan.json",
+      "claim": "Post-fix bake packet: new agent c406dba1..., one 5USD bake single-attempt on the live 529.309999USD basis, operator /32 68.33.200.34; offline --check valid.",
+      "sha256": "ac63a1fe58152f0f0f2b7123d7a481eee4021a3d1044be1445d2cf22fb141258"
+    },
+    {
+      "path": "dist/r7-session-20261124-fix/offline-readiness.json",
+      "claim": "Offline launcher check: valid; bake 5USD + suite 20USD (25 workflow), 21 required Standard vCPUs, bake plan f4c2dccab8...; suite runs with --keep-on-failure.",
+      "sha256": "345ad177c2f5074a8bba3b710c441e305c80bba5436eee8f6aa8ab4ae58625a6"
+    },
+    {
+      "path": "dist/r7-assets-20261124-fix/release.json",
+      "claim": "Fresh post-fix release pack: executables rebuilt from f32593b source, verified model bytes reused, three fixture specs validated offline.",
+      "sha256": "a9f9d98d9fc87f166fa265dc717f4a2d9a6375657274696c50b772bac63cf9f5"
     }
   ]
 }
