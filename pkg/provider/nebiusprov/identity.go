@@ -73,6 +73,7 @@ echo '%s  '"$agent" | sha256sum -c - >/dev/null
 printf '%%s' '%s' > /run/semaphore/launch-credential
 SEMA_API_URL='%s' SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE=/run/semaphore/launch-credential \
   exec "$agent" prepared-worker --enroll-self --identity nebius --require-userns-remap \
+  --enroll-timeout 6m \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s
 `, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs), nil

@@ -57,6 +57,7 @@ func runPreparedWorker(args []string) error {
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout (manual recovery)")
 	self := flags.Bool("enroll-self", false, "enroll by claiming a challenge with the provider identity (ADR-091)")
+	enrollTimeout := flags.Duration("enroll-timeout", defaultEnrollTimeout, "how long the worker keeps retrying enrollment before exiting; providers with a longer startup grace pass more (the platform's dead-start bound still governs replacement)")
 	identity := flags.String("identity", "ec2", "enrollment identity proof: ec2, nebius, or local-test (numeric loopback API only)")
 	providerRef := flags.String("provider-ref", "", "local-test identity: the provider reference this worker runs as")
 	gpuProfile := flags.String("gpu-profile", "", "pinned single-GPU runtime profile JSON; the worker verifies it before taking the allocation")
@@ -89,10 +90,12 @@ func runPreparedWorker(args []string) error {
 		if err != nil {
 			return err
 		}
-		device, err := verifyWorkerRuntime(context.Background(), profile)
+		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "started")
+		device, err := verifyWorkerRuntimeWithRetry(context.Background(), profile)
 		if err != nil {
 			return err
 		}
+		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "ok", "gpu", device.UUID)
 		gpuSlot = gpuSlotLayout(profile, device)
 	}
 	registry := metrics.NewRegistry()
@@ -114,8 +117,10 @@ func runPreparedWorker(args []string) error {
 	}()
 	client, err := preparedWorkerHTTPClient(base)
 	if err != nil {
+		slog.Error("worker boot stage", "stage", "http-client", "error", err)
 		return err
 	}
+	slog.Info("worker boot stage", "stage", "http-client", "status", "ok")
 	store, err := appartifact.OpenLocal(*root)
 	if err != nil {
 		return err
@@ -131,7 +136,8 @@ func runPreparedWorker(args []string) error {
 		if err != nil {
 			return err
 		}
-		enrollCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		enrollCtx, cancel := context.WithTimeout(ctx, *enrollTimeout)
+		slog.Info("worker boot stage", "stage", "enroll", "status", "started", "timeout", *enrollTimeout)
 		var credential appdir.WorkerCredential
 		if *self {
 			credential, err = enrollWorkerSelf(enrollCtx, client, base, *allocation, prover, time.Second)
@@ -140,8 +146,10 @@ func runPreparedWorker(args []string) error {
 		}
 		cancel()
 		if err != nil {
+			slog.Error("worker boot stage", "stage", "enroll", "status", "failed", "error", err)
 			return fmt.Errorf("worker enrollment: %w", err)
 		}
+		slog.Info("worker boot stage", "stage", "enroll", "status", "ok")
 		token = credential.Token
 		if *advertise == verifiedHost {
 			if credential.RouteHost == "" {

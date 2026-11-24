@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"regexp"
@@ -97,6 +98,46 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 }
 
 // verifyWorkerRuntime checks the container runtime a prepared worker needs, and with a GPU
+// defaultEnrollTimeout is prepared-worker's enrollment window when the boot script does not
+// pass --enroll-timeout; providers with a longer startup grace pass more.
+const defaultEnrollTimeout = 3 * time.Minute
+
+// verifyWorkerRuntimeWithRetry gives a freshly booted VM's container stack and GPU driver
+// time to become ready: each attempt keeps verifyWorkerRuntime's own 45-second bound, and the
+// outer loop retries with backoff until the boot deadline. A worker that fails here would
+// otherwise exit and sit dead for the rest of its provision grace (R7 2026-11-24: the
+// 45-second single attempt raced the stack on a fresh L40S).
+func verifyWorkerRuntimeWithRetry(ctx context.Context, profile *workerGPUProfile) (workerGPU, error) {
+	return retryBootStage(ctx, 2*time.Minute, "runtime-verify", func() (workerGPU, error) {
+		return verifyWorkerRuntime(ctx, profile)
+	})
+}
+
+// retryBootStage retries one boot-stage probe with backoff until its deadline, so a freshly
+// booted VM's slow dependencies (container stack, GPU driver, control edge) do not kill the
+// worker inside its provision grace. The stage name makes each attempt visible in boot logs.
+func retryBootStage(ctx context.Context, budget time.Duration, stage string, probe func() (workerGPU, error)) (workerGPU, error) {
+	deadline := time.Now().Add(budget)
+	wait := time.Second
+	for {
+		device, err := probe()
+		if err == nil {
+			return device, nil
+		}
+		if ctx.Err() != nil || time.Now().Add(wait).After(deadline) {
+			return workerGPU{}, err
+		}
+		slog.Warn("worker boot stage", "stage", stage, "status", "retrying",
+			"error", err, "retry_in", wait.String())
+		select {
+		case <-ctx.Done():
+			return workerGPU{}, err
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 15*time.Second)
+	}
+}
+
 // profile the exact pinned accelerator: versions, one host device, and the same device injected
 // inside a container through the platform's GPU contract (--gpus device=<uuid>, the injection
 // app replicas request). It returns the attested device the worker's slot is built from.
