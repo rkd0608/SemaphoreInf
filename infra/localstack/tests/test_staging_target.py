@@ -583,3 +583,29 @@ def test_final_work_survives_a_signal_during_capture(monkeypatch):
     result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "failed"})
     assert result == {"verified_empty": True}
     assert order == ["capture", "capture finished", "teardown"]
+
+
+def test_final_work_keep_on_failure_captures_and_skips_teardown(monkeypatch):
+    """With keep, a failed run captures evidence and stays live: no teardown, kept receipt."""
+    import staging_suite
+
+    order = []
+
+    def fake_capture(runner, names, outcome):
+        order.append("capture")
+
+    def fake_teardown(*args, **kwargs):
+        order.append("teardown")  # must never run when kept
+        return {"verified_empty": True}
+
+    monkeypatch.setattr(staging_suite, "capture_worker_evidence", fake_capture)
+    monkeypatch.setattr(staging_suite, "teardown_until_verified", fake_teardown)
+    result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "failed"}, keep=True)
+    assert result["verified_empty"] is False
+    assert "kept" in result and "--teardown-only" in result["kept"]
+    assert order == ["capture"]
+    # main() only passes keep for failed/interrupted/offline outcomes; a complete run
+    # reaches final_work with keep unset and teardown verifies as usual.
+    result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "complete"})
+    assert result == {"verified_empty": True}
+    assert order == ["capture", "capture", "teardown"]

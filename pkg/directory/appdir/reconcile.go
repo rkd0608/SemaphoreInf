@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"time"
 )
 
 // Quarantine reasons recorded on a provider resource before it is cleaned up.
@@ -57,6 +58,10 @@ type ledgerRow struct {
 	old bool
 	// orphan rows record a quarantined resource; its children carry another row's tag.
 	orphan bool
+	// createIssuedAt/createOperation record that a provider create went out and its operation
+	// handle (migration 0073); a pending create shields the row from absence.
+	createIssuedAt  time.Time
+	createOperation string
 }
 
 // reconcilePass holds one pass's complete provider view and decisions.
@@ -158,7 +163,8 @@ func (a *Allocator) listAll(ctx context.Context) ([]ProviderResource, error) {
 func (a *Allocator) ledgerRows(ctx context.Context) ([]ledgerRow, error) {
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT allocation_id, state, COALESCE(provider_ref,''), profile_id, placement,
-  created_at < now() - make_interval(secs => $2::float8), orphan
+  created_at < now() - make_interval(secs => $2::float8), orphan,
+  COALESCE(create_issued_at, to_timestamp(0)), create_operation
 FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds())
 	if err != nil {
 		return nil, err
@@ -167,7 +173,8 @@ FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds
 	var out []ledgerRow
 	for rows.Next() {
 		var r ledgerRow
-		if err := rows.Scan(&r.id, &r.state, &r.ref, &r.profile, &r.placement, &r.old, &r.orphan); err != nil {
+		if err := rows.Scan(&r.id, &r.state, &r.ref, &r.profile, &r.placement, &r.old, &r.orphan,
+			&r.createIssuedAt, &r.createOperation); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -175,11 +182,50 @@ FROM app_allocations WHERE cluster=$1`, a.cfg.Cluster, a.cfg.AbsentGrace.Seconds
 	return out, rows.Err()
 }
 
+// createUnresolved reports whether the row's recorded create is still unresolved, in which
+// case the row must not be judged absent or terminated — no matter what the listing shows:
+// a pending operation can still produce a resource, and a terminal match may be a leftover
+// the operation's own conclusion must reconcile first. A provider with a create-operation
+// handle decides from the operation itself: pending shields the row, concluded without a
+// resource makes absence eligible, concluded with one falls through to the listing/inspection
+// paths below. Without a handle, a create issued inside the configured window shields the
+// row; without either, the created_at-age grace applies as before.
+func (p *reconcilePass) createUnresolved(ctx context.Context, r ledgerRow) (bool, error) {
+	if r.createOperation != "" {
+		if observer, ok := p.a.cfg.Provider.(CreateObserver); ok {
+			concluded, created, err := observer.CreateConcluded(ctx, r.createOperation)
+			if err != nil {
+				return false, fmt.Errorf("create operation %s: %w", r.createOperation, err)
+			}
+			if !concluded {
+				return true, nil
+			}
+			if !created {
+				return false, nil
+			}
+			// The operation created the resource: adopt through the read paths as usual.
+			return false, nil
+		}
+	}
+	if !r.createIssuedAt.IsZero() && p.a.cfg.CreateWindow > 0 &&
+		time.Since(r.createIssuedAt) < p.a.cfg.CreateWindow {
+		return true, nil
+	}
+	return false, nil
+}
+
 // resolveIntent settles an intent or unknown row from what exists for its allocation tag.
 func (p *reconcilePass) resolveIntent(ctx context.Context, r ledgerRow) error {
 	a := p.a
 	matches := p.byTag[r.id]
 	if len(matches) == 0 {
+		shielded, err := p.createUnresolved(ctx, r)
+		if err != nil {
+			return p.uncertain(ctx, r.id, fmt.Errorf("inspect allocation %s: %w", r.id, err))
+		}
+		if shielded {
+			return p.uncertain(ctx, r.id, nil) // a create may still be in flight
+		}
 		if !r.old {
 			return nil // a create may still be in flight or not yet listed
 		}
@@ -214,6 +260,15 @@ func (p *reconcilePass) resolveIntent(ctx context.Context, r ledgerRow) error {
 		}
 		return p.uncertain(ctx, r.id, nil)
 	case len(live) == 0:
+		// Every match is terminal: only the operation's own conclusion reconciles that while
+		// the create is unresolved (a pending op can still produce the live resource).
+		shielded, err := p.createUnresolved(ctx, r)
+		if err != nil {
+			return p.uncertain(ctx, r.id, fmt.Errorf("inspect allocation %s: %w", r.id, err))
+		}
+		if shielded {
+			return p.uncertain(ctx, r.id, nil)
+		}
 		if settled, err := p.childrenSettled(ctx, r); !settled {
 			return err
 		}
@@ -240,7 +295,15 @@ func (p *reconcilePass) resolveIntent(ctx context.Context, r ledgerRow) error {
 		}
 		return nil
 	}
-	// Ours but stopped: adopt it only to terminate it.
+	// Ours but stopped: adopt it only to terminate it — but never while the row's create
+	// operation is unresolved: the op can still produce the live resource this should be.
+	shielded, err := p.createUnresolved(ctx, r)
+	if err != nil {
+		return p.uncertain(ctx, r.id, fmt.Errorf("inspect allocation %s: %w", r.id, err))
+	}
+	if shielded {
+		return p.uncertain(ctx, r.id, nil)
+	}
 	if a.set(ctx, r.id, []string{r.state}, AllocTerminating, m.Ref, "adopted a "+m.ObservedPhase()+" resource; terminating it") != nil {
 		return nil
 	}
@@ -254,6 +317,13 @@ func (p *reconcilePass) observeRunning(ctx context.Context, r ledgerRow) error {
 	a := p.a
 	res, ok := p.byRef[r.ref]
 	if !ok && r.ref != "" {
+		shielded, err := p.createUnresolved(ctx, r)
+		if err != nil {
+			return p.uncertain(ctx, r.id, fmt.Errorf("inspect %s: %w", r.ref, err))
+		}
+		if shielded {
+			return p.uncertain(ctx, r.id, nil) // its create operation is still unresolved
+		}
 		inspector, has := a.cfg.Provider.(Inspector)
 		if !has {
 			if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminated, "", "provider no longer runs it (unexpected exit)") == nil {
@@ -280,9 +350,25 @@ func (p *reconcilePass) observeRunning(ctx context.Context, r ledgerRow) error {
 	case PhasePending, PhaseRunning:
 		return a.observe(ctx, r.id, phase)
 	case PhaseTerminal:
+		// Only the operation's own conclusion settles the row against a terminal resource
+		// while its create is unresolved: the op can still produce the live one.
+		shielded, err := p.createUnresolved(ctx, r)
+		if err != nil {
+			return p.uncertain(ctx, r.id, fmt.Errorf("inspect %s: %w", r.ref, err))
+		}
+		if shielded {
+			return p.uncertain(ctx, r.id, nil)
+		}
 		return p.exited(ctx, r, phase, "provider no longer runs it (unexpected exit)")
 	}
 	// Stopped or stopping outside a release: it still owns its disks and interfaces.
+	shielded, err := p.createUnresolved(ctx, r)
+	if err != nil {
+		return p.uncertain(ctx, r.id, fmt.Errorf("inspect %s: %w", r.ref, err))
+	}
+	if shielded {
+		return p.uncertain(ctx, r.id, nil)
+	}
 	if a.set(ctx, r.id, []string{AllocRunning}, AllocTerminating, "", "provider reports it "+phase+"; terminating it") != nil {
 		return nil
 	}

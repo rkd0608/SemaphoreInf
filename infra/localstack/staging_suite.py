@@ -114,6 +114,13 @@ def main():
         help="with --attach: run no workload, only the verified teardown",
     )
     parser.add_argument(
+        "--keep-on-failure",
+        action="store_true",
+        help="on a failed, interrupted or offline run keep the environment live for "
+        "diagnosis: capture worker evidence, skip teardown, keep the run registered; "
+        "finish it later with --attach --teardown-only",
+    )
+    parser.add_argument(
         "--workload",
         default="staging",
         help=f"'staging' ({','.join(STAGING)}), a matrix row ({', '.join(ROWS)}) or a list",
@@ -218,7 +225,8 @@ def main():
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
-        teardown = final_work(staging, runner, names, outcome)
+        keep = args.keep_on_failure and outcome.get("status") in ("failed", "interrupted", "offline")
+        teardown = final_work(staging, runner, names, outcome, keep=keep)
     result = {
         "plan_sha256": plan_digest(plan),
         "run_id": plan["inputs"]["run_id"],
@@ -262,19 +270,35 @@ def capture_worker_evidence(runner, names, outcome):
     return True
 
 
-def final_work(staging, runner, names, outcome):
+def final_work(staging, runner, names, outcome, *, keep=False):
     """Capture worker evidence, then the runner's verified teardown.
 
-    Both are shielded: a Ctrl-C or SIGTERM during the capture must never skip teardown
-    and leave a billing worker behind. Evidence runs first — teardown deletes the worker
-    it describes — but a capture failure never skips teardown or masks the outcome.
+    With keep (operator's --keep-on-failure) a failed, interrupted or offline run instead
+    stays live for diagnosis: evidence is captured, teardown is skipped, and the run remains
+    registered for --attach --teardown-only.
+
+    Both paths are shielded: a Ctrl-C or SIGTERM during the capture must never skip the
+    chosen ending and leave a billing worker behind. Evidence runs first — teardown deletes
+    the worker it describes — but a capture failure never skips the ending or masks the
+    outcome.
     """
     with shielded_from_interrupts():
-        print("staging: tearing down", file=sys.stderr, flush=True)
+        print(
+            "staging: keeping the environment live for diagnosis"
+            if keep
+            else "staging: tearing down",
+            file=sys.stderr,
+            flush=True,
+        )
         try:
             capture_worker_evidence(runner, names, outcome)
         except Exception as error:
             print(f"staging: worker evidence capture failed: {error}", file=sys.stderr, flush=True)
+        if keep:
+            return {
+                "verified_empty": False,
+                "kept": "failure kept live for diagnosis; finish with --attach --teardown-only",
+            }
         return teardown_until_verified(staging)
 
 

@@ -43,6 +43,7 @@ var (
 	_ appdir.PreparedPlacementChecker = (*Launcher)(nil)
 	_ appdir.NamedProvider            = (*Launcher)(nil)
 	_ appdir.GPUProfiled              = (*Launcher)(nil)
+	_ appdir.CreateObserver           = (*Launcher)(nil)
 )
 
 // NewLauncher validates the profile. launchKey derives each allocation's launch credential and
@@ -151,7 +152,7 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 		},
 	}, conn.WithIdempotencyKey(createKey(req.AllocationID)))
 	if err == nil {
-		return appdir.CreateResult{Ref: op.ResourceID()}, nil
+		return appdir.CreateResult{Ref: op.ResourceID(), Operation: op.ID()}, nil
 	}
 	if detailOf[*serviceerror.ResourceAlreadyExists](err) || status.Code(err) == codes.AlreadyExists {
 		// The allocation's VM exists: an earlier create committed. Return its identity.
@@ -304,6 +305,28 @@ func (l *Launcher) Terminate(ctx context.Context, ref string) error {
 		return fmt.Errorf("nebius terminate: %w", err)
 	}
 	return nil
+}
+
+// CreateConcluded reports whether the recorded create operation finished and whether it
+// produced a resource. Nebius's read surface cannot observe an instance while its create
+// operation is pending, so the operation is the only authoritative in-flight evidence.
+// Conclusion anchors on FinishedAt: live records show successful operations with an empty
+// status object, so Done()'s Status()!=nil heuristic is not reliable here.
+func (l *Launcher) CreateConcluded(ctx context.Context, operation string) (concluded, created bool, err error) {
+	if !nebiusID.MatchString(operation) {
+		return false, false, errors.New("invalid Nebius operation reference")
+	}
+	op, err := l.instances.GetOperation(ctx, &common.GetOperationRequest{Id: operation})
+	if err != nil {
+		return false, false, fmt.Errorf("nebius create operation %s: %w", operation, err)
+	}
+	if op == nil {
+		return false, false, fmt.Errorf("nebius create operation %s: empty operation", operation)
+	}
+	if op.FinishedAt() == nil {
+		return false, false, nil
+	}
+	return true, op.Successful(), nil
 }
 
 // ExpectedChildren: the managed boot disk, deleted with the VM, but checked so nothing lingers.

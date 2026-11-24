@@ -54,8 +54,11 @@ type CreateRequest struct {
 
 // CreateResult is a provider's create receipt. Endpoint, when set, is the address gateways must
 // use for the replica (for example a provider tunnel URL the agent cannot see from inside).
+// Operation, when set, is the provider-side handle of the still-running create operation; the
+// reconciler consults it instead of judging the row absent while the operation is unresolved.
 type CreateResult struct {
 	Ref, Endpoint string
+	Operation     string
 }
 
 // ProviderResource is one provider-side container carrying this cluster's tag.
@@ -126,6 +129,16 @@ type Inspector interface {
 	InspectAllocation(ctx context.Context, cluster, allocationID string) ([]ProviderResource, error)
 }
 
+// CreateObserver reports whether a recorded create operation has concluded, and whether it
+// produced a resource. It exists because some providers' read surface (listing, get-by-name,
+// get-by-id) cannot observe a resource while its create operation is still running, so a
+// not-found there is not authoritative. A pending create shields the allocation: uncertain,
+// never absent, never terminated. Optional: providers whose create is synchronous and visible
+// (or whose absence grace exceeds the longest create) need not implement it.
+type CreateObserver interface {
+	CreateConcluded(ctx context.Context, operation string) (concluded, created bool, err error)
+}
+
 // ProfiledProvider reports the launch profile and placement (account, region, zone or subnet)
 // every create uses. They are recorded with the intent, and adoption requires a matching profile.
 type ProfiledProvider interface {
@@ -158,6 +171,10 @@ type Allocation struct {
 	// quarantined resource's row.
 	ObservedPhase, QuarantineReason string
 	// Reservation is the canonical JSON of the units held; ExpectedChildren the owned child kinds.
+	// CreateIssuedAt/CreateOperation record that a provider create went out and its operation
+	// handle: a pending operation shields the row from absence (migration 0073).
+	CreateIssuedAt                time.Time
+	CreateOperation               string
 	Reservation, ExpectedChildren string
 	// InnerCleanup is confirmed or unobserved once a prepared allocation's termination is settled.
 	InnerCleanup string
@@ -247,7 +264,12 @@ type AllocatorConfig struct {
 	// AbsentGrace is how long an intent/unknown row may be missing from the provider's list
 	// before it is concluded that nothing was created (covers list eventual consistency).
 	AbsentGrace time.Duration
-	Logger      *slog.Logger
+	// CreateWindow is how long after a create was issued a row may not be judged absent,
+	// for providers without a create-operation handle. Zero falls back to AbsentGrace
+	// measured from row creation; set it above the provider's longest create when that
+	// provider's read surface cannot observe an in-flight resource.
+	CreateWindow time.Duration
+	Logger       *slog.Logger
 	// Pricing is the operator's hourly price for this cluster's resources, recorded in each
 	// reservation so organization cost limits can be enforced. Zero records no cost.
 	Pricing Pricing
@@ -531,7 +553,7 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Clust
 	switch {
 	case createErr == nil:
 		alloc.Ref, alloc.State = created.Ref, AllocRunning
-		err = a.settleCreated(ctx, alloc.ID, created.Ref, created.Endpoint)
+		err = a.settleCreated(ctx, alloc.ID, created.Ref, created.Endpoint, created.Operation)
 	case errors.Is(createErr, ErrNotCreated):
 		alloc.State, alloc.Detail = AllocFailed, alloc.CreateFailure.Error()
 		err = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocFailed, "", alloc.Detail)
@@ -539,9 +561,24 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Clust
 			err = a.endRefusedLease(ctx, alloc.ID)
 		}
 	default:
-		// Never retried: only observing the provider (Reconcile) resolves it.
+		// Never retried: only observing the provider (Reconcile) resolves it. The ambiguous
+		// state and the issuance evidence commit together: a crash between them must not
+		// lose the operation handle that shields the row from absence.
 		alloc.State, alloc.Detail = AllocUnknown, alloc.CreateFailure.Error()
-		err = a.set(ctx, alloc.ID, []string{AllocIntent}, AllocUnknown, "", alloc.Detail)
+		err = a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `
+UPDATE app_allocations
+SET state=$3, detail=$4, create_issued_at=COALESCE(create_issued_at, now()), create_operation=$5,
+    controller_id=$6, controller_epoch=$7, updated_at=now()
+WHERE allocation_id=$1 AND state = ANY($2)`, alloc.ID, []string{AllocIntent}, AllocUnknown, alloc.Detail, created.Operation, a.member.ID, a.member.Epoch)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrStateConflict
+			}
+			return nil
+		})
 	}
 	if errors.Is(err, ErrStateConflict) {
 		err = nil // a concurrent reconcile already settled the row; the ledger is the truth
@@ -549,17 +586,18 @@ VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,$9,$10,$11,$12)`, alloc.ID, a.cfg.Clust
 	return alloc, err
 }
 
-// settleCreated records a create success. If reconciliation already adopted this allocation
-// with a different provider reference, the late resource is a duplicate: it is recorded as
-// an orphan and terminated rather than silently forgotten.
-func (a *Allocator) settleCreated(ctx context.Context, id, ref, endpoint string) error {
+// settleCreated records a create success: the provider reference, endpoint and the create
+// operation handle (empty when the provider is synchronous and visible). If reconciliation
+// already adopted this allocation with a different provider reference, the late resource is
+// a duplicate: it is recorded as an orphan and terminated rather than silently forgotten.
+func (a *Allocator) settleCreated(ctx context.Context, id, ref, endpoint, operation string) error {
 	var state, current string
 	err := a.cfg.Store.inTx(ctx, a.member, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT state, COALESCE(provider_ref,'') FROM app_allocations WHERE allocation_id=$1 FOR UPDATE`, id).Scan(&state, &current); err != nil {
 			return err
 		}
 		if (state == AllocIntent || state == AllocUnknown) && current == "" {
-			_, err := tx.Exec(ctx, `UPDATE app_allocations SET state='running', provider_ref=$2, endpoint=$5, controller_id=$3, controller_epoch=$4, updated_at=now() WHERE allocation_id=$1`, id, ref, a.member.ID, a.member.Epoch, endpoint)
+			_, err := tx.Exec(ctx, `UPDATE app_allocations SET state='running', provider_ref=$2, endpoint=$5, create_issued_at=COALESCE(create_issued_at, now()), create_operation=$6, controller_id=$3, controller_epoch=$4, updated_at=now() WHERE allocation_id=$1`, id, ref, a.member.ID, a.member.Epoch, endpoint, operation)
 			current, state = ref, AllocRunning
 			return err
 		}
@@ -649,7 +687,7 @@ func (a *Allocator) Allocations(ctx context.Context, app string) ([]Allocation, 
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT allocation_id, app, spec_sha256, COALESCE(provider_ref,''), state, detail, orphan,
   request_sha256, provider_token, profile_id, placement, observed_phase, quarantine_reason, reservation, expected_children,
-  inner_cleanup
+  inner_cleanup, COALESCE(create_issued_at, to_timestamp(0)), create_operation
 FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at, allocation_id`, a.cfg.Cluster, app)
 	if err != nil {
 		return nil, err
@@ -660,7 +698,7 @@ FROM app_allocations WHERE cluster=$1 AND ($2='' OR app=$2) ORDER BY created_at,
 		var x Allocation
 		if err := rows.Scan(&x.ID, &x.App, &x.SpecSHA256, &x.Ref, &x.State, &x.Detail, &x.Orphan,
 			&x.RequestSHA256, &x.ProviderToken, &x.ProfileID, &x.Placement, &x.ObservedPhase, &x.QuarantineReason,
-			&x.Reservation, &x.ExpectedChildren, &x.InnerCleanup); err != nil {
+			&x.Reservation, &x.ExpectedChildren, &x.InnerCleanup, &x.CreateIssuedAt, &x.CreateOperation); err != nil {
 			return nil, err
 		}
 		out = append(out, x)

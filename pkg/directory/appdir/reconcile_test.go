@@ -40,6 +40,16 @@ type phasedFake struct {
 	deletes      []string
 	// deleteFails refuses that many child deletions, as a busy or throttled provider would.
 	deleteFails int
+	// createVisibility models a provider whose read surface cannot observe a resource while
+	// its create operation is pending: created resources stay invisible to the listing and
+	// both inspections until revealCreate is called (Nebius during its ~104s create op).
+	hiddenCreate bool
+	// unobservable marks resources invisible to the listing AND both inspections, as a
+	// provider whose read surface cannot see an in-flight create (migration 0073 tests).
+	unobservable map[string]bool
+	// create operation state, consulted through CreateConcluded (migration 0073). Defaults
+	// mirror a concluded, successful create so existing tests keep today's behavior.
+	opConcluded, opCreated, opErr bool
 }
 
 type fakeChild struct {
@@ -52,7 +62,18 @@ const fakePlacement = "acct-1/region-1/subnet-a"
 func newPhasedFake() *phasedFake {
 	return &phasedFake{
 		resources: map[string]*ProviderResource{}, profile: "profile-a", createProfile: "profile-a", mode: "ok", pageSize: 2,
-		hidden: map[string]bool{}, createPlacement: fakePlacement, leak: map[string]string{},
+		hidden: map[string]bool{}, unobservable: map[string]bool{}, createPlacement: fakePlacement, leak: map[string]string{},
+		opConcluded: true, opCreated: true,
+	}
+}
+
+// revealCreate makes resources created while hiddenCreate was set observable, as a provider's
+// listing does once its create operation completes.
+func (f *phasedFake) revealCreate() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ref := range f.unobservable {
+		delete(f.unobservable, ref)
 	}
 }
 
@@ -147,14 +168,21 @@ func (f *phasedFake) Create(_ context.Context, req CreateRequest) (CreateResult,
 	case "ambiguous_absent":
 		return CreateResult{}, errors.New("create reply lost")
 	case "ambiguous_created":
-		f.addLocked(req.AllocationID, PhasePending, f.createProfile)
+		ref := f.addLocked(req.AllocationID, PhasePending, f.createProfile)
+		if f.hiddenCreate {
+			f.unobservable[ref] = true
+		}
 		return CreateResult{}, errors.New("create reply lost")
 	case "ambiguous_duplicate":
 		f.addLocked(req.AllocationID, PhaseRunning, f.createProfile)
 		f.addLocked(req.AllocationID, PhaseRunning, f.createProfile)
 		return CreateResult{}, errors.New("create reply lost")
 	}
-	return CreateResult{Ref: f.addLocked(req.AllocationID, PhasePending, f.createProfile)}, nil
+	ref := f.addLocked(req.AllocationID, PhasePending, f.createProfile)
+	if f.hiddenCreate {
+		f.unobservable[ref] = true
+	}
+	return CreateResult{Ref: ref, Operation: "op-" + ref}, nil
 }
 
 func (f *phasedFake) ListPage(_ context.Context, _, token string) ([]ProviderResource, string, error) {
@@ -162,7 +190,7 @@ func (f *phasedFake) ListPage(_ context.Context, _, token string) ([]ProviderRes
 	defer f.mu.Unlock()
 	var visible []ProviderResource
 	for _, ref := range f.order {
-		if !f.hidden[ref] {
+		if !f.hidden[ref] && !f.unobservable[ref] {
 			visible = append(visible, *f.resources[ref])
 		}
 	}
@@ -197,6 +225,9 @@ func (f *phasedFake) InspectRef(_ context.Context, ref string) (ProviderResource
 	if f.inspectErr != nil {
 		return ProviderResource{}, false, f.inspectErr
 	}
+	if f.unobservable[ref] {
+		return ProviderResource{}, false, nil // unobservable while its create op is pending
+	}
 	r, ok := f.resources[ref]
 	if !ok {
 		return ProviderResource{}, false, nil
@@ -212,11 +243,21 @@ func (f *phasedFake) InspectAllocation(_ context.Context, _, allocation string) 
 	}
 	var out []ProviderResource
 	for _, ref := range f.order {
+		if f.unobservable[ref] {
+			continue
+		}
 		if r := f.resources[ref]; r.AllocationID == allocation {
 			out = append(out, *r)
 		}
 	}
 	return out, nil
+}
+
+// CreateConcluded reports the recorded create operation's state (migration 0073).
+func (f *phasedFake) CreateConcluded(_ context.Context, _ string) (concluded, created bool, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opConcluded, f.opCreated, nil
 }
 
 // Terminate starts shutting a resource down; settle makes it terminal, as a later poll would.
@@ -640,5 +681,194 @@ func TestPgResourceInAnotherPlacementIsNotAdopted(t *testing.T) {
 	reconcileOnce(t, a)
 	if st := state(t, a, x.ID); st.State != AllocTerminated || p.live() != 0 {
 		t.Fatalf("wrong-placement allocation settled as %s", st.State)
+	}
+}
+
+// withoutCreateObserver hides a provider's operation capability behind explicit interface
+// embedding, as a provider whose create is synchronous or that exposes no operation API.
+type withoutCreateObserver struct {
+	Provider
+	Inspector
+	PagedLister
+}
+
+// TestPgInFlightCreateIsNeverAborted reproduces R7 retry7: the create API accepted, the
+// operation still running, the read surface (listing and both inspections) cannot see the
+// resource, and the row older than the absence grace. The row must stay running and the
+// controller must never terminate its own in-flight create; adoption follows once the
+// operation concludes and the resource becomes observable.
+func TestPgInFlightCreateIsNeverAborted(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	p.hiddenCreate = true // invisible to listing, get-by-name and get-by-id
+	p.opConcluded = false // the create operation is still running
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || x.State != AllocRunning || x.Ref == "" {
+		t.Fatalf("allocate %+v %v", x, err)
+	}
+	if st := state(t, a, x.ID); st.CreateOperation == "" || st.CreateIssuedAt.IsZero() {
+		t.Fatalf("create issuance was not recorded: %+v", st)
+	}
+	time.Sleep(400 * time.Millisecond) // the row ages past the 300ms absence grace
+	r := reconcileOnce(t, a)
+	if r.Absent != 0 || r.Exited != 0 {
+		t.Fatalf("in-flight create judged absent/exited: %+v", r)
+	}
+	if st := state(t, a, x.ID); st.State != AllocRunning || st.ObservedPhase == ObservedAbsent {
+		t.Fatalf("in-flight create settled as %s/%s", st.State, st.ObservedPhase)
+	}
+	if len(p.terminates) != 0 {
+		t.Fatalf("the controller terminated its own in-flight create: %v", p.terminates)
+	}
+	p.opConcluded = true // the operation completes; the resource becomes observable
+	p.revealCreate()
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocRunning || st.ObservedPhase != PhasePending {
+		t.Fatalf("concluded create was not adopted: %s/%s", st.State, st.ObservedPhase)
+	}
+}
+
+// TestPgCreateWindowShieldsInFlightCreate covers providers without an operation capability:
+// a create issued inside the configured window shields the row from absence even though the
+// row is older than the grace and invisible, and stops shielding once the window passes.
+func TestPgCreateWindowShieldsInFlightCreate(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	p.hiddenCreate = true
+	wrapped := withoutCreateObserver{Provider: p, Inspector: p, PagedLister: p}
+	a := newAllocator(t, s, wrapped)
+	a.cfg.CreateWindow = time.Second
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || x.State != AllocRunning {
+		t.Fatalf("allocate %+v %v", x, err)
+	}
+	time.Sleep(400 * time.Millisecond) // past the 300ms grace, inside the 1s window
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocRunning {
+		t.Fatalf("create inside the window was judged %s", st.State)
+	}
+	if len(p.terminates) != 0 {
+		t.Fatalf("terminated inside the window: %v", p.terminates)
+	}
+	p.revealCreate() // the resource becomes observable; adoption does not wait for the window
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocRunning || st.ObservedPhase != PhasePending {
+		t.Fatalf("observable create was not adopted: %s/%s", st.State, st.ObservedPhase)
+	}
+	// Past the window an invisible resource is absent again, so a genuinely lost create
+	// still resolves instead of holding quota forever.
+	p.hiddenCreate = true
+	p.opConcluded, p.opCreated = false, false // pretend the op never produced a resource
+	y, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || y.State != AllocRunning {
+		t.Fatalf("second allocate %+v %v", y, err)
+	}
+	time.Sleep(1200 * time.Millisecond) // past both the window and the grace
+	r := reconcileOnce(t, a)
+	if st := state(t, a, y.ID); st.State != AllocTerminated {
+		t.Fatalf("create past the window stayed %s", st.State)
+	}
+	_ = r
+}
+
+// TestPgConcludedFailedCreateSettles pins the negative half of the operation judgment: an
+// operation that concluded without producing a resource does not shield the row, so a real
+// failure still resolves instead of holding quota forever.
+func TestPgConcludedFailedCreateSettles(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || x.State != AllocRunning || x.Ref == "" {
+		t.Fatalf("allocate %+v %v", x, err)
+	}
+	p.vanish(x.Ref)     // the operation concluded unsuccessfully: no resource exists
+	p.opCreated = false // and the provider reports it produced nothing
+	time.Sleep(400 * time.Millisecond)
+	reconcileOnce(t, a) // first pass confirms child cleanup; the row is terminating
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocTerminated {
+		t.Fatalf("failed create did not settle: %s", st.State)
+	}
+}
+
+// observerOnly wraps the fake with an operation capability but no Inspector, as a provider
+// that can query its create operations but cannot look resources up directly.
+type observerOnly struct {
+	Provider
+	CreateObserver
+	PagedLister
+}
+
+// TestPgPendingCreateShieldsAgainstTerminalListingMatch pins the shield's placement: an
+// unresolved create is uncertain even when the listing shows a terminal resource for the
+// tag, because the operation's own conclusion must reconcile it first.
+func TestPgPendingCreateShieldsAgainstTerminalListingMatch(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	p.hiddenCreate = false
+	p.opConcluded = false // the create operation is still running
+	a := newAllocator(t, s, p)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || x.State != AllocRunning {
+		t.Fatalf("allocate %+v %v", x, err)
+	}
+	p.end(x.Ref) // the listing shows the resource terminal while the op is pending
+	time.Sleep(400 * time.Millisecond)
+	r := reconcileOnce(t, a)
+	if r.Uncertain != 1 || r.Exited != 0 || state(t, a, x.ID).State != AllocRunning {
+		t.Fatalf("a pending create was settled against a terminal listing match: %+v %+v", r, state(t, a, x.ID))
+	}
+	if len(p.terminates) != 0 {
+		t.Fatalf("terminated while the create was pending: %v", p.terminates)
+	}
+	p.opConcluded = true // the operation concludes; the listing decides from here
+	reconcileOnce(t, a)  // first pass confirms child cleanup; the row is terminating
+	reconcileOnce(t, a)
+	if st := state(t, a, x.ID); st.State != AllocTerminated {
+		t.Fatalf("concluded op did not settle from the terminal listing: %s", st.State)
+	}
+	// The stopped/stopping adoption path is row-ending too: a pending create shields it.
+	p.opConcluded = false
+	y, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || y.State != AllocRunning {
+		t.Fatalf("second allocate %+v %v", y, err)
+	}
+	p.setPhase(y.Ref, PhaseStopped) // the listing shows the resource stopped
+	r = reconcileOnce(t, a)
+	if r.Uncertain != 1 || r.Stopped != 0 || state(t, a, y.ID).State != AllocRunning {
+		t.Fatalf("pending create settled against a stopped listing match: %+v %+v", r, state(t, a, y.ID))
+	}
+	if len(p.terminates) > 1 { // the first allocation's settle may have terminated once
+		t.Fatalf("terminated while the create was pending: %v", p.terminates)
+	}
+	p.opConcluded = true
+	reconcileOnce(t, a)
+	if st := state(t, a, y.ID); st.State != AllocTerminating {
+		t.Fatalf("concluded op did not adopt the stopped resource for termination: %s", st.State)
+	}
+}
+
+// TestPgPendingCreateShieldsWithoutInspector pins the same invariant for a provider that
+// cannot inspect directly: an unresolved create must not be terminated as an unexpected exit.
+func TestPgPendingCreateShieldsWithoutInspector(t *testing.T) {
+	s, p := newTestStore(t), newPhasedFake()
+	p.hiddenCreate = true // invisible to the listing; the provider has no direct inspection
+	p.opConcluded = false
+	wrapped := observerOnly{Provider: p, CreateObserver: p, PagedLister: p}
+	a := newAllocator(t, s, wrapped)
+	ctx := context.Background()
+	x, err := a.Allocate(ctx, testApp, 3)
+	if err != nil || x.State != AllocRunning {
+		t.Fatalf("allocate %+v %v", x, err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	r := reconcileOnce(t, a)
+	if r.Uncertain != 1 || r.Exited != 0 || state(t, a, x.ID).State != AllocRunning {
+		t.Fatalf("pending create without an inspector was settled: %+v %+v", r, state(t, a, x.ID))
+	}
+	if len(p.terminates) != 0 {
+		t.Fatalf("terminated while the create was pending: %v", p.terminates)
 	}
 }
