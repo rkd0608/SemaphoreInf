@@ -373,7 +373,9 @@ class StagingTarget:
             cwd=self.dir,
             env=env or self.cli_env(),
             check=True,
-            timeout=320,
+            # The API's device code lives 10 minutes (appdir.DeviceLoginTTL); give the
+            # person the full window instead of abandoning them at 5m20s.
+            timeout=590,
         )
 
     def publish_image(self, kind):

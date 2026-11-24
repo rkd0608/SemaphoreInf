@@ -57,8 +57,18 @@ printf '%s  %s\n' "$AGENT_SHA256" "$scratch/sema-app" | sha256sum -c - >/dev/nul
 # write this hostname's challenge record. Verify the chain against the system roots, the name,
 # and that the key matches before the relay uses them.
 chmod +x "$scratch/sema-app"
-"$scratch/sema-app" acme-certificate --hostname "$TURN_HOSTNAME" --route53-zone-id "$TURN_ZONE_ID" \
-  --cert-out "$scratch/cert.pem" --key-out "$scratch/key.pem"
+# ACME finalize can transiently 404 on the fresh certificate resource; retry with new orders.
+turn_cert_ok=false
+for turn_attempt in 1 2 3; do
+  if "$scratch/sema-app" acme-certificate --hostname "$TURN_HOSTNAME" --route53-zone-id "$TURN_ZONE_ID" \
+    --cert-out "$scratch/cert.pem" --key-out "$scratch/key.pem"; then
+    turn_cert_ok=true
+    break
+  fi
+  echo "acme-certificate attempt $turn_attempt failed; retrying in 30s" >&2
+  sleep 30
+done
+$turn_cert_ok || { echo "acme-certificate failed after 3 attempts" >&2; exit 1; }
 openssl verify -verify_hostname "$TURN_HOSTNAME" -untrusted "$scratch/cert.pem" "$scratch/cert.pem" >/dev/null
 openssl x509 -in "$scratch/cert.pem" -pubkey -noout >"$scratch/cert-public.pem"
 openssl pkey -in "$scratch/key.pem" -pubout >"$scratch/key-public.pem"
