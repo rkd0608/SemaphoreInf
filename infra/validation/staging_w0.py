@@ -84,9 +84,14 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
     capacity = config["capacity"]
     if bool(capacity.get("nebius_gpu")) != bool((config.get("nebius") or {}).get("gpu")):
         raise ValueError("Nebius GPU profile and capacity mode must agree")
+    if not harness_may_drift and bool(tf.get("nebius_worker_ingress")) != bool(capacity.get("nebius_gpu")):
+        raise ValueError("the dedicated worker listener must match Nebius GPU staging mode")
     if capacity.get("nebius_gpu"):
         receipt = config.get("r7_preflight") or {}
         nebius = config["nebius"]
+        staging_nebius.gpu_runtime(nebius)
+        if nebius["gpu"]["type"] == "H100" and plan["max_wall_clock_s"] > 7200:
+            raise ValueError("the R7 H100 suite is bounded to two hours")
         if (
             plan.get("maximum_attempts") != 1
             or plan.get("no_retries") is not True
@@ -98,6 +103,7 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
             or receipt.get("image_id") != nebius["image_id"]
             or receipt.get("profile_sha256") != nebius["gpu_profile_sha256"]
             or receipt.get("agent_sha256") != config["agent_sha256"]
+            or receipt.get("gpu_type", "L40S") != nebius["gpu"]["type"]
         ):
             raise ValueError(
                 "R7 requires the matching real-device bake/cleanup receipt and one attempt"
@@ -114,6 +120,7 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
         builder_type=tf["builder_instance_type"],
         worker_type=config["worker_instance_type"],
         nebius_gpu=capacity.get("nebius_gpu", False),
+        nebius_gpu_type=(config.get("nebius", {}).get("gpu") or {}).get("type", "L40S"),
         build_worker_ami=tf.get("build_worker_ami", True),
     )
     if capacity != expected_capacity or (
@@ -125,6 +132,10 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
             raise ValueError("R7 needs its frozen fixture client and GPU runtime profile")
         if plan["artifacts"]["gpu-profile.json"] != config["nebius"]["gpu_profile_sha256"]:
             raise ValueError("R7 runtime profile differs from its frozen artifact")
+        gpu_type = config["nebius"]["gpu"]["type"].lower()
+        profile = ROOT / f"infra/worker-ami/gpu/{gpu_type}.json"
+        if plan["artifacts"]["gpu-profile.json"] != digest(profile):
+            raise ValueError("R7 runtime profile differs from the selected GPU profile")
     expected_fixtures = set(TRANSPORTS) | (
         {"gpu_echo", "speaches", "http_llm"} if capacity.get("nebius_gpu") else set()
     )
@@ -147,7 +158,10 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
                 descriptor != {"image": fixture["remote_image"]}
                 or spec.get("image") != fixture["remote_image"]
                 or not re.fullmatch(r"[a-z0-9./_-]+@sha256:[0-9a-f]{64}", fixture["remote_image"])
-                or spec.get("gpu") != {"type": "L40S", "count": 1}
+                or spec.get("gpu") != config["nebius"]["gpu"]
+                or spec.get("placement") != {
+                    "providers": ["nebius"], "gpu_types": [config["nebius"]["gpu"]["type"]]
+                }
             ):
                 raise ValueError(
                     "remote image/spec/descriptor must name the same pinned GPU fixture"
@@ -416,10 +430,9 @@ class StagingRun(Run):
     def capture_worker_evidence(self):
         """Write the Nebius worker's provider-side evidence into the run directory (R7).
 
-        Called after a GPU workload fails and before teardown deletes the worker: the
-        2026-11-23 retry lost its only chance to see why the worker never enrolled. The
-        evidence carries IDs and states plus best-effort serial consoles; console output
-        can contain enrollment material, so the file is run evidence, never a report.
+        Capture after a GPU workload fails and before suite teardown. The private file
+        contains provider states, asynchronous operation outcomes and best-effort logs.
+        Worker logs can contain enrollment material.
         """
         state = {}
         if self.nebius_state_path.exists():

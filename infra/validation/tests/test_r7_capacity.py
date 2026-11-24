@@ -68,6 +68,18 @@ def test_r7_catalog_contains_only_the_exact_gpu_placement():
     assert p["max_allocations"] == 1
 
 
+def test_h100_catalog_and_capacity_pin_the_exact_same_nebius_shape():
+    gpu = {"type": "H100", "count": 1}
+    nebius = {**l40s(), "platform": "gpu-h100-sxm", "preset": "1gpu-16vcpu-200gb", "gpu": gpu}
+    catalog = sn.fleet_catalog(aws=None, nebius=nebius, **WORKER)
+    assert sn.profile_names(catalog) == ["nebius-h100"]
+    assert catalog["profiles"][0]["config"]["gpu"] == gpu
+    assert set(sn.placement_table({"nebius": nebius, "worker_hourly_cost_micros": 1})) == {"nebius-h100"}
+    capacity = resolve(window="w1", nebius_gpu=True, nebius_gpu_type="H100")
+    assert capacity["nebius_h100_count"] == 1
+    assert capacity["required_p_family_vcpus"] == 0
+
+
 @pytest.mark.parametrize(
     "change",
     [

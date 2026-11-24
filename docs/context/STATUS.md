@@ -1,5 +1,28 @@
 # Implementation and evidence snapshot
 
+**R7 H100 fast iteration blocked at worker bootstrap, 2026-11-24.** The bake passed on a
+real H100 with verified temporary cleanup. Suite `s5-20261124-1631-9e20` passed infrastructure,
+role startup and Auth0, then stopped before GPU Echo could serve. Serial logs show cloud-init
+invoked the worker script and received `Permission denied`. A locally tested launch patch is
+staged. The failed test app is suspended and the staging environment remains registered for
+manual teardown.
+[Bake and suite record](../verification/r7-nebius-capacity-20261124.md) ·
+[Fast-iteration plan](../plan/22-r7-fast-iteration.md).
+
+**R7 H100 packet prepared, 2026-11-24.** The user selected one H100 in `eu-north1`.
+Quota and capacity advice support the placement. Offline validation, simulated freeze,
+fixture image proofs and the staging account check passed. The hardware bake and hosted
+suite are pending approval of their $30 combined reservation.
+[H100 packet and checks](../verification/r7-nebius-capacity-20261124.md).
+
+**R7 blocked on Nebius scheduling, 2026-11-24.** Both counted runs passed role startup,
+then the exact `eu-north1` L40S preset failed its asynchronous VM create with
+`NotEnoughResources`. The provider operation finished before cleanup began. The tenant's
+read-only resource advice still rates on-demand availability low for that preset. The
+staging harness now preserves VM operation history in the failure capture where the VM
+is visible to inventory. R7 remains unqualified, with 2 of 3 counted attempts consumed
+and the remaining attempt canceled. [Provider evidence and local verification](../verification/r7-nebius-capacity-20261124.md).
+
 **Faster R7 startup, 2026-11-23.** New R7 plans omit the AWS CPU worker builder
 and AMI, stage independent roles in parallel, and expose single-placement
 Nebius permission denials to the slot wait. Mocked Terraform, simulated freeze,

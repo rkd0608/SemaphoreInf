@@ -87,6 +87,19 @@ def test_operator_calls_go_through_the_api_host_allowlist(staging):
     assert json.loads(calls[1][4]) == {"app": "a", "max_held": 1}
 
 
+def test_attach_reuses_its_own_organization_and_retains_prior_attempt(staging, monkeypatch):
+    staging.reuse_session = True
+    monkeypatch.setattr(staging, "api", lambda *args: [
+        {"name": "other-run", "id": "other"}, {"name": staging.run_id, "id": "original"},
+    ])
+    monkeypatch.setattr(staging, "sign_in", lambda: pytest.fail("valid session was discarded"))
+    suite = workloads.Suite(staging)
+    assert suite.organization() == "original"
+    original = workloads.Run(suite, "gpu-echo", {})
+    resumed = workloads.Run(suite, "gpu-echo", {})
+    assert resumed.dir != original.dir and resumed.app != original.app
+
+
 def test_controller_failure_snapshot_preserves_provider_denial(staging):
     denied = 'level=WARN msg="nebius worker create failed" error="PermissionDenied"'
 

@@ -27,6 +27,7 @@ def resolve(
     worker_type=None,
     worker_count=None,
     nebius_gpu=False,
+    nebius_gpu_type="L40S",
     build_worker_ami=None,
 ):
     """Compute peak vCPUs per quota family with a builder-before-workers schedule."""
@@ -40,7 +41,9 @@ def resolve(
     if worker_count is None:
         worker_count = 1 if nebius_gpu else (2 if window in ("w1", "w3") else 1)
     if nebius_gpu and (window != "w1" or worker_count != 1 or worker_type not in CPU_TYPES):
-        raise ValueError("R7 uses one Nebius L40S and a W1 CPU control plane")
+        raise ValueError("R7 uses one Nebius GPU and a W1 CPU control plane")
+    if nebius_gpu and nebius_gpu_type not in ("L40S", "H100"):
+        raise ValueError("unsupported R7 GPU type")
     if build_worker_ami is None:
         build_worker_ami = not nebius_gpu
     if type(build_worker_ami) is not bool or (not build_worker_ami and not nebius_gpu):
@@ -71,7 +74,7 @@ def resolve(
         "builder_instance_type": builder_type,
         "worker_instance_type": worker_type,
         "peak_worker_count": worker_count,
-        **({"nebius_gpu": True, "nebius_l40s_count": 1} if nebius_gpu else {}),
+        **({"nebius_gpu": True, f"nebius_{nebius_gpu_type.lower()}_count": 1} if nebius_gpu else {}),
         **({"build_worker_ami": False} if not build_worker_ami else {}),
     }
 
@@ -86,7 +89,7 @@ def capacity_args(parser):
     parser.add_argument("--worker-type", choices=(*CPU_TYPES, H100_TYPE))
     parser.add_argument("--worker-count", type=int)
     parser.add_argument(
-        "--nebius-gpu", action="store_true", help="R7: one Nebius L40S, AWS CPU services only"
+        "--nebius-gpu", action="store_true", help="R7: one Nebius GPU, AWS CPU services only"
     )
 
 

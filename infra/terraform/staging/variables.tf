@@ -25,6 +25,12 @@ variable "run_id" {
   type = string
 }
 
+variable "nebius_worker_ingress" {
+  type        = bool
+  default     = false
+  description = "Enable the dedicated authenticated worker API listener for Nebius GPU staging."
+}
+
 variable "public_zone_id" {
   type = string
 }

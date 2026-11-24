@@ -42,7 +42,7 @@ func ProveChallenge(credential string, q appdir.WorkerChallenge) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// UserData renders the boot script. It carries the allocation's launch credential, readable by
+// UserData renders cloud-config for the boot script. It carries the launch credential, readable by
 // the VM and by holders of instance-read permission in the platform's project; the credential
 // proves only this allocation, and enrollment rechecks the VM through the Nebius API.
 func (l *Launcher) UserData(allocation string) (string, error) {
@@ -63,10 +63,13 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 		gpuCheck = fmt.Sprintf("echo '%s  %s' | sha256sum -c - >/dev/null\n", p.GPUProfileSHA256, p.GPUProfilePath)
 		gpuArgs = fmt.Sprintf(" --gpu-profile '%s'", p.GPUProfilePath)
 	}
-	return fmt.Sprintf(`#!/bin/sh
+	script := fmt.Sprintf(`#!/bin/sh
 # SemaphoreInf prepared worker bootstrap (Nebius).
 set -eu
 umask 077
+echo 'semaphore worker bootstrap: started'
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "semaphore worker bootstrap: failed ($rc)" >&2; fi' 0
+rm -f -- "$0"
 agent='%s'
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
 %sinstall -d -m 0700 /var/lib/semaphore/artifacts /run/semaphore
@@ -76,7 +79,12 @@ SEMA_API_URL='%s' SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE=/run/semaphore/launch-crede
   --enroll-timeout 6m \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s
-`, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs), nil
+`, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs)
+	const path = "/run/semaphore/worker-bootstrap"
+	return "#cloud-config\nwrite_files:\n  - path: " + path + "\n" +
+		"    owner: root:root\n    permissions: '0700'\n    content: |\n      " +
+		strings.ReplaceAll(strings.TrimSuffix(script, "\n"), "\n", "\n      ") +
+		"\nruncmd:\n  - [" + path + "]\n", nil
 }
 
 // IdentityVerifier checks a worker's proof and inspects its VM independently.

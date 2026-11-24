@@ -12,6 +12,7 @@ from an empty fleet. A failed workload is recorded and the suite continues.
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -179,8 +180,13 @@ class Suite:
     def organization(self):
         """Sign in through the hosted identity provider once, then create the organization."""
         if self.org is None:
-            self.sign_in()
-            self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
+            if getattr(self.stack, "reuse_session", False):
+                self.org = self.stack.existing_organization()
+                self.signed_in_at = self.clock()
+            else:
+                self.sign_in()
+            if self.org is None:
+                self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
         return self.org
 
     def extra_organization(self, label):
@@ -209,9 +215,15 @@ class Run:
         self.suite, self.stack, self.name, self.outcome = suite, suite.stack, name, outcome
         suffix = "" if attempt == 1 else f"-attempt{attempt}"
         self.dir = self.stack.dir / f"{name}{suffix}"
+        resume = ""
+        if getattr(self.stack, "reuse_session", False) and self.dir.exists():
+            resume = secrets.token_hex(4)
+            self.dir = self.stack.dir / f"{name}{suffix}-resume-{resume}"
         self.dir.mkdir(exist_ok=True)
         base = re.sub(r"[^a-z0-9]", "", name) or "app"
         self.app = app or (base[:20] if attempt == 1 else f"{base[:18]}r{attempt}")
+        if resume and app is None:
+            self.app = f"{base[:11]}r{resume}"
         self.keys, self._org = {}, org
         self.kind = "websocket"
         self.fixture = None
@@ -397,6 +409,8 @@ class Run:
                     f"{self.app} cannot be placed: {blocked['reason']}"
                     + self.copy_failure_detail(blocked["reason"])
                 )
+            if hasattr(self.stack, "observe_worker_boot") and self.name in GPU_WORKLOADS:
+                self.stack.observe_worker_boot(status, self.dir)
             if status.get("available_slots", 0) >= slots:
                 return status
             if time.monotonic() > deadline:
@@ -1828,7 +1842,7 @@ MORE_FAULTS = [
 ]
 
 
-def run_suite(stack, names, outcome):
+def run_suite(stack, names, outcome, *, keep_on_failure=False):
     """Run each named workload in order behind one sign-in; fill outcome in place.
 
     Before each workload the operator's connection is checked: while the API or the cloud is
@@ -1850,7 +1864,7 @@ def run_suite(stack, names, outcome):
             log(f"workload {name} skipped: {reason}")
             continue
         result.update(prepare_workload(stack))
-        run_workload(suite, stack, name, result, attempt=1)
+        run_workload(suite, stack, name, result, attempt=1, keep_on_failure=keep_on_failure)
         if name in GPU_WORKLOADS and result["status"] != "complete":
             outcome["aborted_after"] = name
             break
@@ -1906,7 +1920,7 @@ def connection_failure(stack, result):
     return stack.online() is not None or connectivity_error(text) or credentials_expired(text)
 
 
-def run_workload(suite, stack, name, result, *, attempt):
+def run_workload(suite, stack, name, result, *, attempt, keep_on_failure=False):
     """Run one workload attempt into result, with its report and release."""
     from report import write_report
     from resilience import OfflineTooLong
@@ -1951,12 +1965,17 @@ def run_workload(suite, stack, name, result, *, attempt):
                     result["report"] = write_report(stack, result, run.dir, name)
                 except Exception as error:
                     result["report_error"] = f"{type(error).__name__}: {error}"
-            try:
-                run.release()
-            except Exception as error:
-                result["release_error"] = f"{type(error).__name__}: {error}"
-                if name in GPU_WORKLOADS:
-                    result["status"] = "failed"
+            preserve = (
+                keep_on_failure and name in GPU_WORKLOADS
+                and result["status"] in ("failed", "interrupted")
+            )
+            if not preserve:
+                try:
+                    run.release()
+                except Exception as error:
+                    result["release_error"] = f"{type(error).__name__}: {error}"
+                    if name in GPU_WORKLOADS:
+                        result["status"] = "failed"
     log(f"workload {name} {result['status']}")
 
 

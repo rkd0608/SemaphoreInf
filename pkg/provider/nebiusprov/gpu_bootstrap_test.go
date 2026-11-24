@@ -1,11 +1,59 @@
 package nebiusprov
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"go.yaml.in/yaml/v3"
 )
+
+func TestCloudConfigRunsThePinnedAgent(t *testing.T) {
+	dir := t.TempDir()
+	p := fakeProfile()
+	p.AgentPath = filepath.Join(dir, "agent")
+	agent := []byte("#!/bin/sh\n[ \"$1\" = prepared-worker ] && [ \"$2\" = --enroll-self ] && echo test-agent-started\n")
+	if err := os.WriteFile(p.AgentPath, agent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.AgentSHA256 = fmt.Sprintf("%x", sha256.Sum256(agent))
+	l := &Launcher{profile: p, launchKey: fakeLaunchKey}
+	data, err := l.UserData("cluster-a-0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		WriteFiles []struct{ Path, Owner, Permissions, Content string } `yaml:"write_files"`
+		RunCmd     [][]string                                           `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(data, "#cloud-config\n") || len(config.WriteFiles) != 1 || len(config.RunCmd) != 1 {
+		t.Fatal("expected one cloud-config file and launch command")
+	}
+	file := config.WriteFiles[0]
+	if file.Owner != "root:root" || file.Permissions != "0700" || len(config.RunCmd[0]) != 1 || config.RunCmd[0][0] != file.Path {
+		t.Fatal("worker script must be private and run explicitly")
+	}
+	script := strings.NewReplacer("/var/lib/semaphore", filepath.Join(dir, "var"), "/run/semaphore", filepath.Join(dir, "run")).Replace(file.Content)
+	bootstrap := filepath.Join(dir, "bootstrap")
+	if err := os.WriteFile(bootstrap, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(bootstrap).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "test-agent-started") {
+		t.Fatalf("bootstrap did not invoke the pinned worker: %v", err)
+	}
+	if _, err := os.Stat(bootstrap); !os.IsNotExist(err) {
+		t.Fatal("bootstrap script still exists after launch")
+	}
+}
 
 func TestGPUUserDataPinsRuntimeProfileBeforeEnrollment(t *testing.T) {
 	p := fakeProfile()

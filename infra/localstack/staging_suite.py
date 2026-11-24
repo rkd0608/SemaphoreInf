@@ -217,7 +217,7 @@ def main():
             attached.update(attach(runner, staging, mine[0], plan))
             if names:
                 attached["leftovers"] = staging.release_leftovers()
-        run_suite(staging, names, outcome)
+        run_suite(staging, names, outcome, keep_on_failure=args.keep_on_failure)
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
     except OfflineTooLong as error:
@@ -348,6 +348,7 @@ def attach(runner, staging, registration, plan):
     # The run is up: from here on, teardown owns everything, even if resuming fails.
     runner.apply_started = True
     staging.started = True
+    staging.reuse_session = True
     set_aside_proofs(runner.work)
     runner.outputs = {k: v["value"] for k, v in json.loads(runner.tf("output", "-json")).items()}
     deadline = datetime.fromisoformat(registration["deadline"])

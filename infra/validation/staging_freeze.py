@@ -42,7 +42,8 @@ def freeze(
     region, account = config["region"], config["account_id"]
     if region != "us-east-1":
         raise ValueError("this rehearsal packet uses the supplied us-east-1 staging region")
-    capacity = resolve(window="w1" if suite else "w0", **capacity_options)
+    gpu_type = ((nebius or {}).get("gpu") or {}).get("type", "L40S")
+    capacity = resolve(window="w1" if suite else "w0", nebius_gpu_type=gpu_type, **capacity_options)
     if bool(capacity.get("nebius_gpu")) != bool(nebius and nebius.get("gpu")):
         if capacity.get("nebius_gpu") or (nebius and nebius.get("gpu")):
             raise ValueError("R7 GPU capacity and the Nebius GPU profile must be selected together")
@@ -180,6 +181,7 @@ def freeze(
         "turn_hostname": config["turn_hostname"],
         "api_hostname": config["api_hostname"],
         "relay_ami": ami,
+        **({"nebius_worker_ingress": True} if capacity.get("nebius_gpu") else {}),
         **({"build_worker_ami": False} if not build_worker_ami else {}),
         **{
             key: capacity[key]
@@ -228,10 +230,13 @@ def freeze(
         if digest(path) != sha256:
             raise ValueError(f"built source drift: {name}")
         paths.add(path)
+    hours = 4 if suite else 3
+    if capacity.get("nebius_h100_count"):
+        hours = 2
     plan = {
         **release,
         "kind": "aws-staging-suite" if suite else "aws-staging-w0",
-        "max_wall_clock_s": (4 if suite else 3) * 3600,
+        "max_wall_clock_s": hours * 3600,
         "inputs": inputs,
         "sources": {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)},
     }

@@ -174,6 +174,64 @@ resource "aws_lb_listener_rule" "sessions" {
   }
 }
 
+locals {
+  nebius_worker_port = 8443
+  # These are the POST routes used by the prepared worker. Claim/redeem use allocation
+  # proofs and subsequent requests use worker credentials. Operator routes are excluded.
+  nebius_worker_paths = chunklist(concat(
+    [for action in ["claim", "redeem", "join", "artifacts", "artifacts/verified"] :
+      "/v1/worker-enrollment/*/${action}"
+    ],
+    [for action in [
+      "renew", "leave", "replicas", "claim", "transition", "gpu_sample", "log_batch", "logs",
+      "startup_phase", "recycle_phase", "recycle_failure", "image_identity", "startup_failure",
+      "retire", "stopped", "reaped", "secrets",
+    ] : "/v1/agent/${action}"],
+  ), 3)
+}
+
+resource "aws_vpc_security_group_ingress_rule" "nebius_worker_https" {
+  count             = var.nebius_worker_ingress ? 1 : 0
+  security_group_id = aws_security_group.edge["public"].id
+  # Workers receive an ephemeral public IP on launch. Only the worker listener is reachable.
+  cidr_ipv4   = "0.0.0.0/0"
+  ip_protocol = "tcp"
+  from_port   = local.nebius_worker_port
+  to_port     = local.nebius_worker_port
+}
+
+resource "aws_lb_listener" "nebius_worker" {
+  count             = var.nebius_worker_ingress ? 1 : 0
+  load_balancer_arn = aws_lb.api["public"].arn
+  port              = local.nebius_worker_port
+  protocol          = "HTTPS"
+  ssl_policy        = aws_lb_listener.api["public"].ssl_policy
+  certificate_arn   = aws_acm_certificate_validation.api.certificate_arn
+  default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      status_code  = "404"
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "nebius_worker" {
+  for_each     = var.nebius_worker_ingress ? { for i, paths in local.nebius_worker_paths : tostring(i) => paths } : {}
+  listener_arn = aws_lb_listener.nebius_worker[0].arn
+  priority     = tonumber(each.key) + 1
+  condition {
+    http_request_method { values = ["POST"] }
+  }
+  condition {
+    path_pattern { values = each.value }
+  }
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.service["public-api"].arn
+  }
+}
+
 resource "aws_route53_zone" "api_private" {
   name = var.api_hostname
   vpc {

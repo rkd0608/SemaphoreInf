@@ -34,16 +34,16 @@ def manifest(source):
     }
 
 
-def fixture_specs(sources):
+def fixture_specs(sources, gpu_type="L40S"):
     """Exact GPU specs for the three independent customer fixture protocols."""
     echo = json.loads((ROOT / "apps/examples/echo.json").read_text())
     common = {
-        "gpu": {"type": "L40S", "count": 1},
+        "gpu": {"type": gpu_type, "count": 1},
         "sessions_per_replica": 1,
         "session": {"idle_timeout_s": 120, "max_duration_s": 180},
         "scaling": {"min_warm": 1, "max_replicas": 1},
         "recycle": "restart_after_session",
-        "placement": {"providers": ["nebius"], "gpu_types": ["L40S"]},
+        "placement": {"providers": ["nebius"], "gpu_types": [gpu_type]},
     }
     gpu = {
         **echo,
@@ -172,7 +172,7 @@ def download_model(client, source, model):
     return observations
 
 
-def pack(base, output):
+def pack(base, output, *, gpu_type="L40S"):
     """Fresh packet; retain the CPU fixtures unchanged, rebuild every executable from source."""
     output.mkdir(mode=0o700)
     release = json.loads((base / "release.json").read_text())
@@ -203,14 +203,19 @@ def pack(base, output):
     (output / "model-manifest.json").write_text(
         json.dumps({"models": MODELS, "files": weights}, indent=2) + "\n"
     )
-    return finish_packet(output, release, sources)
+    return finish_packet(output, release, sources, gpu_type=gpu_type)
 
 
-def refresh(base, output):
+def refresh(base, output, *, gpu_type="L40S", reuse_binaries=False):
     """Create a new candidate after a source fix, retaining verified model bytes unchanged."""
     release = json.loads((base / "release.json").read_text())
     if json.loads((base / "model-manifest.json").read_text())["models"] != MODELS:
         raise ValueError("reuse requires the same pinned model revisions and runtime images")
+    if reuse_binaries and (
+        not release.get("source_provenance")
+        or any(digest(ROOT / path) != expected for path, expected in release["source_provenance"].items())
+    ):
+        raise ValueError("executable reuse requires matching source provenance")
     output.mkdir(mode=0o700)
     for name, expected in release["artifacts"].items():
         source, target = base / name, output / name
@@ -218,28 +223,32 @@ def refresh(base, output):
             raise ValueError("candidate reuse has artifact drift")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
+        if reuse_binaries and name in ("sema-cli", "sema-linux", "r7-probe"):
+            shutil.copymode(source, target)
     sources = {kind: output / "bundles" / kind for kind in ("gpu_echo", "speaches", "http_llm")}
-    return finish_packet(output, release, sources)
+    return finish_packet(output, release, sources, gpu_type=gpu_type, reuse_binaries=reuse_binaries)
 
 
-def finish_packet(output, release, sources):
+def finish_packet(output, release, sources, *, gpu_type, reuse_binaries=False):
     """Build executables last, validate specs, then freeze artifacts and source provenance."""
     host = {**os.environ, "GOOS": "", "GOARCH": "", "CGO_ENABLED": "0"}
     linux = {**host, "GOOS": "linux", "GOARCH": "amd64"}
-    for filename, package, tags, env in (
+    builds = (
         ("sema-cli", "./cmd/sema-app", "", host),
         ("sema-linux", "./cmd/sema-app", "console", linux),
         ("r7-probe", "./apps/fixtures/r7-client", "", host),
-    ):
+    )
+    for filename, package, tags, env in (() if reuse_binaries else builds):
         target = output / filename
         target.unlink(missing_ok=True)
         subprocess.run(go_build(target, package, tags), cwd=ROOT, env=env, check=True, timeout=240)
     release["files"]["r7_probe"] = "r7-probe"
-    shutil.copyfile(ROOT / "infra/worker-ami/gpu/l40s.json", output / "gpu-profile.json")
+    gpu_profile = f"infra/worker-ami/gpu/{gpu_type.lower()}.json"
+    shutil.copyfile(ROOT / gpu_profile, output / "gpu-profile.json")
     shutil.copyfile(
         ROOT / "infra/validation/fixtures/s5_moshi_speech.pcm.gz", output / "speech.pcm.gz"
     )
-    for kind, spec in fixture_specs(sources).items():
+    for kind, spec in fixture_specs(sources, gpu_type).items():
         spec_name = kind + "-spec.json"
         (output / spec_name).write_text(json.dumps(spec, indent=2) + "\n")
         subprocess.run(
@@ -274,7 +283,7 @@ def finish_packet(output, release, sources):
                 "go.sum",
                 "apps/fixtures/r7-models.json",
                 "apps/fixtures/gpu-echo/server.py",
-                "infra/worker-ami/gpu/l40s.json",
+                gpu_profile,
             )
         }
     )
@@ -290,5 +299,12 @@ if __name__ == "__main__":
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--reuse-models", action="store_true")
+    parser.add_argument("--reuse-binaries", action="store_true")
+    parser.add_argument("--gpu-type", choices=("L40S", "H100"), default="L40S")
     args = parser.parse_args()
-    (refresh if args.reuse_models else pack)(args.base.resolve(), args.out.resolve())
+    if args.reuse_models:
+        refresh(args.base.resolve(), args.out.resolve(), gpu_type=args.gpu_type, reuse_binaries=args.reuse_binaries)
+    elif args.reuse_binaries:
+        parser.error("--reuse-binaries requires --reuse-models")
+    else:
+        pack(args.base.resolve(), args.out.resolve(), gpu_type=args.gpu_type)

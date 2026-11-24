@@ -916,6 +916,13 @@ def _worker_evidence_run(frozen, instances):
             return {"items": instances}
         if args[:2] == ("compute", "disk") and args[2] == "list":
             return {"items": []}
+        if args[:4] == ("compute", "instance", "operation", "list"):
+            assert args[4:] == ("--resource-id", "instance-1", "--all")
+            return {"operations": [{
+                "id": "create-1",
+                "description": "Create Instance",
+                "status": {"code": 8, "details": [{"code": "NotEnoughResources"}]},
+            }]}
         if args[:3] == ("compute", "instance", "logs"):
             return "agent boot log: enrolling"
         if args[:3] == ("vpc", "security-group", "get"):
@@ -946,9 +953,46 @@ def test_capture_worker_evidence_keeps_provider_state(frozen, monkeypatch):
     run.capture_worker_evidence()
     evidence = json.loads((run.work / "worker-evidence.json").read_text())
     assert evidence["instances"] == [{"id": "instance-1", "name": "worker", "status": "READY"}]
+    assert evidence["instance_operations"]["instance-1"][0]["status"] == {
+        "code": 8, "details": [{"code": "NotEnoughResources"}],
+    }
     assert evidence["serial_console"]["instance-1"] == "agent boot log: enrolling"
     assert evidence["group"] == {"id": "group-1", "exists": True}
     assert "do not share" in evidence["warning"]
+
+
+def test_capture_worker_evidence_keeps_logs_when_operations_are_unavailable(frozen, monkeypatch):
+    run, _ = _worker_evidence_run(frozen, [])
+    _, fake_cli = _worker_evidence_run(frozen, [_run_instance(run)])
+
+    def unavailable_operations(*args, **kwargs):
+        if args[:4] == ("compute", "instance", "operation", "list"):
+            raise staging_nebius.NebiusNotFound("instance history unavailable")
+        return fake_cli(*args, **kwargs)
+
+    monkeypatch.setattr(staging_nebius, "nebius_cli", unavailable_operations)
+    run.capture_worker_evidence()
+    evidence = json.loads((run.work / "worker-evidence.json").read_text())
+    assert evidence["instance_operations"] == {}
+    assert "instance history unavailable" in evidence["errors"][0]
+    assert evidence["serial_console"]["instance-1"] == "agent boot log: enrolling"
+
+
+def test_nebius_serial_ndjson_yields_only_safe_boot_events(monkeypatch):
+    from subprocess import CompletedProcess
+
+    raw = "\n".join(json.dumps({"line": line}) for line in (
+        "cloud-init[1687]: /var/lib/cloud/instance/scripts/runcmd: 2: /run/semaphore/worker-bootstrap: Permission denied",
+        "semaphore worker bootstrap: started",
+        "worker boot stage stage=runtime-verify status=ok",
+        "worker boot stage stage=enroll status=failed error=private detail",
+        "worker boot stage stage=enroll status=failed another message",
+    ))
+    monkeypatch.setattr(staging_nebius.subprocess, "run", lambda *args, **kwargs: CompletedProcess([], 0, raw, ""))
+    records = staging_nebius.nebius_cli("compute", "instance", "logs", "--id", "instance-1")
+    assert staging_nebius.worker_boot_events(records) == [
+        "bootstrap-invocation-denied", "bootstrap-started", "runtime-verify-ok", "enroll-failed",
+    ]
 
 
 def test_capture_worker_evidence_records_cli_errors_without_raising(frozen, monkeypatch):

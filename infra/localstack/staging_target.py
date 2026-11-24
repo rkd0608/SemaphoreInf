@@ -266,6 +266,9 @@ class StagingTarget:
         self.origin = runner.origin
         self.ca_bundle = None  # the API certificate is public (ACM)
         self.assets = runner.artifacts  # the packet's pinned fixture pack
+        self.reuse_session = False
+        self.worker_boot_poll_at = 0
+        self.worker_boot = {}
         self.max_workers = runner.inputs["capacity"]["peak_worker_count"]
         # A fleet run (R6): the controller places workers on AWS and Nebius; the ledger is read
         # per placement cluster. Only the Nebius copy placement keeps its own artifacts.
@@ -274,11 +277,7 @@ class StagingTarget:
             import staging_nebius
 
             self.placements = staging_nebius.placement_table(runner.inputs)
-            self.copy_placement = (
-                staging_nebius.L40S_PROFILE
-                if runner.inputs["nebius"].get("gpu")
-                else staging_nebius.NEBIUS_PROFILE
-            )
+            self.copy_placement = staging_nebius.placement_name(runner.inputs["nebius"])
             self.faults = type(self).faults | {caps.PLACEMENTS, caps.PLACEMENT_COPIES}
             # The fleet's usable capacity is every placement that can create workers; the AWS
             # peak alone clamped MC-06's warm pool to 2 while deploy still awaited 3 (R6).
@@ -377,6 +376,72 @@ class StagingTarget:
             # person the full window instead of abandoning them at 5m20s.
             timeout=590,
         )
+
+    def existing_organization(self):
+        """Reuse this registered run's organization through the normal CLI session."""
+        try:
+            organizations = self.api("org", "list")
+        except RuntimeError as error:
+            if not sign_in_required(error):
+                raise
+            self.sign_in()
+            organizations = self.api("org", "list")
+        return next((org["id"] for org in rows(organizations) if org.get("name") == self.run_id), None)
+
+    def observe_worker_boot(self, status, directory):
+        """Sample only the current GPU revision's VM during the slot wait."""
+        from staging_nebius import NebiusNotFound, list_run_workers, nebius_cli, worker_boot_events
+
+        if time.monotonic() < self.worker_boot_poll_at:
+            return
+        self.worker_boot_poll_at = time.monotonic() + 10
+        revision = status.get("active_revision_id")
+        allocations = {
+            row["allocation_id"] for row in (status.get("runtime") or {}).get("allocations", [])
+            if row.get("revision_id") == revision
+        }
+        if not allocations:
+            return
+        project = self.runner.inputs["nebius"]["project"]
+        try:
+            instances = list_run_workers(nebius_cli, "instance", project, self.run_id, timeout=8)
+        except (RuntimeError, ValueError, OSError, NebiusNotFound):
+            return
+        for item in instances:
+            metadata = item["metadata"]
+            name, identity = metadata.get("name"), metadata["id"]
+            if name not in allocations:
+                continue
+            state = item.get("status", {}).get("state")
+            record = self.worker_boot.setdefault(identity, {"allocation": name, "events": []})
+            events = [f"vm-{state.lower()}"] if state else []
+            if state in ("RUNNING", "STOPPING", "STOPPED", "DELETING", "ERROR"):
+                try:
+                    console = nebius_cli(
+                        "compute", "instance", "logs", "--id", identity, "--project-id", project,
+                        "--limit", "4000", "--forward", "--no-browser", timeout=8,
+                    )
+                    events.extend(worker_boot_events(console))
+                except (RuntimeError, ValueError, OSError, NebiusNotFound):
+                    pass
+            fresh = [event for event in events if event not in record["events"]]
+            if fresh:
+                from stack import log
+
+                record["events"].extend(fresh)
+                log(f"worker {identity}: {', '.join(fresh)}")
+                (directory / "worker-boot.json").write_text(json.dumps(self.worker_boot, indent=2))
+            if "bootstrap-invocation-denied" in record["events"]:
+                raise RuntimeError(f"worker {identity}: cloud-init could not invoke the bootstrap: permission denied")
+            if "bootstrap-failed" in record["events"]:
+                raise RuntimeError(f"worker {identity}: bootstrap failed before agent startup")
+            if {"cloud-config-rejected", "cloud-init-finished"} <= set(record["events"]) and (
+                "bootstrap-started" not in record["events"]
+            ):
+                raise RuntimeError(f"worker {identity}: cloud-init rejected the worker bootstrap")
+            for stage in ("runtime-verify", "http-client", "enroll"):
+                if f"{stage}-failed" in record["events"]:
+                    raise RuntimeError(f"worker {identity}: {stage} failed")
 
     def publish_image(self, kind):
         """Push the pinned fixture to the run's ECR repository and publish it."""
@@ -684,7 +749,7 @@ class StagingTarget:
         try:
             orgs = self.api("org", "list")
         except RuntimeError as error:
-            if "401" not in str(error):
+            if not sign_in_required(error):
                 raise
             self.sign_in()
             orgs = self.api("org", "list")
@@ -764,3 +829,9 @@ def rows(data):
             if isinstance(value, list):
                 return value
     return []
+
+
+def sign_in_required(error):
+    """The CLI reports both an empty local session store and an API refusal."""
+    detail = str(error)
+    return "401" in detail or "no CLI session for this origin" in detail

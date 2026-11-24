@@ -1,4 +1,4 @@
-"""Single-claim, frozen one-L40S image bake with independent run-labelled cleanup."""
+"""Single-claim, frozen one-GPU image bake with independent run-labelled cleanup."""
 
 from __future__ import annotations
 
@@ -26,19 +26,19 @@ from tools import agent_harness as harness
 
 def validate(plan):
     """Reject unpinned artifacts or a widened topology before any cloud operation."""
+    gpu_type = {"nebius-r7-l40s-image": "L40S", "nebius-r7-h100-image": "H100"}.get(plan.get("kind"))
     if (
-        plan.get("kind") != "nebius-r7-l40s-image"
+        gpu_type is None
         or plan.get("plan_sha256") != plan_digest(plan)
         or plan.get("max_instances") != 1
         or plan.get("max_wall_clock_s") != 7200
-        or plan.get("platform") != "gpu-l40s-a"
-        or plan.get("preset") != "1gpu-8vcpu-32gb"
+        or (plan.get("platform"), plan.get("preset")) != sn.R7_GPU_PRESETS[gpu_type]
         or plan.get("disk_gib") != 60
         or plan.get("region") != "eu-north1"
         or plan.get("maximum_attempts") != 1
         or plan.get("no_retries") is not True
     ):
-        raise ValueError("a frozen bounded one-L40S image plan is required")
+        raise ValueError("a frozen bounded single-GPU image plan is required")
     network = ipaddress.ip_network(plan["operator_cidr"])
     if network.version != 4 or network.prefixlen != 32:
         raise ValueError("builder SSH must be restricted to the operator IPv4 /32")
@@ -54,8 +54,8 @@ def validate(plan):
     if plan["runner"] != str(Path(__file__).resolve().relative_to(ROOT.resolve())):
         raise ValueError("the executing bake runner must be pinned")
     profile = json.loads((ROOT / plan["profile"]).read_text())
-    if profile != json.loads((ROOT / "infra/worker-ami/gpu/l40s.json").read_text()):
-        raise ValueError("bake profile differs from the accepted L40S runtime profile")
+    if profile != json.loads((ROOT / f"infra/worker-ami/gpu/{gpu_type.lower()}.json").read_text()):
+        raise ValueError("bake profile differs from the accepted GPU runtime profile")
     artifacts = json.loads((ROOT / plan["artifact_manifest"]).read_text())
     directory = Path(plan["artifact_manifest"]).parent
     for artifact in artifacts.values():
@@ -448,6 +448,7 @@ class Bake:
                 "host_inventory": host_gpu,
                 "profile_sha256": profile_sha,
                 "agent_sha256": agent_sha,
+                "gpu_type": json.loads((ROOT / p["profile"]).read_text())["gpu_type"],
             }
             self.save()
             self.command(
@@ -477,7 +478,8 @@ class Bake:
                 "--cpu-architecture",
                 "AMD64",
                 "--description",
-                "R7 L40S agent sha256:" + agent_sha + " profile sha256:" + profile_sha,
+                "R7 " + self.result["preflight"]["gpu_type"] + " agent sha256:" + agent_sha
+                + " profile sha256:" + profile_sha,
             )["metadata"]["id"]
             resources["image"] = image
             self.save()

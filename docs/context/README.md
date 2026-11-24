@@ -6,6 +6,15 @@ The [Testing 18 plan and session log](../plan/testing-18.md) tracks staging read
 stress scenarios, observations, and recordings for each attempt.
 The [architecture walkthrough](ARCHITECTURE.md) maps the platform end to end with code paths.
 
+**R7 iteration plan, 2026-11-24.** Fix the confirmed bootstrap and staging route failures,
+then use one approved staging window for a real GPU Echo smoke and the full pinned suite.
+[H100 development and qualification plan](../plan/22-r7-fast-iteration.md).
+
+**R7 GPU capacity, 2026-11-24.** Nebius operation records confirm the two counted worker
+creates timed out in scheduling with `NotEnoughResources` before VM boot. The exact
+`eu-north1` L40S preset had low on-demand availability in the subsequent read-only check.
+[Run evidence and staging capture correction](../verification/r7-nebius-capacity-20261124.md).
+
 **R7 GPU starvation signal, 2026-11-23:** run `s5-20261123-1556-a3bc` passed every
 bootstrap stage then gpu-echo starved 600 s with no replica attempted — the warm-start
 `ErrNoCapacity` path was silent on both scheduler paths. The

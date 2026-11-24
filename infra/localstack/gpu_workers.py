@@ -11,6 +11,7 @@ from pathlib import Path
 R7 = ["gpu-echo", "gpu-speaches", "gpu-http-llm"]
 TIMING_ERROR_MS = 25  # ADR-107's accepted client/gateway error bound.
 RECYCLES = 3
+GPU_RUNTIME_PROFILES = Path(__file__).resolve().parents[2] / "infra/worker-ami/gpu"
 
 
 def finite(value):
@@ -22,19 +23,28 @@ def judge(e):
     """Missing observations fail their check; simulated evidence never becomes hardware proof."""
     env = e.get("environment", "unverified")
     pre, pins, worker = e.get("preflight") or {}, e.get("pins") or {}, e.get("worker") or {}
+    gpu_type = pins.get("gpu_type", "L40S")
+    profile = (
+        json.loads((GPU_RUNTIME_PROFILES / f"{gpu_type.lower()}.json").read_text())
+        if gpu_type in ("L40S", "H100")
+        else None
+    )
+    exact_placement = profile and e.get("catalog_placement") == f"nebius-{gpu_type.lower()}"
     devices = (worker.get("gpu") or {}).get("gpus") or []
     p1 = bool(
-        pre.get("passed") is True
+        exact_placement
+        and pre.get("passed") is True
+        and pre.get("gpu_type", "L40S") == gpu_type
         and pre.get("gpu_uuid")
         and pre.get("gpu_uuid") == pre.get("cdi_uuid")
         and all(
             pre.get(k) and pre.get(k) == pins.get(k)
             for k in ("profile_sha256", "agent_sha256", "image_id")
         )
-        and e.get("catalog_placement") == "nebius-l40s"
         and len(devices) == 1
-        and devices[0].get("name") == "NVIDIA L40S"
-        and devices[0].get("mem_total_mib", 0) >= 46000
+        and devices[0].get("name") == profile["gpu_name"]
+        and finite(devices[0].get("mem_total_mib"))
+        and devices[0]["mem_total_mib"] >= profile["minimum_memory_mib"]
     )
     speech = e.get("speech") or {}
     idle, busy = speech.get("gpu_before") or {}, speech.get("gpu_during") or {}
@@ -52,7 +62,7 @@ def judge(e):
         and busy["mem_used_mib"] >= idle["mem_used_mib"] + 128
         and finite(busy.get("util_pct"))
         and 0 <= busy["util_pct"] <= 100
-        and e.get("catalog_placement") == "nebius-l40s"
+        and exact_placement
     )
     cycles = e.get("cycles") or []
     p3 = len(cycles) == RECYCLES
@@ -87,16 +97,20 @@ def judge(e):
 def r7_requirement(inputs):
     """R7 may not fall back to CPU, AWS GPU or an unqualified image."""
     n = inputs.get("nebius") or {}
-    if not inputs.get("capacity", {}).get("nebius_gpu") or n.get("gpu") != {
-        "type": "L40S",
-        "count": 1,
-    }:
-        return "R7 requires the frozen one-L40S Nebius capacity/profile"
+    gpu = n.get("gpu") or {}
+    gpu_type = gpu.get("type")
+    if (
+        not inputs.get("capacity", {}).get("nebius_gpu")
+        or gpu_type not in ("L40S", "H100")
+        or gpu != {"type": gpu_type, "count": 1}
+    ):
+        return "R7 requires a frozen single-GPU Nebius capacity and profile"
     pre = inputs.get("r7_preflight") or {}
     if (
         pre.get("environment") != "real GPU"
         or pre.get("cleanup_verified") is not True
         or not pre.get("passed")
+        or pre.get("gpu_type", "L40S") != gpu_type
     ) or any(
         pre.get(k) != v
         for k, v in {
@@ -162,6 +176,7 @@ def base_evidence(run, sample):
             "profile_sha256": inputs["nebius"]["gpu_profile_sha256"],
             "agent_sha256": inputs["agent_sha256"],
             "image_id": inputs["nebius"]["image_id"],
+            "gpu_type": inputs["nebius"].get("gpu", {}).get("type", "L40S"),
         },
         "worker": sample["detail"],
         "catalog_placement": allocations[0]["placement"] if len(allocations) == 1 else None,
@@ -180,6 +195,7 @@ def finalize(run, evidence, names):
 
 def echo_lifecycle(run):
     """GPU-01/03/04: exact device gate, three visible allocations/recycles and timing pairs."""
+    from stack import log
     from workloads import Background, Journey, settle_checks
 
     run.fixture = "gpu_echo"
@@ -203,12 +219,24 @@ def echo_lifecycle(run):
         time.sleep(15)
         during = snapshot(run, reader, after=started)
         load.finish()
+        report = json.loads(Path(run.outcome["load_reports"][-1]).read_text())
+        if i == 0:
+            sessions = report.get("sessions") or []
+            echo = sessions[0] if len(sessions) == 1 else {}
+            elapsed = (echo.get("timing") or {}).get("matched_echo_ms")
+            if echo.get("outcome") != "ok" or not echo.get("session_id") or not finite(elapsed) or elapsed < 0:
+                raise RuntimeError("R7 GPU Echo smoke failed to return a measured echo")
+            run.outcome["steps"]["gpu_echo_smoke"] = {
+                "session_id": echo["session_id"],
+                "matched_echo_ms": elapsed,
+                "worker": before["worker"],
+            }
+            log("R7 GPU Echo smoke passed; continuing with the full lifecycle checks")
         ended = time.time()
         after = snapshot(run, reader, after=ended, generation=before["generation"])
         e["cycles"].append(
             {"before": before, "during": during, "after": after, "fresh_samples": True}
         )
-        report = json.loads(Path(run.outcome["load_reports"][-1]).read_text())
         for session in report["sessions"]:
             code, gateway = reader.get("/sessions/" + session.get("session_id", "missing"))
             e["timing_pairs"].append(

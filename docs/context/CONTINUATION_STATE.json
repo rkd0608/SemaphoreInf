@@ -1,13 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: handover 2b7f181c65438b79ebbae794 claimed by ses_df400b73effeWVhumhg9XwmCe4. Handover step 1 done locally: run-gate fix in dist/r7-session-20261124-fix/run_full_r7.py (prepare_run_work mirrors the bake gate: non-complete run-r7 archived whole as run-r7-failed-<ts> with a collision-safe name, only a verified-complete receipt refuses), 7 gate tests + 4 run-bundle tests green, reprepare.sh re-anchor idempotent, offline --check valid on the live 564.309999USD basis. The stale run plan blocker was resolved by user decision: plan-r7.json (024d6881...; $20 claim consumed per ledger, run-path drift check refused it) was archived byte-preserving as plan-r7-superseded-20261124-002909.json, so the launcher's designed freeze_run path re-freezes a fresh claimable plan from the verified reusable bake receipt and the current 324e1b78 pack on the operator's approved relaunch. Reviewed on opencode-go/gpt-5.6-luna: blocking findings (archive-name collision, state contradiction) fixed; should-fix items addressed (whole-dir preservation test, concurrency note). Session history: the robustness audit (77e074f) found the structural fragility (real-infra seams qualified only on first contact); three hardening programs built and committed - B-core fe9940f (boot-stage retry 2m, --enroll-timeout 6m in Nebius UserData, stage logging; targets the never_ready boot race), A-read-only 5992a6a (seam_probe: quota headroom pass 1/5, control_url unverified pending the operator's catalog value), C 471c3a6 (run_bundle generator + reprepare.sh, idempotence tested). Guards: passive-watcher exemption (8b9efbb/e41a64d), keep-gate covers partial (1003e24). Packet r7-session-20261124-fix: pack r7-assets-20261124-fix2 (agent 324e1b78 WITH B-core), bake plan cfaa0227fd8a on live 564.309999USD basis, --check valid, qualified old bake receipt (computeimage-e00kmacbv845zv35g5, agent c406dba1 pre-fix) reusable. No spend consumed by the earlier guard crash. Reservations 564.309999USD, not billed spend. safe_to_handoff true; no active jobs. RUN PROGRESS (user authorized 3 counted suite attempts; bakes and pre-infrastructure failures are free; autonomous fixes between attempts; when exhausted, fix but do not run): bake gate now matches the receipt against the current pack (freeze contract) and archives non-matching receipts; real $5 bake PASSED (image computeimage-e00yvydphmdbdepq06 with B-core agent 324e1b78, cleanup verified empty, ledger basis 569.309999USD); freeze PASSED (plan 4fc704ea...); suite refused at sys.stdin.isatty() in the agent shell - the Auth0 identity flow needs the operator's terminal. 4fc704ea is authorized but unclaimed, so the next launcher run in the USER's terminal goes straight to Auth0 prompts and then starts infrastructure: suite attempt 1 of 3. Quota used: 0/3. QUOTA CLARIFICATION (user, live): only issues during the TEST phase (workloads running) count against the 3; pre-test failures (bake, terraform/bootstrap, sign-in, freeze) are free - fix and retry without consuming quota. NIGHT SESSION (03:00-06:15 EST, agent-driven at user instruction): five pre-test attempts, quota 0/3. Fixed live: run-gate archive, bake-gate receipt matching, terraform provider caches (15.5 GiB disk reclaim, was no-space-left), turn-bootstrap ACME finalize retry, CLI sign-in window 590s. Proven working end to end: bake reuse, freeze, approve, terraform apply, role startup (TURN/API/gateways/controller). BLOCKER: the Auth0 device-approve click (ADR-098) is the person's by design - the console page requires a human session and click; two automated approaches (profile transplant, AppleScript) cannot click it. Overnight launches are doomed: each burns a fresh $20 claim at approve-time even when nothing is created. STOPPED launching until the user can click once. Attempt 3 prepared one-click (one-click-attempt3.sh). Ledger reservations ~689.31USD ceiling; billed spend minimal (envs torn down verified empty each time). No counted attempts consumed. HANDOVER PREPARED (07:5x-08:1x EST): user canceled attempt 4 - quota FINAL at 2/3 counted (both gpu-echo exited_before_ready during tests; causes unknown - the serial logs were purged at deletion before the capture fix). Attempt 3's partial env (122 AWS resources incl. RDS/NAT/EIP) destroyed via direct bridge-wrapped terraform destroy (destroy-20261124-0805.log: 121 destroyed, state empty); registration cleared; safe_to_handoff true. Disk 7.5-16 GiB free. Fixes committed tonight: run-gate archive, bake-gate matching, ACME finalize retry, sign-in window 590s, instance-logs capture (5b98b20, 2192766, 52a0d5a, 88c4055, 4c36ab1, 03d743b). The pre-test chain (bake reuse, freeze, approve, apply, role startup, Auth0 sign-in via the user's click) is proven end to end. The ONE remaining blocker: the gpu-echo worker's exit reason - attempt 3's poller/capture now grabs instance logs DURING provisioning, so the next attempt's failure - if any - carries the diagnosis.",
-  "blocker": "",
+  "status": "2026-11-24: Codex recovered the released writer for handover 51bf519238a537f861cd1a5e after its exact checkout check failed. The two counted R7 runs s5-20261124-1201-c4e2 and s5-20261124-1240-1524 passed role startup, then their Nebius Create Instance operations ended with status 8 / NotEnoughResources for the selected eu-north1 gpu-l40s-a 1gpu-8vcpu-32gb preset before Delete Instance was issued. The exited_before_ready label described an allocation with no enrolled replica. Both runs have verified-empty teardown receipts. The earlier booted-worker never_ready case is unresolved and distinct. Exact-profile resource advice at 09:28 EST reported fresh on-demand availability LOW (limit 8) and reserved LIMIT_REACHED. Updated failure capture records operation histories for listed workers; local staging tests 58 passed, 1 skipped. No new run or reservation. The handover records 2/3 counted attempts used and the remaining attempt canceled. The currently saved dcfc0ad4 run plan is already claimed; retained real-device bake computeimage-e00yvydphmdbdepq06 passed and verified temporary cleanup. Prior launcher and pre-test history is available in immutable handover 51bf519238a537f861cd1a5e. Follow-up 09:35 EST: tenant and project L40S quota each 8 with 0.00% usage; tenant/project VM count limits 2/10 at 0.00%; no project VMs and no tenant capacity blocks. Exact preset on-demand advice LOW with no positive available count. Retained bake image READY, matched for reuse; three public fixture proofs and offline launcher check pass. Refreshed packet 4be3a5be and preserved the consumed dcfc0ad4 suite plan; no suite started. At 09:38 EST, the complete advisor had all eight listed L40S presets LOW. A same-region single H100 (gpu-h100-sxm, 1gpu-16vcpu-200gb) was HIGH on fabrics 2 and 4. H100 is a possible separate target if the user chooses to change the qualification scope. At 09:42\u201309:44 EST, direct Nebius quota records confirmed H100 quota 8 at tenant scope (0% used), no separate H100 cap on the R7 project, and the single-H100 preset listed in the project. H200 also has quota and HIGH availability in eu-west1 and us-central1. H100 is the candidate with quota and HIGH availability in the existing R7 region. User selected H100 for R7. H100 packet 69a6ba16 offline-valid, three public fixture proofs pass, simulated freeze passes, focused local checks 90 passed and 1 skipped, H100 availability HIGH and image quota 2/5. AWS MCP credentials expired; the launcher credential bridge separately verified the staging account. Proposed $10 bake plus $20 suite awaits confirmation. No paid stage has started. H100 bake passed; real suite s5-20261124-1506-6744 stopped at GPU Echo never_ready after successful VM create. Teardown verified empty. Future H100 suites keep failed environments registered for explicit manual teardown. Offline launcher validation and five focused checks passed. Recovered 1791 retained H100 serial records. VM booted; cloud-init treated part-2 as YAML, rejected a string instead of a mapping, and logged no worker boot stages. Nebius launcher supplies a raw shell script to that field. Pre-destroy Terraform state also confirms the worker public IP fails the only public ALB TCP 443 rule (operator /32). No new run or code edits. Proposed bounded fast-iteration plan: fix the two confirmed causes locally, stream per-worker boot/enrollment status, run a single GPU Echo smoke inside one approved staging window, reuse valid CLI auth for retries, then continue into final R7 with verified pins. Implemented H100 boot cloud-config, dedicated worker-only TLS listener, serial progress during slot wait, first-cycle GPU Echo smoke, and legitimate CLI reuse on attach. Go suites, 7 mocked Terraform and 119 Python checks passed (1 skipped). Fresh H100 packet 4b9fb18f / agent f24bc1ce passed simulated freeze, offline launcher and all 3 registry proofs. Read-only H100 advice HIGH and image quota 3/5. The operator approved a $10 bake and a $20 suite. Bake r7img-h100-fast-1124-161738 passed real H100 preflight; temporary cleanup verified and image computeimage-e00d005hk4an8k7bxv retained. Hosted suite s5-20261124-1631-9e20 froze b3b66059 and started at 11:31 EST. Reservations now 789.309999 USD. R7 suite finished partial at 12:06 EST after infrastructure, role startup, Auth0 and successful H100 VM create. First GPU Echo worker failed direct execution in cloud-init runcmd with Permission denied at /run/semaphore/worker-bootstrap, before agent start or smoke. Controller classified never_ready. Retained AWS staging. Suspended only the failed GPU Echo app after an automatic replacement request and verified no Nebius instance or disk at 12:08:59 EST. New serial classifier passes focused Python tests. Patch to invoke private 0600 script via /bin/sh passed Go tests with a local overlay, and the Linux amd64 candidate built. No new deployment, qualification or paid claim.",
+  "blocker": "The corrected controller candidate needs a separately approved, verified staging rollout and real H100 smoke. Full H100 R7 remains unqualified. The failed stack is retained with its pinned teardown path.",
   "next_steps": [
-    "Claim this handover with a fresh session, then read the status block first: the R7 pre-test chain is proven; 2/3 counted attempts were consumed by gpu-echo exited_before_ready (worker container exits during provisioning; cause unknown - instance logs were lost pre-capture-fix).",
-    "When the user is present and ready for the 3rd counted attempt: run dist/r7-session-20261124-fix/one-click-attempt3.sh (tmux r7run6); the user signs in if asked and clicks Approve when Chrome opens (~20 min in, 10-min window). The instance-log poller (instance-log-poller.sh) must be armed BEFORE the workloads start - it grabs worker logs during provisioning.",
-    "If the worker exits again: dist/r7-session-20261124-fix/instance-logs-capture/<id>.log holds its boot/agent logs - that is the real diagnosis. Fix, then per the user's 3-attempt rule no further runs without fresh authorization.",
-    "Keep the ledger honest: consumed suite claims add $20 reservations even when nothing is created; reprepare.sh re-anchors the bake plan after every attempt; the run plan must be archived after its claim is consumed so the launcher re-freezes fresh."
+    "Keep staging registered for manual teardown when the operator asks. The failed app is suspended and Nebius worker inventory is verified empty.",
+    "If approved for another test, use a verified controller-only rollout and GPU Echo smoke in the retained window, with no hot swap under the old qualification plan. Freeze the final matching release and real-device receipt before qualification."
   ],
   "constraints": [
     "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
@@ -62,20 +60,117 @@
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
     "r7_active_prep": "All local prep and bakeB jobs resolved; no active resources. Earlier exec85713,60546,58362 are finished, not pending. Operator offline validation and simulated freeze passed and settled. Scratch /private/tmp/sema-r7 retained; broad Go final log copied into dist/r7-session-20261122/full-go-race-final.log.",
     "r7_final_pack": "dist/r7-assets-20261122-c; agent d73e7fd556ce000ec619f3c9bd663bc15148e84d1af4cc421169d77baa201c16; release artifacts and source provenance passed offline check. Final corrected bake D dist/r7-session-20261122/image-plan-d.json plan_sha256 cec99e90053ba3ea662f0ad97ddb6af6b8c00d9c803c0c86474086dae5dd9e30. One driverless Ubuntu base computeimage-e00xp676xfsp3nnn62 rv1; exact runtime manifest dist/r7-image-artifacts-a/manifest.json. Earlier a/b/c preserved, do not execute.",
-    "r7_budget": "Reservations509.309999USD, not billed spend; retry6 $20 consumed. No new paid authorization.",
-    "r7_bake_result": "dist/r7-session-20261122/bake-b/result.json fail: SCP upload600s; cleanup.verified_empty true, remaining all empty, errors[], retained_image null. Corrected transfer downloads same pinned packages directly on builder; bake-d has not started.",
-    "r7_operator_launcher": "dist/r7-session-20261122/launch-full-r7.sh and run_full_r7.py pinned by D; offline --check passed. Uses host FrameworkPython3.11 cryptography for bake and validation venv for suite, verified certifi CA, process-only test identity/Keychain + refreshable w0-console AWS CLI bridge. AWS MCP separate credentials expired. Existing Nebius CLI credentials may expire; no auth secrets in packet.",
+    "r7_budget": "729.309999 USD in recorded reservations. The handover records 2 of 3 counted tests used and the remaining test canceled. No new paid authorization.",
+    "r7_bake_result": "dist/r7-session-20261124-fix/bake/result.json records a passing real-device preflight using the pinned agent and retains computeimage-e00yvydphmdbdepq06. Temporary cleanup verified empty.",
+    "r7_operator_launcher": "dist/r7-session-20261124-fix/launch-full-r7.sh. Refreshed offline plan 4be3a5be validates and qualified bake matches. The byte-preserved dcfc0ad4 plan is archived as plan-r7-consumed-dcfc0ad48bf7.json. A later launch freezes a fresh suite plan; the operator approves costs and the Auth0 device sign-in.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
     "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Original retained image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed.",
     "r7_retry5": "dist/r7-session-20261123-retry5; bake pass, suite partial permission_denied, teardown verified; both claims consumed; image computeimage-e00sgpthhg16d48gpv retained.",
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
-    "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
+    "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch.",
+    "r7_h100_launcher": "dist/r7-session-20261124-h100/launch-full-r7.sh with assets dist/r7-assets-20261124-h100. Offline check passed and operator /32 was refreshed.",
+    "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. The work directory and exact plan remain usable for explicit manual teardown."
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "ec2-run-s5-20261124-1631-9e20",
+      "kind": "aws",
+      "owner": "01a20df1-b50d-7d43-b5e6-9047fd3d99a7",
+      "run_id": "s5-20261124-1631-9e20",
+      "provider_ids": [],
+      "deadline": "2026-11-24T18:31:39.818632+00:00",
+      "cleanup": "On user request, use the pinned plan-r7.json, dist/r7-assets-20261124-h100-fast, and run-r7 work directory with staging_suite.py --run --owner <current-owner> --attach --teardown-only through the refreshable AWS bridge. Verify AWS and Nebius listings empty before clearing this resource. The GPU Echo app is suspended."
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
+    {
+      "path": "dist/r7-session-20261124-h100-fast/next-controller-candidate/controller-candidate.json",
+      "claim": "SHA-256 for locally built Linux amd64 controller candidate. Not deployed or qualified.",
+      "sha256": "01be02fa227a398333f9f4fa6dc16301aa648b228e306ef13356be31987d2af8"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/next-controller-candidate/bootstrap-via-shell.patch",
+      "claim": "Locally tested controller patch for explicit shell invocation of a private non-executable runtime script. Source pins preserved for teardown.",
+      "sha256": "4b29e28e7a62bca2933e8ebb463b6c4d7fd9510fc36dd57c091f72a8a8c409d2"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/after-suspension-inventory.json",
+      "claim": "Direct all-page Nebius inventory showed no run worker VM or disk following suspension.",
+      "sha256": "d0ae92a2d634c2bb5a4c4f813238c19a8b290d05eed4355ee404f7129964cb66"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/app-suspension.json",
+      "claim": "The failed app revision is suspended and shows no open sessions, ready replicas or starting replicas.",
+      "sha256": "efd9f76d8c8991de1eceaa551562a74effda014058d80e71ef7d259bc6704140"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/bootstrap-invocation-evidence.json",
+      "claim": "Nebius Create Instance succeeded. Cloud-init runcmd reported Permission denied executing the runtime bootstrap before enrollment.",
+      "sha256": "69e5a7eb3307ee662c99f65b1a68e5a14e403affaa5c044cfb8374c6831a0c5a"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/run-r7/result.json",
+      "claim": "Finishes partial at GPU Echo with never_ready. Image, infrastructure and role startup passed. Environment kept for manual teardown.",
+      "sha256": "c78d0f24166a9ad6f157136992f149510b74b2138f61634ba86e4be997dc93ae"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/plan-r7.json",
+      "claim": "Real hosted R7 plan b3b66059 frozen from the new passed H100 receipt and claimed for the suite.",
+      "sha256": "671f41979b57fd1954fbe29a4a3e6ad5d1ef4b67fd1f6be5780faf665261ca72"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/bake/result.json",
+      "claim": "New H100 image bake passed on hardware with matching host/CDI UUIDs and verified temporary cleanup.",
+      "sha256": "b912c35d9cbb63e9cc7be7453f6244b868d23fdbe36ff98c1bed9408e675aea7"
+    },
+    {
+      "path": "infra/terraform/staging/edge.tf",
+      "sha256": "69d7253051e696d886eaee2c8c43bc0660d0e1e330c11ee8f435ea81dc2a5b25",
+      "claim": "GPU staging worker-only 8443 TLS listener with default deny and operator HTTPS unchanged."
+    },
+    {
+      "path": "pkg/provider/nebiusprov/identity.go",
+      "sha256": "12fd676ce757c5bfbf0e40613c8b9cfc5d5673408d9d98e4aece719737cf395f",
+      "claim": "Nebius cloud-config worker launch with a private executable script."
+    },
+    {
+      "path": "dist/r7-assets-20261124-h100-fast/release.json",
+      "sha256": "8ccd61ea0ec80ff66f3af636ff58a94e2e0d6983c65e4ff2ef5d8f1bd7fbcb96",
+      "claim": "Fresh H100 packet, all three public registry proofs passed."
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/image-plan.json",
+      "sha256": "df2dbccba91745e29bedb195fe8ba96a7a27fddcf532e26851c6c19ec2ec3f1f",
+      "claim": "Offline-valid H100 fast-iteration bake plan 4b9fb18f, new agent f24bc1ce."
+    },
+    {
+      "path": "docs/plan/22-r7-fast-iteration.md",
+      "sha256": "6f63bd74e9d4e27fe5e1504aa006cc105da524f2bd88cbd1aad60c60537dfbf6",
+      "claim": "Fast R7 workflow and observed first live run outcome. In-place controller deployment still needs the verified rollout path."
+    },
+    {
+      "path": "infra/worker-ami/gpu/h100.json",
+      "sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+      "claim": "Exact H100 runtime profile for the selected hardware preflight."
+    },
+    {
+      "path": "dist/r7-assets-20261124-h100/release.json",
+      "sha256": "2585c61610056e88ee2cd053b173aff9667ca51ece2761634099b2039847ea69",
+      "claim": "H100 fixture pack with pinned models, runtime file and verified executable provenance."
+    },
+    {
+      "path": "dist/r7-session-20261124-h100/image-plan.json",
+      "sha256": "8cb46721e3bde6459ccfd090b6025bc44ca391fb5474ed985b63318e57320fa5",
+      "claim": "Updated H100 packet 2440c7fe passes offline; failure retention enabled."
+    },
+    {
+      "path": "docs/verification/r7-nebius-capacity-20261124.md",
+      "sha256": "608bd0405f2a4f16b31633a50658342bbecc71d9ce12b3e84c5954a54aad5d53",
+      "claim": "H100 fast bake and suite result, confirmed bootstrap denial, retained staging and local fix."
+    },
     {
       "path": "docs/verification/local-hosted-gpu-path-20261122.md",
       "claim": "R7 step 1 local build: the hosted GPU path qualified with exact accelerator matching, attested slot layout from the preflight, GPU artifacts/secrets, and the pinned L40S freeze-candidate profile; simulated evidence only.",
@@ -199,8 +294,8 @@
     },
     {
       "path": "infra/validation/staging_boot.py",
-      "claim": "Independent staging roles overlap after prerequisites and Nebius-only roles omit EC2 worker variables.",
-      "sha256": "d96181c2a9c60d5957803ff50065bf86e67e04ea51d811b97aa5fdb6b3147b26"
+      "claim": "Staging boot ships the selected H100, L40S or CPU identity profile.",
+      "sha256": "25f6a4a79e9a0aa73d04e193a193920c548c412aa9a0f5778184df6d32dcc2d8"
     },
     {
       "path": "infra/validation/staging_evidence.py",
@@ -209,24 +304,24 @@
     },
     {
       "path": "infra/validation/staging_w0.py",
-      "claim": "Staging validation ties builder mode to capacity and boot reads optional worker AMI.",
-      "sha256": "e75022fba9cea5e7336b1c781336d64865e53a4e033f23d4beec686993ded9a5"
+      "claim": "Staging validator binds the chosen exact GPU profile, bake receipt and fixture declarations.",
+      "sha256": "95f18586e3eb3048b0b555cbe9032da334499fa2bff2a0d166a1229bf9780b2a"
     },
     {
       "path": "infra/validation/staging_freeze.py",
-      "claim": "New R7 freezes omit the AWS builder and its offering requirements.",
-      "sha256": "7a92cbbc1198986c4d899372aea8da2a02d6b980ce96013a7172092bf186ac83"
+      "claim": "Freeze derives the Nebius GPU class and limits the H100 suite to two hours.",
+      "sha256": "6967c885e2af1ad4fb4c8c66d4154e00f2c6bdcab2ec51228038b399094a738e"
     },
     {
       "path": "infra/validation/tests/test_staging_w0.py",
-      "claim": "Local staging preflight/image-diagnostic regressions and GPUcapacity refusal; reflects reviewed earlier localfix changes, not new post-failure fixes.",
-      "sha256": "19409635847e54fd831b86401debd526e5c0acf9636315843ece7204d4e86ab0"
+      "claim": "Local staging and worker evidence regressions cover the late NotEnoughResources outcome and an unavailable operation history.",
+      "sha256": "7d568bb7ad0945898cdde18444610e3a331392cb2c10c01b4784e30cc093a17d"
     },
     {
       "path": "infra/validation/staging_capacity.py",
       "note": "Parameterized CPU staging profiles and separate P-family ...",
-      "sha256": "50aee3ee6287f87f9078f513f6be30255b870621c0c158466d70085ea049596d",
-      "claim": "R7 no-builder capacity resolves 21 Standard vCPUs with retry4 controls; historical build mode remains 22."
+      "sha256": "21c6ba9366788a2dc7a9b6d6f9bd48023cea428c92a47bfa28221cf09cf0eb23",
+      "claim": "Single H100 or L40S Nebius capacity under the AWS CPU staging path."
     },
     {
       "path": "docs/adr/0113-pinned-gpu-worker-bootstrap.md",
@@ -245,8 +340,8 @@
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "Retry4 suite20 USD consumed; total464.309999 USD reservations, not billed spend; no retry authorization.",
-      "sha256": "253a904656849876988b8ae505d6f63724e7d21d642e8ca22cbd74970ef7f88a"
+      "claim": "789.309999 USD in recorded reservations after the fast-iteration H100 bake and suite claims.",
+      "sha256": "a1f4df8b15b0d8de40da60bdb3a179e26f4c28b029b9541122fa6e72bff1729a"
     },
     {
       "path": "dist/r7-session-20261122/image-plan-d.json",
@@ -285,13 +380,13 @@
     },
     {
       "path": "infra/validation/nebius_gpu_bake.py",
-      "claim": "Bounded one-L40S image bake; real preflight, independent cleanup and single claim.",
-      "sha256": "1b9544b8336af9b50569545f3b8c57c62fd3c5f91ad06662de54b0e3ff576e63"
+      "claim": "Exact H100 and L40S single-device bake validation and real device receipt.",
+      "sha256": "ef162acc45872eee1aa07470135403eb07ab9c5d2f96f5c5c525a34180b763d9"
     },
     {
       "path": "infra/localstack/gpu_workers.py",
-      "claim": "R7 executable judgments; simulated checks only until actual suite.",
-      "sha256": "ccfb5119fa4b5050c57b56a902a8de985bf618fd801c2b0e5cd6c4e3194e9100"
+      "claim": "GPU-01 through GPU-04 validate the selected exact H100 or L40S runtime and placements.",
+      "sha256": "71e07544592755ed9d5aa5ae4928aa63f1df3c12393334fa7dfff34195ced132"
     },
     {
       "path": "apps/fixtures/r7-models.json",
@@ -530,13 +625,13 @@
     },
     {
       "path": "infra/localstack/staging_target.py",
-      "claim": "R7 skips AWS CPU bake and captures controller failures.",
-      "sha256": "cd60c17720cad1bd900ce27111211a2b0ff0e70771b471cf6cd1718b60862dce"
+      "claim": "R7 hosted target resolves the frozen H100 or L40S placement.",
+      "sha256": "08fa1949dc23f5d30c82567d27e1d80f99b8291459a0fdcdf6e8fa6d4b5f2a9a"
     },
     {
       "path": "infra/validation/staging_nebius.py",
-      "claim": "Nebius-only fleet needs no AWS image and inventory checks both cluster label forms.",
-      "sha256": "05bf02ea7a80d29a621a60e90fe1c3927166d18949ad34269cf93ecf7acb3860"
+      "claim": "Exact L40S or H100 single-GPU catalog, provider operation evidence and verified cleanup.",
+      "sha256": "910a75c18e17278f3c64c6178eaf1c3f767f786de367db8d7c826bbebbd74af8"
     },
     {
       "path": "docs/verification/r7-faster-startup-and-iam-20261123.md",
@@ -640,8 +735,8 @@
     },
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
-      "claim": "Post-fix bake packet re-based on the live 539.309999USD ledger (18e2647277bc456f...); reprepare.sh regenerates basis+pins+hash after any abort; offline --check valid.",
-      "sha256": "1e3904e8c823d93582b65caf291e1dd9d69de728df3e12174a347f9d1aa342ac"
+      "claim": "Refreshed launch pins at the 729.309999 USD ledger basis. Offline validation passed; the qualified receipt is retained for bake reuse.",
+      "sha256": "352b91565a751775a741cc38e8a4d0eb2dda6f4db598d01cc9e055e6d9f938e6"
     },
     {
       "path": "dist/r7-session-20261124-fix/offline-readiness.json",

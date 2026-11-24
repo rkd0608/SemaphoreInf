@@ -84,6 +84,17 @@ def test_wrong_device_stale_samples_no_restart_empty_text_and_bad_timing_fail():
         assert not judge(e)[check]["pass"]
 
 
+def test_h100_check_requires_h100_device_placement_and_bake():
+    e = evidence()
+    e["catalog_placement"] = "nebius-h100"
+    e["pins"]["gpu_type"] = e["preflight"]["gpu_type"] = "H100"
+    assert not judge(e)["GPU-01"]["pass"]
+    e["worker"]["gpu"]["gpus"] = [{"name": "NVIDIA H100 80GB HBM3", "mem_total_mib": 81559}]
+    assert all(check["pass"] for check in judge(e).values())
+    e["preflight"]["gpu_type"] = "L40S"
+    assert not judge(e)["GPU-01"]["pass"]
+
+
 def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(tmp_path, monkeypatch):
     e = evidence()
     observations = []

@@ -93,6 +93,7 @@ func runPreparedWorker(args []string) error {
 		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "started")
 		device, err := verifyWorkerRuntimeWithRetry(context.Background(), profile)
 		if err != nil {
+			slog.Error("worker boot stage", "stage", "runtime-verify", "status", "failed", "error", err)
 			return err
 		}
 		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "ok", "gpu", device.UUID)
@@ -117,7 +118,7 @@ func runPreparedWorker(args []string) error {
 	}()
 	client, err := preparedWorkerHTTPClient(base)
 	if err != nil {
-		slog.Error("worker boot stage", "stage", "http-client", "error", err)
+		slog.Error("worker boot stage", "stage", "http-client", "status", "failed", "error", err)
 		return err
 	}
 	slog.Info("worker boot stage", "stage", "http-client", "status", "ok")
@@ -376,6 +377,7 @@ func enrollWorkerSelf(ctx context.Context, client *http.Client, base, allocation
 	for {
 		q, err := claimWorkerChallenge(ctx, client, base, allocation, prover, ref, encoded)
 		if err == nil {
+			slog.Info("worker boot stage", "stage", "claim", "status", "ok")
 			return redeemWorkerChallenge(ctx, client, base, allocation, prover, private, encoded, q)
 		}
 		slog.Info("worker claim refused; retrying", "allocation", allocation, "error", err, "retry_in", wait)

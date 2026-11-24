@@ -150,7 +150,8 @@ run "nebius_only_omits_aws_image_builder" {
   command = apply
 
   variables {
-    build_worker_ami = false
+    build_worker_ami      = false
+    nebius_worker_ingress = true
   }
 
   assert {
@@ -163,6 +164,21 @@ run "nebius_only_omits_aws_image_builder" {
       length(aws_instance.service) == 5,
     ])
     error_message = "Nebius-only staging omits the AWS builder and keeps the control-plane roles."
+  }
+
+  assert {
+    condition = alltrue([
+      one(aws_lb_listener.nebius_worker).port == 8443,
+      one(one(aws_lb_listener.nebius_worker).default_action).type == "fixed-response",
+      aws_vpc_security_group_ingress_rule.public_https.cidr_ipv4 == var.operator_cidr,
+      one(aws_vpc_security_group_ingress_rule.nebius_worker_https).from_port == 8443,
+      one(aws_vpc_security_group_ingress_rule.nebius_worker_https).to_port == 8443,
+      output.control_settings.nebius_worker_origin == "https://${var.api_hostname}:8443",
+      !contains(flatten(local.nebius_worker_paths), "/v1/agent-tokens"),
+      !contains(flatten(local.nebius_worker_paths), "/v1/worker-enrollment/*/challenge"),
+      !contains(flatten(local.nebius_worker_paths), "/v1/worker-enrollment/*/status"),
+    ])
+    error_message = "Only the default-deny worker listener accepts outside traffic, with operator routes excluded."
   }
 }
 

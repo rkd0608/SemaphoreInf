@@ -123,7 +123,7 @@ output "target_groups" {
 }
 
 output "control_settings" {
-  value = {
+  value = merge({
     api_origin     = "https://${var.api_hostname}"
     db_address     = aws_db_instance.staging.address
     db_secret_arn  = aws_db_instance.staging.master_user_secret[0].secret_arn
@@ -135,5 +135,7 @@ output "control_settings" {
     worker_port    = var.worker_ingress_port
     # The services' one outbound address (NAT): what a Nebius worker sees the gateways as (R6).
     egress_ip = aws_eip.nat.public_ip
-  }
+    }, var.nebius_worker_ingress ? {
+    nebius_worker_origin = "https://${var.api_hostname}:${local.nebius_worker_port}"
+  } : {})
 }

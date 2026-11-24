@@ -27,6 +27,11 @@ from pathlib import Path
 AWS_PROFILE = "aws-cpu"
 NEBIUS_PROFILE = "nebius-cpu"
 L40S_PROFILE = "nebius-l40s"
+H100_PROFILE = "nebius-h100"
+R7_GPU_PRESETS = {
+    "L40S": ("gpu-l40s-a", "1gpu-8vcpu-32gb"),
+    "H100": ("gpu-h100-sxm", "1gpu-16vcpu-200gb"),
+}
 # A Nebius region with no CPU quota: every create is refused at once (R6 MC-02/MC-04).
 REFUSING_PROFILE = "nebius-refusing"
 # The Nebius placement's object-store credential prefix (<prefix>_ACCESS_KEY / _SECRET_KEY).
@@ -52,6 +57,8 @@ def nebius_cli(*args, timeout=180):
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as expired:
+        if args[:3] == ("compute", "instance", "logs"):
+            raise RuntimeError("Nebius serial log query timed out") from None
         # A create can queue on provider capacity far longer than the wait; say what the
         # CLI managed to print, so a stall is diagnosable instead of a bare timeout (R7
         # 2026-11-23: two creates stalled silently at 180s).
@@ -66,6 +73,8 @@ def nebius_cli(*args, timeout=180):
             raise NebiusNotFound(text[-300:])
         # The CLI's error never carries a secret; keep only its tail.
         raise RuntimeError(f"nebius {' '.join(args[:3])} failed: {text[-400:]}")
+    if args[:3] == ("compute", "instance", "logs"):
+        return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     return json.loads(result.stdout or "{}")
 
 
@@ -103,13 +112,13 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
     store = artifact_store(nebius)
     gpu = bool(nebius.get("gpu"))
     if gpu and nebius.get("refusing"):
-        raise ValueError("R7 has one working L40S placement; no refusing CPU placement")
+        raise ValueError("R7 requires exactly one GPU placement")
     if not gpu and aws is None:
         raise ValueError("CPU fleet requires its AWS worker image")
     catalog = {
         "profiles": [
             {
-                "name": L40S_PROFILE if nebius.get("gpu") else NEBIUS_PROFILE,
+                "name": placement_name(nebius),
                 "provider": "nebius",
                 "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
                 "max_allocations": nebius["cap"],
@@ -191,6 +200,12 @@ def profile_names(catalog):
     return [p["name"] for p in catalog["profiles"]]
 
 
+def placement_name(nebius):
+    """The catalog name of the working Nebius placement."""
+    gpu = nebius.get("gpu")
+    return "nebius-" + gpu["type"].lower() if gpu else NEBIUS_PROFILE
+
+
 def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingress_port):
     """The Nebius catalog entry's config; the API reads it alone to verify Nebius workers."""
     runtime = gpu_runtime(nebius)
@@ -220,17 +235,19 @@ def gpu_runtime(nebius):
     keys = {"gpu", "gpu_profile_path", "gpu_profile_sha256"}
     if not keys.intersection(nebius) and not nebius["platform"].startswith("gpu-"):
         return {}
+    gpu = nebius.get("gpu") or {}
+    gpu_type = gpu.get("type") if isinstance(gpu, dict) else None
     if (
-        nebius.get("gpu") != {"type": "L40S", "count": 1}
-        or nebius["platform"] != "gpu-l40s-a"
-        or nebius["preset"] != "1gpu-8vcpu-32gb"
+        gpu != {"type": gpu_type, "count": 1}
+        or not isinstance(gpu_type, str)
+        or R7_GPU_PRESETS.get(gpu_type) != (nebius["platform"], nebius["preset"])
         or nebius["region"] != "eu-north1"
         or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", nebius.get("gpu_profile_path", ""))
         or not re.fullmatch(r"[0-9a-f]{64}", nebius.get("gpu_profile_sha256", ""))
         or nebius.get("cap") != 1
         or nebius.get("refusing") is not None
     ):
-        raise ValueError("R7 requires one eu-north1 L40S with its pinned runtime profile")
+        raise ValueError("R7 requires one supported eu-north1 GPU with its pinned runtime profile")
     return {key: nebius[key] for key in keys - {"gpu"}}
 
 
@@ -429,13 +446,40 @@ def list_run_workers(cli, kind, project, run_id, *, timeout=180):
     return matches
 
 
-def worker_evidence(cli, *, nebius, run_id, state):
-    """Read-only worker-side state: instances, disks, worker group, serial consoles.
+def worker_boot_events(records):
+    """Project serial records onto a small credential-free set of boot observations."""
+    events = {}
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        line = record.get("line") or record.get("message") or record.get("msg") or ""
+        if not isinstance(line, str):
+            continue
+        if "Failed at merging in cloud config part" in line:
+            events["cloud-config-rejected"] = None
+        if re.search(r"Cloud-init .* finished at", line):
+            events["cloud-init-finished"] = None
+        if "semaphore worker bootstrap: started" in line:
+            events["bootstrap-started"] = None
+        if re.search(r"/run/semaphore/worker-bootstrap: Permission denied\b", line):
+            events["bootstrap-invocation-denied"] = None
+        if "semaphore worker bootstrap: failed" in line:
+            events["bootstrap-failed"] = None
+        if "worker claim refused; retrying" in line:
+            events["claim-retrying"] = None
+        if match := re.search(
+            r"worker boot stage.*\bstage=(runtime-verify|http-client|enroll|claim|join|heartbeat)\b.*\bstatus=(started|ok|failed)\b",
+            line,
+        ):
+            events[f"{match[1]}-{match[2]}"] = None
+    return list(events)
 
-    Evidence, not judgment: a run whose worker never enrolled shows what the provider
-    still knows. The serial console is best effort — a console failure is recorded as
-    evidence, never raised (shortcut: the console verb is unverified against the live
-    CLI; a real run's captured error settles the exact form).
+
+def worker_evidence(cli, *, nebius, run_id, state):
+    """Read-only worker state, including the outcome of asynchronous VM creates.
+
+    A create can be accepted and later fail before boot. Read the operation history
+    while the inventory still identifies the instance, even if its logs are empty.
     """
     evidence: dict = {
         "run_id": run_id,
@@ -455,21 +499,40 @@ def worker_evidence(cli, *, nebius, run_id, state):
         ]
     except Exception as error:
         evidence["errors"].append(f"instance list: {str(error)[-200:]}")
-    consoles = {}
+    evidence["instance_operations"] = operations = {}
+    evidence["serial_console"] = consoles = {}
+    evidence["boot_events"] = boot = {}
     for item in items:
+        instance_id = item["metadata"]["id"]
+        try:
+            history = cli(
+                "compute", "instance", "operation", "list",
+                "--resource-id", instance_id, "--all", timeout=30,
+            )
+            operations[instance_id] = history.get("operations", [])
+            if history.get("next_page_token"):
+                evidence["errors"].append(f"instance {instance_id}: incomplete operation history")
+        except Exception as error:
+            evidence["errors"].append(f"instance {instance_id} operations: {str(error)[-200:]}")
         try:
             console = cli(
                 "compute",
                 "instance",
                 "logs",
                 "--id",
-                item["metadata"]["id"],
+                instance_id,
+                "--project-id",
+                nebius["project"],
+                "--limit",
+                "4000",
                 timeout=30,
             )
-            consoles[item["metadata"]["id"]] = str(console)[-4000:]
+            if isinstance(console, list):
+                boot[instance_id] = worker_boot_events(console)
+            else:
+                consoles[instance_id] = str(console)[-4000:]
         except Exception as error:
-            consoles[item["metadata"]["id"]] = f"unavailable: {str(error)[-200:]}"
-    evidence["serial_console"] = consoles
+            consoles[instance_id] = f"unavailable: {str(error)[-200:]}"
     try:
         evidence["disks"] = [
             item["metadata"]["id"]
@@ -544,6 +607,9 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
     """
     nebius = inputs["nebius"]
     control, relay = outputs["control_settings"], outputs["relay_settings"]
+    worker_origin = control.get("nebius_worker_origin") if nebius.get("gpu") else control["api_origin"]
+    if not worker_origin:
+        raise ValueError("GPU staging is missing the dedicated Nebius worker origin")
     state = {}
     state["group"] = create_run_worker_group(
         cli, nebius=nebius, run_id=inputs["run_id"], gateway_ips=[control["egress_ip"]]
@@ -569,7 +635,7 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
             "cap": AWS_CAP,
         },
         nebius={**nebius, "security_group": state["group"]},
-        control_url=control["api_origin"],
+        control_url=worker_origin,
         agent_sha256=inputs["agent_sha256"],
         app_port=inputs["worker_app_port"],
         ingress_port=control["worker_port"],
@@ -764,7 +830,7 @@ def placement_table(inputs):
     }
     if nebius.get("gpu"):
         gpu_runtime(nebius)
-        return {L40S_PROFILE: table[NEBIUS_PROFILE]}
+        return {placement_name(nebius): table[NEBIUS_PROFILE]}
     if nebius.get("refusing"):
         table[REFUSING_PROFILE] = {
             "provider": "nebius",
