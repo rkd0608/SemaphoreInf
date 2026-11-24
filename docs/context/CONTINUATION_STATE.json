@@ -220,7 +220,7 @@
     {
       "path": "infra/validation/tests/test_staging_w0.py",
       "claim": "Local staging preflight/image-diagnostic regressions and GPUcapacity refusal; reflects reviewed earlier localfix changes, not new post-failure fixes.",
-      "sha256": "c6f19953e7e517b8af329a3dae7f6180af15757b67afdaf5375b2393ca0a2dcf"
+      "sha256": "19409635847e54fd831b86401debd526e5c0acf9636315843ece7204d4e86ab0"
     },
     {
       "path": "infra/validation/staging_capacity.py",
@@ -246,7 +246,7 @@
     {
       "path": "docs/verification/gpu-budget.json",
       "claim": "Retry4 suite20 USD consumed; total464.309999 USD reservations, not billed spend; no retry authorization.",
-      "sha256": "4a41c0fefbdd7afbf8cea5d5204bacf97bb8b9087a521a60c24d692fec84b22e"
+      "sha256": "253a904656849876988b8ae505d6f63724e7d21d642e8ca22cbd74970ef7f88a"
     },
     {
       "path": "dist/r7-session-20261122/image-plan-d.json",
@@ -531,12 +531,12 @@
     {
       "path": "infra/localstack/staging_target.py",
       "claim": "R7 skips AWS CPU bake and captures controller failures.",
-      "sha256": "12d48e84453b75ce01d2f965339814c527754b549999cbbcbdcf1940293f42e4"
+      "sha256": "cd60c17720cad1bd900ce27111211a2b0ff0e70771b471cf6cd1718b60862dce"
     },
     {
       "path": "infra/validation/staging_nebius.py",
       "claim": "Nebius-only fleet needs no AWS image and inventory checks both cluster label forms.",
-      "sha256": "01431f487aeaa11fd540c05fdabf7a3b15d91931ad684cdccff334b459f89b9f"
+      "sha256": "05bf02ea7a80d29a621a60e90fe1c3927166d18949ad34269cf93ecf7acb3860"
     },
     {
       "path": "docs/verification/r7-faster-startup-and-iam-20261123.md",
@@ -641,7 +641,7 @@
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
       "claim": "Post-fix bake packet re-based on the live 539.309999USD ledger (18e2647277bc456f...); reprepare.sh regenerates basis+pins+hash after any abort; offline --check valid.",
-      "sha256": "4881c8325979eee075ef56e4bb731cf13a7f5302c7360b04e29a8d13fbe04385"
+      "sha256": "1e3904e8c823d93582b65caf291e1dd9d69de728df3e12174a347f9d1aa342ac"
     },
     {
       "path": "dist/r7-session-20261124-fix/offline-readiness.json",
