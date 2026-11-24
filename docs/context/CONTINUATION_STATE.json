@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards now exempt passive watchers everywhere; the launcher archives any unqualified bake work dir (including claim-only stubs) and re-bases via reprepare.sh after every abort. Two $5 bake claims (f4c2dccab8 quota-fail with clean teardown; c5e4d152 watcher-collision abort, zero resources) are recorded in the ledger; live basis 539.309999USD. Plan 18e2647277bc456f (agent c406dba1..., offline --check valid) awaits operator relaunch: 5USD bake + 20USD suite, single attempts, --keep-on-failure.",
+  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED on real L40S (agent c406dba1..., retained image computeimage-e00kmacbv845zv35g5, cleanup verified empty, plan 18e2647277bc456f claim consumed). The next freeze crashed only on a missing session template file, now copied; relaunch reuses the passing bake receipt (no second bake) and goes straight to freeze + the 20USD suite with --keep-on-failure. Live ledger basis 544.309999USD.",
   "blocker": null,
   "next_steps": [
     "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
@@ -69,18 +69,8 @@
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch."
   },
-  "active_resources": [
-    {
-      "id": "r7-run-watcher-20261124",
-      "kind": "local-background-watcher",
-      "owner": "ses_df4f84bbaffeyZHCLhy1LDbIYp",
-      "purpose": "Sleep until bake/result.json or run-r7/result.json decides (terminal status only), then wake the session once with a one-line verdict. Deadline 7h from relaunch.",
-      "deadline": "2026-11-24T12:00:00Z",
-      "cleanup": "Watcher exits on its own at a decision point or the deadline; settle after the outcome is recorded.",
-      "cost_estimate_usd": 0
-    }
-  ],
-  "safe_to_handoff": false,
+  "active_resources": [],
+  "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
