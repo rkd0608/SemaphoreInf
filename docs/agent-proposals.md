@@ -219,3 +219,29 @@ signal, not the worker-enrollment root-cause fix.
   the (2) test landed first plus full /verify and /review. No paid run is involved in any of
   the three.
 - status: proposed
+
+## 2026-11-24 — Systemic robustness programs (audit: platform-robustness-audit-20261124.md)
+
+Three programs from the robustness audit (two explorers + proposer, OpenCode Go models;
+user asked for structural gaps, not one-off fixes). Ranked:
+
+- **A. Real-infrastructure qualification ladder** — read-only preflight (IAM shape, image
+  quota headroom, control_url reachability) + a bounded real worker canary (<= $0.10 target,
+  ~$0.07 observed) exercising create -> reconcile -> enroll -> heartbeat through the actual
+  controller path, plus a pre-release customer journey gate. Machine-readable seam-probe.json;
+  missing observations fail closed. Catches today's failures #1-#4. approval: paid-run
+  (probe runs). effort: 4-6 days.
+- **B. Worker boot/enrollment diagnosability by construction** — bounded retry for transient
+  enrollment failures with distinct terminal auth errors; redacted structured boot-stage
+  journal (agent verify, DNS, TLS, claim, challenge, join, heartbeat) via a verified
+  provider-readable evidence path (serial console through SDK or scoped expiring diagnostic
+  upload) with matching controller-side refusal ids; never log credentials. Makes the
+  never_ready class explainable. approval: human. effort: 3-5 days.
+- **C. Generated self-validating run bundles** — generalize reprepare.sh: one generator for
+  basis/pins/work dirs/watcher rules/keep semantics; --check verifies ledger basis, files,
+  work-dir ownership and watcher receipts before any cloud call; all outcome states
+  (including partial) tested. approval: human. effort: 2-3 days.
+
+Phasing: complete the pending kept-environment enrollment diagnosis first (its evidence
+defines the canary and Program B's evidence path); do not interrupt it for tooling
+refactoring. status: proposed

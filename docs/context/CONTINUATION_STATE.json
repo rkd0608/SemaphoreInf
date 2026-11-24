@@ -655,6 +655,11 @@
       "path": "docs/verification/r7-never-ready-20261124.md",
       "claim": "Fix-attempt 1: worker created and lived 9min, released dead (never_ready) at the provision grace; agent never enrolled; env torn down by the keep-gate bug (fixed); diagnosis requires the live controller journal.",
       "sha256": "79d7f8c506db816966ae4900eab6ff504776e3a7e702e554a910dca7e16085fa"
+    },
+    {
+      "path": "docs/verification/platform-robustness-audit-20261124.md",
+      "claim": "Robustness audit from two explorers + proposer: single-component discipline is strong; structural fragility = real-infra seams qualified only on first contact, seam-failure diagnostics often unreachable post-mortem, 11+-point operator consistency pile. Three ranked hardening programs with honest still-slips-through.",
+      "sha256": "8573ac8351d0616651ca770755f10989e14d49f5188671568e989756c101a0c7"
     }
   ]
 }
