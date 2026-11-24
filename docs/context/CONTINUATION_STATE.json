@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards now exempt passive watchers everywhere (ec2_run.blocking_resources; launcher, bake register, suite W0 guard). Attempt 2's claim c5e4d152 was consumed by an abort before any create and stays recorded; plan regenerated b4597ea14f1b (pins refreshed for the guard edits) on the live 534.309999USD basis; offline --check valid; awaiting operator relaunch (5USD bake + 20USD suite, single attempts, --keep-on-failure). First relaunch aborted at the launcher's stale-bake-dir guard before any claim (c5e4d152 unclaimed, run-r7 never created, no spend); the launcher now archives a failed attempt's work dir and proceeds to the approved fresh bake, and the watcher matches results by plan hash so previous-attempt files are never a verdict.",
+  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards now exempt passive watchers everywhere; the launcher archives any unqualified bake work dir (including claim-only stubs) and re-bases via reprepare.sh after every abort. Two $5 bake claims (f4c2dccab8 quota-fail with clean teardown; c5e4d152 watcher-collision abort, zero resources) are recorded in the ledger; live basis 539.309999USD. Plan 18e2647277bc456f (agent c406dba1..., offline --check valid) awaits operator relaunch: 5USD bake + 20USD suite, single attempts, --keep-on-failure.",
   "blocker": null,
   "next_steps": [
     "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
@@ -648,8 +648,8 @@
     },
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
-      "claim": "Post-fix bake packet (attempt 3, b4597ea14f1b...): guard edits pinned, passive-watcher exemption everywhere, one 5USD bake single-attempt on the live 534.309999USD basis, operator /32 68.33.200.34; offline --check valid.",
-      "sha256": "96adae4476f2b50719ec23fc5d30628c597c20270c3053d04bd3491d7f9d56a4"
+      "claim": "Post-fix bake packet re-based on the live 539.309999USD ledger (18e2647277bc456f...); reprepare.sh regenerates basis+pins+hash after any abort; offline --check valid.",
+      "sha256": "eb34203733625c4b3cee2667eec83ee3d078588f01344b23e849e46ff8656069"
     },
     {
       "path": "dist/r7-session-20261124-fix/offline-readiness.json",
