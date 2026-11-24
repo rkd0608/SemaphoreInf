@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED on real L40S (agent c406dba1..., retained image computeimage-e00kmacbv845zv35g5, cleanup verified empty, plan 18e2647277bc456f claim consumed). The next freeze crashed only on a missing session template file, now copied; relaunch reuses the passing bake receipt (no second bake) and goes straight to freeze + the 20USD suite with --keep-on-failure. Live ledger basis 544.309999USD.",
+  "status": "2026-11-24: post-fix bake attempt 1 (f4c2dccab8) failed only at image create on tenant compute.image.count limit 5 (request 6th); real-GPU preflight passed with fixed agent c406dba1; bake cleaned itself (0 instances/0 disks live). With operator approval all five superseded pre-fix R7 images deleted (project image count now 0). Guards exempt passive watchers everywhere; reprepare.sh re-basis after any abort. Post-fix bake PASSED (computeimage-e00kmacbv845zv35g5, agent c406dba1...). Attempt 1 suite (s5-20261124-0358-71c3): worker created, lived ~9min, released dead at the 10min provision grace (never_ready) \u2014 the agent never enrolled; the enrollment path (worker -> ControlURL -> TLS edge -> controller) has never been exercised against real infra before, and the actual control_url lives only in the operator's SSM catalog. The env was torn down because the keep-gate missed 'partial' (fixed 1003e24); partial results now keep the controller live for SSM journal diagnosis. Watcher rule fixed: pass receipts fire regardless of plan generation; reprepare.sh re-basis (450073aa10bbe89d..., live 564.309999USD). Awaiting operator relaunch: reuse bake receipt, fresh 20USD suite single-attempt with --keep-on-failure.",
   "blocker": null,
   "next_steps": [
     "Operator launches the post-fix R7 in a shared terminal: bash dist/r7-session-20261124-fix/launch-full-r7.sh --run --approve-costs \u2014 one 5USD bake (new agent c406dba1..., required because the qualified image contains the pre-fix controller) then one 20USD suite, each single attempt; current IPv4 must stay 68.33.200.34 for the whole workflow. On failure the environment stays live for diagnosis (--keep-on-failure); finish it with the printed --attach --teardown-only command.",
@@ -650,6 +650,11 @@
       "path": "dist/r7-assets-20261124-fix/release.json",
       "claim": "Fresh post-fix release pack: executables rebuilt from f32593b source, verified model bytes reused, three fixture specs validated offline.",
       "sha256": "a9f9d98d9fc87f166fa265dc717f4a2d9a6375657274696c50b772bac63cf9f5"
+    },
+    {
+      "path": "docs/verification/r7-never-ready-20261124.md",
+      "claim": "Fix-attempt 1: worker created and lived 9min, released dead (never_ready) at the provision grace; agent never enrolled; env torn down by the keep-gate bug (fixed); diagnosis requires the live controller journal.",
+      "sha256": "79d7f8c506db816966ae4900eab6ff504776e3a7e702e554a910dca7e16085fa"
     }
   ]
 }
