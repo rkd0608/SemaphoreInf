@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import staging_nebius as sn
-from ec2_run import ROOT, plan_digest
+from ec2_run import ROOT, blocking_resources, plan_digest
 from r7_authorization import claim
 from staging_boot import digest
 from staging_w0 import shielded_from_interrupts
@@ -197,7 +197,7 @@ class Bake:
             if coordinator["owner"] != self.owner:
                 raise RuntimeError("bake does not own the checkout")
             state = json.loads((ROOT / harness.STATE).read_text())
-            if state["active_resources"]:
+            if blocking_resources(state):
                 raise RuntimeError("resolve active jobs before the bake")
             state["active_resources"] = [
                 {

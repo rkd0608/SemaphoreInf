@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import staging_nebius
-from ec2_run import ROOT, Run, Shell, plan_digest, register
+from ec2_run import ROOT, Run, Shell, blocking_resources, plan_digest, register
 from staging_boot import bootstrap_staging, digest
 from staging_capacity import resolve
 from staging_evidence import join_w0_observations
@@ -1151,7 +1151,7 @@ def main():
             [sys.executable, str(ROOT / "tools/agent_harness.py"), "status"], cwd=ROOT
         )
     )
-    if registered["owner"] != args.owner or registered["active_resources"]:
+    if registered["owner"] != args.owner or blocking_resources(registered):
         parser.error("the workspace writer must own W0 and have no unresolved jobs")
     cloud = Shell()
     caller = json.loads(cloud.run(["aws", "sts", "get-caller-identity", "--output", "json"]))

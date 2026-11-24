@@ -147,6 +147,24 @@ def _rewrite(file, state: dict) -> None:
     os.fsync(file.fileno())
 
 
+PASSIVE_WATCHER_KIND = "local-background-watcher"
+
+
+def blocking_resources(state: dict) -> list:
+    """Active resources a paid workflow must treat as unresolved.
+
+    Passive session-owned watchers (kind local-background-watcher) observe the run and own
+    no resources; they stay registered for the harness while a workflow launches. Every
+    "resolve active jobs first" guard must filter through this so a watcher never blocks
+    the run it watches.
+    """
+    return [
+        row
+        for row in state.get("active_resources", [])
+        if row.get("kind") != PASSIVE_WATCHER_KIND
+    ]
+
+
 def register(
     registry: Path, plan: dict, owner: str, *, ids: list[str] | None = None, resolved: bool = False
 ) -> None:
