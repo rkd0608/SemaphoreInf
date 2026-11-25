@@ -272,3 +272,32 @@ Proposer-ranked proposals:
    and not re-litigated per session. approval: human (docs/adr/**). effort: half a day.
 
 status: proposed
+
+## 2026-11-25 — Performance benchmark program; step 0 probe packet ready
+
+- why now: Every recorded latency number is polluted by the operator-Mac (US-East) → AWS
+  us-east-1 → Nebius eu-north1 path; zero measurements touch GPU compute (echo never uses
+  the GPU, Speaches served 0 chunks on the `turn_detection:null` fixture rejection, the LLM
+  hit `startup_timeout` at the 600 s budget during a ~22 min pull); n=3/n=1 samples. The
+  moat claim (orchestration overhead over a raw same-GPU container) has no numbers.
+- acceptance: Step 0 packet `dist/bench-probe-20261125/` validates offline
+  (`run_probe.py --plan probe-plan.json` → `{"valid": true}`) and, once operator-launched,
+  produces `work-*/result.json` with (a) an operator-identity CPU create (`cpu-d3/2vcpu-8gb`)
+  in the GPU project eu-north1 — the untested create path, (b) TCP-connect RTT from inside
+  eu-north1 to AWS us-east-1 vs AWS eu-north-1 (Stockholm) — the geography that decides the
+  Phase 1 gateway topology, and (c) teardown verified empty. Exit 0 only on pass + verified
+  empty. Fixed after reviewer round 1: authorize no longer pre-consumes the claim, cleanup
+  sweeps by run label with rules-before-group deletion (bake pattern), registration retires
+  only on verified-empty, the active-resource guard reads the state doc, and the wrapper
+  pins the plan digest.
+- scope: `dist/bench-probe-20261125/` (frozen plan `bfef135c…`, runner `4120f32e…`, operator
+  wrapper), `docs/agent-proposals.md`, `docs/context/CONTINUATION_STATE.json`. Later phases
+  (direct-vs-proxied latency, model-bake TTFT, saturation/economics) are separate slices;
+  the full program plan is recorded outside the repo with the operator.
+- risk: medium (new paid packet; no GPU window; no controller-SA IAM dependency — the probe
+  VM is operator-identity benchmark infrastructure, never enrolled)
+- approval: paid-run (operator launches `sh launch-probe.sh --run`; 2026-11-25 the user
+  removed the cumulative ledger-allowance barrier — per-run explicit approval remains the
+  only cost gate)
+- effort: prep done (offline-validated); run ≈ 15–25 minutes
+- status: proposed

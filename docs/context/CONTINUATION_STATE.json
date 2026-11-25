@@ -1,11 +1,14 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 observation campaign completed both authorized attempts, both partial, and AWS/Nebius cleanup verified empty. GPU s5-20261125-0208-ba87 proved automatic per-worker /32 egress and three matched Echo sessions; GPU-01 and GPU-03 passed, GPU-04 recorded an advisory miss. The release check could not reach the organization API; STT and HTTP LLM did not run. CPU s5-20261125-0208-d012 recorded one-intent AWS fallback with four sessions and cold start, recorded the MC-03 provider rejection, then lost organization API access during steady-reuse and its release check. Later CPU fault and cost cases did not run. R7 gateway egress and latency hypothesis recorded in the matrix without attribution. Total reservations 899.309999 USD, both $20 R8 claims consumed. No unresolved resources.",
-  "blocker": "Both R8 observation lanes are settled, with partial coverage. The organization API reachability loss is unverified beyond the recorded CLI error. Provider invoice evidence is pending.",
+  "status": "Corrected R8 ended partial in both lanes. R7 was torn down before R8. The corrected L40S and CPU image bakes passed, temporary builder resources were verified gone and the qualified images remain retained. GPU Echo served 3/3, GPU-04 timing stayed advisory, Speaches reached readiness and admitted one session with no transcript, and the LLM model uploaded in ~22 minutes before a confirmed image_pull/startup_timeout at the configured 600-second app limit. The pinned Speaches v0.8.1 schema rejects the fixture\u2019s turn_detection:null; this is the leading explanation, with no original live error frame. CPU fallback served 4/4, cold start served one after 65.3 seconds queue wait, and steady reuse served 30/30. The confined case initially had permission_denied; the approved temporary scoped grant enabled launch and enrollment. It then stopped at image_pull/phase_failed with the exact cause unconfirmed. Gateway restart saved 37/40 successes and three disconnects, all 40 reconciled. The CPU runner disappeared after that case and worker kill/cost were unrun. User requested teardown and handoff. Recovery verified CPU teardown empty, GPU teardown was already verified, and the temporary Nebius IAM group, permit and membership were independently verified absent. The CPU summary was reconstructed from the original workload and teardown receipts. Both bake and both lane reservations are consumed, $55 total reserved rather than provider invoice spend.",
+  "blocker": "Performance benchmark blocked on the AWS eu-north-1 EC2 vCPU quota request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp (5 -> 32, PENDING). R8 remains closed out; the benchmark moves to a Stockholm-serving topology (gateway + client in AWS eu-north-1, worker on Nebius eu-north1).",
   "next_steps": [
-    "Review the preserved run receipts and timing boundaries with the user.",
-    "Keep both R8 claims consumed. Any further hosted attempt requires fresh approval."
+    "Once the AWS quota request 09bb9f4c... is approved, run the read-only freeze (r8_launch.py --freeze with the credential bridge + aws login --profile w0-console) to produce the frozen Stockholm packet; it auto-resolves AMI/AZs/RDS/ACM and fails cleanly on anything eu-north-1 lacks.",
+    "Then terraform apply + the Phase 1 benchmark (direct-vs-proxied echo, client+gateway Stockholm, worker Finland) as a paid run the user launches.",
+    "Use the original checkout and claim this packet before editing. Read the recovered R8 campaign report and the source receipts it links.",
+    "Review R7/R8 evidence and prior campaign review with the user. Record user decisions before choosing a new hosted test. Existing reservations are consumed.",
+    "Leave Speaches unchanged pending user direction. Record the 600 s LLM app limit and consider a fixture-specific longer budget in a future approved LLM-only run. Diagnose the confined CPU pull with exact worker/registry evidence. Recover worker kill and cost metrics in a separately approved run if requested."
   ],
   "constraints": [
     "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
@@ -60,7 +63,7 @@
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
     "r7_active_prep": "Prior R7 and both R8 lanes have verified empty run inventory and no active registration.",
     "r7_final_pack": "dist/r7-assets-20261124-l40s-fix; pinned agent 75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8; source and artifact pins passed offline.",
-    "r7_budget": "899.309999 USD in recorded reservations, including both consumed $20 R8 lanes.",
+    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run \u2014 every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
     "r7_bake_result": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json; pass with verified cleanup. Retained L40S computeimage-e00k9dvcyk68azr8p8.",
     "r7_operator_launcher": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh; consumed suite plan 36cd8e49 and historical receipts; no repeat.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
@@ -70,445 +73,15 @@
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch.",
     "r7_h100_launcher": "dist/r7-session-20261124-h100/launch-full-r7.sh with assets dist/r7-assets-20261124-h100. Offline check passed and operator /32 was refreshed.",
     "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. Stack torn down 2026-11-24 18:10Z, verified empty (result-resumed-180842.json); work dir retained as evidence only.",
-    "r8_campaign": "dist/r8-observation-20261124/observation-result.json; both lanes partial, audit/cleanup complete; provider billing pending."
+    "r8_campaign": "dist/r8-observation-20261124/observation-result.json; both lanes partial, audit/cleanup complete; provider billing pending.",
+    "stockholm_benchmark": "Performance-benchmark topology decision (2026-11-25): move the serving path to AWS eu-north-1 (Stockholm) ~10ms from the Nebius eu-north1 Finland worker. Region + instance types are now config-driven (freeze-config-r6e.json topology block); the t2.small pins moved to t3.small (eu-north-1 does not offer t2). Nebius eu-north1 CPU quota is 0 and project-level sub-allocation does NOT override the tenant, so the client is not on Nebius.",
+    "aws_quota_request": "AWS service-quotas request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp: ec2 L-1216C47A (Running On-Demand Standard instances) eu-north-1 5 -> 32, status PENDING, account 014498623375. Poll with: aws --profile w0-console --region eu-north-1 service-quotas get-requested-service-quota-change --request-id 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp"
   },
   "active_resources": [],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
-    {
-      "path": "dist/r8-observation-20261124/observation-result.json",
-      "claim": "Joined R8 lane run IDs, immutable plan hashes, claims, observations, and verified cleanup.",
-      "sha256": "5afc9cccac1f94affc19f9468c780890d2e0c82159db415662a2707a029adeac"
-    },
-    {
-      "path": "dist/r8-observation-20261124/run-gpu/result.json",
-      "claim": "R8 GPU receipt: automatic egress, three Echo sessions, advisory timing miss, failed release API check and verified cleanup.",
-      "sha256": "6b4ecf1d9921fa65c05e795a6162f3046e4189656095ac6a33ecb9f2a38a5968"
-    },
-    {
-      "path": "dist/r8-observation-20261124/run-cpu/result.json",
-      "claim": "R8 CPU receipt: fallback and cold start observations, MC-03 rejection, steady/release API failure and verified cleanup.",
-      "sha256": "19cdf2d0ead9b9d25ca8fe2b5ed38b17680b6a47d2699877b8699fa5a574cffb"
-    },
-    {
-      "path": "docs/context/STATUS.md",
-      "claim": "R8 observations and scope, alongside the retained R7 status.",
-      "sha256": "fb7b94a582782a8f488e7eb9043523f82333e079c388755722d5ab55d77f6a53"
-    },
-    {
-      "path": "docs/plan/22-real-environment-run-matrix.md",
-      "claim": "Operator-directed R8 observation scope, workload evidence and recorded R7 gateway and latency questions.",
-      "sha256": "49891add4814b4939f8b750cc3cf11dbbd9f509d98ad95e6d4266d26fb7351ca"
-    },
-    {
-      "path": "dist/r8-observation-20261124/plan-gpu.json",
-      "claim": "Frozen first R8 observation lane on the retained qualified L40S, one $20 reservation.",
-      "sha256": "c43e8bc024f9a5ffe788b59cb2b6906128aec5eced999ecdb866b393af5bc38f"
-    },
-    {
-      "path": "dist/r8-observation-20261124/plan-cpu.json",
-      "claim": "Frozen second R8 CPU fleet observation lane, one $20 reservation after GPU cleanup.",
-      "sha256": "435aebd2dccc3e440aae7515375d677bdcc7e98aaa096f8fc5802145a8ab2abe"
-    },
-    {
-      "path": "dist/r8-observation-20261124/launch-r8.sh",
-      "claim": "R8 terminal entry point for freeze, check, both lanes, and joined report.",
-      "sha256": "fba222e5f1dbec0273ceadfa1b8104fee1028eae3626502a18d6a983701cdcbc"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/result-resumed-014417.json",
-      "claim": "Run-specific teardown verified empty after a second inventory attempt; local Prometheus attach error did not prevent cleanup.",
-      "sha256": "6b09332415a9ae5fd68254d91286434c92213637b8ed6b96b96552d1f293e610"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/apply-nebius-worker-egress.py",
-      "claim": "Guard for one approved gateway egress rule to the verified active worker public IPv4 /32.",
-      "sha256": "eb2bce6816cea77960b9759460f1c1add60f5c44b8ab5ddf2039630d9250df41"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/result.json",
-      "claim": "Real L40S R7 partial: smoke and GPU-01/GPU-03 pass; GPU-04 fails with all three exact client/gateway timings; STT and HTTP LLM did not run.",
-      "sha256": "0a34425d11e424affa09605d3470200178b02227d936c1d63e261452167b8370"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-egress-apply.json",
-      "claim": "User-approved live recovery added one Terraform-managed gateway egress rule for the verified Nebius worker on TCP 18443.",
-      "sha256": "f302fa5250f9d1c37ddda848ac6e836c3621bffc23603ddd022c7fa54fa6050d"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-probe-status.json",
-      "claim": "Operator status recorded the ready replica, live lease, and gateway_path_failure timeout.",
-      "sha256": "599a0d4fd10316b2b3ef5267fac08c85a7a7c810a85307b35ed81d3fa4b69674"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/plan-r7.json",
-      "claim": "Frozen live suite 36cd8e49 using the qualified L40S image and a fresh $20 single-use claim.",
-      "sha256": "a31ce02306239de57e3c9b94b49b5ff4b2d6029ce1e294920c9732c189dfdc8c"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json",
-      "claim": "Qualified real L40S worker image retained with verified temporary cleanup.",
-      "sha256": "7a26b893c4cbcea87e01cc27523009b8e032b5a0d4f010e58f1ee5178d9be8e9"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-quota-retry/run-r7/result.json",
-      "claim": "Suite failed inside Terraform provider initialization with ENOSPC, before plan/apply.",
-      "sha256": "03512ecb17eb1d389e923eed9223d5e3b2b0b030c804b1d56e2c2296f62abac3"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh",
-      "claim": "Suite-only retry entry point using the qualified L40S image.",
-      "sha256": "1d6edab6df70659e3abcf867d76c8645ed2a45cd64e303930b80b88bf8a78fd9"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-suite-retry/run_full_r7.py",
-      "claim": "Cached locked provider initialization and storage check before approval, with validated prior hardware receipt.",
-      "sha256": "ea8ab4ba1d82486b9b202976277ed8f70c3b1065e9bb4e6a203148c5e7e9f6d9"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-quota-retry/image-plan.json",
-      "claim": "Unclaimed r7img-l40s-fix-42 bake plan, based on live reservations of 809.309999 USD and validated offline.",
-      "sha256": "e34d93fe8ba045bd69a07c6e8433c2a45c01ac5a70bbe4d44c1e9bdaf147de92"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-quota-retry/launch-full-r7.sh",
-      "claim": "Operator terminal entry point for the one-attempt L40S bake and R7 suite.",
-      "sha256": "650ee3a533163be0c149b4a8cc6153a5c634d5b1dae2b153b15e7758f7bc7482"
-    },
-    {
-      "path": "dist/r7-session-20261124-l40s-run/bake/result.json",
-      "claim": "L40S bake r7img-l40s-fix-001912 failed at image create with tenant QuotaFailure (limit 5, requested 6); teardown verified empty; $10 consumed; no retained image.",
-      "sha256": "c2ab44f3fc3c452067f4f18bceceb6de58ea6735db499a23baf99c9f1c594c7c"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/run-r7/result-resumed-180842.json",
-      "claim": "User-requested teardown of the retained s5-20261124-1631-9e20 stack: verified_empty true, errors [], all AWS and Nebius listings empty.",
-      "sha256": "4a534743b9956160cff7a2906a567edd1c0efe4ffe8b72b10c8d52cc9e8c6a7f"
-    },
-    {
-      "path": "docs/verification/r7-bootstrap-via-shell.patch",
-      "sha256": "4b29e28e7a62bca2933e8ebb463b6c4d7fd9510fc36dd57c091f72a8a8c409d2",
-      "claim": "Tracked copy of the tested controller patch. Apply only when the retained run teardown pins are accounted for."
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/next-controller-candidate/controller-candidate.json",
-      "claim": "SHA-256 for locally built Linux amd64 controller candidate. Not deployed or qualified.",
-      "sha256": "01be02fa227a398333f9f4fa6dc16301aa648b228e306ef13356be31987d2af8"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/next-controller-candidate/bootstrap-via-shell.patch",
-      "claim": "Locally tested controller patch for explicit shell invocation of a private non-executable runtime script. Source pins preserved for teardown.",
-      "sha256": "4b29e28e7a62bca2933e8ebb463b6c4d7fd9510fc36dd57c091f72a8a8c409d2"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/after-suspension-inventory.json",
-      "claim": "Direct all-page Nebius inventory showed no run worker VM or disk following suspension.",
-      "sha256": "d0ae92a2d634c2bb5a4c4f813238c19a8b290d05eed4355ee404f7129964cb66"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/app-suspension.json",
-      "claim": "The failed app revision is suspended and shows no open sessions, ready replicas or starting replicas.",
-      "sha256": "efd9f76d8c8991de1eceaa551562a74effda014058d80e71ef7d259bc6704140"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/run-r7/gpu-echo/bootstrap-invocation-evidence.json",
-      "claim": "Nebius Create Instance succeeded. Cloud-init runcmd reported Permission denied executing the runtime bootstrap before enrollment.",
-      "sha256": "69e5a7eb3307ee662c99f65b1a68e5a14e403affaa5c044cfb8374c6831a0c5a"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/run-r7/result.json",
-      "claim": "Finishes partial at GPU Echo with never_ready. Image, infrastructure and role startup passed. Environment kept for manual teardown.",
-      "sha256": "c78d0f24166a9ad6f157136992f149510b74b2138f61634ba86e4be997dc93ae"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/plan-r7.json",
-      "claim": "Real hosted R7 plan b3b66059 frozen from the new passed H100 receipt and claimed for the suite.",
-      "sha256": "671f41979b57fd1954fbe29a4a3e6ad5d1ef4b67fd1f6be5780faf665261ca72"
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/bake/result.json",
-      "claim": "New H100 image bake passed on hardware with matching host/CDI UUIDs and verified temporary cleanup.",
-      "sha256": "b912c35d9cbb63e9cc7be7453f6244b868d23fdbe36ff98c1bed9408e675aea7"
-    },
-    {
-      "path": "infra/terraform/staging/edge.tf",
-      "sha256": "69d7253051e696d886eaee2c8c43bc0660d0e1e330c11ee8f435ea81dc2a5b25",
-      "claim": "GPU staging worker-only 8443 TLS listener with default deny and operator HTTPS unchanged."
-    },
-    {
-      "path": "pkg/provider/nebiusprov/identity.go",
-      "sha256": "621c0348a83b37677d35a89891126b4c749a0d87d0f8802819be9b9175e81781",
-      "claim": "Nebius cloud-config worker launch: bootstrap script written 0600 and invoked via runcmd [/bin/sh, /run/semaphore/worker-bootstrap] (applied bootstrap-via-shell fix; locally tested, real-GPU qualification pending)."
-    },
-    {
-      "path": "dist/r7-assets-20261124-h100-fast/release.json",
-      "sha256": "8ccd61ea0ec80ff66f3af636ff58a94e2e0d6983c65e4ff2ef5d8f1bd7fbcb96",
-      "claim": "Fresh H100 packet, all three public registry proofs passed."
-    },
-    {
-      "path": "dist/r7-session-20261124-h100-fast/image-plan.json",
-      "sha256": "df2dbccba91745e29bedb195fe8ba96a7a27fddcf532e26851c6c19ec2ec3f1f",
-      "claim": "Offline-valid H100 fast-iteration bake plan 4b9fb18f, new agent f24bc1ce."
-    },
-    {
-      "path": "docs/plan/22-r7-fast-iteration.md",
-      "sha256": "6f63bd74e9d4e27fe5e1504aa006cc105da524f2bd88cbd1aad60c60537dfbf6",
-      "claim": "Fast R7 workflow and observed first live run outcome. In-place controller deployment still needs the verified rollout path."
-    },
-    {
-      "path": "infra/worker-ami/gpu/h100.json",
-      "sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
-      "claim": "Exact H100 runtime profile for the selected hardware preflight."
-    },
-    {
-      "path": "dist/r7-assets-20261124-h100/release.json",
-      "sha256": "2585c61610056e88ee2cd053b173aff9667ca51ece2761634099b2039847ea69",
-      "claim": "H100 fixture pack with pinned models, runtime file and verified executable provenance."
-    },
-    {
-      "path": "dist/r7-session-20261124-h100/image-plan.json",
-      "sha256": "8cb46721e3bde6459ccfd090b6025bc44ca391fb5474ed985b63318e57320fa5",
-      "claim": "Updated H100 packet 2440c7fe passes offline; failure retention enabled."
-    },
-    {
-      "path": "docs/verification/r7-nebius-capacity-20261124.md",
-      "sha256": "608bd0405f2a4f16b31633a50658342bbecc71d9ce12b3e84c5954a54aad5d53",
-      "claim": "H100 fast bake and suite result, confirmed bootstrap denial, retained staging and local fix."
-    },
-    {
-      "path": "docs/verification/local-hosted-gpu-path-20261122.md",
-      "claim": "R7 step 1 local build: the hosted GPU path qualified with exact accelerator matching, attested slot layout from the preflight, GPU artifacts/secrets, and the pinned L40S freeze-candidate profile; simulated evidence only.",
-      "sha256": "3b39cf4d97c5a29f084bb5dc4f7102ed96f691c929eaae186ff649b56559d8b1"
-    },
-    {
-      "path": "docs/plan/22-r7-image-bake-plan.md",
-      "claim": "Current R7 selected-path implementation/plan; locally verified, real GPU qualification pending. See preparation-and-bake report.",
-      "sha256": "ca1abd3a4b16341de07af327eac75984e070c61391c1dbc4e48385374140ad63"
-    },
-    {
-      "path": "docs/verification/local-http-streaming-20261122.md",
-      "claim": "CORE-03f local build complete at code level: streaming route, usage from first byte, durable gates, ingress flush, StreamHTTP client, load-generator mode, localstack suite row and fixture; the interactive rehearsal is the one open local step.",
-      "sha256": "d49fda81cdf6cf7f3662be195ef2839984a54eef52fe1fc0abffece7ba27adf5"
-    },
-    {
-      "path": "docs/verification/r6-mc-fixes-20261122.md",
-      "claim": "MC-06 capacity/spec/wait fixed; MC-03/05 false revision-wide block reproduced and fixed; failure evidence kept before teardown; auth helper reviewed.",
-      "sha256": "51823a228757bda3398b5ae51458696b8e8aed5d0541e441b54bc2f29631c8ea"
-    },
-    {
-      "path": "docs/context/HANDOFF_2026-11-22_R6_R7.md",
-      "claim": "Ordered R6 fixes, R7 prerequisites, HTTP-stream build/acceptance and ownership constraints.",
-      "sha256": "fc63ed340812fb61795515977487270cda12a90bb025821a4cf95addc0c7719c"
-    },
-    {
-      "path": "docs/verification/r6-result-20261122.md",
-      "claim": "R6 partial result, confirmed capacity mismatch, eligibility evidence limits and verified cleanup.",
-      "sha256": "035b06ad91c34d248d65d36e3fca8fbdf7adb404f8856f83aa04633246118e90"
-    },
-    {
-      "path": "dist/r6-session.XEf6El/run-r6e-authfix/result.json",
-      "claim": "Actual R6 partial suite result; AWS and Nebius cleanup verified empty, no errors.",
-      "sha256": "83548c83a08ad2ee604fb13eb8f8fdb916290703455b27d96897b5b03d7dcdff"
-    },
-    {
-      "path": "docs/verification/r7-readiness-20261122.md",
-      "sha256": "f6ecf94917e331d621d8bf0db793a22d1bf5e9cb457815c6ea7a45a6ba695e30",
-      "claim": "Read-only R7 quota verification and source-backed gaps; Nebius L40S 8/0, AWS G/VT 0, hosted GPU still explicitly refused."
-    },
-    {
-      "path": "docs/verification/staging-auth-20261122.md",
-      "sha256": "2783b63b157b0ba22a8c992951a9eb2daca312adb6cf31d133f76d353556a960",
-      "claim": "AWS CLI/Terraform credential mismatch reproduced and fixed via refreshable process bridge; actual plan and Nebius CLI/MCP access pass; no apply."
-    },
-    {
-      "path": "docs/verification/r6-image-upgrade-success-20261122.md",
-      "sha256": "36bfe70eba06b86e083a9d56ee8ce33cd04d0ff26d0099500089dcb3364f8ff3",
-      "claim": "Real CPU image build/preflight passed and temporary cleanup verified; fresh R6 packet validates offline, stage run not started."
-    },
-    {
-      "path": "docs/verification/r6-image-upgrade-attempt1-20261122.md",
-      "sha256": "58a549da194049bd295b501122cc86ecee2d237f285d6c608e9f16a7f5d5bf71",
-      "claim": "Prerequisite image build failed on SSH timeout; temporary resources verified empty; follow-up plan unexecuted."
-    },
-    {
-      "path": "docs/verification/r6-worker-start-fixes-20261122.md",
-      "sha256": "6957effc89a1609736000b7de77e10ccc949dbf497ea37179e2684112d0b320e",
-      "claim": "Local R6 fixes verified; prepared pack requires a new pinned Nebius image before freeze. No cloud run."
-    },
-    {
-      "path": "docs/verification/local-r6-rehearsal-20261122.md",
-      "sha256": "b2846851be73d6a7f849e63fdf7f8f7858d66cf5417766b4941a1b3e1f1105be",
-      "claim": "Local R6 rehearsal 20261122-1250-531a: MC-01..06 44/44 checks pass, including MC-05 on a MinIO-backed placement copy; teardown verified. Records the pending-copy block and MinIO fixture fixes."
-    },
-    {
-      "path": "engine/manifest.json",
-      "sha256": "7b815a3f76a2398623751f2c84124d0577f4914d3d00f503e946dbf509e3a5f7",
-      "claim": "v0.56 manifest: 57 patches / 64 files reproduce; patch 0057 window-reanchor log line (no behaviour change)...."
-    },
-    {
-      "path": "docs/verification/wave2-scope-control.md",
-      "sha256": "a2849c1e38b0026f3b54e0a622d4363dc28bbb44780869cfefbdb987e9fb1284",
-      "claim": "Scope control; decisions through 2026-11-07 evening: pause MiniCPM Gate A, build the general platform and o..."
-    },
-    {
-      "path": "docs/context/PRODUCT_VISION.md",
-      "sha256": "37619e4926807a322435ac201aa2e315cd70b8bdbc734a0e832a0d8ff5d9fe37",
-      "claim": "Product vision updated 2026-11-07: any realtime model as a container (black-box base tier, ADR-056) plus op..."
-    },
-    {
-      "path": "docs/adr/0056-black-box-realtime-app-contract.md",
-      "sha256": "4d856981a00d816c1cf16b8376d0f1b86df47ec08fad50bfeb1177899cb7f87d",
-      "claim": "ADR-056: black-box realtime app contract (base tier), accepted 2026-11-07."
-    },
-    {
-      "path": "docs/plan/11-black-box-app-platform.md",
-      "sha256": "b2300f4bccc0a459ae3b3f9fedb0862e09ff4158ec529a13b79bdebdc02b6049",
-      "claim": "B2-B4 CPU proofs and B5 executable preflight complete locally; real run approval/canaries/GPUs remain. Upda..."
-    },
-    {
-      "path": "tools/agent_harness.py",
-      "sha256": "cd810dbb98eebda9d0c6bc397b6e2d28adef0c69a2dcdaf9b0d6f714ff675055",
-      "claim": "Short native launch prompt, session-bound claim, and locked recovery of dispatch before launch admission."
-    },
-    {
-      "path": "docs/agent-harness.md",
-      "sha256": "e1158bff27e3e63246bfb14abc999658f8fdf23896c21dee01a5195ecfeda5b9",
-      "claim": "Native packet pointer, claim, and stopped pre-launch recovery runbook."
-    },
-    {
-      "path": ".codex/hooks.json",
-      "claim": "Project hook configuration includes the native wait resul...",
-      "sha256": "60310799885728ae77014403e7b6c9d7b1efd35acc44f12fc103ba84d7b5d86d"
-    },
-    {
-      "path": "infra/validation/ec2_run.py",
-      "sha256": "27ae190d33b491143437540f2dbf8e23a71eccb3383a4b8f2f1e9486e05ded3f",
-      "claim": "Hosted run orchestrator: plan validation, single-use clai..."
-    },
-    {
-      "path": "docs/plan/testing-18.md",
-      "claim": "Standing user-directed strict-observation stress plan, st...",
-      "sha256": "6bfbfa5a752dbc191286e2b689a6ce38fba08f690131cf3095d41bb7b3f46421",
-      "description": "Staging attempt log; 2026-11-21 adds R2 (gate failures), R3 attempts 1-2 (expired login; partial-apply teardown bug) and R3 pass."
-    },
-    {
-      "path": "infra/terraform/staging/README.md",
-      "claim": "Account-pinned staging network, TURN integration and offl...",
-      "sha256": "d5d04499940ccd8b9a31da274fdbf67a497eb268081baa7c38061e609ca0abda"
-    },
-    {
-      "path": "infra/validation/staging_boot.py",
-      "claim": "Staging boot ships the selected H100, L40S or CPU identity profile.",
-      "sha256": "25f6a4a79e9a0aa73d04e193a193920c548c412aa9a0f5778184df6d32dcc2d8"
-    },
-    {
-      "path": "infra/validation/staging_evidence.py",
-      "claim": "Exact joins for W0 client observations, usage, worker lau...",
-      "sha256": "fc8d91f0d0a024d6b811a3a9e21ae6335df66534290ae3ae5d4ae5396f67990e"
-    },
-    {
-      "path": "infra/validation/staging_w0.py",
-      "claim": "Staging validator binds the chosen exact GPU profile, bake receipt and fixture declarations.",
-      "sha256": "95f18586e3eb3048b0b555cbe9032da334499fa2bff2a0d166a1229bf9780b2a"
-    },
-    {
-      "path": "infra/validation/staging_freeze.py",
-      "claim": "Freeze derives the Nebius GPU class and limits the H100 suite to two hours.",
-      "sha256": "6967c885e2af1ad4fb4c8c66d4154e00f2c6bdcab2ec51228038b399094a738e"
-    },
-    {
-      "path": "infra/validation/tests/test_staging_w0.py",
-      "claim": "Local staging and worker evidence regressions cover the late NotEnoughResources outcome and an unavailable operation history.",
-      "sha256": "7d568bb7ad0945898cdde18444610e3a331392cb2c10c01b4784e30cc093a17d"
-    },
-    {
-      "path": "infra/validation/staging_capacity.py",
-      "note": "Parameterized CPU staging profiles and separate P-family ...",
-      "sha256": "21c6ba9366788a2dc7a9b6d6f9bd48023cea428c92a47bfa28221cf09cf0eb23",
-      "claim": "Single H100 or L40S Nebius capacity under the AWS CPU staging path."
-    },
-    {
-      "path": "docs/adr/0113-pinned-gpu-worker-bootstrap.md",
-      "sha256": "21eb4976cb275540327a5079a13379f5d03511effd5919bc1e8dea7045fa8e17",
-      "claim": "ADR-113: operator-supplied SHA-256-pinned NVIDIA driver/t..."
-    },
-    {
-      "path": "docs/verification/r7-preparation-and-bake-20261123.md",
-      "claim": "Selected R7 implementation/local verification, failed bake cleanup, corrected packet and exact manual full-run commands.",
-      "sha256": "09c474226195c1d694fecf8fa70888121df663eb3818a807e62b65985ecb87f3"
-    },
-    {
-      "path": "docs/verification/gpu-budget.json",
-      "claim": "809.309999 USD reserved (incl. the failed L40S bake $10 and the passed H100 bake $10); allowance 819.309999 includes the annotated moot $20 suite authorization.",
-      "sha256": "d9da541154a07709f9051f186717fce800230593b9b8899e82a90cb3d33df70a"
-    },
-    {
-      "path": "dist/r7-session-20261122/image-plan-d.json",
-      "claim": "Reviewed corrected bake packet pins launcher and runtime sources; not yet claimed or run.",
-      "sha256": "d7d955638c92d3dce0cea0ab20ed00b4ceaf8b075e7c326aebe3bdb83a6814d0"
-    },
-    {
-      "path": "dist/r7-session-20261122/bake-b/result.json",
-      "claim": "Actual failed upload; cleanup verified empty; no retained image.",
-      "sha256": "d3c44543757e38f1e06a21b22bb2554709f925107e67f938580fb23001776797"
-    },
-    {
-      "path": "dist/r7-assets-20261122-c/release.json",
-      "claim": "Final artifact pack/source provenance inventory; offline validation passed.",
-      "sha256": "3a066525e60487d3e362f84663a814d582c8bab6557ae05909c0e6f1b49ec60c"
-    },
-    {
-      "path": "dist/r7-session-20261122/run_full_r7.py",
-      "claim": "Manual one-corrected-bake then one R7 launcher, reviewed and offline-validated.",
-      "sha256": "0333d17df0c08c714e47a453930e4f6753888ff774d420f66af2ff29be107d97"
-    },
-    {
-      "path": "dist/r7-session-20261122/launch-full-r7.sh",
-      "claim": "Exact shared-terminal operator entry point.",
-      "sha256": "5816979827c4f1a539988cedc2d681bc76307c1ace4b32d4ce7dda00107b165b"
-    },
-    {
-      "path": "dist/r7-session-20261122/full-go-race-final.log",
-      "claim": "Full Go race suite GO_TEST_EXIT0 and cleanup confirmed.",
-      "sha256": "2f82ea8ebcf62c5affa0867e7c349c090831aebe312e663e36d55e42f3c6c3f0"
-    },
-    {
-      "path": "dist/r7-session-20261122/offline-checks.json",
-      "claim": "Local offline launcher/fake-cloud freeze summary, no real GPU qualification.",
-      "sha256": "508012a4ba27010c847a5113e59d2865ddadafd351b499432f6aa5ce38822060"
-    },
-    {
-      "path": "infra/validation/nebius_gpu_bake.py",
-      "claim": "Exact H100 and L40S single-device bake validation and real device receipt.",
-      "sha256": "ef162acc45872eee1aa07470135403eb07ab9c5d2f96f5c5c525a34180b763d9"
-    },
-    {
-      "path": "infra/localstack/gpu_workers.py",
-      "claim": "GPU-01 through GPU-04 validate the selected exact H100 or L40S runtime and placements.",
-      "sha256": "71e07544592755ed9d5aa5ae4928aa63f1df3c12393334fa7dfff34195ced132"
-    },
-    {
-      "path": "apps/fixtures/r7-models.json",
-      "claim": "Pinned R7 images and model revisions.",
-      "sha256": "a07581eeeef7a9d3147af5a0c3ce509bdb6d7f539c7f51496c563ef429dbc2f7"
-    },
-    {
-      "path": "dist/r7-assets-20261122-c/model-manifest.json",
-      "claim": "Verified model file manifest for final artifact candidate.",
-      "sha256": "0cc157c3f724b9a8fd5ef3416fbf04ebe1d661098064ec464915ae7f6fe96dc2"
-    },
-    {
-      "path": "dist/r7-session-20261122/bake-f/result.json",
-      "claim": "bake f fail evidence: CDI probe stderr captured by the new provision diagnostics; cleanup verified empty.",
-      "sha256": "49bad75c604ffe17a14a8b21a224a420930c4237d2a6ba7f69155599fba75fee"
-    },
-    {
-      "path": "dist/r7-assets-20261122-d/release.json",
-      "claim": "Rebuilt release packet after the preflight contract fix; sema-linux a10210a3...48ae; model bytes reused from c.",
-      "sha256": "2e04211212531931924eb3263c9974088728d0b280574d2f737bde43fb6b0ded"
-    },
     {
       "path": "dist/r7-session-20261122/bake-g/provision.log",
       "claim": "First real-device pass of the shipped GPU preflight (--gpus contract); os-packages.txt written after exit 0.",
@@ -725,16 +298,6 @@
       "sha256": "d8ac7da076fdbab23f04cea4da0b079e34250dcd8976d3d8f08be6a20552a5dc"
     },
     {
-      "path": "infra/localstack/staging_target.py",
-      "claim": "R7 hosted target resolves the frozen H100 or L40S placement.",
-      "sha256": "08fa1949dc23f5d30c82567d27e1d80f99b8291459a0fdcdf6e8fa6d4b5f2a9a"
-    },
-    {
-      "path": "infra/validation/staging_nebius.py",
-      "claim": "Exact L40S or H100 single-GPU catalog, provider operation evidence and verified cleanup.",
-      "sha256": "910a75c18e17278f3c64c6178eaf1c3f767f786de367db8d7c826bbebbd74af8"
-    },
-    {
       "path": "docs/verification/r7-faster-startup-and-iam-20261123.md",
       "claim": "Faster R7 validation, current permit, distinct S3 vs Compute credentials and historical masked-credential comparison.",
       "sha256": "8baaa4695bc185be489ca4f4eb2ce7709b7c930d1686a4eddda768fdc22ce7cf"
@@ -832,7 +395,7 @@
     {
       "path": "docs/agent-proposals.md",
       "claim": "Operation-aware absence proposals: 1 implemented (f32593b, reviewer COMMIT-READY), 2 implemented as the five regression tests, 3 partially (reconciler never-delete guard done; create-call budget open).",
-      "sha256": "9603795990017d2762d2f441b97931879c7b4eec709189e70ae9534760dfdff9"
+      "sha256": "aa4f5cc1dca9a3786d65ea38fc4b7e0c7e7b4a3c478cd192aab3e5802020f977"
     },
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
@@ -873,6 +436,261 @@
       "path": "docs/verification/r7-run-gate-fix-20261124.md",
       "claim": "Night record: run-gate + bake-gate fixes, sign-in window, ACME retry, instance-logs capture, disk reclaim; two counted pre-test-free... two counted gpu-echo exited_before_ready attempts (2/3), partial envs all torn down verified empty; one-click attempt prepared for the user's click.",
       "sha256": "bc227f2c308949302903c69a592c9b0dcb5ccde07b158d2d54b7a1dd0f805c63"
+    },
+    {
+      "path": "dist/staging-release-canary-20261125/assets/release.json",
+      "claim": "Rebuilt CPU canary artifacts with 354 source pins and 11 verified artifact hashes. Local build only.",
+      "sha256": "46f9e42b07cf08d17aeec8e0d2a03e41c52f677bf86199458e14bd9050181060"
+    },
+    {
+      "path": "dist/r7-retained-20261125/plan.json",
+      "claim": "Frozen retained R7 single attempt s5-20261125-1347-87a5, qualified L40S, all three cases, operator teardown only.",
+      "sha256": "f54aa73e2e12b4d6ee61263487f0ec3bfa05ade6a89cc5e7d45d03ce3cf0512d"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/authorization-claim.json",
+      "claim": "Explicit single $20 R7 reservation claim for the frozen retention scope.",
+      "sha256": "b7ff3d6965dac362ca6200db5691276b65dda524877471f270f25b617117b860"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/result.json",
+      "claim": "R7 initial apply hit IAM DNS failure. Retention receipt and no workloads.",
+      "sha256": "4eaf41721ed7f0962b73210d72f69ce006b14fa3c802afc4dcb914027840c027"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/result-resumed-140653.json",
+      "claim": "Same run full re-plan proposed relay replacement after managed EIP association; no provider changes applied.",
+      "sha256": "58371481115f699a90bddfcdf6ed97a246f47261a77e845e4691bd348c84a591"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/result-resumed-140951.json",
+      "claim": "Same run reconciled AWS infrastructure without replacements. Role startup paused on missing control_settings output.",
+      "sha256": "0f2f3b7fed3a82fb552924eee8c53954ff7c9b288838aae39ceb37aa25c0806b"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-echo/observation.json",
+      "claim": "Real L40S Echo observation 3/3 with clean usage, GPU-01/03 pass, GPU-04 recorded, worker release confirmed.",
+      "sha256": "777ddf445d3ef805b15af971fd3c41029484d22fd0e3b3ca6db033bab4c427c1"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-speaches/observation.json",
+      "claim": "STT raw record shows the 600-second upload watchdog before deployment. Presigned chunks are reusable.",
+      "sha256": "035c67c9d3ae1b85952fe88efdd1dd63df89f7aa9c45af1bcaf93a7e3c4f234a"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-speaches-resume-5d513969/observation.json",
+      "claim": "STT deploy on the original approved R7 continuation, blocked at image_pull, worker release verified.",
+      "sha256": "9b6225f3bf3c3228fadf6333371de509d6a1fe912f09bb92775ddf323427007a"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-speaches-resume-5d513969/worker-pull-evidence.json",
+      "claim": "Redacted live Nebius serial readback with two private image-pull failure timestamps.",
+      "sha256": "ba701dc34199fd9af6a205639affe6f09e472ab64259d866978483ff63aebc53"
+    },
+    {
+      "path": "dist/r7-retained-20261125/image-pull-fix/local-long-pull.log",
+      "claim": "Local fake runtime successfully pulled longer than the previous 60 s cap under the explicit startup deadline.",
+      "sha256": "ab65b8de82e4196005fddce502c5f3ed1927b368c2f2bc900e2a352a08ed11be"
+    },
+    {
+      "path": "dist/r7-retained-20261125/image-pull-fix/bake-plan-offline.json",
+      "claim": "Offline-valid L40S bake candidate with new worker binary SHA, before live checks or authorization.",
+      "sha256": "01093aeb5ede5306e5caa638f2448f83c428d249d02a7287f122761d129a7eb4"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/result-resumed-145907.json",
+      "claim": "Original-reservation model continuation finished partial: both model deployments recovered, blocked at image_pull and verified release; staging retained.",
+      "sha256": "bb451bfaf09d430b99eb9b3de54f7dcb713536801af9962bd518cefdbc6ed90b"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-http-llm-resume-e1358b29/observation.json",
+      "claim": "LLM deployment, enrolled L40S, image_pull phase_failed, no serving metrics, release verified at 16:09:38.021083Z.",
+      "sha256": "7f6f87959d11dfebdd090223132fc9ea8ccef2d3569f76f8dfc40819288f46fd"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/gpu-http-llm-resume-e1358b29/worker-pull-evidence.json",
+      "claim": "Redacted live Nebius serial readback records two LLM private image-pull failures spaced 65 seconds apart.",
+      "sha256": "409565e3f0199fc11dbc2e400d0412d4189c6d9d2d9af17bc64f7c2215012dc4"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/worker-inventory-after-llm.json",
+      "claim": "Independent paginated readback in selected Nebius project found zero R7 worker instances and boot disks.",
+      "sha256": "9ebad5b13f235c461243ed3d3496904bc53b5f25b43b58ecc18d7e458d38c5d0"
+    },
+    {
+      "path": "dist/r7-retained-20261125/run/result-resumed-161349.json",
+      "claim": "Operator approved teardown of the retained R7 stack; exact AWS and Nebius listings verified empty.",
+      "sha256": "79a581f7a0c317651a79b313c8396864df34a84b9364460b158281eb9433f86f"
+    },
+    {
+      "path": "dist/r8-observation-20261125/assets/gpu/release.json",
+      "claim": "Current GPU staged build with source pins, exact fixed agent and current model probe.",
+      "sha256": "2c37130e9c566e5fc5c35ee1570d646e3b9d647da8840220055e555f7419530c"
+    },
+    {
+      "path": "dist/r8-observation-20261125/assets/cpu/release.json",
+      "claim": "Current CPU staged build and source pins; exact fixed agent shared with GPU.",
+      "sha256": "26af627f1224350d3d5831400bad57872d2c6b59fdfd559b82c2ba81e894005b"
+    },
+    {
+      "path": "dist/r8-observation-20261125/gpu-image-plan.json",
+      "claim": "One real L40S bake matching rebuilt R8 release, approved $10 prerequisite.",
+      "sha256": "6fe2f4e82b689097959fd12d43875844c526de389caac6464e7e90c262471aff"
+    },
+    {
+      "path": "dist/r8-observation-20261125/cpu-image-plan.json",
+      "claim": "One bounded CPU image refresh matching rebuilt R8 release, approved $5 prerequisite.",
+      "sha256": "2ccb2ce2a2f375154fc1edbcec571503ad8c078cf00c238a64067a76e856b4e8"
+    },
+    {
+      "path": "dist/r8-observation-20261125/gpu-bake/result.json",
+      "claim": "Exact corrected-worker L40S bake passed, temporary resources verified gone, image computeimage-e00g8w87eh08hrkf55 retained.",
+      "sha256": "411ab235a2294151f3e4acf66d55ea58e2a773fe6049f719456b3ce385c6cfbd"
+    },
+    {
+      "path": "dist/r8-observation-20261125/cpu-bake/result.json",
+      "claim": "Pinned CPU worker refresh passed, temporary build resources verified empty, computeimage-u02ysyz0v7722x6qgx retained.",
+      "sha256": "e84107211605b13a985135dc77b59e2562fabbab3f05ce9477bc99ab427c19f8"
+    },
+    {
+      "path": "dist/r8-observation-20261125/plan-gpu.json",
+      "claim": "Frozen approved one-attempt corrected GPU lane with all three pinned model workload cases.",
+      "sha256": "4df10ef5b88c30c957e3c07849367d538dc4b41d742c4ec0b593684c6c6f635c"
+    },
+    {
+      "path": "dist/r8-observation-20261125/plan-cpu.json",
+      "claim": "Frozen approved single corrected CPU lane with fallback, confined placement, lifecycle, fault and cost cases.",
+      "sha256": "dc62e93d507dbc7d3c36d414ffd95a0aaf892341eebbda80e8f2132604f9023e"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-echo/observation.json",
+      "claim": "Corrected R8 Echo 3/3 and clean release, with raw 25 ms comparison observations.",
+      "sha256": "2622ea83cf578e02441555b5d48b55d8fa6d99f62a6d6a1e1874c23b9579d6f0"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-speaches/observation.json",
+      "claim": "Hosted corrected worker reached readiness and admitted STT, no transcript, release verified.",
+      "sha256": "cdb1a6accd30085bb5b12348ebd041e012a9b923a1db461d1fedf046b742766a"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-speaches/runtime-progress.jsonl",
+      "claim": "Credential-free hosted status reads show one Speaches replica pulling longer than the former 60 s cutoff, then ready with no startup failures.",
+      "sha256": "ca88e60b1899dc52bf27554cff4aee729d0d4aec66f6d10e85bb6600b23ffe2e"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-speaches/runtime-diagnostics-summary.json",
+      "claim": "Organization app log read returned zero retained rows for the short STT failure.",
+      "sha256": "74ffd12d428c27ef0c8dc6cd65f7b1db95c0827d19c0708a2f59a99ed590ac3f"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-speaches/fixture-schema-verification.json",
+      "claim": "Pinned vendor schema reproduces rejection of the R8 client\u2019s explicit null for turn_detection, a leading cause; live error frame absent.",
+      "sha256": "ced1d097c36c06fa8884a8deb97847eae84785a9fcce3d43eb465a572c704ff4"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-http-llm/observation.json",
+      "claim": "Verified LLM deployment; startup_timeout in image_pull at the configured 600 s app bound and verified worker release.",
+      "sha256": "3c266a4264cc9d254cc5c9dfd055261ae74401551fb17fd0e0099a837dc0cca5"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/gpu-http-llm/runtime-progress.jsonl",
+      "claim": "Live phase measurements over several minutes documented the same LLM replica pulling past the old 60 s cutoff.",
+      "sha256": "c000908fe3f810b91421d97320a876c82207a6aa59b9b4e384e57130410369e6"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-gpu/result.json",
+      "claim": "R8 corrected GPU lane finished partial, with Echo observed, Speaches ready and admitted, LLM startup_timeout, and verified teardown.",
+      "sha256": "9771bc65454877599b9c871e15b036b48cbc393e4a1714f2102c6199b140f8f6"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/mc-02-fallback/observation.json",
+      "claim": "Corrected R8 live CPU fallback served 4/4 with single intent, recorded provider refusal, usage and verified worker release.",
+      "sha256": "15aaf3c1a4f00e2b9ba79dcf244538042dcad9b25483ba95325d4c82056e29aa"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/mc-03-confined/controller-classified-refusals.json",
+      "claim": "Live controller journal identified successful artifact copy followed by repeated permission_denied in us-north1 and quota_exceeded in the deliberate refusing placement.",
+      "sha256": "0b393e221f89696ddf4fe075f5f8963e19a979944b0d22441f925460b056ade8"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/mc-03-confined/controller-access-readback.json",
+      "claim": "Full group membership and permit readback showed tenant editor and project admin scoped only to the prior eu-north1 GPU project.",
+      "sha256": "90f38a22d7fd97d55e6dea2d5fc4a2d28fe15be9bf1413a73ed91a5bf2dc85c1"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/mc-03-confined/observation.json",
+      "claim": "Original MC-03 revision created after IAM remedy, enrolled, stopped at image_pull phase_failed, then verified release.",
+      "sha256": "24aae9e00ff87a850a55c49690df462566ec1ad13e0d38ce86162c5e00032476"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/mc-03-confined/worker-pull-evidence.json",
+      "claim": "Live CPU instance in us-north1 booted and enrolled. Safe serial readback did not supply exact image pull error.",
+      "sha256": "4d09469ea81304843ee246178b1abb77117cbd5fa950d242629175f4bb52523b"
+    },
+    {
+      "path": "docs/context/STATUS.md",
+      "claim": "R7 and corrected R8 evidence, including the interruption and verified cleanup.",
+      "sha256": "e49223682bd5a5b6ae96930b745052d07bbd7a4d12c4cb230308b18be3b095ae"
+    },
+    {
+      "path": "dist/r8-observation-20261125/observation-result.json",
+      "claim": "Combined corrected R8 observations, with worker kill and cost explicitly unrun.",
+      "sha256": "5601b3047e35998a582cac356840b3256b4ccb21887ae38427e130f1efd15955"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/result.json",
+      "claim": "CPU lane reconstructed from original per-case observations and verified teardown after runner exit.",
+      "sha256": "66c054171ef61dfdc064b05af274fe7e0194754af1b602de01737f6f109a639b"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/result-resumed-193036.json",
+      "claim": "Operator-directed recovery teardown verified empty under the original R8 registration.",
+      "sha256": "2883846ade13061c240eeaac9b65b1ce65e7d594b435313c62907e33386653ae"
+    },
+    {
+      "path": "dist/r8-observation-20261125/run-cpu/temporary-controller-access.json",
+      "claim": "Temporary project-scoped Nebius group, permit and membership verified removed after CPU teardown.",
+      "sha256": "52bacf307b5fdaa8ae23e722b1a33859dd4a35f247c5f5da21cdf31f2876a6b2"
+    },
+    {
+      "path": "infra/localstack/staging_suite.py",
+      "claim": "Teardown-only recovery permits a same-run, same-owner temporary IAM cleanup record to stay registered until provider teardown.",
+      "sha256": "d4b1adfc440e95e9f6c737096b054cecff552f83d2473f23b16ecb88ae526b2e"
+    },
+    {
+      "path": "docs/verification/gpu-budget.json",
+      "claim": "Current append-only reservation ledger, including consumed corrected R8 claims. 2026-11-25: approved_compute_allowance_usd set to 1,000,000 by explicit user instruction (allowance_note) - the cumulative barrier is gone; per-run explicit approval remains the only cost gate.",
+      "sha256": "eddf52cfb45622ff85918623c3c262cc524a1e42f64be0c83ac14a158167f249"
+    },
+    {
+      "path": "dist/bench-probe-20261125/probe-plan.json",
+      "claim": "Frozen $2 single-instance CPU benchmark probe: cpu-d3/2vcpu-8gb in the GPU project eu-north1 subnet, 30-minute wall clock, RTT targets us-east-1/eu-north-1, verified-empty cleanup; offline validation passed. Digest 6c0c1deeb0d3fc1cce0305f2680f4497bc6f5e9b426910ae5d1d997e567e7a2e.",
+      "sha256": "4a51b3b9bc16d14deb88aa9218242c31e80abc8b4a3b25ed95871e5c7c2ffc10"
+    },
+    {
+      "path": "dist/bench-probe-20261125/run_probe.py",
+      "claim": "Probe runner modeled on the bake: harness registration before first create, memory-only SSH key, system ssh-keygen memory SSH key (no cryptography dependency), curl time_connect RTT sampling, run-label sweep cleanup with rules-before-group deletion, registration retired only on verified-empty, shielded reconcile. Reviewer round 1 blocking findings fixed.",
+      "sha256": "4120f32e9b7d194cb89698ece6df9cee70cbee744493b1d42939137f9558522b"
+    },
+    {
+      "path": "dist/bench-probe-20261125/launch-probe.sh",
+      "claim": "Operator wrapper: pins the plan digest and refuses drift, nebius sign-in check, operator /32 re-verify, offline validation, then --authorize --approve-costs + single-attempt run. 2026-11-25: cumulative ledger allowance removed by user instruction; per-run approval is the only cost gate.",
+      "sha256": "817b488e2f88bf6517bd6ab046a2a920c52ea3451887e54d2cca2d8d4dc18fd5"
+    },
+    {
+      "path": "dist/r6-session.XEf6El/freeze-config-r6e.json",
+      "claim": "Staging freeze config: region eu-north-1 + a topology block (standard_vcpus gpu/cpu, gateway_count, instance_types service_gpu/service_cpu/relay/builder/worker). Plug-and-play benchmark topology.",
+      "sha256": "25099bd5d4ff9575e24bc2e02ccd94948192582fee6ca779217504b01097ec89"
+    },
+    {
+      "path": "infra/validation/r8_launch.py",
+      "claim": "R8/benchmark launcher: reads instance_types + standard_vcpus + gateway_count from the config topology block (fallback defaults); no hardcoded t2.small.",
+      "sha256": "657e1b2f5a0d90f5573574bcc74f588f918de4098b53e4383653c8414c92ef3c"
+    },
+    {
+      "path": "infra/validation/staging_freeze.py",
+      "claim": "Freeze runner: region guard relaxed to a non-empty check; region validation now comes from the freeze's own read-only AWS discovery (AZs/types/RDS/quota).",
+      "sha256": "98cfe6a8f2fa09ecb4f171440283c8264e4de7b6a5ecdb6e04f852ac499a3a69"
     }
   ]
 }

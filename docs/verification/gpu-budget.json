@@ -1419,9 +1419,99 @@
       "purpose": "One four-hour R8 cpu observation lane including teardown",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261124/run-cpu"
+    },
+    {
+      "id": "8a47ad6998ca4f1497661150e9ece3fe",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "ebb6ffdfa4ffc771a3475e3eb0f0772b747689725a71604e2113b25c1599474f",
+      "purpose": "One R7 L40S test attempt. Staging retained for operator-directed teardown.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-retained-20261125/run"
+    },
+    {
+      "id": "a980cf7908934a1e8ed01aa8e0158eb0",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "8b74d45dc03cc1c2bd990fc01931f3640e5bca77d4c7611194dbfeccbe1a47ad",
+      "purpose": "Corrected R8 prerequisite: one Nebius L40S bake, including cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261125/gpu-bake"
+    },
+    {
+      "id": "0957d71733644a078f8ccb6c83d69635",
+      "reserved_usd": 5,
+      "gpu": false,
+      "plan_sha256": "3bacee9ebdb8c65237e90a4d4167b8814f59c941c49bd76151d1b3dd3b4869e5",
+      "purpose": "Corrected R8 prerequisite: one Nebius CPU image refresh, including cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261125/cpu-bake"
+    },
+    {
+      "id": "45e5b7a30b744420be0c03ab4733225a",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "023e0121e415938c5b9a2a04e5a2f2646d44cee8755033af3c20c55f2183b505",
+      "purpose": "One four-hour R8 gpu observation lane including teardown",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261125/run-gpu"
+    },
+    {
+      "id": "df953a95f6e849fe914645a761ab7625",
+      "reserved_usd": 20,
+      "gpu": false,
+      "plan_sha256": "c73c487e6d0b5fa942ed1e3cb8af1363d71e4747a188e21cfbe79a20fccba6c7",
+      "purpose": "One four-hour R8 cpu observation lane including teardown",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261125/run-cpu"
+    },
+    {
+      "id": "458b446126b8438a9b4b01d5a11adb87",
+      "reserved_usd": 2,
+      "gpu": false,
+      "plan_sha256": "a5acc4e99f41707388a75a20dabec88762d5530f69b76219b5709e826508ef98",
+      "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-164237"
+    },
+    {
+      "id": "500b55e0f168493da80722dc0a589fa0",
+      "reserved_usd": 2,
+      "gpu": false,
+      "plan_sha256": "2edbc8aec773f493a23407c6230e3338510ea194abdc84d22ad006c53bfaf1c9",
+      "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-165023"
+    },
+    {
+      "id": "dc85bc0ef98a4b738b3064fe3d2cf937",
+      "reserved_usd": 2,
+      "gpu": false,
+      "plan_sha256": "bfef135cda4c4b987acb75b588df85f9f34621377ea3da4c2fa6e8fe86893599",
+      "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-165649"
+    },
+    {
+      "id": "7b7e96ce91104f43a88e889fbf50d6bc",
+      "reserved_usd": 2,
+      "gpu": false,
+      "plan_sha256": "3131500b58ad1537076276c477608d4a8bd00727722d06e2610abf9949af502d",
+      "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-170156"
+    },
+    {
+      "id": "26985564cb8045cab159facd57899e6a",
+      "reserved_usd": 2,
+      "gpu": false,
+      "plan_sha256": "6c0c1deeb0d3fc1cce0305f2680f4497bc6f5e9b426910ae5d1d997e567e7a2e",
+      "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-171318"
     }
   ],
-  "approved_compute_allowance_usd": 899.309999,
+  "approved_compute_allowance_usd": 1000000.0,
   "settlement_binding_retest_authorization": {
     "date": "2026-11-06",
     "user_instruction": "Ok run it on hardware and check? will a L4 gpu work or H100 only? dont do any workarounds. its ok to use h100 if that is the way to move forward",
@@ -3247,6 +3337,77 @@
       "no_retries": true,
       "envelope_usd": 20,
       "claimed_by": "9ad1a33f343e49ca8a3e35850c1af1f7"
+    },
+    "ebb6ffdfa4ffc771a3475e3eb0f0772b747689725a71604e2113b25c1599474f": {
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator approved this retained R7 attempt with --approve-costs",
+      "scope": "One R7 L40S test attempt. Staging retained for operator-directed teardown.",
+      "maximum_attempts": 1,
+      "envelope_usd": 20,
+      "claimed_by": "8a47ad6998ca4f1497661150e9ece3fe"
+    },
+    "8b74d45dc03cc1c2bd990fc01931f3640e5bca77d4c7611194dbfeccbe1a47ad": {
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly approved retained R7 teardown and a $55 corrected R8 campaign on 2026-11-25 ET.",
+      "scope": "Corrected R8 prerequisite: one Nebius L40S bake, including cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 10,
+      "claimed_by": "a980cf7908934a1e8ed01aa8e0158eb0"
+    },
+    "3bacee9ebdb8c65237e90a4d4167b8814f59c941c49bd76151d1b3dd3b4869e5": {
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly approved retained R7 teardown and a $55 corrected R8 campaign on 2026-11-25 ET.",
+      "scope": "Corrected R8 prerequisite: one Nebius CPU image refresh, including cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 5,
+      "claimed_by": "0957d71733644a078f8ccb6c83d69635"
+    },
+    "a5acc4e99f41707388a75a20dabec88762d5530f69b76219b5709e826508ef98": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T21:42:37+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2,
+      "claimed_by": "458b446126b8438a9b4b01d5a11adb87"
+    },
+    "e4939f0ba670d66ceadc03cf066f9136a669d1126041a775919d38577dc94cc6": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T21:46:46+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2
+    },
+    "2edbc8aec773f493a23407c6230e3338510ea194abdc84d22ad006c53bfaf1c9": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T21:50:23+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2,
+      "claimed_by": "500b55e0f168493da80722dc0a589fa0"
+    },
+    "bfef135cda4c4b987acb75b588df85f9f34621377ea3da4c2fa6e8fe86893599": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T21:56:49+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2,
+      "claimed_by": "dc85bc0ef98a4b738b3064fe3d2cf937"
+    },
+    "3131500b58ad1537076276c477608d4a8bd00727722d06e2610abf9949af502d": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T22:01:56+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2,
+      "claimed_by": "7b7e96ce91104f43a88e889fbf50d6bc"
+    },
+    "6c0c1deeb0d3fc1cce0305f2680f4497bc6f5e9b426910ae5d1d997e567e7a2e": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the $2 benchmark probe with --approve-costs on 2026-11-25T22:13:18+00:00",
+      "scope": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 2,
+      "claimed_by": "26985564cb8045cab159facd57899e6a"
     }
   },
   "r8_authorizations": {
@@ -3271,6 +3432,29 @@
       "no_retries": true,
       "envelope_usd": 20,
       "claimed_by": "56c63c67770447788f8dd2636d0d5f0d"
+    },
+    "023e0121e415938c5b9a2a04e5a2f2646d44cee8755033af3c20c55f2183b505": {
+      "campaign": "r8-observation-20261125",
+      "lane": "gpu",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly launched this R8 lane with --approve-costs",
+      "scope": "One four-hour R8 gpu observation lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "45e5b7a30b744420be0c03ab4733225a"
+    },
+    "c73c487e6d0b5fa942ed1e3cb8af1363d71e4747a188e21cfbe79a20fccba6c7": {
+      "campaign": "r8-observation-20261125",
+      "lane": "cpu",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly launched this R8 lane with --approve-costs",
+      "scope": "One four-hour R8 cpu observation lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "df953a95f6e849fe914645a761ab7625"
     }
-  }
+  },
+  "allowance_note": "2026-11-25: user instruction - the cumulative allowance barrier is removed entirely; cost is not a constraint. The binding gate remains per-run: every paid run still requires a fresh explicit operator approval (authorization entry via --approve-costs, single-attempt frozen plan claim). Do not treat this as pre-approval of any run."
 }

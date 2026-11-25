@@ -40,8 +40,8 @@ def freeze(
         raise ValueError("supply the Auth0 test user's exact user_id")
     network = ipaddress.IPv4Network(operator_cidr)
     region, account = config["region"], config["account_id"]
-    if region != "us-east-1":
-        raise ValueError("this rehearsal packet uses the supplied us-east-1 staging region")
+    if not isinstance(region, str) or not region:
+        raise ValueError("supply the staging region in the config")
     gpu_type = ((nebius or {}).get("gpu") or {}).get("type", "L40S")
     capacity = resolve(window="w1" if suite else "w0", nebius_gpu_type=gpu_type, **capacity_options)
     if bool(capacity.get("nebius_gpu")) != bool(nebius and nebius.get("gpu")):
