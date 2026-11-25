@@ -1356,9 +1356,72 @@
       "purpose": "One Nebius H100 R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; two-hour suite, manual teardown after failure",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-h100-fast/run-r7"
+    },
+    {
+      "id": "cc50188d6aaf4e9496f2bf55e760f3c0",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "b57390273002bff7f1d6ed63b063a4df728696cf6295a0daa5541c9fd18274f5",
+      "purpose": "One Nebius H100 image bake, max one GPU, two hours including cleanup",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-r7run-b/bake"
+    },
+    {
+      "id": "00bd29b4f89e4f5f8d59e7a22a699665",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "0da2334627514273d3f9fce40391caecb381d4e4a8c44cc5f0cefcdaff8ac10c",
+      "purpose": "One Nebius L40S image bake, max one GPU, two hours including cleanup",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-l40s-run/bake"
+    },
+    {
+      "id": "1f6598293d3843f0a87098c4fc818889",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "d264e20874cd7caac5e9856316040b5915fd6e6ac4ffed444ac70b6979b3b108",
+      "purpose": "One Nebius L40S image bake, max one GPU, two hours including cleanup",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-l40s-quota-retry/bake"
+    },
+    {
+      "id": "fc6571caf1014f57848b0d50288cd73a",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "56768dbd121ea7877a7a694e9c4fc7d90a528f122051ecf005c400740cff5def",
+      "purpose": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; up to four-hour L40S window, manual teardown after failure",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-l40s-quota-retry/run-r7"
+    },
+    {
+      "id": "9ad1a33f343e49ca8a3e35850c1af1f7",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "36cd8e490753371003c690da057d14b1c6297b468b7d04046dec4a62eb7df191",
+      "purpose": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; up to four-hour L40S window, manual teardown after failure",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r7-session-20261124-l40s-suite-retry/run-r7"
+    },
+    {
+      "id": "cd2717d31763476f911a23ba2771fa84",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "5d4eee42fca2e0bf07a4c29e488a2e9ee84d8754ebcc2744cc6a4a00c8741fd8",
+      "purpose": "One four-hour R8 gpu observation lane including teardown",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261124/run-gpu"
+    },
+    {
+      "id": "56c63c67770447788f8dd2636d0d5f0d",
+      "reserved_usd": 20,
+      "gpu": false,
+      "plan_sha256": "b193a58cd5b05bad02749768f083188c3bbe360fccd0ef6d058c85b225cdf5c2",
+      "purpose": "One four-hour R8 cpu observation lane including teardown",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/r8-observation-20261124/run-cpu"
     }
   ],
-  "approved_compute_allowance_usd": 789.309999,
+  "approved_compute_allowance_usd": 899.309999,
   "settlement_binding_retest_authorization": {
     "date": "2026-11-06",
     "user_instruction": "Ok run it on hardware and check? will a L4 gpu work or H100 only? dont do any workarounds. its ok to use h100 if that is the way to move forward",
@@ -3124,6 +3187,90 @@
       "no_retries": true,
       "envelope_usd": 20,
       "claimed_by": "713ace88404c49b7b0811b48311d2cc3"
+    },
+    "b57390273002bff7f1d6ed63b063a4df728696cf6295a0daa5541c9fd18274f5": {
+      "date": "2026-11-24T23:47:24.553079+00:00",
+      "source_chat": "claude-takeover-20261124-r7cap-a1",
+      "user_instruction": "Explicit user approval of the bounded H100 bake and R7 suite, with --approve-costs",
+      "scope": "One Nebius H100 image bake, max one GPU, two hours including cleanup",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 10,
+      "claimed_by": "cc50188d6aaf4e9496f2bf55e760f3c0"
+    },
+    "c5ad0c3c30633c191b07a130141dbf1823c2c5e56f544148f860d54eda393756": {
+      "date": "2026-11-24T23:57:53.019451+00:00",
+      "source_chat": "claude-takeover-20261124-r7cap-a1",
+      "user_instruction": "Explicit user approval of the bounded H100 bake and R7 suite, with --approve-costs",
+      "scope": "One Nebius H100 R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; two-hour suite, manual teardown after failure",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "outcome": "Moot: the $20 suite authorization was recorded at 2026-11-24T23:57:53Z but the suite never started (harness unresolved-job gate: the stale carried-cleanup entry from immutable handover packet eed59f5cbc9b155f6afc269b surfaced in status and tripped infra/localstack/staging_suite.py's no-other-jobs guard before any work directory or cloud resource was created). Plan never claimed; no reservation consumed; superseded by the user-directed L40S re-pin the same day. The $10 H100 bake b5739027 was consumed and passed (image computeimage-e00a79zcx3bfrtyxmh retained)."
+    },
+    "0da2334627514273d3f9fce40391caecb381d4e4a8c44cc5f0cefcdaff8ac10c": {
+      "date": "2026-11-25T00:20:44.746397+00:00",
+      "source_chat": "claude-takeover-20261124-r7cap-a1",
+      "user_instruction": "Explicit user approval of the bounded L40S bake and R7 suite, with --approve-costs",
+      "scope": "One Nebius L40S image bake, max one GPU, two hours including cleanup",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 10,
+      "claimed_by": "00bd29b4f89e4f5f8d59e7a22a699665"
+    },
+    "d264e20874cd7caac5e9856316040b5915fd6e6ac4ffed444ac70b6979b3b108": {
+      "date": "2026-11-25T00:40:34.955121+00:00",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Explicit user approval of the bounded L40S bake and R7 suite, with --approve-costs",
+      "scope": "One Nebius L40S image bake, max one GPU, two hours including cleanup",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 10,
+      "claimed_by": "1f6598293d3843f0a87098c4fc818889"
+    },
+    "56768dbd121ea7877a7a694e9c4fc7d90a528f122051ecf005c400740cff5def": {
+      "date": "2026-11-25T00:49:57.117828+00:00",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Explicit user approval of the bounded L40S bake and R7 suite, with --approve-costs",
+      "scope": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; up to four-hour L40S window, manual teardown after failure",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "fc6571caf1014f57848b0d50288cd73a"
+    },
+    "36cd8e490753371003c690da057d14b1c6297b468b7d04046dec4a62eb7df191": {
+      "date": "2026-11-25T00:59:27.485092+00:00",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Explicit user approval of one R7 suite using the qualified L40S image, with --approve-costs",
+      "scope": "One Nebius L40S R7 GPU-01..04 plus real STT and streaming LLM; AWS CPU control plane; up to four-hour L40S window, manual teardown after failure",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "9ad1a33f343e49ca8a3e35850c1af1f7"
+    }
+  },
+  "r8_authorizations": {
+    "5d4eee42fca2e0bf07a4c29e488a2e9ee84d8754ebcc2744cc6a4a00c8741fd8": {
+      "campaign": "r8-observation-20261124",
+      "lane": "gpu",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly launched this R8 lane with --approve-costs",
+      "scope": "One four-hour R8 gpu observation lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "cd2717d31763476f911a23ba2771fa84"
+    },
+    "b193a58cd5b05bad02749768f083188c3bbe360fccd0ef6d058c85b225cdf5c2": {
+      "campaign": "r8-observation-20261124",
+      "lane": "cpu",
+      "source_chat": "01a2101f-df28-7532-8bb7-76489e80ad1e",
+      "user_instruction": "Operator explicitly launched this R8 lane with --approve-costs",
+      "scope": "One four-hour R8 cpu observation lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 20,
+      "claimed_by": "56c63c67770447788f8dd2636d0d5f0d"
     }
   }
 }

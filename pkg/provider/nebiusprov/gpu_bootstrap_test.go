@@ -38,15 +38,16 @@ func TestCloudConfigRunsThePinnedAgent(t *testing.T) {
 		t.Fatal("expected one cloud-config file and launch command")
 	}
 	file := config.WriteFiles[0]
-	if file.Owner != "root:root" || file.Permissions != "0700" || len(config.RunCmd[0]) != 1 || config.RunCmd[0][0] != file.Path {
-		t.Fatal("worker script must be private and run explicitly")
+	if file.Owner != "root:root" || file.Permissions != "0600" || len(config.RunCmd[0]) != 2 ||
+		config.RunCmd[0][0] != "/bin/sh" || config.RunCmd[0][1] != file.Path {
+		t.Fatal("cloud-init must pass the private non-executable worker script to the shell")
 	}
 	script := strings.NewReplacer("/var/lib/semaphore", filepath.Join(dir, "var"), "/run/semaphore", filepath.Join(dir, "run")).Replace(file.Content)
 	bootstrap := filepath.Join(dir, "bootstrap")
-	if err := os.WriteFile(bootstrap, []byte(script), 0700); err != nil {
+	if err := os.WriteFile(bootstrap, []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(bootstrap).CombinedOutput()
+	out, err := exec.Command(config.RunCmd[0][0], bootstrap).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "test-agent-started") {
 		t.Fatalf("bootstrap did not invoke the pinned worker: %v", err)
 	}

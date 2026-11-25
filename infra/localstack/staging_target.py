@@ -319,6 +319,38 @@ class StagingTarget:
             teardown = {**teardown, "verified_empty": False, "local_left": left}
         return teardown
 
+    def observe_worker_route(self, directory):
+        """Reconcile exact Nebius worker routes while the R8 app waits for admission."""
+        if not self.runner.inputs.get("nebius"):
+            return
+        now_s = time.monotonic()
+        if now_s < getattr(self, "_r8_route_poll_at", 0):
+            return
+        self._r8_route_poll_at = now_s + 10
+        from r8_observation import sync_worker_routes, worker_routes
+        from staging_nebius import list_run_workers, nebius_cli, placement_name
+
+        nebius = self.runner.inputs["nebius"]
+        cluster = f"{self.run_id}-{placement_name(nebius)}"
+        group = json.loads(self.runner.nebius_state_path.read_text())["group"]
+        control = self.runner.outputs["control_settings"]
+        workers = list_run_workers(
+            nebius_cli, "instance", nebius["project"], self.run_id, timeout=20
+        )
+        routes = worker_routes(workers, group, cluster)
+        if len(routes) > nebius["cap"]:
+            raise RuntimeError("Nebius has more running workers than the frozen cap")
+        changes = sync_worker_routes(
+            self.runner.aws,
+            group=control["gateway_security_group"],
+            run_id=self.run_id,
+            port=control["worker_port"],
+            routes=routes,
+        )
+        if changes:
+            with (directory / "worker-route.jsonl").open("a") as out:
+                out.write(json.dumps({"time": now(), "changes": changes}) + "\n")
+
     # -- the customer side -----------------------------------------------------------------
     def cli_env(self, profile="", **extra):
         """A person's CLI environment: the public origin and a Chrome profile per person."""

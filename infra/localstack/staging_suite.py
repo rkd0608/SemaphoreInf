@@ -35,6 +35,7 @@ from gpu_workers import R7, r7_requirement  # noqa: E402
 from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
 from r7_authorization import claim as claim_r7  # noqa: E402
+from r8_observation import R8_WORKLOADS, summarize_lane, validate_lane  # noqa: E402
 from resilience import (  # noqa: E402
     OfflineTooLong,
     answer_within,
@@ -85,6 +86,7 @@ ROWS = {
     "r5": R5,
     "r6": R6,
     "r7": R7,
+    **{f"r8-{lane}": workloads for lane, workloads in R8_WORKLOADS.items()},
 }
 
 
@@ -145,6 +147,16 @@ def main():
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
     validate(plan, assets, harness_may_drift=args.attach)
+    r8_lane = (plan.get("r8_observation") or {}).get("lane")
+    if "r8_observation" in plan or args.workload.startswith("r8-"):
+        if args.keep_on_failure or (args.attach and not args.teardown_only):
+            parser.error("R8 uses automatic teardown and single-attempt workload execution")
+        try:
+            validate_lane(
+                plan, r8_lane, R8_WORKLOADS.get(r8_lane, ()) if args.teardown_only else names
+            )
+        except ValueError as error:
+            parser.error(str(error))
     blocked = unservable(plan["inputs"], names)
     if blocked:
         parser.error(f"the frozen packet cannot serve {blocked[0]}: {blocked[1]}")
@@ -187,6 +199,7 @@ def main():
         parser.error(str(error))
     registry = ROOT / "docs/context/CONTINUATION_STATE.json"
     work = args.work.resolve()
+    budget_claim = None
     if args.attach:
         oidc = ""  # the roles are already booted with it
     else:
@@ -194,8 +207,8 @@ def main():
         if not oidc:
             parser.error("the Auth0 client secret is required")
         work.mkdir(mode=0o700)
-        if any(name in R7 for name in names):
-            claim_r7(plan, work)
+        if r8_lane or any(name in R7 for name in names):
+            budget_claim = claim_r7(plan, work)
         register(registry, plan, args.owner)
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
@@ -212,12 +225,20 @@ def main():
     try:
         if not args.attach:
             staging.up()
+        elif args.teardown_only:
+            runner.apply_started = True
         else:
             # Inside the try: whatever happens while resuming, the teardown below still runs.
             attached.update(attach(runner, staging, mine[0], plan))
             if names:
                 attached["leftovers"] = staging.release_leftovers()
-        run_suite(staging, names, outcome, keep_on_failure=args.keep_on_failure)
+        run_suite(
+            staging,
+            names,
+            outcome,
+            keep_on_failure=args.keep_on_failure,
+            observation_only=bool(r8_lane),
+        )
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
     except OfflineTooLong as error:
@@ -239,6 +260,10 @@ def main():
     }
     if args.attach:
         result["attached"] = attached
+    elif r8_lane:
+        result["observation"] = summarize_lane(
+            names, outcome.get("workloads", {}), teardown, budget_claim
+        )
     stamp = started[11:19].replace(":", "")
     name = f"result-resumed-{stamp}.json" if args.attach else "result.json"
     (work / name).write_text(json.dumps(result, indent=2, default=str))
@@ -273,15 +298,15 @@ def capture_worker_evidence(runner, names, outcome):
 def final_work(staging, runner, names, outcome, *, keep=False):
     """Capture worker evidence, then the runner's verified teardown.
 
-    With keep (operator's --keep-on-failure) a failed, interrupted or offline run instead
-    stays live for diagnosis: evidence is captured, teardown is skipped, and the run remains
-    registered for --attach --teardown-only.
+    With keep (operator's --keep-on-failure), a failed, interrupted or offline run stays
+    live for diagnosis if apply began. A pre-apply failure follows the regular teardown path.
 
     Both paths are shielded: a Ctrl-C or SIGTERM during the capture must never skip the
     chosen ending and leave a billing worker behind. Evidence runs first — teardown deletes
     the worker it describes — but a capture failure never skips the ending or masks the
     outcome.
     """
+    keep = keep and runner.apply_started
     with shielded_from_interrupts():
         print(
             "staging: keeping the environment live for diagnosis"

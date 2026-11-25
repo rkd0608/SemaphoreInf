@@ -80,11 +80,12 @@ SEMA_API_URL='%s' SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE=/run/semaphore/launch-crede
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s
 `, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs)
+	// Pass the private runtime file to the shell. The VM can mount /run noexec.
 	const path = "/run/semaphore/worker-bootstrap"
 	return "#cloud-config\nwrite_files:\n  - path: " + path + "\n" +
-		"    owner: root:root\n    permissions: '0700'\n    content: |\n      " +
+		"    owner: root:root\n    permissions: '0600'\n    content: |\n      " +
 		strings.ReplaceAll(strings.TrimSuffix(script, "\n"), "\n", "\n      ") +
-		"\nruncmd:\n  - [" + path + "]\n", nil
+		"\nruncmd:\n  - [/bin/sh, " + path + "]\n", nil
 }
 
 // IdentityVerifier checks a worker's proof and inspects its VM independently.

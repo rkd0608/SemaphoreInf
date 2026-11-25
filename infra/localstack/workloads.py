@@ -205,6 +205,7 @@ class Run:
     """One workload's app, keys, load runs and timing window."""
 
     fixture = None
+    observation_only = False
 
     def __init__(self, suite, name, outcome, *, org=None, app=None, attempt=1):
         """Bind the workload to the suite, an organization and its output directory.
@@ -357,6 +358,10 @@ class Run:
             *(["--artifact", uploaded["artifact_id"]] if uploaded else []),
         )
         revision = deployment["active_revision_id"]
+        self.outcome["steps"]["deploy"] = {
+            "revision": revision,
+            "artifact_id": uploaded.get("artifact_id"),
+        }
         if uploaded:
             self.stack.prepare(org, self.app, revision)
         if wait:
@@ -364,11 +369,7 @@ class Run:
             # prohibited the third worker deploy still waited for).
             warm_floor, _ = self.effective_scaling(warm, max_replicas)
             self.wait_slots(warm_floor * sessions_per_replica, timeout=wait_timeout_s)
-        self.outcome["steps"]["deploy"] = {
-            "revision": revision,
-            "artifact_id": uploaded.get("artifact_id"),
-            "deploy_to_ready_s": round(time.time() - deployed_at, 2),
-        }
+        self.outcome["steps"]["deploy"]["deploy_to_ready_s"] = round(time.time() - deployed_at, 2)
         for scope in ("sessions:mint", "usage:read"):
             self.keys[scope] = self.stack.api(
                 "org-key",
@@ -411,6 +412,8 @@ class Run:
                 )
             if hasattr(self.stack, "observe_worker_boot") and self.name in GPU_WORKLOADS:
                 self.stack.observe_worker_boot(status, self.dir)
+            if self.observation_only and hasattr(self.stack, "observe_worker_route"):
+                self.stack.observe_worker_route(self.dir)
             if status.get("available_slots", 0) >= slots:
                 return status
             if time.monotonic() > deadline:
@@ -676,6 +679,8 @@ def needs(*capabilities):
 def steady(run):
     """Run 30 short sessions two at a time on one warm worker that must scale to two."""
     run.deploy(warm=1, max_replicas=2)
+    if run.observation_only:
+        run.outcome["warm_start"] = run.status()
     run.begin()
     run.load("load", sessions=30, concurrency=2, session_seconds=8, dial_timeout_s=60)
     run.end()
@@ -1842,7 +1847,7 @@ MORE_FAULTS = [
 ]
 
 
-def run_suite(stack, names, outcome, *, keep_on_failure=False):
+def run_suite(stack, names, outcome, *, keep_on_failure=False, observation_only=False):
     """Run each named workload in order behind one sign-in; fill outcome in place.
 
     Before each workload the operator's connection is checked: while the API or the cloud is
@@ -1864,7 +1869,30 @@ def run_suite(stack, names, outcome, *, keep_on_failure=False):
             log(f"workload {name} skipped: {reason}")
             continue
         result.update(prepare_workload(stack))
-        run_workload(suite, stack, name, result, attempt=1, keep_on_failure=keep_on_failure)
+        run_workload(
+            suite,
+            stack,
+            name,
+            result,
+            attempt=1,
+            keep_on_failure=keep_on_failure,
+            observation_only=observation_only,
+        )
+        if observation_only:
+            duplicate_owners = (
+                result.get("checks", {})
+                .get("no provider resource has two live allocations", {})
+                .get("detail")
+            )
+            if result.get("release_error") or duplicate_owners:
+                outcome["aborted_after"] = name
+                outcome["safety_stop"] = (
+                    "workload release unverified"
+                    if result.get("release_error")
+                    else "duplicate provider resource ownership"
+                )
+                break
+            continue
         if name in GPU_WORKLOADS and result["status"] != "complete":
             outcome["aborted_after"] = name
             break
@@ -1877,7 +1905,19 @@ def run_suite(stack, names, outcome, *, keep_on_failure=False):
             result.update(retry, attempts=[first])
     # A skipped workload is one the target does not allow (a fault on a shared environment).
     statuses = {w["status"] for w in outcome["workloads"].values()} - {"skipped"}
-    outcome["status"] = "complete" if statuses <= {"complete"} else "partial"
+    if observation_only:
+        outcome["status"] = (
+            "complete"
+            if len(outcome["workloads"]) == len(names)
+            and not outcome.get("safety_stop")
+            and all(
+                w["status"] == "observed" and not w.get("release_error")
+                for w in outcome["workloads"].values()
+            )
+            else "partial"
+        )
+    else:
+        outcome["status"] = "complete" if statuses <= {"complete"} else "partial"
 
 
 def aws_hint(reason):
@@ -1920,13 +1960,23 @@ def connection_failure(stack, result):
     return stack.online() is not None or connectivity_error(text) or credentials_expired(text)
 
 
-def run_workload(suite, stack, name, result, *, attempt, keep_on_failure=False):
+def run_workload(
+    suite,
+    stack,
+    name,
+    result,
+    *,
+    attempt,
+    keep_on_failure=False,
+    observation_only=False,
+):
     """Run one workload attempt into result, with its report and release."""
     from report import write_report
     from resilience import OfflineTooLong
     from stack import log, shielded
 
     run = Run(suite, name, result, attempt=attempt)
+    run.observation_only = observation_only
     sampler = stack.sampler()
     stack.reset_database_statistics()
     if sampler is not None:
@@ -1938,9 +1988,12 @@ def run_workload(suite, stack, name, result, *, attempt, keep_on_failure=False):
         failed_checks = [
             key for key, check in result.get("checks", {}).items() if not check.get("pass")
         ]
-        if failed_checks:
+        if observation_only:
+            result["status"] = "observed"
+        elif failed_checks:
             raise RuntimeError("workload checks failed: " + ", ".join(failed_checks))
-        result["status"] = "complete"
+        else:
+            result["status"] = "complete"
     except Unsupported as reason:
         result.update(status="skipped", reason=str(reason))
         log(f"workload {name} skipped: {reason}")
@@ -1948,7 +2001,10 @@ def run_workload(suite, stack, name, result, *, attempt, keep_on_failure=False):
         result["status"] = "interrupted"
         raise
     except Exception as error:
-        result.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
+        result.update(
+            status="blocked" if observation_only else "failed",
+            error=f"{type(error).__name__}: {str(error)[-600:]}",
+        )
         # Teardown removes the controller, its journal and the database: keep the failed
         # workload's evidence now, even when it never reached a measurement window (R6).
         try:
@@ -1966,7 +2022,8 @@ def run_workload(suite, stack, name, result, *, attempt, keep_on_failure=False):
                 except Exception as error:
                     result["report_error"] = f"{type(error).__name__}: {error}"
             preserve = (
-                keep_on_failure and name in GPU_WORKLOADS
+                keep_on_failure
+                and name in GPU_WORKLOADS
                 and result["status"] in ("failed", "interrupted")
             )
             if not preserve:

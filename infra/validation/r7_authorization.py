@@ -1,4 +1,4 @@
-"""Plan-bound, single-use R7 approval claims; reservations are never billed-spend claims."""
+"""Plan-bound, single-use staging approval claims and reservations."""
 
 import fcntl
 import json
@@ -24,16 +24,18 @@ def budget(envelope_usd):
 def claim(plan, work, *, ledger=LEDGER):
     """Atomically consume exactly this plan's explicit approval and finite allowance."""
     fingerprint = plan_digest(plan)
+    r8 = plan.get("r8_observation")
+    campaign = "R8" if r8 else "R7"
     if (
         plan.get("plan_sha256") != fingerprint
         or plan.get("maximum_attempts") != 1
         or plan.get("no_retries") is not True
     ):
-        raise ValueError("R7 requires a frozen single-attempt plan")
+        raise ValueError(f"{campaign} requires a frozen single-attempt plan")
     with ledger.open("r+") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         state = json.load(file)
-        authorization = state.get("r7_authorizations", {}).get(fingerprint) or {}
+        authorization = state.get(f"{campaign.lower()}_authorizations", {}).get(fingerprint) or {}
         prior = round(sum(e["reserved_usd"] for e in state["entries"]), 6)
         envelope = plan["budget"]["envelope_usd"]
         if (
@@ -46,14 +48,14 @@ def claim(plan, work, *, ledger=LEDGER):
             or authorization.get("envelope_usd") != envelope
             or round(prior + envelope, 6) > state["approved_compute_allowance_usd"]
         ):
-            raise ValueError("fresh matching R7 approval and allowance required")
+            raise ValueError(f"fresh matching {campaign} approval and allowance required")
         identity = uuid4().hex
         authorization["claimed_by"] = identity
         state["entries"].append(
             {
                 "id": identity,
                 "reserved_usd": envelope,
-                "gpu": True,
+                "gpu": not r8 or r8["lane"] == "gpu",
                 "plan_sha256": fingerprint,
                 "purpose": authorization["scope"],
                 "no_retries": True,

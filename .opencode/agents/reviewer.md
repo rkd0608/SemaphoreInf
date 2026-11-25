@@ -1,7 +1,7 @@
 ---
-description: Independent read-only review of the current change (Claude Sonnet)
+description: Independent read-only review of the current change (GLM 5.3-Flash)
 mode: subagent
-model: opencode/claude-sonnet-5-5#high
+model: opencode-go/glm-5.3-flash
 permissions:
   - action: edit
     resource: "*"

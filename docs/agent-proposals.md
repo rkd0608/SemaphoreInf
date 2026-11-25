@@ -245,3 +245,30 @@ user asked for structural gaps, not one-off fixes). Ranked:
 Phasing: complete the pending kept-environment enrollment diagnosis first (its evidence
 defines the canary and Program B's evidence path); do not interrupt it for tooling
 refactoring. status: proposed
+
+## 2026-11-24 — R7 path decision: Modal pre-run rejected; smoke-first Nebius window
+
+Consulted with the proposer (2026-11-24) on the user's question "run R7 through Modal first
+to catch bugs preemptively, then a final Nebius run?". Verified: no Modal provider exists in
+pkg/; the four real R7 failure classes (L40S capacity refusal, IAM PermissionDenied,
+controller aborting an in-flight create on listing lag, cloud-init /run noexec) are all
+Nebius-seam properties Modal cannot exercise (containers, no cloud-init, different scheduler
+and IAM, different create/reconcile surface); provider-agnostic logic is already qualified
+free by the localstack suite (90 passed/1 skipped focused, HTTP streaming 6/6, steady 30/30).
+Proposer-ranked proposals:
+
+1. **Qualify the noexec fix with a bounded real-Nebius H100 GPU Echo smoke** — single
+   $30 window ($10 forced re-bake: pin discipline binds the bake receipt's agent_sha256 to
+   the new sema-linux digest; + $20 suite), led by the first-cycle GPU Echo gate
+   (create → bootstrap → enroll → ready → one public echo) before any other workload.
+   Acceptance: enrolled worker + one echo round trip, or a decisive serial-console boot
+   milestone. approval: paid-run, user launches. effort: prep ~1h offline + one run.
+2. **Refreshed read-only H100 pre-launch probe** — fail-closed seam-probe verdict (image
+   quota headroom, gpu-h100-sxm on-demand advice, project VM/GPU quota, control_url) folded
+   into the launch sequence right before the user's click, so capacity refusal cannot sink
+   the single-attempt window. approval: human (read-only cloud). effort: <1h.
+3. **ADR: reject the Modal-first detour for R7** — one-page record with the seam→Modal
+   mapping table and the defer-until-demonstrated-need rule, so the question is decided once
+   and not re-litigated per session. approval: human (docs/adr/**). effort: half a day.
+
+status: proposed

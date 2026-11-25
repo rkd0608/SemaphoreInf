@@ -189,7 +189,7 @@ def finalize(run, evidence, names):
     run.outcome["gpu_evidence"] = evidence
     run.outcome.setdefault("checks", {}).update({k: checks[k] for k in names})
     failed = [k for k in names if not checks[k]["pass"]]
-    if failed:
+    if failed and not getattr(run, "observation_only", False):
         raise RuntimeError("R7 failed " + ", ".join(failed))
 
 
@@ -224,14 +224,21 @@ def echo_lifecycle(run):
             sessions = report.get("sessions") or []
             echo = sessions[0] if len(sessions) == 1 else {}
             elapsed = (echo.get("timing") or {}).get("matched_echo_ms")
-            if echo.get("outcome") != "ok" or not echo.get("session_id") or not finite(elapsed) or elapsed < 0:
-                raise RuntimeError("R7 GPU Echo smoke failed to return a measured echo")
-            run.outcome["steps"]["gpu_echo_smoke"] = {
-                "session_id": echo["session_id"],
-                "matched_echo_ms": elapsed,
-                "worker": before["worker"],
-            }
-            log("R7 GPU Echo smoke passed; continuing with the full lifecycle checks")
+            if (
+                echo.get("outcome") != "ok"
+                or not echo.get("session_id")
+                or not finite(elapsed)
+                or elapsed < 0
+            ):
+                if not getattr(run, "observation_only", False):
+                    raise RuntimeError("R7 GPU Echo smoke failed to return a measured echo")
+            else:
+                run.outcome["steps"]["gpu_echo_smoke"] = {
+                    "session_id": echo["session_id"],
+                    "matched_echo_ms": elapsed,
+                    "worker": before["worker"],
+                }
+                log("GPU Echo smoke passed; continuing with the lifecycle observations")
         ended = time.time()
         after = snapshot(run, reader, after=ended, generation=before["generation"])
         e["cycles"].append(
@@ -243,6 +250,15 @@ def echo_lifecycle(run):
                 {
                     "session_id": session.get("session_id"),
                     "client_ms": (session.get("timing") or {}).get("matched_echo_ms"),
+                    **(
+                        {
+                            "client_peer_rtt_ms": (session.get("timing") or {}).get(
+                                "websocket_peer_rtt_ms"
+                            )
+                        }
+                        if getattr(run, "observation_only", False)
+                        else {}
+                    ),
                     "gateway_ms": (gateway.get("timing") or {}).get("first_response_ms")
                     if code == 200
                     else None,
@@ -347,7 +363,7 @@ def http_llm(run):
     )
     run.outcome["http_llm"] = result
     run.outcome["checks"] = {"HTTP-01": {"pass": passed, "environment": "real GPU"}}
-    if not passed:
+    if not passed and not getattr(run, "observation_only", False):
         raise RuntimeError("R7 HTTP-01: no reconciled incremental LLM output")
 
 

@@ -124,15 +124,16 @@ output "target_groups" {
 
 output "control_settings" {
   value = merge({
-    api_origin     = "https://${var.api_hostname}"
-    db_address     = aws_db_instance.staging.address
-    db_secret_arn  = aws_db_instance.staging.master_user_secret[0].secret_arn
-    worker_subnet  = aws_subnet.workers[0].id
-    worker_zone    = var.availability_zones[0]
-    worker_vpc     = aws_vpc.staging.id
-    worker_group   = aws_security_group.worker.id
-    worker_profile = aws_iam_instance_profile.worker.arn
-    worker_port    = var.worker_ingress_port
+    api_origin             = "https://${var.api_hostname}"
+    db_address             = aws_db_instance.staging.address
+    db_secret_arn          = aws_db_instance.staging.master_user_secret[0].secret_arn
+    worker_subnet          = aws_subnet.workers[0].id
+    worker_zone            = var.availability_zones[0]
+    worker_vpc             = aws_vpc.staging.id
+    worker_group           = aws_security_group.worker.id
+    worker_profile         = aws_iam_instance_profile.worker.arn
+    worker_port            = var.worker_ingress_port
+    gateway_security_group = aws_security_group.gateway.id
     # The services' one outbound address (NAT): what a Nebius worker sees the gateways as (R6).
     egress_ip = aws_eip.nat.public_ip
     }, var.nebius_worker_ingress ? {

@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-24: Codex recovered the released writer for handover 51bf519238a537f861cd1a5e after its exact checkout check failed. The two counted R7 runs s5-20261124-1201-c4e2 and s5-20261124-1240-1524 passed role startup, then their Nebius Create Instance operations ended with status 8 / NotEnoughResources for the selected eu-north1 gpu-l40s-a 1gpu-8vcpu-32gb preset before Delete Instance was issued. The exited_before_ready label described an allocation with no enrolled replica. Both runs have verified-empty teardown receipts. The earlier booted-worker never_ready case is unresolved and distinct. Exact-profile resource advice at 09:28 EST reported fresh on-demand availability LOW (limit 8) and reserved LIMIT_REACHED. Updated failure capture records operation histories for listed workers; local staging tests 58 passed, 1 skipped. No new run or reservation. The handover records 2/3 counted attempts used and the remaining attempt canceled. The currently saved dcfc0ad4 run plan is already claimed; retained real-device bake computeimage-e00yvydphmdbdepq06 passed and verified temporary cleanup. Prior launcher and pre-test history is available in immutable handover 51bf519238a537f861cd1a5e. Follow-up 09:35 EST: tenant and project L40S quota each 8 with 0.00% usage; tenant/project VM count limits 2/10 at 0.00%; no project VMs and no tenant capacity blocks. Exact preset on-demand advice LOW with no positive available count. Retained bake image READY, matched for reuse; three public fixture proofs and offline launcher check pass. Refreshed packet 4be3a5be and preserved the consumed dcfc0ad4 suite plan; no suite started. At 09:38 EST, the complete advisor had all eight listed L40S presets LOW. A same-region single H100 (gpu-h100-sxm, 1gpu-16vcpu-200gb) was HIGH on fabrics 2 and 4. H100 is a possible separate target if the user chooses to change the qualification scope. At 09:42\u201309:44 EST, direct Nebius quota records confirmed H100 quota 8 at tenant scope (0% used), no separate H100 cap on the R7 project, and the single-H100 preset listed in the project. H200 also has quota and HIGH availability in eu-west1 and us-central1. H100 is the candidate with quota and HIGH availability in the existing R7 region. User selected H100 for R7. H100 packet 69a6ba16 offline-valid, three public fixture proofs pass, simulated freeze passes, focused local checks 90 passed and 1 skipped, H100 availability HIGH and image quota 2/5. AWS MCP credentials expired; the launcher credential bridge separately verified the staging account. Proposed $10 bake plus $20 suite awaits confirmation. No paid stage has started. H100 bake passed; real suite s5-20261124-1506-6744 stopped at GPU Echo never_ready after successful VM create. Teardown verified empty. Future H100 suites keep failed environments registered for explicit manual teardown. Offline launcher validation and five focused checks passed. Recovered 1791 retained H100 serial records. VM booted; cloud-init treated part-2 as YAML, rejected a string instead of a mapping, and logged no worker boot stages. Nebius launcher supplies a raw shell script to that field. Pre-destroy Terraform state also confirms the worker public IP fails the only public ALB TCP 443 rule (operator /32). No new run or code edits. Proposed bounded fast-iteration plan: fix the two confirmed causes locally, stream per-worker boot/enrollment status, run a single GPU Echo smoke inside one approved staging window, reuse valid CLI auth for retries, then continue into final R7 with verified pins. Implemented H100 boot cloud-config, dedicated worker-only TLS listener, serial progress during slot wait, first-cycle GPU Echo smoke, and legitimate CLI reuse on attach. Go suites, 7 mocked Terraform and 119 Python checks passed (1 skipped). Fresh H100 packet 4b9fb18f / agent f24bc1ce passed simulated freeze, offline launcher and all 3 registry proofs. Read-only H100 advice HIGH and image quota 3/5. The operator approved a $10 bake and a $20 suite. Bake r7img-h100-fast-1124-161738 passed real H100 preflight; temporary cleanup verified and image computeimage-e00d005hk4an8k7bxv retained. Hosted suite s5-20261124-1631-9e20 froze b3b66059 and started at 11:31 EST. Reservations now 789.309999 USD. R7 suite finished partial at 12:06 EST after infrastructure, role startup, Auth0 and successful H100 VM create. First GPU Echo worker failed direct execution in cloud-init runcmd with Permission denied at /run/semaphore/worker-bootstrap, before agent start or smoke. Controller classified never_ready. Retained AWS staging. Suspended only the failed GPU Echo app after an automatic replacement request and verified no Nebius instance or disk at 12:08:59 EST. New serial classifier passes focused Python tests. Patch to invoke private 0600 script via /bin/sh passed Go tests with a local overlay, and the Linux amd64 candidate built. No new deployment, qualification or paid claim. The suite runner exited. GPU Echo stays suspended, and the AWS stack is carried for explicitly requested manual teardown. The tested controller patch is also tracked at docs/verification/r7-bootstrap-via-shell.patch. No new cloud run is authorized by this handoff.",
-  "blocker": "The corrected controller candidate needs a separately approved, verified staging rollout and real H100 smoke. Full H100 R7 remains unqualified. The failed stack is retained with its pinned teardown path.",
+  "status": "R8 observation campaign completed both authorized attempts, both partial, and AWS/Nebius cleanup verified empty. GPU s5-20261125-0208-ba87 proved automatic per-worker /32 egress and three matched Echo sessions; GPU-01 and GPU-03 passed, GPU-04 recorded an advisory miss. The release check could not reach the organization API; STT and HTTP LLM did not run. CPU s5-20261125-0208-d012 recorded one-intent AWS fallback with four sessions and cold start, recorded the MC-03 provider rejection, then lost organization API access during steady-reuse and its release check. Later CPU fault and cost cases did not run. R7 gateway egress and latency hypothesis recorded in the matrix without attribution. Total reservations 899.309999 USD, both $20 R8 claims consumed. No unresolved resources.",
+  "blocker": "Both R8 observation lanes are settled, with partial coverage. The organization API reachability loss is unverified beyond the recorded CLI error. Provider invoice evidence is pending.",
   "next_steps": [
-    "Keep staging registered for manual teardown when the operator asks. The failed app is suspended and Nebius worker inventory is verified empty.",
-    "If approved for another test, use a verified controller-only rollout and GPU Echo smoke in the retained window, with no hot swap under the old qualification plan. Freeze the final matching release and real-device receipt before qualification."
+    "Review the preserved run receipts and timing boundaries with the user.",
+    "Keep both R8 claims consumed. Any further hosted attempt requires fresh approval."
   ],
   "constraints": [
     "Latest user requests release and handover after explicit approved project admin IAM fix. No new run/fix is authorized by handover; preserve paid claims and local evidence.",
@@ -51,42 +51,142 @@
     "sema_app_test_binary": "Build per session: go build -o <scratch>/sema-app ./cmd/sema-app; pass SEMA_TEST_APP_BINARY=<that path> SEMA_TEST_DOCKER=1 for the compiled-worker tests (TestPgDockerPreparedFleetRealWorkers, TestPgHostedArtifactUploadOnMinIO). SEMA_TEST_EXACT_IMAGE_PROOF stays unset: the echo image proof is not in the repo.",
     "lint_and_toolchain": "Go 1.27.4. Rebuilt golangci-lint 2.15 in /private/tmp/sema-r6-tools/golangci-lint; installed older-built binary panics. Use race tests without coverage; no measured coverage claimed.",
     "nebius_cli": "~/.local/bin/nebius (symlink to dist/nebius-tools/nebius, CLI 0.12.307), profile semaphoreinf, signed in by the user 2026-11-22 (federated; expires, user renews with `nebius iam whoami`). Controller service-account key: ~/.config/semaphore/nebius/controller-sa.json (user-held; read only into process memory by staging_w0 for a fleet run). No Nebius object-store or registry key is stored: per-run access keys and service-account IAM tokens (docs/plan/22-r6-plan.md).",
-    "disk_space": "14 GiB free after the user-approved cleanup of superseded local scratch (old dist/localstack/runs, superseded w0-assets packs, two R5 session dirs; 2026-11-22; was 4.0 GiB, below MinIO's write threshold). Retained R6 evidence, the r6e pack, nvidia-artifacts and the code-referenced provider pack are untouched. Preserve run evidence.",
+    "disk_space": "6.3 GiB free on the local shared volume after R7 teardown. Five byte-identical generated Terraform provider copies were removed; canonical provider cache retained.",
     "r6_staging_session": "dist/r6-session.XEf6El; plan-r6e.json frozen; final work run-r6e-authfix/result.json status partial, teardown verified empty; no active job.",
     "r6_staging_pack": "dist/w0-assets-20261122-r6e; sema-linux SHA256 88115d03a7ca1eb17974cfb5cf88c8fc68599f4259bd257288b3a8aabb68c6c6; refreshed manifest verified.",
     "r6_nebius_image": "computeimage-u02qjeaymmgdrgm0sn; READY AMD64, min 30 GiB; approved build/preflight passed, cleanup verified.",
     "r6_live_log": "dist/r6-session.XEf6El/run-r6e-authfix-live.log; run complete. Earlier run-r6e/result.json retains pre-apply credential failure.",
     "nebius_mcp": "Codex STDIO entry: /opt/homebrew/bin/uvx --with pydantic>=2.11,<2.12 --refresh-package nebius-mcp-server nebius-mcp-server@git+https://github.com/nebius/mcp-server@main; SAFE_MODE=true; NEBIUS_CLI_BIN=/Users/rakshitdwivedi/.local/bin/nebius. Initialize/list-tools verified 2026-11-22; native app discovery needs reload.",
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
-    "r7_active_prep": "All local prep and bakeB jobs resolved; no active resources. Earlier exec85713,60546,58362 are finished, not pending. Operator offline validation and simulated freeze passed and settled. Scratch /private/tmp/sema-r7 retained; broad Go final log copied into dist/r7-session-20261122/full-go-race-final.log.",
-    "r7_final_pack": "dist/r7-assets-20261122-c; agent d73e7fd556ce000ec619f3c9bd663bc15148e84d1af4cc421169d77baa201c16; release artifacts and source provenance passed offline check. Final corrected bake D dist/r7-session-20261122/image-plan-d.json plan_sha256 cec99e90053ba3ea662f0ad97ddb6af6b8c00d9c803c0c86474086dae5dd9e30. One driverless Ubuntu base computeimage-e00xp676xfsp3nnn62 rv1; exact runtime manifest dist/r7-image-artifacts-a/manifest.json. Earlier a/b/c preserved, do not execute.",
-    "r7_budget": "729.309999 USD in recorded reservations. The handover records 2 of 3 counted tests used and the remaining test canceled. No new paid authorization.",
-    "r7_bake_result": "dist/r7-session-20261124-fix/bake/result.json records a passing real-device preflight using the pinned agent and retains computeimage-e00yvydphmdbdepq06. Temporary cleanup verified empty.",
-    "r7_operator_launcher": "dist/r7-session-20261124-fix/launch-full-r7.sh. Refreshed offline plan 4be3a5be validates and qualified bake matches. The byte-preserved dcfc0ad4 plan is archived as plan-r7-consumed-dcfc0ad48bf7.json. A later launch freezes a fresh suite plan; the operator approves costs and the Auth0 device sign-in.",
+    "r7_active_prep": "Prior R7 and both R8 lanes have verified empty run inventory and no active registration.",
+    "r7_final_pack": "dist/r7-assets-20261124-l40s-fix; pinned agent 75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8; source and artifact pins passed offline.",
+    "r7_budget": "899.309999 USD in recorded reservations, including both consumed $20 R8 lanes.",
+    "r7_bake_result": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json; pass with verified cleanup. Retained L40S computeimage-e00k9dvcyk68azr8p8.",
+    "r7_operator_launcher": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh; consumed suite plan 36cd8e49 and historical receipts; no repeat.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
-    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Original retained image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed.",
-    "r7_retry5": "dist/r7-session-20261123-retry5; bake pass, suite partial permission_denied, teardown verified; both claims consumed; image computeimage-e00sgpthhg16d48gpv retained.",
+    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Historical image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed.",
+    "r7_retry5": "dist/r7-session-20261123-retry5; bake pass, suite partial permission_denied, teardown verified; both claims consumed; receipt recorded image computeimage-e00sgpthhg16d48gpv.",
     "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch.",
     "r7_h100_launcher": "dist/r7-session-20261124-h100/launch-full-r7.sh with assets dist/r7-assets-20261124-h100. Offline check passed and operator /32 was refreshed.",
-    "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. The work directory and exact plan remain usable for explicit manual teardown."
+    "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. Stack torn down 2026-11-24 18:10Z, verified empty (result-resumed-180842.json); work dir retained as evidence only.",
+    "r8_campaign": "dist/r8-observation-20261124/observation-result.json; both lanes partial, audit/cleanup complete; provider billing pending."
   },
-  "active_resources": [
-    {
-      "id": "ec2-run-s5-20261124-1631-9e20",
-      "kind": "aws",
-      "owner": "01a20df1-b50d-7d43-b5e6-9047fd3d99a7",
-      "run_id": "s5-20261124-1631-9e20",
-      "provider_ids": [],
-      "deadline": "2026-11-24T18:31:39.818632+00:00",
-      "cleanup": "On user request, use the pinned plan-r7.json, dist/r7-assets-20261124-h100-fast, and run-r7 work directory with staging_suite.py --run --owner <current-owner> --attach --teardown-only through the refreshable AWS bridge. Verify AWS and Nebius listings empty before clearing this resource. The GPU Echo app is suspended.",
-      "cleanup_only": true
-    }
-  ],
-  "safe_to_handoff": false,
+  "active_resources": [],
+  "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
+    {
+      "path": "dist/r8-observation-20261124/observation-result.json",
+      "claim": "Joined R8 lane run IDs, immutable plan hashes, claims, observations, and verified cleanup.",
+      "sha256": "5afc9cccac1f94affc19f9468c780890d2e0c82159db415662a2707a029adeac"
+    },
+    {
+      "path": "dist/r8-observation-20261124/run-gpu/result.json",
+      "claim": "R8 GPU receipt: automatic egress, three Echo sessions, advisory timing miss, failed release API check and verified cleanup.",
+      "sha256": "6b4ecf1d9921fa65c05e795a6162f3046e4189656095ac6a33ecb9f2a38a5968"
+    },
+    {
+      "path": "dist/r8-observation-20261124/run-cpu/result.json",
+      "claim": "R8 CPU receipt: fallback and cold start observations, MC-03 rejection, steady/release API failure and verified cleanup.",
+      "sha256": "19cdf2d0ead9b9d25ca8fe2b5ed38b17680b6a47d2699877b8699fa5a574cffb"
+    },
+    {
+      "path": "docs/context/STATUS.md",
+      "claim": "R8 observations and scope, alongside the retained R7 status.",
+      "sha256": "fb7b94a582782a8f488e7eb9043523f82333e079c388755722d5ab55d77f6a53"
+    },
+    {
+      "path": "docs/plan/22-real-environment-run-matrix.md",
+      "claim": "Operator-directed R8 observation scope, workload evidence and recorded R7 gateway and latency questions.",
+      "sha256": "49891add4814b4939f8b750cc3cf11dbbd9f509d98ad95e6d4266d26fb7351ca"
+    },
+    {
+      "path": "dist/r8-observation-20261124/plan-gpu.json",
+      "claim": "Frozen first R8 observation lane on the retained qualified L40S, one $20 reservation.",
+      "sha256": "c43e8bc024f9a5ffe788b59cb2b6906128aec5eced999ecdb866b393af5bc38f"
+    },
+    {
+      "path": "dist/r8-observation-20261124/plan-cpu.json",
+      "claim": "Frozen second R8 CPU fleet observation lane, one $20 reservation after GPU cleanup.",
+      "sha256": "435aebd2dccc3e440aae7515375d677bdcc7e98aaa096f8fc5802145a8ab2abe"
+    },
+    {
+      "path": "dist/r8-observation-20261124/launch-r8.sh",
+      "claim": "R8 terminal entry point for freeze, check, both lanes, and joined report.",
+      "sha256": "fba222e5f1dbec0273ceadfa1b8104fee1028eae3626502a18d6a983701cdcbc"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/result-resumed-014417.json",
+      "claim": "Run-specific teardown verified empty after a second inventory attempt; local Prometheus attach error did not prevent cleanup.",
+      "sha256": "6b09332415a9ae5fd68254d91286434c92213637b8ed6b96b96552d1f293e610"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/apply-nebius-worker-egress.py",
+      "claim": "Guard for one approved gateway egress rule to the verified active worker public IPv4 /32.",
+      "sha256": "eb2bce6816cea77960b9759460f1c1add60f5c44b8ab5ddf2039630d9250df41"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/result.json",
+      "claim": "Real L40S R7 partial: smoke and GPU-01/GPU-03 pass; GPU-04 fails with all three exact client/gateway timings; STT and HTTP LLM did not run.",
+      "sha256": "0a34425d11e424affa09605d3470200178b02227d936c1d63e261452167b8370"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-egress-apply.json",
+      "claim": "User-approved live recovery added one Terraform-managed gateway egress rule for the verified Nebius worker on TCP 18443.",
+      "sha256": "f302fa5250f9d1c37ddda848ac6e836c3621bffc23603ddd022c7fa54fa6050d"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-probe-status.json",
+      "claim": "Operator status recorded the ready replica, live lease, and gateway_path_failure timeout.",
+      "sha256": "599a0d4fd10316b2b3ef5267fac08c85a7a7c810a85307b35ed81d3fa4b69674"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/plan-r7.json",
+      "claim": "Frozen live suite 36cd8e49 using the qualified L40S image and a fresh $20 single-use claim.",
+      "sha256": "a31ce02306239de57e3c9b94b49b5ff4b2d6029ce1e294920c9732c189dfdc8c"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json",
+      "claim": "Qualified real L40S worker image retained with verified temporary cleanup.",
+      "sha256": "7a26b893c4cbcea87e01cc27523009b8e032b5a0d4f010e58f1ee5178d9be8e9"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-quota-retry/run-r7/result.json",
+      "claim": "Suite failed inside Terraform provider initialization with ENOSPC, before plan/apply.",
+      "sha256": "03512ecb17eb1d389e923eed9223d5e3b2b0b030c804b1d56e2c2296f62abac3"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh",
+      "claim": "Suite-only retry entry point using the qualified L40S image.",
+      "sha256": "1d6edab6df70659e3abcf867d76c8645ed2a45cd64e303930b80b88bf8a78fd9"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-suite-retry/run_full_r7.py",
+      "claim": "Cached locked provider initialization and storage check before approval, with validated prior hardware receipt.",
+      "sha256": "ea8ab4ba1d82486b9b202976277ed8f70c3b1065e9bb4e6a203148c5e7e9f6d9"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-quota-retry/image-plan.json",
+      "claim": "Unclaimed r7img-l40s-fix-42 bake plan, based on live reservations of 809.309999 USD and validated offline.",
+      "sha256": "e34d93fe8ba045bd69a07c6e8433c2a45c01ac5a70bbe4d44c1e9bdaf147de92"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-quota-retry/launch-full-r7.sh",
+      "claim": "Operator terminal entry point for the one-attempt L40S bake and R7 suite.",
+      "sha256": "650ee3a533163be0c149b4a8cc6153a5c634d5b1dae2b153b15e7758f7bc7482"
+    },
+    {
+      "path": "dist/r7-session-20261124-l40s-run/bake/result.json",
+      "claim": "L40S bake r7img-l40s-fix-001912 failed at image create with tenant QuotaFailure (limit 5, requested 6); teardown verified empty; $10 consumed; no retained image.",
+      "sha256": "c2ab44f3fc3c452067f4f18bceceb6de58ea6735db499a23baf99c9f1c594c7c"
+    },
+    {
+      "path": "dist/r7-session-20261124-h100-fast/run-r7/result-resumed-180842.json",
+      "claim": "User-requested teardown of the retained s5-20261124-1631-9e20 stack: verified_empty true, errors [], all AWS and Nebius listings empty.",
+      "sha256": "4a534743b9956160cff7a2906a567edd1c0efe4ffe8b72b10c8d52cc9e8c6a7f"
+    },
     {
       "path": "docs/verification/r7-bootstrap-via-shell.patch",
       "sha256": "4b29e28e7a62bca2933e8ebb463b6c4d7fd9510fc36dd57c091f72a8a8c409d2",
@@ -139,8 +239,8 @@
     },
     {
       "path": "pkg/provider/nebiusprov/identity.go",
-      "sha256": "12fd676ce757c5bfbf0e40613c8b9cfc5d5673408d9d98e4aece719737cf395f",
-      "claim": "Nebius cloud-config worker launch with a private executable script."
+      "sha256": "621c0348a83b37677d35a89891126b4c749a0d87d0f8802819be9b9175e81781",
+      "claim": "Nebius cloud-config worker launch: bootstrap script written 0600 and invoked via runcmd [/bin/sh, /run/semaphore/worker-bootstrap] (applied bootstrap-via-shell fix; locally tested, real-GPU qualification pending)."
     },
     {
       "path": "dist/r7-assets-20261124-h100-fast/release.json",
@@ -335,19 +435,14 @@
       "claim": "ADR-113: operator-supplied SHA-256-pinned NVIDIA driver/t..."
     },
     {
-      "path": "docs/plan/22-real-environment-run-matrix.md",
-      "sha256": "0349b9fc88d5cc844b05083136b57b26a8ca15af1a586c4f33686238a72bba40",
-      "claim": "Plan 22 run matrix: concurrency, post-serving lifecycle,..."
-    },
-    {
       "path": "docs/verification/r7-preparation-and-bake-20261123.md",
       "claim": "Selected R7 implementation/local verification, failed bake cleanup, corrected packet and exact manual full-run commands.",
       "sha256": "09c474226195c1d694fecf8fa70888121df663eb3818a807e62b65985ecb87f3"
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "789.309999 USD in recorded reservations after the fast-iteration H100 bake and suite claims.",
-      "sha256": "a1f4df8b15b0d8de40da60bdb3a179e26f4c28b029b9541122fa6e72bff1729a"
+      "claim": "809.309999 USD reserved (incl. the failed L40S bake $10 and the passed H100 bake $10); allowance 819.309999 includes the annotated moot $20 suite authorization.",
+      "sha256": "d9da541154a07709f9051f186717fce800230593b9b8899e82a90cb3d33df70a"
     },
     {
       "path": "dist/r7-session-20261122/image-plan-d.json",
@@ -737,7 +832,7 @@
     {
       "path": "docs/agent-proposals.md",
       "claim": "Operation-aware absence proposals: 1 implemented (f32593b, reviewer COMMIT-READY), 2 implemented as the five regression tests, 3 partially (reconciler never-delete guard done; create-call budget open).",
-      "sha256": "accc2b918eda81b8030422efe1be68702e8129eb9cf84760f4ba041989f7c670"
+      "sha256": "9603795990017d2762d2f441b97931879c7b4eec709189e70ae9534760dfdff9"
     },
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
@@ -771,8 +866,8 @@
     },
     {
       "path": "infra/validation/seam_probe.py",
-      "claim": "Program A read-only probe: image quota headroom + control_url reachability, fail-closed JSON verdict; live quota check passed (1 image, limit 5).",
-      "sha256": "56d9700bdac7ea2c3970c6ffb7bf6e0a64b08c15ddbad9071c6a52d360ee5472"
+      "claim": "Read-only image quota gate uses the regional tenant allowance; observed live 1/5 after cleanup. The launcher stops before approval on full or unverified quota.",
+      "sha256": "b5855fb613863fb8db764da426b11200956e562b6f4d097e7bf533e265fef7da"
     },
     {
       "path": "docs/verification/r7-run-gate-fix-20261124.md",

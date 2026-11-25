@@ -160,7 +160,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                     "vpc": aws["vpc"],
                     "instance_profile": aws["instance_profile"],
                     "security_group": aws["security_group"],
-                    "control_url": control_url,
+                    "control_url": aws.get("control_url", control_url),
                     "agent_path": "/opt/semaphore/sema-app",
                     "agent_sha256": agent_sha256,
                     "app_port": app_port,
@@ -607,7 +607,9 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
     """
     nebius = inputs["nebius"]
     control, relay = outputs["control_settings"], outputs["relay_settings"]
-    worker_origin = control.get("nebius_worker_origin") if nebius.get("gpu") else control["api_origin"]
+    worker_origin = control.get("nebius_worker_origin")
+    if not worker_origin and not nebius.get("gpu"):
+        worker_origin = control["api_origin"]
     if not worker_origin:
         raise ValueError("GPU staging is missing the dedicated Nebius worker origin")
     state = {}
@@ -632,6 +634,7 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
             "instance_profile": control["worker_profile"],
             "security_group": control["worker_group"],
             "price_micros": inputs["worker_hourly_cost_micros"],
+            "control_url": control["api_origin"],
             "cap": AWS_CAP,
         },
         nebius={**nebius, "security_group": state["group"]},

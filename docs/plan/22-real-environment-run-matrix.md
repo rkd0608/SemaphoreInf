@@ -157,6 +157,57 @@ Each run records: packet hash, images/digests, commit, environment, client repor
 snapshot, PostgreSQL and ClickHouse queries, console links, teardown proof, and a dated
 verification report. A gate failure stops the run; no blind retry.
 
+## R8 observation campaign, 2026-11-24 ET
+
+The operator selected an observation window ahead of completing the R6 and R7
+qualification gates. The campaign records raw timings, check results, failures,
+blocked cases and teardown. The formal R8 comparative qualification still
+follows the matrix order above.
+
+Run the GPU lane first on the retained, qualified L40S, followed by the CPU
+fleet lane. Each is a single hosted staging attempt with up to a $20 reservation
+and a four-hour wall-clock ceiling including teardown. Continuation between lanes
+requires verified teardown of the first. A verified workload release lets the
+next independent workload proceed after a timing miss or blocked case. A release
+failure, duplicate provider ownership or the run deadline stops affected work
+for teardown. The 25 ms GPU-04 check stays visible as a reference result.
+
+| Row | Executable observations | Evidence and limits |
+|---|---|---|
+| MO-01 Model-neutral | GPU Echo, Speaches STT, and streaming vLLM | Three pinned applications through the same platform workflow. Echo is the deterministic control. Capture exact artifacts, serving outcomes, and available timings per app. |
+| MO-02 Cloud-neutral | CPU fleet fallback and provider-confined deploy | Capture the injected refusal, intent and alternate serving placement. Record a failed or unavailable alternate placement as observed. |
+| MO-03 Fast/warm | Zero-warm cold start, prewarmed steady load, and GPU Echo matched timings | Record admission and output timing, launch milestones, warm-slot snapshot, settled usage and available resource samples. Keep client peer RTT distinct from the gateway relay interval. |
+| MO-04 Resilient | Gateway restart and worker termination on the isolated CPU fleet | Record client outcomes before, during and after the fault, replacement timing, settlement and release. These cases exercise fault recovery, with resident reattachment qualification covered by its own fixture. |
+| MO-05 Economics | CPU fleet cost attribution and each lane's workload reports | Record serving and idle estimates and settled session-minutes. Invoice reconciliation stays pending until provider billing is available. |
+| MO-06 Auditable | Per-lane frozen plan, single-use approval, result and verified teardown | Join by packet hash and run ID. Include each scoped gateway rule change in the workload evidence. |
+
+The campaign launcher uses the existing staging auth bridge and opens browser
+sign-in when a lane first needs Auth0. It verifies cached Terraform initialization
+before approval and checks the frozen GPU registry references before claiming
+the GPU lane. `--check` validates both frozen packets. `--run both --approve-costs`
+launches the two approved lanes in order and writes their joined summary.
+[Campaign launcher](../../dist/r8-observation-20261124/launch-r8.sh).
+
+### R7 observation to revisit after R8
+
+R7's worker enrolled and became locally healthy before the gateway returned
+`timeout`. The AWS gateway in `us-east-1` had no egress rule for the Nebius
+L40S's public address in `eu-north1` on TCP 18443. The probe succeeded after
+one exact worker /32 rule was added. That evidence explains the initial
+readiness timeout. R8 reconciles exact destinations from run-owned Nebius
+workers on the staging gateway security group and records those changes.
+
+The cross-region gateway-to-worker leg can increase end-to-end latency. It is
+part of both R7 timing intervals. The client's matched echo also includes its
+trip to and from the gateway, while the gateway measured its relay interval.
+The three client/gateway pairs were 136.224/98, 139.139/98 and 172.640/99 ms,
+with client WebSocket peer RTTs of 35.732, 35.613 and 38.860 ms. The observations
+do not isolate NAT, transit, or relay overhead. Preserve the raw values for the
+post-R8 review and use the same endpoints and workload for any later baseline.
+[R7 result](../../dist/r7-session-20261124-l40s-suite-retry/run-r7/result.json) ·
+[Gateway probe](../../dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-probe-status.json) ·
+[Exact egress receipt](../../dist/r7-session-20261124-l40s-suite-retry/run-r7/gpu-echo/gateway-egress-apply.json).
+
 ## Mapping to Plan 22
 
 - A1: DC-02, RS-05. A4: GPU-04, DC-03. A5: DC-06. A6: DC-04. B2: GPU-01..03. B3/B4: MC-01..05.

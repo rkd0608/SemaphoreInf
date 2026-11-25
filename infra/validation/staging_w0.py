@@ -60,6 +60,16 @@ RUNNER_CODE = ("infra/localstack/", "infra/validation/")
 HARNESS_SOURCES = {"infra/localstack/target.py", "infra/localstack/staging_target.py"}
 
 
+def copy_staging_terraform(destination: Path) -> None:
+    """Copy the pinned staging configuration without any prior state or provider installation."""
+    for source in ("staging", "modules/staging-turn"):
+        shutil.copytree(
+            ROOT / "infra/terraform" / source,
+            destination / source,
+            ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"),
+        )
+
+
 def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> None:
     """Refuse drift before obtaining credentials or creating resources.
 
@@ -84,7 +94,10 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
     capacity = config["capacity"]
     if bool(capacity.get("nebius_gpu")) != bool((config.get("nebius") or {}).get("gpu")):
         raise ValueError("Nebius GPU profile and capacity mode must agree")
-    if not harness_may_drift and bool(tf.get("nebius_worker_ingress")) != bool(capacity.get("nebius_gpu")):
+    nebius_listener = capacity.get("nebius_gpu") or (
+        plan.get("r8_observation") and config.get("nebius")
+    )
+    if not harness_may_drift and bool(tf.get("nebius_worker_ingress")) != bool(nebius_listener):
         raise ValueError("the dedicated worker listener must match Nebius GPU staging mode")
     if capacity.get("nebius_gpu"):
         receipt = config.get("r7_preflight") or {}
@@ -335,12 +348,7 @@ class StagingRun(Run):
 
     def infrastructure(self):
         """Plan and apply the frozen staging topology."""
-        for src in ("staging", "modules/staging-turn"):
-            shutil.copytree(
-                ROOT / "infra/terraform" / src,
-                self.work / "terraform" / src,
-                ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"),
-            )
+        copy_staging_terraform(self.work / "terraform")
         self.docker.mkdir(mode=0o700)
         (self.terraform / "w0.tfvars.json").write_text(json.dumps(self.inputs["terraform"]))
         self.tf("init", "-input=false", "-lockfile=readonly")

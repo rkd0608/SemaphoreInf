@@ -89,9 +89,14 @@ def test_operator_calls_go_through_the_api_host_allowlist(staging):
 
 def test_attach_reuses_its_own_organization_and_retains_prior_attempt(staging, monkeypatch):
     staging.reuse_session = True
-    monkeypatch.setattr(staging, "api", lambda *args: [
-        {"name": "other-run", "id": "other"}, {"name": staging.run_id, "id": "original"},
-    ])
+    monkeypatch.setattr(
+        staging,
+        "api",
+        lambda *args: [
+            {"name": "other-run", "id": "other"},
+            {"name": staging.run_id, "id": "original"},
+        ],
+    )
     monkeypatch.setattr(staging, "sign_in", lambda: pytest.fail("valid session was discarded"))
     suite = workloads.Suite(staging)
     assert suite.organization() == "original"
@@ -600,6 +605,8 @@ def test_final_work_survives_a_signal_during_capture(monkeypatch):
 
 def test_final_work_keep_on_failure_captures_and_skips_teardown(monkeypatch):
     """With keep, a failed run captures evidence and stays live: no teardown, kept receipt."""
+    from types import SimpleNamespace
+
     import staging_suite
 
     order = []
@@ -613,12 +620,18 @@ def test_final_work_keep_on_failure_captures_and_skips_teardown(monkeypatch):
 
     monkeypatch.setattr(staging_suite, "capture_worker_evidence", fake_capture)
     monkeypatch.setattr(staging_suite, "teardown_until_verified", fake_teardown)
-    result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "failed"}, keep=True)
+    runner = SimpleNamespace(apply_started=True)
+    result = staging_suite.final_work(None, runner, ["gpu-echo"], {"status": "failed"}, keep=True)
     assert result["verified_empty"] is False
     assert "kept" in result and "--teardown-only" in result["kept"]
     assert order == ["capture"]
+    # An init or plan failure has no cloud stack to retain.
+    runner.apply_started = False
+    result = staging_suite.final_work(None, runner, ["gpu-echo"], {"status": "failed"}, keep=True)
+    assert result == {"verified_empty": True}
+    assert order == ["capture", "capture", "teardown"]
     # main() only passes keep for failed/interrupted/offline outcomes; a complete run
     # reaches final_work with keep unset and teardown verifies as usual.
     result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "complete"})
     assert result == {"verified_empty": True}
-    assert order == ["capture", "capture", "teardown"]
+    assert order == ["capture", "capture", "teardown", "capture", "teardown"]

@@ -1,0 +1,55 @@
+{
+  "campaign": "r8-observation-20261124",
+  "lanes": {
+    "gpu": {
+      "run_id": "s5-20261125-0208-ba87",
+      "plan_sha256": "5d4eee42fca2e0bf07a4c29e488a2e9ee84d8754ebcc2744cc6a4a00c8741fd8",
+      "claim": "cd2717d31763476f911a23ba2771fa84",
+      "status": "partial",
+      "path": "dist/r8-observation-20261124/run-gpu/result.json",
+      "teardown_verified": true,
+      "workloads": {
+        "gpu-echo": "failed"
+      }
+    },
+    "cpu": {
+      "run_id": "s5-20261125-0208-d012",
+      "plan_sha256": "b193a58cd5b05bad02749768f083188c3bbe360fccd0ef6d058c85b225cdf5c2",
+      "claim": "56c63c67770447788f8dd2636d0d5f0d",
+      "status": "partial",
+      "path": "dist/r8-observation-20261124/run-cpu/result.json",
+      "teardown_verified": true,
+      "workloads": {
+        "mc-02-fallback": "observed",
+        "mc-03-confined": "blocked",
+        "cold-start": "observed",
+        "steady-reuse": "blocked"
+      }
+    }
+  },
+  "observations": {
+    "MO-01": {
+      "gpu-echo": "failed",
+      "gpu-speaches": "not run",
+      "gpu-http-llm": "not run"
+    },
+    "MO-02": {
+      "mc-02-fallback": "observed",
+      "mc-03-confined": "blocked"
+    },
+    "MO-03": {
+      "cold-start": "observed",
+      "steady-reuse": "blocked",
+      "gpu-echo": "failed"
+    },
+    "MO-04": {
+      "gateway-restart": "not run",
+      "worker-kill": "not run"
+    },
+    "MO-05": {
+      "cost": "not run"
+    }
+  },
+  "invoice_reconciliation": "pending provider billing evidence",
+  "audit_complete": true
+}

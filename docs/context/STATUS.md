@@ -1,5 +1,84 @@
 # Implementation and evidence snapshot
 
+**R8 observation campaign, 2026-11-24 ET.** The operator approved two one-attempt
+lanes with a combined $40 reservation ceiling. The L40S lane reuses the qualified
+image and the CPU fleet lane exercises fallback, faults, and cost attribution.
+The runner records timing misses and continues independent workloads after
+verified release. Both packets passed read-only freeze and offline validation.
+The formal comparative qualification remains subject to its preceding gates.
+[R8 campaign and R7 latency question](../plan/22-real-environment-run-matrix.md#r8-observation-campaign-2026-11-24-et).
+
+The live observation campaign finished partial in both lanes. GPU run
+`s5-20261125-0208-ba87` automatically added the verified worker's TCP 18443
+route and served three Echo sessions with reconciled usage. The GPU-04 timing
+comparison remained in the record. The workload release check lost access to
+the organization API, so STT and HTTP LLM remained unrun. CPU run
+`s5-20261125-0208-d012` recorded one-intent fallback and cold start, preserved
+the MC-03 placement rejection, and continued until the steady-load case and
+release check both lost organization API access. Gateway restart, worker kill,
+and the economics workload remained unrun. Both AWS and Nebius run inventories
+verified empty. Provider invoice reconciliation is pending.
+[Combined R8 result](../../dist/r8-observation-20261124/observation-result.json).
+
+**R7 L40S retry passed GPU Echo smoke and stopped at GPU-04, 2026-11-24 ET.**
+Suite `s5-20261125-0059-a4f9` passed Terraform initialization and apply, staging
+role startup, Auth0, and real worker bootstrap and enrollment. The worker reached
+application readiness while the gateway probe reported `timeout`. The applied
+AWS gateway group had TCP 18443 egress to the AWS worker security group only.
+The operator approved one Terraform-managed TCP 18443 rule to the ready Nebius
+worker's precise IPv4 /32. The live gateway probe then passed and GPU Echo began.
+
+All three sessions returned matched echoes, reconciled usage, and recycled the
+same L40S worker. GPU-01 and GPU-03 passed. GPU-04 exceeded its 25 ms bound on
+all three paired sessions, with client/gateway measurements of 136.224/98,
+139.139/98, and 172.640/99 ms. The client measurement includes the client-to-gateway
+leg while the gateway timer measures its relay interval. The paired observations
+do not isolate the extra delay. The suite stopped before STT and HTTP LLM.
+
+Teardown verified empty AWS and Nebius run inventory, including the temporary
+egress rule. The qualified L40S and H100 images remain READY. The egress correction
+was confined to this run's Terraform configuration.
+[Suite result](../../dist/r7-session-20261124-l40s-suite-retry/run-r7/result.json) ·
+[Teardown receipt](../../dist/r7-session-20261124-l40s-suite-retry/run-r7/result-resumed-014417.json).
+
+**R7 L40S image qualified, suite stopped during Terraform init, 2026-11-24 ET.**
+Bake `r7img-l40s-fix-42` passed the real-GPU check with matching host and CDI UUIDs,
+verified temporary cleanup, and retained `computeimage-e00k9dvcyk68azr8p8`.
+Suite `s5-20261125-0049-df39` passed public fixture image preflight, then Terraform
+reported `no space left on device` installing `hashicorp/aws v6.17.0`. The runner
+stopped before Terraform plan or apply. The run directory had no Terraform plan or
+state and the Nebius worker evidence was empty. Independent AWS MCP inventory was
+blocked by expired credentials.
+
+Five byte-identical generated Terraform provider copies were removed from older
+run directories. Available space rose from about 230 MiB to 3.2 GiB. The suite-only
+retry reuses the qualified L40S image and runs a disk check and backend-disabled
+Terraform init before recording its $20 suite approval. The pinned provider
+initialized from the shared cache. The staging suite also settles pre-apply
+failures when keep-on-failure is set.
+[Suite-only launcher](../../dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh) ·
+[Suite failure](../../dist/r7-session-20261124-l40s-quota-retry/run-r7/result.json).
+
+**R7 L40S quota cleared and retry prepared, 2026-11-24 ET.** The previous bake
+`r7img-l40s-fix-001912` passed the device check with matching host and CDI GPU
+UUIDs. Nebius rejected image creation with `compute.image.count` at a limit of
+5 and a requested count of 6. Temporary cleanup was verified empty.
+
+The four superseded R7 images were deleted and an all-page project listing
+confirmed only the fixed H100 image `computeimage-e00a79zcx3bfrtyxmh` remains.
+The regional tenant quota API reported usage 1 and limit 5. The fresh L40S
+launcher checks that same allowance before recording a bake approval or starting
+the builder. Full and unverified responses stop the launch.
+
+Bake plan `d264e20874cd7caac5e9856316040b5915fd6e6ac4ffed444ac70b6979b3b108`
+passes offline validation and the three pinned public fixture image proofs
+passed. The next operator launch allows one $10 L40S bake and one $20 R7 suite.
+The suite freeze requires the new image's successful real-GPU bake receipt
+with verified temporary cleanup. GPU Echo runs first. The new bake and suite
+are pending operator launch, and the hosted bootstrap fix awaits qualification.
+[Operator launcher](../../dist/r7-session-20261124-l40s-quota-retry/launch-full-r7.sh) ·
+[Failed bake result](../../dist/r7-session-20261124-l40s-run/bake/result.json).
+
 **R7 H100 fast iteration blocked at worker bootstrap, 2026-11-24.** The bake passed on a
 real H100 with verified temporary cleanup. Suite `s5-20261124-1631-9e20` passed infrastructure,
 role startup and Auth0, then stopped before GPU Echo could serve. Serial logs show cloud-init
