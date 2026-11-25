@@ -40,6 +40,7 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 20 | [local end to end](./20-local-end-to-end.md) | Observe the whole platform locally, then on AWS staging, with one report shape |
 | 21 | [hosted product experience](./21-hosted-product-experience.md) | CLI first, a live console, a real voice model on a cheaper GPU, and the demo they build toward |
 | 22 | [MVP backend and providers](./22-mvp-backend-and-providers.md) | Real console data (event outbox, ClickHouse, live stream, cost), GPUs on AWS and Nebius behind adapters, secrets, drain and replace |
+| 23 | [performance benchmark](./23-performance-benchmark.md) | Comparative benchmark: orchestration-overhead-as-a-delta (proxying, cold start, recycle, TTFT/tokens-s, economics) vs Modal/Replicate/Baseten; fairness rules and Stockholm topology |
 
 ## Original planning status (historical, 2026-11-03)
 

@@ -1,9 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "Corrected R8 ended partial in both lanes. R7 was torn down before R8. The corrected L40S and CPU image bakes passed, temporary builder resources were verified gone and the qualified images remain retained. GPU Echo served 3/3, GPU-04 timing stayed advisory, Speaches reached readiness and admitted one session with no transcript, and the LLM model uploaded in ~22 minutes before a confirmed image_pull/startup_timeout at the configured 600-second app limit. The pinned Speaches v0.8.1 schema rejects the fixture\u2019s turn_detection:null; this is the leading explanation, with no original live error frame. CPU fallback served 4/4, cold start served one after 65.3 seconds queue wait, and steady reuse served 30/30. The confined case initially had permission_denied; the approved temporary scoped grant enabled launch and enrollment. It then stopped at image_pull/phase_failed with the exact cause unconfirmed. Gateway restart saved 37/40 successes and three disconnects, all 40 reconciled. The CPU runner disappeared after that case and worker kill/cost were unrun. User requested teardown and handoff. Recovery verified CPU teardown empty, GPU teardown was already verified, and the temporary Nebius IAM group, permit and membership were independently verified absent. The CPU summary was reconstructed from the original workload and teardown receipts. Both bake and both lane reservations are consumed, $55 total reserved rather than provider invoice spend.",
-  "blocker": "Performance benchmark blocked on the AWS eu-north-1 EC2 vCPU quota request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp (5 -> 32, PENDING). R8 remains closed out; the benchmark moves to a Stockholm-serving topology (gateway + client in AWS eu-north-1, worker on Nebius eu-north1).",
+  "status": "R8 closed out. Performance benchmark program is now the active work, recorded as plan 23 (docs/plan/23-performance-benchmark.md). Stockholm prep is committed (config-driven region+instance-types, AWS eu-north-1 vCPU quota raised to 32, disk pruned, ledger allowance barrier removed). Step 0 (the eu-north1 CPU probe) is superseded: it never booted (Nebius non-gpu.vcpu=0; project-level allowance does not override the tenant) but it answered the IAM question (operator identity has permission; the blocker was quota). Handing off at the 'build the benchmark campaign' boundary.",
+  "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
+    "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
+    "Build the benchmark campaign: a bench freeze modeled on r8_launch.py but with the direct-vs-proxied echo workload and an n>=100 p50/p95/p99 collector, wired to the config-driven topology (freeze-config region eu-north-1, t3.small).",
+    "terraform apply to provision Stockholm (gateway + client AWS eu-north-1, worker Nebius eu-north1 Finland), then the Phase 1 benchmark run (paid, operator launches).",
     "Once the AWS quota request 09bb9f4c... is approved, run the read-only freeze (r8_launch.py --freeze with the credential bridge + aws login --profile w0-console) to produce the frozen Stockholm packet; it auto-resolves AMI/AZs/RDS/ACM and fails cleanly on anything eu-north-1 lacks.",
     "Then terraform apply + the Phase 1 benchmark (direct-vs-proxied echo, client+gateway Stockholm, worker Finland) as a paid run the user launches.",
     "Use the original checkout and claim this packet before editing. Read the recovered R8 campaign report and the source receipts it links.",
@@ -75,7 +78,7 @@
     "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. Stack torn down 2026-11-24 18:10Z, verified empty (result-resumed-180842.json); work dir retained as evidence only.",
     "r8_campaign": "dist/r8-observation-20261124/observation-result.json; both lanes partial, audit/cleanup complete; provider billing pending.",
     "stockholm_benchmark": "Performance-benchmark topology decision (2026-11-25): move the serving path to AWS eu-north-1 (Stockholm) ~10ms from the Nebius eu-north1 Finland worker. Region + instance types are now config-driven (freeze-config-r6e.json topology block); the t2.small pins moved to t3.small (eu-north-1 does not offer t2). Nebius eu-north1 CPU quota is 0 and project-level sub-allocation does NOT override the tenant, so the client is not on Nebius.",
-    "aws_quota_request": "AWS service-quotas request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp: ec2 L-1216C47A (Running On-Demand Standard instances) eu-north-1 5 -> 32, status PENDING, account 014498623375. Poll with: aws --profile w0-console --region eu-north-1 service-quotas get-requested-service-quota-change --request-id 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp"
+    "aws_quota_request": "AWS service-quotas request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp: ec2 L-1216C47A eu-north-1 5 -> 32, APPROVED (CASE_CLOSED) 2026-11-25. Verified live: quota value 32.0. Poll/confirm with get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-north-1."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -660,7 +663,7 @@
     {
       "path": "docs/verification/gpu-budget.json",
       "claim": "Current append-only reservation ledger, including consumed corrected R8 claims. 2026-11-25: approved_compute_allowance_usd set to 1,000,000 by explicit user instruction (allowance_note) - the cumulative barrier is gone; per-run explicit approval remains the only cost gate.",
-      "sha256": "eddf52cfb45622ff85918623c3c262cc524a1e42f64be0c83ac14a158167f249"
+      "sha256": "0408ecff172f446e5390813c458c27a9f4d3e18533c4999cec6fac3c6d7d175e"
     },
     {
       "path": "dist/bench-probe-20261125/probe-plan.json",
@@ -691,6 +694,16 @@
       "path": "infra/validation/staging_freeze.py",
       "claim": "Freeze runner: region guard relaxed to a non-empty check; region validation now comes from the freeze's own read-only AWS discovery (AZs/types/RDS/quota).",
       "sha256": "98cfe6a8f2fa09ecb4f171440283c8264e4de7b6a5ecdb6e04f852ac499a3a69"
+    },
+    {
+      "path": "docs/plan/23-performance-benchmark.md",
+      "claim": "Plan 23: comparative performance benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology, sequencing, current status).",
+      "sha256": "9cd447f76792eedc156c3a68ec06955183536771b6b982a4e32748bddaa60625"
+    },
+    {
+      "path": "docs/plan/README.md",
+      "claim": "Plan index; added row 23 for the performance benchmark program.",
+      "sha256": "bd530c22625330745d2da8f100b15b53f9ec213c604a132a99a133144ea49cae"
     }
   ]
 }
