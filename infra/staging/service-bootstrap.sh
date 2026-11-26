@@ -268,8 +268,15 @@ if [ "$role" = api ]; then
   install -d -m 0755 /opt/semaphore/infra
   aws s3 cp --only-show-errors --region "$REGION" --recursive \
     "s3://$BUCKET/bootstrap/migrations/" /opt/semaphore/infra/migrations/
-  systemd-run --quiet --wait --collect --property="EnvironmentFile=$runtime/service.env" \
+  # systemd-run sends the migrate output to the journal, which dies with the instance;
+  # dump it on failure so an SSM-run migration failure is diagnosable.
+  if ! systemd-run --quiet --wait --collect --property="EnvironmentFile=$runtime/service.env" \
     --property=WorkingDirectory=/opt/semaphore /opt/semaphore/sema-app migrate
+  then
+    echo "sema-app migrate failed; the migrate unit's journal:" >&2
+    journalctl --no-pager -n 80 2>/dev/null | tail -60 >&2 || true
+    exit 1
+  fi
   cat >/etc/systemd/system/sema-stage-api-proxy.socket <<UNIT
 [Socket]
 ListenStream=$SERVICE_IP:8080
