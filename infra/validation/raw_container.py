@@ -1,0 +1,582 @@
+"""Frozen raw same-GPU container for the plan-23 direct-arm baseline (Q-014).
+
+Provisions one bare Nebius L40S instance (the same preset as the platform worker) and
+runs the weights-free echo server (apps/echo/server.py) directly on it - no admission,
+no pinning, no gateway - so the Phase 1 client can dial the raw endpoint for the
+"no platform" baseline. Modeled on dist/bench-probe-20261125/run_probe.py.
+
+Validate by default. --authorize --approve-costs records the operator's explicit
+single-use reservation (envelope is informational; never a gate). --run claims once
+and executes the frozen provisioning, recording the wss:// endpoint then tearing down.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infra/validation"))
+sys.path.insert(0, str(ROOT))
+
+import staging_nebius as sn  # noqa: E402
+from ec2_run import ROOT as REPO_ROOT  # noqa: E402
+from ec2_run import plan_digest  # noqa: E402
+from r7_authorization import claim  # noqa: E402
+from staging_w0 import shielded_from_interrupts  # noqa: E402
+
+from tools import agent_harness as harness  # noqa: E402
+
+RUN_ID_PATTERN = r"benchraw-[a-z0-9-]{3,40}"
+GPU_PROJECT = "project-e00grpdppr00rfn67esey8"
+GPU_NETWORK = "vpcnetwork-e00kskh1g1q5y9qfpq"
+GPU_SUBNET = "vpcsubnet-e00brjgpz749kg4r52"
+# shortcut: reuse the probe's generic Ubuntu source image; confirm it fits the L40S preset
+# before the operator launches the paid run.
+SOURCE_IMAGE = "computeimage-e00xp676xfsp3nnn62"
+PRESET = sn.R7_GPU_PRESETS["L40S"]
+ECHO_SOURCE = ROOT / "apps/echo/server.py"
+ECHO_PORT = 8765
+SWEEP_KINDS = ("instance", "disk", "security-group")
+
+
+def digest(path: Path) -> str:
+    """Hex SHA-256 of one file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validate(plan: dict) -> None:
+    """Reject any widened topology, moved pin or drifted file before the cloud."""
+    runner = str(Path(__file__).resolve().relative_to(REPO_ROOT))
+    if (
+        plan.get("kind") != "bench-raw-container"
+        or plan.get("plan_sha256") != plan_digest(plan)
+        or not re.fullmatch(RUN_ID_PATTERN, plan.get("run_id", ""))
+        or plan.get("project") != GPU_PROJECT
+        or plan.get("region") != "eu-north1"
+        or plan.get("network") != GPU_NETWORK
+        or plan.get("subnet") != GPU_SUBNET
+        or plan.get("source_image") != SOURCE_IMAGE
+        or plan.get("source_image_resource_version") != "1"
+        or (plan.get("platform"), plan.get("preset")) != PRESET
+        or plan.get("gpu_count") != 1
+        or plan.get("echo_port") != ECHO_PORT
+        or plan.get("max_instances") != 1
+        or plan.get("max_wall_clock_s") != 3600
+        or plan.get("maximum_attempts") != 1
+        or plan.get("no_retries") is not True
+        or plan.get("runner") != runner
+        or plan.get("echo_sha256") != digest(ECHO_SOURCE)
+    ):
+        raise ValueError("a frozen bounded single-L40S raw echo container plan is required")
+    if "operator_cidr" not in plan or "files" not in plan:
+        raise ValueError("plan is missing operator_cidr or files")
+    network = ipaddress.ip_network(plan["operator_cidr"])
+    if network.version != 4 or network.prefixlen != 32:
+        raise ValueError("raw-container SSH must be restricted to the operator IPv4 /32")
+    for relative, sha256 in plan["files"].items():
+        path = (REPO_ROOT / relative).resolve()
+        if not path.is_relative_to(REPO_ROOT.resolve()) or digest(path) != sha256:
+            raise ValueError(f"raw-container file drift: {relative}")
+    if runner not in plan["files"]:
+        raise ValueError("the executing runner must be pinned")
+
+
+def authorize(plan: dict) -> None:
+    """Record the operator's explicit single-use reservation (envelope is informational)."""
+    fingerprint = plan["plan_sha256"]
+    with (REPO_ROOT / "docs/verification/gpu-budget.json").open("r+") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        state = json.load(file)
+        if fingerprint in state.setdefault("r7_authorizations", {}):
+            raise ValueError("this frozen raw-container plan already has an authorization entry")
+        state["r7_authorizations"][fingerprint] = {
+            "source_chat": os.environ.get("SEMA_RAW_CHAT", "operator-terminal"),
+            "user_instruction": (
+                "Operator explicitly approved the raw same-GPU container with "
+                f"--approve-costs on {datetime.now(UTC).isoformat(timespec='seconds')}"
+            ),
+            "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+            "maximum_attempts": 1,
+            "envelope_usd": 0,
+        }
+        file.seek(0)
+        file.truncate()
+        json.dump(state, file, indent=2)
+        file.write("\n")
+
+
+def inventory(cli, project: str, run_id: str, kind: str) -> list:
+    """Every page, restricted to the run's own label (bake pattern)."""
+    service = "compute" if kind in ("instance", "disk") else "vpc"
+    reply = cli(service, kind, "list", "--parent-id", project, "--all")
+    if reply.get("next_page_token"):
+        raise RuntimeError("Nebius --all left an unconsumed page")
+    return [
+        r["metadata"]["id"]
+        for r in reply.get("items", [])
+        if (r["metadata"].get("labels") or {}).get("run") == run_id
+    ]
+
+
+class RawContainer:
+    """Own one raw L40S echo container and a memory-only SSH key until cleanup is verified."""
+
+    def __init__(self, plan: dict, work: Path, owner: str):
+        """Bind one raw container run to its frozen plan, work dir and writer."""
+        self.plan, self.work, self.owner = plan, work, owner
+        self.deadline = time.monotonic() + plan["max_wall_clock_s"] - 300
+        self.environment = dict(os.environ)
+        self.ssh_agent = None
+        self.ssh_opts: list = []
+        self.target = ""
+        self.result = {
+            "run_id": plan["run_id"],
+            "plan_sha256": plan["plan_sha256"],
+            "status": "running",
+            "resources": {},
+            "endpoint": None,
+            "environment": "real cloud GPU (Nebius eu-north1, operator-launched raw container)",
+        }
+
+    def save(self) -> None:
+        """Atomically persist the current result."""
+        harness.atomic(self.work / "result.json", json.dumps(self.result, indent=2) + "\n")
+
+    def cli(self, *args, cleanup_only: bool = False):
+        """Run one bounded Nebius CLI call; no automatic retry after an ambiguous create."""
+        if not cleanup_only and time.monotonic() >= self.deadline:
+            raise TimeoutError("raw-container deadline reached; time reserved for cleanup")
+        return sn.nebius_cli(*args, "--retries", "1", timeout=900)
+
+    def command(self, *args, input=None, timeout=120, check=True, log=None):
+        """Run one bounded local/SSH process; captured output never holds keys."""
+        remaining = int(self.deadline - time.monotonic())
+        if remaining <= 0:
+            raise TimeoutError("raw-container command deadline reached")
+        reply = subprocess.run(
+            args,
+            input=input,
+            capture_output=True,
+            env=self.environment,
+            timeout=min(timeout, remaining),
+        )
+        if log:
+            (self.work / log).write_bytes(reply.stdout + reply.stderr)
+        if check and reply.returncode:
+            raise RuntimeError(
+                f"{args[0]} failed: " + reply.stderr.decode(errors="replace")[-2000:]
+            )
+        return reply
+
+    def register(self) -> None:
+        """Register before the first cloud create under the checkout writer lock."""
+        with harness.locked(ROOT):
+            state = json.loads((ROOT / harness.STATE).read_text())
+            if any(isinstance(r, dict) for r in state.get("active_resources", [])):
+                raise RuntimeError("resolve active jobs before the raw container")
+            state["active_resources"] = [
+                *state.get("active_resources", []),
+                {
+                    "id": self.plan["run_id"],
+                    "kind": "benchmark-raw-container",
+                    "owner": self.owner,
+                    "deadline": (datetime.now(UTC) + timedelta(seconds=3600)).isoformat(),
+                    "cleanup": (
+                        f"Delete run={self.plan['run_id']} instance/disk/security-group in "
+                        f"{self.plan['project']} and verify all-page listings are empty."
+                    ),
+                },
+            ]
+            state["safe_to_handoff"] = False
+            harness.atomic(ROOT / harness.STATE, json.dumps(state, indent=2) + "\n")
+
+    def retire_registration(self) -> None:
+        """Remove only this run's registration; handoff stays unsafe if anything else remains."""
+        with harness.locked(ROOT):
+            state = json.loads((ROOT / harness.STATE).read_text())
+            state["active_resources"] = [
+                r for r in state.get("active_resources", []) if r.get("id") != self.plan["run_id"]
+            ]
+            state["safe_to_handoff"] = not state["active_resources"]
+            harness.atomic(ROOT / harness.STATE, json.dumps(state, indent=2) + "\n")
+
+    def cleanup(self) -> dict:
+        """Delete only labelled resources, then independently list again; errors stay errors."""
+        p = self.plan
+        cli = lambda *args: self.cli(*args, cleanup_only=True)  # noqa: E731
+        errors, groups_seen = [], set()
+        for kind in SWEEP_KINDS:
+            try:
+                for identity in inventory(cli, p["project"], p["run_id"], kind):
+                    try:
+                        if kind == "security-group":
+                            groups_seen.add(identity)
+                            sn.delete_run_worker_group(cli, identity)
+                        else:
+                            cli("compute", kind, "delete", "--id", identity)
+                    except sn.NebiusNotFound:
+                        pass
+            except Exception as error:
+                errors.append(f"{kind}: {str(error)[-400:]}")
+        remaining = {"security-rule": []}
+        for group in groups_seen:
+            try:
+                answer = cli("vpc", "security-rule", "list", "--parent-id", group, "--all")
+                if answer.get("next_page_token"):
+                    raise RuntimeError("security-rule verification left an unconsumed page")
+                remaining["security-rule"].extend(
+                    r["metadata"]["id"] for r in answer.get("items", [])
+                )
+            except sn.NebiusNotFound:
+                pass
+            except Exception as error:
+                errors.append(f"verify rules: {str(error)[-400:]}")
+        for kind in SWEEP_KINDS:
+            try:
+                remaining[kind] = inventory(cli, p["project"], p["run_id"], kind)
+            except Exception as error:
+                errors.append(f"verify {kind}: {str(error)[-400:]}")
+        return {
+            "verified_empty": not errors and not any(remaining.values()),
+            "remaining": remaining,
+            "errors": errors,
+        }
+
+    def run(self) -> dict:
+        """Provision once, run the echo server, record the endpoint, and always reconcile."""
+        try:
+            self.register()
+            p, resources = self.plan, self.result["resources"]
+            self.save()
+            key_path = self.work / "raw-key"
+            self.command(
+                "ssh-keygen", "-t", "ed25519", "-N", "", "-C", p["run_id"], "-f", str(key_path)
+            )
+            public = key_path.with_suffix(".pub").read_text().strip()
+            agent = subprocess.run(["ssh-agent", "-s"], capture_output=True, text=True, check=True)
+            for name in ("SSH_AUTH_SOCK", "SSH_AGENT_PID"):
+                self.environment[name] = re.search(name + r"=([^;]+)", agent.stdout).group(1)
+            self.ssh_agent = int(self.environment["SSH_AGENT_PID"])
+            self.command("ssh-add", str(key_path))
+            key_path.unlink(missing_ok=True)
+            key_path.with_suffix(".pub").unlink(missing_ok=True)
+
+            group = self.cli(
+                "vpc",
+                "security-group",
+                "create",
+                "--parent-id",
+                p["project"],
+                "--network-id",
+                p["network"],
+                "--name",
+                p["run_id"],
+                "--labels",
+                "run=" + p["run_id"],
+            )["metadata"]["id"]
+            resources["group"] = group
+            self.save()
+            self.cli(
+                "vpc",
+                "security-rule",
+                "create",
+                "--parent-id",
+                group,
+                "--name",
+                "operator-ssh",
+                "--access",
+                "ALLOW",
+                "--protocol",
+                "TCP",
+                "--ingress-source-cidrs",
+                p["operator_cidr"],
+                "--ingress-destination-ports",
+                "22",
+            )
+            self.cli(
+                "vpc",
+                "security-rule",
+                "create",
+                "--parent-id",
+                group,
+                "--name",
+                "echo-ingress",
+                "--access",
+                "ALLOW",
+                "--protocol",
+                "TCP",
+                "--ingress-source-cidrs",
+                p["operator_cidr"],
+                "--ingress-destination-ports",
+                str(p["echo_port"]),
+            )
+            self.cli(
+                "vpc",
+                "security-rule",
+                "create",
+                "--parent-id",
+                group,
+                "--name",
+                "echo-egress",
+                "--access",
+                "ALLOW",
+                "--protocol",
+                "ANY",
+                "--egress-destination-cidrs",
+                "0.0.0.0/0",
+            )
+            disk = self.cli(
+                "compute",
+                "disk",
+                "create",
+                "--parent-id",
+                p["project"],
+                "--name",
+                p["run_id"] + "-boot",
+                "--labels",
+                "run=" + p["run_id"],
+                "--type",
+                "NETWORK_SSD",
+                "--size-gibibytes",
+                "60",
+                "--source-image-id",
+                p["source_image"],
+            )["metadata"]["id"]
+            resources["disk"] = disk
+            self.save()
+            nic = [
+                {
+                    "name": "eth0",
+                    "subnet_id": p["subnet"],
+                    "ip_address": {},
+                    "public_ip_address": {},
+                    "security_groups": [{"id": group}],
+                }
+            ]
+            vm = self.cli(
+                "compute",
+                "instance",
+                "create",
+                "--parent-id",
+                p["project"],
+                "--name",
+                p["run_id"],
+                "--labels",
+                "run=" + p["run_id"],
+                "--resources-platform",
+                p["platform"],
+                "--resources-preset",
+                p["preset"],
+                "--resources-gpu-count",
+                "1",
+                "--boot-disk-attach-mode",
+                "READ_WRITE",
+                "--boot-disk-existing-disk-id",
+                disk,
+                "--network-interfaces",
+                json.dumps(nic),
+                "--cloud-init-user-data",
+                "#cloud-config\nssh_pwauth: false\nssh_authorized_keys:\n  - " + public + "\n",
+            )["metadata"]["id"]
+            resources["instance"] = vm
+            self.save()
+
+            host = None
+            for _ in range(90):
+                row = self.cli("compute", "instance", "get", "--id", vm)
+                nics = row.get("status", {}).get("network_interfaces", [])
+                if row.get("status", {}).get("state") == "RUNNING" and nics:
+                    host = nics[0].get("public_ip_address", {}).get("address", "").split("/")[0]
+                    if host:
+                        break
+                time.sleep(3)
+            if not host:
+                raise RuntimeError("raw container has no running public interface")
+            self.ssh_opts = [
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                f"UserKnownHostsFile={self.work}/known_hosts",
+            ]
+            self.target = "ubuntu@" + host
+            for _ in range(60):
+                if (
+                    self.command(
+                        "ssh", *self.ssh_opts, self.target, "true", timeout=15, check=False
+                    ).returncode
+                    == 0
+                ):
+                    break
+                time.sleep(3)
+            else:
+                raise RuntimeError("raw container SSH never became ready")
+            self.command(
+                "scp",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                str(ECHO_SOURCE),
+                f"{self.target}:server.py",
+                timeout=120,
+                log="scp.log",
+            )
+            self.command(
+                "ssh",
+                *self.ssh_opts,
+                self.target,
+                "nohup python3 server.py > echo.log 2>&1 & echo started",
+                timeout=30,
+                log="run-echo.log",
+            )
+            endpoint = f"ws://{host}:{p['echo_port']}/echo"
+            self.result["endpoint"] = endpoint
+            self.result["status"] = "pass"
+            self.save()
+            harness.atomic(
+                self.work / "raw-endpoint.json",
+                json.dumps({"endpoint": endpoint, "run_id": p["run_id"]}, indent=2) + "\n",
+            )
+        except BaseException as error:
+            self.result.update(status="fail", error=f"{type(error).__name__}: {error}")
+        finally:
+            with shielded_from_interrupts():
+                self.finish()
+        return self.result
+
+    def finish(self) -> None:
+        """Reconcile temporary resources and retire the registration only after proof."""
+        self.save()
+        self.result["cleanup"] = self.cleanup()
+        if self.ssh_agent:
+            try:
+                subprocess.run(
+                    ["ssh-agent", "-k"], env=self.environment, capture_output=True, timeout=10
+                )
+            except Exception:
+                self.result["cleanup"]["verified_empty"] = False
+                self.result["cleanup"]["errors"].append("could not stop the ephemeral SSH agent")
+        if not self.result["cleanup"]["verified_empty"]:
+            if self.result["status"] == "pass":
+                self.result["status"] = "fail"
+            self.result.setdefault("error", "cleanup could not be verified empty")
+        else:
+            self.retire_registration()
+        self.save()
+
+
+def freeze(out: Path) -> dict:
+    """Build and pin the raw-container plan offline (only the operator /32 is fetched)."""
+    with urllib.request.urlopen("https://api.ipify.org", timeout=15) as response:
+        cidr = f"{ipaddress.IPv4Address(response.read(64).decode().strip())}/32"
+    runner = Path(__file__).resolve()
+    plan = {
+        "kind": "bench-raw-container",
+        "run_id": f"benchraw-{datetime.now(UTC):%Y%m%d-%H%M%S}",
+        "project": GPU_PROJECT,
+        "region": "eu-north1",
+        "network": GPU_NETWORK,
+        "subnet": GPU_SUBNET,
+        "source_image": SOURCE_IMAGE,
+        "source_image_resource_version": "1",
+        "platform": PRESET[0],
+        "preset": PRESET[1],
+        "gpu_count": 1,
+        "echo_port": ECHO_PORT,
+        "echo_sha256": digest(ECHO_SOURCE),
+        "max_instances": 1,
+        "max_wall_clock_s": 3600,
+        "maximum_attempts": 1,
+        "no_retries": True,
+        "runner": str(runner.relative_to(REPO_ROOT)),
+        "operator_cidr": cidr,
+        "files": {
+            str(runner.relative_to(REPO_ROOT)): digest(runner),
+            str(ECHO_SOURCE.relative_to(REPO_ROOT)): digest(ECHO_SOURCE),
+        },
+    }
+    plan["plan_sha256"] = plan_digest(plan)
+    validate(plan)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x") as output:
+        json.dump(plan, output, indent=2)
+        output.write("\n")
+    return plan
+
+
+def main() -> None:
+    """Validate by default; freeze a plan, authorize it, or run one approved attempt."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--out", type=Path, help="freeze the plan to this path")
+    parser.add_argument("--work", type=Path)
+    parser.add_argument("--authorize", action="store_true")
+    parser.add_argument("--approve-costs", action="store_true")
+    parser.add_argument("--run", action="store_true")
+    args = parser.parse_args()
+    if args.out:
+        plan = freeze(args.out)
+        print(json.dumps({"plan_sha256": plan["plan_sha256"], "out": str(args.out)}))
+        return
+    if args.plan is None:
+        parser.error("--plan is required unless --out (freeze) is given")
+    plan = json.loads(args.plan.read_text())
+    validate(plan)
+    if args.authorize:
+        if not args.approve_costs:
+            parser.error("--authorize requires --approve-costs (the operator's explicit approval)")
+        authorize(plan)
+        print(json.dumps({"authorized": plan["plan_sha256"]}))
+        return
+    if not args.run:
+        print(json.dumps({"valid": True, "plan_sha256": plan["plan_sha256"]}))
+        return
+    if args.work is None:
+        parser.error("--run requires a new work directory")
+    work = args.work.resolve()
+    work.mkdir(mode=0o700)
+    claim(plan, work)
+
+    def interrupt(_number, _frame):
+        raise KeyboardInterrupt("raw container interrupted; reconciling cleanup")
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
+    owner = (
+        os.environ.get("CODEX_THREAD_ID") or os.environ.get("HARNESS_OWNER") or "operator-launch"
+    )
+    outcome = RawContainer(plan, work, owner).run()
+    print(
+        json.dumps(
+            {
+                "status": outcome["status"],
+                "endpoint": outcome["endpoint"],
+                "cleanup": outcome["cleanup"],
+                "result": str(work / "result.json"),
+            }
+        )
+    )
+    raise SystemExit(
+        0 if outcome["status"] == "pass" and outcome["cleanup"]["verified_empty"] else 1
+    )
+
+
+if __name__ == "__main__":
+    main()

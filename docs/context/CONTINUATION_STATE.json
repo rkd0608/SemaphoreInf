@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py), the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py), and the bench-echo workload (gpu_workers.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). Next: Q-014 (provision the raw container, paid-run), then Q-011 (freeze) and Q-012 (Phase 1 run). Phase 1 cost envelope ($20 placeholder) and retained image still unpinned.",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py), the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py), and the raw-container runner (infra/validation/raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The cost envelope/allowance no longer gate any run (user 2026-11-25): per-run explicit approval is the only cost gate. Next: operator launches Q-014 (provision the raw L40S container), then Q-011 (freeze with --raw-endpoint) and Q-012 (Phase 1 run).",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -723,18 +723,18 @@
     },
     {
       "path": "infra/validation/bench_observation.py",
-      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries $20 envelope, 4h ceiling. Local, 9 tests.",
-      "sha256": "0b63346cf870874adfb0293759c79f1c1eb012e9beac4ab20c837ea1a9e281ee"
+      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries, 4h ceiling (envelope deliberately not gated). Local, 8 tests.",
+      "sha256": "46f13349e7310f5ba3c655a5656d7fd559de0e63b61da2a187e5a24f53f223ce"
     },
     {
       "path": "infra/validation/bench_launch.py",
-      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin.",
-      "sha256": "bb7a029502791db5f6ee00bdf577bfe30ed7ed76b8d879bcea38c48d008d4a6e"
+      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin, budget(0).",
+      "sha256": "dba21ae9c8febce9309fe408b8bf3db8d01b9c4f25f645859f5f0c276834af5c"
     },
     {
       "path": "infra/validation/tests/test_bench_observation.py",
-      "claim": "9 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, envelope, extra keys.",
-      "sha256": "3bae422676e1ae59c71f3fc3b810864362d1bec1f59e42dd19946f8bc336687c"
+      "claim": "8 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, extra keys.",
+      "sha256": "aa1f9fe71467e367c502e435984aafd42aa2487f0bfc82f40ef12c4a72ebb15d"
     },
     {
       "path": "docs/verification/bench-launcher-20261125.md",
@@ -755,6 +755,16 @@
       "path": "docs/verification/bench-echo-workload-20261125.md",
       "claim": "Evidence report: local; raw-container direct-arm decision, exact gates; Q-014 provisions the raw container, Q-011/Q-012 gated on it.",
       "sha256": "0a4b6556a57b44141d802c79a960f49a0cdef89d16bb097064d90dca5fc8ea49"
+    },
+    {
+      "path": "infra/validation/raw_container.py",
+      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Local (unverified live).",
+      "sha256": "fdc5a88e224f7564b978db4ba2d67b089be798050dec19dd2d1303c9fcee8b43"
+    },
+    {
+      "path": "infra/validation/r7_authorization.py",
+      "claim": "claim() no longer gates on the envelope/allowance dollar amounts (user 2026-11-25): explicit approval is the only cost gate; amounts recorded for accounting.",
+      "sha256": "93410c618865c94b7bf34e4b5777a07d4e953dcbde8a2a7d6b84441bf13163ae"
     }
   ]
 }

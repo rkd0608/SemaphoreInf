@@ -249,5 +249,12 @@ is already landed.
 - acceptance: A raw container runs the echo app and exposes a `wss://` endpoint the load
   client can dial directly. Its endpoint is recorded for `--raw-endpoint` (Q-011) and its
   teardown is verified empty. The user launches after fresh explicit approval.
-- evidence:
-- result:
+- evidence: `infra/validation/raw_container.py` (runner, offline-validated)
+- result: Runner ready. `raw_container.py` provisions one bare Nebius L40S
+  (`gpu-l40s-a/1gpu-8vcpu-32gb`, eu-north1 GPU project), scp's `apps/echo/server.py`, runs
+  it on port 8765, records `ws://<ip>:8765/echo` as `raw-endpoint.json`, and tears down
+  verified-empty. Launch: (1) `raw_container.py --out dist/bench-raw-container-20261126/raw-plan.json`
+  (freeze), (2) `raw_container.py --plan <plan> --authorize --approve-costs`, (3)
+  `raw_container.py --plan <plan> --work <workdir> --run`. Unverified live: the probe's
+  `SOURCE_IMAGE` (computeimage-e00xp676xfsp3nnn62) and the L40S `--resources-gpu-count`
+  flag must be confirmed against the Nebius CLI before the operator launches.
