@@ -154,6 +154,12 @@ it per model per region).
   "a frozen R8 packet already exists" — R8 is single-use and consumed. The benchmark needs
   its own campaign (a `bench` freeze with the direct-vs-proxied echo workload), then
   terraform apply (Stockholm), then the Phase 1 run.
+- **2026-11-25: offline core landed.** `infra/localstack/benchmark.py` adds the
+  direct-vs-proxied comparator and the `n >= 100` p50/p95/p99 collector (build items 1-2),
+  with 6 tests and an evidence report (`docs/verification/benchmark-collector-20261125.md`).
+  It has no production caller yet: the bench freeze launcher (`bench_launch.py`, modeled on
+  `r8_launch.py`) that wires it into the suite and retires the flawed GPU-04 25 ms check is
+  the next slice. The paid-run envelope and retained image for Phase 1 remain unpinned.
 - **Launch prerequisites:** `aws login --profile w0-console`, Nebius federated sign-in,
   and `SEMA_LOCAL_AUTH0_SUBJECT` (the operator's Auth0 test user id) — the only
   user-held value the freeze needs that is not in the repo.

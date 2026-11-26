@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is now the active work, recorded as plan 23 (docs/plan/23-performance-benchmark.md). Stockholm prep is committed (config-driven region+instance-types, AWS eu-north-1 vCPU quota raised to 32, disk pruned, ledger allowance barrier removed). Step 0 (the eu-north1 CPU probe) is superseded: it never booted (Nebius non-gpu.vcpu=0; project-level allowance does not override the tenant) but it answered the IAM question (operator identity has permission; the blocker was quota). Handing off at the 'build the benchmark campaign' boundary.",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f on checkpoint/2026-11-08-black-box-platform). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). The plan-23 offline core is landed and verified local: the direct-vs-proxied comparator and n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py + tests). Next: build the bench freeze launcher (bench_launch.py modeled on r8_launch.py) to wire the comparator into the suite; its paid-run envelope and retained image are still unpinned.",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
-    "Build the benchmark campaign: a bench freeze modeled on r8_launch.py but with the direct-vs-proxied echo workload and an n>=100 p50/p95/p99 collector, wired to the config-driven topology (freeze-config region eu-north-1, t3.small).",
+    "Build the bench freeze launcher: bench_launch.py modeled on r8_launch.py (--freeze/--check/--report/--run) for a single bench-echo lane (direct-vs-proxied, minimum_samples=100), wired to the config-driven topology (freeze-config region eu-north-1, t3.small), with offline plan-validation tests. The collector itself (infra/localstack/benchmark.py) is already landed. GPU-04's TIMING_ERROR_MS=25 check stays live until this wiring retires it. The paid-run envelope and retained image are unpinned - decide with the user.",
     "terraform apply to provision Stockholm (gateway + client AWS eu-north-1, worker Nebius eu-north1 Finland), then the Phase 1 benchmark run (paid, operator launches).",
     "Once the AWS quota request 09bb9f4c... is approved, run the read-only freeze (r8_launch.py --freeze with the credential bridge + aws login --profile w0-console) to produce the frozen Stockholm packet; it auto-resolves AMI/AZs/RDS/ACM and fails cleanly on anything eu-north-1 lacks.",
     "Then terraform apply + the Phase 1 benchmark (direct-vs-proxied echo, client+gateway Stockholm, worker Finland) as a paid run the user launches.",
@@ -397,8 +397,8 @@
     },
     {
       "path": "docs/agent-proposals.md",
-      "claim": "Operation-aware absence proposals: 1 implemented (f32593b, reviewer COMMIT-READY), 2 implemented as the five regression tests, 3 partially (reconciler never-delete guard done; create-call budget open).",
-      "sha256": "aa4f5cc1dca9a3786d65ea38fc4b7e0c7e7b4a3c478cd192aab3e5802020f977"
+      "claim": "Operation-aware absence proposals plus the 2026-11-25 bench-freeze-launcher proposal (direct-vs-proxied echo lane, n>=100, config-driven topology).",
+      "sha256": "14db251811811b8ef4a3f89c7b0e62b4e4386a52810f21d584dc167caed53bb2"
     },
     {
       "path": "dist/r7-session-20261124-fix/image-plan.json",
@@ -697,13 +697,28 @@
     },
     {
       "path": "docs/plan/23-performance-benchmark.md",
-      "claim": "Plan 23: comparative performance benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology, sequencing, current status).",
-      "sha256": "9cd447f76792eedc156c3a68ec06955183536771b6b982a4e32748bddaa60625"
+      "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next.",
+      "sha256": "d1fc126cf0bef0163382bdcd6ea8456a3e5bd8831f226a435a1de958f317132b"
     },
     {
       "path": "docs/plan/README.md",
       "claim": "Plan index; added row 23 for the performance benchmark program.",
       "sha256": "bd530c22625330745d2da8f100b15b53f9ec213c604a132a99a133144ea49cae"
+    },
+    {
+      "path": "infra/localstack/benchmark.py",
+      "claim": "Plan-23 collector: direct_vs_proxied per-quantile overhead delta with n>=100 enforcement on both arms; benchmark.json separate from result.json. Local, 6 tests.",
+      "sha256": "2e105687e9b1f8d8b79d8ac171e575ed47e075eaac78a79198cd9f37e2d4c979"
+    },
+    {
+      "path": "infra/localstack/tests/test_benchmark.py",
+      "claim": "6 pytest tests for the collector: percentile/overhead math, short-arm and missing-measurement refusal, positive minimum_samples, benchmark.json capture.",
+      "sha256": "0f4876f1ed17e7b07ea1e19b04718e458eb4fdebcdda5003f658fac6b1c82aa3"
+    },
+    {
+      "path": "docs/verification/benchmark-collector-20261125.md",
+      "claim": "Evidence report: local, exact gates and exit codes; GPU-04 25 ms check still live; no production caller until the bench freeze launcher lands.",
+      "sha256": "a40ff59b75e1330d0b0deafe20c8a974957331a3349a06953a4fe0a4099ebb64"
     }
   ]
 }

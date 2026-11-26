@@ -301,3 +301,27 @@ status: proposed
   only cost gate)
 - effort: prep done (offline-validated); run ≈ 15–25 minutes
 - status: proposed
+
+## 2026-11-25 — Bench freeze launcher for the Phase 1 direct-vs-proxied echo run
+
+- why now: The plan-23 benchmark collector and direct-vs-proxied comparator are landed
+  (`infra/localstack/benchmark.py` + tests). The next step is the freeze that turns them
+  into an executable campaign: `r8_launch.py --freeze` refuses with "a frozen R8 packet
+  already exists" because R8 is single-use and consumed, so the benchmark needs its own
+  campaign.
+- acceptance: A new `bench_launch.py` (modeled on `r8_launch.py`) exposes
+  `--freeze`/`--check`/`--report`/`--run` for a single `bench-echo` lane (direct-vs-proxied
+  echo, `minimum_samples=100`) wired to the config-driven topology (freeze-config region
+  eu-north-1, t3.small). Its plan validation pins the campaign identity, the n>=100
+  requirement, the single-attempt envelope and the four-hour ceiling, and is unit-tested
+  offline. `--check` re-validates a frozen plan with zero cloud calls. No `terraform apply`,
+  no paid run.
+- scope: `infra/validation/bench_launch.py`, `infra/validation/bench_observation.py`,
+  `infra/validation/tests/test_bench_launch.py`; reuses `infra/localstack/benchmark.py`,
+  `staging_freeze.py`, `r7_authorization.py`.
+- risk: medium (freeze still needs the staging credential bridge + read-only AWS discovery
+  the operator runs; the envelope/image pins for the paid Phase 1 run are a separate
+  approval)
+- approval: none (code + offline tests); paid-run later, operator-launched
+- effort: half a day to a day
+- status: proposed
