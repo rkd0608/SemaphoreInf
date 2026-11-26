@@ -273,8 +273,10 @@ if [ "$role" = api ]; then
   if ! systemd-run --quiet --wait --collect --property="EnvironmentFile=$runtime/service.env" \
     --property=WorkingDirectory=/opt/semaphore /opt/semaphore/sema-app migrate
   then
-    echo "sema-app migrate failed; the migrate unit's journal:" >&2
-    journalctl --no-pager -n 80 2>/dev/null | tail -60 >&2 || true
+    echo "sema-app migrate failed; its journal output:" >&2
+    journalctl --no-pager -o cat 2>/dev/null |
+      grep -iE "migrat|sema|error|fatal|panic|psql|refus|denied" |
+      tail -40 >&2 || echo "(the journal had no matching lines)" >&2
     exit 1
   fi
   cat >/etc/systemd/system/sema-stage-api-proxy.socket <<UNIT

@@ -3550,6 +3550,33 @@
       "maximum_attempts": 1,
       "no_retries": true,
       "envelope_usd": 0
+    },
+    "a62ae20b9d126c8f14ad0216effd7c4d2223882c815b8dc32404893efafbedf8": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "7402c2110979360b7d7e9670f4c7ccf0a012b00a303b09365286a7a3673ed3f5": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "7f4ab120542eb7332c3e5cd976ae33d5732427174250e36251d4626bc2ccb18a": {
+      "source_chat": "opencode-writer",
+      "user_instruction": "Operator approved the plan-23 Phase 1 run on H100 (chat 2026-11-26).",
+      "scope": "One two-hour bench Phase 1 lane (direct-vs-proxied echo, n>=100) including terraform and verified teardown.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0
     }
   },
   "r8_authorizations": {
