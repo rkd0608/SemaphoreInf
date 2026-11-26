@@ -1509,6 +1509,15 @@
       "purpose": "One eu-north1 CPU probe VM (2vcpu-8gb, 60GiB, 30-minute wall clock) including verified-empty cleanup.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-probe-20261125/work-171318"
+    },
+    {
+      "id": "fc5127212a6649d2857403156d112eda",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "394276d707227cb12922ccd9aaf71fb35d8ac2e70964453a1ac0fa03f5693eba",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3408,6 +3417,14 @@
       "maximum_attempts": 1,
       "envelope_usd": 2,
       "claimed_by": "26985564cb8045cab159facd57899e6a"
+    },
+    "394276d707227cb12922ccd9aaf71fb35d8ac2e70964453a1ac0fa03f5693eba": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-26T12:51:16+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "fc5127212a6649d2857403156d112eda"
     }
   },
   "r8_authorizations": {

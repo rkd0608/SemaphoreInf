@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT))
 import staging_nebius as sn  # noqa: E402
 from ec2_run import ROOT as REPO_ROOT  # noqa: E402
 from ec2_run import plan_digest  # noqa: E402
-from r7_authorization import claim  # noqa: E402
+from r7_authorization import budget, claim  # noqa: E402
 from staging_w0 import shielded_from_interrupts  # noqa: E402
 
 from tools import agent_harness as harness  # noqa: E402
@@ -380,8 +380,6 @@ class RawContainer:
                 p["platform"],
                 "--resources-preset",
                 p["preset"],
-                "--resources-gpu-count",
-                "1",
                 "--boot-disk-attach-mode",
                 "READ_WRITE",
                 "--boot-disk-existing-disk-id",
@@ -507,6 +505,7 @@ def freeze(out: Path) -> dict:
         "no_retries": True,
         "runner": str(runner.relative_to(REPO_ROOT)),
         "operator_cidr": cidr,
+        "budget": budget(0),
         "files": {
             str(runner.relative_to(REPO_ROOT)): digest(runner),
             str(ECHO_SOURCE.relative_to(REPO_ROOT)): digest(ECHO_SOURCE),

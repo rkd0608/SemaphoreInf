@@ -324,4 +324,5 @@ status: proposed
   approval)
 - approval: none (code + offline tests); paid-run later, operator-launched
 - effort: half a day to a day
-- status: proposed
+- status: implemented 2026-11-25 (Q-010, plus Q-013 workload registration and the
+  raw-container direct arm; envelope made non-gating)

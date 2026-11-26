@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py), the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py), and the raw-container runner (infra/validation/raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The cost envelope/allowance no longer gate any run (user 2026-11-25): per-run explicit approval is the only cost gate. Next: operator launches Q-014 (provision the raw L40S container), then Q-011 (freeze with --raw-endpoint) and Q-012 (Phase 1 run).",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Plan-23 offline core landed and verified local: the collector (infra/localstack/benchmark.py), the bench freeze launcher (bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py) and the raw-container runner (raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The envelope/allowance no longer gate any run (user 2026-11-25). Q-014 attempt 1 (user-authorized paid run, 2026-11-26) failed on a real cloud capacity refusal: the L40S create was accepted and scheduled 5m21s, then NotEnoughResources / VM schedule timeout (retry_type NOTHING); teardown verified empty and the single-attempt claim is consumed. Live capacity at the time: L40S-a on-demand 0/8 (LOW), H100 1gpu 8/8 (HIGH). Next: retry Q-014 on a fresh freeze + fresh explicit approval when L40S capacity returns (it gates all of Phase 1 - Q-012's worker too), or the user decides on an alternative (preemptible L40S / H100 deviation).",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -663,8 +663,8 @@
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "Current append-only reservation ledger, including consumed corrected R8 claims. 2026-11-25: approved_compute_allowance_usd set to 1,000,000 by explicit user instruction (allowance_note) - the cumulative barrier is gone; per-run explicit approval remains the only cost gate.",
-      "sha256": "0408ecff172f446e5390813c458c27a9f4d3e18533c4999cec6fac3c6d7d175e"
+      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate.",
+      "sha256": "040f02cee1c06cbaf80fa054444ad2483c7eeb25e80e9fe011be08da4b1863e9"
     },
     {
       "path": "dist/bench-probe-20261125/probe-plan.json",
@@ -758,13 +758,23 @@
     },
     {
       "path": "infra/validation/raw_container.py",
-      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Local (unverified live).",
-      "sha256": "fdc5a88e224f7564b978db4ba2d67b089be798050dec19dd2d1303c9fcee8b43"
+      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Attempt 1 ran live: create accepted, NotEnoughResources after 5m21s, teardown verified empty.",
+      "sha256": "05b8f582d214df0b6029a2700c20d18bb849a89651b58f802b1f964a5a7e8a11"
     },
     {
       "path": "infra/validation/r7_authorization.py",
       "claim": "claim() no longer gates on the envelope/allowance dollar amounts (user 2026-11-25): explicit approval is the only cost gate; amounts recorded for accounting.",
       "sha256": "93410c618865c94b7bf34e4b5777a07d4e953dcbde8a2a7d6b84441bf13163ae"
+    },
+    {
+      "path": "docs/verification/bench-raw-container-attempt1-20261126.md",
+      "claim": "Q-014 attempt 1: real cloud L40S create accepted, scheduled 5m21s, NotEnoughResources (retry_type NOTHING); teardown verified empty; capacity advice shows L40S-a 0/8 on-demand, H100 8/8.",
+      "sha256": "ea7ebe8cb9cdb90c7e72be77c1ca217a0d657166d7ed09575053676a48306c02"
+    },
+    {
+      "path": "dist/bench-raw-container-20261126/raw-plan.json",
+      "claim": "Frozen raw-container plan 394276d707227cb12922ccd9aaf71fb35d8ac2e70964453a1ac0fa03f5693eba; single-attempt claim consumed by the capacity refusal.",
+      "sha256": "575d65627b33d62688955cbd04fdcc1a97c80d40d31abc3602e38167e13cad50"
     }
   ]
 }

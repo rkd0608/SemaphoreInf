@@ -184,11 +184,10 @@ is already landed.
   apply`, no paid run.
 - evidence: `docs/verification/bench-launcher-20261125.md`
 - result: Landed. `bench_observation.py` (campaign validation) + `bench_launch.py`
-  (4-mode launcher, pre-ledger `--image-preflight` guard) + 9 offline tests; validation
-  suite 533 passed. Test file is `tests/test_bench_observation.py` (tests
-  `bench_observation.validate_lane`, not the launcher body). `--run` is gated on Q-013
-  (the `bench-echo` workload is not yet registered); `--freeze`/`--check`/`--report`
-  need no workload.
+  (4-mode launcher, pre-ledger `--image-preflight` guard) + offline tests; validation
+  suite green. Test file is `tests/test_bench_observation.py` (tests
+  `bench_observation.validate_lane`, not the launcher body). `--run` was gated on Q-013
+  and is now unblocked (bench-echo registered); the envelope is no longer a gate.
 
 ## Q-011 — Freeze the Phase 1 benchmark packet (read-only)
 
@@ -241,7 +240,8 @@ is already landed.
 
 ## Q-014 — Provision the raw same-GPU container (direct-arm baseline)
 
-- status: queued
+- status: blocked
+- blocked-by: L40S on-demand capacity in eu-north1 (transient; 0/8 available at attempt 1)
 - approval: paid-run
 - risk: high
 - scope: a bare Nebius/AWS instance running the echo app outside the platform (no
@@ -249,12 +249,13 @@ is already landed.
 - acceptance: A raw container runs the echo app and exposes a `wss://` endpoint the load
   client can dial directly. Its endpoint is recorded for `--raw-endpoint` (Q-011) and its
   teardown is verified empty. The user launches after fresh explicit approval.
-- evidence: `infra/validation/raw_container.py` (runner, offline-validated)
-- result: Runner ready. `raw_container.py` provisions one bare Nebius L40S
-  (`gpu-l40s-a/1gpu-8vcpu-32gb`, eu-north1 GPU project), scp's `apps/echo/server.py`, runs
-  it on port 8765, records `ws://<ip>:8765/echo` as `raw-endpoint.json`, and tears down
-  verified-empty. Launch: (1) `raw_container.py --out dist/bench-raw-container-20261126/raw-plan.json`
-  (freeze), (2) `raw_container.py --plan <plan> --authorize --approve-costs`, (3)
-  `raw_container.py --plan <plan> --work <workdir> --run`. Unverified live: the probe's
-  `SOURCE_IMAGE` (computeimage-e00xp676xfsp3nnn62) and the L40S `--resources-gpu-count`
-  flag must be confirmed against the Nebius CLI before the operator launches.
+- evidence: `infra/validation/raw_container.py` (runner, offline-validated);
+  `docs/verification/bench-raw-container-attempt1-20261126.md` (attempt 1)
+- result: Attempt 1 FAILED on a cloud capacity refusal and the single-attempt claim is
+  consumed: the L40S create was accepted, scheduled 5m21s, then
+  `NotEnoughResources` / "VM schedule timeout" (`retry_type: NOTHING`); teardown verified
+  empty (instance confirmed NotFound after). Live capacity at the time: L40S-a on-demand
+  0/8 available (LOW), preemptible 1/2; H100 1gpu 8/8 (HIGH). A retry needs a fresh
+  freeze + fresh explicit approval; L40S capacity gates all of Phase 1 (Q-012's worker
+  too). Launch: (1) `raw_container.py --out dist/<campaign>/raw-plan.json`, (2)
+  `--plan <plan> --authorize --approve-costs`, (3) `--plan <plan> --work <dir> --run`.
