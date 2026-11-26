@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py) and the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py). Next (Q-013): register the bench-echo workload to wire the collector into the suite, so the paid Phase 1 run (Q-012, gated on Q-011+Q-013) can run. Phase 1 cost envelope ($20 placeholder) and retained image still unpinned.",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py), the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py), and the bench-echo workload (gpu_workers.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). Next: Q-014 (provision the raw container, paid-run), then Q-011 (freeze) and Q-012 (Phase 1 run). Phase 1 cost envelope ($20 placeholder) and retained image still unpinned.",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -728,8 +728,8 @@
     },
     {
       "path": "infra/validation/bench_launch.py",
-      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight.",
-      "sha256": "d314af38977869ca7ab8591517bc25b70b6f5bbc796d1a522ee358a98a798450"
+      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin.",
+      "sha256": "bb7a029502791db5f6ee00bdf577bfe30ed7ed76b8d879bcea38c48d008d4a6e"
     },
     {
       "path": "infra/validation/tests/test_bench_observation.py",
@@ -740,6 +740,21 @@
       "path": "docs/verification/bench-launcher-20261125.md",
       "claim": "Evidence report: local, exact gates and exit codes; bench-echo workload not yet registered (Q-013), paid run gated on Q-011+Q-013.",
       "sha256": "0d77b005144b6f83a42555d2f19fd67e347bad20059d0341a85d8f8e716e6d58"
+    },
+    {
+      "path": "infra/localstack/gpu_workers.py",
+      "claim": "bench_echo workload: proxied arm via gateway, direct arm via a raw same-GPU container endpoint (inputs.benchmark.raw_endpoint), writes benchmark.json; bench-echo registered in GPU_WORKLOADS.",
+      "sha256": "c1b287ad4ddf63444560202136d347e6be79017cfab8e59bc8d42339452d7274"
+    },
+    {
+      "path": "infra/localstack/tests/test_bench_echo.py",
+      "claim": "3 pytest tests: bench-echo registration, matched_echo_ms extraction, simulated run writing benchmark.json with the overhead delta.",
+      "sha256": "03907dc97b5ef644f36deea121fa408cf3eefb097dae85b46af4d6c1db182e27"
+    },
+    {
+      "path": "docs/verification/bench-echo-workload-20261125.md",
+      "claim": "Evidence report: local; raw-container direct-arm decision, exact gates; Q-014 provisions the raw container, Q-011/Q-012 gated on it.",
+      "sha256": "0a4b6556a57b44141d802c79a960f49a0cdef89d16bb097064d90dca5fc8ea49"
     }
   ]
 }

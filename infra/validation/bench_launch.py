@@ -106,12 +106,14 @@ def owner_and_idle():
         return owner
 
 
-def freeze_campaign(owner, packet):
+def freeze_campaign(owner, packet, raw_endpoint):
     """Resolve the single bench lane read-only and pin its ordered reservation basis."""
     if not temporary_aws_session():
         raise RuntimeError("load the staging credential bridge before freeze")
     if path_for(packet).exists():
         raise RuntimeError("a frozen bench packet already exists")
+    if not raw_endpoint.startswith(("wss://", "ws://")):
+        raise ValueError("bench freeze needs the raw container's wss:// endpoint")
     packet.mkdir(parents=True, exist_ok=True)
     job = "bench-read-only-freeze"
     with harness.locked(ROOT) as coordinator:
@@ -184,6 +186,7 @@ def freeze_campaign(owner, packet):
                 "prior_reserved_usd": budget(ENVELOPE_USD)["prior_reserved_usd"],
             },
         )
+        plan["inputs"]["benchmark"] = {"raw_endpoint": raw_endpoint}
         plan["max_wall_clock_s"] = MAX_WALL_CLOCK_S
         for source in (
             Path(__file__).resolve(),
@@ -300,6 +303,10 @@ def main():
     mode.add_argument("--run", action="store_true")
     parser.add_argument("--approve-costs", action="store_true")
     parser.add_argument("--campaign", default=CAMPAIGN)
+    parser.add_argument(
+        "--raw-endpoint",
+        help="the raw same-GPU container's wss:// endpoint for the direct arm",
+    )
     args = parser.parse_args()
     if not CAMPAIGN_NAME.fullmatch(args.campaign):
         parser.error("invalid bench campaign name")
@@ -322,7 +329,9 @@ def main():
             )
         )
     elif args.freeze:
-        freeze_campaign(owner_and_idle(), packet)
+        if not args.raw_endpoint:
+            parser.error("--freeze requires --raw-endpoint (the raw container's wss:// URL)")
+        freeze_campaign(owner_and_idle(), packet, args.raw_endpoint)
     else:
         if not args.approve_costs or not sys.stdin.isatty() or not temporary_aws_session():
             parser.error(

@@ -407,4 +407,53 @@ def settle_probe(run, reader, session_id):
         time.sleep(1)
 
 
-GPU_WORKLOADS = {"gpu-echo": echo_lifecycle, "gpu-speaches": speech, "gpu-http-llm": http_llm}
+def matched_echo_ms(report_path):
+    """Extract each served session's matched echo latency (ms) from a load report."""
+    report = json.loads(Path(report_path).read_text())
+    return [
+        (session.get("timing") or {}).get("matched_echo_ms")
+        for session in report.get("sessions", [])
+        if session.get("outcome") == "ok"
+    ]
+
+
+def raw_endpoint(run):
+    """The raw same-GPU container's WebSocket endpoint for the direct arm.
+
+    The direct arm dials a separate raw container (the echo app deployed outside the
+    platform, reachable directly) to get the "no platform" baseline; its endpoint is
+    pinned at freeze time in inputs["benchmark"]["raw_endpoint"].
+    """
+    return run.stack.runner.inputs["benchmark"]["raw_endpoint"]
+
+
+def bench_echo(run):
+    """Plan-23 Phase 1: direct vs through-gateway echo overhead, n>=100 per arm."""
+    from benchmark import direct_vs_proxied, write_benchmark
+
+    run.fixture = "gpu_echo"
+    run.deploy(warm=1, max_replicas=1, placement=["nebius"], wait_timeout_s=1800)
+    run.begin()
+    proxied = run.load(
+        "proxied", sessions=100, concurrency=1, session_seconds=2, dial_timeout_s=120
+    )
+    direct = run.load(
+        "direct",
+        sessions=100,
+        concurrency=1,
+        session_seconds=2,
+        dial_timeout_s=120,
+        gateway_url=raw_endpoint(run),
+    )
+    run.end()
+    summary = direct_vs_proxied(matched_echo_ms(direct), matched_echo_ms(proxied))
+    write_benchmark(run.dir / "benchmark.json", summary)
+    run.outcome["benchmark"] = summary
+
+
+GPU_WORKLOADS = {
+    "gpu-echo": echo_lifecycle,
+    "gpu-speaches": speech,
+    "gpu-http-llm": http_llm,
+    "bench-echo": bench_echo,
+}

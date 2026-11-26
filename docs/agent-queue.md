@@ -192,13 +192,15 @@ is already landed.
 
 ## Q-011 — Freeze the Phase 1 benchmark packet (read-only)
 
-- status: queued
+- status: blocked
+- blocked-by: Q-014 (needs the raw container's endpoint for --raw-endpoint)
 - approval: human
 - risk: medium
 - scope: the frozen packet from Q-010; read-only AWS discovery through the staging
   credential bridge, no mutations
 - acceptance: The read-only freeze produces a frozen Stockholm bench packet (region
-  eu-north-1, config-driven instance types) that validates offline via `--check`; its
+  eu-north-1, config-driven instance types, the raw container's `wss://` endpoint pinned
+  in `inputs["benchmark"]["raw_endpoint"]`) that validates offline via `--check`; its
   SHA-256 and budget basis are recorded. No cloud write, no `terraform apply`, no run.
 - evidence:
 - result:
@@ -206,7 +208,7 @@ is already landed.
 ## Q-012 — Phase 1 paid run: direct-vs-proxied echo + cold start + recycle
 
 - status: blocked
-- blocked-by: Q-010, Q-011, Q-013
+- blocked-by: Q-010, Q-011, Q-013, Q-014
 - approval: paid-run
 - risk: high
 - scope: the frozen bench packet from Q-011; no runtime source changes unless a
@@ -220,7 +222,7 @@ is already landed.
 
 ## Q-013 — Register the bench-echo workload (wire benchmark.py into the suite)
 
-- status: queued
+- status: done
 - approval: none
 - risk: medium
 - scope: `infra/localstack/workloads.py`, `infra/localstack/gpu_workers.py`,
@@ -230,5 +232,22 @@ is already landed.
   `benchmark.json` via `infra/localstack/benchmark.py`, and is reachable as `--workload
   bench-echo`. A simulated/local run produces a `benchmark.json` with both arms and the
   overhead delta. No cloud call and no GPU launch.
+- evidence:
+- result: Landed. `bench_echo` (gpu_workers.py) deploys echo, runs the proxied arm
+  (gateway) and the direct arm (a raw same-GPU container endpoint from
+  `inputs["benchmark"]["raw_endpoint"]`, per the user's raw-container decision), then
+  writes `benchmark.json` via `direct_vs_proxied`. 3 tests; localstack suite 161 passed.
+  The raw container itself is provisioned by Q-014.
+
+## Q-014 — Provision the raw same-GPU container (direct-arm baseline)
+
+- status: queued
+- approval: paid-run
+- risk: high
+- scope: a bare Nebius/AWS instance running the echo app outside the platform (no
+  admission, no pinning, no gateway), reachable by the in-region client; teardown verified
+- acceptance: A raw container runs the echo app and exposes a `wss://` endpoint the load
+  client can dial directly. Its endpoint is recorded for `--raw-endpoint` (Q-011) and its
+  teardown is verified empty. The user launches after fresh explicit approval.
 - evidence:
 - result:
