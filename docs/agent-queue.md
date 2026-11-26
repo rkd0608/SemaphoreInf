@@ -158,3 +158,77 @@ then R7 on Nebius L40S. Everything below serves that.
   rule on port 18443 is removed. Evidence: before/after group and SG reads.
 - evidence:
 - result:
+
+---
+
+## Plan 23 — Phase 1 (step 1): direct-vs-proxied latency + cold start + recycle (echo)
+
+The performance benchmark program (plan 23). Step 1 decomposes into the three
+items below. The direct-vs-proxied collector (`infra/localstack/benchmark.py`)
+is already landed.
+
+## Q-010 — Build the bench freeze launcher (offline)
+
+- status: done
+- approval: none
+- risk: medium
+- scope: `infra/validation/bench_launch.py`, `infra/validation/bench_observation.py`,
+  `infra/validation/tests/test_bench_launch.py`; reuses `infra/localstack/benchmark.py`,
+  `staging_freeze.py`, `r7_authorization.py`
+- acceptance: A new `bench_launch.py` (modeled on `r8_launch.py`) exposes
+  `--freeze`/`--check`/`--report`/`--run` for a single `bench-echo` lane
+  (direct-vs-proxied echo, `minimum_samples=100`) wired to the config-driven topology.
+  Its plan validation pins the campaign identity, the n>=100 requirement, the
+  single-attempt no-retries envelope and the four-hour ceiling, and is unit-tested
+  offline. `--check` re-validates a frozen plan with zero cloud calls. No `terraform
+  apply`, no paid run.
+- evidence: `docs/verification/bench-launcher-20261125.md`
+- result: Landed. `bench_observation.py` (campaign validation) + `bench_launch.py`
+  (4-mode launcher, pre-ledger `--image-preflight` guard) + 9 offline tests; validation
+  suite 533 passed. Test file is `tests/test_bench_observation.py` (tests
+  `bench_observation.validate_lane`, not the launcher body). `--run` is gated on Q-013
+  (the `bench-echo` workload is not yet registered); `--freeze`/`--check`/`--report`
+  need no workload.
+
+## Q-011 — Freeze the Phase 1 benchmark packet (read-only)
+
+- status: queued
+- approval: human
+- risk: medium
+- scope: the frozen packet from Q-010; read-only AWS discovery through the staging
+  credential bridge, no mutations
+- acceptance: The read-only freeze produces a frozen Stockholm bench packet (region
+  eu-north-1, config-driven instance types) that validates offline via `--check`; its
+  SHA-256 and budget basis are recorded. No cloud write, no `terraform apply`, no run.
+- evidence:
+- result:
+
+## Q-012 — Phase 1 paid run: direct-vs-proxied echo + cold start + recycle
+
+- status: blocked
+- blocked-by: Q-010, Q-011, Q-013
+- approval: paid-run
+- risk: high
+- scope: the frozen bench packet from Q-011; no runtime source changes unless a
+  reproduced defect requires them
+- acceptance: The operator-launched Phase 1 run measures direct-vs-proxied echo overhead
+  (n>=100, p50/p95/p99), cold start (weights-present vs weights-pulled) and recycle, and
+  writes `benchmark.json` with teardown verified empty. The user launches after fresh
+  explicit approval. No AWS fallback is counted as the benchmark.
+- evidence:
+- result:
+
+## Q-013 — Register the bench-echo workload (wire benchmark.py into the suite)
+
+- status: queued
+- approval: none
+- risk: medium
+- scope: `infra/localstack/workloads.py`, `infra/localstack/gpu_workers.py`,
+  `infra/localstack/staging_suite.py`, `infra/localstack/tests/*`
+- acceptance: A `bench-echo` suite workload deploys the echo app and measures the direct
+  (worker ingress) and proxied (through-gateway) arms with n>=100 samples each, writes
+  `benchmark.json` via `infra/localstack/benchmark.py`, and is reachable as `--workload
+  bench-echo`. A simulated/local run produces a `benchmark.json` with both arms and the
+  overhead delta. No cloud call and no GPU launch.
+- evidence:
+- result:

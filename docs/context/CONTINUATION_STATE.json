@@ -1,11 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f on checkpoint/2026-11-08-black-box-platform). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). The plan-23 offline core is landed and verified local: the direct-vs-proxied comparator and n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py + tests). Next: build the bench freeze launcher (bench_launch.py modeled on r8_launch.py) to wire the comparator into the suite; its paid-run envelope and retained image are still unpinned.",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Stockholm prep is committed; the predecessor's in-flight R7/R8 closeout work was committed and pushed (b6ecd9f). Step 0 (the eu-north1 CPU probe) is superseded (Nebius non-gpu.vcpu=0; IAM was fine, quota was the blocker). Plan-23 offline core landed and verified local: the direct-vs-proxied comparator + n>=100 p50/p95/p99 collector (infra/localstack/benchmark.py) and the bench freeze launcher (infra/validation/bench_launch.py + bench_observation.py). Next (Q-013): register the bench-echo workload to wire the collector into the suite, so the paid Phase 1 run (Q-012, gated on Q-011+Q-013) can run. Phase 1 cost envelope ($20 placeholder) and retained image still unpinned.",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
     "Build the bench freeze launcher: bench_launch.py modeled on r8_launch.py (--freeze/--check/--report/--run) for a single bench-echo lane (direct-vs-proxied, minimum_samples=100), wired to the config-driven topology (freeze-config region eu-north-1, t3.small), with offline plan-validation tests. The collector itself (infra/localstack/benchmark.py) is already landed. GPU-04's TIMING_ERROR_MS=25 check stays live until this wiring retires it. The paid-run envelope and retained image are unpinned - decide with the user.",
+    "Register the bench-echo workload (Q-013): wire infra/localstack/benchmark.py into the suite so --workload bench-echo deploys the echo app and measures direct vs proxied arms (n>=100 each) and writes benchmark.json. This unblocks the paid Phase 1 run (Q-012, gated on Q-011+Q-013). No cloud, no GPU.",
     "terraform apply to provision Stockholm (gateway + client AWS eu-north-1, worker Nebius eu-north1 Finland), then the Phase 1 benchmark run (paid, operator launches).",
     "Once the AWS quota request 09bb9f4c... is approved, run the read-only freeze (r8_launch.py --freeze with the credential bridge + aws login --profile w0-console) to produce the frozen Stockholm packet; it auto-resolves AMI/AZs/RDS/ACM and fails cleanly on anything eu-north-1 lacks.",
     "Then terraform apply + the Phase 1 benchmark (direct-vs-proxied echo, client+gateway Stockholm, worker Finland) as a paid run the user launches.",
@@ -719,6 +720,26 @@
       "path": "docs/verification/benchmark-collector-20261125.md",
       "claim": "Evidence report: local, exact gates and exit codes; GPU-04 25 ms check still live; no production caller until the bench freeze launcher lands.",
       "sha256": "a40ff59b75e1330d0b0deafe20c8a974957331a3349a06953a4fe0a4099ebb64"
+    },
+    {
+      "path": "infra/validation/bench_observation.py",
+      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries $20 envelope, 4h ceiling. Local, 9 tests.",
+      "sha256": "0b63346cf870874adfb0293759c79f1c1eb012e9beac4ab20c837ea1a9e281ee"
+    },
+    {
+      "path": "infra/validation/bench_launch.py",
+      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight.",
+      "sha256": "d314af38977869ca7ab8591517bc25b70b6f5bbc796d1a522ee358a98a798450"
+    },
+    {
+      "path": "infra/validation/tests/test_bench_observation.py",
+      "claim": "9 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, envelope, extra keys.",
+      "sha256": "3bae422676e1ae59c71f3fc3b810864362d1bec1f59e42dd19946f8bc336687c"
+    },
+    {
+      "path": "docs/verification/bench-launcher-20261125.md",
+      "claim": "Evidence report: local, exact gates and exit codes; bench-echo workload not yet registered (Q-013), paid run gated on Q-011+Q-013.",
+      "sha256": "0d77b005144b6f83a42555d2f19fd67e347bad20059d0341a85d8f8e716e6d58"
     }
   ]
 }
