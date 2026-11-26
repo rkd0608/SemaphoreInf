@@ -73,7 +73,9 @@
       "kind": "benchmark-raw-container",
       "owner": "ses_dea16c45efferMsiX8eXWh7glE",
       "deadline": "2026-11-27T02:49:50.313421+00:00",
-      "cleanup": "raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only; verify all-page listings empty."
+      "cleanup": "raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only; verify all-page listings empty.",
+      "cleanup_only": true,
+      "note": "Runner exited (keep-alive run passed). The H100 container is LIVE infra; the successor reclaims it with the cleanup command after Phase 1, or immediately if not continuing."
     }
   ],
   "safe_to_handoff": false,
