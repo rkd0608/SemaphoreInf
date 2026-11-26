@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Plan-23 offline core landed and verified local: the collector (benchmark.py), the bench freeze launcher (bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py) and the raw-container runner (raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The envelope/allowance no longer gate any run (user 2026-11-25). Q-014: TWO user-authorized paid attempts (2026-11-26) failed on identical real cloud capacity refusals - the L40S create accepted, scheduled ~5m20s each, then NotEnoughResources (retry_type NOTHING); both teardowns verified empty; both single-attempt claims consumed. Live advice after attempt 2: ALL L40S variants in eu-north1 0/8 on-demand (LOW); H100 1gpu 8/8 (HIGH); the advice's 'available' (1/8 before attempt 2) did not guarantee placement. BLOCKED on the user's decision: wait for L40S stock (it also gates Q-012's worker - all of Phase 1) or switch Phase 1 to H100 (plan 23 \u00a79 change; H100 bake + GPU profile already exist).",
+  "status": "Plan-23 benchmark (phase 1) on H100 (user switch 2026-11-26; L40S on-demand 0/8 in eu-north1 after two schedule timeouts). All offline machinery landed and local-green: collector (benchmark.py), launcher (bench_launch.py + bench_observation.py), bench-echo workload (gpu_workers.py), raw-container runner (raw_container.py with --keep/--teardown-only). LIVE NOW: the raw same-GPU container ws://89.169.96.190:8765/echo (echo round-trip verified, registered benchraw-20261126-184947 until 2026-11-27T02:49Z, 8h) and the H100 worker-image bake PASSED (retained computeimage-e00fs0w6xxwes1xx06, cleanup verified empty). Envelope non-gating (user 2026-11-25). NEXT: Q-011 freeze (bench_launch.py --freeze --raw-endpoint ...) is blocked on three operator-held values: the AWS credential bridge (aws login --profile w0-console), SEMA_LOCAL_AUTH0_SUBJECT and SEMA_AUTH0_CLIENT_SECRET. Then Q-012 (the Phase 1 run).",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -81,8 +81,16 @@
     "stockholm_benchmark": "Performance-benchmark topology decision (2026-11-25): move the serving path to AWS eu-north-1 (Stockholm) ~10ms from the Nebius eu-north1 Finland worker. Region + instance types are now config-driven (freeze-config-r6e.json topology block); the t2.small pins moved to t3.small (eu-north-1 does not offer t2). Nebius eu-north1 CPU quota is 0 and project-level sub-allocation does NOT override the tenant, so the client is not on Nebius.",
     "aws_quota_request": "AWS service-quotas request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp: ec2 L-1216C47A eu-north-1 5 -> 32, APPROVED (CASE_CLOSED) 2026-11-25. Verified live: quota value 32.0. Poll/confirm with get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-north-1."
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "benchraw-20261126-184947",
+      "kind": "benchmark-raw-container",
+      "owner": "ses_dea16c45efferMsiX8eXWh7glE",
+      "deadline": "2026-11-27T02:49:50.313421+00:00",
+      "cleanup": "raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only; verify all-page listings empty."
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
@@ -780,6 +788,16 @@
       "path": "dist/bench-raw-container-20261126/run-b/result.json",
       "claim": "Attempt-2 fail result with verified-empty cleanup.",
       "sha256": "27ce7008e00882594981967373a328b5ba0b172035899a01d5da33a98782abee"
+    },
+    {
+      "path": "dist/bench-h100-bake-20261126/image-plan-b.json",
+      "claim": "Frozen H100 bake plan da83b12a95abe8bfd254e143e25767240780c9391e29b0b38f2a3dda822fa8b1 (448 current pins); bake PASSED, retained computeimage-e00fs0w6xxwes1xx06.",
+      "sha256": "84674573babf66413da834dbd93d99efbc60c28fe41dc4e42962d7b5ea5cfc26"
+    },
+    {
+      "path": "dist/bench-raw-container-20261126/raw-plan-keep.json",
+      "claim": "Frozen kept-alive raw H100 container plan efc5501f67196984126eb1bfcbe1bdf4bfd15eaf03e5bca275858e1c4c9bc082; live at ws://89.169.96.190:8765/echo, teardown-only after Phase 1.",
+      "sha256": "e11791525afdff0b9cf59fb67bdd3e8953d0d97ad4ae6660263d53ceef253f62"
     }
   ]
 }

@@ -1518,6 +1518,51 @@
       "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run"
+    },
+    {
+      "id": "ad2514803db7485787a4a3894fe6b458",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "5c104b5e4e8ce42b2055905e1ac2436e957d47e394a624a4e9212c7cfe0c8d90",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run-b"
+    },
+    {
+      "id": "1fb078cd7d0b4bc3a1da06bd741e4b1b",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "6794bfa38937afbd50d3fa98b659518b1948efb4d6614ccaa640bdf58f35252c",
+      "purpose": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run-h100"
+    },
+    {
+      "id": "78e980f69219469a85b83a6c75127c74",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "2803e99917d773967298de36740d427ce6340e4dfa7e53d25cd9ead645ade93e",
+      "purpose": "One eu-north1 H100 worker-image bake with real-device preflight and verified cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-h100-bake-20261126/work"
+    },
+    {
+      "id": "57e39a5cb3524befb0d92719847fa4a5",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "da83b12a95abe8bfd254e143e25767240780c9391e29b0b38f2a3dda822fa8b1",
+      "purpose": "One eu-north1 H100 worker-image bake with real-device preflight and verified cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-h100-bake-20261126/work-b"
+    },
+    {
+      "id": "739d6bc3787b448182bfb19836e19513",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "efc5501f67196984126eb1bfcbe1bdf4bfd15eaf03e5bca275858e1c4c9bc082",
+      "purpose": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run-keep"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3425,6 +3470,46 @@
       "maximum_attempts": 1,
       "envelope_usd": 0,
       "claimed_by": "fc5127212a6649d2857403156d112eda"
+    },
+    "5c104b5e4e8ce42b2055905e1ac2436e957d47e394a624a4e9212c7cfe0c8d90": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-26T18:24:47+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "ad2514803db7485787a4a3894fe6b458"
+    },
+    "6794bfa38937afbd50d3fa98b659518b1948efb4d6614ccaa640bdf58f35252c": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-26T18:36:35+00:00",
+      "scope": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "1fb078cd7d0b4bc3a1da06bd741e4b1b"
+    },
+    "2803e99917d773967298de36740d427ce6340e4dfa7e53d25cd9ead645ade93e": {
+      "source_chat": "opencode-writer",
+      "user_instruction": "Operator switched the plan-23 benchmark to H100 and approved the day's runs, 2026-11-26: raw container + bake + Phase 1 + Phase 2 + Phase 3 tests.",
+      "scope": "One eu-north1 H100 worker-image bake with real-device preflight and verified cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "78e980f69219469a85b83a6c75127c74"
+    },
+    "da83b12a95abe8bfd254e143e25767240780c9391e29b0b38f2a3dda822fa8b1": {
+      "source_chat": "opencode-writer",
+      "user_instruction": "Operator switched the plan-23 benchmark to H100 and approved the day's runs, 2026-11-26: raw container + bake + Phase 1 + Phase 2 + Phase 3 tests.",
+      "scope": "One eu-north1 H100 worker-image bake with real-device preflight and verified cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "57e39a5cb3524befb0d92719847fa4a5"
+    },
+    "efc5501f67196984126eb1bfcbe1bdf4bfd15eaf03e5bca275858e1c4c9bc082": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-26T18:49:47+00:00",
+      "scope": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "739d6bc3787b448182bfb19836e19513"
     }
   },
   "r8_authorizations": {

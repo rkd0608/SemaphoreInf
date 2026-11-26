@@ -240,8 +240,8 @@ is already landed.
 
 ## Q-014 — Provision the raw same-GPU container (direct-arm baseline)
 
-- status: blocked
-- blocked-by: L40S on-demand capacity in eu-north1 (transient; 0/8 available at attempt 1)
+- status: done
+- blocked-by: L40S on-demand capacity in eu-north1 (superseded: the user switched Phase 1 to H100)
 - approval: paid-run
 - risk: high
 - scope: a bare Nebius/AWS instance running the echo app outside the platform (no
@@ -251,13 +251,10 @@ is already landed.
   teardown is verified empty. The user launches after fresh explicit approval.
 - evidence: `infra/validation/raw_container.py` (runner, offline-validated);
   `docs/verification/bench-raw-container-attempt1-20261126.md` (attempt 1)
-- result: Two attempts (both user-authorized paid runs) FAILED on identical cloud
-  capacity refusals and both single-attempt claims are consumed: the L40S create was
-  accepted, scheduled ~5m20s, then `NotEnoughResources` / "VM schedule timeout"
-  (`retry_type: NOTHING`); teardown verified empty both times (independent read-back: 0
-  instances, 0 disks, 0 benchraw SGs). Live advice after attempt 2: ALL L40S variants in
-  eu-north1 are 0/8 on-demand (LOW); H100 1gpu is 8/8 (HIGH). The advice's `available`
-  is advisory and did not guarantee placement. A retry needs a fresh freeze + fresh
-  explicit approval when L40S stock returns — and L40S gates all of Phase 1 (Q-012's
-  worker too), so the user decides: wait for L40S, or switch Phase 1 to H100 (plan 23
-  §9 change, H100 bake + profile already exist).
+- result: DONE on H100 (user switch 2026-11-26). Attempt 3 provisioned the raw container
+  with --keep and it is LIVE and verified serving: `ws://89.169.96.190:8765/echo`
+  (/health + echo round-trip verified), plan `efc5501f…`, registration
+  `benchraw-20261126-184947` until 2026-11-27T02:49Z. The verified-empty teardown happens
+  via --teardown-only after the Phase 1 run. Also done: the H100 worker-image bake PASSED
+  (retained image `computeimage-e00fs0w6xxwes1xx06`, cleanup verified empty) - the
+  Q-012 worker image.
