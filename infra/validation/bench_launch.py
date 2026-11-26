@@ -38,12 +38,17 @@ from bench_observation import (  # noqa: E402
 from tools import agent_harness as harness  # noqa: E402
 
 R6 = ROOT / "dist/r6-session.XEf6El"
-R7 = ROOT / "dist/r7-session-20261124-l40s-quota-retry"
 PACKET = ROOT / "dist" / CAMPAIGN
-ASSETS = ROOT / "dist/r7-assets-20261124-l40s-fix"  # qualified L40S release
+ASSETS = ROOT / "dist/r8-observation-20261125/assets/gpu"  # current GPU release (image-pull fix)
 SUITE = ROOT / "infra/localstack/staging_suite.py"
 CACHE = ROOT / "dist/r7-session-20261124-h100-fast/terraform-plugin-cache"
 STANDARD_VCPUS = {"gpu": 32, "cpu": 16}
+# Plan-23 switch (user 2026-11-26): L40S on-demand stock in eu-north1 is exhausted
+# (0/8 across all variants; two schedule timeouts), so Phase 1 runs on H100 - same
+# GPU for both arms preserves the fairness rule.
+GPU_TYPE = "H100"
+BAKE = ROOT / "dist/bench-h100-bake-20261126/work-b"
+NEBIUS_TEMPLATE = ROOT / "dist/r7-session-20261124-h100-fast/nebius-r7-template.json"
 
 
 def read(path):
@@ -138,8 +143,8 @@ def freeze_campaign(owner, packet, raw_endpoint):
         instance_types = topology.get("instance_types") or {}
         standard_vcpus = {**STANDARD_VCPUS, **(topology.get("standard_vcpus") or {})}
         gateway_count = topology.get("gateway_count") or 2
-        # Retained qualified L40S bake; a custom --campaign still reuses it (no packet-local bake).
-        gpu_bake = R7 / "bake"
+        # The H100 bake receipt (this campaign's own bake; single-attempt discipline).
+        gpu_bake = BAKE
         receipt = read(gpu_bake / "preflight.json")
         result = read(gpu_bake / "result.json")
         if (
@@ -147,9 +152,10 @@ def freeze_campaign(owner, packet, raw_endpoint):
             or result.get("preflight") != receipt
             or result.get("cleanup", {}).get("verified_empty") is not True
             or result.get("cleanup", {}).get("retained_image") != receipt["image_id"]
+            or receipt.get("gpu_type", GPU_TYPE) != GPU_TYPE
         ):
-            raise RuntimeError("the L40S bake receipt does not match the retained image")
-        nebius = read(R7 / "nebius-r7-template.json")
+            raise RuntimeError(f"the {GPU_TYPE} bake receipt does not match the retained image")
+        nebius = read(NEBIUS_TEMPLATE)
         nebius["image_id"] = receipt["image_id"]
         plan = freeze(
             config,

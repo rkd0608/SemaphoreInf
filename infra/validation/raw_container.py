@@ -1,6 +1,6 @@
 """Frozen raw same-GPU container for the plan-23 direct-arm baseline (Q-014).
 
-Provisions one bare Nebius L40S instance (the same preset as the platform worker) and
+Provisions one bare Nebius H100 instance (the same preset as the platform worker) and
 runs the weights-free echo server (apps/echo/server.py) directly on it - no admission,
 no pinning, no gateway - so the Phase 1 client can dial the raw endpoint for the
 "no platform" baseline. Modeled on dist/bench-probe-20261125/run_probe.py.
@@ -43,10 +43,10 @@ RUN_ID_PATTERN = r"benchraw-[a-z0-9-]{3,40}"
 GPU_PROJECT = "project-e00grpdppr00rfn67esey8"
 GPU_NETWORK = "vpcnetwork-e00kskh1g1q5y9qfpq"
 GPU_SUBNET = "vpcsubnet-e00brjgpz749kg4r52"
-# shortcut: reuse the probe's generic Ubuntu source image; confirm it fits the L40S preset
-# before the operator launches the paid run.
+# The probe's generic Ubuntu source image - the exact base both the L40S and H100
+# bakes used, verified to boot gpu-h100-sxm (Nov 24 H100 bakes passed on it).
 SOURCE_IMAGE = "computeimage-e00xp676xfsp3nnn62"
-PRESET = sn.R7_GPU_PRESETS["L40S"]
+PRESET = sn.R7_GPU_PRESETS["H100"]
 ECHO_SOURCE = ROOT / "apps/echo/server.py"
 ECHO_PORT = 8765
 SWEEP_KINDS = ("instance", "disk", "security-group")
@@ -80,7 +80,7 @@ def validate(plan: dict) -> None:
         or plan.get("runner") != runner
         or plan.get("echo_sha256") != digest(ECHO_SOURCE)
     ):
-        raise ValueError("a frozen bounded single-L40S raw echo container plan is required")
+        raise ValueError("a frozen bounded single-H100 raw echo container plan is required")
     if "operator_cidr" not in plan or "files" not in plan:
         raise ValueError("plan is missing operator_cidr or files")
     network = ipaddress.ip_network(plan["operator_cidr"])
@@ -108,7 +108,7 @@ def authorize(plan: dict) -> None:
                 "Operator explicitly approved the raw same-GPU container with "
                 f"--approve-costs on {datetime.now(UTC).isoformat(timespec='seconds')}"
             ),
-            "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+            "scope": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
             "maximum_attempts": 1,
             "envelope_usd": 0,
         }
@@ -132,11 +132,12 @@ def inventory(cli, project: str, run_id: str, kind: str) -> list:
 
 
 class RawContainer:
-    """Own one raw L40S echo container and a memory-only SSH key until cleanup is verified."""
+    """Own one raw H100 echo container and a memory-only SSH key until cleanup is verified."""
 
-    def __init__(self, plan: dict, work: Path, owner: str):
+    def __init__(self, plan: dict, work: Path, owner: str, *, keep=False, keep_hours=6):
         """Bind one raw container run to its frozen plan, work dir and writer."""
         self.plan, self.work, self.owner = plan, work, owner
+        self.keep, self.keep_hours = keep, keep_hours
         self.deadline = time.monotonic() + plan["max_wall_clock_s"] - 300
         self.environment = dict(os.environ)
         self.ssh_agent = None
@@ -148,7 +149,7 @@ class RawContainer:
             "status": "running",
             "resources": {},
             "endpoint": None,
-            "environment": "real cloud GPU (Nebius eu-north1, operator-launched raw container)",
+            "environment": "real cloud GPU (Nebius eu-north1 H100, operator raw container)",
         }
 
     def save(self) -> None:
@@ -183,6 +184,7 @@ class RawContainer:
 
     def register(self) -> None:
         """Register before the first cloud create under the checkout writer lock."""
+        lifetime = self.plan["max_wall_clock_s"] if not self.keep else self.keep_hours * 3600
         with harness.locked(ROOT):
             state = json.loads((ROOT / harness.STATE).read_text())
             if any(isinstance(r, dict) for r in state.get("active_resources", [])):
@@ -193,7 +195,7 @@ class RawContainer:
                     "id": self.plan["run_id"],
                     "kind": "benchmark-raw-container",
                     "owner": self.owner,
-                    "deadline": (datetime.now(UTC) + timedelta(seconds=3600)).isoformat(),
+                    "deadline": (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat(),
                     "cleanup": (
                         f"Delete run={self.plan['run_id']} instance/disk/security-group in "
                         f"{self.plan['project']} and verify all-page listings are empty."
@@ -462,6 +464,12 @@ class RawContainer:
     def finish(self) -> None:
         """Reconcile temporary resources and retire the registration only after proof."""
         self.save()
+        if self.keep:
+            # The benchmark dials this container live; the registration stays until
+            # --teardown-only reclaims it with the same verified-empty proof.
+            self.result["kept_alive"] = True
+            self.save()
+            return
         self.result["cleanup"] = self.cleanup()
         if self.ssh_agent:
             try:
@@ -529,6 +537,17 @@ def main() -> None:
     parser.add_argument("--authorize", action="store_true")
     parser.add_argument("--approve-costs", action="store_true")
     parser.add_argument("--run", action="store_true")
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="leave the container live for the benchmark; tear down later with --teardown-only",
+    )
+    parser.add_argument("--keep-hours", type=int, default=6)
+    parser.add_argument(
+        "--teardown-only",
+        action="store_true",
+        help="tear down a kept container (--plan and its --work) and verify empty",
+    )
     args = parser.parse_args()
     if args.out:
         plan = freeze(args.out)
@@ -544,6 +563,20 @@ def main() -> None:
         authorize(plan)
         print(json.dumps({"authorized": plan["plan_sha256"]}))
         return
+    if args.teardown_only:
+        if args.work is None:
+            parser.error("--teardown-only requires the kept run's --work directory")
+        work = args.work.resolve()
+        container = RawContainer(plan, work, "teardown-only")
+        container.result = json.loads((work / "result.json").read_text())
+        with shielded_from_interrupts():
+            container.finish()
+        print(
+            json.dumps(
+                {"status": container.result["status"], "cleanup": container.result["cleanup"]}
+            )
+        )
+        raise SystemExit(0 if container.result["cleanup"]["verified_empty"] else 1)
     if not args.run:
         print(json.dumps({"valid": True, "plan_sha256": plan["plan_sha256"]}))
         return
@@ -561,20 +594,19 @@ def main() -> None:
     owner = (
         os.environ.get("CODEX_THREAD_ID") or os.environ.get("HARNESS_OWNER") or "operator-launch"
     )
-    outcome = RawContainer(plan, work, owner).run()
+    outcome = RawContainer(plan, work, owner, keep=args.keep, keep_hours=args.keep_hours).run()
     print(
         json.dumps(
             {
                 "status": outcome["status"],
                 "endpoint": outcome["endpoint"],
-                "cleanup": outcome["cleanup"],
+                "kept_alive": outcome.get("kept_alive", False),
+                "cleanup": outcome.get("cleanup"),
                 "result": str(work / "result.json"),
             }
         )
     )
-    raise SystemExit(
-        0 if outcome["status"] == "pass" and outcome["cleanup"]["verified_empty"] else 1
-    )
+    raise SystemExit(0 if outcome["status"] == "pass" and outcome.get("kept_alive") else 1)
 
 
 if __name__ == "__main__":
