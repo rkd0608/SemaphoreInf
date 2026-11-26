@@ -202,7 +202,8 @@ is already landed.
   in `inputs["benchmark"]["raw_endpoint"]`) that validates offline via `--check`; its
   SHA-256 and budget basis are recorded. No cloud write, no `terraform apply`, no run.
 - evidence: `dist/bench-20261126/plan-bench.json` (sha256
-  `4df314e901cd73d1fe710dfe18a60890e0e69b8ea25c20d2d39115509055ea21`)
+  `f6f18d1590ccbb7ef6f0cfe5682ccdffa2ab2d4380265533cb6a4345dfb59359`; three earlier
+  freezes consumed by launcher-guard fixes, archived as plan-bench-consumed-*.json)
 - result: DONE. Frozen with the H100 bake receipt (computeimage-e00fs0w6xxwes1xx06), the
   live raw endpoint, the H100 asset pack (L40S profile/specs swapped for H100) and the
   2h H100 ceiling (the platform's own guard); read-only AWS discovery passed on the

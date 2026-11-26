@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "Plan-23 benchmark (phase 1) on H100 (user switch 2026-11-26; L40S on-demand 0/8 in eu-north1 after two schedule timeouts). All offline machinery landed and local-green: collector (benchmark.py), launcher (bench_launch.py + bench_observation.py), bench-echo workload (gpu_workers.py), raw-container runner (raw_container.py with --keep/--teardown-only). LIVE NOW: the raw same-GPU container ws://89.169.96.190:8765/echo (echo round-trip verified, registered benchraw-20261126-184947 until 2026-11-27T02:49Z, 8h) and the H100 worker-image bake PASSED (retained computeimage-e00fs0w6xxwes1xx06, cleanup verified empty). Envelope non-gating (user 2026-11-25). NEXT: Q-011 freeze (bench_launch.py --freeze --raw-endpoint ...) is blocked on three operator-held values: the AWS credential bridge (aws login --profile w0-console), SEMA_LOCAL_AUTH0_SUBJECT and SEMA_AUTH0_CLIENT_SECRET. Then Q-012 (the Phase 1 run).",
+  "status": "Plan-23 Phase 1 RUNNING on H100 (user switched from L40S: 0/8 eu-north1 stock after two schedule timeouts; H100 8/8). All machinery local-green and committed. LIVE: the raw H100 container ws://89.169.96.190:8765/echo (registered until 2026-11-27T02:49Z) and the Phase 1 run (bench plan f6f18d1590ccbb7ef6f0cfe5682ccdffa2ab2d4380265533cb6a4345dfb59359, work dist/bench-20261126/run-bench-1, terraform apply in progress, launched via the with-test-identity/with_staging_auth wrapper chain under a pty - envelope non-gating, explicit chat approval). Earlier bench freezes (18d6be01, 9cc4f2d4, 638c8117) were consumed by guard fixes, archived as plan-bench-consumed-*. NEXT: when the run lands, record benchmark.json (direct-vs-proxied overhead), then teardown-only the raw container, then Phase 2 (weights bake + TTFT) and Phase 3.",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -88,6 +88,13 @@
       "owner": "ses_dea16c45efferMsiX8eXWh7glE",
       "deadline": "2026-11-27T02:49:50.313421+00:00",
       "cleanup": "raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only; verify all-page listings empty."
+    },
+    {
+      "id": "ec2-run-bench-20261126",
+      "kind": "staging-run",
+      "owner": "ses_dea16c45efferMsiX8eXWh7glE",
+      "deadline": "2026-11-26T21:30:00+00:00",
+      "cleanup": "The suite tears down and retires its own registration; verify empty."
     }
   ],
   "safe_to_handoff": false,

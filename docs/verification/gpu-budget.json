@@ -3510,6 +3510,46 @@
       "maximum_attempts": 1,
       "envelope_usd": 0,
       "claimed_by": "739d6bc3787b448182bfb19836e19513"
+    },
+    "18d6be012a68340ed27290b8f092b351e9978ea3562134f4ab5709795a0c8e3d": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "9cc4f2d4958c2774037bb38aca041c254b26618ea5bebba1194e5dc03da622bf": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "638c811727a5fd4ade286b3d107240f657dd607ebf3ec2af7e88cb141e78a4c4": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "f6f18d1590ccbb7ef6f0cfe5682ccdffa2ab2d4380265533cb6a4345dfb59359": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
     }
   },
   "r8_authorizations": {

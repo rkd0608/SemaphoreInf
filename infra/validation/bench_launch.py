@@ -39,7 +39,9 @@ from tools import agent_harness as harness  # noqa: E402
 
 R6 = ROOT / "dist/r6-session.XEf6El"
 PACKET = ROOT / "dist" / CAMPAIGN
-ASSETS = ROOT / "dist/bench-h100-assets-20261126"  # H100 asset pack (R8 GPU pack + the H100 profile)
+ASSETS = (
+    ROOT / "dist/bench-h100-assets-20261126"
+)  # H100 asset pack (R8 GPU pack + the H100 profile)
 SUITE = ROOT / "infra/localstack/staging_suite.py"
 CACHE = ROOT / "dist/r7-session-20261124-h100-fast/terraform-plugin-cache"
 STANDARD_VCPUS = {"gpu": 32, "cpu": 16}
@@ -254,24 +256,30 @@ def approve(plan, owner):
 
 
 def campaign_report(packet):
-    """Join the bench lane receipt and its observation status."""
-    result_path = packet / "run-bench" / "result.json"
-    if not result_path.is_file():
-        return {"campaign": packet.name, "status": "not run"}
-    result = read(result_path)
-    assert result["plan_sha256"] == read(path_for(packet))["plan_sha256"]
-    benchmark_path = packet / "run-bench" / "benchmark.json"
-    return {
-        "campaign": packet.name,
-        "run_id": result["run_id"],
-        "plan_sha256": result["plan_sha256"],
-        "claim": (result.get("observation") or {}).get("audit", {}).get("claim"),
-        "status": result["status"],
-        "path": str(result_path.relative_to(ROOT)),
-        "teardown_verified": result["teardown"]["verified_empty"],
-        "workloads": {name: row["status"] for name, row in result.get("workloads", {}).items()},
-        "benchmark": str(benchmark_path.relative_to(ROOT)) if benchmark_path.is_file() else None,
-    }
+    """The latest attempt's receipt for the CURRENT frozen plan, or not-run."""
+    plan_sha = read(path_for(packet))["plan_sha256"]
+    for directory in sorted(packet.glob("run-bench*"), reverse=True):
+        result_path = directory / "result.json"
+        if not result_path.is_file():
+            continue
+        result = read(result_path)
+        if result.get("plan_sha256") != plan_sha:
+            continue  # an older, consumed plan's result
+        benchmark_path = directory / "benchmark.json"
+        return {
+            "campaign": packet.name,
+            "run_id": result["run_id"],
+            "plan_sha256": result["plan_sha256"],
+            "claim": (result.get("observation") or {}).get("audit", {}).get("claim"),
+            "status": result["status"],
+            "path": str(result_path.relative_to(ROOT)),
+            "teardown_verified": result["teardown"]["verified_empty"],
+            "workloads": {name: row["status"] for name, row in result.get("workloads", {}).items()},
+            "benchmark": str(benchmark_path.relative_to(ROOT))
+            if benchmark_path.is_file()
+            else None,
+        }
+    return {"campaign": packet.name, "status": "not run"}
 
 
 def run_lane(packet):
@@ -281,6 +289,11 @@ def run_lane(packet):
     owner = owner_and_idle()
     terraform_preflight(packet)
     python = str(ROOT / "infra/validation/.venv/bin/python")
+    # Each attempt gets a fresh work directory: the suite refuses an existing one.
+    index = 1
+    while (packet / f"run-bench-{index}").exists():
+        index += 1
+    work = packet / f"run-bench-{index}"
     common = [
         python,
         str(SUITE),
@@ -300,9 +313,7 @@ def run_lane(packet):
             timeout=600,
         )
     approve(plan, owner)
-    return subprocess.call(
-        [*common, "--work", str(packet / "run-bench"), "--owner", owner, "--run"]
-    )
+    return subprocess.call([*common, "--work", str(work), "--owner", owner, "--run"])
 
 
 def main():
@@ -353,10 +364,9 @@ def main():
         if not os.environ.get("SEMA_AUTH0_CLIENT_SECRET"):
             parser.error("live bench requires the existing Auth0 test identity")
         exit_code = run_lane(packet)
-        if (packet / "run-bench" / "result.json").is_file():
-            harness.atomic(
-                packet / "bench-result.json", json.dumps(campaign_report(packet), indent=2) + "\n"
-            )
+        harness.atomic(
+            packet / "bench-result.json", json.dumps(campaign_report(packet), indent=2) + "\n"
+        )
         raise SystemExit(exit_code)
 
 
