@@ -251,11 +251,13 @@ is already landed.
   teardown is verified empty. The user launches after fresh explicit approval.
 - evidence: `infra/validation/raw_container.py` (runner, offline-validated);
   `docs/verification/bench-raw-container-attempt1-20261126.md` (attempt 1)
-- result: Attempt 1 FAILED on a cloud capacity refusal and the single-attempt claim is
-  consumed: the L40S create was accepted, scheduled 5m21s, then
-  `NotEnoughResources` / "VM schedule timeout" (`retry_type: NOTHING`); teardown verified
-  empty (instance confirmed NotFound after). Live capacity at the time: L40S-a on-demand
-  0/8 available (LOW), preemptible 1/2; H100 1gpu 8/8 (HIGH). A retry needs a fresh
-  freeze + fresh explicit approval; L40S capacity gates all of Phase 1 (Q-012's worker
-  too). Launch: (1) `raw_container.py --out dist/<campaign>/raw-plan.json`, (2)
-  `--plan <plan> --authorize --approve-costs`, (3) `--plan <plan> --work <dir> --run`.
+- result: Two attempts (both user-authorized paid runs) FAILED on identical cloud
+  capacity refusals and both single-attempt claims are consumed: the L40S create was
+  accepted, scheduled ~5m20s, then `NotEnoughResources` / "VM schedule timeout"
+  (`retry_type: NOTHING`); teardown verified empty both times (independent read-back: 0
+  instances, 0 disks, 0 benchraw SGs). Live advice after attempt 2: ALL L40S variants in
+  eu-north1 are 0/8 on-demand (LOW); H100 1gpu is 8/8 (HIGH). The advice's `available`
+  is advisory and did not guarantee placement. A retry needs a fresh freeze + fresh
+  explicit approval when L40S stock returns — and L40S gates all of Phase 1 (Q-012's
+  worker too), so the user decides: wait for L40S, or switch Phase 1 to H100 (plan 23
+  §9 change, H100 bake + profile already exist).

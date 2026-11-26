@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Plan-23 offline core landed and verified local: the collector (infra/localstack/benchmark.py), the bench freeze launcher (bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py) and the raw-container runner (raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The envelope/allowance no longer gate any run (user 2026-11-25). Q-014 attempt 1 (user-authorized paid run, 2026-11-26) failed on a real cloud capacity refusal: the L40S create was accepted and scheduled 5m21s, then NotEnoughResources / VM schedule timeout (retry_type NOTHING); teardown verified empty and the single-attempt claim is consumed. Live capacity at the time: L40S-a on-demand 0/8 (LOW), H100 1gpu 8/8 (HIGH). Next: retry Q-014 on a fresh freeze + fresh explicit approval when L40S capacity returns (it gates all of Phase 1 - Q-012's worker too), or the user decides on an alternative (preemptible L40S / H100 deviation).",
+  "status": "R8 closed out. Performance benchmark program is the active work (plan 23). Plan-23 offline core landed and verified local: the collector (benchmark.py), the bench freeze launcher (bench_launch.py + bench_observation.py), the bench-echo workload (gpu_workers.py) and the raw-container runner (raw_container.py). The direct arm dials a raw same-GPU container (inputs.benchmark.raw_endpoint), not the platform worker - the worker ingress is gateway-mTLS-only (user decision 2026-11-25). The envelope/allowance no longer gate any run (user 2026-11-25). Q-014: TWO user-authorized paid attempts (2026-11-26) failed on identical real cloud capacity refusals - the L40S create accepted, scheduled ~5m20s each, then NotEnoughResources (retry_type NOTHING); both teardowns verified empty; both single-attempt claims consumed. Live advice after attempt 2: ALL L40S variants in eu-north1 0/8 on-demand (LOW); H100 1gpu 8/8 (HIGH); the advice's 'available' (1/8 before attempt 2) did not guarantee placement. BLOCKED on the user's decision: wait for L40S stock (it also gates Q-012's worker - all of Phase 1) or switch Phase 1 to H100 (plan 23 \u00a79 change; H100 bake + GPU profile already exist).",
   "blocker": "No provisioning blocker. The benchmark campaign must be built: r8_launch.py --freeze refuses with 'a frozen R8 packet already exists' (R8 is single-use and consumed). Build a new bench campaign with the direct-vs-proxied echo workload, then terraform apply (Stockholm), then the Phase 1 run. Launch prerequisites: aws login --profile w0-console, Nebius federated sign-in, and SEMA_LOCAL_AUTH0_SUBJECT (operator-held Auth0 test user id).",
   "next_steps": [
     "Read plan 23 (docs/plan/23-performance-benchmark.md) and this state before editing.",
@@ -768,13 +768,18 @@
     },
     {
       "path": "docs/verification/bench-raw-container-attempt1-20261126.md",
-      "claim": "Q-014 attempt 1: real cloud L40S create accepted, scheduled 5m21s, NotEnoughResources (retry_type NOTHING); teardown verified empty; capacity advice shows L40S-a 0/8 on-demand, H100 8/8.",
-      "sha256": "ea7ebe8cb9cdb90c7e72be77c1ca217a0d657166d7ed09575053676a48306c02"
+      "claim": "Q-014 attempts 1-2: both real-cloud L40S creates accepted, each scheduled ~5m20s, both NotEnoughResources (retry_type NOTHING); teardowns verified empty; advice shows all L40S variants 0/8 on-demand, H100 8/8 HIGH; advice 'available' is advisory, not a placement guarantee.",
+      "sha256": "1c9f25d822605835a2d97152820c220e4bfec14f672368e628d3b838e1923502"
     },
     {
-      "path": "dist/bench-raw-container-20261126/raw-plan.json",
-      "claim": "Frozen raw-container plan 394276d707227cb12922ccd9aaf71fb35d8ac2e70964453a1ac0fa03f5693eba; single-attempt claim consumed by the capacity refusal.",
-      "sha256": "575d65627b33d62688955cbd04fdcc1a97c80d40d31abc3602e38167e13cad50"
+      "path": "dist/bench-raw-container-20261126/raw-plan-b.json",
+      "claim": "Frozen attempt-2 plan 5c104b5e4e8ce42b2055905e1ac2436e957d47e394a624a4e9212c7cfe0c8d90; claim consumed by the same capacity refusal. Attempt-1 plan 394276d7... (raw-plan.json) consumed the same way.",
+      "sha256": "5cd5830023907c01e57c93404c2b8115b750f09c2ac64df6944827f52f567776"
+    },
+    {
+      "path": "dist/bench-raw-container-20261126/run-b/result.json",
+      "claim": "Attempt-2 fail result with verified-empty cleanup.",
+      "sha256": "27ce7008e00882594981967373a328b5ba0b172035899a01d5da33a98782abee"
     }
   ]
 }
