@@ -39,7 +39,7 @@ from tools import agent_harness as harness  # noqa: E402
 
 R6 = ROOT / "dist/r6-session.XEf6El"
 PACKET = ROOT / "dist" / CAMPAIGN
-ASSETS = ROOT / "dist/r8-observation-20261125/assets/gpu"  # current GPU release (image-pull fix)
+ASSETS = ROOT / "dist/bench-h100-assets-20261126"  # H100 asset pack (R8 GPU pack + the H100 profile)
 SUITE = ROOT / "infra/localstack/staging_suite.py"
 CACHE = ROOT / "dist/r7-session-20261124-h100-fast/terraform-plugin-cache"
 STANDARD_VCPUS = {"gpu": 32, "cpu": 16}
@@ -101,11 +101,25 @@ def terraform_preflight(packet=PACKET):
         )
 
 
+def bench_blockers(state, owner):
+    """Unresolved jobs, EXCLUDING this workflow's own kept-alive raw container.
+
+    The raw container is the benchmark's live prerequisite (its endpoint is an input to
+    the freeze and both arms dial it during the run), owned by the same writer, with a
+    registered cleanup; it must not block the workflow that depends on it.
+    """
+    return [
+        row
+        for row in blocking_resources(state)
+        if not (row.get("kind") == "benchmark-raw-container" and row.get("owner") == owner)
+    ]
+
+
 def owner_and_idle():
-    """Require a settled checkout and the current writer."""
+    """Require the current writer and no unresolved job besides the raw container."""
     with harness.locked(ROOT) as coordinator:
         owner = coordinator["owner"]
-        if not owner or blocking_resources(read(ROOT / harness.STATE)):
+        if not owner or bench_blockers(read(ROOT / harness.STATE), owner):
             raise RuntimeError("bench requires the current writer and a settled checkout")
         return owner
 
@@ -122,7 +136,7 @@ def freeze_campaign(owner, packet, raw_endpoint):
     job = "bench-read-only-freeze"
     with harness.locked(ROOT) as coordinator:
         state = read(ROOT / harness.STATE)
-        if coordinator["owner"] != owner or blocking_resources(state):
+        if coordinator["owner"] != owner or bench_blockers(state, owner):
             raise RuntimeError("checkout ownership changed")
         state["active_resources"].append(
             {

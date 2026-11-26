@@ -212,7 +212,20 @@ def main():
         )
     )
     identity = f"ec2-run-{plan['inputs']['run_id']}"
-    others = [r for r in registered["active_resources"] if r["id"] != identity]
+    # The status output flattens resource rows (id/owner/deadline only), so the kept-alive
+    # raw container is identified from the raw state: a same-owner one is the benchmark's
+    # own live prerequisite (both arms dial it) and must not block the run that depends on it.
+    raw_state = json.loads((ROOT / "docs/context/CONTINUATION_STATE.json").read_text())
+    raw_container_ids = {
+        row["id"]
+        for row in raw_state.get("active_resources", [])
+        if row.get("kind") == "benchmark-raw-container" and row.get("owner") == args.owner
+    }
+    others = [
+        r
+        for r in registered["active_resources"]
+        if r["id"] != identity and r["id"] not in raw_container_ids
+    ]
     if args.teardown_only:
         state = json.loads((ROOT / "docs/context/CONTINUATION_STATE.json").read_text())
         same_run_grants = {

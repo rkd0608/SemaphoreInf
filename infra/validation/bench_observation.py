@@ -6,7 +6,9 @@ CAMPAIGN = "bench-20261126"
 CAMPAIGN_NAME = re.compile(r"bench-[0-9]{8}(?:-[a-z0-9]+)?")
 BENCH_WORKLOADS = ("bench-echo",)
 MINIMUM_SAMPLES = 100
-MAX_WALL_CLOCK_S = 4 * 3600
+# The platform bounds an H100 suite to two hours (staging_w0.validate); the bench plan
+# must respect that ceiling.
+MAX_WALL_CLOCK_S = 2 * 3600
 
 
 def validate_lane(plan):

@@ -191,8 +191,8 @@ is already landed.
 
 ## Q-011 — Freeze the Phase 1 benchmark packet (read-only)
 
-- status: blocked
-- blocked-by: Q-014 (needs the raw container's endpoint for --raw-endpoint)
+- status: done
+- blocked-by: none (was: Q-014's raw endpoint)
 - approval: human
 - risk: medium
 - scope: the frozen packet from Q-010; read-only AWS discovery through the staging
@@ -201,8 +201,13 @@ is already landed.
   eu-north-1, config-driven instance types, the raw container's `wss://` endpoint pinned
   in `inputs["benchmark"]["raw_endpoint"]`) that validates offline via `--check`; its
   SHA-256 and budget basis are recorded. No cloud write, no `terraform apply`, no run.
-- evidence:
-- result:
+- evidence: `dist/bench-20261126/plan-bench.json` (sha256
+  `4df314e901cd73d1fe710dfe18a60890e0e69b8ea25c20d2d39115509055ea21`)
+- result: DONE. Frozen with the H100 bake receipt (computeimage-e00fs0w6xxwes1xx06), the
+  live raw endpoint, the H100 asset pack (L40S profile/specs swapped for H100) and the
+  2h H100 ceiling (the platform's own guard); read-only AWS discovery passed on the
+  operator bridge. The H100 asset pack is `dist/bench-h100-assets-20261126/` (R8 GPU pack
+  with the H100 profile + H100 fixture specs).
 
 ## Q-012 — Phase 1 paid run: direct-vs-proxied echo + cold start + recycle
 
