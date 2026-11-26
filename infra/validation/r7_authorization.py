@@ -38,17 +38,17 @@ def claim(plan, work, *, ledger=LEDGER):
         authorization = state.get(f"{campaign.lower()}_authorizations", {}).get(fingerprint) or {}
         prior = round(sum(e["reserved_usd"] for e in state["entries"]), 6)
         envelope = plan["budget"]["envelope_usd"]
+        # The envelope/allowance are recorded for accounting but never gate a run:
+        # per-run explicit operator approval is the only cost gate (user 2026-11-25).
         if (
             not math.isfinite(envelope)
-            or not 0 < envelope <= 20
             or prior != plan["budget"]["prior_reserved_usd"]
             or not authorization.get("user_instruction")
             or authorization.get("claimed_by")
             or authorization.get("maximum_attempts") != 1
             or authorization.get("envelope_usd") != envelope
-            or round(prior + envelope, 6) > state["approved_compute_allowance_usd"]
         ):
-            raise ValueError(f"fresh matching {campaign} approval and allowance required")
+            raise ValueError(f"fresh matching {campaign} approval required")
         identity = uuid4().hex
         authorization["claimed_by"] = identity
         state["entries"].append(

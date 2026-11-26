@@ -30,7 +30,6 @@ from bench_observation import (  # noqa: E402
     BENCH_WORKLOADS,
     CAMPAIGN,
     CAMPAIGN_NAME,
-    ENVELOPE_USD,
     MAX_WALL_CLOCK_S,
     MINIMUM_SAMPLES,
     validate_lane,
@@ -181,10 +180,7 @@ def freeze_campaign(owner, packet, raw_endpoint):
             },
             maximum_attempts=1,
             no_retries=True,
-            budget={
-                "envelope_usd": ENVELOPE_USD,
-                "prior_reserved_usd": budget(ENVELOPE_USD)["prior_reserved_usd"],
-            },
+            budget=budget(0),
         )
         plan["inputs"]["benchmark"] = {"raw_endpoint": raw_endpoint}
         plan["max_wall_clock_s"] = MAX_WALL_CLOCK_S
@@ -227,11 +223,8 @@ def approve(plan, owner):
             "scope": "One four-hour bench Phase 1 lane including teardown",
             "maximum_attempts": 1,
             "no_retries": True,
-            "envelope_usd": ENVELOPE_USD,
+            "envelope_usd": 0,
         }
-        ledger["approved_compute_allowance_usd"] = max(
-            ledger["approved_compute_allowance_usd"], round(prior + ENVELOPE_USD, 6)
-        )
         file.seek(0)
         json.dump(ledger, file, indent=2)
         file.write("\n")

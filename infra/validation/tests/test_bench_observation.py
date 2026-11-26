@@ -6,12 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench_observation import (
-    ENVELOPE_USD,
-    MAX_WALL_CLOCK_S,
-    MINIMUM_SAMPLES,
-    validate_lane,
-)
+from bench_observation import MAX_WALL_CLOCK_S, MINIMUM_SAMPLES, validate_lane
 
 
 def valid_plan(campaign="bench-20261126"):
@@ -24,7 +19,6 @@ def valid_plan(campaign="bench-20261126"):
         },
         "maximum_attempts": 1,
         "no_retries": True,
-        "budget": {"envelope_usd": ENVELOPE_USD},
         "max_wall_clock_s": MAX_WALL_CLOCK_S,
     }
 
@@ -63,13 +57,6 @@ def test_rejects_retries():
 def test_rejects_a_widened_wall_clock():
     plan = valid_plan()
     plan["max_wall_clock_s"] = MAX_WALL_CLOCK_S * 2
-    with pytest.raises(ValueError, match="bench"):
-        validate_lane(plan)
-
-
-def test_rejects_a_widened_envelope():
-    plan = valid_plan()
-    plan["budget"]["envelope_usd"] = ENVELOPE_USD + 1
     with pytest.raises(ValueError, match="bench"):
         validate_lane(plan)
 
