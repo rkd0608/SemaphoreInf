@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -31,6 +33,7 @@ type result struct {
 	TotalMS       float64   `json:"total_ms"`
 	Chunks        int       `json:"chunks"`
 	ChunkAtMS     []float64 `json:"chunk_at_ms,omitempty"`
+	Complete      bool      `json:"complete"`
 }
 
 func mint(ctx context.Context, origin, org, app string) (string, error) {
@@ -248,8 +251,20 @@ func main() {
 	model := flag.String("model", "", "STT model ID")
 	output := flag.String("out", "", "new JSON result path")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	timeout := 3 * time.Minute
+	if value := os.Getenv("SEMA_R7_PROBE_TIMEOUT"); value != "" {
+		var err error
+		timeout, err = time.ParseDuration(value)
+		if err != nil || timeout <= 0 {
+			fmt.Fprintln(os.Stderr, "invalid fixture probe timeout")
+			os.Exit(1)
+		}
+	}
+	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(signals, timeout)
 	defer cancel()
+	started := time.Now()
 	grant, err := mint(ctx, *origin, *org, *app)
 	var out result
 	if err == nil {
@@ -262,17 +277,24 @@ func main() {
 			err = errors.New("unknown fixture mode")
 		}
 	}
+	out.Complete = err == nil
+	if out.TotalMS == 0 {
+		out.TotalMS = float64(time.Since(started).Microseconds()) / 1000
+	}
+	if writeErr := writeProbeResult(*output, out); writeErr != nil {
+		fmt.Fprintln(os.Stderr, "could not write fixture report")
+		os.Exit(1)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	f, err := os.OpenFile(*output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		err = json.NewEncoder(f).Encode(out)
-		_ = f.Close()
-	}
+}
+
+func writeProbeResult(path string, out result) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "could not write fixture report")
-		os.Exit(1)
+		return err
 	}
+	return errors.Join(json.NewEncoder(f).Encode(out), f.Close())
 }

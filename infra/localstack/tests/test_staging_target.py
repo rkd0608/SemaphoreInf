@@ -1,11 +1,14 @@
 """The staging target against a recording runner: no AWS calls (Plan 20 phase 5)."""
 
 import json
+import socket
 import subprocess
 import sys
 import time
+import urllib.error
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +16,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
 import cloudwatch  # noqa: E402
+import staging_target  # noqa: E402
 import target  # noqa: E402
 import workloads  # noqa: E402
 from staging_target import StagingTarget, WorkerWatcher  # noqa: E402
@@ -87,6 +91,44 @@ def test_operator_calls_go_through_the_api_host_allowlist(staging):
     assert json.loads(calls[1][4]) == {"app": "a", "max_held": 1}
 
 
+def test_release_access_compares_paths_and_repairs_only_existing_operator_rules(
+    staging, monkeypatch
+):
+    runner = staging.runner
+    runner.outputs["target_groups"]["public-api"] = "arn:api"
+    staging.operator_cidr = "192.0.2.1/32"
+
+    def public_probe(url, *, timeout):
+        assert url == staging.origin + "/v1/auth/session" and timeout <= 5
+        raise urllib.error.URLError(socket.gaierror("private resolver detail"))
+
+    def aws(*args, timeout):
+        assert args == ("elbv2", "describe-target-health", "--target-group-arn", "arn:api")
+        return '{"TargetHealthDescriptions":[{"TargetHealth":{"State":"healthy"}}]}'
+
+    def ssm(instance, command, *, timeout, wait_timeout):
+        assert instance == "i-api" and "http://127.0.0.1:8080/v1/auth/session" in command
+        assert timeout == 30 and wait_timeout <= 18
+        return "401"
+
+    def tf(*args, timeout):
+        runner.calls.append(args)
+        assert 0 < timeout <= 45
+
+    monkeypatch.setattr(staging_target.urllib.request, "urlopen", public_probe)
+    monkeypatch.setattr(staging_target, "public_address", lambda: "192.0.2.2")
+    runner.aws, runner.ssm, runner.tf = aws, ssm, tf
+    record = staging.recover_release_access(time.monotonic() + 90, diagnose=True)
+    assert record["public_api"] == {"class": "dns"}
+    assert record["alb_targets"] == [{"state": "healthy", "reason": None}]
+    assert record["api_host"] == {"status": 401}
+    assert record["operator_cidr_move"]["to"] == "192.0.2.2/32"
+    assert runner.calls[0][4:] == (
+        "-var=operator_cidr=192.0.2.2/32",
+        *(f"-target={rule}" for rule in staging_target.OPERATOR_RULES),
+    )
+
+
 def test_attach_reuses_its_own_organization_and_retains_prior_attempt(staging, monkeypatch):
     staging.reuse_session = True
     monkeypatch.setattr(
@@ -103,6 +145,47 @@ def test_attach_reuses_its_own_organization_and_retains_prior_attempt(staging, m
     original = workloads.Run(suite, "gpu-echo", {})
     resumed = workloads.Run(suite, "gpu-echo", {})
     assert resumed.dir != original.dir and resumed.app != original.app
+    staging.resume_uploads = {"gpu-speaches"}
+    stt = workloads.Run(suite, "gpu-speaches", {})
+    continued = workloads.Run(suite, "gpu-speaches", {})
+    assert continued.dir != stt.dir and continued.app == stt.app
+
+
+def test_resume_uploads_only_selects_cases_before_deployment(tmp_path):
+    import staging_suite
+
+    plan = {"inputs": {"run_id": "r7"}, "plan_sha256": "test"}
+    blocked = {"status": "blocked", "error": "CommandOverran: sema-app artifact upload timed out"}
+    receipt = tmp_path / "result-resumed-140000.json"
+    receipt.write_text(json.dumps({
+        "run_id": "r7",
+        "plan_sha256": "test",
+        "teardown": {"retained": True},
+        "stages": [{"stage": "role_startup", "ok": True}],
+        "workloads": {
+            "gpu-echo": {"status": "observed"},
+            "gpu-speaches": blocked,
+            "gpu-http-llm": {**blocked, "steps": {"deploy": {"revision": "already-deployed"}}},
+        },
+    }))
+    assert staging_suite.retained_upload_cases(tmp_path, plan) == (["gpu-speaches"], receipt)
+
+
+def test_observation_probe_gets_the_remaining_run_window(staging, tmp_path, monkeypatch):
+    staging.runner.plan = {"files": {"r7_probe": "r7-probe"}}
+    monkeypatch.setattr(staging, "seconds_left", lambda: 410.8)
+    run = SimpleNamespace(
+        dir=tmp_path, org="org", app="app", observation_only=True,
+        keys={"sessions:mint": "fixture-key"},
+    )
+
+    def process(*args, env, timeout):
+        assert timeout == 410
+        assert env["SEMA_R7_PROBE_TIMEOUT"] == "400s"
+        Path(args[-1]).write_text('{"complete": true}')
+
+    staging.runner.process = process
+    assert staging.r7_probe(run, "llm") == {"complete": True}
 
 
 def test_controller_failure_snapshot_preserves_provider_denial(staging):
@@ -635,3 +718,26 @@ def test_final_work_keep_on_failure_captures_and_skips_teardown(monkeypatch):
     result = staging_suite.final_work(None, None, ["gpu-echo"], {"status": "complete"})
     assert result == {"verified_empty": True}
     assert order == ["capture", "capture", "teardown", "capture", "teardown"]
+
+
+@pytest.mark.parametrize("status", ["complete", "partial", "interrupted"])
+def test_requested_r7_hold_preserves_staging_on_any_result(monkeypatch, status):
+    from types import SimpleNamespace
+
+    import staging_suite
+
+    calls = []
+    monkeypatch.setattr(
+        staging_suite, "capture_worker_evidence", lambda *_: calls.append("capture")
+    )
+    monkeypatch.setattr(
+        staging_suite, "teardown_until_verified", lambda *_: pytest.fail("staging teardown ran")
+    )
+    left = {"forwards": [], "prometheus": []}
+    staging = SimpleNamespace(stop_observing=lambda: calls.append("stop") or left)
+    result = staging_suite.final_work(
+        staging, SimpleNamespace(apply_started=True), staging_suite.R7,
+        {"status": status}, retain=True,
+    )
+    assert result == {"verified_empty": False, "retained": True, "local_left": left}
+    assert calls == ["capture", "stop"]

@@ -1,6 +1,30 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestProbeReportPreservesPartialOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "partial.json")
+	out := result{SessionID: "session", Text: "partial", Chunks: 1, ChunkAtMS: []float64{10}}
+	if err := writeProbeResult(path, out); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed result
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Complete || parsed.SessionID != out.SessionID || parsed.Text != out.Text || parsed.Chunks != 1 || len(parsed.ChunkAtMS) != 1 {
+		t.Fatalf("partial samples were lost: %+v", parsed)
+	}
+}
 
 func TestTranscriptionRequiresCompletedNonemptyText(t *testing.T) {
 	for _, raw := range []string{`{"type":"session.created"}`, `{"type":"conversation.item.input_audio_transcription.delta","delta":"hello"}`} {

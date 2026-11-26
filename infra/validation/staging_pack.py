@@ -38,6 +38,81 @@ def build_console(run) -> None:
         raise RuntimeError("console build produced no console/dist/index.html")
 
 
+def rebuild(base: Path, output: Path) -> dict:
+    """Reuse verified CPU fixture bytes and rebuild both executables from current sources."""
+    release = json.loads((base / "release.json").read_text())
+    if set(release["fixtures"]) != {"websocket", "webrtc"}:
+        raise ValueError("CPU release rebuild requires the WebSocket and WebRTC fixtures")
+    binaries = [release["files"][name] for name in ("cli", "agent")]
+    if (
+        len(set(binaries)) != 2
+        or not set(binaries) <= release["artifacts"].keys()
+        or any(
+            Path(name).is_absolute() or ".." in Path(name).parts for name in release["artifacts"]
+        )
+    ):
+        raise ValueError("CPU release has invalid artifact paths")
+    output.mkdir(mode=0o700, parents=True)
+    try:
+        for name, expected in release["artifacts"].items():
+            if name in binaries:
+                continue
+            source, destination = base / name, output / name
+            if digest(source) != expected:
+                raise ValueError(f"fixture digest changed: {name}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+
+        def run(*args, env=None):
+            subprocess.run(args, cwd=ROOT, env=env, check=True, timeout=240)
+
+        sources = release_sources()
+        build_console(run)
+        host = {**os.environ, "GOOS": "", "GOARCH": "", "CGO_ENABLED": "0"}
+        linux = {**host, "GOOS": "linux", "GOARCH": "amd64"}
+        for name in binaries:
+            (output / name).parent.mkdir(parents=True, exist_ok=True)
+        run(*go_build(output / binaries[0], "./cmd/sema-app"), env=host)
+        run(*go_build(output / binaries[1], "./cmd/sema-app", CONSOLE_TAG), env=linux)
+        for fixture in release["fixtures"].values():
+            run(str(output / binaries[0]), "validate", "--spec", str(output / fixture["spec"]))
+        if release_sources() != sources:
+            raise ValueError("source changed while rebuilding the CPU release")
+        release["source_provenance"] = sources
+        for name in binaries:
+            release["artifacts"][name] = digest(output / name)
+        (output / "release.json").write_text(json.dumps(release, indent=2) + "\n")
+        return release
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+
+
+def release_sources():
+    """Local source pins for the Go programs and embedded web console."""
+    go = (
+        path
+        for directory in ("cmd/sema-app", "pkg", "console")
+        for path in (ROOT / directory).glob("*.go" if directory == "console" else "**/*.go")
+        if not path.name.endswith("_test.go")
+    )
+    sources = [
+        ROOT / name
+        for name in (
+            "go.mod",
+            "go.sum",
+            "console/package.json",
+            "console/package-lock.json",
+            "console/index.html",
+            "console/tsconfig.json",
+            "console/vite.config.ts",
+        )
+    ]
+    for directory in ("console/src", "console/public"):
+        sources.extend(path for path in (ROOT / directory).rglob("*") if path.is_file())
+    return {str(path.relative_to(ROOT)): digest(path) for path in sorted([*sources, *go])}
+
+
 def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
     """Build exact Linux images, both CLIs, and the two workload templates."""
     output.mkdir(mode=0o700, parents=True)
@@ -174,10 +249,15 @@ def main():
     """Build and fingerprint W0's local artifacts in a fresh directory."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--rds-ca", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--rds-ca", type=Path)
+    inputs.add_argument("--reuse-fixtures-from", type=Path)
     parser.add_argument("--tag-prefix", default="sema-w0-local")
     args = parser.parse_args()
-    pack(args.out.resolve(), args.rds_ca.resolve(), tag_prefix=args.tag_prefix)
+    if args.reuse_fixtures_from:
+        rebuild(args.reuse_fixtures_from.resolve(), args.out.resolve())
+    else:
+        pack(args.out.resolve(), args.rds_ca.resolve(), tag_prefix=args.tag_prefix)
 
 
 if __name__ == "__main__":

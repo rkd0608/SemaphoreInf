@@ -10,7 +10,24 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gpu_workers
 import workloads
-from r8_observation import sync_worker_routes, worker_routes
+from r8_observation import R8_WORKLOADS, sync_worker_routes, validate_lane, worker_routes
+
+
+@pytest.mark.parametrize("campaign", ("r8-observation-20261124", "r8-observation-20261125"))
+def test_fresh_campaign_preserves_the_bounded_gpu_lane(campaign):
+    workloads = R8_WORKLOADS["gpu"]
+    plan = {
+        "r8_observation": {"campaign": campaign, "lane": "gpu", "workloads": list(workloads)},
+        "maximum_attempts": 1,
+        "no_retries": True,
+        "budget": {"envelope_usd": 20},
+        "max_wall_clock_s": 14400,
+        "inputs": {"nebius": {"gpu": {"type": "L40S", "count": 1}}},
+    }
+    validate_lane(plan, "gpu", workloads)
+    plan["r8_observation"]["campaign"] = "../different-campaign"
+    with pytest.raises(ValueError, match="one frozen"):
+        validate_lane(plan, "gpu", workloads)
 
 
 def test_gpu_timing_miss_stays_in_the_observation(monkeypatch):

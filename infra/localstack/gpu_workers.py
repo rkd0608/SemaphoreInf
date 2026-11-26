@@ -50,6 +50,7 @@ def judge(e):
     idle, busy = speech.get("gpu_before") or {}, speech.get("gpu_during") or {}
     p2 = bool(
         str(speech.get("transcript", "")).strip()
+        and speech.get("complete", True)
         and speech.get("session_id")
         and finite(speech.get("first_output_ms"))
         and speech["first_output_ms"] >= 0
@@ -205,7 +206,7 @@ def echo_lifecycle(run):
     )
     reader = reader_for(run)
     before = snapshot(run, reader, after=time.time())
-    e = base_evidence(run, before)
+    e = run.outcome["gpu_evidence"] = base_evidence(run, before)
     e.update(cycles=[], timing_pairs=[])
     run.begin()
     for i in range(RECYCLES):
@@ -216,9 +217,17 @@ def echo_lifecycle(run):
             )
         )
         load.start()
-        time.sleep(15)
-        during = snapshot(run, reader, after=started)
-        load.finish()
+        cycle = {"before": before, "fresh_samples": False}
+        e["cycles"].append(cycle)
+        try:
+            time.sleep(15)
+            cycle["during"] = snapshot(run, reader, after=started)
+        except TimeoutError:
+            cycle["during_error"] = "no fresh GPU sample during the session"
+            if not getattr(run, "observation_only", False):
+                raise
+        finally:
+            load.finish()
         report = json.loads(Path(run.outcome["load_reports"][-1]).read_text())
         if i == 0:
             sessions = report.get("sessions") or []
@@ -240,10 +249,6 @@ def echo_lifecycle(run):
                 }
                 log("GPU Echo smoke passed; continuing with the lifecycle observations")
         ended = time.time()
-        after = snapshot(run, reader, after=ended, generation=before["generation"])
-        e["cycles"].append(
-            {"before": before, "during": during, "after": after, "fresh_samples": True}
-        )
         for session in report["sessions"]:
             code, gateway = reader.get("/sessions/" + session.get("session_id", "missing"))
             e["timing_pairs"].append(
@@ -264,6 +269,8 @@ def echo_lifecycle(run):
                     else None,
                 }
             )
+        after = snapshot(run, reader, after=ended, generation=before["generation"])
+        cycle.update(after=after, fresh_samples="during" in cycle)
         before = after
     run.end()
     j = Journey(run)
@@ -292,7 +299,8 @@ def speech(run):
     reader = reader_for(run)
     before = snapshot(run, reader, after=time.time())
     run.begin()
-    result = {}
+    result = {"gpu_before": before}
+    e = run.outcome["gpu_evidence"] = {"speech": result}
 
     def probe():
         result.update(run.stack.r7_probe(run, "speech"))
@@ -300,11 +308,17 @@ def speech(run):
     task = Background(probe)
     task.start()
     observed_after, deadline = time.time(), time.monotonic() + 120
+    sample = None
     try:
         while True:
             if task.error is not None:
                 task.finish()
-            sample = snapshot(run, reader, after=observed_after)
+            sample = snapshot(
+                run,
+                reader,
+                after=observed_after,
+                timeout=min(90, max(0, deadline - time.monotonic())),
+            )
             if sample["mem_used_mib"] >= before["mem_used_mib"] + 128:
                 break
             if time.monotonic() >= deadline:
@@ -312,19 +326,22 @@ def speech(run):
             observed_after = datetime.fromisoformat(
                 sample["sampled_at"].replace("Z", "+00:00")
             ).timestamp()
+    except TimeoutError:
+        result["gpu_during_error"] = "no fresh GPU sample before the observation window ended"
+        if not getattr(run, "observation_only", False):
+            raise
     finally:
         task.finish()
-    e = base_evidence(run, sample)
+    e.update(base_evidence(run, before))
     spec = json.loads((run.stack.assets / "speaches-spec.json").read_text())
     result.update(
-        worker_id=sample["worker"],
+        worker_id=before["worker"],
         configured_cuda="WHISPER__INFERENCE_DEVICE=cuda" in spec["env"],
-        gpu_before=before,
         gpu_during=sample,
     )
-    e["speech"] = result
     # The fixture client records its session; verify the settled tenant row and integrity.
-    code, session, integrity = settle_probe(run, reader, result.get("session_id", "missing"))
+    code, session, integrity = settle_probe(run, reader, result.get("session_id"))
+    e["settlement"] = {"status": code, "state": session.get("state"), "integrity": integrity}
     run.end()
     e["reconciled"] = (
         code == 200
@@ -344,13 +361,15 @@ def http_llm(run):
         warm=1, max_replicas=1, placement=["nebius"], startup_timeout_s=600, wait_timeout_s=1800
     )
     run.begin()
-    result = run.stack.r7_probe(run, "llm")
+    result = run.outcome["http_llm"] = run.stack.r7_probe(run, "llm")
     reader = reader_for(run)
-    code, session, integrity = settle_probe(run, reader, result.get("session_id", "missing"))
+    code, session, integrity = settle_probe(run, reader, result.get("session_id"))
+    result["settlement"] = {"status": code, "state": session.get("state"), "integrity": integrity}
     run.end()
     arrivals = result.get("chunk_at_ms") or []
     passed = (
         bool(result.get("text", "").strip())
+        and result.get("complete", True)
         and result.get("chunks", 0) >= 2
         and result.get("first_output_ms", math.inf) < result.get("total_ms", 0)
         and len(arrivals) >= 2
@@ -361,7 +380,6 @@ def http_llm(run):
             integrity.get(k) == 0 for k in ("open_sessions", "held_slots", "duplicate_live_refs")
         )
     )
-    run.outcome["http_llm"] = result
     run.outcome["checks"] = {"HTTP-01": {"pass": passed, "environment": "real GPU"}}
     if not passed and not getattr(run, "observation_only", False):
         raise RuntimeError("R7 HTTP-01: no reconciled incremental LLM output")
@@ -369,6 +387,8 @@ def http_llm(run):
 
 def settle_probe(run, reader, session_id):
     """Wait for durable settlement after the client close handshake, before judging cleanup."""
+    if not session_id:
+        return None, {}, run.stack.integrity()
     deadline = time.monotonic() + 60
     while True:
         code, session = reader.get("/sessions/" + session_id)

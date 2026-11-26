@@ -95,7 +95,10 @@ def test_h100_check_requires_h100_device_placement_and_bake():
     assert not judge(e)["GPU-01"]["pass"]
 
 
-def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(tmp_path, monkeypatch):
+@pytest.mark.parametrize("missing_during", [False, True])
+def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(
+    tmp_path, monkeypatch, missing_during
+):
     e = evidence()
     observations = []
 
@@ -110,8 +113,17 @@ def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(tmp_pa
     observations.append(sample(1, 200))
     for generation in range(1, 4):
         observations += [sample(generation, 1224), sample(generation + 1, 200)]
+    if missing_during:
+        observations[1] = None
     observed = iter(observations)
-    monkeypatch.setattr(gpu, "snapshot", lambda *a, **kw: next(observed))
+
+    def observe(*args, **kwargs):
+        sample = next(observed)
+        if sample is None:
+            raise TimeoutError("GPU observation was missing")
+        return sample
+
+    monkeypatch.setattr(gpu, "snapshot", observe)
     monkeypatch.setattr(gpu.time, "sleep", lambda _: None)
     reader = SimpleNamespace(get=lambda path: (200, {"timing": {"first_response_ms": 3}}))
     monkeypatch.setattr(gpu, "reader_for", lambda run: reader)
@@ -127,7 +139,9 @@ def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(tmp_pa
             }
         ),
     )
-    run = SimpleNamespace(stack=stack, outcome={"steps": {}}, dir=tmp_path)
+    run = SimpleNamespace(
+        stack=stack, outcome={"steps": {}}, dir=tmp_path, observation_only=missing_during
+    )
     run.deploy = lambda **kw: None
     run.begin = run.end = lambda: None
 
@@ -148,9 +162,13 @@ def test_simulated_lifecycle_drives_three_recycles_and_labels_every_check(tmp_pa
     run.load = load
     gpu.echo_lifecycle(run)
     assert len(run.outcome["gpu_evidence"]["cycles"]) == 3
+    assert len(run.outcome["gpu_evidence"]["timing_pairs"]) == 3
     assert set(run.outcome["checks"]) >= {"GPU-01", "GPU-03", "GPU-04"}
     for name in ("GPU-01", "GPU-03", "GPU-04"):
-        assert run.outcome["checks"][name] == {"pass": True, "environment": "simulated"}
+        assert run.outcome["checks"][name] == {
+            "pass": name != "GPU-03" or not missing_during,
+            "environment": "simulated",
+        }
 
 
 def test_r7_stops_after_release_failure_before_the_next_gpu_fixture(tmp_path, monkeypatch):
@@ -161,6 +179,9 @@ def test_r7_stops_after_release_failure_before_the_next_gpu_fixture(tmp_path, mo
     class FakeRun:
         def __init__(self, suite, name, result, **kwargs):
             self.dir = tmp_path
+            self.outcome = result
+
+        checkpoint = workloads.Run.checkpoint
 
         def release(self):
             raise RuntimeError("worker remained live")
@@ -278,6 +299,32 @@ def test_a_starved_run_without_a_readable_journal_keeps_the_plain_timeout():
     run = _starved_run(_StarvedPlacementStack(fail=True))
     with pytest.raises(TimeoutError, match="gpuecho did not reach 1 slots in 0s$"):
         run.wait_slots(1, timeout=0)
+
+
+@pytest.mark.parametrize("name", ("gpu-echo", "mc-03-confined"))
+def test_observation_keeps_waiting_beyond_the_fixture_slot_timeout(monkeypatch, name):
+    import workloads
+
+    now = 0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(workloads.time, "monotonic", lambda: now)
+    monkeypatch.setattr(workloads.time, "sleep", sleep)
+    run = _starved_run(_StarvedPlacementStack())
+    run.name = name
+    run.observation_only = True
+    run.stack.seconds_left = lambda: 6 - now
+    run.status = lambda: {"available_slots": int(now >= 4)}
+    assert run.wait_slots(1, timeout=1) == {"available_slots": 1}
+    assert now == 4
+
+    run.status = lambda: {"available_slots": 0}
+    with pytest.raises(TimeoutError, match="before the observation window ended"):
+        run.wait_slots(1, timeout=1)
+    assert now == 6
 
 
 def test_r7_deploys_wait_long_enough_for_the_first_artifact_copy(tmp_path):

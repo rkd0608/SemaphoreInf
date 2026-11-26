@@ -3,6 +3,9 @@
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -52,11 +55,41 @@ def test_capacity_checks_catch_an_overfull_replica_app_and_double_settlement():
 def test_queue_observation_reports_percentiles_and_refusal_reasons():
     report = {
         "sessions": [{"outcome": "ok", "queue_wait_ms": w} for w in (10, 20, 30, 40, 1000)]
-        + [{"outcome": "refused", "reason": "capacity"}]
+        + [
+            {"outcome": "refused", "reason": "capacity"},
+            {"outcome": "generator_limited", "reason": "limit", "queue_wait_ms": 0},
+        ]
     }
     observed = cm.queue_observation(report)
     assert observed["queue_wait_p50_ms"] == 30 and observed["queue_wait_p95_ms"] == 1000
-    assert observed["refusals"] == {"refused: capacity": 1} and observed["ok"] == 5
+    assert observed["refusals"] == {"refused: capacity": 1, "generator_limited: limit": 1}
+    assert observed["ok"] == observed["queue_samples"] == 5
+    assert observed["generator_limited"] == 1 and observed["generator_bound"]
+
+
+def test_churn_keeps_both_metric_boundaries_if_usage_fails(monkeypatch):
+    clock = iter([0, 1800])
+    monkeypatch.setattr(cm, "time", SimpleNamespace(time=lambda: next(clock)))
+    monkeypatch.setattr(cm, "metric_windows", lambda _stack, at, **_: {"observed": at})
+    checkpoints = []
+
+    def end(*, measured_at):
+        assert measured_at == 1800 and checkpoints
+        raise RuntimeError("usage API unavailable")
+
+    run = SimpleNamespace(
+        deploy=lambda **_: None,
+        begin=lambda: None,
+        load=lambda *_, **__: None,
+        checkpoint=lambda: checkpoints.append(run.outcome["stability"]),
+        end=end,
+        outcome={"steps": {}},
+        stack=SimpleNamespace(prometheus_url=lambda: "http://test"),
+    )
+    with pytest.raises(RuntimeError, match="usage API unavailable"):
+        cm.cm09_churn(run)
+    assert checkpoints[0]["first"] == {"observed": 360}
+    assert checkpoints[0]["last"] == {"observed": 1800}
 
 
 def test_worker_of_prefers_the_longest_matching_worker_id():
@@ -122,6 +155,7 @@ def test_stability_allows_bounded_growth_only():
         "go_memstats_heap_inuse_bytes": {"api": 40 * 2**20},
     }
     assert all(passed(cm.stability_checks(first, level)).values())
+    assert not any(passed(cm.stability_checks({}, level)).values())
     leak = {**level, "go_goroutines": {"api": 400.0}}
     checks = passed(cm.stability_checks(first, leak))
     assert not checks["go_goroutines stays stable under churn"]

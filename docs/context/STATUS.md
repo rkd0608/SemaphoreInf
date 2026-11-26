@@ -1,5 +1,84 @@
 # Implementation and evidence snapshot
 
+**Corrected R8 GPU observations, 2026-11-25 ET.** Both worker images were rebuilt
+with the same corrected agent and passed hardware preflight. The GPU lane
+`s5-20261125-1644-d278` served 3/3 Echo sessions with reconciled usage. GPU-01 and
+GPU-03 passed. GPU-04 recorded the timing comparison miss and the lane continued.
+
+Speaches passed the image pull and reached readiness in 402.05 seconds after
+deploy. It accepted a WebSocket session that ended as `client_disconnected`, with
+zero transcription chunks. The pinned Speaches 0.8.1 schema rejects the fixture's
+`session.update` containing `turn_detection: null`. Offline validation reproduced
+the rejection. The exact live error frame is unavailable, and no fixture or
+platform change was applied in response.
+
+The HTTP LLM model bundle uploaded in about 22 minutes, and the worker passed the
+former 60-second pull cutoff. The app's configured 600-second startup limit expired
+during `image_pull`, emitting `startup_timeout`. No LLM serving result was obtained.
+Worker release verified for all GPU workloads. Both R8 lanes use the remaining
+observation window for readiness and load-process waits. The four-hour lane ceiling
+and app startup bounds still apply. GPU teardown verified empty.
+[Echo](../../dist/r8-observation-20261125/run-gpu/gpu-echo/observation.json) ·
+[Speaches](../../dist/r8-observation-20261125/run-gpu/gpu-speaches/observation.json) ·
+[Pinned schema check](../../dist/r8-observation-20261125/run-gpu/gpu-speaches/fixture-schema-verification.json) ·
+[HTTP LLM](../../dist/r8-observation-20261125/run-gpu/gpu-http-llm/observation.json).
+
+**Corrected R8 CPU observations, 2026-11-25 ET.** Run `s5-20261125-1644-792a`
+served 4/4 through provider fallback with one worker intent, reconciled usage and
+verified worker release. The confined case copied its revision artifacts to
+`us-north1`, then repeatedly received `permission_denied` on the intended Nebius
+worker create. The alternate Nebius project returned its expected
+`quota_exceeded`. An operator-approved temporary grant let the original
+`us-north1` worker launch and enroll. Its separate `image_pull / phase_failed`
+error remains unclassified. Cold start served one session with 65.3 seconds of
+client queue wait, steady reuse served 30/30, and gateway restart served 37/40
+with three disconnects and all 40 usage records reconciled. The runner exited
+after saving gateway-restart observations. Worker kill and cost attribution
+were unrun. Operator-directed recovery verified CPU teardown empty and removed
+the temporary controller grant, including its membership, permit and group.
+[Fallback](../../dist/r8-observation-20261125/run-cpu/mc-02-fallback/observation.json) ·
+[Provider refusals](../../dist/r8-observation-20261125/run-cpu/mc-03-confined/controller-classified-refusals.json) ·
+[Controller permits](../../dist/r8-observation-20261125/run-cpu/mc-03-confined/controller-access-readback.json) ·
+[Recovered campaign summary](../../dist/r8-observation-20261125/observation-result.json) ·
+[CPU teardown receipt](../../dist/r8-observation-20261125/run-cpu/result-resumed-193036.json) ·
+[Temporary grant removal](../../dist/r8-observation-20261125/run-cpu/temporary-controller-access.json).
+
+**Retained R7 model startup, 2026-11-25 ET.** Run `s5-20261125-1347-87a5`
+served three L40S Echo sessions with reconciled usage and verified release.
+GPU-04's 25 ms comparison stayed advisory. The model artifact uploads hit a
+10-minute harness limit. Resuming from verified chunks recovered both deployments.
+The Speaches and HTTP LLM workers enrolled on L40S. Each had two failures in
+`image_pull` approximately 65 seconds apart. Their verified runtime manifests list
+2.91 GB and 11.47 GB of compressed layers, respectively. The timing fits the old
+60-second Docker limit. The old log masked Docker's error, so the failure cause and
+worker disk capacity remain unconfirmed. Neither model produced serving metrics.
+
+The local fix lets private pulls share the configured app startup duration and
+records a safe failure class. GPU observation uses the remaining run window for
+artifact upload, readiness and model probes. A simulated pull completed after
+62 seconds, and the updated L40S bake packet passed offline validation. The
+run was pinned to its qualified worker and ended partial. Both model workloads
+verified release, and the Nebius project's full run-scoped instance and disk
+listings were empty. The operator later approved R7 teardown, which verified
+empty before the corrected R8 campaign. The corrected worker still needs
+hardware qualification and deployment.
+[Echo result](../../dist/r7-retained-20261125/run/gpu-echo/observation.json) ·
+[STT pull evidence](../../dist/r7-retained-20261125/run/gpu-speaches-resume-5d513969/worker-pull-evidence.json) ·
+[LLM pull evidence](../../dist/r7-retained-20261125/run/gpu-http-llm-resume-e1358b29/worker-pull-evidence.json) ·
+[Retained result](../../dist/r7-retained-20261125/run/result-resumed-145907.json) ·
+[Nebius worker inventory](../../dist/r7-retained-20261125/run/worker-inventory-after-llm.json) ·
+[Teardown result](../../dist/r7-retained-20261125/run/result-resumed-161349.json) ·
+[Offline bake plan](../../dist/r7-retained-20261125/image-pull-fix/bake-plan-offline.json).
+
+**Hosted R1–R8 evidence review, 2026-11-25 ET.** Saved receipts and the staging
+log preserve successful serving, raw measurements from failed verdicts, and the
+gaps that still require targeted reruns. Organization API diagnostics, safe
+release recovery, and pre-release observation checkpoints are implemented and
+locally tested. A fresh CPU release candidate and two-workload canary are ready
+for a hosted freeze. Ramp, churn, soak, worker-loss, and GPU observation fixes
+are in the harness. Hosted validation is pending.
+[Campaign measurements and recovery plan](../verification/staging-campaign-review-20261125.md).
+
 **R8 observation campaign, 2026-11-24 ET.** The operator approved two one-attempt
 lanes with a combined $40 reservation ceiling. The L40S lane reuses the qualified
 image and the CPU fleet lane exercises fallback, faults, and cost attribution.

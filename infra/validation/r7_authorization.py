@@ -55,7 +55,7 @@ def claim(plan, work, *, ledger=LEDGER):
             {
                 "id": identity,
                 "reserved_usd": envelope,
-                "gpu": not r8 or r8["lane"] == "gpu",
+                "gpu": r8["lane"] == "gpu" if r8 else plan.get("gpu_count", 1) > 0,
                 "plan_sha256": fingerprint,
                 "purpose": authorization["scope"],
                 "no_retries": True,

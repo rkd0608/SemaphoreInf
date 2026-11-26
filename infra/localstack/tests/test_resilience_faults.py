@@ -1,7 +1,12 @@
 """R5 resilience and soak checks without a target (run matrix RS-05, RS-08, PL-12)."""
 
+import json
 import sys
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -56,6 +61,42 @@ def test_backlogs_must_not_grow_over_the_soak():
     assert not passed(grown)["semaphore_controller_unsettled_sessions does not grow over the soak"]
     missing = r5.backlog_checks({}, {})
     assert not all(passed(missing).values())
+
+
+def test_soak_writes_samples_before_the_load_finishes_and_keeps_them_on_failure(
+    tmp_path, monkeypatch
+):
+    import report
+
+    persisted = Event()
+    write = report.write_observation
+
+    def save(path, outcome):
+        write(path, outcome)
+        persisted.set()
+
+    def load(*args, **kwargs):
+        assert persisted.wait(timeout=2)
+        assert len(json.loads((tmp_path / "soak-samples.json").read_text())["samples"]) == 1
+        raise RuntimeError("load stopped")
+
+    monkeypatch.setattr(report, "write_observation", save)
+    monkeypatch.setattr(r5, "SOAK_FIRST_SAMPLE_S", 0)
+    monkeypatch.setattr(r5, "metric_windows", lambda *_, **__: {"metric": {"api": 1}})
+    monkeypatch.setattr(r5, "backlog_window", lambda *_, **__: {"backlog": 0})
+    run = SimpleNamespace(
+        deploy=lambda **_: None,
+        begin=lambda: None,
+        load=load,
+        checkpoint=lambda: None,
+        stack=SimpleNamespace(prometheus_url=lambda: "http://test"),
+        dir=tmp_path,
+        outcome={"steps": {}},
+    )
+    with pytest.raises(RuntimeError, match="load stopped"):
+        r5.pl12_soak(run)
+    assert run.outcome["soak"]["sample_count"] == 2
+    assert len(json.loads((tmp_path / "soak-samples.json").read_text())["samples"]) == 2
 
 
 def test_r5_row_is_registered_for_both_targets():

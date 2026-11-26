@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -40,9 +42,35 @@ func PullWithAuth(ctx context.Context, docker, image string, auth appsecret.Regi
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), config, 0o600); err != nil {
 		return err
 	}
-	if _, err := runDocker(ctx, docker, "--config", dir, "pull", image); err != nil {
-		// The runtime error may echo registry output; never include credentials in it.
-		return errors.New("pull: private image pull failed")
+	// Pulls use the replica startup deadline supplied by the caller.
+	cmd := exec.CommandContext(ctx, docker, "--config", dir, "pull", "--quiet", image)
+	cmd.Env = dockerCommandEnvironment()
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if cause := ctx.Err(); cause != nil {
+			return fmt.Errorf("pull: private image pull interrupted: %w", cause)
+		}
+		return privatePullFailure(output)
 	}
 	return nil
+}
+
+// Docker stderr can include registry credentials and signed URLs. Report only
+// fixed messages, including when an error cannot be attributed more precisely.
+func privatePullFailure(output []byte) error {
+	message := strings.ToLower(string(output))
+	switch {
+	case strings.Contains(message, "no space left on device"), strings.Contains(message, "disk quota exceeded"):
+		return errors.New("pull: private image pull exhausted worker disk space")
+	case strings.Contains(message, "unauthorized"), strings.Contains(message, "authentication required"),
+		strings.Contains(message, "pull access denied"), strings.Contains(message, "403 forbidden"):
+		return errors.New("pull: registry refused private image access")
+	case strings.Contains(message, "manifest unknown"), strings.Contains(message, "no matching manifest"):
+		return errors.New("pull: private image manifest unavailable for worker platform")
+	case strings.Contains(message, "tls handshake timeout"), strings.Contains(message, "i/o timeout"),
+		strings.Contains(message, "no such host"):
+		return errors.New("pull: could not reach the private image registry")
+	default:
+		return errors.New("pull: private image pull failed")
+	}
 }

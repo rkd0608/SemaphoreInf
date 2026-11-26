@@ -4,17 +4,20 @@ Every source comes from the target, so local and staging reports have the same s
 """
 
 import json
+import os
 import statistics
+import tempfile
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 
 
-def prometheus(stack, query, at):
+def prometheus(stack, query, at, *, timeout=30):
     """Run one instant PromQL query at a Unix time against the target's Prometheus."""
     params = urllib.parse.urlencode({"query": query, "time": at})
     url = f"{stack.prometheus_url()}/api/v1/query?{params}"
-    with urllib.request.urlopen(url, timeout=30) as response:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
         return json.loads(response.read())["data"]["result"]
 
 
@@ -291,6 +294,19 @@ def postgres_samples(samples):
     }
 
 
+def write_observation(path, outcome):
+    """Atomically retain the workload's evidence even while live report reads are down."""
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(outcome, stream, indent=2, default=str)
+            stream.write("\n")
+            stream.flush()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def write_report(stack, outcome, out_dir, name):
     """Write report.json and report.md into out_dir; return their paths."""
     start = datetime.fromisoformat(outcome["window"]["start"])
@@ -319,19 +335,26 @@ def write_report(stack, outcome, out_dir, name):
         "extra": {
             k: outcome[k] for k in ("sessions_by_revision", "peak_workers_a") if k in outcome
         },
-        "platform": platform_metrics(stack, start, end),
         "containers": container_samples(outcome.get("container_samples", [])),
         "processes": process_metrics(outcome.get("process_samples", [])),
-        "postgres_top": stack.database_top(),
         "postgres_activity": postgres_samples(outcome.get("postgres_samples", [])),
         "worker": outcome.get("worker"),
-        "services": service_processes(stack, start, end),
-        "cloud": stack.cloud_metrics(start, end),
-        "environment": stack.describe(),
     }
     report["steps"] = clean_steps(report["steps"])
+    for key, collect in {
+        "platform": lambda: platform_metrics(stack, start, end),
+        "postgres_top": stack.database_top,
+        "services": lambda: service_processes(stack, start, end),
+        "cloud": lambda: stack.cloud_metrics(start, end),
+        "environment": stack.describe,
+    }.items():
+        try:
+            report[key] = collect()
+        except Exception as error:
+            report[key] = None
+            report.setdefault("source_errors", {})[key] = type(error).__name__
     path = out_dir / "report.json"
-    path.write_text(json.dumps(report, indent=2, default=str))
+    write_observation(path, report)
     (out_dir / "report.md").write_text(markdown(report))
     return {"json": str(path), "markdown": str(out_dir / "report.md")}
 
@@ -371,6 +394,9 @@ def markdown(r):
             "",
         ]
     lines += step_lines(r["steps"])
+    if r.get("source_errors"):
+        lines += ["", "## Unavailable report sources", ""]
+        lines += [f"- {source}: {error}" for source, error in r["source_errors"].items()]
     for name, step in r.get("extra", {}).items():
         lines.append(f"- {name}: {step}")
     phases = r.get("clients") or ({"load": r["client"]} if r["client"] else {})

@@ -10,6 +10,7 @@ from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
 import json
+import math
 import os
 import re
 import secrets
@@ -95,6 +96,11 @@ LOAD_BUDGET_FLOOR_S = 3600
 # After its budget the generator gets this long to cancel, read usage and write its report.
 LOAD_STOP_GRACE_S = 180
 LOAD_SETTLE_S = 45
+RELEASE_TIMEOUT_S = 300
+RELEASE_POLL_S = 2
+RELEASE_ACCESS_RECHECK_S = 15
+# Organization CLI calls have a 30-second request deadline.
+RELEASE_REQUEST_S = 30
 
 
 def planned_load_seconds(
@@ -149,7 +155,7 @@ class Suite:
 
     def __init__(self, stack, clock=time.monotonic):
         """Prepare a suite for the stack; sign-in happens on first use."""
-        self.stack, self.org, self.images = stack, None, {}
+        self.stack, self.org, self.images = stack, getattr(stack, "retained_organization", None), {}
         self.clock, self.signed_in_at = clock, None
 
     def sign_in(self):
@@ -223,7 +229,7 @@ class Run:
         self.dir.mkdir(exist_ok=True)
         base = re.sub(r"[^a-z0-9]", "", name) or "app"
         self.app = app or (base[:20] if attempt == 1 else f"{base[:18]}r{attempt}")
-        if resume and app is None:
+        if resume and app is None and name not in getattr(self.stack, "resume_uploads", ()):
             self.app = f"{base[:11]}r{resume}"
         self.keys, self._org = {}, org
         self.kind = "websocket"
@@ -308,8 +314,8 @@ class Run:
         """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor.
 
         placement lists the provider names the revision may run on (ADR-104); None allows any.
-        wait_timeout_s bounds the slot wait; a placement with its own artifact store spends
-        part of it mirroring the revision (ADR-112) before any worker can start.
+        A placement with its own artifact store mirrors the revision (ADR-112) before any
+        worker can start. Observation uses the run window for that wait.
         """
         org = self.org
         fixture = self.fixture or self.kind
@@ -326,6 +332,13 @@ class Run:
         )
         uploaded = {}
         if json.loads(spec_path.read_text()).get("artifacts"):
+            options = {}
+            if self.observation_only and self.name in GPU_WORKLOADS:
+                left = self.stack.seconds_left()
+                if left < 1:
+                    raise TimeoutError("the observation window has ended before artifact upload")
+                if math.isfinite(left):
+                    options = {"timeout": math.floor(left), "stop_grace": 10}
             uploaded = json.loads(
                 self.stack.cli(
                     "artifact",
@@ -343,20 +356,26 @@ class Run:
                             else "bundle"
                         )
                     ),
+                    **options,
                 )
             )
         deployed_at = time.time()
-        deployment = self.stack.api(
-            "app",
-            "deploy",
-            "--org",
-            org,
-            "--spec",
-            str(spec_path),
-            "--image-proof",
-            str(proof),
-            *(["--artifact", uploaded["artifact_id"]] if uploaded else []),
-        )
+        try:
+            deployment = self.stack.api(
+                "app",
+                "deploy",
+                "--org",
+                org,
+                "--spec",
+                str(spec_path),
+                "--image-proof",
+                str(proof),
+                *(["--artifact", uploaded["artifact_id"]] if uploaded else []),
+            )
+        except RuntimeError as error:
+            if caps.api_transport_failure(error):
+                self.outcome["deploy_response_lost"] = True
+            raise
         revision = deployment["active_revision_id"]
         self.outcome["steps"]["deploy"] = {
             "revision": revision,
@@ -393,7 +412,10 @@ class Run:
 
         The target's boot allowance is added: a cloud worker takes minutes to boot and enroll.
         """
-        deadline = time.monotonic() + timeout + self.stack.boot_allowance_s
+        if self.observation_only:
+            deadline = time.monotonic() + self.stack.seconds_left()
+        else:
+            deadline = time.monotonic() + timeout + self.stack.boot_allowance_s
         while True:
             status = self.status()
             runtime = status.get("runtime") or {}
@@ -416,13 +438,17 @@ class Run:
                 self.stack.observe_worker_route(self.dir)
             if status.get("available_slots", 0) >= slots:
                 return status
-            if time.monotonic() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 reason = self.slot_wait_reason()
+                window = (
+                    "before the observation window ended" if self.observation_only else f"in {timeout}s"
+                )
                 raise TimeoutError(
-                    f"{self.app} did not reach {slots} slots in {timeout}s"
+                    f"{self.app} did not reach {slots} slots {window}"
                     + (f": {reason}" if reason else "")
                 )
-            time.sleep(2)
+            time.sleep(min(2, remaining))
 
     def copy_failure_detail(self, reason):
         """The controller's own cause for a refused artifact copy, for the run record.
@@ -586,6 +612,12 @@ class Run:
             profile=extra.get("profile"),
         )
         budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
+        if getattr(self, "observation_only", False):
+            remaining = self.stack.seconds_left()
+            if remaining <= LOAD_STOP_GRACE_S:
+                raise TimeoutError("the observation window has ended before the load phase")
+            if math.isfinite(remaining):
+                budget = math.floor(remaining - LOAD_STOP_GRACE_S)
         self.outcome.setdefault("load_budgets", {})[label] = {
             "planned_s": round(planned),
             "budget_s": budget,
@@ -615,17 +647,19 @@ class Run:
             if not (report_unclean and unclean_load_recorded(error, report_path)):
                 raise
             self.outcome.setdefault("load_errors", []).append(str(error)[-300:])
-        self.outcome.setdefault("load_reports", []).append(str(report_path))
-        self.outcome.setdefault("load_labels", []).append(label)
+        finally:
+            if report_path.is_file():
+                self.outcome.setdefault("load_reports", []).append(str(report_path))
+                self.outcome.setdefault("load_labels", []).append(label)
         return report_path
 
     def begin(self):
         """Start the measured window."""
         self.outcome["window"] = {"start": datetime.now(UTC).isoformat()}
 
-    def end(self):
+    def end(self, *, measured_at=None):
         """Close the measured window and record usage over it, when the run has an app."""
-        end = datetime.now(UTC)
+        end = datetime.now(UTC) if measured_at is None else datetime.fromtimestamp(measured_at, UTC)
         self.outcome["window"]["end"] = end.isoformat()
         if "deploy" not in self.outcome.get("steps", {}):
             return
@@ -648,16 +682,102 @@ class Run:
         )
 
     def release(self):
-        """Suspend the app and wait until its workers are gone."""
-        if self.suite.org is None or "deploy" not in self.outcome.get("steps", {}):
+        """Suspend once and confirm release through the app's runtime status."""
+        org = self._org or self.suite.org
+        if self.outcome.get("deploy_response_lost"):
+            raise RuntimeError(f"{self.app} deploy response was lost and ownership is unverified")
+        if org is None or "deploy" not in self.outcome.get("steps", {}):
             return
-        self.stack.api("app", "suspend", "--org", self.org, "--name", self.app)
-        started, deadline = time.monotonic(), time.monotonic() + 300
-        while self.allocations():
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{self.app} workers still live 300 s after suspend")
-            time.sleep(2)
-        self.outcome["steps"]["suspend_to_released_s"] = round(time.monotonic() - started, 1)
+        started = time.monotonic()
+        deadline = started + min(RELEASE_TIMEOUT_S, self.stack.seconds_left())
+        evidence = self.outcome["release"] = {"requested_at": utc_stamp(datetime.now(UTC))}
+        problem = None
+        try:
+            if deadline - time.monotonic() < RELEASE_REQUEST_S:
+                raise TimeoutError("no release request budget before teardown")
+            self.stack.api("app", "suspend", "--org", org, "--name", self.app)
+        except RuntimeError as error:
+            if not caps.api_transport_failure(error):
+                raise
+            problem = error
+            evidence["suspend"] = "response_lost"
+        else:
+            evidence["suspend"] = "acknowledged"
+        poll_started = time.monotonic()
+        next_access_check = poll_started
+        while deadline - time.monotonic() >= RELEASE_REQUEST_S:
+            if problem and time.monotonic() >= next_access_check:
+                self.release_access(problem, evidence, deadline)
+                next_access_check = time.monotonic() + RELEASE_ACCESS_RECHECK_S
+                if deadline - time.monotonic() < RELEASE_REQUEST_S:
+                    break
+            try:
+                status = self.stack.api("app", "status", "--org", org, "--name", self.app)
+            except RuntimeError as error:
+                if not caps.api_transport_failure(error):
+                    raise
+                evidence["lost_status_reads"] = evidence.get("lost_status_reads", 0) + 1
+                problem = error
+            else:
+                problem = None
+                snapshot = self.release_status(status)
+                evidence["last_status"] = snapshot
+                if snapshot["verified"]:
+                    evidence["verified_at"] = utc_stamp(datetime.now(UTC))
+                    self.outcome["steps"]["suspend_to_released_s"] = round(
+                        time.monotonic() - poll_started, 1
+                    )
+                    return
+            time.sleep(RELEASE_POLL_S)
+        raise TimeoutError(f"{self.app} release was not verified before the release deadline")
+
+    def release_status(self, status):
+        """Require positive suspension and a complete empty app allocation ledger."""
+        runtime = status.get("runtime") or {}
+        counters = {
+            key: status.get(key) for key in ("open_sessions", "ready_replicas", "starting_replicas")
+        }
+        allocations = runtime.get("allocations")
+        snapshot = {
+            "app": status.get("app"),
+            "admission_mode": status.get("admission_mode"),
+            "traffic_phase": status.get("traffic_phase"),
+            **counters,
+            "allocations": allocations,
+            "cleanup_pending_allocations": runtime.get("cleanup_pending_allocations"),
+            "allocations_truncated": runtime.get("allocations_truncated"),
+        }
+        snapshot["verified"] = (
+            snapshot["app"] == self.app
+            and snapshot["admission_mode"] == snapshot["traffic_phase"] == "suspended"
+            and all(type(value) is int and value == 0 for value in counters.values())
+            and "allocations" in runtime
+            and allocations in (None, [])
+            and snapshot["cleanup_pending_allocations"] == 0
+            and snapshot["allocations_truncated"] is False
+        )
+        return snapshot
+
+    def release_access(self, error, evidence, deadline):
+        """Record the interrupted read and give the target a bounded access recovery."""
+        events = evidence.setdefault("access", [])
+        event = {"at": utc_stamp(datetime.now(UTC)), "api": getattr(error, "api_diagnostic", None)}
+        events.append(event)
+        recover = getattr(self.stack, "recover_release_access", None)
+        if recover:
+            event.update(recover(deadline - RELEASE_REQUEST_S, diagnose=len(events) == 1))
+
+    def checkpoint(self):
+        """Write the current observation without interrupting release on a disk error."""
+        from report import write_observation
+
+        path = self.dir / "observation.json"
+        try:
+            write_observation(path, self.outcome)
+        except OSError as error:
+            self.outcome["observation_error"] = type(error).__name__
+        else:
+            self.outcome["observation"] = str(path)
 
 
 # -- workloads ------------------------------------------------------------------------------
@@ -697,6 +817,21 @@ def cold_start(run):
         run.outcome["worker"] = run.stack.operator(
             "GET", f"/v1/worker-enrollment/{allocations[0]['allocation_id']}/status"
         )
+
+
+def release_canary(run):
+    """Prove one CPU warm app can serve with matched usage before it is suspended."""
+    j = Journey(run)
+    run.deploy(warm=1, max_replicas=1)
+    run.begin()
+    path = run.load(
+        "load", sessions=1, concurrency=1, session_seconds=3, dial_timeout_s=60, report_unclean=True
+    )
+    client = json.loads(path.read_text())
+    sessions, usage = client["sessions"], client["usage"]
+    j.expect("the canary session served", [row["outcome"] for row in sessions] == ["ok"])
+    j.expect("the canary usage reconciled", usage["clean"] and usage["matched"] == 1)
+    run.end()
 
 
 def ramp(run):
@@ -996,19 +1131,50 @@ def console(run):
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers), error.read(400)
 
-    checks = {}
+    j = Journey(run)
     status, headers, body = fetch("/")
-    checks["root"] = {
+    root = {
         "status": status,
         "html": b"Semaphore Console" in body,
         "csp": headers.get("Content-Security-Policy", ""),
         "frame_options": headers.get("X-Frame-Options", ""),
     }
+    j.expect(
+        "the entry page serves with console security headers",
+        root["status"] == 200
+        and root["html"]
+        and bool(root["csp"])
+        and root["frame_options"] == "DENY",
+        root,
+    )
     status, _, body = fetch(f"/orgs/{run.org}/apps/{run.app}")
-    checks["client_route"] = {"status": status, "entry_page": b"Semaphore Console" in body}
+    j.expect(
+        "the app route serves the console", status == 200 and b"Semaphore Console" in body, status
+    )
     status, headers, _ = fetch("/v1/auth/session")
-    checks["api_without_session"] = {"status": status, "type": headers.get("Content-Type", "")}
-    run.outcome["checks"] = checks
+    kind = headers.get("Content-Type", "")
+    j.expect(
+        "the API requires a session",
+        status == 401 and kind.startswith("application/json"),
+        {"status": status, "type": kind},
+    )
+    orgs = j.check(
+        "the signed-in owner can list organizations", lambda: run.stack.api("org", "list")
+    )
+    j.expect(
+        "the signed-in user owns the test organization",
+        any(org.get("id") == run.org and org.get("role") == "owner" for org in (orgs or [])),
+    )
+    for command, action in (
+        ("org", "members"),
+        ("org", "audit"),
+        ("org", "archive-status"),
+        ("org-key", "list"),
+    ):
+        j.check(
+            f"the signed-in owner can read {command} {action}",
+            lambda command=command, action=action: run.stack.api(command, action, "--org", run.org),
+        )
 
     def key(org, name, scopes):
         return run.stack.api("org-key", "create", "--org", org, "--name", name, "--scopes", scopes)[
@@ -1021,6 +1187,7 @@ def console(run):
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith(("SEMA_", "AWS_"))},
         "SEMA_LIVE_API_URL": run.stack.origin,
+        "SEMA_LIVE_AUTH_KIND": "service-key",
         "SEMA_LIVE_ORG": run.org,
         "SEMA_LIVE_APP": run.app,
         "SEMA_LIVE_TOKEN": key(run.org, "console-all", every),
@@ -1047,6 +1214,7 @@ def console(run):
     )
     summary = json.loads((run.dir / "live-contract.json").read_text())
     run.outcome["live_contract"] = {
+        "identity": "service-key",
         "passed": summary.get("numPassedTests"),
         "failed": summary.get("numFailedTests"),
         "skipped": summary.get("numPendingTests"),
@@ -1058,6 +1226,11 @@ def console(run):
         ],
         "exit": result.returncode,
     }
+    j.expect(
+        "the scoped console API contract passes",
+        result.returncode == 0,
+        run.outcome["live_contract"]["failed"],
+    )
     # Chrome's own diagnostics go to a log, so the prompt below stays visible.
     with (run.dir / "chrome.log").open("ab") as chrome_log:
         subprocess.Popen(
@@ -1449,14 +1622,25 @@ def worker_kill(run):
     require(run.stack, caps.KILL_WORKER)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
-    victim = sorted(a["allocation_id"] for a in run.allocations())[0]
+    runtime = run.status()["runtime"]
+    victim = min(a["allocation_id"] for a in runtime["allocations"])
+    fault = run.outcome["steps"]["fault"] = {
+        "allocation": victim,
+        "replicas": [
+            {"replica_id": r["replica_id"], "generation": r["generation"]}
+            for r in runtime.get("replicas") or []
+            if r.get("allocation_id") == victim
+        ],
+    }
     run.begin()
     load = Background(lambda: run.load("load", **FAULT_LOAD))
     load.start()
     time.sleep(10)
     fault_at = time.time()
+    fault["requested_at"] = utc_stamp(datetime.fromtimestamp(fault_at, UTC))
     started = time.monotonic()
     run.stack.kill_worker(victim)
+    fault["kill_acknowledged_at"] = utc_stamp(datetime.now(UTC))
     gone = replaced = None
     while time.monotonic() - started < 240 + run.stack.boot_allowance_s and replaced is None:
         live = {a["allocation_id"] for a in run.allocations()}
@@ -1465,14 +1649,50 @@ def worker_kill(run):
         if victim not in live and len(live) >= 2 and ready_replicas(run) >= 2:
             replaced = round(time.monotonic() - started, 1)
         time.sleep(1)
-    run.outcome["steps"]["fault"] = {"victim_released_s": gone, "replacement_ready_s": replaced}
+    fault.update(victim_released_s=gone, replacement_ready_s=replaced)
     j.expect("the lost worker's allocation is released", gone is not None, gone)
     j.expect("a replacement worker becomes ready", replaced is not None, replaced)
     load.finish()
+    sessions = json.loads(Path(run.outcome["load_reports"][0]).read_text())["sessions"]
+    run.outcome["fault_sessions"] = classify(sessions, fault_at)
+    run.outcome["fault_failures"] = fault_failures(sessions)
+    run.checkpoint()
     run.end()
+    # Usage records the final replica even for a connected session that produced no output.
+    run.outcome["fault_failures"] = fault_failures(sessions, run.outcome.get("usage"))
     settle_checks(run, j, fault_at)
     after = run.outcome["fault_sessions"].get("after", {})
     j.expect("sessions requested after the fault are served", set(after) <= {"ok"}, after)
+
+
+def fault_failures(sessions, usage=None):
+    """Join unsuccessful client attempts to their settled replica, when one exists."""
+    settled = {row["session_id"]: row for row in (usage or {}).get("sessions") or []}
+    keys = (
+        "index",
+        "attempt",
+        "session_id",
+        "requested_at",
+        "admitted_at",
+        "upgraded_at",
+        "first_media_at",
+        "ended_at",
+        "received",
+        "outcome",
+        "reason",
+    )
+    failures = []
+    for session in sessions:
+        if session["outcome"] == "ok":
+            continue
+        row = {key: session[key] for key in keys if key in session}
+        billed = settled.get(session.get("session_id"), {})
+        if billed:
+            row["usage_replica_id"] = billed.get("replica_id")
+            row["usage_started_at"] = billed.get("started_at")
+            row["usage_ended_at"] = billed.get("ended_at")
+        failures.append(row)
+    return failures
 
 
 @needs(caps.RESTART_GATEWAY)
@@ -1804,6 +2024,8 @@ def turn_outage(run):
 
 WORKLOADS = {
     "steady-reuse": steady,
+    "release-canary-first": release_canary,
+    "release-canary-next": release_canary,
     "cold-start": cold_start,
     "ramp": ramp,
     "burst": burst,
@@ -1847,7 +2069,9 @@ MORE_FAULTS = [
 ]
 
 
-def run_suite(stack, names, outcome, *, keep_on_failure=False, observation_only=False):
+def run_suite(
+    stack, names, outcome, *, keep_on_failure=False, observation_only=False, retry_connection=True
+):
     """Run each named workload in order behind one sign-in; fill outcome in place.
 
     Before each workload the operator's connection is checked: while the API or the cloud is
@@ -1878,31 +2102,33 @@ def run_suite(stack, names, outcome, *, keep_on_failure=False, observation_only=
             keep_on_failure=keep_on_failure,
             observation_only=observation_only,
         )
+        if result.get("release_error"):
+            outcome.update(aborted_after=name, safety_stop="workload release unverified")
+            break
         if observation_only:
             duplicate_owners = (
                 result.get("checks", {})
                 .get("no provider resource has two live allocations", {})
                 .get("detail")
             )
-            if result.get("release_error") or duplicate_owners:
+            if duplicate_owners:
                 outcome["aborted_after"] = name
-                outcome["safety_stop"] = (
-                    "workload release unverified"
-                    if result.get("release_error")
-                    else "duplicate provider resource ownership"
-                )
+                outcome["safety_stop"] = "duplicate provider resource ownership"
                 break
             continue
         if name in GPU_WORKLOADS and result["status"] != "complete":
             outcome["aborted_after"] = name
             break
-        if result["status"] == "failed" and connection_failure(stack, result):
+        if retry_connection and result["status"] == "failed" and connection_failure(stack, result):
             log(f"workload {name} failed on the connection; running it once more")
             first = {k: v for k, v in result.items() if k != "attempts"}
             retry = {"status": "running", "steps": {}, **prepare_workload(stack)}
             run_workload(suite, stack, name, retry, attempt=2)
             result.clear()
             result.update(retry, attempts=[first])
+            if result.get("release_error"):
+                outcome.update(aborted_after=name, safety_stop="workload release unverified")
+                break
     # A skipped workload is one the target does not allow (a fault on a shared environment).
     statuses = {w["status"] for w in outcome["workloads"].values()} - {"skipped"}
     if observation_only:
@@ -1917,7 +2143,9 @@ def run_suite(stack, names, outcome, *, keep_on_failure=False, observation_only=
             else "partial"
         )
     else:
-        outcome["status"] = "complete" if statuses <= {"complete"} else "partial"
+        outcome["status"] = (
+            "complete" if not outcome.get("safety_stop") and statuses <= {"complete"} else "partial"
+        )
 
 
 def aws_hint(reason):
@@ -1977,6 +2205,7 @@ def run_workload(
 
     run = Run(suite, name, result, attempt=attempt)
     run.observation_only = observation_only
+    access_failure = False
     sampler = stack.sampler()
     stack.reset_database_statistics()
     if sampler is not None:
@@ -2001,21 +2230,32 @@ def run_workload(
         result["status"] = "interrupted"
         raise
     except Exception as error:
+        access_failure = caps.api_transport_failure(error)
         result.update(
             status="blocked" if observation_only else "failed",
             error=f"{type(error).__name__}: {str(error)[-600:]}",
         )
+        if diagnostic := getattr(error, "api_diagnostic", None):
+            result["api_diagnostic"] = diagnostic
         # Teardown removes the controller, its journal and the database: keep the failed
         # workload's evidence now, even when it never reached a measurement window (R6).
-        try:
-            result["failure_evidence"] = run.failure_snapshot()
-        except Exception:
-            result["failure_evidence_error"] = "the failure snapshot itself failed"
+        if not access_failure:
+            try:
+                result["failure_evidence"] = run.failure_snapshot()
+            except Exception:
+                result["failure_evidence_error"] = "the failure snapshot itself failed"
         log(f"workload {name} failed: {result['error']}")
     finally:
         if sampler is not None:
             result.update(sampler.stop())
         with shielded():
+            run.checkpoint()
+            probe = getattr(stack, "api_access_snapshot", None)
+            if access_failure and probe:
+                try:
+                    result["api_access"] = probe(time.monotonic() + min(31, stack.seconds_left()))
+                except Exception as error:
+                    result["api_access_error"] = type(error).__name__
             if "window" in result:
                 try:
                     result["report"] = write_report(stack, result, run.dir, name)
@@ -2031,8 +2271,11 @@ def run_workload(
                     run.release()
                 except Exception as error:
                     result["release_error"] = f"{type(error).__name__}: {error}"
+                    if diagnostic := getattr(error, "api_diagnostic", None):
+                        result["release_api_diagnostic"] = diagnostic
                     if name in GPU_WORKLOADS:
                         result["status"] = "failed"
+            run.checkpoint()
     log(f"workload {name} {result['status']}")
 
 

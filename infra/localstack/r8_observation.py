@@ -2,8 +2,10 @@
 
 import ipaddress
 import json
+import re
 
 CAMPAIGN = "r8-observation-20261124"
+CAMPAIGN_NAME = re.compile(r"r8-observation-[0-9]{8}(?:-[a-z0-9]+)?")
 R8_WORKLOADS = {
     "gpu": ("gpu-echo", "gpu-speaches", "gpu-http-llm"),
     "cpu": (
@@ -31,10 +33,13 @@ def validate_lane(plan, lane, names):
     """Bind the declared observation lane, workload order, and bounded approval."""
     if lane not in R8_WORKLOADS or tuple(names) != R8_WORKLOADS[lane]:
         raise ValueError("R8 requires its exact frozen workload order")
+    identity = (plan.get("r8_observation") or {}).get("campaign")
     if (
-        plan.get("r8_observation")
+        not isinstance(identity, str)
+        or not CAMPAIGN_NAME.fullmatch(identity)
+        or plan.get("r8_observation")
         != {
-            "campaign": CAMPAIGN,
+            "campaign": identity,
             "lane": lane,
             "workloads": list(names),
         }

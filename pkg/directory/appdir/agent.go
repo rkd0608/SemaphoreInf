@@ -342,18 +342,24 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		return err
 	}
 	spec, err := appspec.Parse(rec.Spec)
+	start := ctx
+	if err == nil {
+		var cancel context.CancelFunc
+		start, cancel = context.WithTimeout(ctx, time.Duration(spec.Health.StartupTimeoutS)*time.Second)
+		defer cancel()
+	}
 	var replica appcontrol.ManagedReplica
 	if err == nil && rec.ResolvedImage != nil && a.cfg.NewExactReplica == nil {
 		phase = appcontrol.StartupConfigure
 		err = errors.New("agent: exact image verification is unavailable")
 	}
 	if err == nil && a.cfg.Pull != nil {
-		if err = checkpoint(ctx, appcontrol.StartupPull); err == nil {
-			err = a.cfg.Pull(ctx, rec, spec)
+		if err = checkpoint(start, appcontrol.StartupPull); err == nil {
+			err = a.cfg.Pull(start, rec, spec)
 		}
 	}
 	if err == nil {
-		err = checkpoint(ctx, appcontrol.StartupConfigure)
+		err = checkpoint(start, appcontrol.StartupConfigure)
 	}
 	if err == nil {
 		if rec.ResolvedImage != nil {
@@ -366,17 +372,16 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 						return a.cfg.LoadRuntimeSecrets(ctx, a.member, row.ID)
 					}
 				}
-				replica, err = a.cfg.NewExactReplica(ctx, i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
+				replica, err = a.cfg.NewExactReplica(start, i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
 			}
 		} else {
-			replica, err = a.cfg.NewReplica(ctx, i, spec)
+			replica, err = a.cfg.NewReplica(start, i, spec)
 		}
 	}
 	a.mu.Lock()
 	a.slots[i].replica = replica
 	a.mu.Unlock()
 	if err == nil {
-		start, cancel := context.WithTimeout(ctx, time.Duration(spec.Health.StartupTimeoutS)*time.Second)
 		if observed, ok := replica.(interface {
 			StartObserved(context.Context, appcontrol.StartupObserver) error
 		}); ok && a.startup != nil {
@@ -384,7 +389,6 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		} else if err = checkpoint(start, appcontrol.StartupApplication); err == nil {
 			err = replica.Start(start)
 		}
-		cancel()
 		if err == nil && !replica.Ready() {
 			err = errors.New("start returned without readiness")
 		}

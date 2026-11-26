@@ -321,6 +321,7 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 		if !scoped {
 			return nil, err
 		}
+		recordOrgAPIFailure("request", orgAPITransportClass(err), method, nil)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -328,6 +329,7 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if scoped && resp.StatusCode >= 300 {
+		recordOrgAPIFailure("response", "http", method, resp)
 		return nil, cliHTTPError{
 			api: "organization API", status: resp.StatusCode, reason: apiErrorReason(resp.Body),
 			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "",
@@ -338,6 +340,7 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		if scoped {
+			recordOrgAPIFailure("body", orgAPITransportClass(err), method, resp)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}

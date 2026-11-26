@@ -19,6 +19,7 @@ import time
 import target as caps
 from concurrency import (
     capacity,
+    metric_boundary,
     metric_windows,
     read_stream,
     record,
@@ -30,6 +31,8 @@ from mvp_data import api, org_key, parse_sse, series_total
 
 # PL-12 runs steady churn this long (the matrix's two hours; a rehearsal may shorten it).
 SOAK_S = int(os.environ.get("SEMA_R5_SOAK_S", str(2 * 3600)))
+SOAK_FIRST_SAMPLE_S = 6 * 60
+SOAK_SAMPLE_PERIOD_S = 5 * 60
 # RS-05 keeps ClickHouse down this long.
 ANALYTICS_OUTAGE_S = 60
 # RS-08: how long the slow reader stops reading while the flood runs.
@@ -108,13 +111,13 @@ def backlog_checks(first, last):
 # -- target reads ------------------------------------------------------------------------------
 
 
-def backlog_window(stack, at):
+def backlog_window(stack, at, *, timeout=30):
     """The controller's backlog gauges, as the maximum over the window ending at `at`."""
     from report import prometheus
 
     out = {}
     for metric in BACKLOGS:
-        rows = prometheus(stack, f"max(max_over_time({metric}[5m]))", at)
+        rows = prometheus(stack, f"max(max_over_time({metric}[5m]))", at, timeout=timeout)
         if rows:
             out[metric] = float(rows[0]["value"][1])
     return out
@@ -141,16 +144,17 @@ def read_slowly(client, app, pause_s, seconds, out):
     end = time.monotonic() + seconds
     cursor, paused = None, False
     while time.monotonic() < end:
-        query = {"app": app, "cursor": cursor} if cursor else {"app": app, "since": "3600"}
+        resume_cursor = cursor
+        query = {"app": app}
+        query.update({"cursor": resume_cursor} if resume_cursor else {"since": "3600"})
         try:
             with client.stream("/events/stream", query, timeout=30) as response:
-                if not paused:
-                    time.sleep(pause_s)  # the connection stays open; nothing is read
-                    paused = True
                 buffer = []
                 while time.monotonic() < end:
                     raw = response.readline()
                     if not raw:
+                        if time.monotonic() < end:
+                            out.append({"reconnect": "stream ended", "cursor": cursor})
                         break
                     buffer.append(raw.decode())
                     if raw.strip():
@@ -158,11 +162,17 @@ def read_slowly(client, app, pause_s, seconds, out):
                     for f in parse_sse(buffer):
                         out.append(f)
                         cursor = f.get("id") or cursor
+                        if resume_cursor and f.get("id"):
+                            out.append({"resumed_from": resume_cursor, "event_id": f["id"]})
+                            resume_cursor = None
+                    if cursor and not paused:
+                        out.append({"paused_after": cursor})
+                        time.sleep(pause_s)
+                        paused = True
                     buffer = []
         except OSError as error:
-            out.append({"reconnect": str(error)})
-            continue
-        out.append({"reconnect": "stream ended"})
+            if time.monotonic() < end:
+                out.append({"reconnect": type(error).__name__, "cursor": cursor})
 
 
 # -- workloads ---------------------------------------------------------------------------------
@@ -241,7 +251,9 @@ def rs08_slow_reader(run):
     errors = [f["error"] for f in live if "error" in f]
     j.expect("the live reader stays connected", not errors, errors)
     run.outcome["slow_reader"] = {
-        "reconnects": [f["reconnect"] for f in slow if "reconnect" in f],
+        "reconnects": [f for f in slow if "reconnect" in f],
+        "resumed": [f for f in slow if "resumed_from" in f],
+        "paused_after": next((f["paused_after"] for f in slow if "paused_after" in f), None),
         "events": sum(1 for f in slow if f.get("event") == "event"),
     }
     record(run, j, slow_reader_checks(live, slow))
@@ -251,6 +263,7 @@ def rs08_slow_reader(run):
 
 def pl12_soak(run):
     """PL-12: two hours of steady churn; memory, handles and backlogs stay level."""
+    from report import write_observation
     from workloads import Journey
 
     j = Journey(run)
@@ -259,32 +272,76 @@ def pl12_soak(run):
     sessions = SOAK_S * 1000 // arrivals
     run.begin()
     started = time.time()
-    run.load(
-        "load",
-        sessions=sessions,
-        concurrency=4,
-        session_seconds=2,
-        dial_timeout_s=120,
-        arrival_interval_ms=arrivals,
-    )
-    run.end()
-    ended = time.time()
-    run.outcome["steps"]["soak_s"] = round(ended - started)
-    if run.stack.prometheus_url() is None:
+    metrics = run.stack.prometheus_url() is not None
+    done = threading.Event()
+    samples = []
+    sample_file = run.dir / "soak-samples.json"
+
+    def sample(at):
+        return metric_boundary(
+            at,
+            processes=lambda stamp: metric_windows(run.stack, stamp, timeout=4),
+            backlog=lambda stamp: backlog_window(run.stack, stamp, timeout=4),
+        )
+
+    def save_samples():
+        write_observation(sample_file, {"samples": samples})
+
+    def periodically():
+        for at in range(SOAK_FIRST_SAMPLE_S, SOAK_S, SOAK_SAMPLE_PERIOD_S):
+            if done.wait(max(0, started + at - time.time())):
+                break
+            samples.append(sample(started + at))
+            try:
+                save_samples()
+            except OSError:
+                # A later write will retain every sample collected so far.
+                continue
+
+    sampler = threading.Thread(target=periodically, daemon=True) if metrics else None
+    if sampler:
+        sampler.start()
+    try:
+        run.load(
+            "load",
+            sessions=sessions,
+            concurrency=4,
+            session_seconds=2,
+            dial_timeout_s=120,
+            arrival_interval_ms=arrivals,
+        )
+    finally:
+        ended = time.time()
+        done.set()
+        run.outcome["steps"]["soak_s"] = round(ended - started)
+        if sampler:
+            sampler.join()
+            first_at = started + SOAK_FIRST_SAMPLE_S
+            first = samples[0] if samples else sample(first_at) if first_at <= ended else {}
+            last = sample(ended)
+            if first and not samples:
+                samples.append(first)
+            samples.append(last)
+            run.outcome["soak"] = {
+                "first": first.get("processes", {}),
+                "last": last.get("processes", {}),
+                "backlog_first": first.get("backlog", {}),
+                "backlog_last": last.get("backlog", {}),
+                "sample_count": len(samples),
+            }
+            try:
+                save_samples()
+                run.outcome["soak"]["samples"] = str(sample_file)
+            except OSError as error:
+                run.outcome["soak"]["samples_error"] = type(error).__name__
+        run.checkpoint()
+    if not metrics:
         j.expect("the target exposes service metrics", False, "no Prometheus")
-        return
-    first = metric_windows(run.stack, started + 6 * 60)
-    last = metric_windows(run.stack, ended)
-    record(run, j, stability_checks(first, last))
-    first_backlog = backlog_window(run.stack, started + 6 * 60)
-    last_backlog = backlog_window(run.stack, ended)
-    run.outcome["soak"] = {
-        "first": first,
-        "last": last,
-        "backlog_first": first_backlog,
-        "backlog_last": last_backlog,
-    }
-    record(run, j, backlog_checks(first_backlog, last_backlog))
+    else:
+        stability = run.outcome["soak"]
+        record(run, j, stability_checks(stability["first"], stability["last"]))
+        record(run, j, backlog_checks(stability["backlog_first"], stability["backlog_last"]))
+    run.end(measured_at=ended)
     settle(run, j, sessions)
 
 

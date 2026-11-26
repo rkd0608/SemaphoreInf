@@ -271,10 +271,22 @@ class Run:
             command += ["-auto-approve", "-input=false", *variables]
         return self.cloud.run(command, timeout=3600)
 
-    def ssm(self, instance: str, command: str, timeout: int = 900) -> str:
+    def ssm(
+        self, instance: str, command: str, timeout: int = 900, *, wait_timeout: float | None = None
+    ) -> str:
         """Run one shell command on one instance over SSM and return its output."""
+        deadline = time.monotonic() + wait_timeout if wait_timeout is not None else None
+
+        def call(*args):
+            if deadline is None:
+                return self.aws(*args)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("SSM diagnostic wait expired")
+            return self.aws(*args, timeout=remaining)
+
         sent = json.loads(
-            self.aws(
+            call(
                 "ssm",
                 "send-command",
                 "--document-name",
@@ -292,7 +304,7 @@ class Run:
             self.check_clock()
             try:
                 result = json.loads(
-                    self.aws(
+                    call(
                         "ssm",
                         "get-command-invocation",
                         "--command-id",
@@ -312,7 +324,11 @@ class Run:
                     f"ssm command {result['Status']}: "
                     f"{result.get('StandardErrorContent', '')[-400:]}"
                 )
-            time.sleep(self.poll_s)
+            wait = (
+                self.poll_s if deadline is None else min(self.poll_s, deadline - time.monotonic())
+            )
+            if wait > 0:
+                time.sleep(wait)
 
     def check_clock(self) -> None:
         """Stop the run once the plan's wall clock is spent."""

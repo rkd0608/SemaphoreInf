@@ -11,6 +11,8 @@ and observation. That is the line between a test environment and a live one.
 
 from __future__ import annotations
 
+import json
+import re
 import signal
 import subprocess
 import urllib.error
@@ -24,6 +26,57 @@ class CommandOverran(Exception):
     Deliberately not a RuntimeError, and its text never says "timed out": an overrun is the
     harness's own budget, not the operator's connection, so it is never retried as one.
     """
+
+
+class CommandFailed(RuntimeError):
+    """A subprocess failed, with any sanitized API receipt available to the workload."""
+
+    def __init__(self, message, api_diagnostic):
+        """Preserve the existing command message and its structured event."""
+        super().__init__(message)
+        self.api_diagnostic = api_diagnostic
+
+
+def command_failure(label, code, stderr):
+    """Extract only known diagnostic values, keeping the original CLI error separate."""
+    diagnostic = None
+    lines = []
+    for line in stderr.splitlines():
+        if not line.startswith("sema-api-diagnostic "):
+            lines.append(line)
+            continue
+        try:
+            event = json.loads(line.removeprefix("sema-api-diagnostic "))
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if (
+            event.get("phase") in ("request", "response", "body")
+            and event.get("class")
+            in ("dns", "connect", "tls", "deadline", "transport", "canceled", "http")
+            and event.get("method") in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD")
+            and re.fullmatch(r"[A-Z2-7]{26}", str(event.get("event_id", "")))
+            and re.fullmatch(r"[0-9TZ:.+-]{20,35}", str(event.get("at", "")))
+        ):
+            diagnostic = {key: event[key] for key in ("phase", "class", "method", "event_id", "at")}
+            status = event.get("status")
+            if type(status) is int and 100 <= status <= 599:
+                diagnostic["status"] = status
+            if re.fullmatch(r"req_[A-Z2-7]{26}", str(event.get("request_id", ""))):
+                diagnostic["request_id"] = event["request_id"]
+    detail = "\n".join(lines).strip()[-600:]
+    return CommandFailed(f"{label} exited {code}: {detail}", diagnostic)
+
+
+def api_transport_failure(error):
+    """Whether an organization API call may have lost its response."""
+    event = getattr(error, "api_diagnostic", None)
+    if event:
+        return event["phase"] in ("request", "body") and event["class"] != "canceled"
+    return isinstance(error, RuntimeError) and str(error).endswith(
+        "sema-app: could not reach the organization API"
+    )
 
 
 def run_command(argv, *, cwd, env, timeout=600, stop_grace=0, label=None):
@@ -58,7 +111,7 @@ def run_command(argv, *, cwd, env, timeout=600, stop_grace=0, label=None):
             process.communicate()
         raise CommandOverran(f"{label} ran past its {timeout} s budget and was {stopped}") from None
     if process.returncode:
-        raise RuntimeError(f"{label} exited {process.returncode}: {err.strip()[-600:]}")
+        raise command_failure(label, process.returncode, err)
     return out
 
 

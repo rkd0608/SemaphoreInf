@@ -70,12 +70,13 @@ def copy_staging_terraform(destination: Path) -> None:
         )
 
 
-def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> None:
+def validate(
+    plan: dict, inputs: Path, *, harness_may_drift: bool = False, teardown_only: bool = False
+) -> None:
     """Refuse drift before obtaining credentials or creating resources.
 
-    A resumed suite run deploys nothing new, so only the runner's own code (infra/localstack
-    and infra/validation, never deployed) may differ from the packet; the deployed sources
-    and artifacts must still match.
+    Attach permits changes to the runner. Explicit teardown also permits changes to local
+    build inputs. The frozen binaries, infrastructure sources and artifacts must still match.
     """
     if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
         raise ValueError("a frozen W0 or suite packet is required")
@@ -197,9 +198,15 @@ def validate(plan: dict, inputs: Path, *, harness_may_drift: bool = False) -> No
             path = (root / name).resolve()
             if not path.is_relative_to(root.resolve()):
                 raise ValueError(f"W0 source or artifact drift: {name}")
-            if digest(path) != expected and not (
-                harness_may_drift and root is ROOT and name.startswith(RUNNER_CODE)
-            ):
+            permitted_source_drift = root is ROOT and (
+                (harness_may_drift and name.startswith(RUNNER_CODE))
+                or (
+                    teardown_only
+                    and name in plan.get("source_provenance", {})
+                    and not name.startswith("infra/")
+                )
+            )
+            if not permitted_source_drift and digest(path) != expected:
                 raise ValueError(f"W0 source or artifact drift: {name}")
     names = set()
     for transport, fixture in plan["fixtures"].items():
@@ -283,6 +290,33 @@ def shielded_from_interrupts():
 SNAPSHOT_CHECKS = 20
 
 
+def replacement_addresses(changes):
+    """Identify actions that may remove or replace a retained resource."""
+    return {
+        address for address, row in changes.items()
+        if not set(row["change"]["actions"]) <= {"no-op", "read", "create", "update"}
+    }
+
+
+def turn_association_drift(changes, disallowed):
+    """Recognize the existing relay's EIP causing EC2 to report public-IP association."""
+    relay, association = "module.turn.aws_instance.relay", "module.turn.aws_eip_association.relay"
+    if disallowed != {relay, association}:
+        return False
+    instance = changes[relay]["change"]
+    eip = changes[association]["change"]
+    if instance.get("replace_paths") != [["associate_public_ip_address"]]:
+        return False
+    before = instance["before"]
+    return (
+        before.get("associate_public_ip_address") is True
+        and instance["after"].get("associate_public_ip_address") is False
+        and before.get("instance_state") == "running"
+        and eip.get("replace_paths") == [["instance_id"]]
+        and eip["before"].get("instance_id") == before["id"]
+    )
+
+
 class StagingRun(Run):
     """Reuse AWS/SSM polling and strictly observe the W0 release and transport path."""
 
@@ -338,13 +372,16 @@ class StagingRun(Run):
         """Decode the normal API response envelope."""
         return json.loads(self.client(*args, "--output", "json"))["data"]
 
-    def tf(self, *args):
+    def tf(self, *args, timeout=None):
         """Use isolated local state and frozen Terraform variables."""
         if args[0] == "destroy":
             args += ("-input=false", "-auto-approve", "-var-file=w0.tfvars.json")
         remaining = max(1, int(self.deadline - time.monotonic()))
-        timeout = 3600 if args[0] in ("destroy", "state") else min(3600, remaining)
-        return self.cloud.run(["terraform", f"-chdir={self.terraform}", *args], timeout=timeout)
+        limit = 3600 if args[0] in ("destroy", "state") else min(3600, remaining)
+        return self.cloud.run(
+            ["terraform", f"-chdir={self.terraform}", *args],
+            timeout=limit if timeout is None else min(limit, timeout),
+        )
 
     def infrastructure(self):
         """Plan and apply the frozen staging topology."""
@@ -359,6 +396,74 @@ class StagingRun(Run):
         self.tf("apply", "-input=false", "w0.tfplan")
         self.outputs = {k: v["value"] for k, v in json.loads(self.tf("output", "-json")).items()}
         return "AWS staging resources applied"
+
+    def resume_infrastructure(self):
+        """Reconcile a partial apply on its original state without replacing resources."""
+        variables = self.terraform / "w0.tfvars.json"
+        if (
+            json.loads(variables.read_text()) != self.inputs["terraform"]
+            or not (self.terraform / "terraform.tfstate").is_file()
+        ):
+            raise RuntimeError("the retained Terraform state or variables are missing or changed")
+        prefix = "infra/terraform/"
+        workspace_sources = (prefix + "staging/", prefix + "modules/staging-turn/")
+        for name, expected in self.plan["sources"].items():
+            if name.startswith(workspace_sources):
+                local = self.work / "terraform" / name.removeprefix(prefix)
+                if digest(local) != expected:
+                    raise RuntimeError(f"retained Terraform source drift: {name}")
+        self.apply_started = True
+        plan = "w0-recovery.tfplan"
+        changes = self.recovery_plan(plan)
+        disallowed = replacement_addresses(changes)
+        if disallowed and turn_association_drift(changes, disallowed):
+            # EC2 observed a public address after the managed EIP attached. The exact
+            # retained relay needs no change; target the pending resources and recheck.
+            targets = {
+                name for name, row in changes.items()
+                if set(row["change"]["actions"]) & {"create", "update"} and name not in disallowed
+            }
+            plan = "w0-recovery-preserve-relay.tfplan"
+            changes = self.recovery_plan(plan, targets)
+            disallowed = replacement_addresses(changes)
+            if not targets <= changes.keys():
+                raise RuntimeError("the retained plan omitted required targets")
+        if disallowed:
+            raise RuntimeError(
+                "retained apply would remove or replace " + ", ".join(sorted(disallowed))
+            )
+        self.check_clock()
+        self.tf("apply", "-input=false", plan)
+        self.outputs = {k: v["value"] for k, v in json.loads(self.tf("output", "-json")).items()}
+        return "staging infrastructure reconciled without replacements"
+
+    def recovery_plan(self, plan, targets=()):
+        """Read the exact managed-resource actions in a saved provisioning plan."""
+        self.tf(
+            "plan", "-input=false", "-var-file=w0.tfvars.json", f"-out={plan}",
+            *(f"-target={name}" for name in sorted(targets)),
+        )
+        report = json.loads(self.tf("show", "-json", plan))
+        return {change["address"]: change for change in report.get("resource_changes", [])}
+
+    def refresh_infrastructure_outputs(self):
+        """Restore outputs after a targeted apply using a state-only Terraform plan."""
+        plan = "w0-recovery-outputs.tfplan"
+        self.tf(
+            "plan", "-refresh-only", "-input=false", "-var-file=w0.tfvars.json", f"-out={plan}",
+        )
+        report = json.loads(self.tf("show", "-json", plan))
+        if any(
+            set(row["change"]["actions"]) - {"read", "no-op"}
+            for row in report.get("resource_changes", [])
+        ) or any("delete" in row["change"]["actions"] for row in report.get("resource_drift", [])):
+            raise RuntimeError("retained output refresh found a resource mutation or missing owner")
+        self.check_clock()
+        self.tf("apply", "-input=false", plan)
+        self.outputs = {k: v["value"] for k, v in json.loads(self.tf("output", "-json")).items()}
+        if not {"control_settings", "turn_instance_id", "services"} <= self.outputs.keys():
+            raise RuntimeError("the retained staging infrastructure outputs are still incomplete")
+        return "staging outputs refreshed without provider resource changes"
 
     def wait_online(self, instance):
         """Wait for Systems Manager to register the exact instance, while it still exists."""

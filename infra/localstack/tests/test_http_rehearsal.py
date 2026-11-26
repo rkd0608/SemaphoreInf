@@ -50,7 +50,9 @@ def test_http_load_keeps_the_apps_path(tmp_path):
 
 def test_failed_judgment_cannot_report_workload_complete(tmp_path, monkeypatch):
     result = {}
-    run = SimpleNamespace(dir=tmp_path, release=lambda: None, failure_snapshot=lambda: {})
+    run = SimpleNamespace(
+        dir=tmp_path, release=lambda: None, failure_snapshot=lambda: {}, checkpoint=lambda: None
+    )
     monkeypatch.setattr(workloads, "Run", lambda *a, **kw: run)
     monkeypatch.setitem(
         workloads.WORKLOADS,

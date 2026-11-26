@@ -4,6 +4,7 @@
 //   SEMA_LIVE_ORG        organization ID
 //   SEMA_LIVE_APP        an app in that organization
 //   SEMA_LIVE_VIEWER_TOKEN, SEMA_LIVE_OUTSIDER_TOKEN   optional: role and isolation checks
+//   SEMA_LIVE_AUTH_KIND  service-key for the staging harness's scoped key contract
 // It uses the console's own client, paths and schemas, so a passing run means the console can
 // read what this API version returns.
 import { describe, expect, it } from "vitest";
@@ -18,6 +19,7 @@ const url = env.SEMA_LIVE_API_URL ?? "";
 const org = env.SEMA_LIVE_ORG ?? "";
 const app = env.SEMA_LIVE_APP ?? "";
 const ready = url !== "" && org !== "" && app !== "" && (env.SEMA_LIVE_TOKEN ?? "") !== "";
+const serviceKey = env.SEMA_LIVE_AUTH_KIND === "service-key";
 
 const clientFor = (token: string): Client =>
   createClient((path, init) => {
@@ -32,19 +34,21 @@ const kindOf = (p: Promise<unknown>): Promise<string> => p.then(() => "ok", (e: 
 
 describe.skipIf(!ready)("live organization API", () => {
   const owner = clientFor(env.SEMA_LIVE_TOKEN ?? "");
-  const reads: [string, string, z.ZodType][] = [
+  const humanReads: [string, string, z.ZodType][] = [
     ["organizations", "/v1/orgs", s.organizations],
+    ["members", `${base}/members`, s.members],
+    ["invitations", `${base}/invitations`, s.invitationPage],
+    ["keys", `${base}/keys`, s.serviceKeys],
+    ["audit", `${base}/audit`, s.auditEvents],
+    ["archive status", `${base}/archive`, s.archiveStatus],
+  ];
+  const reads: [string, string, z.ZodType][] = [
     ["apps", `${base}/apps`, s.appPage],
     ["app", appBase, s.appDetail],
     ["deployments", `${appBase}/deployments`, s.deployments],
     ["logs", `${appBase}/logs`, s.replicaLogs],
     ["diagnostics", `${appBase}/diagnostics`, s.diagnostics],
     ["app output", `${appBase}/app-output`, s.appOutput],
-    ["members", `${base}/members`, s.members],
-    ["invitations", `${base}/invitations`, s.invitationPage],
-    ["keys", `${base}/keys`, s.serviceKeys],
-    ["audit", `${base}/audit`, s.auditEvents],
-    ["archive status", `${base}/archive`, s.archiveStatus],
     // Console reads (ADR-102). Series answers 503 when ClickHouse is not configured.
     ["summary", `${base}/summary`, s.consoleSummary],
     ["app summary", `${base}/summary?app=${seg(app)}`, s.consoleSummary],
@@ -53,9 +57,14 @@ describe.skipIf(!ready)("live organization API", () => {
     ["workers", `${base}/workers?app=${seg(app)}`, s.workerList],
     ["activity", `${base}/activity`, s.activityPage],
   ];
-  it.each(reads)("reads %s", async (_name, path, schema) => {
+  it.each(serviceKey ? reads : [...humanReads, ...reads])("reads %s", async (_name, path, schema) => {
     await expect(owner.get(path, schema)).resolves.toBeDefined();
   });
+  if (serviceKey) {
+    it.each(humanReads)("refuses human-only %s", async (_name, path) => {
+      expect(await kindOf(owner.get(path, s.nothing))).toBe("forbidden");
+    });
+  }
 
   it.each(["24h", "7d", "30d"] as const)("reads the %s usage window", async (range) => {
     const report = await fetchUsageReport(owner, org, usageWindow(range, Date.now()));
@@ -82,7 +91,7 @@ describe.skipIf(!ready)("live organization API", () => {
     expect(ids.length).toBeGreaterThan(0);
   }, 25_000);
 
-  it("lists the organization with a role the console knows", async () => {
+  it.skipIf(serviceKey)("lists the organization with a role the console knows", async () => {
     const mine = (await owner.get("/v1/orgs", s.organizations)).find((o) => o.id === org);
     expect(["owner", "admin", "developer", "viewer"]).toContain(mine?.role);
   });
@@ -100,8 +109,12 @@ describe.skipIf(!ready)("live organization API", () => {
 
   it.skipIf(!env.SEMA_LIVE_OUTSIDER_TOKEN)("shows a member of another organization nothing", async () => {
     const outsider = clientFor(env.SEMA_LIVE_OUTSIDER_TOKEN ?? "");
-    const theirs = await outsider.get("/v1/orgs", s.organizations);
-    expect(theirs.some((o) => o.id === org)).toBe(false);
+    if (serviceKey) {
+      expect(await kindOf(outsider.get("/v1/orgs", s.nothing))).toBe("forbidden");
+    } else {
+      const theirs = await outsider.get("/v1/orgs", s.organizations);
+      expect(theirs.some((o) => o.id === org)).toBe(false);
+    }
     const paths = [`${base}/apps`, appBase, `${appBase}/logs`, `${appBase}/diagnostics`, `${appBase}/deployments`, `${base}/members`, `${base}/keys`, `${base}/audit`, `${base}/usage`, `${base}/archive`];
     for (const path of paths) {
       expect(["forbidden", "not_found"], path).toContain(await kindOf(outsider.get(path, s.nothing)));

@@ -33,6 +33,53 @@ def test_image_failure_keeps_safe_cli_diagnostic_but_other_commands_do_not(froze
     assert "digest reference required" not in str(error.value)
 
 
+@pytest.mark.parametrize("actions", [["create"], ["delete", "create"]])
+def test_retained_apply_uses_original_state_and_refuses_replacement(frozen, monkeypatch, actions):
+    plan, assets, work = frozen
+    run = StagingRun(plan, assets, work, None, oidc_secret="", sign_in=lambda _: None)
+    staging_w0.copy_staging_terraform(run.work / "terraform")
+    (run.terraform / "w0.tfvars.json").write_text(json.dumps(run.inputs["terraform"]))
+    (run.terraform / "terraform.tfstate").write_text("{}")
+    calls = []
+
+    def tf(*args):
+        calls.append(args[0])
+        if args[0] == "show":
+            return json.dumps({
+                "resource_changes": [
+                    {"address": "aws_iam_role.service", "change": {"actions": actions}}
+                ]
+            })
+        return "{}"
+
+    monkeypatch.setattr(run, "tf", tf)
+    if actions == ["create"]:
+        run.resume_infrastructure()
+        assert calls == ["plan", "show", "apply", "output"]
+    else:
+        with pytest.raises(RuntimeError, match="would remove or replace aws_iam_role.service"):
+            run.resume_infrastructure()
+        assert calls == ["plan", "show"]
+
+
+def test_teardown_accepts_changed_build_inputs_but_checks_infrastructure(frozen):
+    plan, assets, _ = frozen
+    source = "pkg/agent/pull.go"
+    plan["source_provenance"] = {source: "0" * 64}
+    plan["sources"].update(plan["source_provenance"])
+    plan["plan_sha256"] = plan_digest(plan)
+
+    with pytest.raises(ValueError, match=source):
+        staging_w0.validate(plan, assets, harness_may_drift=True)
+    staging_w0.validate(plan, assets, harness_may_drift=True, teardown_only=True)
+
+    terraform = "infra/terraform/staging/main.tf"
+    plan["sources"][terraform] = "0" * 64
+    plan["plan_sha256"] = plan_digest(plan)
+    with pytest.raises(ValueError, match=terraform):
+        staging_w0.validate(plan, assets, harness_may_drift=True, teardown_only=True)
+
+
 def test_image_preflight_uses_frozen_cli_for_every_remote_fixture(frozen, monkeypatch):
     plan, assets, work = frozen
     plan["fixtures"]["gpu"] = {

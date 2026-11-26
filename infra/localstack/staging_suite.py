@@ -80,6 +80,7 @@ def auth0_secret(prompt=getpass.getpass) -> str:
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
 ROWS = {
+    "release-canary": ["release-canary-first", "release-canary-next"],
     "r2": ["tenants", "team", *FAULTS[:3], "console"],
     "r3": R3,
     "r4": R4,
@@ -116,6 +117,14 @@ def main():
         help="with --attach: run no workload, only the verified teardown",
     )
     parser.add_argument(
+        "--resume-provisioning", action="store_true",
+        help="complete the retained R7 apply interrupted by an IAM DNS failure",
+    )
+    parser.add_argument(
+        "--resume-uploads", action="store_true",
+        help="continue retained R7 cases that stopped before deploy on the upload watchdog",
+    )
+    parser.add_argument(
         "--keep-on-failure",
         action="store_true",
         help="on a failed, interrupted or offline run keep the environment live for "
@@ -135,6 +144,12 @@ def main():
     )
     if args.teardown_only and not args.attach:
         parser.error("--teardown-only resumes a registered run: use it with --attach")
+    if args.resume_provisioning and (not args.attach or args.teardown_only):
+        parser.error("--resume-provisioning requires --attach and runs the frozen R7 workloads")
+    if args.resume_uploads and (
+        not args.attach or args.teardown_only or args.resume_provisioning or not args.work
+    ):
+        parser.error("--resume-uploads requires the attached R7 work directory")
     if args.attach and args.workload == "staging":
         names = unfinished(args.work)
     if args.teardown_only:
@@ -146,8 +161,26 @@ def main():
     if plan.get("kind") != "aws-staging-suite":
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
-    validate(plan, assets, harness_may_drift=args.attach)
+    validate(plan, assets, harness_may_drift=args.attach, teardown_only=args.teardown_only)
     r8_lane = (plan.get("r8_observation") or {}).get("lane")
+    retain_r7 = plan.get("r7_retention") == {
+        "mode": "operator-teardown",
+        "workloads": R7,
+    }
+    continuing_r7 = args.resume_provisioning or args.resume_uploads
+    if "r7_retention" in plan and (
+        not retain_r7
+        or args.keep_on_failure
+        or (args.attach and not (args.teardown_only or continuing_r7))
+        or (not args.teardown_only and list(names) != R7)
+        or not plan["inputs"]["capacity"].get("nebius_gpu")
+        or r8_lane
+    ):
+        parser.error("retained R7 requires the frozen GPU workloads and explicit later teardown")
+    if continuing_r7 and not retain_r7:
+        parser.error("continuation requires a retained R7 plan")
+    if args.resume_uploads:
+        names, upload_receipt = retained_upload_cases(args.work, plan)
     if "r8_observation" in plan or args.workload.startswith("r8-"):
         if args.keep_on_failure or (args.attach and not args.teardown_only):
             parser.error("R8 uses automatic teardown and single-attempt workload execution")
@@ -180,6 +213,15 @@ def main():
     )
     identity = f"ec2-run-{plan['inputs']['run_id']}"
     others = [r for r in registered["active_resources"] if r["id"] != identity]
+    if args.teardown_only:
+        state = json.loads((ROOT / "docs/context/CONTINUATION_STATE.json").read_text())
+        same_run_grants = {
+            row["id"] for row in state["active_resources"]
+            if row.get("kind") == "nebius-iam"
+            and row.get("run_id") == plan["inputs"]["run_id"]
+            and row.get("owner") == args.owner
+        }
+        others = [row for row in others if row["id"] not in same_run_grants]
     if registered["owner"] != args.owner or others:
         parser.error("the workspace writer must own the run and have no other unresolved jobs")
     mine = [r for r in registered["active_resources"] if r["id"] == identity]
@@ -200,16 +242,20 @@ def main():
     registry = ROOT / "docs/context/CONTINUATION_STATE.json"
     work = args.work.resolve()
     budget_claim = None
-    if args.attach:
+    resume_marker = None
+    if args.attach and not args.resume_provisioning:
         oidc = ""  # the roles are already booted with it
     else:
         oidc = auth0_secret()
         if not oidc:
             parser.error("the Auth0 client secret is required")
-        work.mkdir(mode=0o700)
-        if r8_lane or any(name in R7 for name in names):
-            budget_claim = claim_r7(plan, work)
-        register(registry, plan, args.owner)
+        if args.resume_provisioning:
+            budget_claim, resume_marker = retained_apply_claim(work, plan)
+        else:
+            work.mkdir(mode=0o700)
+            if r8_lane or any(name in R7 for name in names):
+                budget_claim = claim_r7(plan, work)
+            register(registry, plan, args.owner)
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
     staging = StagingTarget(runner)
@@ -225,6 +271,19 @@ def main():
     try:
         if not args.attach:
             staging.up()
+        elif args.resume_provisioning:
+            runner.apply_started = True
+            deadline = datetime.fromisoformat(mine[0]["deadline"])
+            runner.deadline = time.monotonic() + (deadline - datetime.now(UTC)).total_seconds()
+            runner.check_clock()
+            with (work / resume_marker).open("x") as stream:
+                json.dump({"claim": budget_claim, "started": started}, stream)
+            set_aside_proofs(work)
+            attached["provisioning_claim"] = budget_claim
+            staging.up(
+                resume_provisioning=True,
+                refresh_outputs=resume_marker == "resume-role-startup.json",
+            )
         elif args.teardown_only:
             runner.apply_started = True
         else:
@@ -232,12 +291,23 @@ def main():
             attached.update(attach(runner, staging, mine[0], plan))
             if names:
                 attached["leftovers"] = staging.release_leftovers()
+            if args.resume_uploads:
+                if any(attached["leftovers"][key] for key in ("failed", "still_live")):
+                    raise RuntimeError("retained workload release has not been verified")
+                staging.retained_organization = staging.existing_organization()
+                if not staging.retained_organization:
+                    raise RuntimeError("the original R7 organization is unavailable")
+                with (work / "resume-uploads.json").open("x") as stream:
+                    json.dump({"source": upload_receipt.name, "workloads": names}, stream)
+                staging.resume_uploads = frozenset(names)
+                attached["continued_uploads"] = upload_receipt.name
         run_suite(
             staging,
             names,
             outcome,
             keep_on_failure=args.keep_on_failure,
-            observation_only=bool(r8_lane),
+            observation_only=bool(r8_lane or retain_r7),
+            retry_connection=names != ROWS["release-canary"],
         )
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
@@ -247,7 +317,10 @@ def main():
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
         keep = args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
-        teardown = final_work(staging, runner, names, outcome, keep=keep)
+        teardown = final_work(
+            staging, runner, names, outcome, keep=keep,
+            retain=retain_r7 and not args.teardown_only,
+        )
     result = {
         "plan_sha256": plan_digest(plan),
         "run_id": plan["inputs"]["run_id"],
@@ -260,7 +333,12 @@ def main():
     }
     if args.attach:
         result["attached"] = attached
-    elif r8_lane:
+    if retain_r7 and not args.teardown_only:
+        result["r7_checks"] = {
+            name: outcome.get("workloads", {}).get(name, {}).get("checks", {})
+            for name in R7
+        }
+    elif r8_lane and not args.attach:
         result["observation"] = summarize_lane(
             names, outcome.get("workloads", {}), teardown, budget_claim
         )
@@ -269,6 +347,8 @@ def main():
     (work / name).write_text(json.dumps(result, indent=2, default=str))
     if teardown["verified_empty"]:
         register(registry, plan, args.owner, resolved=True)
+    elif teardown.get("retained"):
+        print("staging retained by request; use the packet's teardown command when ready")
     else:
         print(
             "staging: teardown is NOT verified; the run stays registered. Finish it with\n"
@@ -276,9 +356,91 @@ def main():
             f" --run --owner {args.owner} --attach --teardown-only",
             file=sys.stderr,
         )
-    print(f"staging suite {outcome.get('status')}; teardown verified {teardown['verified_empty']}")
+    ending = (
+        "staging retained" if teardown.get("retained")
+        else f"teardown verified {teardown['verified_empty']}"
+    )
+    print(f"staging suite {outcome.get('status')}, {ending}")
     print(f"result: {work / name}")
-    raise SystemExit(0 if outcome.get("status") == "complete" and teardown["verified_empty"] else 1)
+    settled = teardown["verified_empty"] or (
+        teardown.get("retained")
+        and not teardown.get("observer_error")
+        and not any(teardown.get("local_left", {}).values())
+    )
+    raise SystemExit(0 if outcome.get("status") == "complete" and settled else 1)
+
+
+def retained_apply_claim(work, plan):
+    """Only the already claimed, retained attempt with a verified pre-workload DNS failure."""
+    result = json.loads((work / "result.json").read_text())
+    claim = json.loads((work / "authorization-claim.json").read_text())
+    if (
+        result.get("run_id") != plan["inputs"]["run_id"]
+        or result.get("plan_sha256") != plan["plan_sha256"]
+        or claim.get("plan_sha256") != plan["plan_sha256"]
+        or not claim.get("claim")
+        or result.get("status") != "failed"
+        or not result.get("teardown", {}).get("retained")
+        or result.get("workloads")
+        or any(row["stage"] == "role_startup" for row in result["stages"])
+        or "lookup iam.amazonaws.com: no such host" not in result.get("error", "")
+    ):
+        raise ValueError("the retained run does not support this provisioning continuation")
+    previous = [json.loads(path.read_text()) for path in sorted(work.glob("result-resumed-*.json"))]
+    expected = (
+        "RuntimeError: retained apply would remove or replace "
+        "module.turn.aws_eip_association.relay, module.turn.aws_instance.relay"
+    )
+    if not previous and not (work / "resume-apply.json").exists():
+        return claim["claim"], "resume-apply.json"
+    if previous and previous[0].get("error") == expected:
+        if len(previous) == 1 and not (work / "resume-apply-preserve-relay.json").exists():
+            return claim["claim"], "resume-apply-preserve-relay.json"
+        if (
+            len(previous) == 2
+            and previous[-1].get("error") == "KeyError: 'control_settings'"
+            and any(
+                row["stage"] == "infrastructure" and row["ok"]
+                for row in previous[-1]["stages"]
+            )
+            and not previous[-1].get("workloads")
+            and not (work / "nebius-run.json").exists()
+            and not (work / "resume-role-startup.json").exists()
+        ):
+            return claim["claim"], "resume-role-startup.json"
+    raise ValueError("the retained R7 recovery has already been used")
+
+
+def retained_upload_cases(work, plan):
+    """Select only timed-out uploads with no deployment or recorded serving attempt."""
+    attempts = sorted(work.glob("result-resumed-*.json"))
+    if not attempts or (work / "resume-uploads.json").exists():
+        raise ValueError("there is no unfinished R7 upload continuation")
+    receipt = attempts[-1]
+    data = json.loads(receipt.read_text())
+    if (
+        data.get("run_id") != plan["inputs"]["run_id"]
+        or data.get("plan_sha256") != plan["plan_sha256"]
+        or not data.get("teardown", {}).get("retained")
+        or data.get("safety_stop")
+        or not any(row["stage"] == "role_startup" and row["ok"] for row in data["stages"])
+    ):
+        raise ValueError("the retained R7 deployment is not eligible for upload continuation")
+    rows = data.get("workloads", {})
+    selected = []
+    for name in R7[1:]:
+        case = rows.get(name, {})
+        if (
+            case.get("status") == "blocked"
+            and case.get("error", "").startswith("CommandOverran: sema-app artifact upload ")
+            and not case.get("steps", {}).get("deploy")
+            and not case.get("load_reports")
+            and not case.get("release_error")
+        ):
+            selected.append(name)
+    if not selected:
+        raise ValueError("no blocked R7 model uploads can be resumed")
+    return selected, receipt
 
 
 def capture_worker_evidence(runner, names, outcome):
@@ -295,7 +457,7 @@ def capture_worker_evidence(runner, names, outcome):
     return True
 
 
-def final_work(staging, runner, names, outcome, *, keep=False):
+def final_work(staging, runner, names, outcome, *, keep=False, retain=False):
     """Capture worker evidence, then the runner's verified teardown.
 
     With keep (operator's --keep-on-failure), a failed, interrupted or offline run stays
@@ -306,7 +468,7 @@ def final_work(staging, runner, names, outcome, *, keep=False):
     the worker it describes — but a capture failure never skips the ending or masks the
     outcome.
     """
-    keep = keep and runner.apply_started
+    keep = (keep or retain) and runner.apply_started
     with shielded_from_interrupts():
         print(
             "staging: keeping the environment live for diagnosis"
@@ -320,6 +482,13 @@ def final_work(staging, runner, names, outcome, *, keep=False):
         except Exception as error:
             print(f"staging: worker evidence capture failed: {error}", file=sys.stderr, flush=True)
         if keep:
+            if retain:
+                retained = {"verified_empty": False, "retained": True}
+                try:
+                    retained["local_left"] = staging.stop_observing()
+                except Exception as error:
+                    retained["observer_error"] = type(error).__name__
+                return retained
             return {
                 "verified_empty": False,
                 "kept": "failure kept live for diagnosis; finish with --attach --teardown-only",

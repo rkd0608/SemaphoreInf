@@ -17,11 +17,13 @@ Observation:
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
 import shlex
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -290,11 +292,16 @@ class StagingTarget:
         self.address_moves: list[dict] = []
 
     # -- lifecycle -------------------------------------------------------------------------
-    def up(self):
+    def up(self, *, resume_provisioning=False, refresh_outputs=False):
         """Apply the topology, bake the worker image, boot the roles, start observing."""
         self.runner.stage("image_preflight", self.runner.preflight_images)
         print("staging: applying infrastructure", file=sys.stderr, flush=True)
-        self.runner.stage("infrastructure", self.runner.infrastructure)
+        apply = self.runner.infrastructure
+        if resume_provisioning:
+            apply = self.runner.resume_infrastructure
+        if refresh_outputs:
+            apply = self.runner.refresh_infrastructure_outputs
+        self.runner.stage("infrastructure", apply)
         self.started = True
         if self.runner.inputs["terraform"].get("build_worker_ami", True):
             print("staging: baking the AWS worker image", file=sys.stderr, flush=True)
@@ -308,16 +315,22 @@ class StagingTarget:
 
     def down(self):
         """Stop observing, then the runner's verified teardown of every AWS resource."""
-        self.watcher.stop()
-        self.metrics.stop()
+        left = self.stop_observing()
         # Always the runner's: it knows whether an apply began (even one that failed part-way)
         # and removes and verifies whatever exists. Skipping it once reported partial applies
         # as verified empty (R3 attempts 1 and 2, 2026-11-21).
         teardown = self.runner.teardown()
-        left = self.metrics.left()
         if any(left.values()):
             teardown = {**teardown, "verified_empty": False, "local_left": left}
         return teardown
+
+    def stop_observing(self):
+        """Stop the workstation's observers while leaving staging resources running."""
+        try:
+            self.watcher.stop()
+        finally:
+            self.metrics.stop()
+        return self.metrics.left()
 
     def observe_worker_route(self, directory):
         """Reconcile exact Nebius worker routes while the R8 app waits for admission."""
@@ -387,7 +400,7 @@ class StagingTarget:
         return caps.run_command(
             [self.runner.cli, *args],
             cwd=self.dir,
-            env=env or self.cli_env(),
+            env={**(env or self.cli_env()), "SEMA_API_DIAGNOSTICS": "1"},
             timeout=timeout,
             stop_grace=stop_grace,
             label=f"sema-app {args[0]} {args[1] if len(args) > 1 else ''}".rstrip(),
@@ -418,7 +431,9 @@ class StagingTarget:
                 raise
             self.sign_in()
             organizations = self.api("org", "list")
-        return next((org["id"] for org in rows(organizations) if org.get("name") == self.run_id), None)
+        return next(
+            (org["id"] for org in rows(organizations) if org.get("name") == self.run_id), None
+        )
 
     def observe_worker_boot(self, status, directory):
         """Sample only the current GPU revision's VM during the slot wait."""
@@ -464,7 +479,10 @@ class StagingTarget:
                 log(f"worker {identity}: {', '.join(fresh)}")
                 (directory / "worker-boot.json").write_text(json.dumps(self.worker_boot, indent=2))
             if "bootstrap-invocation-denied" in record["events"]:
-                raise RuntimeError(f"worker {identity}: cloud-init could not invoke the bootstrap: permission denied")
+                raise RuntimeError(
+                    f"worker {identity}: cloud-init could not invoke the bootstrap: "
+                    "permission denied"
+                )
             if "bootstrap-failed" in record["events"]:
                 raise RuntimeError(f"worker {identity}: bootstrap failed before agent startup")
             if {"cloud-config-rejected", "cloud-init-finished"} <= set(record["events"]) and (
@@ -511,9 +529,25 @@ class StagingTarget:
                 "--model",
                 self.runner.plan["fixtures"]["speaches"]["model_id"],
             ]
-        self.runner.process(
-            *args, env=self.cli_env(SEMA_LOAD_SESSION_KEY=run.keys["sessions:mint"]), timeout=240
-        )
+        timeout, probe_env = 240, {}
+        if run.observation_only:
+            timeout = int(self.seconds_left())
+            if timeout <= 10:
+                raise TimeoutError("the observation window has ended before the model probe")
+            # Let the fixture save partial output before the outer process limit.
+            probe_env["SEMA_R7_PROBE_TIMEOUT"] = f"{timeout - 10}s"
+        try:
+            self.runner.process(
+                *args,
+                env=self.cli_env(SEMA_LOAD_SESSION_KEY=run.keys["sessions:mint"], **probe_env),
+                timeout=timeout,
+            )
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if report.is_file():
+                run.outcome.setdefault("partial_gpu_probe_reports", {})[mode] = str(report)
+                if run.observation_only:
+                    return json.loads(report.read_text())
+            raise
         return json.loads(report.read_text())
 
     # -- the operator side -----------------------------------------------------------------
@@ -715,7 +749,7 @@ class StagingTarget:
             return problem
         try:
             moved = self.ensure_operator_address()
-        except (urllib.error.URLError, OSError) as error:
+        except (ValueError, urllib.error.URLError, OSError) as error:
             return f"public address unknown: {str(error)[-120:]}"
         if moved:
             self.address_moves.append(moved)
@@ -742,12 +776,13 @@ class StagingTarget:
             return f"AWS refused the identity check: {text[-160:]}"
         return None
 
-    def ensure_operator_address(self):
+    def ensure_operator_address(self, *, current=None, timeout=None):
         """Move the operator rules to this machine's address if it changed; return the move.
 
         Terraform owns the rules, so the final destroy still removes them.
         """
-        current = f"{public_address()}/32"
+        if current is None:
+            current = f"{ipaddress.IPv4Address(public_address())}/32"
         if current == self.operator_cidr:
             return None
         print(f"staging: moving the operator rules to {current}", file=sys.stderr, flush=True)
@@ -759,10 +794,107 @@ class StagingTarget:
             "-var-file=w0.tfvars.json",
             f"-var=operator_cidr={current}",
             *targets,
+            **({"timeout": timeout} if timeout is not None else {}),
         )
         moved = {"from": self.operator_cidr, "to": current, "rules": OPERATOR_RULES}
         self.operator_cidr = current
         return moved
+
+    def api_access_snapshot(self, deadline):
+        """Compare the operator path, the public target group, and loopback on the API host."""
+
+        def remaining():
+            return deadline - time.monotonic()
+
+        evidence = {"at": datetime.now(UTC).isoformat(), "configured_cidr": self.operator_cidr}
+        if remaining() < 1:
+            return evidence
+        try:
+            with urllib.request.urlopen(
+                self.origin + "/v1/auth/session", timeout=min(5, remaining())
+            ) as reply:
+                evidence["public_api"] = {"status": reply.status}
+        except urllib.error.HTTPError as error:
+            evidence["public_api"] = {"status": error.code}
+            error.close()
+        except (urllib.error.URLError, OSError) as error:
+            cause = getattr(error, "reason", error)
+            classes = (
+                (socket.gaierror, "dns"),
+                (ssl.SSLError, "tls"),
+                (TimeoutError, "deadline"),
+                (ConnectionError, "connect"),
+            )
+            evidence["public_api"] = {
+                "class": next(
+                    (label for kind, label in classes if isinstance(cause, kind)), "transport"
+                )
+            }
+        group = self.runner.outputs.get("target_groups", {}).get("public-api")
+        if group and remaining() >= 1:
+            try:
+                data = json.loads(
+                    self.runner.aws(
+                        "elbv2",
+                        "describe-target-health",
+                        "--target-group-arn",
+                        group,
+                        timeout=min(8, remaining()),
+                    )
+                )
+                evidence["alb_targets"] = [
+                    {
+                        "state": row["TargetHealth"]["State"],
+                        "reason": row["TargetHealth"].get("Reason"),
+                    }
+                    for row in data["TargetHealthDescriptions"]
+                ]
+            except (
+                RuntimeError,
+                ValueError,
+                KeyError,
+                OSError,
+                subprocess.TimeoutExpired,
+            ) as error:
+                evidence["alb_probe_error"] = type(error).__name__
+        if remaining() >= 5:
+            try:
+                result = self.runner.ssm(
+                    self.runner.outputs["services"]["api"]["instance_id"],
+                    "curl --silent --max-time 4 --output /dev/null --write-out '%{http_code}' "
+                    "http://127.0.0.1:8080/v1/auth/session",
+                    timeout=30,
+                    wait_timeout=min(18, remaining()),
+                ).strip()
+                evidence["api_host"] = (
+                    {"status": int(result)}
+                    if re.fullmatch(r"[1-5][0-9]{2}", result)
+                    else {"class": "invalid_probe_response"}
+                )
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, KeyError) as error:
+                evidence["api_host"] = {"class": type(error).__name__}
+        return evidence
+
+    def recover_release_access(self, deadline, *, diagnose):
+        """Reconcile the existing operator /32 before another read-only release check."""
+        record = (
+            self.api_access_snapshot(min(deadline - 10, time.monotonic() + 31)) if diagnose else {}
+        )
+        left = deadline - time.monotonic()
+        if left < 11:
+            return record
+        try:
+            current = f"{ipaddress.IPv4Address(public_address())}/32"
+            record["observed_cidr"] = current
+            left = deadline - time.monotonic()
+            if current != self.operator_cidr and left >= 1:
+                move = self.ensure_operator_address(current=current, timeout=min(45, left))
+                if move:
+                    self.address_moves.append(move)
+                    record["operator_cidr_move"] = move
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+            record["address_recheck_error"] = type(error).__name__
+        return record
 
     def before_workload(self):
         """Recheck the operator's address before each workload; report any move since the last."""

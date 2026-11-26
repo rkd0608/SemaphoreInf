@@ -99,7 +99,9 @@ def percentile(values, q):
 def queue_observation(report):
     """CM-04: queue wait percentiles and refusal reasons from the client's report."""
     sessions = report.get("sessions") or []
-    waits = [row["queue_wait_ms"] for row in sessions if row.get("queue_wait_ms") is not None]
+    admitted = [row for row in sessions if row.get("admitted_at") or row.get("outcome") == "ok"]
+    waits = [row["queue_wait_ms"] for row in admitted if row.get("queue_wait_ms") is not None]
+    limited = sum(row.get("outcome") == "generator_limited" for row in sessions)
     reasons = {}
     for row in sessions:
         if row.get("outcome") != "ok":
@@ -107,6 +109,11 @@ def queue_observation(report):
             reasons[key] = reasons.get(key, 0) + 1
     return {
         "sessions": len(sessions),
+        "started": sum(bool(row.get("requested_at")) for row in sessions),
+        "admitted": len(admitted),
+        "generator_limited": limited,
+        "generator_bound": report.get("generator", {}).get("generator_bound", bool(limited)),
+        "queue_samples": len(waits),
         "ok": sum(1 for row in sessions if row.get("outcome") == "ok"),
         "queue_wait_p50_ms": percentile(waits, 0.5),
         "queue_wait_p95_ms": percentile(waits, 0.95),
@@ -171,15 +178,17 @@ def stability_checks(first, last):
     """CM-09: per service and metric, the last window stays within the allowed growth."""
     checks = {}
     for metric, (factor, slack) in GROWTH.items():
+        starts, ends = first.get(metric, {}), last.get(metric, {})
+        measured = starts.keys() & ends.keys()
+        missing = sorted(starts.keys() ^ ends.keys())
         grew = {}
-        for service, start in (first.get(metric) or {}).items():
-            end = (last.get(metric) or {}).get(service)
-            if end is not None and end > max(start * factor, start + slack):
+        for service in sorted(measured):
+            start, end = starts[service], ends[service]
+            if end > max(start * factor, start + slack):
                 grew[service] = {"first": round(start), "last": round(end)}
-        measured = sorted((last.get(metric) or {}).keys())
         checks[f"{metric} stays stable under churn"] = (
-            bool(measured) and not grew,
-            grew or {"services": measured},
+            bool(measured) and not missing and not grew,
+            {"services": sorted(measured), "missing": missing, "growth": grew},
         )
     return checks
 
@@ -301,25 +310,30 @@ def cm04_ramp(run):
     j = Journey(run)
     run.deploy(warm=1, max_replicas=2)
     cap = capacity(run, 1, 2)
+    offered = 24
     run.begin()
     path = run.load(
         "load",
-        sessions=24,
-        concurrency=4 * cap,
+        sessions=offered,
+        concurrency=offered,  # a queued request still holds a generator slot
         session_seconds=8,
         dial_timeout_s=240,
         arrival_interval_ms=1200,
         profile={"seed": 4, "arrival": "poisson"},
     )
-    run.end()
-    run.outcome["queue"] = queue_observation(report(path))
+    run.outcome["queue"] = {"offered": offered, **queue_observation(report(path))}
+    run.checkpoint()
     j.expect(
         "queue wait percentiles are recorded",
         run.outcome["queue"]["queue_wait_p95_ms"] is not None,
         run.outcome["queue"],
     )
+    j.expect(
+        "the generator starts every planned arrival", run.outcome["queue"]["started"] == offered
+    )
+    run.end()
     record(run, j, capacity_checks(run.outcome["usage"], per_replica=1, capacity=cap))
-    settle(run, j, 24)
+    settle(run, j, offered)
 
 
 def cm05_orgs(run):
@@ -532,7 +546,7 @@ def cm08_writers(run, *, clock=time.monotonic, sleep=time.sleep):
     )
 
 
-def metric_windows(stack, at):
+def metric_windows(stack, at, *, timeout=30):
     """Average of each stability metric per service over the window ending at `at`."""
     from report import prometheus
 
@@ -542,6 +556,7 @@ def metric_windows(stack, at):
             stack,
             f'avg by (component) (avg_over_time({metric}{{job="platform"}}[{STABILITY_WINDOW}]))',
             at,
+            timeout=timeout,
         )
         out[metric] = {
             r["metric"].get("component"): float(r["value"][1])
@@ -549,6 +564,17 @@ def metric_windows(stack, at):
             if r["metric"].get("component") in SERVICES
         }
     return out
+
+
+def metric_boundary(at, **collectors):
+    """Record unavailable sources independently at a measured boundary."""
+    sample = {"at": datetime.fromtimestamp(at, UTC).isoformat()}
+    for key, collect in collectors.items():
+        try:
+            sample[key] = collect(at)
+        except Exception as error:
+            sample.setdefault("errors", {})[key] = type(error).__name__
+    return sample
 
 
 def cm09_churn(run):
@@ -559,26 +585,41 @@ def cm09_churn(run):
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
     arrivals = 750
     sessions = CHURN_S * 1000 // arrivals
+
+    def collect(at):
+        return metric_windows(run.stack, at, timeout=5)
+
     run.begin()
     started = time.time()
-    run.load(
-        "load",
-        sessions=sessions,
-        concurrency=4,
-        session_seconds=1,
-        dial_timeout_s=120,
-        arrival_interval_ms=arrivals,
-    )
-    run.end()
-    ended = time.time()
-    run.outcome["steps"]["churn_s"] = round(ended - started)
-    if run.stack.prometheus_url() is None:
+    try:
+        run.load(
+            "load",
+            sessions=sessions,
+            concurrency=4,
+            session_seconds=1,
+            dial_timeout_s=120,
+            arrival_interval_ms=arrivals,
+        )
+    finally:
+        ended = time.time()
+        run.outcome["steps"]["churn_s"] = round(ended - started)
+        if run.stack.prometheus_url() is not None:
+            first_at = started + 6 * 60
+            first = metric_boundary(first_at, processes=collect) if first_at <= ended else {}
+            last = metric_boundary(ended, processes=collect)
+            run.outcome["stability"] = {
+                "first": first.get("processes", {}),
+                "last": last.get("processes", {}),
+                "samples": {"first": first, "last": last},
+                "growth": GROWTH,
+            }
+        run.checkpoint()
+    stability = run.outcome.get("stability")
+    if stability is None:
         j.expect("the target exposes service metrics", False, "no Prometheus")
-        return
-    first = metric_windows(run.stack, started + 6 * 60)
-    last = metric_windows(run.stack, ended)
-    run.outcome["stability"] = {"first": first, "last": last, "growth": GROWTH}
-    record(run, j, stability_checks(first, last))
+    else:
+        record(run, j, stability_checks(stability["first"], stability["last"]))
+    run.end(measured_at=ended)
     settle(run, j, sessions)
 
 
