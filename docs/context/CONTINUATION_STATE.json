@@ -132,8 +132,8 @@
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "6812c9f37d17aa976b2da584d06fe1d7a39150085734d2b20e45b354d09e0bed"
+      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate. [Updated 2026-11-27 by the Phase 2 session.] 2026-11-28: Phase 2b approvals for the bake (3d5e5bbe failed, 1ad7820f), raw vLLM 2195d4dd and campaigns 42bfd4a7 / d16e6c78.",
+      "sha256": "31376c352dd83cdc886824173dad48c07b7e844e124ea6b55fa5e42f5fd0468a"
     },
     {
       "path": "dist/bench-probe-20261125/probe-plan.json",
@@ -183,7 +183,7 @@
     {
       "path": "infra/validation/bench_launch.py",
       "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin, budget(0). [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "66e65e0dcf350811e103e7fea35ad21efa38d51709457d5c5536d1eb5701f8be"
+      "sha256": "96da4cae5de1b3cd95d85c08e12a51dae7e5f4c9d95ae1d2f8b63066f3b9ce9e"
     },
     {
       "path": "infra/validation/tests/test_bench_observation.py",
@@ -339,6 +339,11 @@
       "path": "docs/verification/plan24-a2-local-serving-set-20261127.md",
       "claim": "2026-11-27 local: plan 24 A2 (ADR-117) built behind --serving-check, default directory; unit + real-agent PG tests for rules 1-6, recycle, retirement, stall, restart; retire red run 3/3; suites pass except the known 0073 fixture.",
       "sha256": "b84121cd6cf25b069b2925fc6289ed0775094affb41c057ec819f92a7224990a"
+    },
+    {
+      "path": "docs/verification/bench-phase2b-20261128.md",
+      "sha256": "a781cde710df178b11ec95abe546905496f29e2d03771e81e4a05844afe74ac4",
+      "claim": "2026-11-28 Phase 2b real-cloud L40S A/B (serving_check directory vs local): paired TTFT overhead p50 15.8 ms vs 0.29 ms (Phase 2 60.6 ms); recycle +2.5-4 s regression in device_baseline; all resources torn down and verified empty."
     }
   ]
 }
