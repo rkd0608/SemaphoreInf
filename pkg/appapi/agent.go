@@ -181,6 +181,7 @@ func (s *Server) RunSweeper(ctx context.Context, every time.Duration) {
 				if err := s.orgs.ReconcileOrgArchives(ctx); err != nil && ctx.Err() == nil {
 					s.log.Warn("organization archive reconciliation failed", "error", err)
 				}
+				s.reconcileOrgAppDeletions(ctx)
 			}
 		}
 	}

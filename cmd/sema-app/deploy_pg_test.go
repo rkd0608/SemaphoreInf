@@ -1,0 +1,174 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+)
+
+// TestPgDeployUploadsWeightsAndDeploysFromTheProject runs `sema-app deploy` with no flags inside a
+// project directory against the real API and PostgreSQL: it uploads the declared weights, deploys
+// the exact spec with its image proof and artifact, and then waits. No worker runs here, so the
+// wait must end at the timeout with the deploy left running.
+func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
+	dsn := os.Getenv("SEMA_TEST_PG")
+	if dsn == "" {
+		t.Skip("set SEMA_TEST_PG to exercise sema-app deploy against PostgreSQL")
+	}
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	schema := fmt.Sprintf("deploy_cli_%d", time.Now().UnixNano())
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = conn.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	store, err := appdir.Open(ctx, dsn+sep+"search_path="+schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	migrations := strings.Split(defaultAppMigrations, ",")
+	for i, path := range migrations {
+		migrations[i] = filepath.Join("../..", path)
+	}
+	if err := store.Migrate(ctx, migrations...); err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := store.IssueLocalIdentity(ctx, "deploy-owner", "deploy-owner@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := store.CreateOrganization(ctx, owner, "Deploy fixtures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactRoot := filepath.Join(t.TempDir(), "artifacts")
+	if err := os.Mkdir(artifactRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local, err := appartifact.OpenLocal(artifactRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := appapi.New(store, strings.Repeat("a", 32), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.EnableLocalOrganizations(bytes.Repeat([]byte{7}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.EnableLocalArtifactUploads(local); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.Handler())
+	defer server.Close()
+
+	// A project as `sema-app init` writes it, plus declared weights in ./weights.
+	project := t.TempDir()
+	spec, err := appspec.Load("../../apps/examples/echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofRaw, err := os.ReadFile("../../apps/starters/websocket/image-proof.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof appspec.ImageProof
+	if err := json.Unmarshal(proofRaw, &proof); err != nil {
+		t.Fatal(err)
+	}
+	hash := func(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
+	spec.Name = "deploy-echo"
+	spec.Image = "python@" + hash(proof.Root)
+	weights := bytes.Repeat([]byte{0x42}, appartifact.ChunkBytes+3)
+	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
+		{Path: "model.bin", Size: int64(len(weights)), SHA256: hash(weights)},
+	}}
+	artifactID, err := spec.Artifacts.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"app.json": raw, "image-proof.json": proofRaw, "weights/model.bin": weights} {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(project)
+	t.Setenv("SEMA_API_URL", server.URL)
+	t.Setenv("SEMA_API_KEY", owner)
+	t.Setenv("SEMA_ORG", org.ID)
+	t.Setenv("SEMA_REGISTRY", "")
+
+	var out bytes.Buffer
+	err = runDeploy([]string{"--timeout", "3s"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("err = %v, want the timeout that leaves the deploy running\n%s", err, out.String())
+	}
+	for _, want := range []string{"Uploading weights", "Deploying deploy-echo to " + org.ID} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output does not mention %q:\n%s", want, out.String())
+		}
+	}
+	app, err := store.OrgApp(ctx, owner, org.ID, spec.Name)
+	if err != nil {
+		t.Fatalf("the app was not deployed: %v", err)
+	}
+	if app.DesiredRevision == "" || app.ResolvedImage == nil || app.ResolvedImage.Reference != spec.Image {
+		t.Fatalf("deployed app = %+v", app.OrgAppStatus)
+	}
+	revision, err := store.OrgRevision(ctx, owner, org.ID, spec.Name, app.DesiredRevision)
+	if err != nil || revision.Artifacts == nil {
+		t.Fatalf("revision did not bind the weights: %v", err)
+	}
+	if got, _ := revision.Artifacts.Digest(); got != artifactID {
+		t.Fatalf("revision artifact = %q, want %q", got, artifactID)
+	}
+	// Deploying again reuses the uploaded weights and the same revision.
+	out.Reset()
+	if err := runDeploy([]string{"--timeout", "1s"}, &out); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("second deploy: %v", err)
+	}
+	again, err := store.OrgApp(ctx, owner, org.ID, spec.Name)
+	if err != nil || again.Version != app.Version {
+		t.Fatalf("redeploying the same project created version %d (was %d): %v", again.Version, app.Version, err)
+	}
+	// Plan 26 J3c: `sema-app app delete` with no flags deletes the project's app. No worker ran,
+	// so retirement is confirmed by the request itself.
+	if err := runClient("app", []string{"delete", "--wait", "5s"}); err != nil {
+		t.Fatalf("app delete: %v", err)
+	}
+	deleted, err := store.OrgAppDeletionStatus(ctx, owner, org.ID, spec.Name)
+	if err != nil || deleted.Phase != "deleted" {
+		t.Fatalf("after app delete: %+v %v", deleted, err)
+	}
+}

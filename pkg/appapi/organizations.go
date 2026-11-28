@@ -173,6 +173,10 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 	if s.artifacts != nil || s.objects != nil {
 		s.artifactRoutes(mux)
 	}
+	if s.registry != nil {
+		mux.HandleFunc("POST /v1/orgs/{org}/apps/{app}/registry-credentials", s.issueRegistryCredential)
+	}
+	s.orgAppDeleteRoutes(mux)
 	s.organizationOperationsRoutes(mux)
 }
 
@@ -193,6 +197,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusConflict, nil, "resource is no longer in a state that allows this action")
 	case errors.Is(err, appdir.ErrStagedDeploymentQuota):
 		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
+	case errors.Is(err, appdir.ErrRegistryPushRateLimited):
+		reply(w, http.StatusTooManyRequests, nil, err.Error())
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid), errors.Is(err, appdir.ErrWindowInvalid):
@@ -606,6 +612,14 @@ func (s *Server) parseOrgDeployment(w http.ResponseWriter, r *http.Request) (org
 	if err != nil {
 		reply(w, http.StatusBadRequest, nil, refusal)
 		return body, "", false
+	}
+	if s.registryLayout != nil {
+		// Workers can pull every platform repository, so this check is what stops one
+		// organization deploying another's image by digest (ADR-118).
+		if err := s.registryLayout.CheckOwner(spec.Image, r.PathValue("org")); err != nil {
+			reply(w, http.StatusForbidden, nil, err.Error())
+			return body, "", false
+		}
 	}
 	if body.ArtifactID != "" || (s.objects != nil && spec.Artifacts != nil) {
 		if (s.artifacts == nil && s.objects == nil) || spec.Artifacts == nil {

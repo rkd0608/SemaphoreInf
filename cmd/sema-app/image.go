@@ -168,7 +168,7 @@ func runImagePublish(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		ref, configDigest, err = pushLocalImage(ctx, tag, configDigest, base)
+		ref, configDigest, err = pushLocalImage(ctx, tag, configDigest, base, nil)
 		if err != nil {
 			return err
 		}
@@ -229,7 +229,9 @@ func inspectImageForPublish(ctx context.Context, tag name.Tag) (string, error) {
 	return fields[1], nil
 }
 
-func pushLocalImage(ctx context.Context, tag name.Tag, imageID string, base http.RoundTripper) (ref name.Digest, configDigest string, result error) {
+// pushLocalImage pushes the exported local image. auth nil uses the Docker credential
+// configuration; a platform-registry push passes its in-memory credential (ADR-118).
+func pushLocalImage(ctx context.Context, tag name.Tag, imageID string, base http.RoundTripper, auth authn.Authenticator) (ref name.Digest, configDigest string, result error) {
 	dir, err := os.MkdirTemp("", "sema-image-export-")
 	if err != nil {
 		return ref, "", err
@@ -265,7 +267,11 @@ func pushLocalImage(ctx context.Context, tag name.Tag, imageID string, base http
 	if err := verifyExportedImage(image, ref); err != nil {
 		return ref, "", err
 	}
-	if err := remote.Write(tag, image, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain),
+	authOption := remote.WithAuthFromKeychain(authn.DefaultKeychain)
+	if auth != nil {
+		authOption = remote.WithAuth(auth)
+	}
+	if err := remote.Write(tag, image, remote.WithContext(ctx), authOption,
 		remote.WithTransport(registryTransport{base: base, host: tag.RegistryStr()}),
 		remote.WithRetryPredicate(func(error) bool { return false }), remote.WithRetryStatusCodes()); err != nil {
 		return ref, "", fmt.Errorf("push of %s was unconfirmed: %w", ref.Name(), safeRegistryError(ctx, err))

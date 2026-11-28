@@ -21,33 +21,48 @@ import (
 
 func runAppInit(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app init", flag.ContinueOnError)
-	template := flags.String("template", "websocket", "starter template (websocket)")
+	template := flags.String("template", "echo", "starter: echo (WebSocket, CPU) or llm (vLLM over HTTP streaming, GPU)")
 	dir := flags.String("dir", "", "new project directory (defaults to NAME)")
+	gpu := flags.String("gpu", "", "run on this GPU type, one per replica (for example L40S); llm defaults to L40S")
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(flags.Output(), "Usage: sema-app init [options] NAME")
+		_, _ = fmt.Fprintln(flags.Output(), "Usage: sema-app init [--template echo|llm] [--gpu TYPE] NAME")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("init requires one app name")
-	}
-	if *template != "websocket" {
-		return errors.New("the available starter template is websocket")
+		return errors.New("init requires one app name, for example: sema-app init my-app")
 	}
 	name := flags.Arg(0)
+	if !appspec.ValidName(name) {
+		return errors.New("app names use lower-case letters, digits and hyphens (for example my-app)")
+	}
 	if *dir == "" {
 		*dir = name
 	}
-	files, err := appstarter.WebSocket(name)
+	opts := appstarter.Options{GPUType: *gpu}
+	var files []appstarter.File
+	var err error
+	switch *template {
+	case "echo", "websocket":
+		files, err = appstarter.Echo(name, opts)
+	case "llm":
+		files, err = appstarter.LLM(name, opts)
+	default:
+		return errors.New("the starter templates are echo and llm")
+	}
 	if err != nil {
 		return err
 	}
 	if err := writeStarter(*dir, files); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Created %s. See README.md in that directory.\n", *dir)
+	next := "sema-app run        # try it on this machine\n  sema-app deploy     # ship it"
+	if *template == "llm" {
+		next = "./fetch-weights.sh  # download the pinned model\n  sema-app deploy     # ship it to a GPU"
+	}
+	_, err = fmt.Fprintf(out, "Created %s. Next:\n  cd %s\n  %s\n", *dir, *dir, next)
 	return err
 }
 
@@ -99,6 +114,7 @@ func runLocalApp(args []string) error {
 	hostPort := flags.Int("host-port", 0, "first loopback port published by Docker (defaults to the spec port)")
 	usage := flags.String("usage-log", "sema-usage.jsonl", "local session-minutes journal")
 	gpus := flags.String("gpus", "", "operator-allocated GPU IDs, comma separated")
+	localImage := flags.String("local-image", "", "run this locally built image instead of the spec's (sema-app run sets it)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -114,7 +130,7 @@ func runLocalApp(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opts := agent.AppReplicaOptions{Labels: map[string]string{"semaphore.local-app": spec.Name}}
+	opts := agent.AppReplicaOptions{Labels: map[string]string{"semaphore.local-app": spec.Name}, LocalImage: *localImage}
 	if *proofPath != "" {
 		raw, err := readImageProof(*proofPath)
 		if err != nil {

@@ -58,9 +58,27 @@ func runOrganizationClient(command string, args []string) error {
 	if *artifactID != "" && (command != "deployment" || verb != "stage") {
 		return usageError("--artifact requires deployment stage")
 	}
-	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	base := apiBase()
 	if base == "" {
-		return usageError("SEMA_API_URL is required")
+		return usageError("SEMA_API_URL is required (or sign in once with sema-app auth login)")
+	}
+	if command == "org" && verb == "use" {
+		if flags.NArg() != 1 || *org != "" {
+			return usageError("usage: sema-app org use ORG_ID")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return useOrg(ctx, base, flags.Arg(0), os.Stdout)
+	}
+	if command != "local-identity" && (command != "org" || (verb != "create" && verb != "list")) {
+		*org = orgFor(*org, base)
+	}
+	if (command == "deployment" || command == "session" || command == "org-secret") && *app == "" {
+		if project, found, err := workingProject(); err != nil {
+			return err
+		} else if found {
+			*app = project.name
+		}
 	}
 	token := os.Getenv("SEMA_API_KEY")
 	if command == "local-identity" {
@@ -221,11 +239,25 @@ func runOrganizationClient(command string, args []string) error {
 		}
 		return callLocalOrganizationAPI(method, base, path, token, body, *idempotencyKey)
 	}
-	return callOrganizationAPI(method, base, path, token, body, orgAPIOptions{
+	if err := callOrganizationAPI(method, base, path, token, body, orgAPIOptions{
 		json: *output, deploymentStatus: command == "deployment" && verb == "status",
 		sessionEndWait: sessionEndWait, idempotencyKey: *idempotencyKey,
 		link: func(reply []byte) string { return consoleLink(base, command, verb, *org, *app, reply) },
-	}, osCLICredentials{})
+	}, osCLICredentials{}); err != nil {
+		return err
+	}
+	if command == "org" && verb == "create" && token == "" && orgFor("", base) == "" && appauth.HTTPSOrigin(base) {
+		// A signed-in person's first organization becomes the default, so the next command
+		// needs no --org. Failing to remember it does not undo the create.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		client := hostedHTTPClient()
+		defer client.CloseIdleConnections()
+		if err := rememberLogin(ctx, client, base, "", os.Stderr); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "warning: could not remember the new organization:", err)
+		}
+	}
+	return nil
 }
 
 type orgAPIOptions struct {

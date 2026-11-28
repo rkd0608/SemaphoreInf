@@ -29,7 +29,7 @@ type cliCredentialStore interface {
 	remove(context.Context, string) error
 }
 
-const cliAuthUsage = "usage: sema-app auth login [--device NAME]|logout|sessions [revoke ID|revoke --others] [--origin HTTPS_ORIGIN]"
+const cliAuthUsage = "usage: sema-app auth login [--device NAME] [--org ORG_ID]|logout|sessions [revoke ID|revoke --others] [--origin HTTPS_ORIGIN]"
 
 func runCLIAuth(args []string) error {
 	action, flagsArgs := "whoami", args[1:]
@@ -47,7 +47,8 @@ func runCLIAuth(args []string) error {
 		}
 	}
 	flags := flag.NewFlagSet("sema-app "+action, flag.ContinueOnError)
-	origin := flags.String("origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL)")
+	origin := flags.String("origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)")
+	orgChoice := flags.String("org", "", "login: the organization to use by default (default: your only one, or your previous choice)")
 	device := flags.String("device", "", "login: a label for this session in `auth sessions` (default: this CLI's OS/architecture)")
 	others := flags.Bool("others", false, "sessions revoke: end every session except this one")
 	jsonOutput := jsonOutputFlag(flags)
@@ -58,8 +59,9 @@ func runCLIAuth(args []string) error {
 		return err
 	}
 	if *origin == "" {
-		*origin = os.Getenv("SEMA_API_URL")
+		*origin = apiBase()
 	}
+	*origin = strings.TrimRight(*origin, "/")
 	if flags.NArg() != 0 || !appauth.HTTPSOrigin(*origin) {
 		return usageError("set --origin or SEMA_API_URL to an exact HTTPS origin")
 	}
@@ -69,6 +71,9 @@ func runCLIAuth(args []string) error {
 	}
 	if *device != "" && action != "login" {
 		return usageError("--device applies to auth login only")
+	}
+	if *orgChoice != "" && action != "login" {
+		return usageError("--org applies to auth login only")
 	}
 	if *device != "" && !validDeviceLabel(*device) {
 		return usageError("--device takes 1 to 64 letters, digits, spaces or ._/-")
@@ -87,7 +92,21 @@ func runCLIAuth(args []string) error {
 	if action == "sessions" {
 		return executeCLISessions(ctx, *origin, client, osCLICredentials{}, sessions, os.Stdout, *jsonOutput)
 	}
-	return executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr, *jsonOutput, *device)
+	if err := executeCLIAuth(ctx, action, *origin, client, osCLICredentials{}, openCLIAuthBrowser, os.Stdout, os.Stderr, *jsonOutput, *device); err != nil {
+		return err
+	}
+	switch action {
+	case "login":
+		// Signed in: remember the origin and organization so later commands need no flags.
+		if err := rememberLogin(ctx, client, *origin, *orgChoice, os.Stderr); err != nil {
+			return fmt.Errorf("signed in, but could not remember your organization: %w", err)
+		}
+	case "logout":
+		if err := forgetLoginOrg(*origin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func executeCLIAuth(ctx context.Context, action, origin string, client *http.Client, credentials cliCredentialStore,
@@ -140,6 +159,7 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 			Origin  string `json:"origin"`
 			Subject string `json:"subject"`
 			Email   string `json:"email"`
+			Org     string `json:"org,omitempty"`
 		}{Origin: origin}
 		if err := authRequest(ctx, client, http.MethodGet, origin+appauth.SessionPath, token, nil, &identity); err != nil {
 			return err
@@ -148,6 +168,7 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 			return errors.New("hosted API returned an incomplete identity")
 		}
 		identity.Origin = origin
+		identity.Org = defaultOrg("", os.Getenv("SEMA_ORG"), origin, currentCLIContext())
 		return json.NewEncoder(stdout).Encode(identity)
 	default:
 		return errors.New("unknown CLI authentication action")

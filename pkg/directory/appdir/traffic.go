@@ -28,6 +28,12 @@ func (s *Store) SetOrgAppTraffic(ctx context.Context, token, org, app, action st
 		if err != nil {
 			return err
 		}
+		// A started delete cannot be paused or resumed out of its drain.
+		if deleting, err := orgAppDeleteRequested(ctx, tx, org, app); err != nil {
+			return err
+		} else if deleting {
+			return ErrOrgConflict
+		}
 		if current.State != "active" || (current.AdmissionMode == "suspended" && action == "pause") {
 			return ErrOrgConflict
 		}

@@ -43,7 +43,7 @@ func TestPgStageDeploymentAndRetainServingRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := store.Migrate(t.Context(), "../../infra/migrations/0011_app_deployment_revisions.sql", "../../infra/migrations/0024_app_revision_image_identity.sql"); err != nil {
+		if err := store.Migrate(t.Context(), "../../infra/migrations/0011_app_deployment_revisions.sql", "../../infra/migrations/0074_org_app_delete.sql", "../../infra/migrations/0024_app_revision_image_identity.sql"); err != nil {
 			t.Fatal(err)
 		}
 	}

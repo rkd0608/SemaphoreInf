@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -371,5 +372,49 @@ func TestAppReplicaAcceptsArtifactsAndSecretsForGPURevisions(t *testing.T) {
 	cpuSpec.Artifacts = nil
 	if _, err := NewAppReplica(cpuSpec, cpu); err != nil {
 		t.Fatalf("CPU revision refused: %v", err)
+	}
+}
+
+// TestAppReplicaRunsTheLocalDevelopmentImage: `sema-app run` starts the image it just built,
+// not the spec's pinned placeholder, and the option cannot be mixed with exact verification.
+func TestAppReplicaRunsTheLocalDevelopmentImage(t *testing.T) {
+	// Load the spec directly: echoSpec also checks the known echo source/spec drift.
+	spec, err := appspec.Load("../../apps/examples/echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(t.TempDir(), "create-args")
+	docker := t.TempDir() + "/docker"
+	script := `#!/bin/sh
+case "$1" in
+    create) echo "$*" > '` + record + `'; exit 1 ;;
+    *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replica, err := NewAppReplica(spec, AppReplicaOptions{HostPort: freePort(t), Docker: docker, LocalImage: "sema-local/echo:dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = replica.Start(t.Context())
+	args, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), " sema-local/echo:dev ") || strings.Contains(string(args), spec.Image) {
+		t.Fatalf("docker create args = %s", args)
+	}
+	exact := appspec.ResolvedImage{Reference: spec.Image, ConfigDigest: "sha256:" + strings.Repeat("c", 64), Platform: appspec.ExactImagePlatform}
+	for _, opts := range []AppReplicaOptions{
+		{HostPort: 8765, LocalImage: "sema-local/echo:dev", ResolvedImage: &exact},
+		{HostPort: spec.Port, LocalImage: "sema-local/echo:dev", DevCommand: true},
+		{HostPort: 8765, LocalImage: "--privileged"},
+		{HostPort: 8765, LocalImage: "bad image"},
+	} {
+		if _, err := NewAppReplica(spec, opts); err == nil {
+			t.Errorf("accepted %+v", opts)
+		}
 	}
 }

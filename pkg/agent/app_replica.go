@@ -34,6 +34,9 @@ type AppReplicaOptions struct {
 	LoadSecrets   appsecret.RuntimeSecretLoader
 	// DevCommand executes the spec command directly, for CPU development only.
 	DevCommand bool
+	// LocalImage runs a locally built image (sema-app run) in place of the spec's pinned
+	// image. Development only: it cannot be combined with exact image verification.
+	LocalImage string
 	// Labels mark container ownership so a restarted agent can reap its own orphans.
 	Labels map[string]string
 	// BaselineToleranceMiB is the device memory above the idle baseline still counted as
@@ -124,6 +127,10 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	}
 	if opts.Docker == "" {
 		opts.Docker = "docker"
+	}
+	if opts.LocalImage != "" && (opts.ResolvedImage != nil || opts.DevCommand || contained ||
+		strings.ContainsAny(opts.LocalImage, " \t\r\n\x00") || strings.HasPrefix(opts.LocalImage, "-")) {
+		return nil, errors.New("app replica: a local development image cannot be combined with exact image verification")
 	}
 	if opts.ResolvedImage != nil {
 		if opts.DevCommand || contained {
@@ -253,6 +260,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		}
 	}
 	image := r.spec.Image
+	if r.opts.LocalImage != "" {
+		image = r.opts.LocalImage
+	}
 	if r.opts.ResolvedImage != nil {
 		image = r.opts.ResolvedImage.Pull()
 		args = append(args, "--platform", r.opts.ResolvedImage.Platform)

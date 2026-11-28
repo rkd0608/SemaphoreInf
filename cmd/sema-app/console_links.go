@@ -128,10 +128,11 @@ func runConsole(args []string, stdout io.Writer, open func(string) error) error 
 		}
 		return err
 	}
+	base := apiBase()
+	*org = orgFor(*org, base)
 	if flags.NArg() != 0 || (*app != "" && *org == "") {
 		return usageError("usage: sema-app console [--org ID [--app NAME]] [--print]")
 	}
-	base := os.Getenv("SEMA_API_URL")
 	var link string
 	switch {
 	case *app != "":

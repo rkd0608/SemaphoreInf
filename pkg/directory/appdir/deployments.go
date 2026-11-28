@@ -170,6 +170,12 @@ func (s *Store) stageOrgRevision(ctx context.Context, token, org, app, key, requ
 		if err != nil {
 			return err
 		}
+		// No new revision for an app being deleted.
+		if deleting, err := orgAppDeleteRequested(ctx, tx, org, app); err != nil {
+			return err
+		} else if deleting {
+			return ErrOrgConflict
+		}
 		if source != "" {
 			err := tx.QueryRow(ctx, `
 SELECT v.spec,v.spec_sha256,v.secret_versions,v.resolved_image FROM app_org_revisions v

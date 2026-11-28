@@ -25,11 +25,14 @@ var cliCommands = []cliCommand{
 	{name: "whoami", summary: "Show the current hosted identity"},
 	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs output diagnostics usage pause resume suspend drain replace delete"},
 	{name: "init", summary: "Scaffold a realtime app project"},
+	{name: "deploy", summary: "Build, upload weights, deploy and wait until the project's app is live"},
+	{name: "run", summary: "Build the project and run it on this machine behind a local gateway"},
+	{name: "connect", summary: "Try the deployed app once: send a message or request, print the reply and timings"},
 	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
 	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status"},
 	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
 	{name: "session", summary: "Manage session access and termination", actions: "grant end"},
-	{name: "org", summary: "Manage organizations and membership", actions: "create list members rename member-role member-remove transfer-ownership audit archive archive-status"},
+	{name: "org", summary: "Manage organizations and membership", actions: "create list use members rename member-role member-remove transfer-ownership audit archive archive-status"},
 	{name: "invite", summary: "Manage organization invitations", actions: "create redeem"},
 	{name: "org-key", summary: "Manage organization service keys", actions: "create list revoke"},
 	{name: "org-secret", summary: "Manage app secret versions", actions: "create disable"},
@@ -37,6 +40,7 @@ var cliCommands = []cliCommand{
 	{name: "console", summary: "Open the web console for the hosted origin, an organization or an app"},
 	{name: "doctor", summary: "Check the CLI, local runtime, and hosted API"},
 	{name: "version", summary: "Print the binary version and platform"},
+	{name: "upgrade", summary: "Install the latest verified sema-app release over this binary"},
 	{name: "completion", summary: "Generate shell completions", actions: "bash zsh fish"},
 	{name: "help", summary: "Show command or action help"},
 	{name: "serve", summary: "Run a local app replica"},
@@ -112,8 +116,16 @@ func run(args []string) error {
 		err = writeCLICompletion(os.Stdout, options[0])
 	case "doctor":
 		err = runDoctor(options, os.Stdout)
+	case "upgrade":
+		err = runUpgrade(options, os.Stdout)
 	case "init":
 		err = runAppInit(options, os.Stdout)
+	case "deploy":
+		err = runDeploy(options, os.Stdout)
+	case "run":
+		err = runDevApp(options, os.Stdout)
+	case "connect":
+		err = runConnect(options, os.Stdout)
 	case "image":
 		err = runImage(options[0], options[1:], os.Stdout)
 	case "artifact":

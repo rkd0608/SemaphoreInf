@@ -1,17 +1,22 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-28 (claude-f6fa7ae3). Phase 2b DONE and COMMITTED: 5becb82 on checkpoint/2026-11-08-black-box-platform (pushed). Real-cloud L40S A/B, two stacks in sequence (serving_check directory then local), raw vLLM direct arm, in-region load client, db.m6i.large. Results docs/verification/bench-phase2b-20261128.md: paired TTFT overhead p50 60.6 ms (Phase 2) -> 15.8 ms (directory, plan 24 A3/A4) -> 0.29 ms (local, ADR-117; p99 10.2). Gateway stages: admission ~11 ms, fence ~6.4 ms unchanged by mode; ingress_check 12.5 -> 0.001 ms; upstream 28.3 -> 16.3 ms. Recycle regression: echo 8.0 -> 10.5 s, vLLM 61.3 -> 65.4 s, matching a steady 4.46-4.49 s device_baseline step (likely plan 24 B2 awaitBaseline nvidia-smi x3 per pass with 1 s poll; unverified). release_residue_mib not found in exported benchmark.json. ALL cloud resources torn down on the user's word and independently verified empty (Nebius no instances/disks; AWS eu-north-1 no EC2/RDS, default VPC only). Retained: bake image computeimage-e00nsx7k3n11v3kdzv (Nebius compute.image.count limit 5 - delete an old image before the next bake). Not committed by rule: root sema-app binary, .codex/hooks.json.backup-*.",
-  "blocker": "None. Any further paid run needs fresh explicit user approval. Known pre-existing failures, unrelated: pkg/agent echo source/spec drift; appapi TestPgHostedArtifactUploadOnMinIO (fixture lacks migration 0073); unexplained Release 'member fenced' outcomes in 10 s L1 harness cells.",
+  "status": "2026-11-28 (claude-1c95af1a). Focus switched by the user to the developer journey (Plan 26, docs/plan/26-developer-journey.md: five commands like Reactor/Modal - curl|bash install, auth login, init, run, deploy). J1, J2, J3a-c, J4 and J5 (CLI) built and verified locally (uncommitted; J5 = sema-app connect, docs/verification/plan26-j5-connect-20261128.md; J4 = init echo|llm --gpu, sema-app run, weights manifest pinning, docs/verification/plan26-j4-starters-20261128.md; J3c = organization app delete with drain and confirmed retirement + repository removal, migration 0074, docs/verification/plan26-j3c-app-delete-20261128.md; J3b = ADR-118 platform registry, docs/verification/plan26-j3b-platform-registry-20261128.md; J3a = sema-app deploy, docs/verification/plan26-j3a-deploy-20261128.md; J2 = remembered origin/org + app.json project defaults, docs/verification/plan26-j2-no-flags-20261128.md): tools/install.sh, sema-app upgrade (cmd/sema-app/upgrade.go), build_cli_release.py --download-url/--latest; macOS arm64 and Linux arm64 end to end on a loopback origin (docs/verification/plan26-j1-installer-20261128.md). Plan 18 boxes refreshed from hosted evidence: CORE-03f and STAGE-02 checked; hosted slices added. Previous: 2026-11-28 (claude-f6fa7ae3). Phase 2b DONE and COMMITTED: 5becb82 on checkpoint/2026-11-08-black-box-platform (pushed). Real-cloud L40S A/B, two stacks in sequence (serving_check directory then local), raw vLLM direct arm, in-region load client, db.m6i.large. Results docs/verification/bench-phase2b-20261128.md: paired TTFT overhead p50 60.6 ms (Phase 2) -> 15.8 ms (directory, plan 24 A3/A4) -> 0.29 ms (local, ADR-117; p99 10.2). Gateway stages: admission ~11 ms, fence ~6.4 ms unchanged by mode; ingress_check 12.5 -> 0.001 ms; upstream 28.3 -> 16.3 ms. Recycle regression: echo 8.0 -> 10.5 s, vLLM 61.3 -> 65.4 s, matching a steady 4.46-4.49 s device_baseline step (likely plan 24 B2 awaitBaseline nvidia-smi x3 per pass with 1 s poll; unverified). release_residue_mib not found in exported benchmark.json. ALL cloud resources torn down on the user's word and independently verified empty (Nebius no instances/disks; AWS eu-north-1 no EC2/RDS, default VPC only). Retained: bake image computeimage-e00nsx7k3n11v3kdzv (Nebius compute.image.count limit 5 - delete an old image before the next bake). Not committed by rule: root sema-app binary, .codex/hooks.json.backup-*.",
+  "blocker": "None. Any further paid run needs fresh explicit user approval. Known pre-existing failures, unrelated: pkg/agent echo source/spec drift; appapi TestPgHostedArtifactUploadOnMinIO (fixture lacks migration 0073); unexplained Release 'member fenced' outcomes in 10 s L1 harness cells; appdir TestPgQuotaWaitsAreAdmittedInArrivalOrder fails 4/5 runs on e75c4fc too (pre-existing, likely Plan 25 admission order; M2).",
   "next_steps": [
-    "1. Recycle regression (free, offline): export per-pass timing from awaitBaseline (pkg/agent/engine_restart.go) and measure nvidia-smi call cost vs memory release; cut the device_baseline step (~4.5 s) without weakening the B2 release check.",
-    "2. Find where release_residue_mib is recorded (agent report vs benchmark export) and export it into benchmark.json; then resize DefaultBaselineToleranceMiB (plan 24 step 5) from real samples on the next paid run.",
-    "3. bench_client.wait_online: retry / reboot once when the load client misses SSM Online (stack 2 incident, likely IAM propagation race).",
-    "4. Look into the vLLM recycle outliers (111.9 s, 123.7 s; 29 of 31 ready samples per mode).",
-    "5. Decide (user) whether --serving-check=local becomes the default after ADR-117 rules; currently default directory.",
-    "6. Plan 25 item 2 (liveness pool + admission concurrency limit + overload refusal); instrument releaseAttachment to name which fence check fails.",
-    "7. Plan 25 items 3-4: DB timeouts, then D4 LISTEN/NOTIFY wake-up with the per-app poller (Redis pub/sub fallback).",
-    "8. Pre-existing: echo source/spec drift (confirm with the user which side is current); appapi hosted-artifact fixture migration 0073."
+    "MVP order (user 2026-11-28, Plan 26 section 0): M1 developer journey -> M2 reliability (worker-kill 2/32 loss, Plan 25 item 2 overload refusal, 4.5 s recycle regression) -> M3 security (CORE-02e KMS secrets, CORE-02d private Nebius networking) -> M4 time to live endpoint (ADR-112 in-region uploads, deploy-to-ready) -> M5 real-model REL-01..03 and REL-05.",
+    "1. Plan 26 J6 (next): rewrite docs/quickstart.md for the five-command journey (install, auth login, init, run, deploy, connect, logs, delete) and add a test that runs its commands literally against the local stack. Then J7 user rehearsal. J5 open: console test page (WebRTC), developer session-key permission decision. J3/J4 open items for J8 unchanged.",
+    "3. Plan 26 J4-J6: echo and llm starters, 'sema-app connect', new quickstart run as a test against the local stack.",
+    "4. Plan 26 J7: the user rehearses the quickstart locally as a stand-in tester (not independent evidence).",
+    "5. Plan 26 J8 (paid, needs approval): public download origin + staging window; release signing before public launch.",
+    "Deferred (reliability, user chose journey first): 1. Recycle regression (free, offline): export per-pass timing from awaitBaseline (pkg/agent/engine_restart.go) and measure nvidia-smi call cost vs memory release; cut the device_baseline step (~4.5 s) without weakening the B2 release check.",
+    "Deferred (reliability, user chose journey first): 2. Find where release_residue_mib is recorded (agent report vs benchmark export) and export it into benchmark.json; then resize DefaultBaselineToleranceMiB (plan 24 step 5) from real samples on the next paid run.",
+    "Deferred (reliability, user chose journey first): 3. bench_client.wait_online: retry / reboot once when the load client misses SSM Online (stack 2 incident, likely IAM propagation race).",
+    "Deferred (reliability, user chose journey first): 4. Look into the vLLM recycle outliers (111.9 s, 123.7 s; 29 of 31 ready samples per mode).",
+    "Deferred (reliability, user chose journey first): 5. Decide (user) whether --serving-check=local becomes the default after ADR-117 rules; currently default directory.",
+    "Deferred (reliability, user chose journey first): 6. Plan 25 item 2 (liveness pool + admission concurrency limit + overload refusal); instrument releaseAttachment to name which fence check fails.",
+    "Deferred (reliability, user chose journey first): 7. Plan 25 items 3-4: DB timeouts, then D4 LISTEN/NOTIFY wake-up with the per-app poller (Redis pub/sub fallback).",
+    "Deferred (reliability, user chose journey first): 8. Pre-existing: echo source/spec drift (confirm with the user which side is current); appapi hosted-artifact fixture migration 0073."
   ],
   "constraints": [
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
@@ -344,6 +349,56 @@
       "path": "docs/verification/bench-phase2b-20261128.md",
       "sha256": "a781cde710df178b11ec95abe546905496f29e2d03771e81e4a05844afe74ac4",
       "claim": "2026-11-28 Phase 2b real-cloud L40S A/B (serving_check directory vs local): paired TTFT overhead p50 15.8 ms vs 0.29 ms (Phase 2 60.6 ms); recycle +2.5-4 s regression in device_baseline; all resources torn down and verified empty."
+    },
+    {
+      "path": "docs/plan/26-developer-journey.md",
+      "claim": "Plan 26 MVP readiness: section 0 assessment and tracks M1-M5 (user 2026-11-28); M1 = developer journey J1-J9, J1 done locally.",
+      "sha256": "b697125bd4df9b593f046a127ecd7bd0a340bec1dd482c874232c67861e26d9e"
+    },
+    {
+      "path": "docs/verification/plan26-j1-installer-20261128.md",
+      "claim": "2026-11-28 local: installer + upgrade + release origin; tests and macOS/Linux arm64 end to end.",
+      "sha256": "6be38b1162382321b962b49a9f46d0406fc0ba61ba21dc36e9b615f77c515668"
+    },
+    {
+      "path": "docs/plan/18-platform-blueprint.md",
+      "claim": "2026-11-28: CORE-03f and STAGE-02 checked from hosted evidence; hosted slices for CORE-06c, CORE-05d, OPS-09, OPS-06, PROV-08, STAGE-03 progress; CLI-03 J1 slice.",
+      "sha256": "217b0f96c7a60c0d03a6e29ef9016800c74d241da1cf9dfd8da9b76268dc2dd8"
+    },
+    {
+      "path": "docs/verification/plan26-j2-no-flags-20261128.md",
+      "claim": "2026-11-28 local: J2 remembered origin/org and project defaults; unit + runClient tests, full package -race pass.",
+      "sha256": "2a1d308d484797a4d4857dc145520ec7a01d11d781d542794b9ea8af96f226c8"
+    },
+    {
+      "path": "docs/verification/plan26-j3a-deploy-20261128.md",
+      "claim": "2026-11-28 local: J3a sema-app deploy; 10 flow tests + real API/PostgreSQL test; full package -race pass.",
+      "sha256": "a7010b84b9393e77a02a1f2bbcefbff4b9de9c8af9547937a4a71e035aebd5cc"
+    },
+    {
+      "path": "docs/verification/plan26-j3b-platform-registry-20261128.md",
+      "claim": "2026-11-28 local: J3b/ADR-118 built; appregistry, PostgreSQL API, real Docker push e2e, Terraform offline tests pass; AWS proof pending J8.",
+      "sha256": "75ab1ca7c5218a8f1d507f24767c93520f80b2d83429bcf65cd8a83314b5440a"
+    },
+    {
+      "path": "docs/adr/0118-platform-registry-push.md",
+      "claim": "ADR-118 accepted 2026-11-28 and built locally (J3b).",
+      "sha256": "08554cf7509fc9bd9dfdb4ba32a460f167ee1909145a799b85fec5bb710deba7"
+    },
+    {
+      "path": "docs/verification/plan26-j3c-app-delete-20261128.md",
+      "claim": "2026-11-28 local: J3c org app delete; PostgreSQL lifecycle, API route + repository removal, CLI tests pass; one pre-existing appdir failure reproduced on e75c4fc.",
+      "sha256": "77102402507cb13f1a71f24a0c61bb3482b09afa0ea06a1e8dd51af1b403017d"
+    },
+    {
+      "path": "docs/verification/plan26-j4-starters-20261128.md",
+      "claim": "2026-11-28 local: J4 starters, sema-app run, weights pinning; real Docker round trip; pkg/agent failures are the pre-existing echo drift only.",
+      "sha256": "d0dbf0a3e59321fee507cf6d78abf91f226a3156dad052485d3bfa440661a709"
+    },
+    {
+      "path": "docs/verification/plan26-j5-connect-20261128.md",
+      "claim": "2026-11-28 local: J5 sema-app connect; fake-gateway tests and a real durable gateway on PostgreSQL pass; keys revoked.",
+      "sha256": "bd88fef3f32f7b367a970dac685ba5a4d5774ea346e298859cde0674a64d8fca"
     }
   ]
 }

@@ -62,7 +62,7 @@ func runDoctor(args []string, out io.Writer) error {
 		opts.ports = []int{8080, 8097}
 	}
 	if opts.origin == "" {
-		opts.origin = strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+		opts.origin = apiBase()
 		if parsed, err := url.Parse(opts.origin); err == nil && parsed.Scheme == "http" &&
 			(parsed.Hostname() == "localhost" || net.ParseIP(parsed.Hostname()).IsLoopback()) {
 			opts.origin = ""

@@ -44,6 +44,7 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 24 | [session path and recycle](./24-session-path-and-recycle.md) | From Phase 1/2 data: cut the ~62 ms TTFT session-setup overhead (worker per-request control-plane call, per-session mTLS dial, admission round trips) and diagnose/shorten the ~61 s vLLM recycle; artifact delivery off the Mac; GPU checkpoint/restore spike |
 | 24a | [LiveKit/Pipecat study](./24a-oss-study-livekit-pipecat.md) | What LiveKit (local token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool) and Pipecat (self-hosted voice app, metric naming) change in plan 24 |
 | 25 | [production admission](./25-production-admission.md) | Proposed: admission that stays correct and available under pressure (no over-admission, single-use grants, fair line, liveness never starved, lock and failover bounds, overload shedding) and reaches 1 round trip via a versioned PL/pgSQL function; safety harness and D2–D4 before the function |
+| 26 | [MVP readiness and developer journey](./26-developer-journey.md) | Accepted direction: MVP tracks M1-M5 (journey, reliability, security, time to endpoint, real model); M1 is five commands from nothing to a live endpoint, modeled on Reactor and Modal (installer and upgrade, no flags, one deploy, starters, connect, quickstart as a test) |
 
 ## Original planning status (historical, 2026-11-03)
 

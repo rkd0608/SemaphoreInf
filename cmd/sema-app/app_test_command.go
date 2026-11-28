@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -43,10 +44,17 @@ func runAppTest(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	local := os.Getenv("SEMA_APP_SESSION_TOKEN")
 	if *endpoint == "" {
 		*endpoint = "ws://127.0.0.1:8080/v1/apps/" + spec.Name + "/sessions"
+		// `sema-app run` in this project shares its development session token here.
+		if local == "" && os.Getenv("SEMA_SESSION_GRANT") == "" {
+			if raw, err := os.ReadFile(filepath.Join(filepath.Dir(*path), devSessionFile)); err == nil {
+				local = strings.TrimSpace(string(raw))
+			}
+		}
 	}
-	token, err := appTestCredential(*endpoint, os.Getenv("SEMA_APP_SESSION_TOKEN"), os.Getenv("SEMA_SESSION_GRANT"))
+	token, err := appTestCredential(*endpoint, local, os.Getenv("SEMA_SESSION_GRANT"))
 	if err != nil {
 		return err
 	}

@@ -46,8 +46,20 @@ func runArtifact(action string, args []string, out io.Writer) error {
 	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
+	base := apiBase()
+	*org = orgFor(*org, base)
+	if project, found, err := workingProject(); err != nil {
+		return err
+	} else if found {
+		if action == "upload" && specPath == "" {
+			specPath = project.path
+		}
+		if action != "upload" && app == "" {
+			app = project.name
+		}
+	}
 	if flags.NArg() != 0 || *org == "" {
-		return usageError("--org is required and positional arguments are unsupported")
+		return usageError("--org is required (or choose one with sema-app org use) and positional arguments are unsupported")
 	}
 	var spec appspec.Spec
 	if action == "upload" {
@@ -68,7 +80,6 @@ func runArtifact(action string, args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
 	client, token, err := organizationAPIClient(ctx, base, os.Getenv("SEMA_API_KEY"), osCLICredentials{})
 	if err != nil {
 		return err

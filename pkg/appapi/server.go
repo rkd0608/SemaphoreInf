@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appartifact"
+	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -56,6 +57,10 @@ type Server struct {
 	log              *slog.Logger
 	series           SeriesReader
 	streamTiming     streamTiming
+	// registry issues platform-registry push credentials; registryLayout also gates which
+	// platform-registry images an organization may deploy (ADR-118).
+	registry       appregistry.Issuer
+	registryLayout *appregistry.Layout
 }
 
 // New requires an admin token of at least 32 characters. secretKey may be nil, in which case

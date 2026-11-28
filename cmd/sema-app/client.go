@@ -54,6 +54,10 @@ func runClient(command string, args []string) error {
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for organization deployment")
 	artifactID := flags.String("artifact", "", "reuse a verified artifact bundle for organization deployment")
 	follow := flags.Bool("follow", false, "app logs|deploy --org: stream the app's output live (Ctrl-C to stop)")
+	var deleteWait time.Duration
+	if command == "app" && verb == "delete" {
+		flags.DurationVar(&deleteWait, "wait", 10*time.Minute, "app delete: how long to wait for confirmed retirement (0 returns after the request)")
+	}
 	followSince := flags.Int("since", 120, "app logs --follow: first show the last this many seconds (0-3600)")
 	retentionHours := flags.Int("retention-hours", 0, "app output: keep the app's output this many hours (1-720), or 0 to turn it off")
 	textView := flags.Bool("text", false, "app diagnostics: plain text instead of JSON")
@@ -63,6 +67,22 @@ func runClient(command string, args []string) error {
 	jsonOutput := jsonOutputFlag(flags)
 	if err := parseAutomationFlags(flags, args[1:]); err != nil {
 		return err
+	}
+	base := apiBase()
+	if base == "" {
+		return usageError("SEMA_API_URL is required (or sign in once with sema-app auth login)")
+	}
+	if command == "app" {
+		// Inside a project directory, app.json supplies --spec and --name (Plan 26 J2).
+		project, found, err := workingProject()
+		if err != nil {
+			return err
+		}
+		applyAppDefaults(verb, spec, name, project, found)
+		switch verb {
+		case "deploy", "list", "status", "logs", "output", "diagnostics", "usage", "pause", "resume", "suspend", "drain", "replace", "delete":
+			*org = orgFor(*org, base)
+		}
 	}
 	if *jsonOutput && (*textView || *exportCSV) {
 		return usageError("--output json cannot be combined with --text or --csv")
@@ -107,17 +127,13 @@ func runClient(command string, args []string) error {
 			return usageError("--after pages usage; the export window takes no cursor")
 		}
 	}
-	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
-	if base == "" {
-		return usageError("SEMA_API_URL is required")
-	}
 	token := os.Getenv("SEMA_API_KEY")
 	var method, path string
 	var body any
 	var orgRoot string
 	if *org != "" {
 		switch command + " " + verb {
-		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend", "app drain", "app replace":
+		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend", "app drain", "app replace", "app delete":
 			orgRoot = "/v1/orgs/" + url.PathEscape(*org)
 		default:
 			return usageError("--org is unsupported for this command")
@@ -235,6 +251,13 @@ func runClient(command string, args []string) error {
 			path += "?format=text"
 		}
 	case "app delete":
+		if orgRoot != "" {
+			// An organization delete drains, then confirms retirement (Plan 26 J3c).
+			if *name == "" {
+				return usageError("app delete requires --name (or run it inside the app's project)")
+			}
+			return runOrgAppDelete(base, *org, *name, token, deleteWait, *jsonOutput, os.Stdout)
+		}
 		method, path = "DELETE", "/v1/apps/"+*name
 	case "app usage":
 		method, path = "GET", orgRoot+"/usage"
