@@ -53,6 +53,15 @@ func streamGateway(t *testing.T, capacity int32, mode string) (string, *atomic.I
 				flush()
 				time.Sleep(40 * time.Millisecond)
 			}
+		case "sse":
+			// An OpenAI-style server-sent event stream: one data event per token, then [DONE].
+			for range 5 {
+				_, _ = w.Write([]byte("data: {\"token\":\"hi\"}\n\n"))
+				flush()
+				time.Sleep(20 * time.Millisecond)
+			}
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			flush()
 		case "endless":
 			for {
 				if _, err := w.Write([]byte(`{"token":"hi"}`)); err != nil {

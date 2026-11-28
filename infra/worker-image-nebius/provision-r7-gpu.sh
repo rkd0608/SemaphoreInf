@@ -95,5 +95,17 @@ install -m 0644 gpu-profile.json /opt/semaphore/gpu-profile.json
 systemctl daemon-reload
 systemctl enable --now semaphore-cdi.service docker.service
 docker pull --platform linux/amd64 python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3
+# Plan-23 Phase 2: optionally pre-pull digest-pinned app runtimes. Docker keeps layers by
+# content digest, so a worker's later pull of the same manifest from the placement mirror
+# reuses them and fetches only the manifest and config.
+for ref in ${R7_PREPULL_IMAGES:-}; do
+  if [[ ! "$ref" =~ ^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$ ]]; then
+    echo 'R7 prepull image is not digest-pinned' >&2
+    exit 1
+  fi
+  timeout 1800 docker pull --platform linux/amd64 "$ref"
+  docker image inspect "$ref" >/dev/null
+done
+df -h /
 /opt/semaphore/sema-app worker-preflight --gpu-profile /opt/semaphore/gpu-profile.json
 apt-get clean

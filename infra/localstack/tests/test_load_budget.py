@@ -123,3 +123,30 @@ def test_an_overrun_is_not_retried_as_a_connection_failure():
     assert not workloads.connection_failure(Online(), legacy)
     network = {"error": "RuntimeError: sema-app org list exited 1: dial tcp: i/o timeout"}
     assert workloads.connection_failure(Online(), network)
+
+
+def test_a_closed_loop_waiting_on_restarts_plans_its_allowance_per_session():
+    """bench-recycle: each session also waits for the previous container's restart."""
+    plain = workloads.planned_load_seconds(sessions=31, concurrency=1, session_seconds=2)
+    waited = workloads.planned_load_seconds(
+        sessions=31, concurrency=1, session_seconds=2, per_session_allowance_s=90
+    )
+    assert plain == 62 and waited == 31 * 92
+    assert workloads.load_budget_seconds(planned=waited, dial_timeout_s=300) > 31 * 92
+
+
+def test_a_model_artifact_upload_is_never_held_to_the_default_cli_timeout():
+    """R7: a 1 GB weights upload from the operator Mac took about 22 minutes."""
+    assert workloads.upload_options(observation_only=False, seconds_left=None) == {
+        "timeout": workloads.ARTIFACT_UPLOAD_TIMEOUT_S,
+        "stop_grace": 10,
+    }
+    assert workloads.ARTIFACT_UPLOAD_TIMEOUT_S >= 3600
+    # Inside a run window it still never outlives the window.
+    assert workloads.upload_options(observation_only=False, seconds_left=1200.7) == {
+        "timeout": 1200,
+        "stop_grace": 10,
+    }
+    assert workloads.upload_options(observation_only=True, seconds_left=900.2)["timeout"] == 900
+    with pytest.raises(TimeoutError):
+        workloads.upload_options(observation_only=True, seconds_left=0.5)

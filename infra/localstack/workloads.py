@@ -103,22 +103,47 @@ RELEASE_ACCESS_RECHECK_S = 15
 RELEASE_REQUEST_S = 30
 
 
+# A GPU fixture's model bundle uploads from the operator's machine: R7's 1 GB LLM weights took
+# about 22 minutes, far past the CLI's default 600 s. The upload resumes from verified chunks.
+ARTIFACT_UPLOAD_TIMEOUT_S = 3600
+
+
+def upload_options(*, observation_only, seconds_left):
+    """The artifact upload's CLI bound: an hour, never past the run window when there is one."""
+    timeout = ARTIFACT_UPLOAD_TIMEOUT_S
+    if seconds_left is not None and math.isfinite(seconds_left):
+        if seconds_left < 1:
+            raise TimeoutError("the run window has ended before artifact upload")
+        timeout = min(timeout, math.floor(seconds_left))
+    if observation_only and seconds_left is not None and math.isfinite(seconds_left):
+        timeout = math.floor(seconds_left)
+    return {"timeout": timeout, "stop_grace": 10}
+
+
 def planned_load_seconds(
-    *, sessions, concurrency, session_seconds, arrival_interval_ms=0, profile=None
+    *,
+    sessions,
+    concurrency,
+    session_seconds,
+    arrival_interval_ms=0,
+    profile=None,
+    per_session_allowance_s=0,
 ):
     """How long the load generator plans to run, from its own schedule (pkg/loadtest).
 
     Without a profile each session waits for one of `concurrency` slots, and the next starts at
     least `arrival_interval_ms` later; so the plan is the longer of the arrival schedule plus
     one session, and the slot-bound run of sessions back to back. A profile's arrivals average
-    the same interval, and its length distribution's longest session counts.
+    the same interval, and its length distribution's longest session counts. A load whose
+    sessions also wait on the platform before admission (a closed loop over restarts) adds
+    per_session_allowance_s to each slot hold.
     """
     longest = session_seconds
     length = (profile or {}).get("length")
     if length:
         longest = max(longest, float(length.get("max_seconds", 0)))
     arrivals = max(0, sessions - 1) * arrival_interval_ms / 1000 + longest
-    back_to_back = -(-sessions // max(1, concurrency)) * longest
+    back_to_back = -(-sessions // max(1, concurrency)) * (longest + per_session_allowance_s)
     return max(arrivals, back_to_back)
 
 
@@ -333,12 +358,12 @@ class Run:
         uploaded = {}
         if json.loads(spec_path.read_text()).get("artifacts"):
             options = {}
-            if self.observation_only and self.name in GPU_WORKLOADS:
-                left = self.stack.seconds_left()
-                if left < 1:
-                    raise TimeoutError("the observation window has ended before artifact upload")
-                if math.isfinite(left):
-                    options = {"timeout": math.floor(left), "stop_grace": 10}
+            if self.name in GPU_WORKLOADS:
+                seconds_left = getattr(self.stack, "seconds_left", None)
+                options = upload_options(
+                    observation_only=self.observation_only,
+                    seconds_left=seconds_left() if seconds_left else None,
+                )
             uploaded = json.loads(
                 self.stack.cli(
                     "artifact",
@@ -547,6 +572,7 @@ class Run:
         session_seconds,
         dial_timeout_s,
         report_unclean=False,
+        per_session_allowance_s=0,
         **extra,
     ):
         """Run one load phase through the gateway and return its client report path.
@@ -610,6 +636,7 @@ class Run:
             session_seconds=session_seconds,
             arrival_interval_ms=extra.get("arrival_interval_ms", 0),
             profile=extra.get("profile"),
+            per_session_allowance_s=per_session_allowance_s,
         )
         budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
         if getattr(self, "observation_only", False):
@@ -626,7 +653,23 @@ class Run:
         workload_path.write_text(json.dumps(workload))
         log(f"{self.name}: {sessions} sessions, {concurrency} at a time ({label})")
         browser = ["--browser", str(self.stack.load_browser())] if self.kind == "webrtc" else []
+        client = getattr(self.stack, "load_client", lambda: None)()
         try:
+            if client is not None and not browser:
+                # Plan-23 fairness rule 1: the in-region client drives every arm, not this Mac.
+                self.outcome.setdefault("load_client", client["instance_id"])
+                self.stack.remote_load(
+                    workload_path,
+                    report_path,
+                    env={
+                        "SEMA_API_KEY": self.keys["usage:read"],
+                        "SEMA_LOAD_SESSION_KEY": self.keys["sessions:mint"],
+                    },
+                    settle=f"{LOAD_SETTLE_S}s",
+                    timeout=budget,
+                    stop_grace=LOAD_STOP_GRACE_S,
+                )
+                return report_path
             self.stack.cli(
                 "load",
                 "--workload",

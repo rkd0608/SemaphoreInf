@@ -13,6 +13,12 @@ type Timing struct {
 	MatchedEchoMS      *float64 `json:"matched_echo_ms,omitempty"`
 	ICEPairRTTMS       *float64 `json:"ice_pair_rtt_ms,omitempty"`
 	FrameIntervalMS    *float64 `json:"presented_frame_interval_mean_ms,omitempty"`
+	// TTFTMS is an http_stream session's request send to first matched chunk.
+	TTFTMS *float64 `json:"ttft_ms,omitempty"`
+	// StreamEvents counts server-sent data events; StreamEventsPerS spans first to last.
+	StreamEvents     int      `json:"stream_events,omitempty"`
+	StreamEventsPerS *float64 `json:"stream_events_per_s,omitempty"`
+	StreamSpanMS     *float64 `json:"stream_span_ms,omitempty"`
 }
 
 // TimingSummary keeps unlike clocks and protocol phases in separate distributions.
@@ -22,10 +28,12 @@ type TimingSummary struct {
 	ICEPairRTT       Distribution `json:"ice_pair_rtt_ms"`
 	FrameInterval    Distribution `json:"presented_frame_interval_mean_ms"`
 	ReconnectUseful  Distribution `json:"fresh_reconnect_request_to_useful_ms"`
+	TTFT             Distribution `json:"ttft_ms"`
+	StreamEventsPerS Distribution `json:"stream_events_per_s"`
 }
 
 func summarizeTiming(results []Result) *TimingSummary {
-	var ping, echo, ice, frame, reconnect []float64
+	var ping, echo, ice, frame, reconnect, ttft, rate []float64
 	for _, r := range results {
 		if r.Timing != nil {
 			for _, sample := range []struct {
@@ -36,6 +44,8 @@ func summarizeTiming(results []Result) *TimingSummary {
 				{r.Timing.MatchedEchoMS, &echo},
 				{r.Timing.ICEPairRTTMS, &ice},
 				{r.Timing.FrameIntervalMS, &frame},
+				{r.Timing.TTFTMS, &ttft},
+				{r.Timing.StreamEventsPerS, &rate},
 			} {
 				if sample.value != nil {
 					*sample.dst = append(*sample.dst, *sample.value)
@@ -46,10 +56,14 @@ func summarizeTiming(results []Result) *TimingSummary {
 			reconnect = append(reconnect, ms(r.FirstMediaAt.Sub(r.RequestedAt)))
 		}
 	}
-	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect) == 0 {
+	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect)+len(ttft)+len(rate) == 0 {
 		return nil
 	}
-	return &TimingSummary{distribution(ping), distribution(echo), distribution(ice), distribution(frame), distribution(reconnect)}
+	return &TimingSummary{
+		WebSocketPeerRTT: distribution(ping), MatchedEcho: distribution(echo), ICEPairRTT: distribution(ice),
+		FrameInterval: distribution(frame), ReconnectUseful: distribution(reconnect),
+		TTFT: distribution(ttft), StreamEventsPerS: distribution(rate),
+	}
 }
 
 // EchoDelta is the platform client's matched echo RTT minus the direct client's RTT
@@ -70,12 +84,24 @@ type DirectWebSocketComparison struct {
 	DeltaDistribution Distribution `json:"platform_minus_direct_echo_ms"`
 }
 
+// directEndpointAllowed admits the same transports a gateway may use: wss:// to any host (the
+// raw same-GPU container of a benchmark, plan 23) or plain ws:// to a numeric loopback fixture.
+func directEndpointAllowed(endpoint *url.URL) bool {
+	switch endpoint.Scheme {
+	case "wss":
+		return endpoint.Hostname() != ""
+	case "ws":
+		return net.ParseIP(endpoint.Hostname()).IsLoopback()
+	}
+	return false
+}
+
 func (w Workload) validateDirectWebSocket() error {
 	endpoint, err := url.Parse(w.DirectWebSocketURL)
-	if err != nil || endpoint.Scheme != "ws" || !net.ParseIP(endpoint.Hostname()).IsLoopback() ||
+	if err != nil || !directEndpointAllowed(endpoint) ||
 		endpoint.User != nil || endpoint.Fragment != "" || endpoint.RawQuery != "" || endpoint.ForceQuery ||
 		w.DirectWebSocketURL == w.GatewayURL {
-		return errors.New("workload: direct_websocket_url must be a distinct numeric loopback ws:// endpoint with no credentials or query")
+		return errors.New("workload: direct_websocket_url must be a distinct wss:// or numeric loopback ws:// endpoint with no credentials or query")
 	}
 	if w.Transport == "webrtc" || !w.Probe.EchoTiming || w.Profile == nil ||
 		w.Profile.AbandonPercent != 0 || w.Profile.ReconnectPercent != 0 {
@@ -84,8 +110,9 @@ func (w Workload) validateDirectWebSocket() error {
 	return nil
 }
 
-// CompareDirectWebSocket runs the same schedule against a local echo fixture without any
-// platform credential. It reports per-index differences only when neither generator was bound.
+// CompareDirectWebSocket runs the same schedule against a direct echo endpoint (a local
+// fixture, or a benchmark's raw same-GPU container over wss) without any platform credential.
+// It reports per-index differences only when neither generator was bound.
 func CompareDirectWebSocket(ctx context.Context, w Workload, platform []Result, generator Generator) *DirectWebSocketComparison {
 	if w.DirectWebSocketURL == "" || w.validateDirectWebSocket() != nil {
 		return nil

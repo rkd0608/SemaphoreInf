@@ -1,22 +1,25 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "Plan-23 Phase 1 (benchmark) on H100: BLOCKED at the API/public-endpoint layer after fixing two earlier layers today. Proven today: (1) the raw same-GPU container flow end to end (raw_container.py: provision -> echo serving -> endpoint -> verified-empty teardown), (2) the H100 worker-image bake (computeimage-e00fs0w6xxwes1xx06 retained, real-device preflight, verified cleanup), (3) the RDS CA fix (the pack shipped us-east-1 roots; the eu-north-1 RDS was unverifiable - now AWS's global bundle), (4) all Stockholm services booted at least once. CURRENT BLOCKER: attempt run-bench-4 (plan 7f4ab120) ended status=offline - the API was unreachable from the operator machine with SSL RECORD_LAYER_FAILURE 21:58-22:19Z until the deadline; the api bootstrap never printed 'booted', and the suite's offline-wait loop masked whatever the api bootstrap's own error was. Teardown verified empty. Live: the raw container (until 02:49Z Nov 27). The envelope/allowance are non-gating; every paid run still needs fresh explicit user approval. The user has directed: HAND OFF to a successor; do not keep iterating in this session.",
-  "blocker": "The Phase 1 API never became reachable at its public origin: SSL RECORD_LAYER_FAILURE from the operator machine 21:58-22:19Z (attempt run-bench-4, plan 7f4ab120). The api bootstrap's 'booted' line never printed, so first diagnose WHICH of these failed: (a) the api's migrate still failing - the suite's offline-wait may have masked the bootstrap's SSM error, check how role_startup handles a failed api bootstrap and re-run the migrate diagnostic; (b) the api service up but the public edge TLS broken - the ACME certificate for the API hostname (the R7 'ACME retry' failure class, docs/verification/r7-run-gate-fix-20261124.md); (c) a security group / ALB target group issue on the new Stockholm stack. The prior attempt's migrate error (x509 unknown authority) is FIXED by the global CA bundle - do not re-chase it.",
+  "status": "2026-11-28 00:00Z PHASE 2 COMPLETE, STACK KEPT LIVE AND BILLING (docs/verification/bench-phase2-20261127.md): stack s5-20261127-2004-39c4 (AWS eu-north-1 + Nebius L40S worker + client i-0ec693a882326dcf6) and raw vLLM benchraw-20261127-195737 (https://89.169.123.242:8765). bench-llm n=110/arm: TTFT p50 45.7 direct / 107.9 platform (overhead p50 62.1, p95 84.9, p99 104.7); tokens/s p50 111.7 / 110.0. bench-recycle (echo) p50 8.0 s / p95 9.3 s. bench-llm-recycle (vLLM, weights present) n=30 all ok, usage clean: p50 61.3 s, p95 61.5 s (suspiciously constant; cause unverified). Deploy-to-ready 282/268 s vLLM, 164 s echo. Fix applied: pkg/loadtest http_stream header wait bounded by the dial deadline (client 3c1d2d8a). Held sources restored and verified. Nothing committed. One-command teardown (operator word only): dist/bench-20261127-p2/teardown-all.sh. PRIOR: 2026-11-27 23:00Z PHASE 2 LIVE (kept, billing): stack s5-20261127-2004-39c4 (AWS eu-north-1 + Nebius L40S worker + in-region client i-0ec693a882326dcf6) and raw vLLM benchraw-20261127-195737 (https://89.169.123.242:8765). Results (dist/bench-20261127-p2/run-bench-1): bench-llm COMPLETE n=110/arm: TTFT p50 direct 45.7 / proxied 107.9 ms (overhead p50 62.1, p95 84.9, p99 104.7; paired p50 60.6), tokens/s p50 111.7 direct / 110.0 proxied. bench-recycle COMPLETE n=30: echo hang-up->admitted p50 8.0 s, p95 9.3 s. bench-llm-recycle FAILED twice, no sample: (1) laptop slept during the 1 GB weights upload from the Mac; (2) resume: 30/31 sessions connect_error after exactly 10 s - pkg/loadtest streamDial caps response-header wait at min(10s, dial) while the gateway holds the request during the vLLM restart; 4 late-admitted sessions left unattributed usage -> reconciliation unclean. Fix needs a code change (user said no code changes; ask). Pinned load-tool sources are HELD (dist/bench-phase2-20261127/hold-sources.sh restore when done). One-command teardown: dist/bench-20261127-p2/teardown-all.sh (operator word only). PRIOR: 2026-11-27 PHASE 2 DIRECT ARM BUILT (offline, claude-b8f2bc4e; docs/verification/bench-phase2-prep-20261127.md sec 4): pkg/loadtest stream_timing (TTFT from request send, SSE events/s) + direct_stream_url paired pass (CompareDirectStream); raw_vllm.py + raw_container.py --mode vllm (boots the pre-pull bake image, pinned HF weights sha-checked, platform's exact vLLM command via llm_fixture.py + TLS on 8765); gpu_workers bench-llm (n=100, 128-token ignore_eos) + bench-llm-recycle (weights-present cold start, n=30); launcher lanes phase1/phase2 with --lane/--bake/--nebius-template. Tests: validation 590 pass/7 skip; localstack 198; go race loadtest/r7-client/cmd/sema-app pass. Second code review done (1 high + 5 medium + 3 low fixed: lane-aware client_up, first-read rate bias, platform-equal container profile/limits on raw, 120 sessions with 10 warm-up, raw 129-event smoke check, fail-fast health, attempt-1 pairing). Tests now validation 594/7 skip, localstack 199. No cloud, nothing committed. PRIOR: 2026-11-27 PHASE 2 PREP (offline, takeover claude-b8f2bc4e; docs/verification/bench-phase2-prep-20261127.md): Speaches fixture fixed (complete TurnDetection create_response=false; tolerates only the pinned prefix_padding_ms notice; validated vs pinned pydantic models); nebius_gpu_bake.py prepull_images (digest-pinned fixture runtimes, 120 GiB disk, receipt records image IDs) + provision-r7-gpu.sh pre-pull; bench-recycle lane (restart_after_session closed loop, n=30) wired into bench_launch/bench_observation as bench-echo,bench-recycle. Reviewed (2 high/4 medium fixed: recycle load budget allowance, offline worker-disk check, per-image pull bound, sudo env, prepulled_record). Tests: go race r7-client pass; validation 567 pass/7 skip; localstack 190 pass. No cloud, nothing committed. PRIOR: 2026-11-27 17:10Z: PLAN-23 PHASE 1 OVERHEAD MEASURED (docs/verification/bench-phase1-20261127.md). L40S/Stockholm, in-region client i-0db315995f81b4312, one paired load, n=100 per arm all ok, generator not bound, usage clean: matched-echo overhead p50 2.61 ms, p95 29.22, p99 29.13 (paired per-index p50 2.53). Bimodal: 92/100 pairs ~2.5 ms, 7/100 a constant ~40.9 ms platform echo (cause UNVERIFIED; delayed-ACK/Nagle suspected). Phase 1 still open: cold start distribution (1 sample: deploy-to-ready 110.6 s) and recycle. TORN DOWN 2026-11-27 (user, takeover session claude-b8f2bc4e): the user tore down staging stack s5-20261127-0211-14e8 (AWS eu-north-1 + Nebius worker + bench client) and raw container benchraw-20261127-020752 and stated they verified it. Agent readback: Nebius project-e00grpdppr00rfn67esey8 instance list and disk list both empty; AWS readback blocked (aws-mcp credentials expired) - AWS emptiness rests on the user's verification. Nothing committed. pkg/loadtest/timing.go is the NEW version (remote wss direct pass).",
+  "blocker": "None for Phase 1 overhead. Open: the 7% ~30 ms mode (diagnose per hop) and cold-start/recycle measurement.",
   "next_steps": [
-    "1. Read plan 23 (docs/plan/23-performance-benchmark.md), this state, and docs/verification/bench-raw-container-attempt1-20261126.md before anything.",
-    "2. Claim the fresh packet, then decide on the live raw container (deadline 02:49Z Nov 27): continue within the window (it is the direct arm), or reclaim it with raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only and re-provision fresh at Phase 1 time. Its endpoint for the freeze: ws://89.169.96.190:8765/echo.",
-    "3. Diagnose the offline blocker WITHOUT a paid run first: read how staging_suite.py role_startup treats a failed api bootstrap (the offline-wait loop may swallow the SSM error - the 'booting api' line printed but 'api booted' never did), and check the ACME path for the API hostname on the Stockholm stack. Sweep EVERY layer that keys on the GPU type before any re-freeze: the fleet catalog (built at boot from the nebius template), the org GPU-type limits (migration 0044), the controller placement logic, the nebius profile fields. On the failed attempt the controller made ZERO Nebius create attempts (verified from the audit) - find why before re-running.",
-    "4. Discipline the user requires (they are frustrated - do not skip): a reviewer pass on the exact diff that will run BEFORE any paid launch, plus an explicit delta list vs the last proven run; one attempt per diagnosis; never edit a pinned source after freezing (archive the plan and re-freeze); never add manual entries to active_resources (the suite registers itself); chain launch steps with && only.",
-    "5. When the Phase 1 run passes: benchmark.json lands in the run dir (direct-vs-proxied overhead p50/p95/p99 over n>=100, plus cold start and recycle if added to the bench lane). Then teardown-only the raw container, verify empty, record the numbers in plan 23, and proceed to Phase 2 (weights bake + TTFT) and Phase 3 (saturation/fault/economics) with fresh approvals."
+    "1. Teardown ONLY on the user's word: dist/bench-20261127-p2/teardown-all.sh (stack + client + worker + raw vLLM, then a Nebius label check). Retained bake image computeimage-e00n1kr88svd73pb62 kept unless told.",
+    "2. Diagnose per hop: the ~60 ms TTFT overhead (vs 2.6 ms echo) and the constant ~61 s vLLM recycle (agent recycle timeline on the worker).",
+    "3. Commit the Phase 2 work only when the user asks."
   ],
   "constraints": [
+    "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
     "Handover 2026-11-26 (operator): the agent stopped iterating and handed the Phase 1 offline blocker to a successor; do not blindly re-run.",
     "The H100 switch is a user decision (2026-11-26): L40S on-demand stock in eu-north1 is 0/8 (two NotEnoughResources schedule timeouts). Same-GPU on both arms preserves the fairness rule. Do not switch back without checking live capacity advice.",
     "The envelope/allowance never gate a run (user 2026-11-25/26): claim() no longer caps envelope or allowance; explicit per-run operator approval is the only cost gate.",
     "Credentials: ~/.sema-bench.env (user-held, mode 600, outside the repo) + the AWS bridge (aws login --profile w0-console). Source into launcher commands only; never print, copy, commit or move them into the repo. An in-repo env file is forbidden.",
     "Reviewer pass on the exact running diff + an explicit delta list vs the last proven run, BEFORE any paid launch. One attempt per diagnosis. Never edit a pinned source after freezing (archive the plan, re-freeze). Never add manual active_resources entries (the suite registers itself). Chain launch steps with && only.",
-    "The prior R7/R8 evidence index was pruned from this live list for size; the full history is preserved in immutable handovers 0a0a7a8f9a430d04c6bf314f, 36e98f90823994cbf3da7c84 and this session's packets."
+    "The prior R7/R8 evidence index was pruned from this live list for size; the full history is preserved in immutable handovers 0a0a7a8f9a430d04c6bf314f, 36e98f90823994cbf3da7c84 and this session's packets.",
+    "Launch long paid runners (bake, raw container) detached (Python subprocess start_new_session=True + PID file + kill -0 waiter): a session ending killed bake attempt a. macOS has no setsid; nohup does not help (runners trap SIGHUP).",
+    "User 2026-11-27: run each paid/stack step in a Claude Terminal-panel tab so the user can watch it (it also gives the suite its TTY). Keep the Mac awake: the artifact upload runs from the Mac (~22 min per deploy); sleep killed one upload.",
+    "The operator Mac's network once SNI-filtered *.tryproxima.xyz (TLS answered with 0xff bytes); symptom 'API answered in plain text / RECORD_LAYER_FAILURE'. Check with openssl s_client -servername before suspecting AWS.",
+    "Asset pack built-source provenance: hold the pack's pinned sources (dist/bench-phase2-20261127/hold-sources.sh hold) for any freeze/run/rerun, restore after; never edit pins."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -48,7 +51,7 @@
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
     "r7_active_prep": "Prior R7 and both R8 lanes have verified empty run inventory and no active registration.",
     "r7_final_pack": "dist/r7-assets-20261124-l40s-fix; pinned agent 75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8; source and artifact pins passed offline.",
-    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run \u2014 every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
+    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run — every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
     "r7_bake_result": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json; pass with verified cleanup. Retained L40S computeimage-e00k9dvcyk68azr8p8.",
     "r7_operator_launcher": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh; consumed suite plan 36cd8e49 and historical receipts; no repeat.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
@@ -65,17 +68,32 @@
     "bench_python_interpreters": "infra/validation/.venv/bin/python for freeze/validate/tests; /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 for the RUN chain - the bake needs its cryptography (the venv does not have it), and r8's launch-r8.sh used exactly this interpreter.",
     "bench_launch_chain": "Phase 1 run: tools/with-test-identity.sh <py311> tools/with_staging_auth.py --profile w0-console --expected-account 014498623375 --state-dir <packet>/shared-terminal-auth -- <py311> infra/validation/bench_launch.py --run --approve-costs --campaign <name> - all under script -q /dev/null (the suite and the launcher both require a TTY). Terraform gets credentials ONLY through the with_staging_auth bridge; a bare launch fails the apply with 'failed to refresh cached credentials'.",
     "bench_h100_assets": "H100 asset pack dist/bench-h100-assets-20261126/ (the R8 GPU pack with: the H100 profile from infra/worker-ami/gpu/h100.json, H100 fixture specs, AWS's global RDS trust bundle - 114 CAs). The H100 bake receipt: dist/bench-h100-bake-20261126/work-b/ (image computeimage-e00fs0w6xxwes1xx06, plan da83b12a...). The raw-container runner: infra/validation/raw_container.py (--out freeze / --authorize --approve-costs / --run --keep / --teardown-only). bench_launch.py pins GPU_TYPE=H100, BAKE=work-b, NEBIUS_TEMPLATE=dist/r7-session-20261124-h100-fast/nebius-r7-template.json, MAX_WALL_CLOCK 2h (the platform's own H100 guard).",
-    "bench_failure_history": "2026-11-26 attempt chain, each fixed and committed: (1) L40S NotEnoughResources x2 (0/8 eu-north1 stock) -> the user switched to H100; (2) the bake crash - cryptography missing in the venv -> use the py3.11 framework interpreter; (3) terraform 'failed to refresh cached credentials' -> the with_staging_auth bridge; (4) the suite guard vs the kept-alive raw container -> the same-owner filter (the status output has no kind); (5) run-bench work dirs must be fresh per attempt; (6) the RDS x509 unknown authority -> the global CA bundle. Commits 0ba83ca..00713f5. NOT yet diagnosed: the controller made zero Nebius create attempts on the H100 request (attempt 4's real blocker)."
+    "bench_failure_history": "2026-11-26 attempt chain, each fixed and committed: (1) L40S NotEnoughResources x2 (0/8 eu-north1 stock) -> the user switched to H100; (2) the bake crash - cryptography missing in the venv -> use the py3.11 framework interpreter; (3) terraform 'failed to refresh cached credentials' -> the with_staging_auth bridge; (4) the suite guard vs the kept-alive raw container -> the same-owner filter (the status output has no kind); (5) run-bench work dirs must be fresh per attempt; (6) the RDS x509 unknown authority -> the global CA bundle. Commits 0ba83ca..00713f5. (7) attempt 4 offline: API origin answered the TLS ClientHello in plain HTTP (RECORD_LAYER_FAILURE) from the operator Mac; bench-echo never started, hence zero Nebius creates. The wait is now bounded and self-diagnosing; the answering party is not yet identified.",
+    "phase2": {
+      "campaign": "dist/bench-20261127-p2 (plan-bench.json 5a08a441, p2.sh freeze|check|run|client-up|rerun|report|teardown, resume-llm-recycle.sh for one workload)",
+      "bake": "dist/bench-phase2-20261127/bake-plan.json (7150d1ce) + bake-work; generator generate-bake-plan.py; attempt a archived as bake-*-a",
+      "worker_template": "dist/bench-phase2-20261127/nebius-template.json (disk_gib 120)",
+      "raw_vllm": "dist/bench-phase2-20261127/raw-plan.json + raw-work (benchraw-20261127-195737)",
+      "load_clients": "dist/bench-load-client-20261127-p2 (80daa5c6, client-up) then -p2b (3c1d2d8a, http_stream header-wait fix; uploaded to the stack bucket bench/sema-app)",
+      "results": "dist/bench-20261127-p2/run-bench-1/{bench-llm,bench-recycle,bench-llm-recycle-resume-11ad0043}/benchmark.json"
+    }
   },
   "active_resources": [
     {
-      "id": "benchraw-20261126-184947",
+      "id": "benchraw-20261127-195737",
       "kind": "benchmark-raw-container",
-      "owner": "ses_dea16c45efferMsiX8eXWh7glE",
-      "deadline": "2026-11-27T02:49:50.313421+00:00",
-      "cleanup": "raw_container.py --plan dist/bench-raw-container-20261126/raw-plan-keep.json --work dist/bench-raw-container-20261126/run-keep --teardown-only; verify all-page listings empty.",
-      "cleanup_only": true,
-      "note": "Runner exited (keep-alive run passed). The H100 container is LIVE infra; the successor reclaims it with the cleanup command after Phase 1, or immediately if not continuing."
+      "owner": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "deadline": "2026-11-28T19:57:48.456765+00:00",
+      "cleanup": "Delete run=benchraw-20261127-195737 instance/disk/security-group in project-e00grpdppr00rfn67esey8 and verify all-page listings are empty."
+    },
+    {
+      "id": "ec2-run-s5-20261127-2004-39c4",
+      "kind": "aws",
+      "owner": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "run_id": "s5-20261127-2004-39c4",
+      "provider_ids": [],
+      "deadline": "2026-11-28T02:57:28.098510+00:00",
+      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261127-2004-39c4 or semaphore:cluster=s5-20261127-2004-39c4; verify tag listings are empty."
     }
   ],
   "safe_to_handoff": false,
@@ -94,8 +112,8 @@
     },
     {
       "path": "docs/verification/gpu-budget.json",
-      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate.",
-      "sha256": "38e98dd0c8d3d40fce6c57817ba0aacd80cf9afdf25226ec7b0821c44884c3c1"
+      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate. [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "6812c9f37d17aa976b2da584d06fe1d7a39150085734d2b20e45b354d09e0bed"
     },
     {
       "path": "dist/bench-probe-20261125/probe-plan.json",
@@ -114,8 +132,8 @@
     },
     {
       "path": "docs/plan/23-performance-benchmark.md",
-      "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next.",
-      "sha256": "d1fc126cf0bef0163382bdcd6ea8456a3e5bd8831f226a435a1de958f317132b"
+      "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next. [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "1305376532ee96afb978a2e75ea8ca06b8ff15e32668eacc6958acb3542d66fb"
     },
     {
       "path": "docs/plan/README.md",
@@ -139,18 +157,18 @@
     },
     {
       "path": "infra/validation/bench_observation.py",
-      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries, 4h ceiling (envelope deliberately not gated). Local, 8 tests.",
-      "sha256": "1bcb43417a9e1abae6a1eeb1c22429a459113b554a2d629ce59d7e4968f42642"
+      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries, 4h ceiling (envelope deliberately not gated). Local, 8 tests. [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "d239c3b767073474b957ebf5cbd0b63a6b9c5572421c136aaeda1f5eb320204f"
     },
     {
       "path": "infra/validation/bench_launch.py",
-      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin, budget(0).",
-      "sha256": "00281ea1983d95c61ae39b96960284f0972f41a6c11d72ef627e9c9f471bde52"
+      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin, budget(0). [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "66e65e0dcf350811e103e7fea35ad21efa38d51709457d5c5536d1eb5701f8be"
     },
     {
       "path": "infra/validation/tests/test_bench_observation.py",
-      "claim": "8 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, extra keys.",
-      "sha256": "aa1f9fe71467e367c502e435984aafd42aa2487f0bfc82f40ef12c4a72ebb15d"
+      "claim": "8 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, extra keys. [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "da11b8d27d8adf204b98cd28b671d035d027139f12f6a9a7b82d684fe4db49de"
     },
     {
       "path": "docs/verification/bench-launcher-20261125.md",
@@ -160,7 +178,7 @@
     {
       "path": "infra/localstack/tests/test_bench_echo.py",
       "claim": "3 pytest tests: bench-echo registration, matched_echo_ms extraction, simulated run writing benchmark.json with the overhead delta.",
-      "sha256": "03907dc97b5ef644f36deea121fa408cf3eefb097dae85b46af4d6c1db182e27"
+      "sha256": "9220f9c0c2100fff9b1e00ca147f64e57bd0f58b0f1a3b0782cc787eab43956d"
     },
     {
       "path": "docs/verification/bench-echo-workload-20261125.md",
@@ -169,8 +187,8 @@
     },
     {
       "path": "infra/validation/raw_container.py",
-      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Attempt 1 ran live: create accepted, NotEnoughResources after 5m21s, teardown verified empty.",
-      "sha256": "9bab92f058dddbcada08dca38db96ed68a1de645e94b0e08f3be7460c25dde57"
+      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Attempt 1 ran live: create accepted, NotEnoughResources after 5m21s, teardown verified empty. [Updated 2026-11-27 by the Phase 2 session.]",
+      "sha256": "2c48476de331a0ea387b6593fc86622863047d3402dc5190c27466d4720b73b0"
     },
     {
       "path": "infra/validation/r7_authorization.py",
@@ -201,6 +219,51 @@
       "path": "dist/bench-raw-container-20261126/raw-plan-keep.json",
       "claim": "Frozen kept-alive raw H100 container plan efc5501f67196984126eb1bfcbe1bdf4bfd15eaf03e5bca275858e1c4c9bc082; live at ws://89.169.96.190:8765/echo, teardown-only after Phase 1.",
       "sha256": "e11791525afdff0b9cf59fb67bdd3e8953d0d97ad4ae6660263d53ceef253f62"
+    },
+    {
+      "path": "docs/verification/bench-phase1-20261127.md",
+      "sha256": "2f1655cc8d02b84e1d550a286fcde25619062bc040c145b16475bd96782a44ce",
+      "claim": "Plan-23 Phase 1 overhead result (L40S, Stockholm, in-region client, paired n=100): p50 2.61 ms, p95 29.22, p99 29.13; bimodal 7% ~30 ms step; method and scope status. [Updated 2026-11-27 by the Phase 2 session.]"
+    },
+    {
+      "path": "docs/verification/bench-phase2-20261127.md",
+      "sha256": "62835d6d59841b9a9ede779c383b35166c10c93a2014b045fa7952a674cfd5c4",
+      "claim": "Plan-23 Phase 2 results (L40S, Stockholm): TTFT p50 45.7 direct / 107.9 platform (overhead 62 ms p50, undiagnosed); tokens/s 111.7/110.0; echo recycle p50 8.0 s; vLLM recycle p50 61.3 s (constant, cause unverified); deploy-to-ready 282/268/164 s; incidents."
+    },
+    {
+      "path": "docs/verification/bench-phase2-prep-20261127.md",
+      "sha256": "10d7874a467ec4105a89a86b2bd918d6193d33d05f1059e5b705eb92ab6a4e1c",
+      "claim": "Phase 2 build + two code reviews: Speaches fixture fix, bake prepull_images, bench-recycle/bench-llm/bench-llm-recycle, pkg/loadtest stream_timing + direct_stream_url, raw vLLM mode, launcher lanes phase1/phase2, timeouts (4 h window, 1 h upload)."
+    },
+    {
+      "path": "dist/bench-20261127-p2/delta-vs-run-bench-7.md",
+      "sha256": "e0ec26e846756ab5dc82eb3824c013e9dbad3d9b9f8dd3440b1ab8f55d61aa7a",
+      "claim": "Explicit delta list of the Phase 2 launch vs the last proven run (run-bench-7)."
+    },
+    {
+      "path": "dist/bench-20261127-p2/teardown-all.sh",
+      "sha256": "03531350808b9aefa5eaea4bf7e188fcb819e1454c2c2f19eaac22ed0667d5c7",
+      "claim": "One-command Phase 2 teardown: kept stack (AWS + worker + client), raw vLLM, independent Nebius label check; ALL CLEAR / NOT CLEAR."
+    },
+    {
+      "path": "dist/bench-phase2-20261127/bake-work/result.json",
+      "sha256": "b6a591913f5c0528fd83171234a3cfc2ce98653ab5fb96faaa1f154a493fc3c7",
+      "claim": "Pre-pull L40S bake b PASS: retained computeimage-e00n1kr88svd73pb62 (120 GiB min), vLLM + Speaches pre-pulled by digest, cleanup verified empty."
+    },
+    {
+      "path": "dist/bench-phase2-20261127/hold-sources.sh",
+      "sha256": "3f556e5ff678d20ec716ec5b7ddb5fd785a8fd7c2070fee14dde405a1fcf3b4d",
+      "claim": "Holds the asset pack's pinned load-tool/fixture sources (HEAD versions) during freeze/run so built-source provenance passes; restore verifies hashes."
+    },
+    {
+      "path": "infra/validation/raw_vllm.py",
+      "sha256": "24a3250be253321a3d048dde30cfc305ba7bc74a245f56116863fbaffa237393",
+      "claim": "Raw vLLM baseline: platform's exact command (llm_fixture.py), container profile and one-slot limits, pinned HF weights sha-checked, TLS on 8765, fail-fast health, 129-event smoke check."
+    },
+    {
+      "path": "pkg/loadtest/stream_direct.go",
+      "sha256": "ede95740447877b1b8bfb4dd7b41c1316fa296125c3074db700ec8bce6b3550e",
+      "claim": "SSE counter (first-read events excluded from rate), CompareDirectStream paired TTFT by index on first attempts."
     }
   ]
 }

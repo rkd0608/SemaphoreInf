@@ -381,3 +381,59 @@ def test_arrival_order_treats_near_simultaneous_requests_as_ties():
     assert workloads.served_in_arrival_order(
         [row("33.000000", "34.000000"), row("35.000000", "36.000000")]
     )
+
+
+
+def test_a_non_tls_answer_on_the_api_port_is_not_an_outage():
+    """run-bench-4 (2026-11-26): plain HTTP on 443 read as offline for 70 paid minutes."""
+    assert resilience.edge_protocol_error("[SSL: RECORD_LAYER_FAILURE] record layer failure")
+    assert resilience.edge_protocol_error("[SSL: WRONG_VERSION_NUMBER] wrong version number")
+    assert resilience.edge_protocol_error("[SSL: HTTP_REQUEST] http request")
+    for transient in (
+        "API unreachable: <urlopen error [Errno 8] nodename nor servname provided>",
+        "AWS unreachable",
+        "AWS credentials expired",
+        "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol",
+        # A captive portal, VPN reconnect or skewed clock: keep the ordinary wait.
+        "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch",
+        "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] ssl/tls alert handshake failure",
+        "the server said: The plain HTTP request was sent to HTTPS port",
+    ):
+        assert not resilience.edge_protocol_error(transient)
+
+
+def test_the_patterns_never_read_the_untrusted_probe_output():
+    text = "API reachable?" + resilience.EDGE_PROBE_MARK + " NOT TLS: b'RECORD_LAYER_FAILURE'"
+    assert not resilience.edge_protocol_error(text)
+
+
+def test_wait_until_online_stops_after_two_minutes_of_plain_text_answers():
+    waits = []
+    reason = (
+        "API answered in plain text: [SSL: RECORD_LAYER_FAILURE] record layer failure"
+        + resilience.EDGE_PROBE_MARK
+        + " x"
+    )
+    with pytest.raises(resilience.EdgeMisbehaving, match="not in TLS") as stopped:
+        resilience.wait_until_online(
+            lambda: reason, seconds_left=lambda: 3600, log=lambda _l: None, pause=waits.append
+        )
+    # 5+10+20+40+60 s: long enough to ride out a blip, far short of the hour left. The
+    # caller's OfflineTooLong handling (stop and tear down) still applies.
+    assert waits == [5, 10, 20, 40, 60]
+    assert sum(waits) >= resilience.EDGE_PROTOCOL_WINDOW_S
+    assert isinstance(stopped.value, resilience.OfflineTooLong)
+    assert "edge probe: x" in str(stopped.value)
+
+
+def test_an_interleaved_outage_resets_the_plain_text_window():
+    edge = "API answered in plain text: [SSL: RECORD_LAYER_FAILURE] record layer failure"
+    # Backoff is at its 60 s cap after the outage: two more answers stay under the window.
+    reasons = iter([edge] * 5 + ["AWS unreachable"] + [edge] * 2 + [None])
+    waited = resilience.wait_until_online(
+        lambda: next(reasons),
+        seconds_left=lambda: 3600,
+        log=lambda _l: None,
+        pause=lambda _s: None,
+    )
+    assert waited >= 0

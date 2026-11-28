@@ -201,7 +201,10 @@ def echo_lifecycle(run):
 
     run.fixture = "gpu_echo"
     run.deploy(
-        warm=1, max_replicas=1, recycle="restart_after_session", placement=["nebius"],
+        warm=1,
+        max_replicas=1,
+        recycle="restart_after_session",
+        placement=["nebius"],
         wait_timeout_s=1800,
     )
     reader = reader_for(run)
@@ -410,11 +413,7 @@ def settle_probe(run, reader, session_id):
 def matched_echo_ms(report_path):
     """Extract each served session's matched echo latency (ms) from a load report."""
     report = json.loads(Path(report_path).read_text())
-    return [
-        (session.get("timing") or {}).get("matched_echo_ms")
-        for session in report.get("sessions", [])
-        if session.get("outcome") == "ok"
-    ]
+    return matched_echo_ms_of(report.get("sessions", []))
 
 
 def raw_endpoint(run):
@@ -424,31 +423,310 @@ def raw_endpoint(run):
     platform, reachable directly) to get the "no platform" baseline; its endpoint is
     pinned at freeze time in inputs["benchmark"]["raw_endpoint"].
     """
-    return run.stack.runner.inputs["benchmark"]["raw_endpoint"]
+    # The in-region client records the LIVE raw container (it may have been re-provisioned,
+    # e.g. to serve wss, since the freeze); fall back to the frozen endpoint.
+    client = getattr(run.stack, "load_client", lambda: None)() or {}
+    return client.get("raw_endpoint") or run.stack.runner.inputs["benchmark"]["raw_endpoint"]
 
 
 def bench_echo(run):
     """Plan-23 Phase 1: direct vs through-gateway echo overhead, n>=100 per arm."""
     from benchmark import direct_vs_proxied, write_benchmark
 
+    # Plan-23 fairness rule 1: the load client is in-region, never the operator's Mac. Refuse
+    # before deploying anything, so no number is ever measured from the wrong place.
+    if getattr(run.stack, "load_client", lambda: None)() is None:
+        raise RuntimeError(
+            "bench-echo needs the in-region load client (plan 23 rule 1); add it to the kept "
+            "stack with bench_launch.py --client-up, then --rerun"
+        )
     run.fixture = "gpu_echo"
     run.deploy(warm=1, max_replicas=1, placement=["nebius"], wait_timeout_s=1800)
     run.begin()
-    proxied = run.load(
-        "proxied", sessions=100, concurrency=1, session_seconds=2, dial_timeout_s=120
-    )
-    direct = run.load(
-        "direct",
-        sessions=100,
+    # One paired load (pkg/loadtest CompareDirectWebSocket): the platform pass, then the SAME
+    # seeded schedule against the raw container with no credential, grant, session ID or usage
+    # reconciliation - a bare app cannot speak the platform session contract (run-bench-6).
+    # A seeded fixed profile spaces arrivals wider than a session, so none is generator-limited.
+    paired = run.load(
+        "paired",
+        sessions=BENCH_SESSIONS,
         concurrency=1,
-        session_seconds=2,
+        session_seconds=BENCH_SESSION_S,
         dial_timeout_s=120,
-        gateway_url=raw_endpoint(run),
+        arrival_interval_ms=BENCH_ARRIVAL_MS,
+        profile={"arrival": "fixed", "seed": BENCH_SEED},
+        direct_websocket_url=raw_endpoint(run),
     )
     run.end()
-    summary = direct_vs_proxied(matched_echo_ms(direct), matched_echo_ms(proxied))
+    report = json.loads(Path(paired).read_text())
+    comparison = report.get("direct_websocket")
+    if not comparison:
+        raise ValueError("the load report has no direct_websocket comparison (client too old?)")
+    if comparison.get("generator_bound"):
+        raise ValueError("the load generator was bound; the paired comparison is not valid")
+    summary = direct_vs_proxied(
+        matched_echo_ms_of(comparison.get("direct_sessions", [])), matched_echo_ms(paired)
+    )
+    summary["paired"] = {
+        "expected_pairs": comparison.get("expected_pairs"),
+        "platform_minus_direct_echo_ms": comparison.get("platform_minus_direct_echo_ms"),
+        "direct_endpoint": raw_endpoint(run),
+        "load_binary_sha256": (getattr(run.stack, "load_client", lambda: None)() or {}).get(
+            "load_binary_sha256"
+        ),
+    }
     write_benchmark(run.dir / "benchmark.json", summary)
     run.outcome["benchmark"] = summary
+
+
+BENCH_SESSIONS = 100
+BENCH_SESSION_S = 2
+# Wider than one session's slot hold (2 s service + dial + close: max 2.29 s in-region on
+# run-bench-6) with margin, at concurrency 1: an overlap marks the pass generator-bound.
+BENCH_ARRIVAL_MS = 4500
+BENCH_SEED = 23
+
+
+def matched_echo_ms_of(sessions):
+    """Each served session's matched echo latency (ms) from a list of load results."""
+    values = [
+        (session.get("timing") or {}).get("matched_echo_ms")
+        for session in sessions
+        if session.get("outcome") == "ok"
+    ]
+    # A served session without a matched echo is a missing sample, not a zero.
+    return [value for value in values if value is not None]
+
+
+# The first session follows deploy; each later one starts when the previous hangs up.
+RECYCLE_SESSIONS = 31
+RECYCLE_MIN_SAMPLES = 30
+# A restart replaces the container and re-runs the GPU baseline check before readmission.
+RECYCLE_DIAL_TIMEOUT_S = 300
+# Generator budget per session for the restart it waits on. Recycles slower than this on
+# average stop the load: a finding, since plan 23 targets about 1 s.
+RECYCLE_ALLOWANCE_S = 90
+
+
+def recycle_wait_ms(path):
+    """Return (first session's admission wait, later sessions' hang-up -> admitted waits)."""
+    report = json.loads(Path(path).read_text())
+    sessions = sorted(report.get("sessions", []), key=lambda s: s["index"])
+    failed = [s["index"] for s in sessions if s.get("outcome") != "ok"]
+    if failed:
+        raise ValueError(f"recycle load has failed sessions {failed}; report them, not a gap")
+    waits = [s["queue_wait_ms"] for s in sessions]
+    if not waits:
+        raise ValueError("recycle load served no sessions")
+    return waits[0], waits[1:]
+
+
+def require_client(run, name):
+    """Plan-23 fairness rule 1: measure only from the in-region client, never this Mac."""
+    client = getattr(run.stack, "load_client", lambda: None)()
+    if client is None:
+        raise RuntimeError(
+            f"{name} needs the in-region load client (plan 23 rule 1); add it to the kept "
+            "stack with bench_launch.py --client-up, then --rerun"
+        )
+    return client
+
+
+def recycle_lane(run, *, name, fixture, allowance_s, dial_timeout_s, session_s, **load_extra):
+    """Hang-up -> next admitted session under restart_after_session, n>=30.
+
+    A closed loop (concurrency 1, no arrival schedule) starts each session the moment the
+    previous one hangs up, so its queue wait is the recycle (restart + GPU baseline check)
+    plus admission. For a model app that restart reloads weights already on disk, so the
+    same number is its weights-present cold start.
+    """
+    from benchmark import require_minimum, rounded, write_benchmark
+    from report import percentiles
+
+    client = require_client(run, name)
+    run.fixture = fixture
+    run.deploy(
+        warm=1,
+        max_replicas=1,
+        placement=["nebius"],
+        wait_timeout_s=1800,
+        recycle="restart_after_session",
+        **({"startup_timeout_s": LLM_STARTUP_TIMEOUT_S} if fixture == "http_llm" else {}),
+    )
+    run.begin()
+    path = run.load(
+        "recycle",
+        sessions=RECYCLE_SESSIONS,
+        concurrency=1,
+        session_seconds=session_s,
+        dial_timeout_s=dial_timeout_s,
+        per_session_allowance_s=allowance_s,
+        **load_extra,
+    )
+    run.end()
+    first, waits = recycle_wait_ms(path)
+    distribution = percentiles(waits)
+    require_minimum(distribution, arm="recycle", minimum_samples=RECYCLE_MIN_SAMPLES)
+    summary = {
+        "recycle_hangup_to_admitted_ms": rounded(distribution),
+        "first_session_admission_ms": first,
+        "recycle_policy": "restart_after_session",
+        "fixture": fixture,
+        "minimum_samples": RECYCLE_MIN_SAMPLES,
+        "load_binary_sha256": client.get("load_binary_sha256"),
+    }
+    write_benchmark(run.dir / "benchmark.json", summary)
+    run.outcome["benchmark"] = summary
+
+
+def bench_recycle(run):
+    """Plan-23 Phase 1: the echo app's recycle, n>=30."""
+    recycle_lane(
+        run,
+        name="bench-recycle",
+        fixture="gpu_echo",
+        allowance_s=RECYCLE_ALLOWANCE_S,
+        dial_timeout_s=RECYCLE_DIAL_TIMEOUT_S,
+        session_s=BENCH_SESSION_S,
+    )
+
+
+# Phase 2: the HTTP LLM fixture (vLLM, Qwen2.5-0.5B) streamed over the platform and raw.
+# The first LLM_WARMUP indices of each arm are unmeasured (first-request lazy init and the
+# prefix cache); the rest leave slack over the n>=100 floor for a failed session.
+LLM_WARMUP = 10
+LLM_SESSIONS = 120
+LLM_MAX_TOKENS = 128
+# A whole 128-token answer streams in about a second on L40S; this bounds one session.
+LLM_SESSION_S = 30
+# Wider than one session at concurrency 1, so each request meets an idle server.
+LLM_ARRIVAL_MS = 5000
+# The baked image holds the runtime; the margin covers an un-reused layer pull.
+LLM_STARTUP_TIMEOUT_S = 1200
+LLM_RECYCLE_ALLOWANCE_S = 180
+LLM_RECYCLE_DIAL_TIMEOUT_S = 600
+
+
+def llm_probe():
+    """One greedy streamed completion of a fixed length: comparable TTFT and token rate.
+
+    The request is llm_fixture.BENCH_REQUEST, the one the raw container's smoke check proved
+    streams exactly LLM_MAX_TOKENS events (ignore_eos), so events per second is tokens/s.
+    """
+    import llm_fixture  # infra/validation, on the suite's path
+
+    if llm_fixture.BENCH_MAX_TOKENS != LLM_MAX_TOKENS:
+        raise ValueError("the bench request and the collector disagree on the answer length")
+    return {
+        "request": {"text": json.dumps(llm_fixture.BENCH_REQUEST)},
+        "first_media": {"text_contains": '"text"'},
+        "max_gap_ms": 2000,
+        "stream_timing": True,
+    }
+
+
+def measured(sessions):
+    """Served first attempts after the warm-up, by index."""
+    return {
+        s["index"]: s
+        for s in sessions
+        if s.get("outcome") == "ok" and s.get("attempt", 1) == 1 and s["index"] >= LLM_WARMUP
+    }
+
+
+def stream_samples(sessions, field):
+    """A stream timing field from measured sessions, refusing any answer of the wrong length."""
+    values = []
+    for session in measured(sessions).values():
+        timing = session.get("timing") or {}
+        if timing.get("stream_events") != LLM_MAX_TOKENS:
+            raise ValueError(
+                f"session {session.get('index')} streamed {timing.get('stream_events')} "
+                f"events, not {LLM_MAX_TOKENS} tokens; the comparison needs equal answers"
+            )
+        if timing.get(field) is not None:
+            values.append(timing[field])
+    return values
+
+
+def bench_llm(run):
+    """Plan-23 Phase 2: TTFT and tokens/s, warm platform replica vs raw vLLM, n>=100."""
+    from benchmark import direct_vs_proxied, require_minimum, rounded, write_benchmark
+    from report import percentiles
+
+    client = require_client(run, "bench-llm")
+    run.kind, run.fixture = "http_stream", "http_llm"
+    run.deploy(
+        warm=1,
+        max_replicas=1,
+        placement=["nebius"],
+        startup_timeout_s=LLM_STARTUP_TIMEOUT_S,
+        wait_timeout_s=1800,
+        recycle="reuse",
+    )
+    run.begin()
+    paired = run.load(
+        "paired",
+        sessions=LLM_SESSIONS,
+        concurrency=1,
+        session_seconds=LLM_SESSION_S,
+        dial_timeout_s=120,
+        arrival_interval_ms=LLM_ARRIVAL_MS,
+        probe=llm_probe(),
+        direct_stream_url=raw_endpoint(run),
+    )
+    run.end()
+    report = json.loads(Path(paired).read_text())
+    comparison = report.get("direct_stream")
+    if not comparison:
+        raise ValueError("the load report has no direct_stream comparison (client too old?)")
+    if comparison.get("generator_bound"):
+        raise ValueError("the load generator was bound; the paired comparison is not valid")
+    platform, direct = report.get("sessions", []), comparison.get("direct_sessions", [])
+    ttft = direct_vs_proxied(stream_samples(direct, "ttft_ms"), stream_samples(platform, "ttft_ms"))
+    rates = {}
+    for arm, sessions in (("direct", direct), ("proxied", platform)):
+        distribution = percentiles(stream_samples(sessions, "stream_events_per_s"))
+        require_minimum(distribution, arm=arm, minimum_samples=ttft["minimum_samples"])
+        rates[arm] = rounded(distribution)
+    platform_by, direct_by = measured(platform), measured(direct)
+    pairs = [
+        platform_by[i]["timing"]["ttft_ms"] - direct_by[i]["timing"]["ttft_ms"]
+        for i in sorted(platform_by.keys() & direct_by.keys())
+    ]
+    summary = {
+        "direct_ttft_ms": ttft["direct_ms"],
+        "proxied_ttft_ms": ttft["proxied_ms"],
+        "ttft_overhead_ms": ttft["overhead_ms"],
+        "direct_tokens_per_s": rates["direct"],
+        "proxied_tokens_per_s": rates["proxied"],
+        "minimum_samples": ttft["minimum_samples"],
+        "max_tokens": LLM_MAX_TOKENS,
+        "warmup_sessions": LLM_WARMUP,
+        "paired": {
+            "expected_pairs": comparison.get("expected_pairs"),
+            "platform_minus_direct_ttft_ms": rounded(percentiles(pairs)) if pairs else None,
+            "direct_endpoint": raw_endpoint(run),
+        },
+        "deploy_to_ready_s": run.outcome["steps"].get("deploy", {}).get("deploy_to_ready_s"),
+        "load_binary_sha256": client.get("load_binary_sha256"),
+    }
+    write_benchmark(run.dir / "benchmark.json", summary)
+    run.outcome["benchmark"] = summary
+
+
+def bench_llm_recycle(run):
+    """Plan-23 Phase 2: vLLM restart with weights on disk (weights-present cold start), n>=30."""
+    run.kind = "http_stream"
+    recycle_lane(
+        run,
+        name="bench-llm-recycle",
+        fixture="http_llm",
+        allowance_s=LLM_RECYCLE_ALLOWANCE_S,
+        dial_timeout_s=LLM_RECYCLE_DIAL_TIMEOUT_S,
+        session_s=LLM_SESSION_S,
+        probe=llm_probe(),
+    )
 
 
 GPU_WORKLOADS = {
@@ -456,4 +734,7 @@ GPU_WORKLOADS = {
     "gpu-speaches": speech,
     "gpu-http-llm": http_llm,
     "bench-echo": bench_echo,
+    "bench-recycle": bench_recycle,
+    "bench-llm": bench_llm,
+    "bench-llm-recycle": bench_llm_recycle,
 }

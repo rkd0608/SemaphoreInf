@@ -80,3 +80,78 @@ def test_cleanup_failure_never_becomes_verified_even_if_a_later_read_succeeds():
         inventory(
             lambda *args: {"items": [], "next_page_token": "more"}, "project", "run", "instance"
         )
+
+
+# Plan-23 Phase 2: the bake may pre-pull the pinned fixture runtime images so a worker's
+# startup pull finds every layer already present (the mirror carries the same manifest digest).
+from nebius_gpu_bake import (  # noqa: E402
+    PREPULL_DISK_GIB,
+    bake_disk_gib,
+    prepull_images,
+    prepulled_record,
+    provision_command,
+    provision_timeout_s,
+)
+
+MODELS = {
+    "speaches": {"image": "ghcr.io/speaches-ai/speaches@sha256:" + "a" * 64},
+    "http_llm": {"image": "docker.io/vllm/vllm-openai@sha256:" + "b" * 64},
+}
+LLM = MODELS["http_llm"]["image"]
+STT = MODELS["speaches"]["image"]
+
+
+def test_prepull_is_optional_and_keeps_the_original_disk():
+    assert prepull_images({}, MODELS) == []
+    assert bake_disk_gib([]) == 60
+    assert bake_disk_gib([LLM]) == PREPULL_DISK_GIB > 60
+
+
+@pytest.mark.parametrize(
+    "images",
+    [
+        ["docker.io/vllm/vllm-openai:latest"],
+        ["docker.io/vllm/vllm-openai@sha256:" + "c" * 64],
+        [LLM, LLM],
+        [LLM + "; rm -rf /"],
+        "docker.io/vllm/vllm-openai@sha256:" + "b" * 64,
+        [LLM, STT, LLM.replace("b", "d"), STT.replace("a", "e"), LLM.replace("b", "f")],
+    ],
+)
+def test_prepull_refuses_unpinned_foreign_duplicate_or_unsafe_refs(images):
+    with pytest.raises(ValueError, match="prepull"):
+        prepull_images({"prepull_images": images}, MODELS)
+
+
+def test_prepull_accepts_pinned_fixture_images_in_plan_order():
+    assert prepull_images({"prepull_images": [LLM, STT]}, MODELS) == [LLM, STT]
+
+
+def test_provision_command_passes_images_quoted_and_extends_the_bound():
+    plain = provision_command("check", [])
+    assert plain == "check && sudo bash /tmp/r7-build/provision-r7-gpu.sh"
+    command = provision_command("check", [LLM, STT])
+    assert command == (
+        "check && sudo env R7_PREPULL_IMAGES='" + LLM + " " + STT + "' "
+        "bash /tmp/r7-build/provision-r7-gpu.sh"
+    )
+    # Each image gets its own pull window (the script bounds each pull separately).
+    assert provision_timeout_s([]) == 2400
+    assert provision_timeout_s([LLM, STT]) - provision_timeout_s([LLM]) == (
+        provision_timeout_s([LLM]) - 2400
+    ) > 0
+
+
+def test_prepulled_record_pairs_each_ref_with_its_id_and_repo_digest():
+    out = "sha256:" + "1" * 64 + " vllm/vllm-openai@sha256:" + "b" * 64 + "\n"
+    out += "sha256:" + "2" * 64 + " ghcr.io/speaches-ai/speaches@sha256:" + "a" * 64 + "\n"
+    record = prepulled_record([LLM, STT], out)
+    assert record[LLM] == {
+        "id": "sha256:" + "1" * 64,
+        "repo_digest": "vllm/vllm-openai@sha256:" + "b" * 64,
+    }
+    for bad in ("", "warning: x\n" + out, out.replace("sha256:" + "1" * 64, "abc")):
+        with pytest.raises(RuntimeError, match="prepulled"):
+            prepulled_record([LLM, STT], bad)
+    with pytest.raises(RuntimeError, match="prepulled"):
+        prepulled_record([LLM], out.replace("b" * 64, "c" * 64).splitlines()[0])

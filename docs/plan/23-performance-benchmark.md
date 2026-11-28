@@ -139,7 +139,38 @@ it per model per region).
   Finland — the gateway (not the client) is the dominant hop; region + instance types +
   vCPU budgets are now config-driven (`freeze-config` topology block).
 
-## 10. Current status (2026-11-25)
+## 10. Current status
+
+**2026-11-27 — Phase 2 measured** ([evidence](../verification/bench-phase2-20261127.md)). L40S,
+Stockholm, in-region client, the same vLLM image, command, limits and weights on both arms.
+- **TTFT:** p50 45.7 ms direct vs 107.9 ms through the platform. The overhead is p50 62 ms,
+  p95 85 ms. It is undiagnosed: HTTP TTFT includes a per-request admission.
+- **Tokens/s:** 111.7 vs 110.0, unchanged.
+- **Echo recycle:** hang-up to admitted, p50 8.0 s.
+- **vLLM recycle** (weights present): p50 61.3 s, and nearly constant, so suspect a fixed wait.
+- **Deploy to ready:** 282 s and 268 s for vLLM, 164 s for echo.
+
+Open: a per-hop TTFT breakdown, the cause of the constant ~61 s recycle, and an in-region
+weights upload.
+
+**2026-11-27 — Phase 2 prep started (offline)** ([evidence](../verification/bench-phase2-prep-20261127.md)).
+The Phase 1 stack is torn down (user-verified). Speaches fixture fixed: the pinned 0.8.1 rejects
+`turn_detection: null`, so it now sends a complete `TurnDetection` with `create_response=false`.
+The GPU bake can pre-pull the pinned vLLM/Speaches runtime images (120 GiB disk) so the 11.5 GB
+LLM pull no longer runs inside the 600 s startup limit. New `bench-recycle` lane: a
+closed-loop `restart_after_session` load gives hang-up → admitted, n=30. Phase 1 echo never
+recycled (`reuse`). Remaining Phase 1 items fold into the next paid launch. Still to build: a
+direct HTTP arm in `pkg/loadtest`, a vLLM raw container, `bench-llm`, and the frozen bake and
+campaign.
+
+**2026-11-27 — Phase 1 overhead measured** ([evidence](../verification/bench-phase1-20261127.md)).
+L40S, Stockholm, in-region client, one paired load (n=100 per arm, all ok, generator not bound):
+matched-echo overhead p50 **2.6 ms**, p95 29.2 ms, p99 29.1 ms. Bimodal: 92% of pairs ≈ 2.5 ms,
+7% carry a constant ≈ 30 ms step (cause unverified; suspected delayed-ACK/Nagle on one hop).
+Still open in Phase 1: cold start as a distribution (one sample: deploy-to-ready 110.6 s) and
+recycle. Phase 2 (weights bake + TTFT) and Phase 3 need fresh approvals.
+
+### Earlier status (2026-11-25)
 
 - **Step 0 (CPU probe) is superseded, not completed.** The packet
   (`dist/bench-probe-20261125/`) ran but the VM never booted: Nebius eu-north1

@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+import llm_fixture
 from ec2_run import ROOT
 from staging_boot import digest
 from staging_pack import go_build
@@ -83,34 +84,12 @@ def fixture_specs(sources, gpu_type="L40S"):
         **common,
         "name": "r7-http-llm",
         "image": MODELS["http_llm"]["image"],
-        "command": [
-            "python3",
-            "-m",
-            "vllm.entrypoints.openai.api_server",
-            "--model",
-            "/semaphore/artifacts/model",
-            "--served-model-name",
-            "r7",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "8000",
-            "--enforce-eager",
-            "--gpu-memory-utilization",
-            "0.30",
-            "--disable-log-requests",
-        ],
+        "command": list(llm_fixture.COMMAND),
         "protocol": "http_stream",
         "path": "/v1/completions",
-        "port": 8000,
+        "port": llm_fixture.SERVE_PORT,
         "health": {"path": "/health", "startup_timeout_s": 600},
-        "env": [
-            "HF_HUB_OFFLINE=1",
-            "TRANSFORMERS_OFFLINE=1",
-            "VLLM_NO_USAGE_STATS=1",
-            "DO_NOT_TRACK=1",
-            "HF_HOME=/tmp/hf",
-        ],
+        "env": list(llm_fixture.ENV),
     }
     specs = {"gpu_echo": gpu, "speaches": speech, "http_llm": llm}
     for key, spec in specs.items():

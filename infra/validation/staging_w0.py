@@ -573,9 +573,12 @@ class StagingRun(Run):
         teardown. The service-account key is read into memory and travels only in the run's
         SecureString.
         """
-        expires_at = datetime.now(UTC) + timedelta(
-            seconds=max(60, self.deadline - time.monotonic())
+        # A kept stack (suite --keep) outlives the run window for operator reruns, so its key
+        # gets the kept lifetime; teardown still deletes it and verifies it gone.
+        lifetime = getattr(self, "kept_key_lifetime_s", None) or max(
+            60, self.deadline - time.monotonic()
         )
+        expires_at = datetime.now(UTC) + timedelta(seconds=lifetime)
 
         def save(state):
             self.nebius_state_path.write_text(json.dumps(state))
@@ -1077,6 +1080,11 @@ class StagingRun(Run):
         # Terminate out-of-Terraform workers and check cluster-tagged children.
         parameters = [f"/semaphore/{self.run_id}/{name}" for name in PARAMETERS]
         errors = []
+        # The plan-23 load client is its own Terraform root inside this VPC: remove it first,
+        # or its security group blocks the staging destroy.
+        import bench_client
+
+        errors.extend(bench_client.down(self.work))
         try:
             self.aws("ssm", "delete-parameters", "--names", *parameters)
         except Exception:

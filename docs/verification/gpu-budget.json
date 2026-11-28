@@ -1563,6 +1563,60 @@
       "purpose": "One eu-north1 H100 raw echo container including verified-empty cleanup.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261126/run-keep"
+    },
+    {
+      "id": "2256152ef7be4302a22a0866c096378f",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "fdd3dc8ffa03b938c4df6ba745fbea62e281728ea7d26b547fb31304733034c1",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261127/run-keep"
+    },
+    {
+      "id": "a7b96422c0ba4ef98b77ae742e1a4e19",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "3c6efd28acf08ff25759946fa0bcd9ed79914155e8261b3c790ede3a711cebf1",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261127-tls/run-keep"
+    },
+    {
+      "id": "21b6fab19aa8457daedff7f5ea2e2de3",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "a8c34f3f1ff1ad455ab6672789337a2ef3a29f5c2c4825d19b01ef2d9551f364",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-raw-container-20261127-tls2/run-keep"
+    },
+    {
+      "id": "e06900d7fb79487e81087cab94673ab9",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "8b2c778e61c95327c55dab4a18ed6aef2ef754279abc2e197487b7c6415f2734",
+      "purpose": "One eu-north1 L40S worker-image bake with the vLLM and Speaches runtimes pre-pulled, real-device preflight and verified cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-phase2-20261127/bake-work"
+    },
+    {
+      "id": "48f6f8735f5049e4a71f2bfd50eec00e",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "7150d1cee8576629d42d3f5eddc84bc60eb2d3b95af59ba9a7e5aa64d3e8eab0",
+      "purpose": "One eu-north1 L40S worker-image bake with the vLLM and Speaches runtimes pre-pulled, real-device preflight and verified cleanup (retry b).",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-phase2-20261127/bake-work"
+    },
+    {
+      "id": "8e7ff2d661b54736b59e8e3bf192c87f",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "3f2a53571db045c73a7f5c0e739af519ac48621b4cd7e4c4109c8145682c6723",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-phase2-20261127/raw-work"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3577,6 +3631,94 @@
       "source_chat": "ses_dea16c45efferMsiX8eXWh7glE",
       "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
       "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "4b4ff469edd938e14fd610ced474c335b0c2637b7ace8b6e47dc924ab4a3086a": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "claude-daf038c2-b3e5-4cf5-b156-1146db869502",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "fdd3dc8ffa03b938c4df6ba745fbea62e281728ea7d26b547fb31304733034c1": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-27T00:03:48+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "2256152ef7be4302a22a0866c096378f"
+    },
+    "ab219d8a4cf9a964c53a972da67c93a86a2a9afb0953f59fd80e473373225c7e": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "claude-daf038c2-b3e5-4cf5-b156-1146db869502",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "3c6efd28acf08ff25759946fa0bcd9ed79914155e8261b3c790ede3a711cebf1": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-27T00:49:58+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "a7b96422c0ba4ef98b77ae742e1a4e19"
+    },
+    "a8c34f3f1ff1ad455ab6672789337a2ef3a29f5c2c4825d19b01ef2d9551f364": {
+      "source_chat": "operator-terminal",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-27T02:07:53+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "21b6fab19aa8457daedff7f5ea2e2de3"
+    },
+    "b862b451faee8f7b0fd8f1fe07118774a6922c990c6ee1a7b1dd0ae54573c642": {
+      "campaign": "bench-20261126",
+      "lane": "bench-echo",
+      "source_chat": "claude-daf038c2-b3e5-4cf5-b156-1146db869502",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One four-hour bench Phase 1 lane including teardown",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "8b2c778e61c95327c55dab4a18ed6aef2ef754279abc2e197487b7c6415f2734": {
+      "source_chat": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "user_instruction": "User in chat 2026-11-27: 'ok sure start it' - start the plan-23 Phase 2 paid sequence (pre-pull bake, 120 GiB worker template, raw vLLM container, phase2 lane); keep the stack up and tear down only when told.",
+      "scope": "One eu-north1 L40S worker-image bake with the vLLM and Speaches runtimes pre-pulled, real-device preflight and verified cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "e06900d7fb79487e81087cab94673ab9"
+    },
+    "7150d1cee8576629d42d3f5eddc84bc60eb2d3b95af59ba9a7e5aa64d3e8eab0": {
+      "source_chat": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "user_instruction": "User in chat 2026-11-27: 'ok sure start it' then 'continue' after attempt a (plan 8b2c778e) was killed when the Claude session ended mid-bake; cleanup verified empty. Retry once, detached from the session.",
+      "scope": "One eu-north1 L40S worker-image bake with the vLLM and Speaches runtimes pre-pulled, real-device preflight and verified cleanup (retry b).",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "48f6f8735f5049e4a71f2bfd50eec00e"
+    },
+    "3f2a53571db045c73a7f5c0e739af519ac48621b4cd7e4c4109c8145682c6723": {
+      "source_chat": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-27T19:57:37+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "8e7ff2d661b54736b59e8e3bf192c87f"
+    },
+    "5a08a44147f2bca3b76194e1a788907b19eedf8c311f95d9eb601c3d81c6b4c0": {
+      "campaign": "bench-20261127-p2",
+      "lane": "phase2",
+      "source_chat": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One bench phase2 lane (bench-llm, bench-recycle, bench-llm-recycle) and its kept stack",
       "maximum_attempts": 1,
       "no_retries": true,
       "envelope_usd": 0

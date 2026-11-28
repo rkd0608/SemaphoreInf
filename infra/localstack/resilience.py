@@ -47,6 +47,35 @@ class OfflineTooLong(Exception):
     """The network or credentials did not come back before the run had to stop."""
 
 
+# TLS failures where a peer DID answer the ClientHello, but not in TLS: plain HTTP on 443
+# (OpenSSL 3.2+ reports RECORD_LAYER_FAILURE, older ones WRONG_VERSION_NUMBER or
+# HTTP_REQUEST). Waiting does not fix these: bench attempt run-bench-4 (2026-11-26) waited
+# 70 paid minutes on RECORD_LAYER_FAILURE. Certificate and alert errors are deliberately NOT
+# here: a captive portal, VPN reconnect or skewed clock produces them and the operator can fix
+# those in a minute, so they keep the ordinary wait.
+_EDGE_PROTOCOL = re.compile(
+    r"RECORD_LAYER_FAILURE|WRONG_VERSION_NUMBER|packet length too long"
+    r"|\[SSL: HTTPS?_(?:PROXY_)?REQUEST\]"
+)
+# Where online() appends untrusted probe output; the patterns never look past it.
+EDGE_PROBE_MARK = "; edge probe:"
+# Scheduled waiting on consecutive edge-protocol answers before the wait stops: the backoff
+# 5+10+20+40+60 s crosses it after five pauses (about two and a quarter minutes).
+EDGE_PROTOCOL_WINDOW_S = 120
+
+
+def edge_protocol_error(text: str) -> bool:
+    """Whether a TLS error says something answered on the port, just not in TLS."""
+    return bool(_EDGE_PROTOCOL.search((text or "").split(EDGE_PROBE_MARK, 1)[0]))
+
+
+class EdgeMisbehaving(OfflineTooLong):
+    """The API's address answered, but not in TLS: an interceptor or wrong target, not an outage.
+
+    A subclass of OfflineTooLong so every caller stops and tears down exactly as at a deadline.
+    """
+
+
 def backoff(attempt: int, *, first: float = 5, most: float = 60) -> float:
     """Seconds before check number attempt+1: first, doubling, at most most."""
     return min(most, first * (2 ** max(0, attempt)))
@@ -81,7 +110,17 @@ def wait_until_online(
     started = time.monotonic()
     reason = check()
     attempt = 0
+    edge_waited = None  # scheduled seconds of consecutive edge-protocol answers
     while reason:
+        if not edge_protocol_error(reason):
+            edge_waited = None
+        elif edge_waited is None:
+            edge_waited = 0.0
+        elif edge_waited >= EDGE_PROTOCOL_WINDOW_S:
+            raise EdgeMisbehaving(
+                f"the API address kept answering for {edge_waited:.0f} s, but not in TLS "
+                f"(an interceptor or a wrong target, not an outage): {reason}"
+            )
         left = seconds_left()
         if left <= 0:
             raise OfflineTooLong(f"still offline at the run's deadline: {reason}")
@@ -90,7 +129,12 @@ def wait_until_online(
         log(f"offline ({reason}); checking again in {wait:.0f} s, or press Enter")
         if extra:
             log(extra)
-        pause(wait)
+        paused_at = time.monotonic()
+        typed = pause(wait)
+        if edge_waited is not None:
+            # A full pause counts as scheduled; pressing Enter counts only the time it took,
+            # so checking again early never shortens the window.
+            edge_waited += wait if typed is None else time.monotonic() - paused_at
         attempt += 1
         reason = check()
     waited = time.monotonic() - started

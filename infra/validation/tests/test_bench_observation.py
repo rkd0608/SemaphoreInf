@@ -13,8 +13,8 @@ def valid_plan(campaign="bench-20261126"):
     return {
         "bench": {
             "campaign": campaign,
-            "lane": "bench-echo",
-            "workloads": ["bench-echo"],
+            "lane": "phase1",
+            "workloads": ["bench-echo", "bench-recycle"],
             "minimum_samples": MINIMUM_SAMPLES,
         },
         "maximum_attempts": 1,
@@ -64,5 +64,22 @@ def test_rejects_a_widened_wall_clock():
 def test_rejects_extra_bench_keys():
     plan = valid_plan()
     plan["bench"]["extra"] = "unexpected"
+    with pytest.raises(ValueError, match="bench"):
+        validate_lane(plan)
+
+
+def test_rejects_a_lane_without_the_recycle_workload():
+    plan = valid_plan()
+    plan["bench"]["workloads"] = ["bench-echo"]
+    with pytest.raises(ValueError, match="bench"):
+        validate_lane(plan)
+
+
+def test_accepts_the_phase2_lane_with_its_own_workloads():
+    plan = valid_plan()
+    plan["bench"]["lane"] = "phase2"
+    plan["bench"]["workloads"] = ["bench-llm", "bench-recycle", "bench-llm-recycle"]
+    validate_lane(plan)
+    plan["bench"]["workloads"] = ["bench-echo", "bench-recycle"]
     with pytest.raises(ValueError, match="bench"):
         validate_lane(plan)

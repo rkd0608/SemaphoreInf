@@ -103,5 +103,23 @@ class Echo(BaseHTTPRequestHandler):
         self.reply(200, self.rfile.read(length))
 
 
+def serve():
+    """Serve HTTP and WebSocket echo; TLS (wss) when TLS_CERT and TLS_KEY name PEM files.
+
+    TLS lets a benchmark's direct arm pay the same client TLS cost as the proxied arm, whose
+    TLS ends at the public edge (plan 23 fairness); the load client refuses non-loopback ws.
+    """
+    server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8765"))), Echo)
+    cert, key = os.environ.get("TLS_CERT"), os.environ.get("TLS_KEY")
+    if cert and key:
+        import ssl
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8765"))), Echo).serve_forever()
+    serve()

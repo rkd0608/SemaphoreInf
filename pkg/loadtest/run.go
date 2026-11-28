@@ -450,6 +450,10 @@ func matchesChunk(data []byte, prefix []byte, text string) bool {
 	return strings.Contains(string(data), text)
 }
 
+// streamHeaderWait bounds the wait for a streaming answer's headers only when the dial has no
+// deadline; with one, the dial deadline is the bound.
+var streamHeaderWait = 10 * time.Second
+
 // streamDial opens one streaming request. The request lives on requestCtx — an admitted
 // stream must survive the dial phase's deadline — while headerTimeout bounds the wait for
 // the app's answer, as the WebSocket handshake deadline bounds its dial.
@@ -463,7 +467,11 @@ func streamDial(requestCtx context.Context, w Workload, credential, contentType 
 	if err != nil {
 		return nil, "", err
 	}
-	request.Header = sessionclient.AdmissionHeaders(requestCtx, "Bearer "+credential)
+	authorization := "Bearer " + credential
+	if w.directArm {
+		authorization = "" // the raw container knows nothing of the platform
+	}
+	request.Header = sessionclient.AdmissionHeaders(requestCtx, authorization)
 	request.Header.Set("Content-Type", contentType)
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -482,6 +490,13 @@ func streamDial(requestCtx context.Context, w Workload, credential, contentType 
 			return nil, "", requestCtx.Err()
 		}
 		return nil, "", errors.New("could not reach the streaming session endpoint")
+	}
+	if w.directArm {
+		if response.StatusCode < 200 || response.StatusCode > 299 {
+			_ = response.Body.Close()
+			return nil, "", fmt.Errorf("the direct streaming endpoint answered HTTP %d", response.StatusCode)
+		}
+		return response, "", nil
 	}
 	id := response.Header.Get("X-Semaphore-Session-ID")
 	if !appcontrol.ValidSessionID(id) {
@@ -515,10 +530,17 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 	requestCtx, requestCancel := context.WithCancel(ctx)
 	defer requestCancel()
 	var response *http.Response
+	// sentAt is the admitted attempt's request send: time to first token starts there.
+	var sentAt time.Time
 	r, attempt, credential, ok := attemptAdmission(dial, w, key, issue, r, func(dctx context.Context, oneUse string) dialAttempt {
-		headerTimeout := 10 * time.Second
+		sentAt = time.Now()
+		// The gateway holds an admitted request while the app (re)starts, up to the max-wait
+		// this client sends (AdmissionHeaders), so the answer may come late: wait for it until
+		// the dial deadline, as the WebSocket handshake does. A fixed cap abandoned requests
+		// the gateway then admitted, leaving unattributed usage (plan-23 bench-llm-recycle).
+		headerTimeout := streamHeaderWait
 		if deadline, has := dctx.Deadline(); has {
-			headerTimeout = min(headerTimeout, time.Until(deadline))
+			headerTimeout = time.Until(deadline)
 		}
 		answer, session, err := streamDial(requestCtx, w, oneUse, contentType, body, headerTimeout)
 		if err != nil {
@@ -548,6 +570,10 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 	contains := w.Probe.FirstMedia.TextContains
 	maxGap := time.Duration(w.Probe.MaxGapMS) * time.Millisecond
 	serviceDeadline := r.UpgradedAt.Add(duration)
+	var events sseCounter
+	if w.Probe.StreamTiming {
+		r.Timing = new(Timing)
+	}
 	type readChunk struct {
 		data []byte
 		err  error
@@ -578,8 +604,15 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 			now := time.Now()
 			if len(c.data) > 0 && !now.After(serviceDeadline) {
 				r.Received++
+				if r.Timing != nil {
+					events.feed(c.data, now)
+				}
 				if matchesChunk(c.data, prefix, contains) {
 					if lastUseful.IsZero() {
+						if r.Timing != nil {
+							ttft := ms(now.Sub(sentAt))
+							r.Timing.TTFTMS = &ttft
+						}
 						r.FirstMediaAt = now
 						r.FirstUsefulMS = max(0, ms(now.Sub(r.FirstInputAt)))
 						r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
@@ -608,6 +641,10 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 	}
 	// Closing the body ends a stalled upstream read and finishes the reader goroutine.
 	_ = response.Body.Close()
+	if r.Timing != nil {
+		r.Timing.StreamEvents, r.Timing.StreamEventsPerS = events.events, events.rate()
+		r.Timing.StreamSpanMS = events.spanMS()
+	}
 	if !lastUseful.IsZero() && r.ServiceEndedAt.After(lastUseful) {
 		gap := r.ServiceEndedAt.Sub(lastUseful)
 		r.MaxGapMS = max(r.MaxGapMS, ms(gap))

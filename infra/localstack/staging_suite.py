@@ -21,7 +21,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -62,6 +62,26 @@ from workloads import (  # noqa: E402
     collect_launch_inputs,
     run_suite,
 )
+
+
+def _load_harness():
+    """Load tools/agent_harness.py by file path.
+
+    A `tools` package elsewhere on the operator's path (seen 2026-11-27) must never stand in
+    for this repository's harness.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "semaphore_agent_harness", ROOT / "tools/agent_harness.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+harness = _load_harness()
+
 
 # tools/with-test-identity.sh fills this from the macOS Keychain, as for staging_w0.py.
 AUTH0_SECRET = "SEMA_AUTH0_CLIENT_SECRET"
@@ -130,6 +150,12 @@ def main():
         help="on a failed, interrupted or offline run keep the environment live for "
         "diagnosis: capture worker evidence, skip teardown, keep the run registered; "
         "finish it later with --attach --teardown-only",
+    )
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="keep the environment live at ANY outcome (operator iterates on a live stack, "
+        "user 2026-11-27); rerun with --attach --keep, finish with --attach --teardown-only",
     )
     parser.add_argument(
         "--workload",
@@ -235,8 +261,13 @@ def main():
             and row.get("owner") == args.owner
         }
         others = [row for row in others if row["id"] not in same_run_grants]
-    if registered["owner"] != args.owner or others:
-        parser.error("the workspace writer must own the run and have no other unresolved jobs")
+    # Other registered jobs (a kept raw container, a stale handover row) no longer block a run
+    # (user 2026-11-27); this run still registers itself, and only the writer may launch it.
+    if registered["owner"] != args.owner:
+        parser.error("the workspace writer must own the run")
+    if others:
+        print(f"staging: other registered jobs (not blocking): {[r['id'] for r in others]}",
+              file=sys.stderr)
     mine = [r for r in registered["active_resources"] if r["id"] == identity]
     if bool(mine) != args.attach:
         parser.error("--attach resumes exactly the registered run; a new run needs none registered")
@@ -272,13 +303,15 @@ def main():
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
     staging = StagingTarget(runner)
+    if args.keep:
+        runner.kept_key_lifetime_s = KEPT_KEY_LIFETIME_S
     attached = {}
 
     def interrupt(_number, _frame):
         raise KeyboardInterrupt("staging suite interrupted")
 
     signal.signal(signal.SIGTERM, interrupt)
-    signal.signal(signal.SIGHUP, interrupt)  # closing the terminal still tears down
+    signal.signal(signal.SIGHUP, interrupt)  # closing the terminal tears down (kept with --keep)
     started = datetime.now(UTC).isoformat()
     outcome, teardown = {"status": "not run"}, None
     try:
@@ -301,7 +334,9 @@ def main():
             runner.apply_started = True
         else:
             # Inside the try: whatever happens while resuming, the teardown below still runs.
-            attached.update(attach(runner, staging, mine[0], plan))
+            attached.update(
+                attach(runner, staging, mine[0], plan, fresh_window=args.keep, registry=registry)
+            )
             if names:
                 attached["leftovers"] = staging.release_leftovers()
             if args.resume_uploads:
@@ -329,7 +364,9 @@ def main():
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
-        keep = args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
+        keep = args.keep or (
+            args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
+        )
         teardown = final_work(
             staging, runner, names, outcome, keep=keep,
             retain=retain_r7 and not args.teardown_only,
@@ -358,9 +395,11 @@ def main():
     stamp = started[11:19].replace(":", "")
     name = f"result-resumed-{stamp}.json" if args.attach else "result.json"
     (work / name).write_text(json.dumps(result, indent=2, default=str))
+    # A --keep stack is kept by request, like a retained one: not a failed teardown.
+    kept = teardown.get("retained") or (args.keep and teardown.get("kept"))
     if teardown["verified_empty"]:
         register(registry, plan, args.owner, resolved=True)
-    elif teardown.get("retained"):
+    elif kept:
         print("staging retained by request; use the packet's teardown command when ready")
     else:
         print(
@@ -370,13 +409,13 @@ def main():
             file=sys.stderr,
         )
     ending = (
-        "staging retained" if teardown.get("retained")
+        "staging retained" if kept
         else f"teardown verified {teardown['verified_empty']}"
     )
     print(f"staging suite {outcome.get('status')}, {ending}")
     print(f"result: {work / name}")
     settled = teardown["verified_empty"] or (
-        teardown.get("retained")
+        kept
         and not teardown.get("observer_error")
         and not any(teardown.get("local_left", {}).values())
     )
@@ -502,10 +541,17 @@ def final_work(staging, runner, names, outcome, *, keep=False, retain=False):
                 except Exception as error:
                     retained["observer_error"] = type(error).__name__
                 return retained
-            return {
+            kept = {
                 "verified_empty": False,
-                "kept": "failure kept live for diagnosis; finish with --attach --teardown-only",
+                "kept": "kept live; rerun: --attach --keep; finish: --attach --teardown-only",
             }
+            # The cloud stays; this machine's observers (Prometheus, SSM port forwards) stop,
+            # or the next --attach cannot start its own (same container name, 2026-11-27).
+            try:
+                kept["local_left"] = staging.stop_observing()
+            except Exception as error:
+                kept["observer_error"] = type(error).__name__
+            return kept
         return teardown_until_verified(staging)
 
 
@@ -546,12 +592,18 @@ def set_aside_proofs(work):
             proof.rename(aside / proof.name)
 
 
-def attach(runner, staging, registration, plan):
+def attach(runner, staging, registration, plan, *, fresh_window=False, registry=None):
     """Pick up the run already up: its outputs, its deadline and the operator's address.
 
     The roles booted earlier, so nothing is created except moved operator rules. Terraform
-    owns those rules, so the final destroy removes them with everything else.
+    owns those rules, so the final destroy removes them with everything else. With
+    fresh_window (a kept stack the operator iterates on) the attempt gets the plan's full
+    wall clock from now, and the registration's deadline moves with it.
     """
+    if fresh_window:
+        registration = extend_registration(
+            registry, registration, datetime.now(UTC) + timedelta(seconds=plan["max_wall_clock_s"])
+        )
     # The run is up: from here on, teardown owns everything, even if resuming fails.
     runner.apply_started = True
     staging.started = True
@@ -574,6 +626,25 @@ def attach(runner, staging, registration, plan):
         if name.startswith(RUNNER_CODE) and digest(ROOT / name) != pinned
     }
     return {"deadline": registration["deadline"], "operator_cidr": moved, "runner_code": changed}
+
+
+def extend_registration(registry, registration, deadline):
+    """Move a kept run's registered deadline to at least deadline; return the updated row.
+
+    Under the harness's own lock, with its atomic replace, so no harness write is lost.
+    """
+    with harness.locked(ROOT):
+        state = json.loads(Path(registry).read_text())
+        row = next(r for r in state["active_resources"] if r["id"] == registration["id"])
+        if datetime.fromisoformat(row["deadline"]) < deadline:
+            row["deadline"] = deadline.isoformat()
+            harness.atomic(Path(registry), json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+        return dict(row)
+
+
+# How long a kept stack's Nebius object-store key lives: until the operator tears down, but
+# never forever (a forgotten stack's key still dies).
+KEPT_KEY_LIFETIME_S = 7 * 24 * 3600
 
 
 # A teardown that fails for a reason other than the connection or credentials is retried this

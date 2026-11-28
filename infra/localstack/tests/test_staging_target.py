@@ -741,3 +741,227 @@ def test_requested_r7_hold_preserves_staging_on_any_result(monkeypatch, status):
     )
     assert result == {"verified_empty": False, "retained": True, "local_left": left}
     assert calls == ["capture", "stop"]
+
+
+
+def _serve_once(reply):
+    """A loopback server answering one ClientHello with fixed bytes."""
+    import socket
+    import threading
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def answer():
+        try:
+            connection, _ = listener.accept()
+        except OSError:
+            return  # closed before the probe connected
+        with connection:
+            connection.recv(4096)
+            connection.sendall(reply)
+
+    threading.Thread(target=answer, daemon=True).start()
+    return listener, listener.getsockname()[1]
+
+
+PORTAL = (
+    b"HTTP/1.1 302 Found\r\nLocation: http://blocked.example/?token=secret\r\n"
+    b"Set-Cookie: session=secret\r\n\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        (PORTAL, "NOT TLS: b'HTTP/1.1 302 Found'"),
+        (b"\x16\x03\x03\x00\x02\x02\x00", "a TLS record (content type 0x16)"),
+        (b"\x15\x03\x03\x00\x02\x02\x28", "a TLS record (content type 0x15)"),
+        (b"", "closed without answering"),
+    ],
+)
+def test_edge_probe_names_what_answered(monkeypatch, reply, expected):
+    import socket
+
+    import staging_target
+
+    listener, port = _serve_once(reply)
+    resolve = socket.getaddrinfo
+
+    def fake_resolve(host, p, *rest, **options):
+        if host == "api.example.test":
+            return [(socket.AF_INET, 1, 6, "", ("127.0.0.1", p))]
+        return resolve(host, p, *rest, **options)
+
+    monkeypatch.setattr(staging_target.socket, "getaddrinfo", fake_resolve)
+    monkeypatch.setattr(staging_target.urllib.request, "getproxies", lambda: {})
+    try:
+        text = staging_target.edge_probe(f"https://api.example.test:{port}")
+    finally:
+        listener.close()
+    assert text.startswith(f"api.example.test -> ['127.0.0.1']; 127.0.0.1:{port} answered ")
+    assert text.endswith(expected)
+    assert "secret" not in text  # portal headers stay out of result.json
+
+
+@pytest.mark.parametrize("origin", ["", "https://", "https://bad..host", "https://\u2603.test"])
+def test_edge_probe_never_raises(origin, monkeypatch):
+    import staging_target
+
+    def fail(*_args, **_options):
+        raise UnicodeError("label empty or too long")
+
+    monkeypatch.setattr(staging_target.socket, "getaddrinfo", fail)  # no real DNS
+    assert isinstance(staging_target.edge_probe(origin, timeout=1), str)
+
+
+def test_edge_probe_names_a_proxy_it_did_not_use(monkeypatch):
+    import staging_target
+
+    def fail(*_args, **_options):
+        raise OSError("nodename nor servname provided")
+
+    monkeypatch.setattr(staging_target.socket, "getaddrinfo", fail)
+    monkeypatch.setattr(
+        staging_target.urllib.request, "getproxies", lambda: {"https": "http://proxy:3128"}
+    )
+    assert "probe failed: OSError" in staging_target.edge_probe("https://api.example.test")
+
+
+def test_online_classifies_the_full_error_not_its_tail(staging, monkeypatch):
+    """A long message must not lose its [SSL: ...] tag to the 120-character display cut."""
+    import ssl
+    import urllib.error
+
+    import staging_target
+
+    staging.runner.cloud = Cloud(["{}"])
+    monkeypatch.setattr(staging, "ensure_operator_address", lambda: None)
+    long_tail = "x" * 300
+
+    def plain_http(url, timeout):
+        raise urllib.error.URLError(
+            ssl.SSLError(1, f"[SSL: RECORD_LAYER_FAILURE] record layer failure {long_tail}")
+        )
+
+    monkeypatch.setattr(staging_target.urllib.request, "urlopen", plain_http)
+    monkeypatch.setattr(staging_target, "edge_probe", lambda origin: f"probe of {origin}")
+    reason = staging.online()
+    assert reason.startswith("API answered in plain text:") and "RECORD_LAYER_FAILURE" in reason
+    assert reason.endswith("; edge probe: probe of https://api.example.test")
+
+
+def test_online_keeps_ordinary_failures_as_unreachable(staging, monkeypatch):
+    import urllib.error
+
+    import staging_target
+
+    staging.runner.cloud = Cloud(["{}"])
+    monkeypatch.setattr(staging, "ensure_operator_address", lambda: None)
+
+    def no_route(url, timeout):
+        raise urllib.error.URLError(OSError(65, "No route to host"))
+
+    monkeypatch.setattr(staging_target.urllib.request, "urlopen", no_route)
+    monkeypatch.setattr(staging_target, "edge_probe", lambda origin: pytest.fail("probed"))
+    assert staging.online().startswith("API unreachable:")
+
+
+def test_pressing_enter_does_not_shorten_the_plain_text_window():
+    import resilience
+
+    reason = "API answered in plain text: [SSL: RECORD_LAYER_FAILURE] record layer failure"
+    checks = iter([reason] * 30 + [None])
+    # Every pause returns at once as if Enter was pressed: no abort within 30 checks.
+    waited = resilience.wait_until_online(
+        lambda: next(checks), seconds_left=lambda: 3600, log=lambda _l: None,
+        pause=lambda _s: "",
+    )
+    assert waited >= 0
+
+
+def test_a_kept_stack_rerun_gets_a_fresh_window_never_a_shorter_one(tmp_path, monkeypatch):
+    """--attach --keep (user 2026-11-27): iterating on a live stack must not die on the old
+    deadline, and the registration moves with it; an earlier deadline never shortens it."""
+    from contextlib import nullcontext
+
+    import staging_suite
+
+    monkeypatch.setattr(staging_suite.harness, "locked", lambda _root: nullcontext())
+    registry = tmp_path / "state.json"
+    old = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
+    row = {"id": "ec2-run-r", "run_id": "r", "deadline": old.isoformat()}
+    registry.write_text(json.dumps({"active_resources": [row, {"id": "other"}]}))
+    later = old + timedelta(hours=2)
+    updated = staging_suite.extend_registration(registry, row, later)
+    assert updated["deadline"] == later.isoformat()
+    state = json.loads(registry.read_text())
+    assert state["active_resources"][0]["deadline"] == later.isoformat()
+    assert state["active_resources"][1] == {"id": "other"}
+    assert staging_suite.extend_registration(registry, row, old)["deadline"] == later.isoformat()
+
+
+def test_remote_load_runs_on_the_in_region_client_and_keeps_keys_out_of_ssm(staging, tmp_path):
+    """Plan 23 rule 1: the load runs on the client; the keys travel only in a deleted S3 file."""
+    (staging.dir / "bench-client.json").write_text(
+        json.dumps(
+            {
+                "instance_id": "i-client",
+                "bucket": "run-artifacts",
+                "region": "eu-north-1",
+                "binary_key": "bench/sema-app",
+                "api_hostname": "api.example.test",
+                "public_edge_dns": "w0pub-1.eu-north-1.elb.amazonaws.com",
+                "raw_ca": "-----BEGIN CERTIFICATE-----\nraw\n-----END CERTIFICATE-----\n",
+            }
+        )
+    )
+    workload, report = staging.dir / "proxied-workload.json", staging.dir / "proxied.json"
+    workload.write_text("{}")
+    uploads, commands, removed = {}, [], []
+
+    def aws(*args, **_kw):
+        if args[:2] == ("s3", "cp") and args[-1].startswith("s3://"):
+            uploads[args[-1].rsplit("/", 1)[1]] = Path(args[-2]).read_text()
+        elif args[:2] == ("s3", "cp"):
+            Path(args[-1]).write_text('{"sessions": []}')
+        elif args[:2] == ("s3api", "list-object-versions"):
+            return json.dumps({"Versions": [{"Key": "k/env", "VersionId": "v1"}]})
+        elif args[:2] == ("s3api", "delete-object"):
+            removed.append(args[args.index("--version-id") + 1])
+        return ""
+
+    staging.runner.aws = aws
+    staging.runner.ssm = lambda instance, command, timeout: commands.append((instance, command))
+    staging.remote_load(
+        workload,
+        report,
+        env={"SEMA_API_KEY": "key-usage", "SEMA_LOAD_SESSION_KEY": "key-mint"},
+        settle="10s",
+        timeout=300,
+        stop_grace=15,
+    )
+    instance, command = commands[0]
+    assert instance == "i-client"
+    assert "./sema-app load --workload workload.json --out report.json --settle 10s" in command
+    assert "key-usage" not in command and "key-mint" not in command
+    assert "SEMA_API_KEY=key-usage" in uploads["env"] and "api.example.test" in uploads["env"]
+    assert "s3 rm" in command and "/env" in command  # the client deletes the keys on read
+    assert report.read_text() == '{"sessions": []}' and removed == ["v1"]
+    # Inside the VPC the API name must reach the PUBLIC edge, not the private zone's balancer.
+    assert "getent ahostsv4 w0pub-1.eu-north-1.elb.amazonaws.com" in command
+    assert '$ip api.example.test" >> /etc/hosts' in command
+    assert "sed -i '/ api\\.example\\.test$/d' /etc/hosts" in command
+    assert "curl -sS -o /dev/null -m 10 https://api.example.test/v1/auth/session" in command
+    # The direct arm verifies the raw container's wss certificate through SEMA_CA_BUNDLE.
+    assert "BEGIN CERTIFICATE" in uploads["raw-ca.pem"]
+    assert "export SEMA_CA_BUNDLE=$PWD/raw-ca.pem" in command
+    assert not list(staging.dir.glob(".*client-env"))  # the local keys file is gone too
+
+
+def test_without_a_client_remote_load_refuses(staging, tmp_path):
+    with pytest.raises(RuntimeError, match="no in-region load client"):
+        staging.remote_load(
+            tmp_path / "w.json", tmp_path / "r.json", env={}, settle="1s", timeout=1, stop_grace=1
+        )

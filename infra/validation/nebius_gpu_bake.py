@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -23,17 +24,88 @@ from staging_w0 import shielded_from_interrupts
 sys.path.insert(0, str(ROOT))
 from tools import agent_harness as harness
 
+BASE_DISK_GIB = 60
+# A bake that pre-pulls the fixture runtimes (vLLM ~11.5 GB compressed, Speaches ~2.9 GB)
+# needs room for the unpacked layers beside the driver stack.
+PREPULL_DISK_GIB = 120
+BASE_PROVISION_TIMEOUT_S = 2400
+PREPULL_TIMEOUT_S = 1800
+MAX_PREPULL_IMAGES = 4
+MODELS_PATH = "apps/fixtures/r7-models.json"
+PINNED_IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}")
+
+
+def prepull_images(plan, models):
+    """Return the plan's pre-pull refs: digest-pinned, unique, and pinned fixture runtimes only."""
+    images = plan.get("prepull_images", [])
+    allowed = {model["image"] for model in models.values()}
+    if (
+        not isinstance(images, list)
+        or len(images) > MAX_PREPULL_IMAGES
+        or len(set(images)) != len(images)
+        or not all(isinstance(i, str) and PINNED_IMAGE.fullmatch(i) for i in images)
+        or not set(images) <= allowed
+    ):
+        raise ValueError("prepull images must be unique digest-pinned fixture runtime images")
+    return list(images)
+
+
+def bake_disk_gib(images):
+    """The one accepted builder disk size for a plan with or without pre-pulled runtimes."""
+    return PREPULL_DISK_GIB if images else BASE_DISK_GIB
+
+
+def provision_timeout_s(images):
+    """The remote provisioning bound, extended by one pull window per pre-pulled runtime."""
+    return BASE_PROVISION_TIMEOUT_S + PREPULL_TIMEOUT_S * len(images)
+
+
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+# One line per ref: the local image ID, then every repo digest docker holds for it.
+PREPULLED_FORMAT = "{{.Id}}{{range .RepoDigests}} {{.}}{{end}}"
+
+
+def prepulled_record(images, output):
+    """Pair each pre-pulled ref with its image ID and the repo digest carrying its manifest.
+
+    The worker's mirror pull carries the same manifest digest (pkg/appspec/image_proof.go),
+    so the repo digest, not the local ID, is the value to compare later.
+    """
+    lines = output.splitlines()
+    if len(lines) != len(images):
+        raise RuntimeError("prepulled image inspection does not cover every ref")
+    record = {}
+    for ref, line in zip(images, lines, strict=True):
+        image_id, *digests = line.split()
+        manifest = "@" + ref.split("@", 1)[1]
+        matching = [d for d in digests if d.endswith(manifest)]
+        if not IMAGE_ID.fullmatch(image_id) or not matching:
+            raise RuntimeError(f"prepulled image {ref} is not present with its manifest digest")
+        record[ref] = {"id": image_id, "repo_digest": matching[0]}
+    return record
+
+
+def provision_command(verification, images):
+    """The remote provisioning line; refs are validated, then shell-quoted as one variable."""
+    script = "bash /tmp/r7-build/provision-r7-gpu.sh"
+    if not images:
+        return f"{verification} && sudo {script}"
+    # `sudo env` sets the variable without relying on sudoers allowing VAR=value.
+    images_arg = shlex.quote(" ".join(images))
+    return f"{verification} && sudo env R7_PREPULL_IMAGES={images_arg} {script}"
+
 
 def validate(plan):
     """Reject unpinned artifacts or a widened topology before any cloud operation."""
     gpu_type = {"nebius-r7-l40s-image": "L40S", "nebius-r7-h100-image": "H100"}.get(plan.get("kind"))
+    images = prepull_images(plan, json.loads((ROOT / MODELS_PATH).read_text()))
     if (
         gpu_type is None
         or plan.get("plan_sha256") != plan_digest(plan)
         or plan.get("max_instances") != 1
         or plan.get("max_wall_clock_s") != 7200
         or (plan.get("platform"), plan.get("preset")) != sn.R7_GPU_PRESETS[gpu_type]
-        or plan.get("disk_gib") != 60
+        or plan.get("disk_gib") != bake_disk_gib(images)
         or plan.get("region") != "eu-north1"
         or plan.get("maximum_attempts") != 1
         or plan.get("no_retries") is not True
@@ -308,7 +380,7 @@ class Bake:
                 "--type",
                 "NETWORK_SSD",
                 "--size-gibibytes",
-                "60",
+                str(p["disk_gib"]),
                 "--source-image-id",
                 p["source_image"],
             )["metadata"]["id"]
@@ -395,14 +467,31 @@ class Bake:
                 f"echo '{agent_sha}  /tmp/r7-build/sema-linux' | sha256sum -c - && "
                 f"echo '{profile_sha}  /tmp/r7-build/gpu-profile.json' | sha256sum -c -"
             )
+            images = prepull_images(p, json.loads((ROOT / MODELS_PATH).read_text()))
             self.command(
                 "ssh",
                 *opts,
                 target,
-                verification + " && sudo bash /tmp/r7-build/provision-r7-gpu.sh",
-                timeout=2400,
+                provision_command(verification, images),
+                timeout=provision_timeout_s(images),
                 log="provision.log",
             )
+            if images:
+                # Record what the image now carries; the worker's mirror pull must match these.
+                present = self.command(
+                    "ssh",
+                    *opts,
+                    target,
+                    "sudo docker image inspect --format "
+                    + shlex.quote(PREPULLED_FORMAT)
+                    + " "
+                    + " ".join(images),
+                    timeout=60,
+                )
+                self.result["prepulled_images"] = prepulled_record(
+                    images, present.stdout.decode()
+                )
+                self.save()
             packages = self.command(
                 "ssh", *opts, target, "dpkg-query -W -f='${Package}=${Version}\\n'", timeout=60
             )

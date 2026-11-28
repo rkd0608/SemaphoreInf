@@ -87,6 +87,49 @@ func transcriptEvent(raw []byte) (string, error) {
 	return "", nil
 }
 
+// paddingNotice is the pinned Speaches 0.8.1 error for prefix_padding_ms. TurnDetection requires
+// the field, yet session.update reports it as unsupported whenever turn_detection is set, and
+// then applies the rest of the update.
+const paddingNotice = "Specifying `session.turn_detection.prefix_padding_ms` is not supported."
+
+// sessionUpdate configures transcription-only use. Speaches 0.8.1 rejects turn_detection=null
+// (its PartialSession allows only TurnDetection or omission) and its default server VAD has
+// create_response=true, which would start an LLM response after each transcript. A complete
+// TurnDetection with create_response=false keeps the session transcription-only; the fixture
+// still commits the buffer itself. Values mirror the Speaches session defaults.
+func sessionUpdate(model string) []byte {
+	setup, _ := json.Marshal(map[string]any{"type": "session.update", "session": map[string]any{
+		"turn_detection": map[string]any{
+			"type": "server_vad", "create_response": false, "threshold": 0.9,
+			"prefix_padding_ms": 0, "silence_duration_ms": 550,
+		},
+		"input_audio_transcription": map[string]any{"model": model, "language": "en"},
+	}})
+	return setup
+}
+
+// setupEvent reports whether raw is session.updated. It fails on any error event other than the
+// pinned prefix_padding_ms notice.
+func setupEvent(raw []byte) (bool, error) {
+	var event struct {
+		Type  string `json:"type"`
+		Error *struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &event) != nil {
+		return false, errors.New("invalid STT setup event")
+	}
+	if event.Type == "error" {
+		if event.Error != nil && event.Error.Type == "invalid_request_error" && strings.HasPrefix(event.Error.Message, paddingNotice) {
+			return false, nil
+		}
+		return false, errors.New("STT rejected the session update")
+	}
+	return event.Type == "session.updated", nil
+}
+
 func speech(ctx context.Context, origin, app, grant, audio, model string) (result, error) {
 	var out result
 	f, err := os.Open(audio)
@@ -112,8 +155,7 @@ func speech(ctx context.Context, origin, app, grant, audio, model string) (resul
 	c.SetReadLimit(2 << 20)
 	out.SessionID = id
 	start := time.Now()
-	setup, _ := json.Marshal(map[string]any{"type": "session.update", "session": map[string]any{"turn_detection": nil, "input_audio_transcription": map[string]any{"model": model, "language": "en"}}})
-	if err = c.Write(ctx, websocket.MessageText, setup); err != nil {
+	if err = c.Write(ctx, websocket.MessageText, sessionUpdate(model)); err != nil {
 		return out, err
 	}
 	for {
@@ -121,13 +163,11 @@ func speech(ctx context.Context, origin, app, grant, audio, model string) (resul
 		if readErr != nil {
 			return out, errors.New("STT ended before session update")
 		}
-		if _, err = transcriptEvent(raw); err != nil {
-			return out, err
+		updated, setupErr := setupEvent(raw)
+		if setupErr != nil {
+			return out, setupErr
 		}
-		var event struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(raw, &event) == nil && event.Type == "session.updated" {
+		if updated {
 			break
 		}
 	}

@@ -180,10 +180,24 @@ run "nebius_only_omits_aws_image_builder" {
     ])
     error_message = "Only the default-deny worker listener accepts outside traffic, with operator routes excluded."
   }
+
+  assert {
+    condition = alltrue([
+      one(aws_vpc_security_group_egress_rule.gateway_to_nebius_worker).cidr_ipv4 == "0.0.0.0/0",
+      one(aws_vpc_security_group_egress_rule.gateway_to_nebius_worker).from_port == var.worker_ingress_port,
+      one(aws_vpc_security_group_egress_rule.gateway_to_nebius_worker).to_port == var.worker_ingress_port,
+    ])
+    error_message = "Gateways must reach Nebius worker ingress over the internet, or the gateway probe never passes."
+  }
 }
 
 run "gateway_leaves_the_balancer_before_it_stops" {
   command = apply
+
+  assert {
+    condition     = length(aws_vpc_security_group_egress_rule.gateway_to_nebius_worker) == 0
+    error_message = "Without Nebius workers the gateways get no internet egress on the worker port."
+  }
 
   assert {
     condition = alltrue([

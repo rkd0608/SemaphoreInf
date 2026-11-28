@@ -160,3 +160,16 @@ resource "aws_vpc_security_group_egress_rule" "gateway_to_worker" {
   from_port                    = var.worker_ingress_port
   to_port                      = var.worker_ingress_port
 }
+
+# Nebius workers are outside the VPC on ephemeral public IPs, so the gateways must reach their
+# mutual-TLS ingress over the internet (through the NAT). The worker side stays strict: its run
+# group admits this port only from the NAT's /32. Without this rule the gateway probe never
+# passes (R7 L40S 2026-11-24, fixed by hand mid-run; bench run-bench-5 2026-11-26, timed out).
+resource "aws_vpc_security_group_egress_rule" "gateway_to_nebius_worker" {
+  count             = var.nebius_worker_ingress ? 1 : 0
+  security_group_id = aws_security_group.gateway.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = var.worker_ingress_port
+  to_port           = var.worker_ingress_port
+}

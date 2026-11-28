@@ -53,6 +53,9 @@ type Probe struct {
 	MaxGapMS int `json:"max_gap_ms"`
 	// EchoTiming tags the first media send. Use only with an exact echo fixture.
 	EchoTiming bool `json:"echo_timing,omitempty"`
+	// StreamTiming records an http_stream session's time to first matched chunk from request
+	// send, and its server-sent data events per second.
+	StreamTiming bool `json:"stream_timing,omitempty"`
 }
 
 // Prices are declared estimate inputs, never billing.
@@ -63,24 +66,29 @@ type Prices struct {
 
 // Workload is one immutable, hashed load run definition.
 type Workload struct {
-	App                string   `json:"app"`
-	Organization       string   `json:"org,omitempty"`
-	Transport          string   `json:"transport,omitempty"`
-	GatewayURL         string   `json:"gateway_url"`
-	DirectWebSocketURL string   `json:"direct_websocket_url,omitempty"`
-	Cluster            string   `json:"cluster"`
-	Sessions           int      `json:"sessions"`
-	Concurrency        int      `json:"concurrency"`
-	ArrivalIntervalMS  int      `json:"arrival_interval_ms"`
-	SessionSeconds     float64  `json:"session_seconds"`
-	DialTimeoutS       int      `json:"dial_timeout_s"`
-	MinWarm            int      `json:"min_warm"`
-	Probe              Probe    `json:"probe"`
-	Prices             Prices   `json:"prices"`
-	Profile            *Profile `json:"profile,omitempty"`
+	App                string `json:"app"`
+	Organization       string `json:"org,omitempty"`
+	Transport          string `json:"transport,omitempty"`
+	GatewayURL         string `json:"gateway_url"`
+	DirectWebSocketURL string `json:"direct_websocket_url,omitempty"`
+	// DirectStreamURL is the http_stream counterpart: the raw container's streaming endpoint.
+	DirectStreamURL   string   `json:"direct_stream_url,omitempty"`
+	Cluster           string   `json:"cluster"`
+	Sessions          int      `json:"sessions"`
+	Concurrency       int      `json:"concurrency"`
+	ArrivalIntervalMS int      `json:"arrival_interval_ms"`
+	SessionSeconds    float64  `json:"session_seconds"`
+	DialTimeoutS      int      `json:"dial_timeout_s"`
+	MinWarm           int      `json:"min_warm"`
+	Probe             Probe    `json:"probe"`
+	Prices            Prices   `json:"prices"`
+	Profile           *Profile `json:"profile,omitempty"`
 	// NoEdgeRetry turns off the ADR-095 retry of upgrades refused before any session existed.
 	// It is for comparison runs that reproduce the behaviour before that retry.
 	NoEdgeRetry bool `json:"no_edge_retry,omitempty"`
+	// directArm marks CompareDirectStream's pass: no credential is sent and the answer
+	// carries no platform session header.
+	directArm bool
 }
 
 // Validate refuses incomplete or unbounded workloads.
@@ -118,6 +126,14 @@ func (w Workload) Validate() error {
 		if err := w.validateDirectWebSocket(); err != nil {
 			return err
 		}
+	}
+	if w.DirectStreamURL != "" {
+		if err := w.validateDirectStream(); err != nil {
+			return err
+		}
+	}
+	if w.Probe.StreamTiming && w.Transport != "http_stream" {
+		return errors.New("workload: stream_timing is for http_stream probes")
 	}
 	if w.Transport == "webrtc" {
 		if len(w.Probe.Setup) != 0 || w.Probe.FirstMedia != (FirstMedia{}) || w.Probe.EchoTiming {

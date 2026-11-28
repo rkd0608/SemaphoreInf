@@ -97,6 +97,7 @@ type Report struct {
 	Generator       Generator                  `json:"generator"`
 	Timing          *TimingSummary             `json:"timing,omitempty"`
 	DirectWebSocket *DirectWebSocketComparison `json:"direct_websocket,omitempty"`
+	DirectStream    *DirectStreamComparison    `json:"direct_stream,omitempty"`
 }
 
 func percentile(values []float64, p float64) float64 {

@@ -29,13 +29,19 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
 import target as caps
 from multicloud import working_capacity
-from resilience import connectivity_error, credentials_expired
+from resilience import (
+    EDGE_PROBE_MARK,
+    connectivity_error,
+    credentials_expired,
+    edge_protocol_error,
+)
 from target import Unsupported
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +69,53 @@ def public_address():
     """This machine's public IPv4 address, as the edge rules see it."""
     with urllib.request.urlopen("https://checkip.amazonaws.com", timeout=10) as reply:
         return reply.read().decode().strip()
+
+
+EDGE_PROBE_BYTES = 160
+# Bytes of an untrusted non-TLS answer kept in the result: enough for a status line, short
+# enough that a portal's Location/Set-Cookie headers are not written into result.json.
+EDGE_PROBE_KEEP = 48
+
+
+def describe_first_bytes(first: bytes) -> str:
+    """Label the first bytes a peer sent after our ClientHello."""
+    if not first:
+        return "closed without answering"
+    if len(first) >= 2 and 0x14 <= first[0] <= 0x17 and first[1] == 0x03:
+        return f"a TLS record (content type {first[0]:#04x})"
+    line = first.split(b"\r\n", 1)[0][:EDGE_PROBE_KEEP]
+    return f"NOT TLS: {line!r}"
+
+
+def edge_probe(origin: str, *, timeout: float = 5.0) -> str:
+    """What answers a TLS ClientHello at origin's host and port: its address and first bytes.
+
+    An ALB HTTPS listener answers with a TLS record; plain text such as b'HTTP/1.1 ...' means
+    something else on the path (a gateway filter, a captive portal or a wrong target)
+    answered instead. Connects directly, so a configured HTTPS proxy is named, not used.
+    Never raises: a failed probe is described, not thrown.
+    """
+    try:
+        parts = urllib.parse.urlsplit(origin)
+        host, port = parts.hostname or "", parts.port or 443
+        if not host:
+            return f"no host in {origin!r}"
+        proxy = urllib.request.getproxies().get("https")
+        note = f" (urllib would use proxy {proxy}; probe went direct)" if proxy else ""
+        addresses = sorted({row[4][0] for row in socket.getaddrinfo(host, port, socket.AF_INET)})
+        if not addresses:
+            return f"{host} resolved to no IPv4 address{note}"
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        hello = ssl.create_default_context().wrap_bio(incoming, outgoing, server_hostname=host)
+        with contextlib.suppress(ssl.SSLWantReadError):
+            hello.do_handshake()
+        with socket.create_connection((addresses[0], port), timeout=timeout) as connection:
+            connection.sendall(outgoing.read())
+            first = connection.recv(EDGE_PROBE_BYTES)
+        answer = describe_first_bytes(first)
+        return f"{host} -> {addresses}; {addresses[0]}:{port} answered {answer}{note}"
+    except Exception as error:  # a diagnostic must never end the run
+        return f"probe failed: {type(error).__name__}: {str(error)[:120]}"
 
 
 def free_port() -> int:
@@ -184,6 +237,8 @@ class Metrics:
                 start_new_session=True,
             )
             self.forwards[name] = (process, local)
+        # A kept run reattached later reuses this name: clear any stale container first.
+        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
         config = self.staging.dir / "prometheus.yml"
         config.write_text(
             "global:\n  scrape_interval: 5s\n  evaluation_interval: 5s\n"
@@ -365,6 +420,102 @@ class StagingTarget:
                 out.write(json.dumps({"time": now(), "changes": changes}) + "\n")
 
     # -- the customer side -----------------------------------------------------------------
+    # -- plan-23 in-region load client (fairness rule 1: never the operator's Mac) ----------
+    def load_client(self):
+        """The in-region load client added to this stack (bench_client.up), or None."""
+        path = self.dir / "bench-client.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def remote_load(self, workload_path, report_path, *, env, settle, timeout, stop_grace):
+        """Run `sema-app load` on the in-region client and bring its report back.
+
+        The workload and the two org keys travel through the run's own artifact bucket (the
+        keys file is deleted as soon as the client reads it); the report returns the same way.
+        A failed load still returns its report when one was written, then raises like cli().
+        """
+        client = self.load_client()
+        if client is None:
+            raise RuntimeError("no in-region load client on this stack (bench_launch --client-up)")
+        exchange = f"bench/{report_path.parent.name}/{report_path.stem}-{os.urandom(6).hex()}"
+        bucket, region = client["bucket"], client["region"]
+        keys = ("SEMA_API_KEY", "SEMA_LOAD_SESSION_KEY")
+        lines = [f"SEMA_API_URL={shlex.quote(self.origin)}", "SEMA_API_DIAGNOSTICS=1"]
+        lines += [f"{name}={shlex.quote(env[name])}" for name in keys]
+        with contextlib.ExitStack() as cleanup:
+            secrets = self.dir / f".{report_path.stem}.client-env"
+            secrets.touch(mode=0o600)
+            cleanup.callback(secrets.unlink, missing_ok=True)
+            secrets.write_text("\n".join(lines) + "\n")
+            files = [(workload_path, "workload.json"), (secrets, "env")]
+            if client.get("raw_ca"):
+                ca = self.dir / ".bench-raw-ca.pem"
+                ca.write_text(client["raw_ca"])
+                files.append((ca, "raw-ca.pem"))
+            for local, name in files:
+                self.runner.aws("s3", "cp", "--only-show-errors", str(local),
+                                f"s3://{bucket}/{exchange}/{name}")
+        s3 = f"aws --region {shlex.quote(region)} s3"
+        source = f"s3://{bucket}/{exchange}"
+        host, edge = client["api_hostname"], client["public_edge_dns"]
+        if not re.fullmatch(r"[a-z0-9.-]+", host) or not re.fullmatch(r"[a-z0-9.-]+", edge):
+            raise ValueError("the API and edge names must be plain DNS names")
+        command = "\n".join([
+            "set -u",
+            "umask 077",
+            # Inside the VPC a private zone maps the API name to the INTERNAL balancer; pin it
+            # to the public edge (looked up now: its addresses rotate), as a customer sees it.
+            f"ip=$(getent ahostsv4 {shlex.quote(edge)} | awk 'NR==1{{print $1}}')",
+            '[ -n "$ip" ] || { echo "public edge does not resolve" >&2; exit 1; }',
+            f"sed -i '/ {host.replace('.', chr(92) + '.')}$/d' /etc/hosts",
+            f'echo "$ip {host}" >> /etc/hosts',
+            f"curl -sS -o /dev/null -m 10 https://{shlex.quote(host)}/v1/auth/session "
+            '|| { echo "public edge unreachable from the client" >&2; exit 1; }',
+            'd=$(mktemp -d) && cd "$d" || exit 1',
+            f"{s3} cp --only-show-errors s3://{bucket}/{client['binary_key']} sema-app || exit 1",
+            "chmod 700 sema-app",
+            f"{s3} cp --only-show-errors {source}/workload.json workload.json || exit 1",
+            f"{s3} cp --only-show-errors {source}/env env || exit 1",
+            f"{s3} rm --only-show-errors {source}/env",
+            # The raw container's own certificate, added to the system roots (sema-app reads
+            # SEMA_CA_BUNDLE), so the direct arm verifies wss like the proxied arm does.
+            *(
+                [f"{s3} cp --only-show-errors {source}/raw-ca.pem raw-ca.pem || exit 1",
+                 "export SEMA_CA_BUNDLE=$PWD/raw-ca.pem"]
+                if client.get("raw_ca")
+                else []
+            ),
+            "set -a; . ./env; set +a; rm -f env",
+            f"timeout -s INT -k {int(stop_grace) + 5} {int(timeout)} ./sema-app load "
+            f"--workload workload.json --out report.json --settle {shlex.quote(settle)}",
+            "status=$?",
+            f"[ -f report.json ] && {s3} cp --only-show-errors report.json {source}/report.json",
+            'cd / && rm -rf "$d"',
+            'exit "$status"',
+        ])
+        try:
+            self.runner.ssm(client["instance_id"], command, timeout=int(timeout + stop_grace + 120))
+        finally:
+            with contextlib.suppress(RuntimeError):
+                self.runner.aws("s3", "cp", "--only-show-errors", f"{source}/report.json",
+                                str(report_path))
+            # The bucket is versioned: delete every version, so no copy of the keys survives.
+            try:
+                listed = json.loads(
+                    self.runner.aws("s3api", "list-object-versions", "--bucket", bucket,
+                                    "--prefix", f"{exchange}/")
+                    or "{}"
+                )
+                for row in listed.get("Versions", []) + listed.get("DeleteMarkers", []):
+                    self.runner.aws("s3api", "delete-object", "--bucket", bucket,
+                                    "--key", row["Key"], "--version-id", row["VersionId"])
+            except (RuntimeError, ValueError, KeyError) as error:
+                print(
+                    f"staging: WARNING bench key file versions under s3://{bucket}/{exchange} were "
+                    f"not purged ({type(error).__name__}); they go with the bucket at teardown",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
     def cli_env(self, profile="", **extra):
         """A person's CLI environment: the public origin and a Chrome profile per person."""
         suffix = f"-{profile}" if profile else ""
@@ -758,7 +909,16 @@ class StagingTarget:
         except urllib.error.HTTPError:
             pass  # 401 without a session: the API answered
         except (urllib.error.URLError, OSError) as error:
-            return f"API unreachable: {str(error)[-120:]}"
+            text = str(error)
+            reason = f"API unreachable: {text[-120:]}"
+            # Classify on the full text: the tail alone can lose the [SSL: ...] tag.
+            if edge_protocol_error(text):
+                # Name what answered instead of the edge, on every such check.
+                probe = edge_probe(self.origin)
+                # wait_until_online re-classifies this string: keep the [SSL: ...] tag (near
+                # the front of a urlopen message) inside the displayed text[:160].
+                reason = f"API answered in plain text: {text[:160]}{EDGE_PROBE_MARK} {probe}"
+            return reason
         return None
 
     def aws_problem(self):
