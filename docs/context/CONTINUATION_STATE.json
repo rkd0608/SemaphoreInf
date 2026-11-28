@@ -131,8 +131,8 @@
     },
     {
       "path": "infra/localstack/benchmark.py",
-      "claim": "Plan-23 collector: direct_vs_proxied per-quantile overhead delta with n>=100 enforcement on both arms; benchmark.json separate from result.json. Local, 6 tests.",
-      "sha256": "2e105687e9b1f8d8b79d8ac171e575ed47e075eaac78a79198cd9f37e2d4c979"
+      "claim": "Plan-23 collector: direct_vs_proxied per-quantile overhead delta with n>=100 enforcement on both arms; benchmark.json separate from result.json. Local, 6 tests. [Updated 2026-11-27 (b35dc1f): plan 24 server_setup_ms and recycle_steps_s helpers added; tests infra/localstack/tests/test_benchmark_setup.py.]",
+      "sha256": "c17258b7eb1bec128b00fb98036728d3de50dd66cd8a515606999c18cc4d6d89"
     },
     {
       "path": "infra/localstack/tests/test_benchmark.py",
