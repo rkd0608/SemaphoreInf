@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-28 00:00Z PHASE 2 COMPLETE, STACK KEPT LIVE AND BILLING (docs/verification/bench-phase2-20261127.md): stack s5-20261127-2004-39c4 (AWS eu-north-1 + Nebius L40S worker + client i-0ec693a882326dcf6) and raw vLLM benchraw-20261127-195737 (https://89.169.123.242:8765). bench-llm n=110/arm: TTFT p50 45.7 direct / 107.9 platform (overhead p50 62.1, p95 84.9, p99 104.7); tokens/s p50 111.7 / 110.0. bench-recycle (echo) p50 8.0 s / p95 9.3 s. bench-llm-recycle (vLLM, weights present) n=30 all ok, usage clean: p50 61.3 s, p95 61.5 s (suspiciously constant; cause unverified). Deploy-to-ready 282/268 s vLLM, 164 s echo. Fix applied: pkg/loadtest http_stream header wait bounded by the dial deadline (client 3c1d2d8a). Held sources restored and verified. Nothing committed. One-command teardown (operator word only): dist/bench-20261127-p2/teardown-all.sh. PRIOR: 2026-11-27 23:00Z PHASE 2 LIVE (kept, billing): stack s5-20261127-2004-39c4 (AWS eu-north-1 + Nebius L40S worker + in-region client i-0ec693a882326dcf6) and raw vLLM benchraw-20261127-195737 (https://89.169.123.242:8765). Results (dist/bench-20261127-p2/run-bench-1): bench-llm COMPLETE n=110/arm: TTFT p50 direct 45.7 / proxied 107.9 ms (overhead p50 62.1, p95 84.9, p99 104.7; paired p50 60.6), tokens/s p50 111.7 direct / 110.0 proxied. bench-recycle COMPLETE n=30: echo hang-up->admitted p50 8.0 s, p95 9.3 s. bench-llm-recycle FAILED twice, no sample: (1) laptop slept during the 1 GB weights upload from the Mac; (2) resume: 30/31 sessions connect_error after exactly 10 s - pkg/loadtest streamDial caps response-header wait at min(10s, dial) while the gateway holds the request during the vLLM restart; 4 late-admitted sessions left unattributed usage -> reconciliation unclean. Fix needs a code change (user said no code changes; ask). Pinned load-tool sources are HELD (dist/bench-phase2-20261127/hold-sources.sh restore when done). One-command teardown: dist/bench-20261127-p2/teardown-all.sh (operator word only). PRIOR: 2026-11-27 PHASE 2 DIRECT ARM BUILT (offline, claude-b8f2bc4e; docs/verification/bench-phase2-prep-20261127.md sec 4): pkg/loadtest stream_timing (TTFT from request send, SSE events/s) + direct_stream_url paired pass (CompareDirectStream); raw_vllm.py + raw_container.py --mode vllm (boots the pre-pull bake image, pinned HF weights sha-checked, platform's exact vLLM command via llm_fixture.py + TLS on 8765); gpu_workers bench-llm (n=100, 128-token ignore_eos) + bench-llm-recycle (weights-present cold start, n=30); launcher lanes phase1/phase2 with --lane/--bake/--nebius-template. Tests: validation 590 pass/7 skip; localstack 198; go race loadtest/r7-client/cmd/sema-app pass. Second code review done (1 high + 5 medium + 3 low fixed: lane-aware client_up, first-read rate bias, platform-equal container profile/limits on raw, 120 sessions with 10 warm-up, raw 129-event smoke check, fail-fast health, attempt-1 pairing). Tests now validation 594/7 skip, localstack 199. No cloud, nothing committed. PRIOR: 2026-11-27 PHASE 2 PREP (offline, takeover claude-b8f2bc4e; docs/verification/bench-phase2-prep-20261127.md): Speaches fixture fixed (complete TurnDetection create_response=false; tolerates only the pinned prefix_padding_ms notice; validated vs pinned pydantic models); nebius_gpu_bake.py prepull_images (digest-pinned fixture runtimes, 120 GiB disk, receipt records image IDs) + provision-r7-gpu.sh pre-pull; bench-recycle lane (restart_after_session closed loop, n=30) wired into bench_launch/bench_observation as bench-echo,bench-recycle. Reviewed (2 high/4 medium fixed: recycle load budget allowance, offline worker-disk check, per-image pull bound, sudo env, prepulled_record). Tests: go race r7-client pass; validation 567 pass/7 skip; localstack 190 pass. No cloud, nothing committed. PRIOR: 2026-11-27 17:10Z: PLAN-23 PHASE 1 OVERHEAD MEASURED (docs/verification/bench-phase1-20261127.md). L40S/Stockholm, in-region client i-0db315995f81b4312, one paired load, n=100 per arm all ok, generator not bound, usage clean: matched-echo overhead p50 2.61 ms, p95 29.22, p99 29.13 (paired per-index p50 2.53). Bimodal: 92/100 pairs ~2.5 ms, 7/100 a constant ~40.9 ms platform echo (cause UNVERIFIED; delayed-ACK/Nagle suspected). Phase 1 still open: cold start distribution (1 sample: deploy-to-ready 110.6 s) and recycle. TORN DOWN 2026-11-27 (user, takeover session claude-b8f2bc4e): the user tore down staging stack s5-20261127-0211-14e8 (AWS eu-north-1 + Nebius worker + bench client) and raw container benchraw-20261127-020752 and stated they verified it. Agent readback: Nebius project-e00grpdppr00rfn67esey8 instance list and disk list both empty; AWS readback blocked (aws-mcp credentials expired) - AWS emptiness rests on the user's verification. Nothing committed. pkg/loadtest/timing.go is the NEW version (remote wss direct pass).",
-  "blocker": "None for Phase 1 overhead. Open: the 7% ~30 ms mode (diagnose per hop) and cold-start/recycle measurement.",
+  "status": "2026-11-28 PHASE 2 COMPLETE AND TORN DOWN (docs/verification/bench-phase2-20261127.md). Results: bench-llm n=110/arm TTFT p50 45.7 direct / 107.9 platform (overhead p50 62.1, p95 84.9, p99 104.7; undiagnosed - HTTP TTFT includes a per-request admission), tokens/s p50 111.7 / 110.0; echo recycle (restart_after_session) p50 8.0 s / p95 9.3 s; vLLM recycle (weights present) p50 61.3 s / p95 61.5 s (near-constant, cause unverified); deploy-to-ready vLLM 282/268 s, echo 164 s. Teardown on the user's word 2026-11-28 via dist/bench-20261127-p2/teardown-all.sh: ALL CLEAR - stack s5-20261127-2004-39c4 (AWS + Nebius worker + client) teardown verified, raw vLLM benchraw-20261127-195737 verified empty, independent Nebius label check 0 instances/disks/security groups. Retained (storage only, by design): bake image computeimage-e00n1kr88svd73pb62. Phase 1 (earlier): echo overhead p50 2.6 ms. Code committed (c87ee80+) and pushed; main fast-forwarded to it.",
+  "blocker": "None. Open questions only: the ~60 ms HTTP TTFT overhead (per-hop breakdown), the constant ~61 s vLLM recycle, the Phase 1 bimodal 30 ms step.",
   "next_steps": [
-    "1. Teardown ONLY on the user's word: dist/bench-20261127-p2/teardown-all.sh (stack + client + worker + raw vLLM, then a Nebius label check). Retained bake image computeimage-e00n1kr88svd73pb62 kept unless told.",
-    "2. Diagnose per hop: the ~60 ms TTFT overhead (vs 2.6 ms echo) and the constant ~61 s vLLM recycle (agent recycle timeline on the worker).",
-    "3. Commit the Phase 2 work only when the user asks."
+    "1. Diagnose the ~62 ms TTFT overhead per hop (client->ALB->gateway admission->upstream dial->worker->vLLM); compare with the 2.6 ms echo (which excluded admission). Offline first: gateway metrics and per-session timelines in dist/bench-20261127-p2/run-bench-1/bench-llm/.",
+    "2. Diagnose the near-constant ~61 s vLLM recycle: check the agent recycle path (pkg/agent engine_restart.go awaitBaseline, cmd/sema-app/main.go BaselineWaitS=60) against the worker timeline; then tune (plan 23: recycle > ~1 s -> tune baseline_wait_s).",
+    "3. Move the 1 GB weights upload off the operator Mac (in-region or cross-org cache): ~22 min per deploy and a laptop sleep killed one run.",
+    "4. Any new paid run needs fresh explicit user approval; reuse the retained bake image and the dist/bench-20261127-p2 scripts (re-freeze a new campaign)."
   ],
   "constraints": [
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
@@ -78,25 +79,8 @@
       "results": "dist/bench-20261127-p2/run-bench-1/{bench-llm,bench-recycle,bench-llm-recycle-resume-11ad0043}/benchmark.json"
     }
   },
-  "active_resources": [
-    {
-      "id": "benchraw-20261127-195737",
-      "kind": "benchmark-raw-container",
-      "owner": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
-      "deadline": "2026-11-28T19:57:48.456765+00:00",
-      "cleanup": "Delete run=benchraw-20261127-195737 instance/disk/security-group in project-e00grpdppr00rfn67esey8 and verify all-page listings are empty."
-    },
-    {
-      "id": "ec2-run-s5-20261127-2004-39c4",
-      "kind": "aws",
-      "owner": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
-      "run_id": "s5-20261127-2004-39c4",
-      "provider_ids": [],
-      "deadline": "2026-11-28T02:57:28.098510+00:00",
-      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261127-2004-39c4 or semaphore:cluster=s5-20261127-2004-39c4; verify tag listings are empty."
-    }
-  ],
-  "safe_to_handoff": false,
+  "active_resources": [],
+  "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
@@ -133,7 +117,7 @@
     {
       "path": "docs/plan/23-performance-benchmark.md",
       "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "1305376532ee96afb978a2e75ea8ca06b8ff15e32668eacc6958acb3542d66fb"
+      "sha256": "e3ac720a8fe788b281cdc33b16ef1ddf0b28eed24df4b63b7cb985d0bad7e56e"
     },
     {
       "path": "docs/plan/README.md",
