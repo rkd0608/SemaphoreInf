@@ -256,15 +256,18 @@
     },
     {
       "path": "docs/plan/24-session-path-and-recycle.md",
-      "claim": "2026-11-27 offline diagnosis of Phase 1/2: estimated TTFT overhead split (admission ~25 ms, worker per-request Serving RPC to the control plane ~12-20 ms, per-session mTLS dial, fence); recycle hypotheses (BaselineToleranceMiB defaults to 0; vLLM runs --enforce-eager; recycle phases recorded but not exported). Estimates, not measurements."
+      "claim": "2026-11-27 offline diagnosis of Phase 1/2: estimated TTFT overhead split (admission ~25 ms, worker per-request Serving RPC to the control plane ~12-20 ms, per-session mTLS dial, fence); recycle hypotheses (BaselineToleranceMiB defaults to 0; vLLM runs --enforce-eager; recycle phases recorded but not exported). Estimates, not measurements.",
+      "sha256": "d6939c0b04869e6c060405d1249144e9ecf94cd76f6abc913be48883621d83f7"
     },
     {
       "path": "docs/plan/24a-oss-study-livekit-pipecat.md",
-      "claim": "2026-11-27 read-only study of livekit/livekit e3aeda5, livekit/agents d49f126, livekit/protocol 245a596 (Apache-2.0) and pipecat fed424b (BSD-2): local signed-token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool; outline designs for plan 24 A2 (gateway-signed generation-bound upstream ticket), A3, A4 options, B4 warm-hit rate; Pipecat self-hosted voice app as the Phase 3 workload. No code copied."
+      "claim": "2026-11-27 read-only study of livekit/livekit e3aeda5, livekit/agents d49f126, livekit/protocol 245a596 (Apache-2.0) and pipecat fed424b (BSD-2): local signed-token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool; outline designs for plan 24 A2 (gateway-signed generation-bound upstream ticket), A3, A4 options, B4 warm-hit rate; Pipecat self-hosted voice app as the Phase 3 workload. No code copied.",
+      "sha256": "5c0e7a26efcbc1d028234fa2bcf3a4eba48cbf0afe83bfac10ab9cc4853d425f"
     },
     {
       "path": "docs/verification/plan24-a1-b1-instrumentation-20261127.md",
-      "claim": "2026-11-27 local: plan 24 A1/B1 instrumentation built; gates and exit codes; the agent ICE test failure is unrelated to this work (echo source/spec drift, files unchanged since c87ee80); zero baseline tolerance and the 2.5 s gateway probe tick found in code."
+      "claim": "2026-11-27 local: plan 24 A1/B1 instrumentation built; gates and exit codes; the agent ICE test failure is unrelated to this work (echo source/spec drift, files unchanged since c87ee80); zero baseline tolerance and the 2.5 s gateway probe tick found in code.",
+      "sha256": "da1343e6536aa30064150fee60a17e16e97ecb1d242b9166c24bae02a9b761f5"
     }
   ]
 }
