@@ -42,6 +42,9 @@ type Profile struct {
 	AppPort     int    `json:"app_port"`
 	IngressPort int    `json:"ingress_port"`
 	ICEUDPPort  int    `json:"ice_udp_port,omitempty"`
+	// ServingCheck, when set, is passed to the worker as --serving-check (ADR-117); empty keeps
+	// the worker's own default, so profiles without it render the same boot script as before.
+	ServingCheck appdir.ServingCheck `json:"serving_check,omitempty"`
 }
 
 var (
@@ -92,6 +95,11 @@ func (p Profile) Validate() error {
 	}
 	if !agentPath.MatchString(p.AgentPath) || !digestHex.MatchString(p.AgentSHA256) {
 		return errors.New("nebius profile: agent_path and a lowercase agent_sha256 are required")
+	}
+	switch p.ServingCheck {
+	case "", appdir.ServingCheckDirectory, appdir.ServingCheckLocal:
+	default:
+		return errors.New(`nebius profile: serving_check must be "directory" or "local"`)
 	}
 	ports := []int{p.AppPort, p.IngressPort}
 	if p.ICEUDPPort != 0 {

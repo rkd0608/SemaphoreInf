@@ -366,6 +366,20 @@ def test_nebius_inputs_are_checked_before_they_enter_a_plan():
         sn.validate_inputs({**frozen_inputs(), "security_group": "vpcsecuritygroup-e00x"})
 
 
+def test_serving_check_is_optional_and_reaches_the_worker_profile():
+    """ADR-117 rollout: absent renders no key (unchanged plans); set must be a known mode."""
+    ports = {"control_url": "https://w.example.test", "agent_sha256": "a" * 64,
+             "app_port": 18080, "ingress_port": 18443}
+    assert "serving_check" not in sn.nebius_worker_profile(NEBIUS, **ports)
+    for mode in ("directory", "local"):
+        sn.validate_inputs({**frozen_inputs(), "serving_check": mode})
+        profile = sn.nebius_worker_profile({**NEBIUS, "serving_check": mode}, **ports)
+        assert profile["serving_check"] == mode
+    for bad in ("remote", "", None, 1, []):
+        with pytest.raises(ValueError):
+            sn.validate_inputs({**frozen_inputs(), "serving_check": bad})
+
+
 class ReadOnlyProject:
     """Answers the freeze's read-only Nebius checks; fails the test if anything is changed."""
 

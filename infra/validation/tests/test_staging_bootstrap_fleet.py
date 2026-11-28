@@ -76,6 +76,8 @@ def run_step(tmp_path, role, settings, *, fleet_files=False, node="controller", 
     root.mkdir()
     (root / "role.json").write_text(json.dumps(settings))
     (root / "db.json").write_text(json.dumps({"username": "sema", "password": "db"}))
+    if role == "gateway":
+        (root / "token").write_text("a" * 64 + "\n")
     if fleet_files:
         (root / "nebius.json").write_text(json.dumps(NEBIUS_SECRET))
         (root / "providers.json").write_bytes(catalog.read_bytes())
@@ -240,3 +242,28 @@ def test_the_gpu_fleets_catalog_is_admitted(tmp_path):
     unit = (root / "sema-stage.service").read_text()
     assert "--provider-profile nebius-l40s" in unit
     assert "SEMA_WORKER_EC2_AMI" not in env_file(root)
+
+
+def test_only_a_benchmark_gateway_reports_server_timing(tmp_path):
+    """Plan 24 A1: --server-timing exposes hop timings, so it is an explicit boolean opt-in."""
+
+    def gateway(case, **extra):
+        directory = tmp_path / case
+        directory.mkdir()
+        settings = {
+            "environment": {},
+            "turn_control_url": "http://10.0.0.5:8099",
+            "files": {"ca.pem": "p", "gateway.pem": "p", "gateway-key.pem": "p"},
+            **extra,
+        }
+        return run_step(directory, "gateway", settings, node="gateway-a")
+
+    root, result = gateway("default")
+    assert result.returncode == 0, result.stderr
+    assert "--server-timing" not in (root / "sema-stage.service").read_text()
+    root, result = gateway("bench", server_timing=True)
+    assert result.returncode == 0, result.stderr
+    assert "--drain-timeout 30s --server-timing" in (root / "sema-stage.service").read_text()
+    for case, bad in (("bad", "yes"), ("one", 1)):
+        _, result = gateway(case, server_timing=bad)
+        assert result.returncode != 0 and "server timing" in result.stderr

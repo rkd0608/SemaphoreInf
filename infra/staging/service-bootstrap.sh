@@ -191,6 +191,11 @@ elif role == "gateway":
                " --allowed-origins http://127.0.0.1:8783"
                # ADR-094: two 5 s balancer checks, then the target group's 30 s drain.
                " --readiness-wait 10s --drain-timeout 30s")
+    # Plan 24 A1: a benchmark stack's gateways report setup stages as Server-Timing.
+    server_timing = settings.get("server_timing", False)
+    require(type(server_timing) is bool, "server timing setting")
+    if server_timing:
+        command += " --server-timing"
     credentials = {"SEMA_GATEWAY_INGRESS_CA": "ca.pem", "SEMA_GATEWAY_INGRESS_CERT": "gateway.pem",
                    "SEMA_GATEWAY_INGRESS_KEY": "gateway-key.pem"}
 else:

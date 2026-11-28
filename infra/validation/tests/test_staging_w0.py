@@ -703,6 +703,38 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, se
     assert settled["inputs"]["terraform"]["service_instance_type"] == service
     assert settled["inputs"]["terraform"]["builder_instance_type"] == "t3.small"
     assert "budget" not in settled and settled["plan_sha256"] == plan_digest(settled)
+    # Plan 25 D6: the default keeps the burstable class; a config may name a non-burstable one,
+    # which is the class the orderability check asks about and the plan pins.
+    assert settled["inputs"]["terraform"]["postgres_instance_class"] == "db.t4g.medium"
+    asked = []
+
+    class Recording(ReadOnly):
+        def run(self, argv, **kwargs):
+            if argv[6] == "describe-orderable-db-instance-options":
+                asked.append(argv[argv.index("--db-instance-class") + 1])
+            return super().run(argv, **kwargs)
+
+    steady = {**config, "topology": {"database_class": "db.m6i.large"}}
+    settled = freeze(
+        steady,
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=Recording(),
+        standard_vcpus=budget,
+    )
+    assert asked == ["db.m6i.large"]
+    assert settled["inputs"]["terraform"]["postgres_instance_class"] == "db.m6i.large"
+    for bad in ("m6i.large", "db.m6i.large; rm", 3):
+        with pytest.raises(ValueError, match="database_class"):
+            freeze(
+                {**config, "topology": {"database_class": bad}},
+                assets,
+                subject="auth0|fixture",
+                operator_cidr="192.0.2.1/32",
+                cloud=ReadOnly(),
+                standard_vcpus=budget,
+            )
     # R6: a Nebius placement is checked read-only and frozen, and only into a suite packet.
     from test_staging_nebius import ReadOnlyProject, frozen_inputs
 

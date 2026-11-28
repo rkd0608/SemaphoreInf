@@ -203,6 +203,9 @@ def bootstrap_staging(
                     "environment": {},
                     "turn_control_url": relay["control_url"],
                     "files": pem(gateway, "ca.pem", "gateway.pem", "gateway-key.pem"),
+                    # Plan 24 A1: only a benchmark stack answers with Server-Timing setup
+                    # stages (they expose internal hop timings).
+                    **({"server_timing": True} if "benchmark" in inputs else {}),
                 }
             ),
         )

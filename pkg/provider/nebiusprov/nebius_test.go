@@ -37,6 +37,8 @@ func TestProfileValidation(t *testing.T) {
 		"low port":          func(p *Profile) { p.IngressPort = 80 },
 		"same ports":        func(p *Profile) { p.ICEUDPPort = p.IngressPort },
 		"gpu without type":  func(p *Profile) { p.GPU = appspec.GPU{Count: 1} },
+		"bad serving check": func(p *Profile) { p.ServingCheck = "remote" },
+		"quoted serving":    func(p *Profile) { p.ServingCheck = "local' x" },
 	} {
 		p := fakeProfile()
 		edit(&p)
@@ -66,6 +68,47 @@ func TestUserDataCarriesOnlyThisAllocationsCredential(t *testing.T) {
 	}
 	if _, err := f.launcher.UserData("Bad;id"); err == nil {
 		t.Fatal("unsafe allocation ID accepted")
+	}
+}
+
+// TestUserDataServingCheck: the profile's serving check reaches the worker's command line, and a
+// profile without one renders no flag, so the worker keeps its own default (ADR-117 rollout).
+func TestUserDataServingCheck(t *testing.T) {
+	const allocation = "cluster-a-0123456789abcdef"
+	scripts := map[appdir.ServingCheck]string{}
+	for _, tc := range []struct {
+		check appdir.ServingCheck
+		want  string
+	}{
+		{"", ""},
+		{appdir.ServingCheckDirectory, " --serving-check directory\n"},
+		{appdir.ServingCheckLocal, " --serving-check local\n"},
+	} {
+		profile := fakeProfile()
+		profile.ServingCheck = tc.check
+		if err := profile.Validate(); err != nil {
+			t.Fatalf("%q: %v", tc.check, err)
+		}
+		script, err := (&Launcher{profile: profile, launchKey: fakeLaunchKey}).UserData(allocation)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.check, err)
+		}
+		if tc.want == "" && strings.Contains(script, "--serving-check") {
+			t.Errorf("unset serving check rendered a flag")
+		}
+		if tc.want != "" && !strings.Contains(script, tc.want) {
+			t.Errorf("%q: boot script lacks %q", tc.check, tc.want)
+		}
+		scripts[tc.check] = script
+	}
+	// The flag is the only difference, so a profile without it renders the pre-ADR-117 script.
+	if got := strings.Replace(scripts[appdir.ServingCheckLocal], " --serving-check local", "", 1); got != scripts[""] {
+		t.Error("an unset serving check changed the boot script beyond the flag")
+	}
+	bad := fakeProfile()
+	bad.ServingCheck = "remote"
+	if _, err := (&Launcher{profile: bad, launchKey: fakeLaunchKey}).UserData(allocation); err == nil {
+		t.Fatal("invalid serving check rendered")
 	}
 }
 

@@ -51,6 +51,9 @@ GPU_TYPE = "L40S"
 # R8's L40S bake: the current agent (0ee1415c...), verified cleanup, image retained.
 BAKE = ROOT / "dist/r8-observation-20261125/gpu-bake"
 NEBIUS_TEMPLATE = ROOT / "dist/r7-session-20261124-l40s-quota-retry/nebius-r7-template.json"
+# The AWS freeze config (region, hostnames, topology); a campaign may carry its own copy, for
+# example with a non-burstable topology.database_class (plan 25 D6).
+FREEZE_CONFIG = R6 / "freeze-config-r6e.json"
 
 
 def read(path):
@@ -141,7 +144,14 @@ def lane_workloads(plan):
 
 
 def freeze_campaign(
-    owner, packet, raw_endpoint, *, lane="phase1", bake=BAKE, template=NEBIUS_TEMPLATE
+    owner,
+    packet,
+    raw_endpoint,
+    *,
+    lane="phase1",
+    bake=BAKE,
+    template=NEBIUS_TEMPLATE,
+    freeze_config=FREEZE_CONFIG,
 ):
     """Resolve one bench lane read-only and pin its ordered reservation basis.
 
@@ -173,7 +183,7 @@ def freeze_campaign(
     try:
         with urllib.request.urlopen("https://api.ipify.org", timeout=15) as response:
             cidr = f"{ipaddress.IPv4Address(response.read(64).decode().strip())}/32"
-        config = read(R6 / "freeze-config-r6e.json")
+        config = read(freeze_config)
         topology = config.get("topology") or {}
         instance_types = topology.get("instance_types") or {}
         standard_vcpus = {**STANDARD_VCPUS, **(topology.get("standard_vcpus") or {})}
@@ -231,6 +241,7 @@ def freeze_campaign(
             gpu_bake / "preflight.json",
             gpu_bake / "result.json",
             template,
+            freeze_config,
         ):
             plan["sources"][str(source.relative_to(ROOT))] = digest(source)
         plan["plan_sha256"] = plan_digest(plan)
@@ -436,7 +447,7 @@ def attach_lane(packet, *, teardown):
 LOAD_CLIENT = ROOT / "dist/bench-load-client-20261127-p2"
 
 
-def client_up(packet, raw_work):
+def client_up(packet, raw_work, load_client=None):
     """Add the in-region load client to the kept stack and point it at the live raw container.
 
     The raw container may have been replaced since the freeze (e.g. to serve wss), so the
@@ -456,10 +467,11 @@ def client_up(packet, raw_work):
     os.environ.setdefault("TF_PLUGIN_CACHE_DIR", str(CACHE))
     # The measurement tool, not platform code: built from current sources (it carries the
     # remote wss direct comparison), checked against its provenance record before staging.
-    record = read(LOAD_CLIENT / "load-client.json")
-    binary = LOAD_CLIENT / record["binary"]
+    load_client = load_client or LOAD_CLIENT
+    record = read(load_client / "load-client.json")
+    binary = load_client / record["binary"]
     if digest(binary) != record["sha256"]:
-        raise RuntimeError(f"the load client binary does not match {LOAD_CLIENT}/load-client.json")
+        raise RuntimeError(f"the load client binary does not match {load_client}/load-client.json")
     client = bench_client.up(
         work,
         binary,
@@ -501,6 +513,11 @@ def main():
         type=Path,
         help="the live raw container's work directory (for --client-up)",
     )
+    parser.add_argument(
+        "--load-client",
+        type=Path,
+        help=f"the load client packet for --client-up (default {LOAD_CLIENT.relative_to(ROOT)})",
+    )
     mode.add_argument(
         "--teardown", action="store_true", help="tear down the kept stack (operator's word only)"
     )
@@ -514,6 +531,9 @@ def main():
     parser.add_argument("--bake", type=Path, default=BAKE, help="the GPU bake work directory")
     parser.add_argument(
         "--nebius-template", type=Path, default=NEBIUS_TEMPLATE, help="the worker template"
+    )
+    parser.add_argument(
+        "--freeze-config", type=Path, default=FREEZE_CONFIG, help="the AWS freeze config"
     )
     args = parser.parse_args()
     if not CAMPAIGN_NAME.fullmatch(args.campaign):
@@ -546,13 +566,20 @@ def main():
             lane=args.lane,
             bake=args.bake.resolve(),
             template=args.nebius_template.resolve(),
+            freeze_config=args.freeze_config.resolve(),
         )
     elif args.client_up:
         if not args.approve_costs or not temporary_aws_session():
             parser.error("--client-up creates a billing host: pass --approve-costs with AWS access")
         if not args.raw_work:
             parser.error("--client-up needs --raw-work (the live raw container's work directory)")
-        raise SystemExit(client_up(packet, args.raw_work.resolve()))
+        raise SystemExit(
+            client_up(
+                packet,
+                args.raw_work.resolve(),
+                args.load_client.resolve() if args.load_client else None,
+            )
+        )
     elif args.rerun or args.teardown:
         if not sys.stdin.isatty() or not temporary_aws_session():
             parser.error("attaching to the kept stack requires a terminal and temporary AWS access")

@@ -121,6 +121,14 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
         assert hashlib.sha256(password.encode()).hexdigest() == analytics["password_sha256"]
         assert password not in run.stored["analytics-runtime"]
     assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])
+    # Plan 24 A1: Server-Timing is opt-in, only for a benchmark plan's gateways.
+    assert "server_timing" not in json.loads(run.stored["gateway-runtime"])
+    run.inputs["benchmark"] = {"raw_endpoint": "wss://192.0.2.7:8765/echo"}
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    assert json.loads(run.stored["gateway-runtime"])["server_timing"] is True
 
 
 def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(

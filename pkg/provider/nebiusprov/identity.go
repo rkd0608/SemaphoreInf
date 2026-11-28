@@ -55,6 +55,14 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 	if p.ICEUDPPort != 0 {
 		ice = fmt.Sprintf(" --ice-udp-port %d", p.ICEUDPPort)
 	}
+	serving := ""
+	switch p.ServingCheck {
+	case "":
+	case appdir.ServingCheckDirectory, appdir.ServingCheckLocal:
+		serving = fmt.Sprintf(" --serving-check %s", p.ServingCheck)
+	default:
+		return "", errors.New("invalid serving check")
+	}
 	gpuCheck, gpuArgs := "", ""
 	if p.GPU.Count > 0 {
 		if err := p.Validate(); err != nil {
@@ -78,8 +86,8 @@ SEMA_API_URL='%s' SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE=/run/semaphore/launch-crede
   exec "$agent" prepared-worker --enroll-self --identity nebius --require-userns-remap \
   --enroll-timeout 6m \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
-  --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s
-`, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs)
+  --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s%s
+`, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs, serving)
 	// Pass the private runtime file to the shell. The VM can mount /run noexec.
 	const path = "/run/semaphore/worker-bootstrap"
 	return "#cloud-config\nwrite_files:\n  - path: " + path + "\n" +

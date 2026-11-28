@@ -1617,6 +1617,33 @@
       "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-phase2-20261127/raw-work"
+    },
+    {
+      "id": "67a4e6435f48415b828e70402b41d7b0",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "3d5e5bbed48df82a42ffb23cf17bbe1cf14ba976d0cb6c60f796e666af594672",
+      "purpose": "One eu-north1 L40S worker-image bake (vLLM + Speaches pre-pulled) carrying the plan 24/25 agent from dist/bench-20261128-p2b/assets, real-device preflight and verified cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-20261128-p2b/bake-work"
+    },
+    {
+      "id": "9043631529ce4e8eba7084bb8d7579e4",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "1ad7820feb85c35e5e1a48dde30b7ec9f8108b9fa352f253e984edb8ca782e75",
+      "purpose": "Retry b of the eu-north1 L40S Phase 2b worker-image bake (vLLM + Speaches pre-pulled, plan 24/25 agent), real-device preflight and verified cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-20261128-p2b/bake-work"
+    },
+    {
+      "id": "01c0f95dd1b245e4b70da4a6ed523a41",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "2195d4dd91846744da24b9c976d17eff4d541455269e6c28382b5ec839e47af6",
+      "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-20261128-p2b/raw-work"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3717,6 +3744,50 @@
       "campaign": "bench-20261127-p2",
       "lane": "phase2",
       "source_chat": "claude-b8f2bc4e-c336-4fcf-add4-bdddd2b499a2",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One bench phase2 lane (bench-llm, bench-recycle, bench-llm-recycle) and its kept stack",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "3d5e5bbed48df82a42ffb23cf17bbe1cf14ba976d0cb6c60f796e666af594672": {
+      "source_chat": "claude-f6fa7ae3-3c97-459b-99d3-656184025f6f",
+      "user_instruction": "User in chat 2026-11-28: approved the two-stack plan-23 Phase 2b run (est. ~$55-70, up to ~$110 with one retry) with 'Yes, start the bake'.",
+      "scope": "One eu-north1 L40S worker-image bake (vLLM + Speaches pre-pulled) carrying the plan 24/25 agent from dist/bench-20261128-p2b/assets, real-device preflight and verified cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "67a4e6435f48415b828e70402b41d7b0"
+    },
+    "1ad7820feb85c35e5e1a48dde30b7ec9f8108b9fa352f253e984edb8ca782e75": {
+      "source_chat": "claude-f6fa7ae3-3c97-459b-99d3-656184025f6f",
+      "user_instruction": "User in chat 2026-11-28: 'Yes, delete and retry' after bake attempt a (plan 3d5e5bbe) failed at image create on the compute.image.count quota (limit 5); cleanup verified empty; image computeimage-e00a79zcx3bfrtyxmh deleted by that instruction.",
+      "scope": "Retry b of the eu-north1 L40S Phase 2b worker-image bake (vLLM + Speaches pre-pulled, plan 24/25 agent), real-device preflight and verified cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "9043631529ce4e8eba7084bb8d7579e4"
+    },
+    "2195d4dd91846744da24b9c976d17eff4d541455269e6c28382b5ec839e47af6": {
+      "source_chat": "claude-f6fa7ae3-3c97-459b-99d3-656184025f6f",
+      "user_instruction": "Operator explicitly approved the raw same-GPU container with --approve-costs on 2026-11-28T13:14:16+00:00",
+      "scope": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "claimed_by": "01c0f95dd1b245e4b70da4a6ed523a41"
+    },
+    "42bfd4a7b4c3dc6478f5044469890c15cf3edd45751e86f148341d069289fee8": {
+      "campaign": "bench-20261128-p2bdir",
+      "lane": "phase2",
+      "source_chat": "claude-f6fa7ae3-3c97-459b-99d3-656184025f6f",
+      "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
+      "scope": "One bench phase2 lane (bench-llm, bench-recycle, bench-llm-recycle) and its kept stack",
+      "maximum_attempts": 1,
+      "no_retries": true,
+      "envelope_usd": 0
+    },
+    "d16e6c7816b8e4fa4da41162151ff75f438bee1b2c43256b7e7d572a4bf8a08e": {
+      "campaign": "bench-20261128-p2blocal",
+      "lane": "phase2",
+      "source_chat": "claude-f6fa7ae3-3c97-459b-99d3-656184025f6f",
       "user_instruction": "Operator explicitly launched this bench lane with --approve-costs",
       "scope": "One bench phase2 lane (bench-llm, bench-recycle, bench-llm-recycle) and its kept stack",
       "maximum_attempts": 1,

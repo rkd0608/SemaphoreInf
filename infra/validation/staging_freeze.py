@@ -17,6 +17,10 @@ from staging_capacity import capacity_args, resolve
 from staging_w0 import temporary_aws_session, validate
 
 
+DEFAULT_DATABASE_CLASS = "db.t4g.medium"
+DATABASE_CLASS = re.compile(r"db\.[a-z0-9]{2,8}\.[a-z0-9]{4,10}")
+
+
 def freeze(
     config: dict,
     assets: Path,
@@ -100,7 +104,11 @@ def freeze(
         zone: {item["InstanceType"] for item in offerings if item["Location"] == zone}
         for zone in zones
     }
-    database_class = "db.t4g.medium"
+    # Plan 25 D6 / plan 23 rule 4: a benchmark config names a non-burstable class; the default
+    # keeps earlier plans' pins unchanged.
+    database_class = (config.get("topology") or {}).get("database_class", DEFAULT_DATABASE_CLASS)
+    if not isinstance(database_class, str) or not DATABASE_CLASS.fullmatch(database_class):
+        raise ValueError("topology.database_class must be an RDS class such as db.m6i.large")
     database = aws(
         "rds",
         "describe-orderable-db-instance-options",

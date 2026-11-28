@@ -227,6 +227,8 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "agent_sha256": agent_sha256,
         "app_port": app_port,
         "ingress_port": ingress_port,
+        # ADR-117 rollout: only an explicit input sets it, so existing plans render unchanged.
+        **({"serving_check": nebius["serving_check"]} if "serving_check" in nebius else {}),
     }
 
 
@@ -667,6 +669,8 @@ INPUT_PATTERNS = {
     "bucket": r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
     "registry": r"registry-[a-z0-9]{12,40}",
 }
+# The prepared worker's --serving-check modes (ADR-117); pkg/directory/appdir/serving_set.go.
+SERVING_CHECKS = {"directory", "local"}
 INPUT_INTEGERS = {"disk_gib": (10, 1024), "price_micros": (1, 100_000_000), "cap": (1, 8)}
 
 
@@ -691,10 +695,15 @@ def validate_inputs(nebius):
     expected = set(INPUT_PATTERNS) | set(INPUT_INTEGERS)
     gpu_runtime(nebius)
     if (
-        set(nebius) - {"refusing", "store", "gpu", "gpu_profile_path", "gpu_profile_sha256"}
+        set(nebius)
+        - {"refusing", "store", "gpu", "gpu_profile_path", "gpu_profile_sha256", "serving_check"}
         != expected
     ):
         raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing, store)")
+    if "serving_check" in nebius and not (
+        isinstance(nebius["serving_check"], str) and nebius["serving_check"] in SERVING_CHECKS
+    ):
+        raise ValueError(f"Nebius serving_check must be one of {sorted(SERVING_CHECKS)}")
     store = nebius.get("store")
     if store is not None:
         if not isinstance(store, dict) or set(store) != set(STORE_PATTERNS):
