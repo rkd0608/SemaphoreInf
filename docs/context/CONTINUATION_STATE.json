@@ -4,10 +4,11 @@
   "status": "2026-11-28 PHASE 2 COMPLETE AND TORN DOWN (docs/verification/bench-phase2-20261127.md). Results: bench-llm n=110/arm TTFT p50 45.7 direct / 107.9 platform (overhead p50 62.1, p95 84.9, p99 104.7; undiagnosed - HTTP TTFT includes a per-request admission), tokens/s p50 111.7 / 110.0; echo recycle (restart_after_session) p50 8.0 s / p95 9.3 s; vLLM recycle (weights present) p50 61.3 s / p95 61.5 s (near-constant, cause unverified); deploy-to-ready vLLM 282/268 s, echo 164 s. Teardown on the user's word 2026-11-28 via dist/bench-20261127-p2/teardown-all.sh: ALL CLEAR - stack s5-20261127-2004-39c4 (AWS + Nebius worker + client) teardown verified, raw vLLM benchraw-20261127-195737 verified empty, independent Nebius label check 0 instances/disks/security groups. Retained (storage only, by design): bake image computeimage-e00n1kr88svd73pb62. Phase 1 (earlier): echo overhead p50 2.6 ms. Code committed (c87ee80+) and pushed; main fast-forwarded to it.",
   "blocker": "None. Open questions only: the ~60 ms HTTP TTFT overhead (per-hop breakdown), the constant ~61 s vLLM recycle, the Phase 1 bimodal 30 ms step.",
   "next_steps": [
-    "1. Diagnose the ~62 ms TTFT overhead per hop (client->ALB->gateway admission->upstream dial->worker->vLLM); compare with the 2.6 ms echo (which excluded admission). Offline first: gateway metrics and per-session timelines in dist/bench-20261127-p2/run-bench-1/bench-llm/.",
-    "2. Diagnose the near-constant ~61 s vLLM recycle: check the agent recycle path (pkg/agent engine_restart.go awaitBaseline, cmd/sema-app/main.go BaselineWaitS=60) against the worker timeline; then tune (plan 23: recycle > ~1 s -> tune baseline_wait_s).",
-    "3. Move the 1 GB weights upload off the operator Mac (in-region or cross-org cache): ~22 min per deploy and a laptop sleep killed one run.",
-    "4. Any new paid run needs fresh explicit user approval; reuse the retained bake image and the dist/bench-20261127-p2 scripts (re-freeze a new campaign)."
+    "1. Plan 24 A1 + B1 code is built and tested locally but NOT committed (docs/verification/plan24-a1-b1-instrumentation-20261127.md): gateway per-stage setup histograms + opt-in --server-timing, ingress check-time header, load client server_setup_ms, operator GET /v1/worker-enrollment/{allocation}/starts, collector server_setup_ms + recycle_steps_s. Review, then commit on the user's word.",
+    "2. B1 local echo recycle breakdown on Docker still open: a local-stack workload needs the operator to type the Auth0 secret at the masked prompt (run in a Terminal-panel tab).",
+    "3. Plan 24 A3/A4/B2/B3 offline: pooled per-identity gateway->worker mTLS transport; admission round trips; non-zero BaselineToleranceMiB default (0 today: baseline_residue_test.go); verify the weights bundle once; consider probing a recycled replica right away instead of on the 2.5 s gateway tick.",
+    "4. Plan 24 A2 needs an ADR first (see plan 24a: a worker-verified signed ticket instead of the per-request Serving RPC).",
+    "5. Next paid run (Phase 2b) needs fresh explicit approval, a reviewer pass and a delta list: re-freeze with --server-timing on the bench gateway and rebuilt binaries/load client; reuse the retained bake image."
   ],
   "constraints": [
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
@@ -20,7 +21,8 @@
     "Launch long paid runners (bake, raw container) detached (Python subprocess start_new_session=True + PID file + kill -0 waiter): a session ending killed bake attempt a. macOS has no setsid; nohup does not help (runners trap SIGHUP).",
     "User 2026-11-27: run each paid/stack step in a Claude Terminal-panel tab so the user can watch it (it also gives the suite its TTY). Keep the Mac awake: the artifact upload runs from the Mac (~22 min per deploy); sleep killed one upload.",
     "The operator Mac's network once SNI-filtered *.tryproxima.xyz (TLS answered with 0xff bytes); symptom 'API answered in plain text / RECORD_LAYER_FAILURE'. Check with openssl s_client -servername before suspecting AWS.",
-    "Asset pack built-source provenance: hold the pack's pinned sources (dist/bench-phase2-20261127/hold-sources.sh hold) for any freeze/run/rerun, restore after; never edit pins."
+    "Asset pack built-source provenance: hold the pack's pinned sources (dist/bench-phase2-20261127/hold-sources.sh hold) for any freeze/run/rerun, restore after; never edit pins.",
+    "User 2026-11-27: the platform must stay modality-agnostic - realtime voice, interactive world models, later robotics control. No payload reading or modality switches in platform code; benchmarks cover traffic shapes (conversational, generative stream, control loop), not just voice (plan 24 section 7)."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -43,7 +45,7 @@
     "sema_app_test_binary": "Build per session: go build -o <scratch>/sema-app ./cmd/sema-app; pass SEMA_TEST_APP_BINARY=<that path> SEMA_TEST_DOCKER=1 for the compiled-worker tests (TestPgDockerPreparedFleetRealWorkers, TestPgHostedArtifactUploadOnMinIO). SEMA_TEST_EXACT_IMAGE_PROOF stays unset: the echo image proof is not in the repo.",
     "lint_and_toolchain": "Go 1.27.4. Rebuilt golangci-lint 2.15 in /private/tmp/sema-r6-tools/golangci-lint; installed older-built binary panics. Use race tests without coverage; no measured coverage claimed.",
     "nebius_cli": "~/.local/bin/nebius (symlink to dist/nebius-tools/nebius, CLI 0.12.307), profile semaphoreinf, signed in by the user 2026-11-22 (federated; expires, user renews with `nebius iam whoami`). Controller service-account key: ~/.config/semaphore/nebius/controller-sa.json (user-held; read only into process memory by staging_w0 for a fleet run). No Nebius object-store or registry key is stored: per-run access keys and service-account IAM tokens (docs/plan/22-r6-plan.md).",
-    "disk_space": "6.3 GiB free on the local shared volume after R7 teardown. Five byte-identical generated Terraform provider copies were removed; canonical provider cache retained.",
+    "disk_space": "2026-11-27 prune (user-approved): 19 GiB free (was 3.3). Removed regenerable caches (Go build caches, /tmp/semaphore-staging-evidence-build-cache, Homebrew cleanup, JetBrains Toolbox download cache; the Toolbox backup was kept by user request) and the bundles/tars/binaries of 7 superseded R7 asset packs (r7-assets-20261122-a/-b/-d, 20261123-localfix/-retry2/-retry3, 20261124-h100-fix). Their JSON/markdown records remain; those packs can no longer be re-run. Kept intact: r7-assets-20261124-h100-fast and -fix2 (pinned by the H100 bake plan image-plan-b.json), -l40s-fix, -22-c, -fix, -h100, -retry5, the bench asset packs and all session/evidence dirs.",
     "r6_staging_session": "dist/r6-session.XEf6El; plan-r6e.json frozen; final work run-r6e-authfix/result.json status partial, teardown verified empty; no active job.",
     "r6_staging_pack": "dist/w0-assets-20261122-r6e; sema-linux SHA256 88115d03a7ca1eb17974cfb5cf88c8fc68599f4259bd257288b3a8aabb68c6c6; refreshed manifest verified.",
     "r6_nebius_image": "computeimage-u02qjeaymmgdrgm0sn; READY AMD64, min 30 GiB; approved build/preflight passed, cleanup verified.",
@@ -77,7 +79,8 @@
       "raw_vllm": "dist/bench-phase2-20261127/raw-plan.json + raw-work (benchraw-20261127-195737)",
       "load_clients": "dist/bench-load-client-20261127-p2 (80daa5c6, client-up) then -p2b (3c1d2d8a, http_stream header-wait fix; uploaded to the stack bucket bench/sema-app)",
       "results": "dist/bench-20261127-p2/run-bench-1/{bench-llm,bench-recycle,bench-llm-recycle-resume-11ad0043}/benchmark.json"
-    }
+    },
+    "tmp_engine_pins_missing": "2026-11-27: /tmp/semaphore-engine-v032-review, /tmp/semaphore-vllm-v032-review, /tmp/semaphore-engine-cpu312-venv, /tmp/semaphore-pinned-processing_minicpmo.py and /tmp/sema-app-b5-amd64 no longer exist (gone before this session's disk prune). MiniCPM-o Gate A is paused; rebuild from the recorded pins if it resumes."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -248,6 +251,18 @@
       "path": "pkg/loadtest/stream_direct.go",
       "sha256": "ede95740447877b1b8bfb4dd7b41c1316fa296125c3074db700ec8bce6b3550e",
       "claim": "SSE counter (first-read events excluded from rate), CompareDirectStream paired TTFT by index on first attempts."
+    },
+    {
+      "path": "docs/plan/24-session-path-and-recycle.md",
+      "claim": "2026-11-27 offline diagnosis of Phase 1/2: estimated TTFT overhead split (admission ~25 ms, worker per-request Serving RPC to the control plane ~12-20 ms, per-session mTLS dial, fence); recycle hypotheses (BaselineToleranceMiB defaults to 0; vLLM runs --enforce-eager; recycle phases recorded but not exported). Estimates, not measurements."
+    },
+    {
+      "path": "docs/plan/24a-oss-study-livekit-pipecat.md",
+      "claim": "2026-11-27 read-only study of livekit/livekit e3aeda5, livekit/agents d49f126, livekit/protocol 245a596 (Apache-2.0) and pipecat fed424b (BSD-2): local signed-token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool; outline designs for plan 24 A2 (gateway-signed generation-bound upstream ticket), A3, A4 options, B4 warm-hit rate; Pipecat self-hosted voice app as the Phase 3 workload. No code copied."
+    },
+    {
+      "path": "docs/verification/plan24-a1-b1-instrumentation-20261127.md",
+      "claim": "2026-11-27 local: plan 24 A1/B1 instrumentation built; gates and exit codes; the agent ICE test failure is unrelated to this work (echo source/spec drift, files unchanged since c87ee80); zero baseline tolerance and the 2.5 s gateway probe tick found in code."
     }
   ]
 }

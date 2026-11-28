@@ -41,6 +41,8 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 21 | [hosted product experience](./21-hosted-product-experience.md) | CLI first, a live console, a real voice model on a cheaper GPU, and the demo they build toward |
 | 22 | [MVP backend and providers](./22-mvp-backend-and-providers.md) | Real console data (event outbox, ClickHouse, live stream, cost), GPUs on AWS and Nebius behind adapters, secrets, drain and replace |
 | 23 | [performance benchmark](./23-performance-benchmark.md) | Comparative benchmark: orchestration-overhead-as-a-delta (proxying, cold start, recycle, TTFT/tokens-s, economics) vs Modal/Replicate/Baseten; fairness rules and Stockholm topology |
+| 24 | [session path and recycle](./24-session-path-and-recycle.md) | From Phase 1/2 data: cut the ~62 ms TTFT session-setup overhead (worker per-request control-plane call, per-session mTLS dial, admission round trips) and diagnose/shorten the ~61 s vLLM recycle; artifact delivery off the Mac; GPU checkpoint/restore spike |
+| 24a | [LiveKit/Pipecat study](./24a-oss-study-livekit-pipecat.md) | What LiveKit (local token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool) and Pipecat (self-hosted voice app, metric naming) change in plan 24 |
 
 ## Original planning status (historical, 2026-11-03)
 
