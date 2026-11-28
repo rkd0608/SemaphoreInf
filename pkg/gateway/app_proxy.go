@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"sync"
@@ -119,6 +120,10 @@ type AppProxyConfig struct {
 	Logger                *slog.Logger
 	// Metrics, when set, records admission, setup and session timings (OPS-04).
 	Metrics *AppMetrics
+	// ServerTiming, when set, answers each admitted session with a Server-Timing header that
+	// names its setup stages and their durations (plan 24 A1). It exposes internal hop timings
+	// to the client, so it is for benchmarks and diagnosis, off by default.
+	ServerTiming bool
 }
 type AppProxy struct {
 	cfg            AppProxyConfig
@@ -281,6 +286,8 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	requested := p.cfg.Metrics.startAdmission()
 	lease, err := p.admitSession(waiting, route, handshake)
+	setup := newSessionSetup(requested)
+	setup.record(setupAdmission, time.Since(requested))
 	p.cfg.Metrics.admitted(transport, err, requested)
 	// One deadline covers the upstream dial and the connected receipt after admission.
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
@@ -330,7 +337,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rerouted := false
 	for {
 		var failure *upstreamFailure
-		upstream, upstreamElapsed, failure = p.dialUpstream(admit, r, handshake, lease, &touched)
+		upstream, upstreamElapsed, failure = p.dialUpstream(admit, r, handshake, lease, &touched, setup)
 		if failure == nil {
 			break
 		}
@@ -347,6 +354,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		lease, touched, rerouted = next, false, true
 	}
 	p.cfg.Metrics.upgradedUpstream(transport, lease.Ingress != nil, upstreamElapsed)
+	p.cfg.Metrics.setupDone(transport, setup)
 	defer func() { _ = upstream.CloseNow() }()
 	var selected []string
 	switch subprotocol := upstream.Subprotocol(); {
@@ -359,6 +367,7 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selected = []string{handshake.reserved}
 	}
 	w.Header().Set("X-Semaphore-Session-ID", lease.SessionID)
+	p.addServerTiming(w.Header(), setup)
 	if lease.ResumeGrant != "" {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set(appcontrol.ResumeGrantHeader, lease.ResumeGrant)
@@ -810,7 +819,7 @@ const (
 
 // dialUpstream records possible contact and opens the upstream WebSocket for lease. touched
 // becomes true once the authority recorded that the dial may reach the replica.
-func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshake appHandshake, lease appcontrol.Lease, touched *bool) (*websocket.Conn, time.Duration, *upstreamFailure) {
+func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshake appHandshake, lease appcontrol.Lease, touched *bool, setup *sessionSetup) (*websocket.Conn, time.Duration, *upstreamFailure) {
 	resuming := lease.AttachmentEpoch > 1
 	unavailable := func(stage, message string) *upstreamFailure {
 		if resuming {
@@ -852,10 +861,16 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 	}
 	dialCtx, dialCancel := context.WithTimeout(admit, dialTimeout)
 	defer dialCancel()
+	setup.resetAttempt()
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
+		fenceStart := time.Now()
 		if err := authority.BeginUpstream(dialCtx, lease, dialTimeout); err != nil {
 			return nil, 0, unavailable(setupStageAuthority, "session authority unavailable")
 		}
+		setup.record(setupFence, time.Since(fenceStart))
+	}
+	if trace := setup.trace(); trace != nil {
+		dialCtx = httptrace.WithClientTrace(dialCtx, trace)
 	}
 	*touched = true
 	if lease.AttachmentEpoch > 0 {
@@ -870,6 +885,9 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 	upstream, response, err := websocket.Dial(dialCtx, upstreamURL.String(), dialOptions)
 	elapsed := time.Since(upstreamStart)
 	if err == nil {
+		if response != nil {
+			setup.upstreamAnswered(response.Header, lease.Ingress != nil)
+		}
 		return upstream, elapsed, nil
 	}
 	if response != nil && response.Body != nil {
@@ -979,4 +997,15 @@ func (p *AppProxy) logAdmissionRefusal(app, transport string, requested time.Tim
 		return
 	}
 	p.cfg.Logger.Warn("admission refused", append(attrs, "error", err)...)
+}
+
+// addServerTiming answers with the session's setup stages when the gateway is configured to
+// (plan 24 A1). Add, not Set: an app's own Server-Timing entries are kept.
+func (p *AppProxy) addServerTiming(h http.Header, setup *sessionSetup) {
+	if !p.cfg.ServerTiming {
+		return
+	}
+	if value := setup.serverTiming(); value != "" {
+		h.Add("Server-Timing", value)
+	}
 }

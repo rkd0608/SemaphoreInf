@@ -88,7 +88,10 @@ type Result struct {
 	ExpectUnconnected bool      `json:"expect_unconnected,omitempty"`
 	AttachDelayMS     int       `json:"requested_attach_delay_ms,omitempty"`
 	Timing            *Timing   `json:"timing,omitempty"`
-	sendLateness      *lateness
+	// ServerSetupMS is the gateway's Server-Timing setup stages for this session, in
+	// milliseconds, when the gateway answers with them (plan 24 A1).
+	ServerSetupMS map[string]float64 `json:"server_setup_ms,omitempty"`
+	sendLateness  *lateness
 }
 
 func (r Result) finish(outcome, reason string) Result {
@@ -104,9 +107,9 @@ func Run(ctx context.Context, w Workload, key string) []Result {
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssuer) (*websocket.Conn, string, error) {
+func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssuer) (*websocket.Conn, string, http.Header, error) {
 	if issue != nil {
-		return sessionclient.DialWebSocket(ctx, w.GatewayURL, key)
+		return sessionclient.DialWebSocketHeader(ctx, w.GatewayURL, key)
 	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -118,15 +121,15 @@ func dialLoadSocket(ctx context.Context, w Workload, key string, issue GrantIssu
 		HTTPClient: &client, HTTPHeader: sessionclient.AdmissionHeaders(ctx, authorization),
 	})
 	if err == nil {
-		return conn, response.Header.Get("X-Semaphore-Session-ID"), nil
+		return conn, response.Header.Get("X-Semaphore-Session-ID"), response.Header, nil
 	}
 	if response != nil {
-		return nil, "", sessionclient.RefusalFrom(response)
+		return nil, "", nil, sessionclient.RefusalFrom(response)
 	}
 	if ctx.Err() != nil {
-		return nil, "", ctx.Err()
+		return nil, "", nil, ctx.Err()
 	}
-	return nil, "", errors.New("WebSocket connection failed")
+	return nil, "", nil, errors.New("WebSocket connection failed")
 }
 
 // dialAttempt is one admission dial's outcome: the admitted session, how to release the
@@ -135,6 +138,9 @@ type dialAttempt struct {
 	session string
 	release func()
 	err     error
+	// setup is the gateway's reported setup stages for the admitted session, when it answers
+	// with them (plan 24 A1).
+	setup map[string]float64
 }
 
 // admissionDial performs one dial with the given one-use credential.
@@ -211,13 +217,13 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	r.RequestedAt = time.Now()
 	var conn *websocket.Conn
 	var id string
-	r, _, credential, ok := attemptAdmission(dial, w, key, issue, r, func(ctx context.Context, oneUse string) dialAttempt {
-		c, session, err := dialLoadSocket(ctx, w, oneUse, issue)
+	r, attempt, credential, ok := attemptAdmission(dial, w, key, issue, r, func(ctx context.Context, oneUse string) dialAttempt {
+		c, session, header, err := dialLoadSocket(ctx, w, oneUse, issue)
 		if err != nil {
 			return dialAttempt{err: err}
 		}
 		conn, id = c, session
-		return dialAttempt{session: session, release: func() { _ = c.CloseNow() }}
+		return dialAttempt{session: session, release: func() { _ = c.CloseNow() }, setup: parseServerSetup(header)}
 	})
 	if !ok {
 		return r
@@ -225,6 +231,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 	cancel()
 	defer func() { _ = conn.CloseNow() }()
 	r.UpgradedAt, r.SessionID = time.Now(), id
+	r.ServerSetupMS = attempt.setup
 	if credential != "" {
 		r.AdmittedAt = r.UpgradedAt
 		r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))
@@ -547,7 +554,7 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 			return dialAttempt{err: err}
 		}
 		response = answer
-		return dialAttempt{session: session, release: func() { _ = answer.Body.Close() }}
+		return dialAttempt{session: session, release: func() { _ = answer.Body.Close() }, setup: parseServerSetup(answer.Header)}
 	})
 	if !ok {
 		return r
@@ -555,6 +562,7 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 	cancel()
 	defer attempt.release()
 	r.UpgradedAt, r.SessionID = time.Now(), attempt.session
+	r.ServerSetupMS = attempt.setup
 	if credential != "" {
 		r.AdmittedAt = r.UpgradedAt
 		r.QueueWaitMS = ms(r.UpgradedAt.Sub(r.RequestedAt))

@@ -30,11 +30,18 @@ type TimingSummary struct {
 	ReconnectUseful  Distribution `json:"fresh_reconnect_request_to_useful_ms"`
 	TTFT             Distribution `json:"ttft_ms"`
 	StreamEventsPerS Distribution `json:"stream_events_per_s"`
+	// ServerSetup is the gateway's reported setup stages, one distribution per stage
+	// (plan 24 A1), when the gateway answered with them.
+	ServerSetup map[string]Distribution `json:"server_setup_ms,omitempty"`
 }
 
 func summarizeTiming(results []Result) *TimingSummary {
 	var ping, echo, ice, frame, reconnect, ttft, rate []float64
+	setup := map[string][]float64{}
 	for _, r := range results {
+		for stage, value := range r.ServerSetupMS {
+			setup[stage] = append(setup[stage], value)
+		}
 		if r.Timing != nil {
 			for _, sample := range []struct {
 				value *float64
@@ -56,14 +63,21 @@ func summarizeTiming(results []Result) *TimingSummary {
 			reconnect = append(reconnect, ms(r.FirstMediaAt.Sub(r.RequestedAt)))
 		}
 	}
-	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect)+len(ttft)+len(rate) == 0 {
+	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect)+len(ttft)+len(rate)+len(setup) == 0 {
 		return nil
 	}
-	return &TimingSummary{
+	out := &TimingSummary{
 		WebSocketPeerRTT: distribution(ping), MatchedEcho: distribution(echo), ICEPairRTT: distribution(ice),
 		FrameInterval: distribution(frame), ReconnectUseful: distribution(reconnect),
 		TTFT: distribution(ttft), StreamEventsPerS: distribution(rate),
 	}
+	if len(setup) > 0 {
+		out.ServerSetup = make(map[string]Distribution, len(setup))
+		for stage, values := range setup {
+			out.ServerSetup[stage] = distribution(values)
+		}
+	}
+	return out
 }
 
 // EchoDelta is the platform client's matched echo RTT minus the direct client's RTT

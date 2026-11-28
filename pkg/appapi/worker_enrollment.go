@@ -61,6 +61,11 @@ type workerEnrollmentStore interface {
 	PreparedWorkerStatus(context.Context, string) (appdir.PreparedWorkerStatus, error)
 }
 
+// replicaStartsStore is optional: it reads every recorded start of an allocation's replicas.
+type replicaStartsStore interface {
+	PreparedWorkerStarts(context.Context, string) (map[string][]appdir.ReplicaStart, error)
+}
+
 type WorkerArtifactDelivery struct {
 	appdir.WorkerArtifactInput
 	Grants []appartifact.ObjectGrant `json:"grants"`
@@ -170,6 +175,19 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 		status, err := store.PreparedWorkerStatus(r.Context(), r.PathValue("allocation"))
 		s.preparationReply(w, http.StatusOK, status, err)
 	})
+	// The operator reads every recorded start of the allocation's replicas, recycle steps
+	// included, when the store keeps them (plan 24 B1).
+	if starts, ok := store.(replicaStartsStore); ok {
+		mux.HandleFunc("GET "+root+"/starts", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+				reply(w, http.StatusUnauthorized, nil, "operator credential required")
+				return
+			}
+			out, err := starts.PreparedWorkerStarts(r.Context(), r.PathValue("allocation"))
+			s.preparationReply(w, http.StatusOK, out, err)
+		})
+	}
 	mux.HandleFunc("POST "+root+"/redeem", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		var body struct {

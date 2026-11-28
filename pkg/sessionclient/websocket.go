@@ -42,16 +42,23 @@ func (e UpgradeError) Error() string {
 // DialWebSocket opens an opaque app connection using a freshly issued one-use grant.
 // The caller owns the connection and supplies the app's message and subprotocol formats.
 func DialWebSocket(ctx context.Context, endpoint, grant string, protocols ...string) (*websocket.Conn, string, error) {
+	conn, id, _, err := DialWebSocketHeader(ctx, endpoint, grant, protocols...)
+	return conn, id, err
+}
+
+// DialWebSocketHeader is DialWebSocket that also returns the gateway's upgrade response
+// headers, such as a benchmark gateway's Server-Timing.
+func DialWebSocketHeader(ctx context.Context, endpoint, grant string, protocols ...string) (*websocket.Conn, string, http.Header, error) {
 	conn, response, err := dialGrantedWebSocket(ctx, endpoint, grant, protocols)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	id := response.Header.Get("X-Semaphore-Session-ID")
 	if !appcontrol.ValidSessionID(id) {
 		_ = conn.CloseNow()
-		return nil, "", errors.New("gateway did not return a valid session ID")
+		return nil, "", nil, errors.New("gateway did not return a valid session ID")
 	}
-	return conn, id, nil
+	return conn, id, response.Header, nil
 }
 
 func dialGrantedWebSocket(ctx context.Context, endpoint, grant string, protocols []string) (*websocket.Conn, *http.Response, error) {

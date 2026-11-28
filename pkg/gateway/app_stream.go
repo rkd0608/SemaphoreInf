@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strconv"
@@ -140,6 +141,8 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	requested := p.cfg.Metrics.startAdmission()
 	lease, err := p.admitStream(waiting, route, handshake)
+	setup := newSessionSetup(requested)
+	setup.record(setupAdmission, time.Since(requested))
 	p.cfg.Metrics.admitted(transport, err, requested)
 	// One deadline covers the upstream request (upload included) and the response headers,
 	// as the WebSocket handshake deadline covers its dial and connected receipt.
@@ -179,7 +182,7 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
 		}
 	}()
-	response, elapsed, failure := p.sendUpstream(admit, w, r, route, lease, &touched)
+	response, elapsed, failure := p.sendUpstream(admit, w, r, route, lease, &touched, setup)
 	if failure != nil {
 		if failure.suspect != "" && ctx.Err() == nil {
 			p.markSuspect(admit, lease, failure.suspect)
@@ -193,6 +196,8 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	defer func() { _ = response.Body.Close() }()
 	p.cfg.Metrics.upgradedUpstream(transport, lease.Ingress != nil, elapsed)
+	setup.upstreamAnswered(response.Header, lease.Ingress != nil)
+	p.cfg.Metrics.setupDone(transport, setup)
 	timeline = p.cfg.Metrics.sessionStarted()
 	timeline.clientMessage(time.Now())
 	// The upstream's status and headers are the app's own answer, forwarded opaquely; the
@@ -203,8 +208,14 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 			header[name] = values
 		}
 	}
+	if values := withoutPlatformServerTiming(header.Values("Server-Timing")); len(values) > 0 {
+		header["Server-Timing"] = values
+	} else {
+		header.Del("Server-Timing")
+	}
 	header.Set("X-Semaphore-Session-ID", lease.SessionID)
 	header.Set("Cache-Control", "no-store")
+	p.addServerTiming(header, setup)
 	w.WriteHeader(response.StatusCode)
 	reason = p.streamBody(ctx, w, response.Body, lease, timeline)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
@@ -232,7 +243,7 @@ func (p *AppProxy) admitStream(ctx context.Context, route appRoute, h streamHand
 // sendUpstream sends the client's request to the pinned replica: same method, path and query,
 // the customer's headers minus the stripped set, and a request body bounded by the proxy's
 // message bound.
-func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r *http.Request, route appRoute, lease appcontrol.Lease, touched *bool) (*http.Response, time.Duration, *upstreamFailure) {
+func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r *http.Request, route appRoute, lease appcontrol.Lease, touched *bool, setup *sessionSetup) (*http.Response, time.Duration, *upstreamFailure) {
 	unavailable := func(stage, message string) *upstreamFailure {
 		return &upstreamFailure{status: http.StatusServiceUnavailable, message: message, stage: stage}
 	}
@@ -246,7 +257,11 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 		suffix = "/"
 	}
 	upstreamURL.Path, upstreamURL.RawPath, upstreamURL.RawQuery = suffix, "", withoutPlatformQuery(r.URL.RawQuery)
-	request, err := http.NewRequestWithContext(admit, r.Method, upstreamURL.String(), nil)
+	requestCtx := admit
+	if trace := setup.trace(); trace != nil {
+		requestCtx = httptrace.WithClientTrace(admit, trace)
+	}
+	request, err := http.NewRequestWithContext(requestCtx, r.Method, upstreamURL.String(), nil)
 	if err != nil {
 		return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "invalid app endpoint", stage: setupStageEndpoint}
 	}
@@ -270,9 +285,11 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 	}
 	defer transport.CloseIdleConnections()
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
+		fenceStart := time.Now()
 		if err := authority.BeginUpstream(admit, lease, p.cfg.HandshakeTimeout); err != nil {
 			return nil, 0, unavailable(setupStageAuthority, "session authority unavailable")
 		}
+		setup.record(setupFence, time.Since(fenceStart))
 	}
 	*touched = true
 	upstreamStart := time.Now()

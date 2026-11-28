@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
@@ -68,6 +69,9 @@ func NewWorker(appPort int, serving ServingCheck) (*Worker, error) {
 				if strings.HasPrefix(strings.ToLower(name), "x-semaphore-") {
 					resp.Header.Del(name)
 				}
+			}
+			if checked, ok := resp.Request.Context().Value(checkTimeKey{}).(time.Duration); ok {
+				resp.Header.Set(CheckTimeHeader, strconv.FormatInt(checked.Microseconds(), 10))
 			}
 			return nil
 		},
@@ -159,10 +163,12 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "replica binding required", http.StatusBadRequest)
 		return
 	}
+	checkStart := time.Now()
 	if err := w.serving(r.Context(), replica, generation); err != nil {
 		refuse(rw, RefusalNotServing, "replica generation is not serving here", http.StatusConflict)
 		return
 	}
+	checked := time.Since(checkStart)
 	sessionIDs := r.Header.Values(appcontrol.ResidentSessionHeader)
 	epochs := r.Header.Values(appcontrol.ResidentEpochHeader)
 	if len(sessionIDs) != 0 || len(epochs) != 0 {
@@ -185,7 +191,26 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		r.Header.Set(appcontrol.ResidentSessionHeader, sessionIDs[0])
 		r.Header.Set(appcontrol.ResidentEpochHeader, epochs[0])
 	}
-	w.proxy.ServeHTTP(rw, r)
+	w.proxy.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), checkTimeKey{}, checked)))
+}
+
+// CheckTimeHeader carries how long the ingress spent confirming the serving replica
+// generation, in microseconds (plan 24 A1). Only the ingress sets it: an app's own value is
+// removed first. The gateway reads it for session setup timing and never forwards it.
+const CheckTimeHeader = "X-Semaphore-Ingress-Check-Us"
+
+// maxCheckTime bounds a reported check time; anything outside it is ignored.
+const maxCheckTime = time.Minute
+
+type checkTimeKey struct{}
+
+// CheckTime reads the ingress's serving-check time from an upstream response's headers.
+func CheckTime(h http.Header) (time.Duration, bool) {
+	us, err := strconv.ParseInt(h.Get(CheckTimeHeader), 10, 64)
+	if err != nil || us < 0 || us > maxCheckTime.Microseconds() {
+		return 0, false
+	}
+	return time.Duration(us) * time.Microsecond, true
 }
 
 // RefusalHeader marks a response the worker ingress produced itself, before or instead of

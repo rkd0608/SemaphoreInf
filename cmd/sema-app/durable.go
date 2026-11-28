@@ -66,6 +66,7 @@ func runDurable(command string, args []string) error {
 	scaleReaction := flags.Duration("scale-reaction", 0, "durable-gateway: with no capacity coming, how long to let the controller start some before refusing (0: 3s)")
 	admissionTimeout := flags.Duration("admission-timeout", 0, "durable-gateway: safety bound on the whole admission wait (0: none)")
 	readinessWait := flags.Duration("readiness-wait", 0, "durable-gateway: after SIGTERM, how long /readyz fails while sessions are still served, so a load balancer stops routing first (ADR-094)")
+	serverTiming := flags.Bool("server-timing", false, "durable-gateway: answer each admitted session with a Server-Timing header of its setup stages (benchmarks and diagnosis; exposes internal hop timings)")
 	drainTimeout := flags.Duration("drain-timeout", 0, "durable-gateway: after the readiness wait, how long relayed sessions may continue while new ones are refused (ADR-094)")
 	receiptPath := flags.String("container-receipt", "", "contained mode: provider receipt binding this container to one image and spec")
 	cluster := flags.String("cluster", "", "controller: cluster name tagged on every provider allocation")
@@ -275,7 +276,7 @@ func runDurable(command string, args []string) error {
 	if err := drain.validate(); err != nil {
 		return err
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, drain, *sessionGrants, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
 }
 
 type slotPlan struct {
@@ -880,7 +881,7 @@ func (d drainBounds) validate() error {
 	return nil
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -916,6 +917,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		AdmissionTimeout: bounds.admission,
 		Authority:        authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,
 		AllowedOrigins: allowedOrigins, Logger: slog.Default(), Metrics: appMetrics,
+		ServerTiming: serverTiming,
 	}
 	if ingressClient != nil {
 		proxyConfig.Ingress = ingressClient

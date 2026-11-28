@@ -1,0 +1,68 @@
+"""Plan 24 A1/B1: per-stage session setup and recycle step distributions."""
+
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import benchmark
+
+
+def test_server_setup_ms_summarizes_each_stage_of_served_sessions_only():
+    sessions = [
+        {"outcome": "ok", "server_setup_ms": {"admission": 20.0, "total": 60.0}},
+        {"outcome": "ok", "server_setup_ms": {"admission": 30.0, "total": 70.0}},
+        {"outcome": "failed", "server_setup_ms": {"admission": 999.0}},
+        {"outcome": "ok"},
+    ]
+    got = benchmark.server_setup_ms(sessions)
+    assert list(got) == ["admission", "total"]
+    assert got["admission"]["n"] == 2 and got["admission"]["max"] == 30.0
+    assert benchmark.server_setup_ms([{"outcome": "ok"}]) is None
+
+
+def _start(began, *, kind="recycle", steps=(("app_stop", 0.4), ("container_replacement", 1.0)), ready=2.5, admittable=4.0):
+    return {
+        "kind": kind,
+        "started_at": began,
+        "steps": [{"name": n, "seconds": s} for n, s in steps] + [{"name": "gateway_path_probe"}],
+        "ready_seconds": ready,
+        "admittable_seconds": admittable,
+    }
+
+
+def test_recycle_steps_keep_only_recycles_inside_the_window():
+    since = datetime(2026, 11, 27, 23, 0, tzinfo=timezone.utc)
+    until = datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc)
+    starts = {
+        "r1": [
+            _start("2026-11-27T22:59:59.999999999Z"),  # before the window
+            _start("2026-11-27T23:10:00.123456789Z"),
+            _start("2026-11-27T23:20:00Z", ready=3.5, admittable=None),
+            _start("2026-11-27T23:30:00.5+00:00", kind="cold_start"),
+        ],
+        "r2": None,
+    }
+    got = benchmark.recycle_steps_s(starts, since=since, until=until)
+    assert got["recycles"] == 2
+    assert set(got["steps"]) == {"app_stop", "container_replacement"}  # an untimed step is skipped
+    assert got["steps"]["app_stop"]["n"] == 2
+    assert got["ready_s"]["max"] == 3.5 and got["admittable_s"]["n"] == 1
+    assert benchmark.recycle_steps_s({}, since=since, until=until) is None
+
+
+def test_instant_refuses_a_non_timestamp():
+    with pytest.raises(ValueError):
+        benchmark._instant("yesterday")
+
+
+@pytest.mark.parametrize("text, micros", [
+    ("2026-11-27T23:10:00.5Z", 500000),
+    ("2026-11-27T23:10:00.12Z", 120000),
+    ("2026-11-27T23:10:00.123456789Z", 123456),
+    ("2026-11-27T23:10:00Z", 0),
+])
+def test_instant_pads_short_fractions(text, micros):
+    assert benchmark._instant(text).microsecond == micros

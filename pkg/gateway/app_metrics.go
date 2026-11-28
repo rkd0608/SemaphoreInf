@@ -127,6 +127,8 @@ type AppMetrics struct {
 	releaseUnconfirmed prometheus.Counter
 	reroutes           *prometheus.CounterVec
 	suspects           *prometheus.CounterVec
+	setupStages        *prometheus.HistogramVec
+	upstreamConns      *prometheus.CounterVec
 }
 
 // NewAppMetrics registers the gateway metrics on reg.
@@ -194,10 +196,20 @@ func NewAppMetrics(reg prometheus.Registerer) (*AppMetrics, error) {
 			Name: "semaphore_gateway_replica_suspects_total",
 			Help: "Replicas this gateway marked suspect after a dial that never reached the app (ADR-093), by reason.",
 		}, []string{"reason"}),
+		setupStages: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "semaphore_gateway_session_setup_seconds",
+			Help:    "Per admitted session, the time of each setup stage (admission, fence, connect, tls, ingress_check, upstream, total).",
+			Buckets: setupBuckets,
+		}, []string{"transport", "stage"}),
+		upstreamConns: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "semaphore_gateway_upstream_connections_total",
+			Help: "Upstream connections used for session setup, by whether an idle connection was reused.",
+		}, []string{"transport", "connection"}),
 	}
 	for _, c := range []prometheus.Collector{
 		m.admissions, m.admissionSeconds, m.admitting, m.setupFailures, m.upstreamUpgrade, m.live, m.ended,
 		m.firstAppMessage, m.firstResponse, m.maxAppGap, m.duration, m.releaseUnconfirmed, m.reroutes, m.suspects,
+		m.setupStages, m.upstreamConns,
 	} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("gateway metrics: %w", err)
@@ -215,6 +227,24 @@ func (m *AppMetrics) upgradedUpstream(transport string, boundIngress bool, elaps
 		route = "worker_ingress"
 	}
 	m.upstreamUpgrade.WithLabelValues(transport, route).Observe(elapsed.Seconds())
+}
+
+// setupDone records one successful session setup's stages.
+func (m *AppMetrics) setupDone(transport string, s *sessionSetup) {
+	if m == nil || s == nil {
+		return
+	}
+	stages, reused, gotConn := s.snapshot()
+	for stage, d := range stages {
+		m.setupStages.WithLabelValues(transport, stage).Observe(d.Seconds())
+	}
+	if gotConn {
+		connection := "new"
+		if reused {
+			connection = "reused"
+		}
+		m.upstreamConns.WithLabelValues(transport, connection).Inc()
+	}
 }
 
 // startAdmission marks one admission in progress and returns its start; admitted ends it.

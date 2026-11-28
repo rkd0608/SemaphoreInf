@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -431,7 +432,7 @@ def raw_endpoint(run):
 
 def bench_echo(run):
     """Plan-23 Phase 1: direct vs through-gateway echo overhead, n>=100 per arm."""
-    from benchmark import direct_vs_proxied, write_benchmark
+    from benchmark import direct_vs_proxied, server_setup_ms, write_benchmark
 
     # Plan-23 fairness rule 1: the load client is in-region, never the operator's Mac. Refuse
     # before deploying anything, so no number is ever measured from the wrong place.
@@ -467,6 +468,7 @@ def bench_echo(run):
     summary = direct_vs_proxied(
         matched_echo_ms_of(comparison.get("direct_sessions", [])), matched_echo_ms(paired)
     )
+    summary["proxied_setup_ms"] = server_setup_ms(report.get("sessions", []))
     summary["paired"] = {
         "expected_pairs": comparison.get("expected_pairs"),
         "platform_minus_direct_echo_ms": comparison.get("platform_minus_direct_echo_ms"),
@@ -540,7 +542,7 @@ def recycle_lane(run, *, name, fixture, allowance_s, dial_timeout_s, session_s, 
     plus admission. For a model app that restart reloads weights already on disk, so the
     same number is its weights-present cold start.
     """
-    from benchmark import require_minimum, rounded, write_benchmark
+    from benchmark import require_minimum, rounded, server_setup_ms, write_benchmark
     from report import percentiles
 
     client = require_client(run, name)
@@ -574,9 +576,57 @@ def recycle_lane(run, *, name, fixture, allowance_s, dial_timeout_s, session_s, 
         "fixture": fixture,
         "minimum_samples": RECYCLE_MIN_SAMPLES,
         "load_binary_sha256": client.get("load_binary_sha256"),
+        "setup_ms": server_setup_ms(json.loads(Path(path).read_text()).get("sessions", [])),
     }
+    # Plan 24 B1: where each recycle's seconds went. Diagnostic only: a failed read is
+    # recorded in the summary and never fails the measured lane.
+    summary["recycle_steps_s"], error = collect_recycle_steps(run, expected=len(waits))
+    if error:
+        summary["recycle_steps_error"] = error
     write_benchmark(run.dir / "benchmark.json", summary)
     run.outcome["benchmark"] = summary
+
+
+def collect_recycle_steps(run, *, expected=None):
+    """Read every recorded start of the run's workers and summarize the window's recycles.
+
+    Returns (summary or None, error or None). The raw starts are kept as replica-starts.json,
+    even when some allocation cannot be read. Fewer recycles than expected (the directory keeps
+    a bounded recent timeline) is reported as an error, never silently.
+    """
+    from benchmark import recycle_steps_s
+
+    window = run.outcome.get("window") or {}
+    operator = getattr(run.stack, "operator", None)
+    allocations = getattr(run.stack, "allocations", None)
+    if not window.get("start") or not window.get("end") or operator is None or allocations is None:
+        return None, "no measured window or no operator access on this stack"
+    starts, errors = {}, []
+    try:
+        rows = allocations()
+    except Exception as error:  # noqa: BLE001 - diagnostic read; report it, never fail the lane
+        return None, f"allocations: {type(error).__name__}: {str(error)[-300:]}"
+    for row in rows:
+        allocation = row.get("allocation_id", "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", allocation):
+            continue
+        try:
+            read = operator("GET", f"/v1/worker-enrollment/{allocation}/starts") or {}
+        except Exception as error:  # noqa: BLE001 - one allocation never hides the others
+            errors.append(f"{allocation}: {type(error).__name__}: {str(error)[-200:]}")
+            continue
+        for replica, replica_starts in read.items():
+            starts[f"{allocation}/{replica}"] = replica_starts
+    (run.dir / "replica-starts.json").write_text(json.dumps(starts, indent=2))
+    try:
+        since, until = (datetime.fromisoformat(window[k]) for k in ("start", "end"))
+        summary = recycle_steps_s(starts, since=since, until=until)
+    except Exception as error:  # noqa: BLE001
+        return None, "; ".join(errors + [f"summary: {type(error).__name__}: {str(error)[-200:]}"])
+    found = (summary or {}).get("recycles", 0)
+    if expected is not None and found < expected:
+        errors.append(f"found {found} of {expected} expected recycles (bounded timeline or unread allocation)")
+    return summary, "; ".join(errors) or None
 
 
 def bench_recycle(run):
@@ -651,7 +701,7 @@ def stream_samples(sessions, field):
 
 def bench_llm(run):
     """Plan-23 Phase 2: TTFT and tokens/s, warm platform replica vs raw vLLM, n>=100."""
-    from benchmark import direct_vs_proxied, require_minimum, rounded, write_benchmark
+    from benchmark import direct_vs_proxied, require_minimum, rounded, server_setup_ms, write_benchmark
     from report import percentiles
 
     client = require_client(run, "bench-llm")
@@ -700,6 +750,8 @@ def bench_llm(run):
         "ttft_overhead_ms": ttft["overhead_ms"],
         "direct_tokens_per_s": rates["direct"],
         "proxied_tokens_per_s": rates["proxied"],
+        # Plan 24 A1: where the TTFT overhead goes, when the gateway reports its stages.
+        "proxied_setup_ms": server_setup_ms(list(platform_by.values())),
         "minimum_samples": ttft["minimum_samples"],
         "max_tokens": LLM_MAX_TOKENS,
         "warmup_sessions": LLM_WARMUP,

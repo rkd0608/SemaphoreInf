@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -175,6 +176,40 @@ type PreparedReplicaStatus struct {
 }
 
 // PreparedWorkerStatus is called only by the trusted operator API.
+// PreparedWorkerStarts returns every start still in the recent timelines of an allocation's
+// replicas at their current epochs (bounded by maxTimelineEvents across the allocation), with
+// each recycle's steps. The status keeps only the last maxReportedStarts per replica; a
+// benchmark reads all of a lane's recycles here (plan 24 B1).
+func (s *Store) PreparedWorkerStarts(ctx context.Context, id string) (map[string][]ReplicaStart, error) {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM app_allocations WHERE allocation_id=$1 AND org_revision_id IS NOT NULL)`, id).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("appdir: read allocation: %w", err)
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT replica_id FROM app_replicas WHERE agent_id=$1 AND org_revision_id IS NOT NULL
+ORDER BY agent_epoch DESC,updated_at DESC,replica_id LIMIT 16`, id)
+	if err != nil {
+		return nil, fmt.Errorf("appdir: list allocation replicas: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("appdir: list allocation replicas: %w", err)
+	}
+	timelines, err := s.replicaTimelines(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]ReplicaStart, len(ids))
+	for _, replica := range ids {
+		out[replica] = startTimings(timelines[replica])
+	}
+	return out, nil
+}
+
 func (s *Store) PreparedWorkerStatus(ctx context.Context, id string) (PreparedWorkerStatus, error) {
 	st := PreparedWorkerStatus{Allocation: id, Replicas: []PreparedReplicaStatus{}}
 	var redeemed bool

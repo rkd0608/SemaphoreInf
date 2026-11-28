@@ -81,3 +81,69 @@ def test_bench_recycle_refuses_to_measure_from_the_operator_machine(tmp_path):
     run.deploy = lambda **kw: pytest.fail("deployed without the in-region client")
     with pytest.raises(RuntimeError, match="in-region load client"):
         gpu.bench_recycle(run)
+
+
+def _windowed_run(tmp_path, operator):
+    waits = [5000] + [1000] * (gpu.RECYCLE_SESSIONS - 1)
+    run, _, _ = _run(tmp_path, waits)
+    run.stack.allocations = lambda: [{"allocation_id": "alloc-1"}, {"allocation_id": "bad id;rm"}]
+    run.stack.operator = operator
+
+    def begin():
+        run.outcome["window"] = {"start": "2026-11-27T23:00:00+00:00"}
+
+    def end():
+        run.outcome["window"]["end"] = "2026-11-28T00:00:00+00:00"
+
+    run.begin, run.end = begin, end
+    return run
+
+
+def test_bench_recycle_records_where_each_recycle_spent_its_time(tmp_path):
+    paths = []
+
+    def operator(method, path):
+        paths.append((method, path))
+        return {"r1": [{
+            "kind": "recycle", "started_at": "2026-11-27T23:30:00.000000001Z",
+            "steps": [{"name": "baseline_check", "seconds": 59.9}],
+            "ready_seconds": 61.0, "admittable_seconds": 61.2,
+        }]}
+
+    gpu.bench_recycle(_windowed_run(tmp_path, operator))
+    # Only a well-formed allocation id is ever put in an operator path.
+    assert paths == [("GET", "/v1/worker-enrollment/alloc-1/starts")]
+    summary = json.loads((tmp_path / "benchmark.json").read_text())
+    steps = summary["recycle_steps_s"]
+    assert steps["recycles"] == 1 and steps["steps"]["baseline_check"]["p50"] == 59.9
+    assert "found 1 of" in summary["recycle_steps_error"]  # one recycle in the fake, 30 expected
+    assert json.loads((tmp_path / "replica-starts.json").read_text())["alloc-1/r1"]
+
+
+def test_a_failed_recycle_step_read_is_reported_and_never_fails_the_lane(tmp_path):
+    def operator(method, path):
+        raise RuntimeError("operator call failed")
+
+    gpu.bench_recycle(_windowed_run(tmp_path, operator))
+    summary = json.loads((tmp_path / "benchmark.json").read_text())
+    assert summary["recycle_steps_s"] is None
+    assert "operator call failed" in summary["recycle_steps_error"]
+    assert summary["recycle_hangup_to_admitted_ms"]["n"] == gpu.RECYCLE_SESSIONS - 1
+
+
+def test_one_unreadable_allocation_keeps_the_others_and_flags_the_shortfall(tmp_path):
+    def operator(method, path):
+        if "alloc-1" in path:
+            raise RuntimeError("404 allocation has no revision")
+        return {"r1": [{"kind": "recycle", "started_at": "2026-11-27T23:30:00.5Z",
+                        "steps": [], "ready_seconds": 8.0, "admittable_seconds": None}]}
+
+    run = _windowed_run(tmp_path, operator)
+    run.stack.allocations = lambda: [{"allocation_id": "alloc-1"}, {"allocation_id": "alloc-2"}]
+    gpu.bench_recycle(run)
+    summary = json.loads((tmp_path / "benchmark.json").read_text())
+    assert summary["recycle_steps_s"]["recycles"] == 1
+    assert summary["recycle_steps_s"]["admittable_s"] is None
+    assert "alloc-1" in summary["recycle_steps_error"]
+    assert f"found 1 of {gpu.RECYCLE_SESSIONS - 1}" in summary["recycle_steps_error"]
+    assert "alloc-2/r1" in json.loads((tmp_path / "replica-starts.json").read_text())
