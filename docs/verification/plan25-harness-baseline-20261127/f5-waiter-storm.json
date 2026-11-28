@@ -1,0 +1,102 @@
+{
+  "lease_ttl_s": 10,
+  "levels": [
+    {
+      "waiters": 0,
+      "measured_seconds": 17.002796291,
+      "lease_renewal_latency": {
+        "n": 68,
+        "p50_ms": 1.197,
+        "p95_ms": 2.543,
+        "p99_ms": 5.033,
+        "max_ms": 5.033
+      },
+      "lease_renewal_failures": 0,
+      "gateway_fenced_samples": 0,
+      "db_tx_per_s": 18.938061392315955,
+      "pool_mean_acquire_wait_ms": 0.05475,
+      "pool_acquires_that_waited": 1,
+      "outcomes": {},
+      "over_admitted": false,
+      "p4_liveness_ok": true,
+      "grant_mint_seconds": 0.000032666
+    },
+    {
+      "waiters": 500,
+      "measured_seconds": 17.000737333,
+      "lease_renewal_latency": {
+        "n": 68,
+        "p50_ms": 0.716,
+        "p95_ms": 33.19,
+        "p99_ms": 80.251,
+        "max_ms": 80.251
+      },
+      "lease_renewal_failures": 0,
+      "gateway_fenced_samples": 0,
+      "db_tx_per_s": 7883.305139939485,
+      "pool_mean_acquire_wait_ms": 1.5506221223648515,
+      "pool_acquires_that_waited": 76000,
+      "outcomes": {
+        "refused_capacity": 500
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "over_admitted": false,
+      "p4_liveness_ok": true,
+      "grant_mint_seconds": 0.10615175
+    },
+    {
+      "waiters": 2000,
+      "measured_seconds": 17.584103667,
+      "lease_renewal_latency": {
+        "n": 62,
+        "p50_ms": 23.342,
+        "p95_ms": 582.371,
+        "p99_ms": 661.206,
+        "max_ms": 661.206
+      },
+      "lease_renewal_failures": 0,
+      "gateway_fenced_samples": 0,
+      "db_tx_per_s": 13797.746225491472,
+      "pool_mean_acquire_wait_ms": 111.0035448633247,
+      "pool_acquires_that_waited": 232089,
+      "outcomes": {
+        "refused_capacity": 2000
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "over_admitted": false,
+      "p4_liveness_ok": true,
+      "grant_mint_seconds": 0.184
+    },
+    {
+      "waiters": 5000,
+      "measured_seconds": 17.243472,
+      "lease_renewal_latency": {
+        "n": 38,
+        "p50_ms": 74.162,
+        "p95_ms": 1401.902,
+        "p99_ms": 1445.579,
+        "max_ms": 1445.579
+      },
+      "lease_renewal_failures": 0,
+      "gateway_fenced_samples": 0,
+      "db_tx_per_s": 17147.30072922669,
+      "pool_mean_acquire_wait_ms": 278.71886815981765,
+      "pool_acquires_that_waited": 287803,
+      "outcomes": {
+        "refused_capacity": 5000
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "over_admitted": false,
+      "p4_liveness_ok": true,
+      "grant_mint_seconds": 0.421155375
+    }
+  ],
+  "pool_max_conns": 10,
+  "renewal_budget_ms": 3333
+}

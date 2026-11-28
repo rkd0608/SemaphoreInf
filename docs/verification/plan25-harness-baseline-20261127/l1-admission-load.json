@@ -1,0 +1,529 @@
+{
+  "cells": [
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 1,
+      "quota_path": false,
+      "seconds": 10.00662675,
+      "admitted_per_s": 22.485099686565203,
+      "admission_latency": {
+        "n": 225,
+        "p50_ms": 15.246,
+        "p95_ms": 19.037,
+        "p99_ms": 25.982,
+        "max_ms": 32.06
+      },
+      "outcomes": {
+        "admitted": 225
+      },
+      "pool_mean_acquire_wait_ms": 0.01292296511627907,
+      "pool_acquires_that_waited": 1,
+      "db_tx_per_s": 198.96814878200587,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 17,
+        "IO:DataFileExtend": 1,
+        "IO:WalWrite": 11
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 4,
+      "quota_path": false,
+      "seconds": 10.031773959,
+      "admitted_per_s": 65.79095608587565,
+      "admission_latency": {
+        "n": 660,
+        "p50_ms": 11.213,
+        "p95_ms": 239.099,
+        "p99_ms": 244.189,
+        "max_ms": 352.416
+      },
+      "outcomes": {
+        "admitted": 660
+      },
+      "pool_mean_acquire_wait_ms": 0.007562681009515929,
+      "pool_acquires_that_waited": 3,
+      "db_tx_per_s": 391.5558719777569,
+      "waiting_while_free_snapshots": 201,
+      "snapshots": 399,
+      "max_live_waiters": 4,
+      "wait_event_samples": {
+        "Client:ClientRead": 27,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 8,
+        "Lock:transactionid": 1
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 16,
+      "quota_path": false,
+      "seconds": 11.761758167,
+      "admitted_per_s": 8.927236770995583,
+      "admission_latency": {
+        "n": 105,
+        "p50_ms": 1790.328,
+        "p95_ms": 1806.465,
+        "p99_ms": 1807.761,
+        "max_ms": 1810.651
+      },
+      "outcomes": {
+        "admitted": 105
+      },
+      "pool_mean_acquire_wait_ms": 0.08323358880373209,
+      "pool_acquires_that_waited": 143,
+      "db_tx_per_s": 354.7088743675578,
+      "waiting_while_free_snapshots": 400,
+      "snapshots": 400,
+      "max_live_waiters": 16,
+      "wait_event_samples": {
+        "Client:ClientRead": 34,
+        "IO:WalWrite": 7,
+        "LWLock:WALWrite": 2
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 64,
+      "quota_path": false,
+      "seconds": 11.874235833,
+      "admitted_per_s": 16.337893463497625,
+      "admission_latency": {
+        "n": 194,
+        "p50_ms": 1979.391,
+        "p95_ms": 1996.928,
+        "p99_ms": 2008.439,
+        "max_ms": 2012.604
+      },
+      "outcomes": {
+        "admitted": 194,
+        "refused_capacity": 166
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "pool_mean_acquire_wait_ms": 1.019224617831581,
+      "pool_acquires_that_waited": 3154,
+      "db_tx_per_s": 1050.9307862422004,
+      "waiting_while_free_snapshots": 399,
+      "snapshots": 399,
+      "max_live_waiters": 64,
+      "wait_event_samples": {
+        "Client:ClientRead": 45,
+        "IO:WalWrite": 17,
+        "LWLock:BufferContent": 2,
+        "LWLock:WALWrite": 7,
+        "Lock:transactionid": 6
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 1,
+      "quota_path": true,
+      "seconds": 10.037744042,
+      "admitted_per_s": 22.01689932272533,
+      "admission_latency": {
+        "n": 221,
+        "p50_ms": 15.5,
+        "p95_ms": 19.588,
+        "p99_ms": 30.044,
+        "max_ms": 96.205
+      },
+      "outcomes": {
+        "admitted": 221
+      },
+      "pool_mean_acquire_wait_ms": 0.021321060382916052,
+      "pool_acquires_that_waited": 2,
+      "db_tx_per_s": 239.99416501558966,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 397,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 22,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 8
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 4,
+      "quota_path": true,
+      "seconds": 10.032388125,
+      "admitted_per_s": 119.11421140317974,
+      "admission_latency": {
+        "n": 1195,
+        "p50_ms": 10.671,
+        "p95_ms": 11.914,
+        "p99_ms": 14.501,
+        "max_ms": 48.57
+      },
+      "outcomes": {
+        "admitted": 1195
+      },
+      "pool_mean_acquire_wait_ms": 0.004229380727575674,
+      "pool_acquires_that_waited": 3,
+      "db_tx_per_s": 545.0347346883572,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 43,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 4,
+        "LWLock:WALWrite": 1,
+        "Lock:transactionid": 14
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 16,
+      "quota_path": true,
+      "seconds": 10.754988166,
+      "admitted_per_s": 53.92846473170169,
+      "admission_latency": {
+        "n": 580,
+        "p50_ms": 154.331,
+        "p95_ms": 692.28,
+        "p99_ms": 808.388,
+        "max_ms": 821.569
+      },
+      "outcomes": {
+        "admitted": 580
+      },
+      "pool_mean_acquire_wait_ms": 0.28240325994919563,
+      "pool_acquires_that_waited": 197,
+      "db_tx_per_s": 593.8639728299632,
+      "waiting_while_free_snapshots": 396,
+      "snapshots": 400,
+      "max_live_waiters": 16,
+      "wait_event_samples": {
+        "Client:ClientRead": 48,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 4,
+        "Lock:transactionid": 436,
+        "Lock:tuple": 409,
+        "Timeout:VacuumDelay": 6
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 64,
+      "quota_path": true,
+      "seconds": 10.796761625,
+      "admitted_per_s": 13.24471216155057,
+      "admission_latency": {
+        "n": 143,
+        "p50_ms": 786.298,
+        "p95_ms": 2002.038,
+        "p99_ms": 2094.553,
+        "max_ms": 2101.845
+      },
+      "outcomes": {
+        "admitted": 143,
+        "refused_capacity": 207
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "pool_mean_acquire_wait_ms": 88.48250562265723,
+      "pool_acquires_that_waited": 4398,
+      "db_tx_per_s": 579.9887241652425,
+      "waiting_while_free_snapshots": 383,
+      "snapshots": 399,
+      "max_live_waiters": 64,
+      "wait_event_samples": {
+        "Client:ClientRead": 52,
+        "IO:DataFileExtend": 1,
+        "IO:WalWrite": 8,
+        "LWLock:LockManager": 1,
+        "Lock:transactionid": 544,
+        "Lock:tuple": 3028
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 1,
+      "quota_path": false,
+      "seconds": 10.0022115,
+      "admitted_per_s": 23.394826234178314,
+      "admission_latency": {
+        "n": 234,
+        "p50_ms": 14.506,
+        "p95_ms": 18.544,
+        "p99_ms": 26.624,
+        "max_ms": 33.855
+      },
+      "outcomes": {
+        "admitted": 234
+      },
+      "pool_mean_acquire_wait_ms": 0.014777932960893855,
+      "pool_acquires_that_waited": 2,
+      "db_tx_per_s": 243.3461839914103,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 400,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 22,
+        "IO:WalWrite": 6
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 4,
+      "quota_path": false,
+      "seconds": 10.017508167,
+      "admitted_per_s": 115.19830887700637,
+      "admission_latency": {
+        "n": 1154,
+        "p50_ms": 10.909,
+        "p95_ms": 12.017,
+        "p99_ms": 13.115,
+        "max_ms": 38.746
+      },
+      "outcomes": {
+        "admitted": 1154
+      },
+      "pool_mean_acquire_wait_ms": 0.008913431118780558,
+      "pool_acquires_that_waited": 5,
+      "db_tx_per_s": 541.7514924397865,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 400,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 58,
+        "IO:DataFileExtend": 2,
+        "IO:WalInitSync": 2,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 5,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 17,
+        "Lock:transactionid": 2
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 16,
+      "quota_path": false,
+      "seconds": 10.032561041,
+      "admitted_per_s": 486.8148800730532,
+      "admission_latency": {
+        "n": 4884,
+        "p50_ms": 10.847,
+        "p95_ms": 14.106,
+        "p99_ms": 16.067,
+        "max_ms": 53.897
+      },
+      "outcomes": {
+        "admitted": 4884
+      },
+      "pool_mean_acquire_wait_ms": 0.9133356285792201,
+      "pool_acquires_that_waited": 11070,
+      "db_tx_per_s": 1936.2952211914683,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 131,
+        "IO:DataFileExtend": 1,
+        "IO:WalInitSync": 2,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 6,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 26,
+        "Lock:transactionid": 103
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 64,
+      "quota_path": false,
+      "seconds": 10.100456208,
+      "admitted_per_s": 477.3051732239142,
+      "admission_latency": {
+        "n": 4821,
+        "p50_ms": 72.731,
+        "p95_ms": 89.127,
+        "p99_ms": 99.11,
+        "max_ms": 122.642
+      },
+      "outcomes": {
+        "admitted": 4821
+      },
+      "pool_mean_acquire_wait_ms": 34.32983445035584,
+      "pool_acquires_that_waited": 14458,
+      "db_tx_per_s": 2030.2053271374373,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 375,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 145,
+        "IO:DataFileExtend": 3,
+        "IO:WalInitSync": 1,
+        "IO:WalInitWrite": 2,
+        "IO:WalWrite": 2,
+        "LWLock:BufferContent": 1,
+        "LWLock:LockManager": 2,
+        "LWLock:WALWrite": 28,
+        "Lock:transactionid": 248
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 1,
+      "quota_path": true,
+      "seconds": 10.004822375,
+      "admitted_per_s": 22.888962084146947,
+      "admission_latency": {
+        "n": 229,
+        "p50_ms": 15.323,
+        "p95_ms": 19.493,
+        "p99_ms": 25.986,
+        "max_ms": 35.193
+      },
+      "outcomes": {
+        "admitted": 229
+      },
+      "pool_mean_acquire_wait_ms": 0.015347578347578347,
+      "pool_acquires_that_waited": 2,
+      "db_tx_per_s": 305.6526028529317,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 400,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 37,
+        "IO:WalWrite": 3,
+        "Timeout:VacuumDelay": 9
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 4,
+      "quota_path": true,
+      "seconds": 10.032440541,
+      "admitted_per_s": 117.91746935009321,
+      "admission_latency": {
+        "n": 1183,
+        "p50_ms": 10.804,
+        "p95_ms": 11.907,
+        "p99_ms": 17.213,
+        "max_ms": 51.244
+      },
+      "outcomes": {
+        "admitted": 1183
+      },
+      "pool_mean_acquire_wait_ms": 0.008723141654978962,
+      "pool_acquires_that_waited": 3,
+      "db_tx_per_s": 542.5399709827196,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 74,
+        "IO:WalInitSync": 1,
+        "IO:WalInitWrite": 2,
+        "IO:WalWrite": 3,
+        "LWLock:WALWrite": 5,
+        "Lock:transactionid": 31,
+        "Lock:tuple": 1
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 16,
+      "quota_path": true,
+      "seconds": 10.222480459,
+      "admitted_per_s": 168.94138432708155,
+      "admission_latency": {
+        "n": 1727,
+        "p50_ms": 55.846,
+        "p95_ms": 112.022,
+        "p99_ms": 181.364,
+        "max_ms": 229.851
+      },
+      "outcomes": {
+        "admitted": 1727,
+        "fenced": 5
+      },
+      "error_examples": {
+        "fenced": "appdir: member fenced (stale epoch or lapsed lease)"
+      },
+      "pool_mean_acquire_wait_ms": 9.357390188248717,
+      "pool_acquires_that_waited": 5226,
+      "db_tx_per_s": 781.4150422725694,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 94,
+        "IO:DataFileExtend": 3,
+        "IO:WalWrite": 12,
+        "LWLock:WALWrite": 2,
+        "Lock:transactionid": 874,
+        "Lock:tuple": 2166
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 64,
+      "quota_path": true,
+      "seconds": 11.045176167,
+      "admitted_per_s": 166.950709714289,
+      "admission_latency": {
+        "n": 1844,
+        "p50_ms": 230.234,
+        "p95_ms": 292.468,
+        "p99_ms": 746.618,
+        "max_ms": 1192.898
+      },
+      "outcomes": {
+        "admitted": 1844,
+        "fenced": 21
+      },
+      "error_examples": {
+        "fenced": "appdir: member fenced (stale epoch or lapsed lease)"
+      },
+      "pool_mean_acquire_wait_ms": 92.61394165674434,
+      "pool_acquires_that_waited": 5804,
+      "db_tx_per_s": 783.6905332358381,
+      "waiting_while_free_snapshots": 0,
+      "snapshots": 399,
+      "max_live_waiters": 0,
+      "wait_event_samples": {
+        "Client:ClientRead": 93,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 11,
+        "LWLock:BufferContent": 1,
+        "Lock:transactionid": 885,
+        "Lock:tuple": 2359
+      }
+    }
+  ],
+  "injected_rtt_ms": 1.3,
+  "measured_select1_rtt": {
+    "n": 50,
+    "p50_ms": 1.692,
+    "p95_ms": 1.797,
+    "p99_ms": 4.773,
+    "max_ms": 4.773
+  },
+  "pool_max_conns": 10
+}

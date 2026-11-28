@@ -165,7 +165,7 @@ recorded timeline of its setup stages, plus a warm/cold flag.
 | Plan 24 item | Change from this study |
 | --- | --- |
 | A1 | Add a warm/cold flag and a per-stage timeline modelled on LiveKit's job state. Use Pipecat-style names: total plus breakdown. |
-| A2 | Design settled in outline: a gateway-signed, short-lived, generation-bound upstream ticket, verified locally; revocation comes free from the generation. Still needs an ADR. |
+| A2 | [ADR-117](../adr/0117-worker-local-serving-check.md) (proposed 2026-11-27) chooses a worker-local serving set instead. While the gateway is both the admitter and the mTLS principal, a gateway-signed ticket adds no authority; revisit if admission moves out of the gateway (A5). |
 | A3 | Pooled per-identity transport first. A long-lived multiplexed connection is the follow-up if handshakes still show. |
 | A4 | Option (a) one round trip first. Option (b) gateway-held slot leases only if (a) misses under 5 ms. |
 | B4 | Warm spares sized by remaining capacity. Report the warm-hit rate. |

@@ -1,0 +1,81 @@
+{
+  "capacity_per_replica": 3,
+  "clients": 200,
+  "final": {
+    "over_capacity": 0,
+    "held_mismatch": 0,
+    "live_sessions": 0,
+    "grants_reused": 0,
+    "grantless_live": 0,
+    "orphaned_grants": 0,
+    "live_waiters": 0,
+    "free_slots": 6
+  },
+  "final_held": 0,
+  "gateways": 4,
+  "phases": [
+    {
+      "name": "org quota binds",
+      "org_quota": 4,
+      "seconds": 31.161635125,
+      "snapshots": 599,
+      "max_live_sessions": 4,
+      "violating_snapshots": 0,
+      "outcomes": {
+        "admitted": 1350,
+        "fenced": 1,
+        "refused_capacity": 3932,
+        "refused_quota": 269
+      },
+      "error_examples": {
+        "fenced": "appdir: member fenced (stale epoch or lapsed lease)",
+        "refused_capacity": "app capacity unavailable: capacity_busy",
+        "refused_quota": "session quota reached"
+      },
+      "admission_latency": {
+        "n": 1350,
+        "p50_ms": 984.764,
+        "p95_ms": 1039.851,
+        "p99_ms": 1065.29,
+        "max_ms": 1156.239
+      },
+      "admitted_per_s": 43.32250199916299,
+      "waiting_while_free_snapshots": 560,
+      "replicas_at_end": [
+        "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+        "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+      ],
+      "live_waiters_at_end": 0
+    },
+    {
+      "name": "capacity binds",
+      "org_quota": 0,
+      "seconds": 31.00278575,
+      "snapshots": 599,
+      "max_live_sessions": 5,
+      "violating_snapshots": 0,
+      "outcomes": {
+        "admitted": 1852,
+        "refused_capacity": 4128
+      },
+      "error_examples": {
+        "refused_capacity": "app capacity unavailable: capacity_busy"
+      },
+      "admission_latency": {
+        "n": 1852,
+        "p50_ms": 943.07,
+        "p95_ms": 993.917,
+        "p99_ms": 1003.465,
+        "max_ms": 1071.549
+      },
+      "admitted_per_s": 59.73656738249723,
+      "waiting_while_free_snapshots": 599,
+      "replicas_at_end": [
+        "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+        "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+      ],
+      "live_waiters_at_end": 0
+    }
+  ],
+  "replicas": 2
+}
