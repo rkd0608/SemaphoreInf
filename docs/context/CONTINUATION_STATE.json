@@ -126,8 +126,8 @@
     },
     {
       "path": "docs/plan/README.md",
-      "claim": "Plan index; added row 23 for the performance benchmark program.",
-      "sha256": "bd530c22625330745d2da8f100b15b53f9ec213c604a132a99a133144ea49cae"
+      "claim": "Plan index; added row 23 for the performance benchmark program. [Updated 2026-11-27: rows 24 and 24a added.]",
+      "sha256": "1f23c3ab38f3dd6bf6e8cd2bf9c447ac91b21c05c20dcded38faa199708892bd"
     },
     {
       "path": "infra/localstack/benchmark.py",
