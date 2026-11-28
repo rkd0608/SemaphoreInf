@@ -23,7 +23,27 @@ type IngressDialer interface {
 	TLSConfig(identity string) *tls.Config
 }
 
+// ingressPool is an optional IngressDialer extension: one shared transport per worker
+// identity (plan 24 A3). A probe that passes leaves its connection idle for the next session.
+type ingressPool interface {
+	Transport(identity string) *http.Transport
+}
+
+// ingressTransport returns the pooled transport for identity, or a fresh one the caller must
+// release with the returned function.
+func (g *Gateway) ingressTransport(identity string) (*http.Transport, func()) {
+	if pool, ok := g.cfg.Ingress.(ingressPool); ok {
+		return pool.Transport(identity), func() {}
+	}
+	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(identity)}
+	return transport, transport.CloseIdleConnections
+}
+
 const gatewayProbeTimeout = 5 * time.Second
+
+// defaultProbeTick bounds how long a ready replica waits for its gateway path probe. Each tick
+// is one indexed directory query per gateway.
+const defaultProbeTick = 250 * time.Millisecond
 
 type ingressProbeTarget struct {
 	replica, endpoint, identity string
@@ -68,8 +88,8 @@ func (g *Gateway) probeOne(ctx context.Context, target ingressProbeTarget) strin
 		return "invalid_target"
 	}
 	u.Path, u.RawQuery = target.spec.Health.Path, ""
-	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(target.identity)}
-	defer transport.CloseIdleConnections()
+	transport, release := g.ingressTransport(target.identity)
+	defer release()
 	client := &http.Client{
 		Transport: transport, Timeout: gatewayProbeTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -115,8 +135,8 @@ func (g *Gateway) probeNative(ctx context.Context, target ingressProbeTarget) st
 	u.Scheme, u.Path, u.RawQuery = "wss", target.spec.Path, ""
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutS)*time.Second)
 	defer cancel()
-	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(target.identity)}
-	defer transport.CloseIdleConnections()
+	transport, release := g.ingressTransport(target.identity)
+	defer release()
 	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: transport}, HTTPHeader: target.headers(),
 	})

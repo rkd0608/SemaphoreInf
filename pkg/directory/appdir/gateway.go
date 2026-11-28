@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,11 @@ type GatewayConfig struct {
 	// Ingress, when set, lets this gateway probe replicas behind a mutual TLS ingress so they
 	// become admittable. It is the same credential the proxy dials them with.
 	Ingress IngressDialer
+	// ProbeTick is how often the gateway looks for replicas still awaiting a path probe, such
+	// as one just recycled. It is separate from Tick so a recycled replica becomes admittable
+	// within a fraction of a second, not on the next lease tick (plan 24 A3). It is never
+	// slower than Tick; zero means defaultProbeTick.
+	ProbeTick time.Duration
 	// Relays sets up the session-scoped WebRTC relay before an attach ticket is returned.
 	Relays WebRTCRelays
 	Logger *slog.Logger
@@ -56,7 +62,6 @@ type gatewayRelease struct {
 // liveness is the gateway's lease: if it cannot renew in time, it closes every client itself.
 type Gateway struct {
 	cfg          GatewayConfig
-	probing      atomic.Bool
 	reconciling  atomic.Bool
 	residentEnds atomic.Bool
 	mu           sync.Mutex
@@ -64,6 +69,7 @@ type Gateway struct {
 	fenced       bool
 	sessions     map[string]*gatewaySession
 	keys         map[string]cachedKey
+	serving      *servingCache
 }
 
 type cachedKey struct {
@@ -104,6 +110,10 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	if cfg.Tick <= 0 {
 		cfg.Tick = cfg.TTL / 4
 	}
+	if cfg.ProbeTick <= 0 {
+		cfg.ProbeTick = defaultProbeTick
+	}
+	cfg.ProbeTick = min(cfg.ProbeTick, cfg.Tick)
 	if cfg.ScaleReaction <= 0 {
 		cfg.ScaleReaction = defaultScaleReaction
 	}
@@ -114,7 +124,7 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	if err != nil {
 		return nil, fmt.Errorf("appdir gateway: join: %w", err)
 	}
-	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}}, nil
+	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache()}, nil
 }
 
 // Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
@@ -187,7 +197,7 @@ func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantC
 
 // acquireMember also returns the gateway incarnation that admitted the session.
 func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
-	rec, spec, err := g.servingApp(ctx, tenant, app)
+	rec, spec, err := g.cachedServingApp(ctx, tenant, app)
 	if err == nil {
 		err = checkTransport(spec, claim)
 	}
@@ -202,12 +212,26 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 	if claim != nil {
 		waiter, claim.queueUntil = claim.requestID, wait.waiterUntil()
 	}
+	admitted := false
 	defer func() {
-		if waiter != "" {
+		// An admitted grant's waiter row was deleted in the admitting transaction
+		// (consumeGrant), so that success path makes no extra round trip. Another admitted
+		// session's demand waiter is removed in the background (it also expires on its own).
+		// A refused request still removes its waiter before answering, so it never stands in
+		// line ahead of later arrivals.
+		if waiter == "" || (admitted && claim != nil) {
+			return
+		}
+		remove := func(id string) {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = g.cfg.Store.RemoveWaiter(cleanup, waiter)
+			_ = g.cfg.Store.RemoveWaiter(cleanup, id)
 		}
+		if admitted {
+			go remove(waiter)
+			return
+		}
+		remove(waiter)
 	}()
 	var waiterAdded time.Time
 	for {
@@ -241,16 +265,31 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			return appcontrol.Lease{}, Member{}, err
 		}
 		if errors.Is(err, errAppUnavailable) {
+			g.serving.drop(app)
 			return appcontrol.Lease{}, Member{}, appcontrol.ErrUnknownApp
 		}
 		if errors.Is(err, appcontrol.ErrAppPaused) || errors.Is(err, appcontrol.ErrAppSuspended) {
 			return appcontrol.Lease{}, Member{}, err
 		}
+		if errors.Is(err, errReplicasBusy) {
+			// Free slots exist but their rows stayed locked: retry soon, without queueing
+			// a waiter, since capacity is not the problem (plan 25 D0).
+			if refusal := wait.expired(); refusal != nil {
+				return appcontrol.Lease{}, Member{}, refusal
+			}
+			select {
+			case <-ctx.Done():
+				return appcontrol.Lease{}, Member{}, ctx.Err()
+			case <-time.After(busyRetryDelay()):
+			}
+			continue
+		}
 		if errors.Is(err, errRevisionChanged) {
 			if refusal := wait.expired(); refusal != nil {
 				return appcontrol.Lease{}, Member{}, refusal
 			}
-			rec, spec, err = g.servingApp(ctx, tenant, app)
+			g.serving.drop(app)
+			rec, spec, err = g.cachedServingApp(ctx, tenant, app)
 			if err == nil {
 				err = checkTransport(spec, claim)
 			}
@@ -284,6 +323,7 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			if spec.Session.ResidentReconnect {
 				lease.AttachmentEpoch, lease.ResumeGrant = attachmentEpoch, claim.resumeGrant
 			}
+			admitted = true
 			return lease, member, nil
 		}
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
@@ -440,6 +480,10 @@ func (g *Gateway) Watch(ctx context.Context, lease appcontrol.Lease) (context.Co
 // Run renews the lease, sweeps, and closes sessions the directory ended. Past the lease
 // deadline it closes all of its clients (self-fencing), then rejoins with a new epoch.
 func (g *Gateway) Run(ctx context.Context) error {
+	if g.cfg.Ingress != nil {
+		// Probes can take seconds; they run on their own loop and never delay lease renewal.
+		go g.probeLoop(ctx)
+	}
 	ticker := time.NewTicker(g.cfg.Tick)
 	defer ticker.Stop()
 	lastOK := time.Now()
@@ -501,14 +545,29 @@ func (g *Gateway) Run(ctx context.Context) error {
 				}
 			}()
 		}
-		if g.cfg.Ingress != nil && g.probing.CompareAndSwap(false, true) {
-			// Probes can take seconds; they must never delay lease renewal.
-			go func() {
-				defer g.probing.Store(false)
-				g.probeIngress(ctx, member)
-			}()
+	}
+}
+
+// probeLoop probes replicas awaiting a gateway path check, one batch at a time, while this
+// gateway holds an unfenced lease.
+func (g *Gateway) probeLoop(ctx context.Context) {
+	ticker := time.NewTicker(g.cfg.ProbeTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if member, ok := g.current(); ok {
+			g.probeIngress(ctx, member)
 		}
 	}
+}
+
+// busyRetryDelay spreads retries after errReplicasBusy over 5–20 ms.
+func busyRetryDelay() time.Duration {
+	return 5*time.Millisecond + time.Duration(mathrand.Int64N(int64(15*time.Millisecond)))
 }
 
 func (g *Gateway) fence() {

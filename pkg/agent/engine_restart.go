@@ -90,14 +90,21 @@ func LoadEngineLaunch(path string) (EngineLaunch, error) {
 // GPUSampler returns used device memory in MiB for each owned GPU.
 type GPUSampler func(ctx context.Context, gpus []string) (map[string]int, error)
 
+// ComputeProcessLister returns the number of compute processes on each owned GPU.
+type ComputeProcessLister func(ctx context.Context, gpus []string) (map[string]int, error)
+
 // EngineSupervisor owns one dedicated engine process group and releases a finished session by
 // restarting it. Release is honest only because the engine serves one session at a time and
 // the device must return to its recorded idle baseline before capacity is freed.
 type EngineSupervisor struct {
-	Launch  EngineLaunch
-	Sample  GPUSampler
-	Healthy func(ctx context.Context, url string) error
-	Poll    time.Duration
+	Launch EngineLaunch
+	Sample GPUSampler
+	// Processes, when set, must report zero compute processes on every owned GPU before the
+	// device counts as released. Memory tolerance absorbs driver noise; this keeps the
+	// guarantee that no process of ours is left on the device (plan 24 B2).
+	Processes ComputeProcessLister
+	Healthy   func(ctx context.Context, url string) error
+	Poll      time.Duration
 	// AfterStop confirms external runtime termination (for example a container).
 	// A process exiting alone does not establish that its external workload stopped.
 	AfterStop   func(context.Context) error
@@ -108,6 +115,7 @@ type EngineSupervisor struct {
 	cmd         *exec.Cmd
 	done        chan struct{}
 	baseline    map[string]int
+	residue     map[string]int // used minus baseline per GPU at the last accepted release
 	restarts    int
 	afterStop   func() // test seam: the fake device releases memory when the process exits
 	pendingStop bool
@@ -349,14 +357,39 @@ func (s *EngineSupervisor) awaitBaseline(ctx context.Context) error {
 	deadline := time.Now().Add(time.Duration(s.Launch.BaselineWaitS) * time.Second)
 	for {
 		used, err := s.Sample(ctx, s.Launch.GPUs)
-		if err == nil && s.atBaseline(used) {
+		memoryOK := err == nil && s.atBaseline(used)
+		var procs map[string]int
+		var procErr error
+		if memoryOK && s.Processes != nil {
+			procs, procErr = s.Processes(ctx, s.Launch.GPUs)
+		}
+		if memoryOK && procErr == nil && noComputeProcesses(procs, s.Launch.GPUs, s.Processes != nil) {
+			s.residue = make(map[string]int, len(s.Launch.GPUs))
+			for _, gpu := range s.Launch.GPUs {
+				s.residue[gpu] = used[gpu] - s.baseline[gpu]
+			}
 			return nil
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			return fmt.Errorf("engine supervisor: device memory did not return to baseline %v (now %v)", s.baseline, used)
+			if memoryOK {
+				return fmt.Errorf("engine supervisor: device not released: compute processes remain %v (list error: %v)", procs, procErr)
+			}
+			return fmt.Errorf("engine supervisor: device memory did not return to baseline %v + %d MiB (now %v, sample error: %v)", s.baseline, s.Launch.BaselineToleranceMiB, used, err)
 		}
 		time.Sleep(s.poll())
 	}
+}
+
+func noComputeProcesses(procs map[string]int, gpus []string, required bool) bool {
+	if !required {
+		return true
+	}
+	for _, gpu := range gpus {
+		if n, ok := procs[gpu]; !ok || n != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *EngineSupervisor) atBaseline(used map[string]int) bool {
@@ -388,6 +421,48 @@ func httpHealthy(ctx context.Context, target string) error {
 	return nil
 }
 
+// NvidiaSMIComputeProcesses counts compute processes per owned GPU index or UUID.
+func NvidiaSMIComputeProcesses(ctx context.Context, gpus []string) (map[string]int, error) {
+	ids, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader").Output()
+	if err != nil {
+		return nil, fmt.Errorf("nvidia-smi: %w", err)
+	}
+	apps, err := exec.CommandContext(ctx, "nvidia-smi", "--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader").Output()
+	if err != nil {
+		return nil, fmt.Errorf("nvidia-smi: %w", err)
+	}
+	return countComputeProcesses(string(ids), string(apps), gpus)
+}
+
+func countComputeProcesses(idsCSV, appsCSV string, gpus []string) (map[string]int, error) {
+	uuidOf := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(idsCSV), "\n") {
+		fields := strings.Split(line, ",")
+		if len(fields) != 2 {
+			continue
+		}
+		index, uuid := strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1])
+		uuidOf[index], uuidOf[uuid] = uuid, uuid
+	}
+	perUUID := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(appsCSV), "\n") {
+		fields := strings.Split(line, ",")
+		if len(fields) != 2 {
+			continue
+		}
+		perUUID[strings.TrimSpace(fields[0])]++
+	}
+	result := map[string]int{}
+	for _, gpu := range gpus {
+		uuid, ok := uuidOf[gpu]
+		if !ok {
+			return nil, fmt.Errorf("nvidia-smi: gpu %q not found", gpu)
+		}
+		result[gpu] = perUUID[uuid]
+	}
+	return result, nil
+}
+
 // NvidiaSMISampler reads used memory per GPU index or UUID from nvidia-smi.
 func NvidiaSMISampler(ctx context.Context, gpus []string) (map[string]int, error) {
 	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=index,uuid,memory.used", "--format=csv,noheader,nounits").Output()
@@ -416,6 +491,21 @@ func NvidiaSMISampler(ctx context.Context, gpus []string) (map[string]int, error
 		result[gpu] = value
 	}
 	return result, nil
+}
+
+// LastResidue reports used minus baseline MiB per GPU at the last accepted release, so the
+// tolerance can be sized from real samples. Nil before the first release.
+func (s *EngineSupervisor) LastResidue() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.residue == nil {
+		return nil
+	}
+	out := make(map[string]int, len(s.residue))
+	for gpu, mib := range s.residue {
+		out[gpu] = mib
+	}
+	return out
 }
 
 // Baseline returns a copy of the recorded idle device memory.

@@ -95,39 +95,6 @@ DELETE FROM app_org_session_limits WHERE org_id=$1 AND app=$2
 	return tx.Commit(ctx)
 }
 
-// applyGrantPolicy reads duration caps under the organization share lock. It locks quota
-// rows in org-then-app order before counting holds so competing admissions are visible.
-func applyGrantPolicy(ctx context.Context, tx pgx.Tx, claim *grantClaim, org, app string) error {
-	var orgLimit, appLimit, duration int
-	err := tx.QueryRow(ctx, `
-WITH quota AS MATERIALIZED (
-    SELECT app,max_held FROM app_org_session_limits WHERE org_id=$1 AND app IN ('',$2)
-      AND max_held IS NOT NULL ORDER BY app FOR UPDATE
-)
-SELECT COALESCE((SELECT max_held FROM quota WHERE app=''),0),
-       COALESCE((SELECT max_held FROM quota WHERE app=$2),0),
-       COALESCE((SELECT min(max_duration_s) FROM app_org_session_limits WHERE org_id=$1 AND app IN ('',$2)),86400)`,
-		org, app).Scan(&orgLimit, &appLimit, &duration)
-	if err != nil {
-		return err
-	}
-	claim.maxDuration = min(claim.maxDuration, time.Duration(duration)*time.Second)
-	if orgLimit == 0 && appLimit == 0 {
-		return nil
-	}
-	var orgHeld, appHeld int
-	err = tx.QueryRow(ctx, `
-SELECT count(*),count(*) FILTER (WHERE app=$2) FROM app_sessions
-WHERE tenant_id=$1 AND state<>'ended'`, org, app).Scan(&orgHeld, &appHeld)
-	if err != nil {
-		return err
-	}
-	if (orgLimit > 0 && orgHeld >= orgLimit) || (appLimit > 0 && appHeld >= appLimit) {
-		return appcontrol.ErrSessionQuota
-	}
-	return nil
-}
-
 func (s *Store) IssueOrgAppSessionKey(ctx context.Context, token, org, app, name string, ttlSeconds int) (OrgServiceKey, error) {
 	if app == "" {
 		return OrgServiceKey{}, ErrNotFound
@@ -226,24 +193,6 @@ s.gateway_id=$2 AND s.gateway_epoch=$3 AND s.state='connected' AND s.reattach_un
 	})
 }
 
-// lockGrant runs after the gateway and serving app locks, before the replica lock.
-// The issuer share lock serializes redemption with revocation.
-func lockGrant(ctx context.Context, tx pgx.Tx, claim *grantClaim, tenant, app string) error {
-	var seconds int
-	err := tx.QueryRow(ctx, `
-SELECT g.max_duration_s
-FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
-WHERE g.token_hash=$1 AND g.org_id=$2 AND g.app=$3 AND g.audience='app-websocket'
-  AND g.session_id IS NULL AND g.expires_at>$4
-  AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
-FOR UPDATE OF g FOR SHARE OF k`, claim.hash, tenant, app, claim.presentedAt).Scan(&seconds)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return appcontrol.ErrSessionGrant
-	}
-	claim.maxDuration = time.Duration(seconds) * time.Second
-	return err
-}
-
 // Why a waiter waits (migration 0054). Only capacity waits are demand for workers.
 const (
 	waitCapacity = "capacity"
@@ -261,54 +210,6 @@ ON CONFLICT (grant_hash) DO UPDATE SET waiter_id=EXCLUDED.waiter_id,gateway_id=E
     expires_at=EXCLUDED.expires_at,reason=EXCLUDED.reason
 WHERE app_waiters.expires_at<=clock_timestamp() OR app_waiters.waiter_id=EXCLUDED.waiter_id`,
 		claim.requestID, app, member.ID, time.Until(claim.queueUntil).Seconds(), claim.hash, reason)
-	return err
-}
-
-// olderWaiter reports whether a live waiter for app arrived before this grant's own waiter,
-// or before now when the grant is not yet waiting.
-func olderWaiter(ctx context.Context, tx pgx.Tx, app, grantHash string) (bool, error) {
-	var ahead bool
-	err := tx.QueryRow(ctx, `
-SELECT EXISTS (
-  SELECT 1 FROM app_waiters w
-  WHERE w.app=$1 AND w.expires_at>clock_timestamp() AND w.grant_hash IS NOT NULL AND w.grant_hash<>$2
-    AND w.created_at < COALESCE((SELECT created_at FROM app_waiters WHERE grant_hash=$2 AND expires_at>clock_timestamp()),
-                                clock_timestamp()))`, app, grantHash).Scan(&ahead)
-	return ahead, err
-}
-
-func consumeGrant(ctx context.Context, tx pgx.Tx, m Member, claim *grantClaim, a Admission, revision string) error {
-	var live bool
-	err := tx.QueryRow(ctx, `
-SELECT gateway.expires_at>clock_timestamp() AND agent.expires_at>clock_timestamp()
-FROM app_members gateway, app_replicas r JOIN app_members agent ON agent.member_id=r.agent_id AND agent.epoch=r.agent_epoch
-WHERE gateway.member_id=$1 AND gateway.epoch=$2 AND r.replica_id=$3`, m.ID, m.Epoch, a.ReplicaID).Scan(&live)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !live) {
-		return ErrFenced
-	}
-	if err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `
-UPDATE app_session_grants g SET session_id=$2
-FROM app_org_service_keys k
-WHERE g.token_hash=$1 AND g.session_id IS NULL AND g.expires_at>$3
-  AND k.key_id=g.issuer_id AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL`, claim.hash, a.SessionID, claim.presentedAt)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return appcontrol.ErrSessionGrant
-	}
-	if _, err := tx.Exec(ctx, `
-UPDATE app_sessions s SET org_revision_id=$2, allocation_id=(
-    SELECT al.allocation_id FROM app_allocations al JOIN app_replicas r ON r.agent_id=al.allocation_id
-    WHERE r.replica_id=s.replica_id AND al.app=s.app AND al.spec_sha256=r.spec_sha256 AND al.state='running'
-)
-WHERE s.session_id=$1`, a.SessionID, revision); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, "DELETE FROM app_waiters WHERE grant_hash=$1", claim.hash)
 	return err
 }
 

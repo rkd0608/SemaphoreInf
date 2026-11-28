@@ -328,7 +328,7 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if err != nil {
 		return fmt.Errorf("agent container limits: %w", err)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil)
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil, nil)
 }
 
 type remoteRuntimeSecrets interface {
@@ -357,7 +357,7 @@ func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
 	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, limits agent.ContainerLimits,
-	placementAuth agent.PlacementRegistryAuth,
+	placementAuth agent.PlacementRegistryAuth, serving *appdir.ServingSet,
 ) error {
 	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
@@ -372,7 +372,7 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 	}
 	labels := map[string]string{"semaphore.agent": id}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots, Metrics: agentMetrics,
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots, Metrics: agentMetrics, Serving: serving,
 		SlotPort: func(slot int) int {
 			if claimPort != 0 {
 				return claimPort

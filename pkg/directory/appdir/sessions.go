@@ -38,91 +38,31 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 	}
 	a := Admission{SessionID: hex.EncodeToString(id[:]), TenantID: tenant, App: app}
 	var waiting, quotaWait, wroteClaim bool
-	err := s.inTx(ctx, m, func(tx pgx.Tx) error {
-		revisionFilter := ""
-		var revision string
-		args := []any{app, specSHA256}
+	err := s.admitTx(ctx, func(tx pgx.Tx) error {
 		orgApp := strings.HasPrefix(tenant, "org_")
-		if claim != nil {
-			// Serialize session policy updates and issuer revocation with grant admission.
-			var id string
-			err := tx.QueryRow(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR SHARE", tenant).Scan(&id)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return appcontrol.ErrSessionGrant
-			}
-			if err != nil {
+		p, err := runAdmitPrefix(ctx, tx, m, tenant, app, specSHA256, checkRegistry || orgApp, orgApp, claim)
+		if err != nil {
+			return err
+		}
+		behind := false
+		if claim != nil && !p.quota {
+			if behind, err = p.behindWaiters(ctx, tx); err != nil {
 				return err
 			}
 		}
-		if checkRegistry || orgApp {
-			var digest string
-			err := tx.QueryRow(ctx, `
-SELECT spec_sha256 FROM app_registry WHERE app=$1 AND tenant_id=$2 AND state='active' FOR SHARE`,
-				app, tenant).Scan(&digest)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errAppUnavailable
-			}
-			if err != nil {
+		if claim != nil && (p.quota || behind) {
+			// Wait in line instead of retrying from outside, where later arrivals could take
+			// each freed slot first: for the quota, or behind older waiters while capacity is
+			// scarce (first come, first served).
+			if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
 				return err
 			}
-			if orgApp {
-				var mode string
-				err := tx.QueryRow(ctx, `
-SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_id=$1 AND app=$2`,
-					tenant, app).Scan(&revision, &mode)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return errAppUnavailable
-				}
-				if err != nil {
-					return err
-				}
-				switch mode {
-				case "paused":
-					return appcontrol.ErrAppPaused
-				case "suspended":
-					return appcontrol.ErrAppSuspended
-				}
-				// A replica behind a mutual TLS ingress is admittable only after a gateway has
-				// probed its health path through that route at the current generation.
-				revisionFilter = " AND r.org_revision_id=$3 AND " + replicaIngressReady
-				args = append(args, revision)
-			}
-			if digest != specSHA256 {
-				return errRevisionChanged
-			}
-		}
-		if claim != nil && claim.resident {
-			revisionFilter += " AND r.ingress_identity IS NOT NULL"
-		}
-		if claim != nil {
-			if err := lockGrant(ctx, tx, claim, tenant, app); err != nil {
-				return err
-			}
-			err := applyGrantPolicy(ctx, tx, claim, tenant, app)
-			if errors.Is(err, appcontrol.ErrSessionQuota) {
-				// Wait in line for the quota instead of retrying from outside, where later
-				// arrivals could take each freed slot first.
-				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
-					return err
-				}
+			if p.quota {
 				quotaWait = true
 				return queueGrant(ctx, tx, claim, m, app, waitQuota)
 			}
-			if err != nil {
-				return err
-			}
-			// First come, first served: an older waiter for the app is admitted first.
-			ahead, err := olderWaiter(ctx, tx, app, claim.hash)
-			if err != nil {
-				return err
-			}
-			if ahead {
-				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
-					return err
-				}
-				waiting = true
-				return queueGrant(ctx, tx, claim, m, app, waitCapacity)
-			}
+			waiting = true
+			return queueGrant(ctx, tx, claim, m, app, waitCapacity)
 		}
 		replicaLock := "FOR UPDATE OF r SKIP LOCKED"
 		if claim != nil {
@@ -130,8 +70,16 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 			// agent rejoin that holds its member lock and is settling old replicas.
 			replicaLock += " FOR SHARE OF ag SKIP LOCKED"
 		}
-		ingressColumn := ingressIdentityColumn(orgApp)
-		err := pickReplica(ctx, tx, &a, ingressColumn, revisionFilter, replicaLock, args...)
+		err = pickReplica(ctx, tx, &a, ingressIdentityColumn(orgApp), p.filter, replicaLock, p.args...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Every candidate may only be locked by concurrent admitters, not full: wait for
+			// one briefly instead of reporting no capacity (plan 25 D0).
+			waitingLock := "FOR UPDATE OF r"
+			if claim != nil {
+				waitingLock += " FOR SHARE OF ag SKIP LOCKED"
+			}
+			err = pickWaiting(ctx, tx, &a, ingressIdentityColumn(orgApp), p.filter, waitingLock, p.args...)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			if claim != nil {
 				if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
@@ -145,24 +93,11 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE app_replicas SET held = held + 1, updated_at=now() WHERE replica_id=$1`, a.ReplicaID); err != nil {
-			return err
+		err = runAdmitWrites(ctx, tx, m, claim, a, tenant, app, p.revision)
+		if err == nil && claim != nil && claim.attach != nil {
+			err = recordAttachment(ctx, tx, a.SessionID, claim)
 		}
-		var resumeHash string
-		if claim != nil && claim.resident {
-			resumeHash = hashKey(claim.resumeGrant)
-		}
-		_, err = tx.Exec(ctx, `
-INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at, upstream_touched, attachment_epoch, resume_hash)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false,CASE WHEN $8<>'' THEN 1 END,NULLIF($8,''))`,
-			a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch, resumeHash)
-		if err == nil && claim != nil {
-			err = consumeGrant(ctx, tx, m, claim, a, revision)
-			if err == nil && claim.attach != nil {
-				err = recordAttachment(ctx, tx, a.SessionID, claim)
-			}
-			wroteClaim = err == nil
-		}
+		wroteClaim = err == nil && claim != nil
 		return err
 	})
 	if err != nil {
@@ -182,6 +117,20 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false,CASE WHEN $8<>'' THEN 1 END,
 		return Admission{}, ErrNoCapacity
 	}
 	return a, nil
+}
+
+// admitTx is inTx for admission: the member fence travels in the first pipelined batch
+// (runAdmitPrefix) instead of a round trip of its own.
+func (s *Store) admitTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // Connected starts the usage clock once both client and upstream handshakes succeeded.

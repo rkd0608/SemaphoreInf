@@ -274,16 +274,17 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 	// the transport then fails the upload and the client is told, not the app blamed.
 	request.Body = http.MaxBytesReader(w, r.Body, p.cfg.MaxMessageBytes)
 	transport := &http.Transport{}
+	release := transport.CloseIdleConnections
 	if lease.Ingress != nil {
 		// Never fall back to plaintext or to an unverified worker for a bound replica.
 		if p.cfg.Ingress == nil || upstreamURL.Scheme != "https" {
 			return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "app ingress unavailable", stage: setupStageIngress}
 		}
-		transport = &http.Transport{TLSClientConfig: p.cfg.Ingress.TLSConfig(lease.Ingress.Identity), ForceAttemptHTTP2: false}
+		transport, release = p.ingressTransport(lease.Ingress.Identity)
 		request.Header[ingress.ReplicaHeader] = []string{lease.Ingress.Replica}
 		request.Header[ingress.GenerationHeader] = []string{strconv.FormatInt(lease.Ingress.Generation, 10)}
 	}
-	defer transport.CloseIdleConnections()
+	defer release()
 	if authority, ok := p.cfg.Authority.(AppUpstreamAuthority); ok {
 		fenceStart := time.Now()
 		if err := authority.BeginUpstream(admit, lease, p.cfg.HandshakeTimeout); err != nil {
@@ -314,6 +315,7 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 		_ = response.Body.Close()
 		return nil, elapsed, &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
 	}
+	p.warmIngress(lease, false) // the stream holds its connection until it ends
 	return response, elapsed, nil
 }
 

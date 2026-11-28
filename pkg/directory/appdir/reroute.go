@@ -36,14 +36,19 @@ func ingressIdentityColumn(orgApp bool) string {
 // pickReplica takes the least-held admittable replica of app $1 at spec $2 with a free slot.
 // filter adds conditions over aliases r and ag; args continue from $3.
 func pickReplica(ctx context.Context, tx pgx.Tx, a *Admission, ingressColumn, filter, lock string, args ...any) error {
-	return tx.QueryRow(ctx, `
-SELECT r.replica_id, r.endpoint, r.generation, `+ingressColumn+`, COALESCE(r.ice_address,'')
+	return tx.QueryRow(ctx, sqlPickReplica(ingressColumn, filter, lock), args...).
+		Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity, &a.ICEAddress)
+}
+
+func sqlPickReplica(ingressColumn, filter, lock string) string {
+	return `
+SELECT r.replica_id, r.endpoint, r.generation, ` + ingressColumn + `, COALESCE(r.ice_address,'')
 FROM app_replicas r
 JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AND ag.expires_at > clock_timestamp()
-WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity AND `+replicaAdmittable+filter+`
+WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity AND ` + replicaAdmittable + filter + `
 ORDER BY r.held, r.replica_id
 LIMIT 1
-`+lock, args...).Scan(&a.ReplicaID, &a.Endpoint, &a.Generation, &a.IngressIdentity, &a.ICEAddress)
+` + lock
 }
 
 // splitLeaseReplica parses the "replica:generation" form leaseFor writes.

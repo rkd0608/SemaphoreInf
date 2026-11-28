@@ -35,9 +35,13 @@ type AppReplicaOptions struct {
 	// DevCommand executes the spec command directly, for CPU development only.
 	DevCommand bool
 	// Labels mark container ownership so a restarted agent can reap its own orphans.
-	Labels               map[string]string
+	Labels map[string]string
+	// BaselineToleranceMiB is the device memory above the idle baseline still counted as
+	// released. Zero on a GPU replica means DefaultBaselineToleranceMiB.
 	BaselineToleranceMiB int
 	BaselineWaitS        int
+	// Processes lists compute processes per GPU; GPU replicas default to nvidia-smi.
+	Processes ComputeProcessLister
 	// IsolateEgress confines the app to its own internal network behind a loopback forwarder.
 	IsolateEgress bool
 	// ICE publishes a WebRTC app's declared ICE UDP port; required exactly for such apps.
@@ -45,6 +49,12 @@ type AppReplicaOptions struct {
 	// Limits bound the app container (CORE-02c, ADR-069); zero fields set no limit.
 	Limits ContainerLimits
 }
+
+// DefaultBaselineToleranceMiB absorbs driver bookkeeping left after an engine exits (plan 24
+// B2). It stays far below one CUDA context (hundreds of MiB), so a leftover process of ours
+// still fails the memory check; the compute-process check refuses one independently.
+// Provisional: not yet sized from a measured L40S/H100 residue sample (see LastResidue).
+const DefaultBaselineToleranceMiB = 64
 
 // AppReplica owns exactly one container (or an explicit development process).
 // Session admission must stop before Recycle; shared replicas must drain first.
@@ -101,9 +111,16 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	}
 	if spec.GPU.Count > 0 && opts.Sample == nil {
 		opts.Sample = NvidiaSMISampler
+		if opts.Processes == nil {
+			opts.Processes = NvidiaSMIComputeProcesses
+		}
+	}
+	if spec.GPU.Count > 0 && opts.BaselineToleranceMiB == 0 {
+		opts.BaselineToleranceMiB = DefaultBaselineToleranceMiB
 	}
 	if spec.GPU.Count == 0 {
 		opts.Sample = func(context.Context, []string) (map[string]int, error) { return map[string]int{}, nil }
+		opts.Processes = nil
 	}
 	if opts.Docker == "" {
 		opts.Docker = "docker"
@@ -150,7 +167,7 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	}
 	r := &AppReplica{spec: spec, opts: opts, name: "sema-app-" + hex.EncodeToString(nonce[:]), contained: contained}
 	u := url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.HostPort)), Path: spec.Health.Path}
-	r.supervisor = &EngineSupervisor{Launch: EngineLaunch{Argv: spec.Command, Env: spec.Env, HealthURL: u.String(), GPUs: opts.GPUs, CPUOnly: spec.GPU.Count == 0, StartupTimeoutS: spec.Health.StartupTimeoutS, BaselineToleranceMiB: opts.BaselineToleranceMiB, BaselineWaitS: opts.BaselineWaitS, ReleaseMode: "process_restart"}, Sample: opts.Sample, Poll: 50 * time.Millisecond}
+	r.supervisor = &EngineSupervisor{Launch: EngineLaunch{Argv: spec.Command, Env: spec.Env, HealthURL: u.String(), GPUs: opts.GPUs, CPUOnly: spec.GPU.Count == 0, StartupTimeoutS: spec.Health.StartupTimeoutS, BaselineToleranceMiB: opts.BaselineToleranceMiB, BaselineWaitS: opts.BaselineWaitS, ReleaseMode: "process_restart"}, Sample: opts.Sample, Processes: opts.Processes, Poll: 50 * time.Millisecond}
 	if !opts.DevCommand && !contained {
 		r.supervisor.AfterStop = r.stopContainer
 		r.supervisor.Environment = dockerCommandEnvironment
@@ -414,7 +431,7 @@ func (r *AppReplica) ExecutionStatus() map[string]any {
 		return nil
 	}
 	defer r.mu.Unlock()
-	return map[string]any{"restarts": r.supervisor.Restarts(), "idle_baseline_mib": r.supervisor.Baseline(), "contained": r.contained}
+	return map[string]any{"restarts": r.supervisor.Restarts(), "idle_baseline_mib": r.supervisor.Baseline(), "release_residue_mib": r.supervisor.LastResidue(), "contained": r.contained}
 }
 
 func (r *AppReplica) Recycle(ctx context.Context) error {

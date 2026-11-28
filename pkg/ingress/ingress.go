@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -167,6 +168,7 @@ func verifyPeer(state tls.ConnectionState, roots *x509.CertPool, usage x509.ExtK
 type GatewayClient struct {
 	roots *x509.CertPool
 	cert  tls.Certificate
+	pool  *TransportPool
 }
 
 // NewGatewayClient loads the CA certificate and the gateway's client certificate and key (PEM).
@@ -183,8 +185,28 @@ func NewGatewayClient(caPEM, certPEM, keyPEM []byte) (*GatewayClient, error) {
 	if err != nil || len(leaf.URIs) != 1 || leaf.URIs[0].String() != GatewayIdentity {
 		return nil, errors.New("ingress: gateway certificate must carry the gateway identity")
 	}
-	return &GatewayClient{roots: roots, cert: cert}, nil
+	client := &GatewayClient{roots: roots, cert: cert}
+	client.pool = NewTransportPool(client)
+	return client, nil
 }
+
+// Transport is the pooled transport for one worker identity (plan 24 A3). Callers must not
+// close it. Every request on it still carries and is checked for its replica binding.
+func (g *GatewayClient) Transport(identity string) *http.Transport {
+	return g.pool.Transport(identity)
+}
+
+// Warm opens one idle connection to identity's worker in the background; upgrade warms the
+// class WebSocket dials draw from.
+func (g *GatewayClient) Warm(endpoint, identity string, upgrade bool) {
+	g.pool.Warm(endpoint, identity, upgrade)
+}
+
+// Warming reports whether a warm-up for identity is still in flight.
+func (g *GatewayClient) Warming(identity string) bool { return g.pool.warmingFor(identity) }
+
+// Close closes the pooled idle connections.
+func (g *GatewayClient) Close() { g.pool.Close() }
 
 // TLSConfig dials one worker incarnation: it accepts only a server certificate for identity.
 // Hostname checks are replaced by the exact URI identity check.

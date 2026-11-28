@@ -157,6 +157,11 @@ func (w *Worker) TLSConfig() *tls.Config {
 // ServeHTTP forwards one gateway request after the named replica generation is confirmed as
 // this epoch's serving replica. Platform headers never reach the app.
 func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	if r.TLS != nil && r.Method == http.MethodOptions && r.Header.Get(WarmHeader) != "" {
+		// A connection warm-up (plan 24 A3): answered here, never forwarded, no control-plane call.
+		rw.WriteHeader(http.StatusNoContent)
+		return
+	}
 	replica := r.Header.Get(ReplicaHeader)
 	generation, err := strconv.ParseInt(r.Header.Get(GenerationHeader), 10, 64)
 	if r.TLS == nil || replica == "" || err != nil || generation < 0 {

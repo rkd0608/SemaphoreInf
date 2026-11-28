@@ -75,8 +75,8 @@ func (g *Gateway) residentCommand(ctx context.Context, lease appcontrol.Lease, a
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(ingress.ReplicaHeader, lease.Ingress.Replica)
 	request.Header.Set(ingress.GenerationHeader, strconv.FormatInt(lease.Ingress.Generation, 10))
-	transport := &http.Transport{TLSClientConfig: g.cfg.Ingress.TLSConfig(lease.Ingress.Identity)}
-	defer transport.CloseIdleConnections()
+	transport, release := g.ingressTransport(lease.Ingress.Identity)
+	defer release()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {

@@ -90,6 +90,9 @@ type AgentConfig struct {
 	ID, Address string
 	TTL, Tick   time.Duration
 	Slots       []Slot
+	// Serving, when set, is the worker ingress's local serving set (ADR-117); the agent keeps
+	// it in step with its own transitions and reconciles.
+	Serving *ServingSet
 	// SlotPort is the published port of a slot; 0 means the spec's own port (contained mode).
 	SlotPort func(slot int) int
 	// SlotICEPort is the worker UDP port published for the WebRTC ICE of a slot; nil or 0: none.
@@ -259,9 +262,13 @@ func (a *agentRun) reconcile(ctx context.Context) {
 			a.cfg.Logger.Warn("sweep failed", "error", err)
 		}
 	}
+	read := a.servingBegin()
 	rows, err := a.cfg.Directory.Replicas(ctx, a.member)
 	if err != nil {
 		return
+	}
+	if a.cfg.Serving != nil {
+		a.cfg.Serving.Replace(read, rows)
 	}
 	byID := map[string]Replica{}
 	for _, r := range rows {
@@ -292,6 +299,7 @@ func (a *agentRun) reconcile(ctx context.Context) {
 		case !row.Current && row.Held == 0 && (row.State == StateReady || row.State == StateDraining):
 			op = a.retireSlot
 		case row.State == StateReady && s.replica != nil && !s.replica.Ready():
+			a.withdraw(s.id)
 			_ = a.cfg.Directory.Transition(ctx, a.member, s.id, StateReady, StateFailed)
 		case row.State == StateDraining && row.Held == 0:
 			op = a.recycleSlot
@@ -313,6 +321,36 @@ func (a *agentRun) slotClaim(i int, id string) SlotClaim {
 }
 
 func (a *agentRun) done(i int) { a.mu.Lock(); a.slots[i].busy = false; a.mu.Unlock() }
+
+// withdraw takes a replica out of the ingress serving set before it leaves ready (ADR-117
+// rule 2).
+func (a *agentRun) withdraw(id string) {
+	if a.cfg.Serving != nil {
+		a.cfg.Serving.Withdraw(id)
+	}
+}
+
+func (a *agentRun) servingBegin() uint64 {
+	if a.cfg.Serving == nil {
+		return 0
+	}
+	return a.cfg.Serving.Begin()
+}
+
+// refreshServing re-reads the agent's rows right after a transition to ready, so the new
+// replica or generation serves at once instead of on the next tick. The generation comes from
+// the directory, never from local arithmetic.
+func (a *agentRun) refreshServing(ctx context.Context) {
+	if a.cfg.Serving == nil {
+		return
+	}
+	read := a.cfg.Serving.Begin()
+	rows, err := a.cfg.Directory.Replicas(ctx, a.member)
+	if err != nil {
+		return // fails closed: the next reconcile adds it
+	}
+	a.cfg.Serving.Replace(read, rows)
+}
 
 // fillSlot claims a replica from the registry for an empty slot, then starts it.
 func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
@@ -399,6 +437,9 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, row.ID, StateStarting, StateReady)
 		a.cfg.Metrics.startFinished(nil, err, phase, false)
+		if err == nil {
+			a.refreshServing(ctx)
+		}
 	} else if a.startup != nil {
 		a.cfg.Metrics.startFinished(err, nil, phase, checkpointFailed)
 		report := StartupFailureWrite{Phase: phase, Reason: startupFailureReason(err, checkpointFailed)}
@@ -454,6 +495,7 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 	a.mu.Lock()
 	id, replica := a.slots[i].id, a.slots[i].replica
 	a.mu.Unlock()
+	a.withdraw(id)
 	if err := a.cfg.Directory.Transition(ctx, a.member, id, StateDraining, StateRecycling); err != nil {
 		return
 	}
@@ -464,6 +506,10 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 	a.cfg.Metrics.recycleFinished(err)
 	if err == nil {
 		err = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateReady)
+		if err == nil && a.cfg.Serving != nil {
+			a.cfg.Serving.Readmit(id)
+			a.refreshServing(ctx)
+		}
 	} else if reporter, ok := a.cfg.Directory.(RecycleFailureReporter); ok {
 		// The report ends the replica as failed together with its reason and output (ADR-067).
 		report := RecycleFailureWrite{Reason: recycleFailureReason(err)}
@@ -508,6 +554,7 @@ func (a *agentRun) restartTimed(ctx context.Context, id string, replica appcontr
 
 // retireSlot removes an empty replica whose app was deleted or redeployed.
 func (a *agentRun) retireSlot(ctx context.Context, i int, row Replica) {
+	a.withdraw(row.ID)
 	if a.retirement != nil {
 		if err := a.retirement.BeginRetirement(ctx, a.member, row.ID); err == nil {
 			a.finishLocalRetirement(ctx, i, row)
@@ -556,6 +603,7 @@ func (a *agentRun) closeSlot(ctx context.Context, i int) bool {
 	a.mu.Lock()
 	id, replica := a.slots[i].id, a.slots[i].replica
 	a.mu.Unlock()
+	a.withdraw(id)
 	if replica != nil {
 		if err := replica.Close(ctx); err != nil {
 			a.cfg.Logger.Error("replica cleanup unconfirmed; slot held", "replica", id, "error", err)
@@ -619,6 +667,11 @@ func (a *agentRun) shipLogs(ctx context.Context) {
 // shutdown closes every local replica. On a clean stop the lease is released at once so a
 // sweep settles anything still recorded; when fenced, the directory already owns that.
 func (a *agentRun) shutdown(parent context.Context, cause error) error {
+	// Fenced or stopping: serve nothing from here on, before waiting for anything (ADR-117
+	// rule 4).
+	if a.cfg.Serving != nil {
+		a.cfg.Serving.Clear()
+	}
 	a.ops.Wait()
 	cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

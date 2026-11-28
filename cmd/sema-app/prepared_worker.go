@@ -55,6 +55,7 @@ func runPreparedWorker(args []string) error {
 	ingressPort := flags.Int("ingress-port", 0, "mutual TLS ingress port gateways dial on --advertise-host")
 	icePort := flags.Int("ice-udp-port", 0, "UDP port published on --advertise-host for a WebRTC app's ICE (0: WebRTC apps refused)")
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
+	servingCheck := flags.String("serving-check", string(appdir.ServingCheckDirectory), `how the ingress confirms the serving replica: "directory" asks the control plane per request; "local" answers from the agent's own serving set (ADR-117)`)
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout (manual recovery)")
 	self := flags.Bool("enroll-self", false, "enroll by claiming a challenge with the provider identity (ADR-091)")
 	enrollTimeout := flags.Duration("enroll-timeout", defaultEnrollTimeout, "how long the worker keeps retrying enrollment before exiting; providers with a longer startup grace pass more (the platform's dead-start bound still governs replacement)")
@@ -165,7 +166,14 @@ func runPreparedWorker(args []string) error {
 		*listen = *advertise
 	}
 	var directory *appapi.PreparedWorkerClient
+	serving, err := preparedServingSet(appdir.ServingCheck(*servingCheck), *ttl)
+	if err != nil {
+		return err
+	}
 	front, err := ingress.NewWorker(*basePort, func(ctx context.Context, replica string, generation int64) error {
+		if serving != nil {
+			return serving.Serving(ctx, replica, generation)
+		}
 		return directory.Serving(ctx, replica, generation)
 	})
 	if err != nil {
@@ -196,7 +204,21 @@ func runPreparedWorker(args []string) error {
 	if *identity == "nebius" {
 		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
 	}
-	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth)
+	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving)
+}
+
+// preparedServingSet builds the local serving set for --serving-check=local (ADR-117), or nil
+// for the directory check. Its answers expire after three agent ticks (the agent ticks every
+// TTL/4), the staleness watchdog.
+func preparedServingSet(check appdir.ServingCheck, ttl time.Duration) (*appdir.ServingSet, error) {
+	switch check {
+	case appdir.ServingCheckDirectory:
+		return nil, nil
+	case appdir.ServingCheckLocal:
+		return appdir.NewServingSet(3 * (ttl / 4))
+	default:
+		return nil, fmt.Errorf("--serving-check must be %q or %q", appdir.ServingCheckDirectory, appdir.ServingCheckLocal)
+	}
 }
 
 // gpuSlotLayout is the single-GPU prepared worker's slot plan, built only from the preflight's

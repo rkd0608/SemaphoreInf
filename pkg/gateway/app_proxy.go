@@ -95,6 +95,32 @@ type AppIngressDialer interface {
 	TLSConfig(identity string) *tls.Config
 }
 
+// AppIngressPool is an optional AppIngressDialer extension: one shared transport per worker
+// identity, and a background warm-up of one idle connection (plan 24 A3).
+type AppIngressPool interface {
+	Transport(identity string) *http.Transport
+	Warm(endpoint, identity string, upgrade bool)
+}
+
+// ingressTransport returns the pooled transport for identity, or a fresh one the caller must
+// release with the returned function. The pool is keyed by the epoch identity, so a
+// connection is never reused across worker incarnations.
+func (p *AppProxy) ingressTransport(identity string) (*http.Transport, func()) {
+	if pool, ok := p.cfg.Ingress.(AppIngressPool); ok {
+		return pool.Transport(identity), func() {}
+	}
+	transport := &http.Transport{TLSClientConfig: p.cfg.Ingress.TLSConfig(identity), ForceAttemptHTTP2: false}
+	return transport, transport.CloseIdleConnections
+}
+
+// warmIngress refills the idle pool after a session took a pooled connection. upgrade warms
+// the class WebSocket dials draw from.
+func (p *AppProxy) warmIngress(lease appcontrol.Lease, upgrade bool) {
+	if pool, ok := p.cfg.Ingress.(AppIngressPool); ok && lease.Ingress != nil {
+		pool.Warm(lease.Endpoint, lease.Ingress.Identity, upgrade)
+	}
+}
+
 type AppProxyConfig struct {
 	Authority AppAuthority
 	// Ingress is required to reach replicas whose lease names an ingress identity.
@@ -844,8 +870,8 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
 			return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "app ingress unavailable", stage: setupStageIngress}
 		}
-		transport := &http.Transport{TLSClientConfig: p.cfg.Ingress.TLSConfig(lease.Ingress.Identity), ForceAttemptHTTP2: false}
-		defer transport.CloseIdleConnections()
+		transport, release := p.ingressTransport(lease.Ingress.Identity)
+		defer release()
 		dialOptions.HTTPClient = &http.Client{Transport: transport}
 		dialOptions.HTTPHeader = http.Header{
 			ingress.ReplicaHeader:    {lease.Ingress.Replica},
@@ -888,6 +914,7 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 		if response != nil {
 			setup.upstreamAnswered(response.Header, lease.Ingress != nil)
 		}
+		p.warmIngress(lease, true) // the upgrade keeps its connection; have one ready for the next
 		return upstream, elapsed, nil
 	}
 	if response != nil && response.Body != nil {
