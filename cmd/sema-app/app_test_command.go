@@ -47,6 +47,12 @@ func runAppTest(args []string, out io.Writer) error {
 	local := os.Getenv("SEMA_APP_SESSION_TOKEN")
 	if *endpoint == "" {
 		*endpoint = "ws://127.0.0.1:8080/v1/apps/" + spec.Name + "/sessions"
+		// `sema-app run` in this project shares the URL it serves on (it moves off a busy 8080).
+		if raw, err := os.ReadFile(filepath.Join(filepath.Dir(*path), devURLFile)); err == nil {
+			if shared := strings.TrimSpace(string(raw)); shared != "" {
+				*endpoint = shared
+			}
+		}
 		// `sema-app run` in this project shares its development session token here.
 		if local == "" && os.Getenv("SEMA_SESSION_GRANT") == "" {
 			if raw, err := os.ReadFile(filepath.Join(filepath.Dir(*path), devSessionFile)); err == nil {

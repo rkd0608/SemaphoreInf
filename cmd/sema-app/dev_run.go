@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +24,16 @@ import (
 // devSessionFile holds `sema-app run`'s session token for `app test` and ./client.sh in the
 // same project. It is private to the user, local to this machine, and removed on exit.
 const devSessionFile = ".sema/dev-session"
+
+// devURLFile holds the session URL `sema-app run` serves on, for `app test` and ./client.sh:
+// run moves off 8080 when another program already listens there (Plan 26 J7).
+const devURLFile = ".sema/dev-url"
+
+// Default local gateway and management ports. run falls back to free loopback ports.
+const (
+	devGatewayPort = 8080
+	devControlPort = 8097
+)
 
 // runDevApp is `sema-app run`: inside a project, build the Dockerfile for this machine's
 // platform (when there is one), then serve the app behind the local gateway with fresh
@@ -53,13 +66,22 @@ func runDevApp(args []string, out io.Writer) error {
 		}
 		runArgs = append(runArgs, "--local-image", tag)
 	}
-	cleanup, err := ensureDevTokens(dir)
+	listen, moved, err := devListenAddresses(args)
+	if err != nil {
+		return err
+	}
+	runArgs = append(runArgs, listen...)
+	sessionURL := "ws://" + devGatewayAddress(args, listen) + "/v1/apps/" + spec.Name + "/sessions"
+	cleanup, err := ensureDevTokens(dir, sessionURL)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	say(out, "Running %s at ws://127.0.0.1:8080/v1/apps/%s/sessions", spec.Name, spec.Name)
-	say(out, "When it says ready, test it from another terminal in this directory: ./client.sh")
+	for _, note := range moved {
+		say(out, "%s", note)
+	}
+	say(out, "Running %s at %s", spec.Name, sessionURL)
+	say(out, "When it says ready, test it from another terminal: cd %s && ./client.sh", shellQuote(dir))
 	say(out, "Press Ctrl-C to stop.")
 	return runLocalApp(append(runArgs, args...))
 }
@@ -89,9 +111,84 @@ func buildDevImage(dir, tag string) error {
 	return nil
 }
 
+// devListenAddresses returns --listen and --control arguments for run: the default ports when
+// they are free, otherwise free loopback ports, with a note for each port it moved. Ports the
+// developer passed explicitly are left to them.
+func devListenAddresses(args []string) ([]string, []string, error) {
+	var extra, notes []string
+	for _, port := range []struct {
+		flag    string
+		port    int
+		purpose string
+	}{{"listen", devGatewayPort, "gateway"}, {"control", devControlPort, "management"}} {
+		if hasFlag(args, port.flag) {
+			continue
+		}
+		addr, err := freeLoopbackAddress(port.port)
+		if err != nil {
+			return nil, nil, err
+		}
+		if addr != net.JoinHostPort("127.0.0.1", strconv.Itoa(port.port)) {
+			notes = append(notes, fmt.Sprintf("Port %d is in use, so the local %s uses %s", port.port, port.purpose, addr))
+		}
+		extra = append(extra, "--"+port.flag, addr)
+	}
+	return extra, notes, nil
+}
+
+// devGatewayAddress is the gateway address run will serve on: the developer's --listen, or the
+// one devListenAddresses chose.
+func devGatewayAddress(args, chosen []string) string {
+	for _, list := range [][]string{args, chosen} {
+		if value, ok := flagValue(list, "listen"); ok {
+			return value
+		}
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(devGatewayPort))
+}
+
+// freeLoopbackAddress returns 127.0.0.1:preferred when it can be bound, else a free port.
+func freeLoopbackAddress(preferred int) (string, error) {
+	for _, addr := range []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(preferred)), "127.0.0.1:0"} {
+		listener, err := net.Listen("tcp4", addr)
+		if err != nil {
+			continue
+		}
+		chosen := listener.Addr().String()
+		if err := listener.Close(); err != nil {
+			return "", err
+		}
+		return chosen, nil
+	}
+	return "", errors.New("no free loopback port for the local gateway")
+}
+
+func hasFlag(args []string, name string) bool {
+	_, ok := flagValue(args, name)
+	return ok
+}
+
+// flagValue finds -name/--name VALUE or -name=/--name=VALUE in args.
+func flagValue(args []string, name string) (string, bool) {
+	for i, arg := range args {
+		trimmed := strings.TrimLeft(arg, "-")
+		if trimmed == arg || len(arg)-len(trimmed) > 2 {
+			continue
+		}
+		if value, ok := strings.CutPrefix(trimmed, name+"="); ok {
+			return value, true
+		}
+		if trimmed == name && i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
 // ensureDevTokens creates the local gateway's control and session tokens when the developer
-// has not set them, and shares the session token with ./client.sh through devSessionFile.
-func ensureDevTokens(dir string) (func(), error) {
+// has not set them, and shares the session token and URL with ./client.sh through
+// devSessionFile and devURLFile.
+func ensureDevTokens(dir, sessionURL string) (func(), error) {
 	for _, name := range []string{"SEMA_APP_CONTROL_TOKEN", "SEMA_APP_SESSION_TOKEN"} {
 		if os.Getenv(name) != "" {
 			continue
@@ -111,7 +208,15 @@ func ensureDevTokens(dir string) (func(), error) {
 	if err := writeFileAtomic(path, []byte(os.Getenv("SEMA_APP_SESSION_TOKEN")+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	return func() { _ = os.Remove(path) }, nil
+	urlPath := filepath.Join(dir, devURLFile)
+	if err := writeFileAtomic(urlPath, []byte(sessionURL+"\n"), 0o600); err != nil {
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return func() {
+		_ = os.Remove(path)
+		_ = os.Remove(urlPath)
+	}, nil
 }
 
 // projectSpecFields is the part of app.json that run checks before the full validation that
@@ -127,4 +232,14 @@ func parseProjectSpecFields(raw []byte) (projectSpecFields, error) {
 		return projectSpecFields{}, errors.New("app.json must be an app spec with a name")
 	}
 	return fields, nil
+}
+
+// shellQuote quotes a path for a POSIX shell when it holds anything beyond plain path characters.
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+@:", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

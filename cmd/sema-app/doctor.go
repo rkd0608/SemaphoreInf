@@ -24,7 +24,9 @@ import (
 type doctorOptions struct {
 	origin string
 	ports  []int
-	gpu    bool
+	// defaultPorts is set when no --port was given: busy defaults then warn instead of fail.
+	defaultPorts bool
+	gpu          bool
 }
 
 type doctorCheck struct {
@@ -60,6 +62,7 @@ func runDoctor(args []string, out io.Writer) error {
 	}
 	if len(opts.ports) == 0 {
 		opts.ports = []int{8080, 8097}
+		opts.defaultPorts = true
 	}
 	if opts.origin == "" {
 		opts.origin = apiBase()
@@ -99,6 +102,11 @@ func checkDoctor(ctx context.Context, opts doctorOptions, apiKey string, client 
 		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", addr)
 		if err != nil {
+			if opts.defaultPorts {
+				// sema-app run moves to a free port by itself, so a busy default is not a failure.
+				checks = append(checks, doctorCheck{"port", "warn", addr + " is in use; sema-app run will use a free port instead"})
+				continue
+			}
 			checks = append(checks, doctorCheck{"port", "fail", addr + " could not be bound. Stop the current listener or choose another port"})
 			continue
 		}

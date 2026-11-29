@@ -63,6 +63,7 @@ var quickstartSteps = map[string]string{
 	"curl -fsSL https://<download-origin>/install | bash": "install",
 	"sema-app doctor":                      "literal",
 	"sema-app auth login":                  "ci-key", // browser sign-in; the doc's CI path (SEMA_API_KEY) stands in
+	"sema-app org create --name NAME":      "ci-key", // first sign-in; the CI organization (SEMA_ORG) stands in
 	"sema-app org use ORG_ID":              "ci-key", // needs a hosted HTTPS origin; SEMA_ORG stands in
 	"sema-app init my-app":                 "literal",
 	"cd my-app":                            "cd",

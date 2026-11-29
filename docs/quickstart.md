@@ -32,8 +32,15 @@ sema-app auth login
 ```
 
 Your browser opens Semaphore's console. Confirm the code shown in your terminal. The CLI
-remembers your organization, so later commands need no `--org`. If you belong to several
-organizations, pick one:
+remembers your organization, so later commands need no `--org`.
+
+If this is your first sign-in, you have no organization yet. Create one; the CLI remembers it:
+
+```bash
+sema-app org create --name NAME
+```
+
+If you belong to several organizations, pick one:
 
 ```bash
 sema-app org use ORG_ID
@@ -67,7 +74,7 @@ sema-app run
 ```
 
 `run` builds your `Dockerfile` and serves the app behind a local gateway. When it says `ready`,
-open another terminal in the project and try it:
+open another terminal, `cd` into `my-app`, and try it (`run` prints the exact line):
 
 ```bash
 ./client.sh

@@ -157,4 +157,10 @@ verbs are shortcuts over them.
   runs all 15 documented commands in order as an installed CLI against the real API,
   PostgreSQL, platform registry and gateway, with a stand-in worker. It found and fixed a delete
   wait that depended on the API sweep. [Evidence](../verification/plan26-j6-quickstart-20261128.md)
-- Next: J7, the user follows only the quickstart on the local stack, with a real worker.
+- 2026-11-29: **J7 prepared.** `stack.py rehearse` adds the platform registry, a local download
+  origin and a `rehearsal.env` for the person's terminal. The agent's stand-in walk through
+  install, `doctor`, `init`, `run` and `./client.sh` found one rough edge, fixed: `sema-app run`
+  failed when port 8080 was taken; it now moves to a free port and `./client.sh` follows it.
+  [Evidence](../verification/plan26-j7-prep-20261129.md)
+- Next: J7, the user runs `stack.py rehearse` and follows only the quickstart, signing in with
+  Auth0 (steps 2 and 5 to 8 are not yet exercised by a person).

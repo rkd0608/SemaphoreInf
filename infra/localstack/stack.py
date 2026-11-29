@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import shutil
 import signal
 import ssl
@@ -66,6 +67,7 @@ PORTS = {
     "grafana": 3000,
     "turn-control": 8099,
     "browser-driver": 8783,
+    "downloads": 8791,
 }
 METRICS = {
     "api": 9101,
@@ -146,13 +148,17 @@ class Stack:
     boot_allowance_s = 0  # local workers start in seconds
     assets = ASSETS  # the pinned fixture pack: specs, bundle and image archives
 
-    def __init__(self, run_id, fleet=False):
+    def __init__(self, run_id, fleet=False, rehearsal=False):
         """Name the run and generate its throwaway secrets in memory.
 
         With fleet, one controller places workers across two local placements standing in for
-        two clouds (R6), and the stack can make either refuse.
+        two clouds (R6), and the stack can make either refuse. With rehearsal, the stack also
+        runs the platform registry and a local download origin, so a person can follow
+        docs/quickstart.md against it (Plan 26 J7).
         """
         self.run_id = run_id
+        self.rehearsal = rehearsal
+        self.registry_password = secrets.token_hex(16)
         self.placements = dict(LOCAL_PLACEMENTS) if fleet else {}
         self.copy_placement = COPY_PLACEMENT if fleet else None
         if fleet:
@@ -343,6 +349,77 @@ class Stack:
         self.compose("up", "-d", "edge", "prometheus", "grafana", "cadvisor")
         self.wait("edge", lambda: self.reachable(self.origin + "/", self.tls_context()))
         log(f"stack ready: API {self.origin}  Grafana http://127.0.0.1:{PORTS['grafana']}")
+        if self.rehearsal:
+            self.serve_downloads()
+            self.write_rehearsal_env()
+
+    @property
+    def download_origin(self):
+        """The rehearsal's stand-in for the public download origin (J8 picks the real one)."""
+        return f"http://127.0.0.1:{PORTS['downloads']}"
+
+    def serve_downloads(self):
+        """Build a release of this checkout and serve it, with /install, on loopback."""
+        log("building the CLI release for the local download origin")
+        downloads = self.dir / "downloads"
+        quiet(
+            [
+                sys.executable,
+                ROOT / "tools/build_cli_release.py",
+                "v0.0.0-rehearsal",
+                "--output",
+                downloads,
+                "--download-url",
+                self.download_origin,
+                "--api-url",
+                self.origin,
+                "--latest",
+            ],
+            cwd=ROOT,
+            timeout=900,
+        )
+        log_file = (self.dir / "logs/downloads.log").open("ab")
+        self.processes["downloads"] = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "http.server",
+                str(PORTS["downloads"]),
+                "--bind",
+                "127.0.0.1",
+                "--directory",
+                str(downloads),
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.wait("download origin", lambda: self.reachable(self.download_origin + "/install"))
+
+    def write_rehearsal_env(self):
+        """Write the one file a person sources before following the quickstart locally.
+
+        It holds paths only, no secrets: the test CA, the sign-in browser trusting it, and an
+        install directory and CLI profile inside this run, so the rehearsal leaves the
+        person's own PATH, shell startup file and remembered CLI context untouched.
+        """
+        install_dir = self.dir / "install-bin"
+        env = self.cli_env(profile=f"rehearsal-{self.run_id}")
+        lines = [
+            "# Plan 26 J7 rehearsal: source this in a new terminal, then follow the quickstart.",
+            f"# Use {self.download_origin} wherever the quickstart says <download-origin>.",
+            f"export SEMA_CA_BUNDLE={shlex.quote(env['SEMA_CA_BUNDLE'])}",
+            f"export BROWSER={shlex.quote(env['BROWSER'])}",
+            f"export SEMA_CLI_PROFILE={shlex.quote(env['SEMA_CLI_PROFILE'])}",
+            f"export SEMA_INSTALL_DIR={shlex.quote(str(install_dir))}",
+            "export SEMA_NO_MODIFY_PATH=1",
+            f'export PATH={shlex.quote(str(install_dir))}:"$PATH"',
+            "",
+        ]
+        path = self.dir / "rehearsal.env"
+        path.write_text("\n".join(lines))
+        log(f"rehearsal ready. In a new terminal: source {path}")
+        log(f"then follow docs/quickstart.md; <download-origin> is {self.download_origin}")
 
     def certificates(self):
         """A throwaway CA for the edge hostname, and the platform's worker ingress CA."""
@@ -539,6 +616,20 @@ class Stack:
             f"{PLACEMENT_REGISTRY_ENV}_PASSWORD": "sema-local",
         }
 
+    def platform_registry_env(self):
+        """The ADR-118 platform registry on the local registry, for a rehearsal's deploy.
+
+        The local registry has no login of its own; the API still issues these as the push
+        credential, as it issues a short-lived ECR credential when hosted.
+        """
+        if not self.rehearsal:
+            return {}
+        return {
+            "SEMA_PLATFORM_REGISTRY": f"127.0.0.1:{PORTS['registry']}",
+            "SEMA_PLATFORM_REGISTRY_USERNAME": "sema-local",
+            "SEMA_PLATFORM_REGISTRY_PASSWORD": self.registry_password,
+        }
+
     def platform(self, auth0):
         """Start the API, both gateways and the controller as staging configures them."""
         ingress = self.dir / "ingress"
@@ -557,6 +648,7 @@ class Stack:
             SEMA_CLICKHOUSE_PASSWORD=self.clickhouse_password,
             **self.artifact_env(),
             **self.placement_env(),
+            **self.platform_registry_env(),
             **(
                 {"SEMA_ARTIFACT_PLACEMENT_CATALOG": str(self.dir / "providers.json")}
                 if self.copy_placement
@@ -1018,6 +1110,7 @@ class Stack:
             log("tearing down")
             # Both gateways stop together: each fails readiness, waits and drains (ADR-094).
             for group in (
+                ("downloads",),
                 ("controller",),
                 ("gateway-a", "gateway-b"),
                 ("turn",),
@@ -1152,8 +1245,15 @@ def main():
     )
     parser.add_argument(
         "command",
-        choices=("check", "up", "run"),
-        help="check: start everything with a placeholder Auth0 secret, verify, tear down",
+        choices=("check", "up", "run", "rehearse"),
+        help="check: start everything with a placeholder Auth0 secret, verify, tear down; "
+        "rehearse: up, plus the platform registry and a local download origin for "
+        "following docs/quickstart.md (Plan 26 J7)",
+    )
+    parser.add_argument(
+        "--no-sign-in",
+        action="store_true",
+        help="rehearse only: use a placeholder Auth0 secret (self-test; sign-in cannot work)",
     )
     parser.add_argument(
         "--workload",
@@ -1179,8 +1279,10 @@ def main():
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}; choose from {sorted(WORKLOADS)} or suite")
+    if args.no_sign_in and args.command != "rehearse":
+        parser.error("--no-sign-in applies to rehearse only")
     preflight()
-    if args.command == "check":
+    if args.command == "check" or args.no_sign_in:
         # Sign-in cannot work with this value; every service can still start and be measured.
         config = json.loads(AUTH0_CONFIG.read_text())
         auth0 = {
@@ -1195,13 +1297,14 @@ def main():
         auth0 = auth0_inputs()
         # Every answer a workload needs is asked for now, never mid-run.
         try:
-            collect_launch_inputs(names)
+            if args.command != "rehearse":
+                collect_launch_inputs(names)
         except ValueError as error:
             parser.error(str(error))
     run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
     # A fleet of two local placements runs only for workloads that need one (R6).
     fleet = any(target.PLACEMENTS in getattr(WORKLOADS[n], "needs", ()) for n in names)
-    stack = Stack(run_id, fleet=fleet)
+    stack = Stack(run_id, fleet=fleet, rehearsal=args.command == "rehearse")
 
     def interrupt(_number, _frame):
         raise KeyboardInterrupt
@@ -1213,7 +1316,7 @@ def main():
         stack.up(auth0)
         if args.command == "check":
             outcome.update(status="complete", check=stack.check())
-        elif args.command == "up":
+        elif args.command in ("up", "rehearse"):
             log("press Ctrl-C to tear down")
             while all(p.poll() is None for p in stack.processes.values()):
                 time.sleep(1)
