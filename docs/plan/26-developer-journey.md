@@ -151,5 +151,10 @@ verbs are shortcuts over them.
   total timings, and gets its grant through a 5-minute app session key that it revokes. Verified
   through a real gateway on PostgreSQL. The console test page (WebRTC) is not built.
   [Evidence](../verification/plan26-j5-connect-20261128.md)
-- Next: J6, the new quickstart run as a test against the local stack, then J7 the user's local
-  rehearsal.
+- 2026-11-28: J1–J5 committed as `e707a74`.
+- 2026-11-28: **J6 built and verified locally.** The rewritten [quickstart](../quickstart.md)
+  is now a test: a drift guard fails on any uncovered or missing command, and an end-to-end test
+  runs all 15 documented commands in order as an installed CLI against the real API,
+  PostgreSQL, platform registry and gateway, with a stand-in worker. It found and fixed a delete
+  wait that depended on the API sweep. [Evidence](../verification/plan26-j6-quickstart-20261128.md)
+- Next: J7, the user follows only the quickstart on the local stack, with a real worker.

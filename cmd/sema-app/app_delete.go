@@ -34,12 +34,10 @@ func runOrgAppDelete(base, org, app, token string, wait time.Duration, jsonOutpu
 	}
 	defer client.CloseIdleConnections()
 	root := base + "/v1/orgs/" + url.PathEscape(org) + "/apps/" + url.PathEscape(app)
-	return waitForOrgAppDelete(ctx, func(ctx context.Context, first bool) (appdir.OrgAppDeletion, error) {
-		method, endpoint := http.MethodGet, root+"/deletion"
-		if first {
-			method, endpoint = http.MethodDelete, root
-		}
-		data, err := requestCLIAPI(ctx, client, method, endpoint, token, nil, "", true)
+	// Every poll repeats the idempotent DELETE, so the waiting client also finishes the delete
+	// once nothing remains, without depending on the API's background sweep.
+	return waitForOrgAppDelete(ctx, func(ctx context.Context, _ bool) (appdir.OrgAppDeletion, error) {
+		data, err := requestCLIAPI(ctx, client, http.MethodDelete, root, token, nil, "", true)
 		if err != nil {
 			return appdir.OrgAppDeletion{}, err
 		}
