@@ -44,6 +44,8 @@ type OrgUsageSession struct {
 	EndedAt        time.Time `json:"ended_at"`
 	EndReason      string    `json:"end_reason"`
 	SessionMinutes float64   `json:"session_minutes"`
+	// AppID is the app incarnation the session ran under (ADR-121).
+	AppID string `json:"app_id"`
 }
 
 // OrgUsageUnconnected is an admission that ended before connecting: no usage is billed.
@@ -57,6 +59,7 @@ type OrgUsageUnconnected struct {
 	EndedAt        time.Time `json:"ended_at"`
 	EndReason      string    `json:"end_reason"`
 	SessionMinutes float64   `json:"session_minutes"`
+	AppID          string    `json:"app_id"`
 }
 
 // OrgUsageWindow reports settled sessions by their end time in [from, to).
@@ -81,10 +84,11 @@ func (s *Store) OrgUsageWindow(ctx context.Context, token, org, app string, from
 			}
 		}
 		rows, err := tx.Query(ctx, `
-SELECT u.session_id,u.tenant_id,u.app,COALESCE(r.org_revision_id,''),u.replica_id,u.started_at,u.ended_at,u.reason,u.session_minutes
+SELECT u.session_id,u.tenant_id,u.app,COALESCE(r.org_revision_id,''),u.replica_id,u.started_at,u.ended_at,u.reason,u.session_minutes,
+       `+historyAppID("u.tenant_id", "u.app", "u.started_at")+`
 FROM app_usage u JOIN app_org_revision_state a ON a.org_id=u.tenant_id AND a.app=u.app
 LEFT JOIN app_replicas r ON r.replica_id=u.replica_id
-WHERE u.tenant_id=$1 AND u.ended_at>=$2 AND u.ended_at<$3 AND ($4='' OR u.app=$4)
+WHERE u.tenant_id=$1 AND u.ended_at>=$2 AND u.ended_at<$3 AND ($4='' OR (u.app=$4 AND u.started_at>=`+incarnationStart("$1", "$4")+`))
 ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
 		if err != nil {
 			return err
@@ -103,10 +107,11 @@ ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, ma
 		}
 		report.SessionCount, report.Sessions = len(sessions), sessions
 		rows, err = tx.Query(ctx, `
-SELECT s.session_id,s.tenant_id,s.app,COALESCE(r.org_revision_id,''),s.replica_id,s.admitted_at,s.ended_at,COALESCE(s.end_reason,''),0::float8
+SELECT s.session_id,s.tenant_id,s.app,COALESCE(r.org_revision_id,''),s.replica_id,s.admitted_at,s.ended_at,COALESCE(s.end_reason,''),0::float8,
+       `+historyAppID("s.tenant_id", "s.app", "s.admitted_at")+`
 FROM app_sessions s JOIN app_org_revision_state a ON a.org_id=s.tenant_id AND a.app=s.app
 LEFT JOIN app_replicas r ON r.replica_id=s.replica_id
-WHERE s.tenant_id=$1 AND s.state='ended' AND s.started_at IS NULL AND s.ended_at>=$2 AND s.ended_at<$3 AND ($4='' OR s.app=$4)
+WHERE s.tenant_id=$1 AND s.state='ended' AND s.started_at IS NULL AND s.ended_at>=$2 AND s.ended_at<$3 AND ($4='' OR (s.app=$4 AND s.admitted_at>=`+incarnationStart("$1", "$4")+`))
 ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
 		if err != nil {
 			return err

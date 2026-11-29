@@ -26,6 +26,8 @@ require github.com/aws/aws-sdk-go-v2/service/ecr v1.69.0
 
 require github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 
+require github.com/hashicorp/yamux v0.1.2
+
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.9-20250912141014-52f32327d4b0.1 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.25 // indirect

@@ -76,6 +76,7 @@ type Gateway struct {
 	keys         map[string]cachedKey
 	serving      *servingCache
 	admissions   *admissionLimiter
+	breaker      *admissionBreaker
 }
 
 type cachedKey struct {
@@ -132,7 +133,7 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	}
 	concurrency, queue := admissionLimits(cfg)
 	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
-		admissions: newAdmissionLimiter(concurrency, queue)}, nil
+		admissions: newAdmissionLimiter(concurrency, queue), breaker: newAdmissionBreaker()}, nil
 }
 
 // Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
@@ -261,11 +262,33 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			if err != nil {
 				return appcontrol.Lease{}, Member{}, err
 			}
+			if allowed, retryAt := g.breaker.allow(); !allowed {
+				// The database is failing (plan 25 D3, P7): refuse a new arrival at once, and
+				// hold a session already in line until the breaker lets a probe through.
+				done()
+				if first {
+					return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
+				}
+				if refusal := wait.expired(); refusal != nil {
+					return appcontrol.Lease{}, Member{}, refusal
+				}
+				hold := time.Until(retryAt)
+				if limit := time.Until(wait.slotLimit()); limit < hold {
+					hold = limit
+				}
+				select {
+				case <-ctx.Done():
+					return appcontrol.Lease{}, Member{}, ctx.Err()
+				case <-time.After(max(hold, 10*time.Millisecond)):
+				}
+				continue
+			}
 			if claim == nil {
 				a, err = g.cfg.Store.admitCurrent(ctx, member, tenant, app, rec.SpecSHA256)
 			} else {
 				a, err = g.cfg.Store.admit(ctx, member, tenant, app, rec.SpecSHA256, true, claim)
 			}
+			g.breaker.record(ctx, err)
 			done()
 		}
 		if errors.Is(err, appcontrol.ErrSessionQuota) && claim != nil {

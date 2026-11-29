@@ -89,6 +89,12 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		err = d.RecordRunningImage(ctx, m, req.ReplicaID, req.Image)
 	case "recycle_phase":
 		err = d.RecordRecyclePhase(ctx, m, req.ReplicaID, req.Phase)
+	case "release_evidence":
+		if req.ReleaseEvidence == nil {
+			reply(w, http.StatusBadRequest, nil, "release evidence required")
+			return
+		}
+		err = d.RecordReleaseEvidence(ctx, m, req.ReplicaID, req.Generation, *req.ReleaseEvidence)
 	case "startup_failure":
 		if req.Report == nil {
 			reply(w, http.StatusBadRequest, nil, "startup report required")
@@ -139,6 +145,7 @@ type PreparedWorkerClient struct {
 	base, allocation, worker string
 	http                     *http.Client
 	afterJoin                func(context.Context, appdir.Member) error
+	setLinkGateways          func(identity string, addresses []string) error
 	ingress                  WorkerIngress
 	mu                       sync.Mutex
 	agent                    *AgentClient
@@ -159,6 +166,9 @@ type PreparedWorkerOptions struct {
 	AfterJoin func(context.Context, appdir.Member) error
 	// Ingress is required: the control plane issues each epoch's ingress certificate at join.
 	Ingress WorkerIngress
+	// SetLinkGateways applies the join's gateway list after installing its epoch certificate.
+	// It is set by workers in link mode that use control-plane discovery.
+	SetLinkGateways func(identity string, addresses []string) error
 }
 
 func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts PreparedWorkerOptions) (*PreparedWorkerClient, error) {
@@ -174,7 +184,7 @@ func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts Prep
 	}
 	return &PreparedWorkerClient{
 		base: strings.TrimRight(base, "/"), allocation: allocation, worker: workerToken,
-		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress,
+		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways,
 	}, nil
 }
 
@@ -219,8 +229,14 @@ func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address strin
 	}
 	agent.http = c.http
 	member := env.Data.Member
-	if err := c.ingress.Install(ingress.WorkerIdentity(c.allocation, member.Epoch), env.Data.IngressCertificate, env.Data.IngressCA); err != nil {
+	identity := ingress.WorkerIdentity(c.allocation, member.Epoch)
+	if err := c.ingress.Install(identity, env.Data.IngressCertificate, env.Data.IngressCA); err != nil {
 		return appdir.Member{}, fmt.Errorf("prepared worker epoch %d ingress: %w", member.Epoch, err)
+	}
+	if c.setLinkGateways != nil {
+		if err := c.setLinkGateways(identity, env.Data.LinkGateways); err != nil {
+			return appdir.Member{}, fmt.Errorf("prepared worker epoch %d links: %w", member.Epoch, err)
+		}
 	}
 	c.mu.Lock()
 	c.agent, c.member = agent, member
@@ -264,6 +280,10 @@ func (c *PreparedWorkerClient) RecordStartupPhase(ctx context.Context, m appdir.
 // RecordRecyclePhase makes the client an appdir.RecyclePhaseReporter.
 func (c *PreparedWorkerClient) RecordRecyclePhase(ctx context.Context, m appdir.Member, replica string, phase appcontrol.StartupPhase) error {
 	return c.call(ctx, "recycle_phase", agentRequest{Member: m, ReplicaID: replica, Phase: phase})
+}
+
+func (c *PreparedWorkerClient) RecordReleaseEvidence(ctx context.Context, m appdir.Member, replica string, generation int64, evidence appcontrol.ReleaseEvidence) error {
+	return c.call(ctx, "release_evidence", agentRequest{Member: m, ReplicaID: replica, Generation: generation, ReleaseEvidence: &evidence})
 }
 
 // RecordRecycleFailure makes the client an appdir.RecycleFailureReporter (OPS-03).

@@ -1,5 +1,11 @@
 # Plan 24: faster session setup and recycle (from the Phase 1/2 data)
 
+**2026-11-29 continuation.** Phase 2b supersedes the initial latency and recycle hypotheses
+below. [Plan 28](28-deployment-recycle-economics.md) now coordinates general artifact delivery,
+common cleanup, cost-versus-waiting experiments and the next combined paid campaign. Checkpoint
+and reset research follow that first implementation.
+[Phase 2b results](../verification/bench-phase2b-20261128.md).
+
 Status: **in progress** (2026-11-27). A1 and the code half of B1 are built locally ([evidence](../verification/plan24-a1-b1-instrumentation-20261127.md)). B2 is built locally with a provisional 64 MiB tolerance plus a compute-process check ([evidence](../verification/plan24-b2-baseline-tolerance-20261127.md)); the tolerance is not yet sized from a measured sample. A3 is built locally: pooled, warmed gateway-to-worker connections per epoch identity, no TLS session cache (it bypassed epoch rotation), and a 250 ms path-probe tick ([evidence](../verification/plan24-a3-ingress-pool-20261127.md)). A4 is built locally: a warm granted admission takes 6 round trips instead of 19, through a serving-spec cache, no redundant waiter delete, and a pipelined admit transaction with the same statements and locks ([evidence](../verification/plan24-a4-admission-roundtrips-20261127.md)). The remaining admission work (one round trip, safe under production pressure) moved to [plan 25](./25-production-admission.md). A2's design is accepted ([ADR-117](../adr/0117-worker-local-serving-check.md), 2026-11-27, with a staleness watchdog and a failure section) and built locally behind `--serving-check=local|directory`, default `directory` ([evidence](../verification/plan24-a2-local-serving-set-20261127.md)); the bench A/B is next: a worker-local serving set instead of the per-request control-plane call, and no signed ticket for now. Nothing else is built yet. Offline and local work comes
 first; a paid confirmation run needs the user's fresh, explicit approval.
 

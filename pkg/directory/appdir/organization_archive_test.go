@@ -138,6 +138,20 @@ VALUES ('archive-unknown','fixture','echo',$1,'unknown','fixture-controller',1)`
 			t.Fatalf("archived app status: %+v %v", rec, err)
 		}
 	}
+	// The archive queues every app's platform repository for removal (Plan 26 J3c gap).
+	pending, err := s.PendingRepositoryDeletions(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := map[string]bool{}
+	for _, ref := range pending {
+		if ref.Org == org.ID {
+			queued[ref.App] = true
+		}
+	}
+	if !queued["echo"] || !queued["second-echo"] {
+		t.Fatalf("archived apps' repositories not queued for removal: %+v", pending)
+	}
 	events, err := s.OrgAudit(ctx, owner, org.ID)
 	if err != nil {
 		t.Fatal(err)

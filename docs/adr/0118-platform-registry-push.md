@@ -81,6 +81,13 @@ one repository.
      expires untagged images older than 7 days; the CLI always tags.
    - **Quota:** the credential API refuses past a per-organization storage cap (summed from
      `DescribeImages`) and a per-app issuance rate.
+     Built 2026-11-29: default 100 GiB (user decision), per-organization override through
+     `PUT /v1/operator/orgs/{org}/registry-limit`, summed per known app repository so the API
+     role needs only `ecr:DescribeImages` on the platform repositories; an unreadable usage
+     refuses (503). ECR's per-image sizes count shared layers per image, so the sum can only
+     overstate. The local test registry has no cap. It is a soft cap: it is checked when a credential is issued, so pushes
+     with credentials already out (15 minutes each) can pass it; a hard bound needs a
+     limit on outstanding credentials or a registry-side backstop.
    - **Retirement:** app delete (J3c) and organization archive delete the repositories after
      drain and retention.
 

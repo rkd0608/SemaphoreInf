@@ -66,7 +66,7 @@ func (a orgActor) allowed(permission string) bool {
 		return true
 	}
 	return permission == OrgReadApps || permission == OrgReadLogs || permission == OrgReadUsage ||
-		(a.role == "developer" && permission == OrgWriteDeploy)
+		(a.role == "developer" && (permission == OrgWriteDeploy || permission == orgTryApp || permission == orgRevokeTryKey))
 }
 
 func (a orgActor) scopedApp(app string) (string, error) {
@@ -179,7 +179,7 @@ func (s *Store) orgTx(ctx context.Context, token, org, permission string, write 
 			return ErrForbidden
 		}
 	}
-	if archiving && (write || permission == OrgMintSessions) && permission != orgArchive && permission != orgRevokeKey && permission != OrgEndSessions {
+	if archiving && (write || permission == OrgMintSessions) && permission != orgArchive && permission != orgRevokeKey && permission != orgRevokeTryKey && permission != OrgEndSessions {
 		return ErrOrgArchiving
 	}
 	if err := run(tx, actor); err != nil {
@@ -458,6 +458,8 @@ type OrgAppStatus struct {
 	StartingReplicas int    `json:"starting_replicas"`
 	AvailableSlots   int    `json:"available_slots"`
 	SessionPath      string `json:"session_path"`
+	// AppID names this incarnation of the app; a recreated name gets a new one (ADR-121).
+	AppID string `json:"app_id,omitempty"`
 }
 
 type OrgApp struct {
@@ -478,6 +480,10 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 	}
 	var result OrgApp
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		// Retire any remaining settings before checking the new incarnation's secret references.
+		if err := reclaimDeletedName(ctx, tx, org, app); err != nil {
+			return err
+		}
 		if err := authorizeOrgDeployment(ctx, tx, actor, org, app, refs); err != nil {
 			return err
 		}
@@ -504,6 +510,9 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 			return ErrOrgConflict
 		}
 		if err != nil {
+			return err
+		}
+		if _, err := openIncarnation(ctx, tx, org, app); err != nil {
 			return err
 		}
 		revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)

@@ -44,10 +44,11 @@ const (
 
 // ReplicaEvent is one timeline row.
 type ReplicaEvent struct {
-	Generation int64
-	Kind       string
-	Name       string
-	At         time.Time
+	Generation      int64
+	Kind            string
+	Name            string
+	At              time.Time
+	ReleaseEvidence *appcontrol.ReleaseEvidence
 }
 
 // StartStep is one timed part of a start. Seconds is nil while the step is still running.
@@ -58,11 +59,12 @@ type StartStep struct {
 
 // ReplicaStart is one cold start or recycle of a replica, measured on the directory's clock.
 type ReplicaStart struct {
-	Kind       string      `json:"kind"`
-	Generation int64       `json:"generation"`
-	StartedAt  time.Time   `json:"started_at"`
-	Outcome    string      `json:"outcome"`
-	Steps      []StartStep `json:"steps"`
+	Kind            string                      `json:"kind"`
+	Generation      int64                       `json:"generation"`
+	StartedAt       time.Time                   `json:"started_at"`
+	Outcome         string                      `json:"outcome"`
+	Steps           []StartStep                 `json:"steps"`
+	ReleaseEvidence *appcontrol.ReleaseEvidence `json:"release_evidence,omitempty"`
 	// ReadySeconds is the time to the ready state, AdmittableSeconds to a passed gateway
 	// probe, and IdleSeconds the warm wait from then until the first session was held.
 	ReadySeconds      *float64 `json:"ready_seconds,omitempty"`
@@ -109,6 +111,8 @@ func (b *startBuilder) open(name string, at time.Time) {
 // apply folds one event into the start.
 func (b *startBuilder) apply(e ReplicaEvent) {
 	switch {
+	case e.Kind == "release" && !b.closed:
+		b.start.ReleaseEvidence = e.ReleaseEvidence
 	case e.Kind == timelineSession:
 		if !b.servingAt.IsZero() && b.start.IdleSeconds == nil {
 			b.start.IdleSeconds = secondsBetween(b.servingAt, e.At)
@@ -192,8 +196,8 @@ func (s *Store) replicaTimelines(ctx context.Context, replicas []string) (map[st
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT replica_id,generation,kind,name,at FROM (
- SELECT t.seq,t.replica_id,t.generation,t.kind,t.name,t.at
+SELECT replica_id,generation,kind,name,at,release_evidence FROM (
+ SELECT t.seq,t.replica_id,t.generation,t.kind,t.name,t.at,to_jsonb(t)->'release_evidence' AS release_evidence
  FROM app_replica_timeline t
  JOIN app_replicas r ON r.replica_id=t.replica_id AND r.agent_epoch=t.agent_epoch
  WHERE t.replica_id=ANY($1) ORDER BY t.seq DESC LIMIT $2) recent
@@ -207,7 +211,7 @@ ORDER BY seq`, replicas, maxTimelineEvents)
 			id string
 			e  ReplicaEvent
 		)
-		if err := rows.Scan(&id, &e.Generation, &e.Kind, &e.Name, &e.At); err != nil {
+		if err := rows.Scan(&id, &e.Generation, &e.Kind, &e.Name, &e.At, &e.ReleaseEvidence); err != nil {
 			return nil, fmt.Errorf("appdir: scan replica timeline: %w", err)
 		}
 		out[id] = append(out[id], e)

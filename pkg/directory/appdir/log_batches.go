@@ -202,7 +202,8 @@ func (s *Store) StreamLogs(ctx context.Context, org, app string, after StreamCur
 		var err error
 		page, err = streamRead(ctx, tx, streamLogs, "batch_id", "created_at", after, since, `
 SELECT xid::text::bigint, batch_id, replica_id, revision, incarnation, lines, dropped FROM app_log_batches
-WHERE org_id=$5 AND app=$6 AND HORIZON
+WHERE org_id=$5 AND app=$6 AND (revision='' OR revision IN (SELECT revision_id FROM app_org_revisions
+  WHERE org_id=$5 AND app=$6 AND created_at>=`+incarnationStart("$5", "$6")+`)) AND HORIZON
 ORDER BY xid, batch_id LIMIT $3`,
 			func(rows pgx.Rows) (LogBatchView, uint64, int64, error) {
 				var v LogBatchView

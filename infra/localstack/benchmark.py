@@ -95,13 +95,15 @@ def recycle_steps_s(starts, *, since, until):
     admittable (-> gateway path probe passed), or None when no recycle began in the window.
     """
     steps, ready, admittable, recycles = {}, [], [], 0
-    for replica_starts in (starts or {}).values():
+    attempts = []
+    for replica, replica_starts in (starts or {}).items():
         for start in replica_starts or []:
             if start.get("kind") != "recycle":
                 continue
             if not since <= _instant(start["started_at"]) <= until:
                 continue
             recycles += 1
+            attempts.append({"replica_id": replica, **start})
             for step in start.get("steps") or []:
                 if step.get("seconds") is not None:
                     steps.setdefault(step["name"], []).append(step["seconds"])
@@ -111,6 +113,10 @@ def recycle_steps_s(starts, *, since, until):
         return None
     return {
         "recycles": recycles,
+        "attempts": attempts,
+        "release_evidence_samples": sum(
+            row.get("release_evidence") is not None for row in attempts
+        ),
         "steps": {name: rounded(percentiles(values)) for name, values in sorted(steps.items())},
         "ready_s": _rounded_or_none(ready),
         "admittable_s": _rounded_or_none(admittable),

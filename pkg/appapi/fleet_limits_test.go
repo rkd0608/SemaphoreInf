@@ -12,7 +12,7 @@ func TestPgOperatorSetsAndReadsOrgFleetLimits(t *testing.T) {
 	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0018_app_hosted_identity.sql",
 		migrations+"0019_app_organization_archive.sql", migrations+"0020_app_invitation_lifecycle.sql",
 		migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql",
-		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0012_local_rollout_workers.sql",
+		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0012_local_rollout_workers.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql", migrations+"0017_app_session_grants.sql",
 		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql"); err != nil {
 		t.Fatal(err)

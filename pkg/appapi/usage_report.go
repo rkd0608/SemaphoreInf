@@ -52,29 +52,29 @@ func (s *Server) orgUsageReport(w http.ResponseWriter, r *http.Request, exportCS
 
 func orgUsageCSV(report appdir.OrgUsageReport) ([]byte, error) {
 	rows := make([][]string, 0, len(report.Sessions)+2)
-	// org_id and revision_id are appended so existing column positions stay fixed (OPS-01).
+	// org_id, revision_id and app_id (ADR-121) are appended so existing column positions stay fixed (OPS-01).
 	rows = append(rows, []string{
 		"record_type", "session_id", "app", "replica_id", "started_at", "ended_at", "end_reason",
-		"session_count", "session_minutes", "window_from", "window_to", "org_id", "revision_id",
+		"session_count", "session_minutes", "window_from", "window_to", "org_id", "revision_id", "app_id",
 	})
 	from, to := report.From.Format(time.RFC3339Nano), report.To.Format(time.RFC3339Nano)
 	for _, session := range report.Sessions {
 		rows = append(rows, []string{
 			"session", csvText(session.SessionID), csvText(session.App), csvText(session.ReplicaID),
 			session.StartedAt.Format(time.RFC3339Nano), session.EndedAt.Format(time.RFC3339Nano), csvText(session.EndReason),
-			"1", strconv.FormatFloat(session.SessionMinutes, 'g', -1, 64), from, to, csvText(session.OrgID), csvText(session.Revision),
+			"1", strconv.FormatFloat(session.SessionMinutes, 'g', -1, 64), from, to, csvText(session.OrgID), csvText(session.Revision), csvText(session.AppID),
 		})
 	}
 	// Admissions that never connected: diagnostics with zero sessions and minutes billed.
 	for _, u := range report.Unconnected {
 		rows = append(rows, []string{
 			"unconnected", csvText(u.SessionID), csvText(u.App), csvText(u.ReplicaID),
-			"", u.EndedAt.Format(time.RFC3339Nano), csvText(u.EndReason), "0", "0", from, to, csvText(u.OrgID), csvText(u.Revision),
+			"", u.EndedAt.Format(time.RFC3339Nano), csvText(u.EndReason), "0", "0", from, to, csvText(u.OrgID), csvText(u.Revision), csvText(u.AppID),
 		})
 	}
 	rows = append(rows, []string{
 		"total", "", csvText(report.App), "", "", "", "",
-		strconv.Itoa(report.SessionCount), strconv.FormatFloat(report.SessionMinutes, 'g', -1, 64), from, to, "", "",
+		strconv.Itoa(report.SessionCount), strconv.FormatFloat(report.SessionMinutes, 'g', -1, 64), from, to, "", "", "",
 	})
 	var buf bytes.Buffer
 	err := csv.NewWriter(&buf).WriteAll(rows)

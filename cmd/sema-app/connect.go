@@ -325,7 +325,7 @@ func connectGrantSource(ctx context.Context, client *http.Client, base, org, app
 	}, "", true)
 	var status cliHTTPError
 	if errors.As(err, &status) && status.status == http.StatusForbidden {
-		return nil, nil, errors.New("trying an app needs an owner or admin of the organization (to create a short-lived session key), or a sessions:mint key in SEMA_API_KEY")
+		return nil, nil, errors.New("trying an app needs an owner, admin or developer of the organization (to create a short-lived session key), or a sessions:mint key in SEMA_API_KEY")
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("create a short-lived session key: %w", err)

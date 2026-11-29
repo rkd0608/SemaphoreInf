@@ -65,7 +65,7 @@ WHERE w.app=$1 AND w.expires_at>clock_timestamp() AND w.grant_hash IS NOT NULL A
 	sqlHoldReplica   = `UPDATE app_replicas SET held = held + 1, updated_at=now() WHERE replica_id=$1`
 	sqlInsertSession = `
 INSERT INTO app_sessions (session_id, tenant_id, app, replica_id, generation, gateway_id, gateway_epoch, state, admitted_at, upstream_touched, attachment_epoch, resume_hash)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',now(),false,CASE WHEN $8<>'' THEN 1 END,NULLIF($8,''))`
+VALUES ($1,$2,$3,$4,$5,$6,$7,'admitted',clock_timestamp(),false,CASE WHEN $8<>'' THEN 1 END,NULLIF($8,''))`
 	sqlGrantMembersLive = `
 SELECT gateway.expires_at>clock_timestamp() AND agent.expires_at>clock_timestamp()
 FROM app_members gateway, app_replicas r JOIN app_members agent ON agent.member_id=r.agent_id AND agent.epoch=r.agent_epoch
@@ -110,9 +110,11 @@ func readBatch(ctx context.Context, tx pgx.Tx, b *pgx.Batch, read func(pgx.Batch
 // runAdmitPrefix fences the gateway and runs every check before the replica pick in one
 // round trip: the member lease, the organization share lock, the registry and revision state,
 // the grant lock, the session limits, the held count and the waiter line.
-func runAdmitPrefix(ctx context.Context, tx pgx.Tx, m Member, tenant, app, specSHA256 string, registry, orgApp bool, claim *grantClaim) (admitPrefix, error) {
+func runAdmitPrefix(ctx context.Context, tx pgx.Tx, m Member, tenant, app, specSHA256 string, registry, orgApp bool, claim *grantClaim, limits AdmissionTimeouts) (admitPrefix, error) {
 	p := admitPrefix{args: []any{app, specSHA256}}
 	b := &pgx.Batch{}
+	// Plan 25 D2: the transaction's own time limits, in the same round trip as the fence.
+	b.Queue("SELECT set_config('lock_timeout',$1,true),set_config('statement_timeout',$2,true)", pgDuration(limits.Lock), pgDuration(limits.Statement))
 	b.Queue(sqlMemberLive, m.ID, m.Epoch)
 	if claim != nil {
 		// Serialize session policy updates and issuer revocation with grant admission.
@@ -131,6 +133,9 @@ func runAdmitPrefix(ctx context.Context, tx pgx.Tx, m Member, tenant, app, specS
 		b.Queue(sqlOlderWaiters, app, claim.hash)
 	}
 	err := readBatch(ctx, tx, b, func(br pgx.BatchResults) error {
+		if _, err := br.Exec(); err != nil {
+			return err
+		}
 		var ok bool
 		err := br.QueryRow().Scan(&ok)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !ok) {
@@ -272,11 +277,12 @@ var errReplicasBusy = errors.New("appdir: admittable replicas are busy")
 // PostgreSQL then re-checks held < capacity on the committed row, moving on to the next
 // candidate if it filled up. With no free slot at all it returns no row at once. The agent
 // member keeps SKIP LOCKED, as in the first pick.
-func pickWaiting(ctx context.Context, tx pgx.Tx, a *Admission, ingressColumn, filter, lock string, args ...any) error {
+func pickWaiting(ctx context.Context, tx pgx.Tx, a *Admission, restoreLock time.Duration, ingressColumn, filter, lock string, args ...any) error {
 	b := &pgx.Batch{}
 	b.Queue("SELECT set_config('lock_timeout',$1,true)", replicaPickLockTimeout)
 	b.Queue(sqlPickReplica(ingressColumn, filter, lock), args...)
-	b.Queue("SELECT set_config('lock_timeout','0',true)")
+	// Back to the admission's own lock limit (plan 25 D2), not to none.
+	b.Queue("SELECT set_config('lock_timeout',$1,true)", pgDuration(restoreLock))
 	err := readBatch(ctx, tx, b, func(br pgx.BatchResults) error {
 		if _, err := br.Exec(); err != nil {
 			return err

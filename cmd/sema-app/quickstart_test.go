@@ -185,6 +185,30 @@ func TestPgDockerQuickstartEndToEnd(t *testing.T) {
 			if command == "sema-app deploy" && !strings.Contains(out, "my-app is live") {
 				t.Fatalf("deploy did not reach live:\n%s", out)
 			}
+			if command == "sema-app deploy" {
+				reports, err := filepath.Glob(filepath.Join(cwd, ".sema", "deployments", "*.json"))
+				if err != nil || len(reports) != 1 {
+					t.Fatalf("deployment reports = %v: %v", reports, err)
+				}
+				raw, err := os.ReadFile(reports[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report deployTrace
+				if err := json.Unmarshal(raw, &report); err != nil || report.Outcome != "ready" ||
+					report.ReadySeconds == nil || report.Revision == "" {
+					t.Fatalf("installed CLI deployment report = %s: %v", raw, err)
+				}
+				phases := map[string]bool{}
+				for _, phase := range report.Phases {
+					phases[phase.Name] = phase.Outcome == "complete" && phase.Seconds != nil
+				}
+				for _, phase := range []string{"validation", "image_build", "image_publish", "api_deploy", "wait_for_ready"} {
+					if !phases[phase] {
+						t.Fatalf("missing completed phase %s: %s", phase, raw)
+					}
+				}
+			}
 		case "run":
 			env.devRun(t, cwd, home, command)
 		case "client":

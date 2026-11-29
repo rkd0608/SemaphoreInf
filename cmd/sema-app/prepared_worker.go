@@ -53,6 +53,8 @@ func runPreparedWorker(args []string) error {
 	listen := flags.String("listen-host", "", "address the ingress listens on (default: --advertise-host; 0.0.0.0 behind 1:1 NAT)")
 	basePort := flags.Int("base-port", 0, "loopback-published port of the replica slot")
 	ingressPort := flags.Int("ingress-port", 0, "mutual TLS ingress port gateways dial on --advertise-host")
+	workerPath := flags.String("worker-path", workerPathDial, `how gateways reach this worker: "dial" listens on --ingress-port; "link" opens outbound links to gateways discovered on join (ADR-120)`)
+	linkGateways := flags.String("worker-link-gateways", os.Getenv("SEMA_WORKER_LINK_GATEWAYS"), "optional link-mode override for gateway discovery: comma-separated host:port addresses")
 	icePort := flags.Int("ice-udp-port", 0, "UDP port published on --advertise-host for a WebRTC app's ICE (0: WebRTC apps refused)")
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
 	servingCheck := flags.String("serving-check", string(appdir.ServingCheckDirectory), `how the ingress confirms the serving replica: "directory" asks the control plane per request; "local" answers from the agent's own serving set (ADR-117)`)
@@ -82,6 +84,11 @@ func runPreparedWorker(args []string) error {
 	}
 	if *advertise == "" || *basePort < 1 || *basePort > 65535 || *ingressPort < 1 || *ingressPort > 65535 || *ingressPort == *basePort {
 		return errors.New("prepared-worker requires --advertise-host, and distinct valid --base-port and --ingress-port")
+	}
+	switch *workerPath {
+	case workerPathDial, workerPathLink:
+	default:
+		return fmt.Errorf("--worker-path must be %q or %q", workerPathDial, workerPathLink)
 	}
 	if *requireRemap || *gpuProfile != "" {
 		// Before enrolling: a worker that cannot isolate container root must never take an
@@ -179,8 +186,27 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
+	var stopIngress func()
+	var setLinkGateways func(string, []string) error
+	if *workerPath == workerPathLink {
+		gateways := splitGateways(*linkGateways)
+		links, stop, err := serveWorkerLinks(ctx, gateways, front)
+		if err != nil {
+			return err
+		}
+		stopIngress = stop
+		if len(gateways) == 0 {
+			setLinkGateways = links.SetEpochGateways
+		}
+	} else {
+		stopIngress, err = serveWorkerIngress(net.JoinHostPort(*listen, strconv.Itoa(*ingressPort)), front)
+		if err != nil {
+			return err
+		}
+	}
+	defer stopIngress()
 	directory, err = appapi.NewPreparedWorkerClientWith(base, *allocation, token, appapi.PreparedWorkerOptions{
-		HTTP: client, Ingress: front,
+		HTTP: client, Ingress: front, SetLinkGateways: setLinkGateways,
 		AfterJoin: func(ctx context.Context, _ appdir.Member) error {
 			// Downloads only when the local bundle is absent; otherwise rechecks every file.
 			_, err := prepareWorkerArtifact(ctx, store, *allocation, token)
@@ -190,11 +216,6 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
-	stopIngress, err := serveWorkerIngress(net.JoinHostPort(*listen, strconv.Itoa(*ingressPort)), front)
-	if err != nil {
-		return err
-	}
-	defer stopIngress()
 	limits, err := agentSlotLimits(ctx, slotLimits, 1)
 	if err != nil {
 		return fmt.Errorf("prepared-worker container limits: %w", err)

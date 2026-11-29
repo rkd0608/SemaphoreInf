@@ -25,6 +25,16 @@ func (s *Store) AuthorizeRegistryPush(ctx context.Context, token, org, app strin
 		return ErrInvalid
 	}
 	return s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		var cleanupPending bool
+		if err := tx.QueryRow(ctx, `
+SELECT EXISTS(SELECT 1 FROM app_org_revision_state WHERE org_id=$1 AND app=$2
+              AND delete_requested_at IS NOT NULL AND repository_deleted_at IS NULL)`,
+			org, app).Scan(&cleanupPending); err != nil {
+			return err
+		}
+		if cleanupPending {
+			return ErrOrgConflict
+		}
 		var recent int
 		if err := tx.QueryRow(ctx, `
 SELECT count(*)::int FROM app_org_audit

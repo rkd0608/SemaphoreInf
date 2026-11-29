@@ -99,7 +99,12 @@ func (s *Store) IssueOrgAppSessionKey(ctx context.Context, token, org, app, name
 	if app == "" {
 		return OrgServiceKey{}, ErrNotFound
 	}
-	return s.issueOrgServiceKey(ctx, token, org, app, name, []string{OrgMintSessions}, ttlSeconds)
+	key, err := s.issueOrgServiceKey(ctx, token, org, app, name, []string{OrgMintSessions}, ttlSeconds)
+	if fallsBackToTry(err) && ttlSeconds <= TryAppKeySeconds {
+		// A developer may still mint the short key used to try an app (Plan 26 J5).
+		return s.issueTryAppKey(ctx, token, org, app, name, ttlSeconds)
+	}
+	return key, err
 }
 
 func (s *Store) IssueSessionGrant(ctx context.Context, token, org, app string, maxDuration int) (SessionGrant, error) {

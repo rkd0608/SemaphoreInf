@@ -139,7 +139,7 @@ func (s *Store) StreamEvents(ctx context.Context, org, app string, after StreamC
 		var err error
 		page, err = streamRead(ctx, tx, streamEvents, "event_id", "at", after, since, `
 SELECT xid::text::bigint, event_id, at, kind, app, revision, subject, fields FROM app_events
-WHERE tenant_id=$5 AND ($6='' OR app=$6) AND HORIZON
+WHERE tenant_id=$5 AND ($6='' OR (app=$6 AND at>=`+incarnationStart("$5", "$6")+`)) AND HORIZON
 ORDER BY xid, event_id LIMIT $3`,
 			func(rows pgx.Rows) (ConsoleEvent, uint64, int64, error) {
 				var e ConsoleEvent

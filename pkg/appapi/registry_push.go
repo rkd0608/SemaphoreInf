@@ -2,15 +2,58 @@ package appapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/semaphoreinf/platform/pkg/appregistry"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
 // registryPushStore is the directory's credential gate (deploy:write, audit, rate).
 type registryPushStore interface {
 	AuthorizeRegistryPush(ctx context.Context, token, org, app string) error
+}
+
+// registryStorageStore supplies the per-organization storage cap and the apps that count
+// toward it (ADR-118 §6).
+type registryStorageStore interface {
+	OrgRegistryStorage(ctx context.Context, org string) (appdir.OrgRegistryStorage, error)
+	SetOrgRegistryLimit(ctx context.Context, org string, maxBytes int64) error
+}
+
+// checkRegistryStorage refuses a push credential once the organization's repositories hold its
+// cap. It applies only to issuers that can read usage (ECR); a local test registry has no cap.
+// When usage cannot be read, issuance refuses rather than letting an unbounded push through.
+func (s *Server) checkRegistryStorage(ctx context.Context, org string) (int, string) {
+	reader, ok := s.registry.(appregistry.UsageReader)
+	if !ok {
+		return 0, ""
+	}
+	store, ok := s.orgs.(registryStorageStore)
+	if !ok {
+		return http.StatusServiceUnavailable, "the registry storage cap cannot be checked; try again"
+	}
+	storage, err := store.OrgRegistryStorage(ctx, org)
+	if err != nil {
+		s.log.Error("reading the registry storage cap failed", "org", org, "error", err)
+		return http.StatusServiceUnavailable, "the registry storage cap cannot be checked; try again"
+	}
+	limit := storage.MaxBytes
+	if limit == 0 {
+		limit = appregistry.DefaultOrgStorageBytes
+	}
+	used, err := reader.OrgStorageBytes(ctx, org, storage.Apps)
+	if err != nil {
+		s.log.Error("reading registry storage failed", "org", org, "error", err)
+		return http.StatusServiceUnavailable, "the registry storage cap cannot be checked; try again"
+	}
+	if used >= limit {
+		return http.StatusConflict, fmt.Sprintf("the organization's images use %.1f GiB of its %.1f GiB registry storage; delete apps you no longer need, or ask Semaphore to raise the limit",
+			float64(used)/(1<<30), float64(limit)/(1<<30))
+	}
+	return 0, ""
 }
 
 // EnableRegistryPush turns on platform-registry push credentials and the deploy-time check that
@@ -38,6 +81,11 @@ func (s *Server) issueRegistryCredential(w http.ResponseWriter, r *http.Request)
 		s.orgReply(w, http.StatusOK, nil, err)
 		return
 	}
+	if status, message := s.checkRegistryStorage(r.Context(), org); status != 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, status, nil, message)
+		return
+	}
 	credential, err := s.registry.Issue(r.Context(), org, app)
 	if err != nil {
 		s.log.Error("registry credential issuance failed", "org", org, "app", app, "error", err)
@@ -46,4 +94,27 @@ func (s *Server) issueRegistryCredential(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.orgReply(w, http.StatusOK, credential, nil)
+}
+
+// setOrgRegistryLimit is PUT /v1/operator/orgs/{org}/registry-limit: {"max_bytes": n}, 0 returns
+// the organization to the platform default.
+func (s *Server) setOrgRegistryLimit(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
+		s.orgReply(w, http.StatusOK, nil, appdir.ErrUnauthorized)
+		return
+	}
+	store, ok := s.orgs.(registryStorageStore)
+	if !ok {
+		reply(w, http.StatusNotFound, nil, "registry limits are not available")
+		return
+	}
+	var body struct {
+		MaxBytes *int64 `json:"max_bytes"`
+	}
+	if !decodeOrgBody(r, &body) || body.MaxBytes == nil || *body.MaxBytes < 0 {
+		reply(w, http.StatusBadRequest, nil, "max_bytes must be 0 (platform default) or a positive byte count")
+		return
+	}
+	err := store.SetOrgRegistryLimit(r.Context(), r.PathValue("org"), *body.MaxBytes)
+	s.orgReply(w, http.StatusOK, map[string]int64{"max_bytes": *body.MaxBytes}, err)
 }

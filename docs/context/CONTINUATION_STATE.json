@@ -1,16 +1,17 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-29 (claude-c1849d89), all committed and pushed on checkpoint/2026-11-08-black-box-platform and main: 6b0d7e4 J7 rehearsal stack (stack.py rehearse: platform registry, loopback install origin http://127.0.0.1:8791, rehearsal.env) + first-run fixes (run moves off a busy 8080, cd hint, quickstart org create step); user J7 run 1 reached step 4 (install, doctor, auth login on real Auth0, init, run). 3be3c5c M2: quota waiters keep arrival order (quotaRoom); plan 25 item 2 D3 (2-conn renewal pool, per-gateway admission limit, typed ErrOverloaded 503, FOR KEY SHARE on app_members; F5 enforced pass, renewal p99 43 ms, ~2.7k tx/s flat to 5,000 waiters; HEAD self-fenced under L1, fixed); per-pass BaselineWait + device_processes recycle step into benchmark.json; Q-008 decided (worker-kill in-flight losses accepted) and RS-01 judges from the victim's stop (harness only, not yet run on a stack). 61f23db M3 CORE-02e: KMS envelope secret versions (appsecret.KMSSealer, per-version data key, 4-key encryption context, legacy static reader), API/delivery wired, staging KMS key + API-only policy + boot plumbing; ADR-119 PROPOSED (needs user acceptance); fake KMS only, no real KMS call. Plan 26 section 0.1/0.2 hold the paid-run bottleneck review (B1-B6) and the build order; J8 deferred by the user. CORE-02d (Nebius private networking) not started: waiting on the user's choice (design note comparing VPN/WireGuard, worker-dials-out tunnel, gateways inside Nebius; or harden first via Q-009 + worker egress lockdown). The local J7 rehearsal stack (run 20261129-0510-b5b3) was stopped by the user at 05:34Z, teardown verified empty; no active resources. Earlier: 2026-11-28 (claude-1c95af1a). MVP direction (user): Plan 26 section 0, tracks M1 developer journey -> M2 reliability -> M3 security -> M4 time to live endpoint -> M5 real model. M1 J1-J6 built and verified LOCALLY, committed and pushed on checkpoint/2026-11-08-black-box-platform: e707a74 (J1 installer+upgrade, J2 remembered origin/org + app.json project defaults, J3a sema-app deploy, J3b ADR-118 platform-run registry with 15-min push credentials, J3c org app delete with drain/confirmed retirement + migration 0074, J4 init echo|llm --gpu + sema-app run + weights pinning, J5 sema-app connect) and 260393c (J6 quickstart rewritten and run as a test: 15 documented commands pass end to end). Evidence docs/verification/plan26-j*-20261128.md. Nothing hosted yet: no download origin, no staging run, llm starter not run on a GPU, ECR issuer tested against fakes only. Earlier the same day: Plan 18 boxes refreshed from hosted evidence (CORE-03f, STAGE-02 checked). Phase 2b (5becb82) remains the latest paid run; all cloud resources torn down and verified empty.",
-  "blocker": "Waiting on the user: (1) CORE-02d approach (design note first, or Q-009/egress hardening first); (2) ADR-119 acceptance. Any paid or hosted step (real KMS proof, J8, GPU runs, Q-009 Nebius changes) needs fresh explicit approval. Known pre-existing failures: pkg/agent echo source/spec drift (15 FAIL lines: 8 tests + 5 subtests; apps/echo/server.py vs the inline copy in apps/examples/echo.json; ask the user which side is current); appapi TestPgHostedArtifactUploadOnMinIO fixture lacks migration 0073 (needs SEMA_TEST_DOCKER). Fixed 2026-11-29: TestPgQuotaWaitsAreAdmittedInArrivalOrder. Tooling: installed golangci-lint predates the repo Go version; `go build ./...` fails only in dist/ evidence snapshots (build ./pkg/... ./cmd/...); two ruff E501 lines pre-exist (workloads.py:470, staging_boot.py:128).",
+  "status": "2026-11-29 Codex takeover of 7cf2971272ffc31839439104. Writer claimed the existing checkout. All work remains uncommitted by user instruction. ADR-120 worker dial-out, Plan 26 try keys/Console Test tab/registry cap, and Plan 25 D2/D3 are present locally. Finished the ADR-121 review: legacy key revocation and secret erasure, residual-setting retirement at name reuse, incarnation-fenced repository deletion, usage ID and deployment replay fixes, app lifecycle audit and event IDs, and PostgreSQL regressions. Fixed Echo source/spec drift and restored the Go gate. The final full PostgreSQL 17 Go run passed. Console typecheck, 118 tests (26 skipped), and build passed. The compiled worker passed the Docker fleet WebSocket lifecycle in dial and link modes using local PostgreSQL and MinIO. Link mode kept ingress closed. Both modes verified rollout pinning, recycle and drain. All disposable verification jobs settled. Prior staging Terraform validation remains local evidence only. See docs/verification/plan26-pending-items-20261129.md and docs/verification/adr120-worker-link-core-20261129.md. Next slice also completed locally: the API advertises validated SEMA_WORKER_LINK_GATEWAYS addresses with the epoch credential. Link-mode workers discover the list, bind it to their epoch, and drain old links on rotation. Race tests passed for workerlink, ingress, appapi and the command wiring. The compiled Docker fleet passed again in dial and discovered-link modes, including a closed worker ingress port. All local resources settled. User planning update 2026-11-29: the 2-of-32 worker-kill defect is resolved and struck from Plan 26, with regression coverage retained. Plan deployment time, recycle time and cost per successful session-minute before implementation, then prepare one combined paid campaign for the accumulated changes. Support both public artifact sources and private/local weights. Keep lifecycle optimizations general across arbitrary engines and modalities. User accepted short/medium/long session cohorts; campaign breadth and remaining design choices are under discussion. Plan 28 written after user agreement: delivery/caching/common cleanup and warm-capacity experiments first, checkpoint/reset research subsequently, cost-versus-waiting curves before defaults. One combined paid validation matrix covers accumulated changes. The detailed interfaces, exact workloads, campaign duration and costed freeze remain to prepare. Plan 28 measurement foundations implemented locally: normal deploy writes private phase reports, an executable client wrapper measures invocation to fixture-confirmed useful output, and structured release residue/baseline counters persist through the agent/API/timeline to benchmark export with epoch and generation checks. Migration 0078 is in the normal list. An offline economics command reconciles costs, useful minutes, GPU state intervals, refusal counts and allocation gaps. Compiled link-worker and installed CLI quickstart checks passed, as did focused PostgreSQL race checks and 234 Python localstack checks (then 24 affected checks after one additional refusal regression). Evidence is docs/verification/plan28-measurements-20261129.md. User authorized committing and pushing the accumulated source/documentation changes on 2026-11-29 and bringing main to the latest code. The root sema-app binary and .codex backup remain excluded under project instructions. Git history records the resulting revision.",
+  "blocker": "The authenticated stack rehearsal and J7 customer journey need the user's sign-in. Q-009 Nebius inventory needs approval; SG/IAM changes and hosted or paid proofs require separate approval. The worker egress allowlist still needs the control-plane, registry, object-store and gateway destinations. Commit/push and updating main are authorized by the user on 2026-11-29.",
   "next_steps": [
-    "1. NOW, M3 (user 2026-11-29): ask the user the open CORE-02d choice: (a) a design note comparing site-to-site VPN/WireGuard AWS<->Nebius, workers dialing out to gateways (no inbound port), and gateways inside Nebius (cross-cloud admission ~6 DB round trips until plan 25 D1), or (b) harden first: Q-009 (remove the standing 0.0.0.0/0:18443 SG rule, narrow nebius-controller-sa; human approval, read-only inventory first) plus worker egress default-deny on Nebius. Nebius facts (private networking, NAT for workers without public IPs) need live docs; the nebius MCP failed to connect on 2026-11-29. Also ask the user to accept ADR-119.",
-    "2. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; create a version through the API, start a prepared worker that reads it, confirm CloudTrail shows the sema:* context and a Decrypt with another context is denied. Later: re-create pre-KMS versions and retire SEMA_APP_ORG_SECRET_KEY; per-org keys; KMS custody of the ingress CA key; explicit env delivery.",
-    "3. Plan 26 J7 (user, free): start a fresh stack with `python3 infra/localstack/stack.py rehearse` (run 20261129-0510-b5b3 was torn down; sign in again). In a new terminal source the printed rehearsal.env and continue docs/quickstart.md from `sema-app org create --name NAME`, then deploy (real local worker), connect, app status/logs/usage, delete. Record hesitations and fix them. Stand-in tester only.",
-    "4. M2 remaining: run worker-kill with the new RS-01 judgement on a stack (local first; needs the user's sign-in) and read fault_in_flight; release_residue_mib into benchmark.json; plan 25 D3 circuit breaker; plan 25 item 3 (D2 timeouts, F1) and item 4 (D4 LISTEN/NOTIFY); durable-gateway flags for the admission limits.",
-    "5. After M3, Plan 26 section 0.2 order: M4 time to live (ADR-112 in-region uploads, registry mirror near workers, deploy-to-ready breakdown), GPU turnover (device_baseline cut, warm-spare sizing, opt-in cheaper reset, 2x outliers), capacity resilience (GPU fallback across type/region/provider), admission hardening + L2 paid run, M5 real-model tests and invoice reconciliation, observability.",
-    "6. DEFERRED by the user 2026-11-29: Plan 26 J8 (hosted download origin, staging window with SEMA_PLATFORM_REGISTRY/role ARN, ECR teardown by prefix, real scoped push, llm starter on an L40S, hosted connect timings) and J9 (independent tester).",
-    "7. Plan 26 open decisions for the user: deleted app name reuse; developer (non-admin) short-lived session keys for connect; console test page (WebRTC); per-org registry storage cap; org archive queueing repository removal. Phase 2b follow-ups: bench_client.wait_online retry, vLLM recycle outliers, --serving-check=local default (ADR-117)."
+    "0. Continue Plan 28 slice 2: remote-source import ADR and implementation using the existing verified artifact store, with private/local upload reuse and supported placement caching. Then measured common cleanup improvements and cost-versus-waiting experiments. Slice 1 foundations are local: exact campaign probes, preparation-phase timeline joins and automatic service/provider cost inventory still need wiring. A costed combined freeze and fresh paid approval follow local rehearsal.",
+    "1. Finish ADR-120 local acceptance: run the authenticated stack with a Docker replica, verify SSE and the worker-kill/gateway-restart/epoch-rotation cases, then compare dial vs link TTFT and Echo latency with at least 100 samples per arm. The compiled Docker WebSocket lifecycle passed both modes.",
+    "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
+    "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
+    "4. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; CloudTrail sema:* context; denied foreign-context Decrypt.",
+    "5. Plan 26 J7 steps 5-8 by the user (stack.py rehearse; quickstart from org create); M2 RS-01 worker-kill run on a stack; J8/J9 deferred by the user.",
+    "6. After M3: Plan 26 section 0.2 M4 (ADR-112 in-region uploads, deploy-to-ready breakdown), GPU turnover (B2), capacity resilience, L2 paid admission run, M5 real-model tests, observability.",
+    "7. Open product follow-ups: try keys have no per-person count; demoted developers' live try keys expire within 5 min; storage cap is soft (consider outstanding-credential limit); usage/audit retention for deleted apps."
   ],
   "constraints": [
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
@@ -27,7 +28,9 @@
     "User 2026-11-27: the platform must stay modality-agnostic - realtime voice, interactive world models, later robotics control. No payload reading or modality switches in platform code; benchmarks cover traffic shapes (conversational, generative stream, control loop), not just voice (plan 24 section 7).",
     "User 2026-11-28: MVP order is Plan 26 section 0 (M1 developer journey first, then M2 reliability, M3 security, M4 time to live endpoint, M5 real model). Make onboarding as simple as Reactor and Modal: one-line install, few commands, sensible defaults, no flags, one deploy that builds, pushes, uploads and waits.",
     "User 2026-11-28: the user is the stand-in tester for the journey (J7). A stand-in run finds rough edges but is not independent evidence; BASE-04 and REL-06 stay open until someone who did not build the platform runs it (J9).",
-    "User 2026-11-28: ADR-118 (platform-run registry) accepted. Builds go into per-app ECR repositories with short-lived push credentials; the deploy-time cross-organization repository check is a required safety property."
+    "User 2026-11-28: ADR-118 (platform-run registry) accepted. Builds go into per-app ECR repositories with short-lived push credentials; the deploy-time cross-organization repository check is a required safety property.",
+    "User 2026-11-29: optimize deployment/recycle generally across engines and modalities, support public sources and private/local weights, measure cost versus waiting before default changes. Delivery/caching/cleanup/warm-capacity tuning precede separate checkpoint/reset research. Plan a combined paid campaign for the accumulated changes.",
+    "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -59,7 +62,7 @@
     "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
     "r7_active_prep": "Prior R7 and both R8 lanes have verified empty run inventory and no active registration.",
     "r7_final_pack": "dist/r7-assets-20261124-l40s-fix; pinned agent 75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8; source and artifact pins passed offline.",
-    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run \u2014 every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
+    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run — every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
     "r7_bake_result": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json; pass with verified cleanup. Retained L40S computeimage-e00k9dvcyk68azr8p8.",
     "r7_operator_launcher": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh; consumed suite plan 36cd8e49 and historical receipts; no repeat.",
     "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
@@ -115,7 +118,10 @@
       "stack2_bench_llm": "Stack 2 LOCAL bench-llm (17:32Z, dist/bench-20261128-p2blocal/run-bench-1/bench-llm-resume-1577107f/benchmark.json): paired TTFT overhead p50 0.29 ms p95 5.9 p99 10.2 (directory: 15.8/23.1/47.0); proxied TTFT p50 49.5 vs direct 47.6; setup p50 ingress_check 0.001 ms (dir 12.5), upstream 16.3 (dir 28.3), total 34.0 (dir 46.7), admission 10.9, fence 6.4; tokens/s 110.9; deploy_to_ready 208 s.",
       "stack2_bench_recycle": "Stack 2 LOCAL bench-recycle (17:42Z): hangup->admitted p50 10.51 s p95 10.78 max 10.79 (directory 10.52/10.76/11.81); steps identical (device_baseline 4.46, application_startup 4.81); ingress_check 0.001 ms. Local serving set handled 30 recycles with no refusal.",
       "stack2_bench_llm_recycle": "Stack 2 LOCAL bench-llm-recycle (18:44Z): hangup->admitted p50 65.35 s p95 67.7 max 123.7 (directory 65.43/66.7/111.9); steps identical. Suite COMPLETE, stack 2 KEPT (run s5-20261128-1605-1fd2)."
-    }
+    },
+    "takeover_test_logs": "/tmp/sema-adr121.HoGcs4/test.jsonl (full PostgreSQL gate); /tmp/sema-link.7Oezgo/dial.jsonl and test.jsonl (Docker dial and link respectively). These scratch paths are temporary. Curated summaries are in docs/verification.",
+    "worker_link_discovery_tests": "/tmp/sema-discovery.GaZo9I/test.jsonl and command-tests.jsonl (race gates); /tmp/sema-link.Mjx0mD/dial.jsonl and test.jsonl (compiled Docker dial and discovered link). Evidence summary is in docs/verification/adr120-worker-link-core-20261129.md.",
+    "plan28_local_tests": "/tmp/sema-plan28.55urWV/test.jsonl and cli-tests.jsonl (compiled link worker and installed CLI quickstart), /tmp/sema-plan28-race.fIAAv3/test.jsonl and python-tests.log (focused race checks, full localstack suite). Prior /tmp/sema-plan28.Lg28VN/test.jsonl contains the full Go run whose only failure was the subsequently fixed migration-list omission. Scratch logs are temporary. Curated evidence is docs/verification/plan28-measurements-20261129.md."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -129,8 +135,8 @@
     },
     {
       "path": "docs/context/STATUS.md",
-      "claim": "R7 and corrected R8 evidence, including the interruption and verified cleanup.",
-      "sha256": "e49223682bd5a5b6ae96930b745052d07bbd7a4d12c4cb230308b18be3b095ae"
+      "claim": "Current evidence snapshot with the ADR-121 review, Docker-backed dial/link WebSocket verification and epoch gateway discovery. Full ADR-120 qualification remains open.",
+      "sha256": "5091fada76ac10000239a77673b2f408c51dd89e9dee28e40dab9d2210c5f6dc"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -155,17 +161,18 @@
     {
       "path": "docs/plan/23-performance-benchmark.md",
       "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "e3ac720a8fe788b281cdc33b16ef1ddf0b28eed24df4b63b7cb985d0bad7e56e"
+      "sha256": "0e8f28870001f042696be597377a7cb0204932988c9690f6bdc427b69d6259a9"
     },
     {
       "path": "docs/plan/README.md",
       "claim": "Plan index; added row 23 for the performance benchmark program. [Updated 2026-11-27: rows 24 and 24a added.]",
-      "sha256": "ecec8d0ae16c312941bc8c3d52d8fd56fd1ad9f79714308c85fb0e7ac9350085"
+      "sha256": "204d652219c45cef1c3fd3888d7fd7ee597db4380ce57b643040b36162569abc",
+      "note": " [Updated 2026-11-29 (claude-8e6f4426): row 27 private worker networking.]"
     },
     {
       "path": "infra/localstack/benchmark.py",
       "claim": "Plan-23 collector: direct_vs_proxied per-quantile overhead delta with n>=100 enforcement on both arms; benchmark.json separate from result.json. Local, 6 tests. [Updated 2026-11-27 (b35dc1f): plan 24 server_setup_ms and recycle_steps_s helpers added; tests infra/localstack/tests/test_benchmark_setup.py.]",
-      "sha256": "c17258b7eb1bec128b00fb98036728d3de50dd66cd8a515606999c18cc4d6d89"
+      "sha256": "7b8c60412a2f4d8684b30633733d0617c436e3c8c50b0325157f3e0443e2f77c"
     },
     {
       "path": "infra/localstack/tests/test_benchmark.py",
@@ -290,7 +297,7 @@
     {
       "path": "docs/plan/24-session-path-and-recycle.md",
       "claim": "2026-11-27 offline diagnosis of Phase 1/2: estimated TTFT overhead split (admission ~25 ms, worker per-request Serving RPC to the control plane ~12-20 ms, per-session mTLS dial, fence); recycle hypotheses (BaselineToleranceMiB defaults to 0; vLLM runs --enforce-eager; recycle phases recorded but not exported). Estimates, not measurements.",
-      "sha256": "5b9fe89c6b12800bb008a4ac1b83a269d52f2154d18ca1d50a5ebf5727986cb9"
+      "sha256": "68af3906b5248b5a14da49ed5317ef9de5eabd54568927bc04312ed9648fe0c3"
     },
     {
       "path": "docs/plan/24a-oss-study-livekit-pipecat.md",
@@ -325,7 +332,8 @@
     {
       "path": "docs/plan/25-production-admission.md",
       "claim": "2026-11-27 PROPOSED plan 25: production admission targets P1-P8, failure modes from code facts, design D1-D6 (versioned PL/pgSQL function with server-side checks and per-statement snapshots, DB timeouts, liveness pool and shedding, per-app poller, hot-row hygiene, non-burstable DB), proof tests C1-C4/F1-F5/L1-L2, ordered work items.",
-      "sha256": "f15fd378db0a87f96bfe076e5e1952dc72e36d0d5845bf719da4ec473e0f6ec0"
+      "sha256": "121044a2e2f142cc5e4c39522d0bbe3644dbac03b99fdbe49efd000341f8c6b3",
+      "note": " [Updated 2026-11-29: D2 time limits and D3 circuit breaker built locally.]"
     },
     {
       "path": "docs/verification/plan25-harness-baseline-20261127.md",
@@ -349,8 +357,9 @@
     },
     {
       "path": "docs/plan/26-developer-journey.md",
-      "claim": "Plan 26 MVP readiness: section 0 assessment and tracks M1-M5 (user 2026-11-28); M1 = developer journey J1-J9, J1 done locally.",
-      "sha256": "0358c6e6f0513e8e82a8afb056a2e7961e2f555843641797a57ab8ca88e27c2b"
+      "claim": "MVP ordering and developer journey. J7 steps 5–8 and J9 are open, J8 deferred. M3 includes locally verified ADR-120 gateway discovery.",
+      "sha256": "4ae7492f1861e1b72dede396f7f623a7d6a860bd43a9b3750d42b487828e84c4",
+      "note": " [Updated 2026-11-29: user decisions, pending items built, ADR-121.]"
     },
     {
       "path": "docs/verification/plan26-j1-installer-20261128.md",
@@ -360,7 +369,8 @@
     {
       "path": "docs/plan/18-platform-blueprint.md",
       "claim": "2026-11-28: CORE-03f and STAGE-02 checked from hosted evidence; hosted slices for CORE-06c, CORE-05d, OPS-09, OPS-06, PROV-08, STAGE-03 progress; CLI-03 J1 slice.",
-      "sha256": "19cb8c6856071e53ff48402ca8e446e89fcc1aae78f62cdf56493b8c938a3369"
+      "sha256": "d607512ad785fd732dc12327ecc15df16566e69d15990f09ccab5a16b72b2dd5",
+      "note": " [Updated 2026-11-29: ADR-119 accepted.]"
     },
     {
       "path": "docs/verification/plan26-j2-no-flags-20261128.md",
@@ -380,7 +390,8 @@
     {
       "path": "docs/adr/0118-platform-registry-push.md",
       "claim": "ADR-118 accepted 2026-11-28 and built locally (J3b).",
-      "sha256": "08554cf7509fc9bd9dfdb4ba32a460f167ee1909145a799b85fec5bb710deba7"
+      "sha256": "e5d0b9f64945b05bc709ead3c51b20fdd0bb953b7cd11e55483d37bc55740836",
+      "note": " [Updated 2026-11-29: 100 GiB soft storage cap built.]"
     },
     {
       "path": "docs/verification/plan26-j3c-app-delete-20261128.md",
@@ -430,7 +441,43 @@
     {
       "path": "docs/adr/0119-kms-envelope-secret-versions.md",
       "claim": "ADR-119 proposed 2026-11-29: KMS envelope encryption for organization secret versions.",
-      "sha256": "50ba96fba0c0ac6635e8e2d1f87b4a74350ebd352a328d52118ca9e47eaf5429"
+      "sha256": "b981b106e7b434e171ab3c2fc2094e0349fc555bdd0b1d146a2ad0a48216c173",
+      "note": " [Updated 2026-11-29: accepted by the user.]"
+    },
+    {
+      "path": "docs/plan/27-private-worker-networking.md",
+      "note": "Plan 27 option B accepted. API supplies gateway link addresses on epoch join. Nebius inventory, destination allowlist and hosted private-worker proof remain open.",
+      "sha256": "334214abaa40327b475fab60b25bcc6743d93c1298c61b75bec422b71e1c8191"
+    },
+    {
+      "path": "docs/adr/0120-worker-dial-out-link.md",
+      "note": "Accepted worker link transport contract with local library, command wiring and API gateway discovery.",
+      "sha256": "b73e8ca01aea6271e919fcd2e152bfff51531d751307cd2c27faf6e791f67a46"
+    },
+    {
+      "path": "docs/adr/0121-app-incarnation-id.md",
+      "note": "Accepted ADR-121. App identity, retired credentials and secret erasure, predecessor history boundaries, and incarnation-fenced repository cleanup.",
+      "sha256": "608fe3b68ec5871180b79e9bdf2399178313782e3a217bc9cde1e227325ee84c"
+    },
+    {
+      "path": "docs/verification/adr120-worker-link-core-20261129.md",
+      "note": "Local worker-link and gateway discovery proof: race checks for epoch rotation and draining, compiled Docker dial/link lifecycle with discovered addresses and closed worker ingress.",
+      "sha256": "05bfb49f85a32871b97be54d0a616c370ac29cc0df0b3b02f8e8445b34c5b780"
+    },
+    {
+      "path": "docs/verification/plan26-pending-items-20261129.md",
+      "note": "Local Plan 26 work, ADR-121 review, full PostgreSQL Go gate, and links to the later ADR-120 gateway discovery proof.",
+      "sha256": "5e9cebf631b898aad265834366e650b6b000c4dc8df74cdeaf85c2e6faefa065"
+    },
+    {
+      "path": "docs/plan/28-deployment-recycle-economics.md",
+      "claim": "User-agreed general deployment/recycle/economics approach, implementation sequence and combined paid validation matrix. Interfaces, exact cohorts and costed freeze still to prepare.",
+      "sha256": "19bfbc5bcfffdc3a47445dda3d05e56f5e79d302cc85ff44f508df01752faf8d"
+    },
+    {
+      "path": "docs/verification/plan28-measurements-20261129.md",
+      "note": "Local Plan 28 measurement foundations: installed CLI traces, compiled worker release reports, epoch/generation fencing and offline successful-minute economics. Optimization and paid proof remain open.",
+      "sha256": "e7a21f2779a4634fb54f533187282786d19e636eddc11e172315badc54755b60"
     }
   ]
 }

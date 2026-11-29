@@ -49,7 +49,7 @@ type hostedArtifactFixture struct {
 }
 
 // newHostedArtifactFixture skips unless SEMA_TEST_MINIO names a numeric loopback MinIO.
-func newHostedArtifactFixture(t *testing.T, ctx context.Context) *hostedArtifactFixture {
+func newHostedArtifactFixture(t *testing.T, ctx context.Context, linkGateways ...string) *hostedArtifactFixture {
 	t.Helper()
 	endpoint := os.Getenv("SEMA_TEST_MINIO")
 	if endpoint == "" {
@@ -85,7 +85,7 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context) *hostedArtifact
 	if err := f.store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0018_app_hosted_identity.sql",
 		migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
 		migrations+"0022_app_service_key_permissions.sql", migrations+"0026_app_cli_auth.sql", migrations+"0058_cli_device_sign_in.sql",
-		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql",
+		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
 		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql",
 		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql",
@@ -95,11 +95,11 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context) *hostedArtifact
 		migrations+"0039_app_output_opt_in.sql", migrations+"0040_recycle_failure_reports.sql",
 		migrations+"0067_placement_artifacts.sql", migrations+"0068_allocation_catalog_placement.sql",
 		migrations+"0069_replica_running_image.sql", migrations+"0070_placement_image_ref.sql",
-		migrations+"0071_placement_copy_cleanup.sql"); err != nil {
+		migrations+"0071_placement_copy_cleanup.sql", migrations+"0073_create_operation.sql", migrations+"0078_release_evidence.sql"); err != nil {
 		t.Fatal(err)
 	}
 	f.issueOrganization()
-	f.startServer(objects)
+	f.startServer(objects, linkGateways)
 	return f
 }
 
@@ -131,7 +131,7 @@ func (f *hostedArtifactFixture) issueOrganization() {
 }
 
 // startServer serves the hosted handler over TLS; request asserts status and no-store.
-func (f *hostedArtifactFixture) startServer(objects *appartifact.ObjectStore) {
+func (f *hostedArtifactFixture) startServer(objects *appartifact.ObjectStore, linkGateways []string) {
 	t, ctx := f.t, f.ctx
 	t.Helper()
 	f.api = httptest.NewUnstartedServer(nil)
@@ -158,6 +158,11 @@ func (f *hostedArtifactFixture) startServer(objects *appartifact.ObjectStore) {
 	}
 	if err := s.EnableWorkerIngress(f.ingressAuthority); err != nil {
 		t.Fatal(err)
+	}
+	if len(linkGateways) != 0 {
+		if err := s.EnableWorkerLinkGateways(linkGateways); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.server = s
 	f.api.Config.Handler = s.Handler()

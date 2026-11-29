@@ -237,7 +237,7 @@ FROM app_replica_timeline t
 JOIN app_replicas r ON r.replica_id = t.replica_id
 JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
 LEFT JOIN app_allocations x ON x.allocation_id = r.agent_id
-WHERE v.org_id = $1 AND v.app = $2 ORDER BY t.seq DESC LIMIT $3`}
+WHERE v.org_id = $1 AND v.app = $2 AND v.created_at>=` + incarnationStart("$1", "$2") + ` ORDER BY t.seq DESC LIMIT $3`}
 	var hasLaunch bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('app_allocation_timeline') IS NOT NULL`).Scan(&hasLaunch); err != nil {
 		return nil, err
@@ -248,7 +248,7 @@ SELECT t.at, x.org_revision_id, x.allocation_id, '', 0::bigint, 'allocation', t.
 FROM app_allocation_timeline t
 JOIN app_allocations x ON x.allocation_id = t.allocation_id
 JOIN app_org_revisions v ON v.revision_id = x.org_revision_id
-WHERE v.org_id = $1 AND v.app = $2 ORDER BY t.seq DESC LIMIT $3`)
+WHERE v.org_id = $1 AND v.app = $2 AND v.created_at>=`+incarnationStart("$1", "$2")+` ORDER BY t.seq DESC LIMIT $3`)
 	}
 	var events []DiagnosticEvent
 	for _, q := range queries {

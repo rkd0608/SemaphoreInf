@@ -102,6 +102,24 @@ WHERE e.agent_token_hash=$1 AND a.state='running' AND NOT a.orphan AND a.org_rev
 	return m, err
 }
 
+// PreparedWorkerEpochLive reports whether allocation's agent epoch is current and the
+// allocation runs, under the same conditions as PreparedWorkerForToken but without the epoch
+// credential. A gateway checks it before it accepts a worker link for that epoch (ADR-120).
+// It returns ErrUnauthorized for any other epoch or a stopped allocation.
+func (s *Store) PreparedWorkerEpochLive(ctx context.Context, allocation string, epoch int64) error {
+	var live bool
+	err := s.pool.QueryRow(ctx, `
+SELECT true FROM app_worker_enrollment e
+JOIN app_allocations a ON a.allocation_id=e.allocation_id AND a.provider_ref=e.provider_ref
+JOIN app_members m ON m.member_id=e.allocation_id AND m.epoch=e.agent_epoch
+WHERE e.allocation_id=$1 AND e.agent_epoch=$2 AND a.state='running' AND NOT a.orphan
+  AND a.org_revision_id IS NOT NULL AND m.kind='agent'`, allocation, epoch).Scan(&live)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	return err
+}
+
 // PreparedWorkerDirectory is the agent directory of one prepared allocation. The member ID is
 // the allocation ID. It runs exactly one replica of the allocation's prepared revision.
 // WorkerToken is needed only for Join; the control plane's agent API leaves it empty.

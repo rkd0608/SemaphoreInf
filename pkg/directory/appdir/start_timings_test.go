@@ -185,6 +185,29 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 	if err := dir.RecordRecyclePhase(ctx, stale, "timed", appcontrol.RecycleStop); err == nil {
 		t.Fatal("a superseded epoch wrote a recycle step")
 	}
+	if err := s.Migrate(ctx, "../../../infra/migrations/0078_release_evidence.sql"); err != nil {
+		t.Fatal(err)
+	}
+	evidence := appcontrol.ReleaseEvidence{
+		ResidueMiB: map[string]int{"0": 12},
+		Wait:       appcontrol.BaselineWait{Passes: 3, MemoryPasses: 1, ProcessPasses: 1, SampleMs: 18, ProcessListMs: 3, TotalMs: 150, PollMs: 50, Accepted: true},
+	}
+	for range 2 {
+		if err := dir.RecordReleaseEvidence(ctx, m, "timed", 1, evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	different := evidence
+	different.Wait.TotalMs++
+	if err := dir.RecordReleaseEvidence(ctx, m, "timed", 1, different); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("a different replay overwrote release evidence: %v", err)
+	}
+	if err := dir.RecordReleaseEvidence(ctx, stale, "timed", 1, evidence); err == nil {
+		t.Fatal("a stale worker wrote release evidence")
+	}
+	if err := dir.RecordReleaseEvidence(ctx, m, "timed", 2, evidence); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("future generation release: %v", err)
+	}
 	for _, phase := range []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleReplace, appcontrol.StartupApplication} {
 		if err := dir.RecordRecyclePhase(ctx, m, "timed", phase); err != nil {
 			t.Fatal(err)
@@ -192,6 +215,9 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 	}
 	if err := dir.Transition(ctx, m, "timed", StateRecycling, StateReady); err != nil {
 		t.Fatal(err)
+	}
+	if err := dir.RecordReleaseEvidence(ctx, m, "timed", 1, evidence); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("late release: %v", err)
 	}
 	timelines, err := s.replicaTimelines(ctx, []string{"timed"})
 	if err != nil {
@@ -204,7 +230,12 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 	want := []string{
 		"state:starting", "phase:spec_validation", "phase:image_pull", "phase:application_startup",
 		"state:ready", "gateway_path:healthy", "session:held", "state:draining", "state:recycling",
-		"phase:app_stop", "phase:container_replacement", "phase:application_startup", "state:ready",
+		"release:device_release", "phase:app_stop", "phase:container_replacement", "phase:application_startup", "state:ready",
+	}
+	startsWithRelease := startTimings(timelines["timed"])
+	if len(startsWithRelease) != 2 || startsWithRelease[0].ReleaseEvidence != nil || startsWithRelease[1].ReleaseEvidence == nil ||
+		startsWithRelease[1].ReleaseEvidence.ResidueMiB["0"] != 12 || startsWithRelease[1].ReleaseEvidence.Wait.Passes != 3 {
+		t.Fatalf("release evidence not associated with its recycle: %+v", startsWithRelease)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("timeline = %v, want %v", got, want)

@@ -1,5 +1,38 @@
 # Implementation and evidence snapshot
 
+**Plan 28 measurement foundations, 2026-11-29 ET.** Deployment reports now time the CLI phases,
+and a client-side wrapper distinguishes ready from fixture-confirmed useful output. Release
+residue and baseline-wait diagnostics reach the durable starts API and benchmark export with
+epoch/generation checks. An offline accounting command reconciles costs, successful minutes,
+GPU serving/idle/recycle time and allocation gaps. Local CLI, Docker worker, PostgreSQL and
+accounting checks passed. Delivery/cache and cleanup speedups, automatic campaign cost inventory
+and paid measurements remain open.
+[Verification](../verification/plan28-measurements-20261129.md).
+
+**Deployment, recycle and economics plan agreed, 2026-11-29 ET.** The user selected common
+delivery/cache and cleanup improvements, followed by measured warm-capacity trade-offs across
+short, medium and long sessions. Both public sources and private/local artifacts are supported
+in the design. Cost-versus-waiting curves precede default changes. Plan 28 defines implementation
+slices and one combined paid validation matrix for accumulated changes. Exact interfaces,
+workloads, runtime and costed freeze remain open.
+[Plan 28](../plan/28-deployment-recycle-economics.md).
+
+**Gateway discovery on worker join, 2026-11-29 ET.** The control plane sends its configured gateway
+addresses with each epoch certificate. A compiled link-mode worker discovered its gateway
+through the local API and passed the Docker-backed WebSocket lifecycle. Race tests verified
+changing addresses on epoch rotation and draining an open stream. Plan 26 still has its
+quickstart rehearsal and independent onboarding run open. Hosted publishing remains deferred.
+[Worker link discovery evidence](../verification/adr120-worker-link-core-20261129.md#gateway-discovery-on-epoch-join-2026-11-29-et).
+
+**App name reuse and worker link, 2026-11-29 ET.** The local ADR-121 review added upgrade
+retirement for old credentials and secrets, fenced repository cleanup by incarnation, and
+verified history, usage, audit and event attribution against PostgreSQL. The compiled prepared
+worker passed the Docker-backed WebSocket lifecycle in dial and link modes, including a closed
+worker ingress port in link mode. The authenticated stack, SSE, fault runs, the timing comparison
+and hosted qualification remain open.
+[App incarnation review](../verification/plan26-pending-items-20261129.md#takeover-review-2026-11-29-et) ·
+[Worker link lifecycle](../verification/adr120-worker-link-core-20261129.md#docker-backed-websocket-check-2026-11-29-et).
+
 **Corrected R8 GPU observations, 2026-11-25 ET.** Both worker images were rebuilt
 with the same corrected agent and passed hardware preflight. The GPU lane
 `s5-20261125-1644-d278` served 3/3 Echo sessions with reconciled usage. GPU-01 and

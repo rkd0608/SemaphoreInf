@@ -36,7 +36,10 @@ export default defineConfig({
           proxy.on("proxyReq", (req) => {
             req.removeHeader("cookie");
             req.removeHeader("origin");
-            if (token !== "") req.setHeader("authorization", `Bearer ${token}`);
+            // The test page's own short-lived key (Bearer svc_…) is kept; anything else gets the
+            // local console credential.
+            const own = String(req.getHeader("authorization") ?? "");
+            if (token !== "" && !own.startsWith("Bearer svc_")) req.setHeader("authorization", `Bearer ${token}`);
           });
         },
       },

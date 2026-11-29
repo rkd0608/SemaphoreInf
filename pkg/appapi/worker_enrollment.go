@@ -18,6 +18,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/workerlink"
 )
 
 type WorkerIdentityVerifier interface {
@@ -83,8 +84,26 @@ const workerIngressLifetime = 12 * time.Hour
 // PreparedWorkerJoin is the join response: the epoch credential and its ingress certificate.
 type PreparedWorkerJoin struct {
 	appdir.PreparedWorker
-	IngressCertificate []byte `json:"ingress_certificate"`
-	IngressCA          []byte `json:"ingress_ca"`
+	IngressCertificate []byte   `json:"ingress_certificate"`
+	IngressCA          []byte   `json:"ingress_ca"`
+	LinkGateways       []string `json:"link_gateways,omitempty"`
+}
+
+// EnableWorkerLinkGateways configures the operator-owned destinations advertised on join.
+// Call it before serving the enrollment API.
+func (s *Server) EnableWorkerLinkGateways(addresses []string) error {
+	if s.workerIdentity == nil || s.workerIngress == nil {
+		return errors.New("appapi: gateway link addresses require worker enrollment and ingress")
+	}
+	gateways, err := workerlink.ValidateGateways(addresses)
+	if err != nil {
+		return err
+	}
+	if len(gateways) == 0 {
+		return errors.New("appapi: at least one gateway link address is required")
+	}
+	s.workerLinkGateways = gateways
+	return nil
 }
 
 // EnableWorkerIngress installs the ingress CA that signs each worker epoch's certificate.
@@ -254,7 +273,9 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 			return
 		}
 		cert, err := s.workerIngress.IssueWorker(body.CSR, ingress.WorkerIdentity(allocation, worker.Member.Epoch), workerIngressLifetime)
-		s.preparationReply(w, http.StatusOK, PreparedWorkerJoin{PreparedWorker: worker, IngressCertificate: cert, IngressCA: s.workerIngress.CA()}, err)
+		s.preparationReply(w, http.StatusOK, PreparedWorkerJoin{
+			PreparedWorker: worker, IngressCertificate: cert, IngressCA: s.workerIngress.CA(), LinkGateways: s.workerLinkGateways,
+		}, err)
 	})
 	mux.HandleFunc("POST "+root+"/artifacts", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

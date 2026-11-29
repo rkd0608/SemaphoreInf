@@ -3,7 +3,9 @@ package ingress
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -43,6 +45,8 @@ type TLSConfigSource interface {
 type TransportPool struct {
 	source TLSConfigSource
 	now    func() time.Time
+	// links, when set, replaces the TCP and TLS dial with a stream on the worker's link.
+	links StreamDialer
 
 	mu      sync.Mutex
 	entries map[string]*poolEntry
@@ -81,7 +85,35 @@ func (p *TransportPool) Transport(identity string) *http.Transport {
 	return transport
 }
 
+// StreamDialer opens one stream to the worker epoch identity over a link the worker opened
+// (ADR-120). The link's mutual TLS already authenticated both sides, so the stream carries
+// plain HTTP and the transport treats it as the TLS connection.
+type StreamDialer func(ctx context.Context, identity string) (net.Conn, error)
+
+func (p *TransportPool) useLinks(dial StreamDialer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.links = dial
+}
+
 func (p *TransportPool) newTransport(identity string) *http.Transport {
+	if p.links != nil {
+		dial := p.links
+		return &http.Transport{
+			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dial(ctx, identity)
+			},
+			// A plain-HTTP URL must never reach the network directly: in link mode the only
+			// path to a worker is its link.
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("ingress: worker links carry https endpoints only")
+			},
+			Proxy:               nil,
+			ForceAttemptHTTP2:   false,
+			MaxIdleConnsPerHost: poolIdlePerWorker,
+			IdleConnTimeout:     poolIdleTimeout,
+		}
+	}
 	return &http.Transport{
 		TLSClientConfig:     p.source.TLSConfig(identity),
 		ForceAttemptHTTP2:   false,

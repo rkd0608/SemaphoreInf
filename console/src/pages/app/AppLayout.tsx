@@ -18,6 +18,7 @@ const TABS = [
   { to: "deployments", label: "Deployments" },
   { to: "logs", label: "Logs" },
   { to: "diagnostics", label: "Diagnostics" },
+  { to: "test", label: "Test" },
   { to: "settings", label: "Settings" },
 ] as const;
 

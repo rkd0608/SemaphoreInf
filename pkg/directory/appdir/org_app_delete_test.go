@@ -147,7 +147,7 @@ func TestPgOrgAppDeleteDrainsThenConfirmsRetirement(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].App != app {
 		t.Fatalf("pending repository deletions = %v %v", pending, err)
 	}
-	if err := s.MarkRepositoryDeleted(ctx, org.ID, app); err != nil {
+	if err := s.RemoveRetiredRepository(ctx, pending[0], nil); err != nil {
 		t.Fatal(err)
 	}
 	if pending, err := s.PendingRepositoryDeletions(ctx, 10); err != nil || len(pending) != 0 {

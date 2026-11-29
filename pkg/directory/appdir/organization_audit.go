@@ -17,6 +17,7 @@ type OrgAuditEvent struct {
 	CreatedAt time.Time `json:"created_at"`
 	Result    string    `json:"result"`
 	RequestID string    `json:"request_id,omitempty"`
+	AppID     string    `json:"app_id,omitempty"`
 }
 
 type orgAuditRequestKey struct{}
@@ -46,8 +47,8 @@ func (s *Store) OrgAudit(ctx context.Context, token, org string) ([]OrgAuditEven
 	var events []OrgAuditEvent
 	err := s.orgTx(ctx, token, org, orgManage, false, func(tx pgx.Tx, _ orgActor) error {
 		rows, err := tx.Query(ctx, `
-SELECT event_id,actor_kind,actor_id,action,target,created_at,result,COALESCE(request_id,'')
-FROM app_org_audit WHERE org_id=$1 ORDER BY event_id DESC LIMIT 100`, org)
+SELECT event_id,actor_kind,actor_id,action,target,created_at,result,COALESCE(request_id,''),COALESCE(to_jsonb(a)->>'app_id','')
+FROM app_org_audit a WHERE org_id=$1 ORDER BY event_id DESC LIMIT 100`, org)
 		if err != nil {
 			return err
 		}

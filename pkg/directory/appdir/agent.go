@@ -491,7 +491,7 @@ func (a *agentRun) persistStartupFailure(ctx context.Context, i int, row Replica
 	a.mu.Unlock()
 }
 
-func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
+func (a *agentRun) recycleSlot(ctx context.Context, i int, row Replica) {
 	a.mu.Lock()
 	id, replica := a.slots[i].id, a.slots[i].replica
 	a.mu.Unlock()
@@ -500,6 +500,7 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 		return
 	}
 	err := a.restartTimed(ctx, id, replica)
+	a.reportReleaseEvidence(ctx, id, row.Generation, replica)
 	if err == nil {
 		err = a.reportRunningImage(ctx, id, replica, false)
 	}
@@ -528,6 +529,30 @@ func (a *agentRun) recycleSlot(ctx context.Context, i int, _ Replica) {
 		_ = a.cfg.Directory.Transition(ctx, a.member, id, StateRecycling, StateFailed)
 	}
 	a.cfg.Logger.Info("replica recycled", "replica", id, "error", err)
+}
+
+// ReleaseEvidenceReporter persists device-release diagnostics for the current recycle.
+type ReleaseEvidenceReporter interface {
+	RecordReleaseEvidence(context.Context, Member, string, int64, appcontrol.ReleaseEvidence) error
+}
+
+func (a *agentRun) reportReleaseEvidence(ctx context.Context, id string, generation int64, replica appcontrol.ManagedReplica) {
+	reporter, reports := a.cfg.Directory.(ReleaseEvidenceReporter)
+	source, hasEvidence := replica.(interface {
+		ReleaseEvidence() *appcontrol.ReleaseEvidence
+	})
+	if !reports || !hasEvidence {
+		return
+	}
+	evidence := source.ReleaseEvidence()
+	if evidence == nil {
+		return
+	}
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := reporter.RecordReleaseEvidence(call, a.member, id, generation, *evidence); err != nil {
+		a.cfg.Logger.Warn("release evidence report failed", "replica", id, "error", err)
+	}
 }
 
 // RecyclePhaseReporter times the steps of an owned recycling replica.

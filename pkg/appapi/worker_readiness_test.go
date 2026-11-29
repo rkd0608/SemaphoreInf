@@ -1123,8 +1123,18 @@ func (c *preparedReadinessCheck) foreignProbeRefused(owner, org, app, replica st
 	}
 }
 
-// gatewayCredential issues a gateway client certificate from the test ingress authority.
+// gatewayCredential issues a gateway client credential from the test ingress authority.
 func (c *preparedReadinessCheck) gatewayCredential() *ingress.GatewayClient {
+	c.t.Helper()
+	cert, key := c.gatewayPEM()
+	client, err := ingress.NewGatewayClient(c.caPEM, cert, key)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return client
+}
+
+func (c *preparedReadinessCheck) gatewayPEM() ([]byte, []byte) {
 	t := c.t
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -1139,12 +1149,8 @@ func (c *preparedReadinessCheck) gatewayCredential() *ingress.GatewayClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := ingress.NewGatewayClient(c.caPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
 }
 
 func ingressGet(ctx context.Context, cfg *tls.Config, target string, header http.Header) (int, error) {

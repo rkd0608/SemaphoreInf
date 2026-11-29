@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// Digests of the shipped examples computed by the code before the webrtc section existed
-// (commit 744c860). Adding the optional section must not move any of them.
+// Moshi and Qwen retain their pre-WebRTC digests (744c860). Echo's fixture digest reflects
+// the intentional update to its embedded Python source.
 func TestWebRTCSectionPreservesExistingDigests(t *testing.T) {
 	pinned := map[string]string{
-		"../../apps/examples/echo.json":       "07eb8a2c5d31c18ffe9e138ef29ded2623e3496c208fe189479ebfac99bbbe0c",
+		"../../apps/examples/echo.json":       "d24f16a241efc1916433dce2356974c9d4fc9f60dc63a7778d8e661e78a1ae22",
 		"../../apps/examples/moshi.json":      "4ed343a0421dd9f260a96eec1144b1f6e6b7be99defea2c8751b6d5748c3bec9",
 		"../../apps/examples/qwen3_omni.json": "359e19df4e83f87751a0fc17f7a184b4b2f18f590f8d520a76a238434011b92a",
 	}

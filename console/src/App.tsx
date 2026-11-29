@@ -9,6 +9,7 @@ import { AppWorkers } from "./pages/app/AppWorkers";
 import { SessionDetail } from "./pages/app/SessionDetail";
 import { WorkerDetail } from "./pages/app/WorkerDetail";
 import { AppDiagnostics } from "./pages/app/AppDiagnostics";
+import { AppTest } from "./pages/app/AppTest";
 import { AppLayout } from "./pages/app/AppLayout";
 import { AppLogs } from "./pages/app/AppLogs";
 import { AppOverview } from "./pages/app/AppOverview";
@@ -63,6 +64,7 @@ export function App() {
           <Route path="deployments" element={<AppDeployments />} />
           <Route path="logs" element={<AppLogs />} />
           <Route path="diagnostics" element={<AppDiagnostics />} />
+          <Route path="test" element={<AppTest />} />
           <Route path="settings" element={<AppSettings />} />
         </Route>
         <Route path="usage" element={<Usage />} />

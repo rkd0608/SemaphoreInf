@@ -100,8 +100,8 @@ func insertOrgRevision(ctx context.Context, tx pgx.Tx, org, app string, spec jso
 	}
 	row := OrgRevision{ID: newOrgID("rev_"), App: app, SpecSHA256: digest, SecretVersions: refs, ResolvedImage: image}
 	err := tx.QueryRow(ctx, `
-INSERT INTO app_org_revisions (revision_id,org_id,app,spec,spec_sha256,secret_versions,resolved_image)
-VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`, row.ID, org, app, spec, digest, refs, image).Scan(&row.CreatedAt)
+INSERT INTO app_org_revisions (revision_id,org_id,app,spec,spec_sha256,secret_versions,resolved_image,created_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING created_at`, row.ID, org, app, spec, digest, refs, image).Scan(&row.CreatedAt)
 	return row, err
 }
 
@@ -179,7 +179,7 @@ func (s *Store) stageOrgRevision(ctx context.Context, token, org, app, key, requ
 		if source != "" {
 			err := tx.QueryRow(ctx, `
 SELECT v.spec,v.spec_sha256,v.secret_versions,v.resolved_image FROM app_org_revisions v
-WHERE v.org_id=$1 AND v.app=$2 AND v.revision_id=$3
+WHERE v.org_id=$1 AND v.app=$2 AND v.revision_id=$3 AND v.created_at>=`+incarnationStart("$1", "$2")+`
 AND (NOT EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id)
      OR EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id AND o.state='promoted'))`,
 				org, app, source).Scan(&spec, &digest, &refs, &image)
@@ -194,11 +194,13 @@ AND (NOT EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1
 			return err
 		}
 		var existingHash string
+		var currentIncarnation bool
 		err = tx.QueryRow(ctx, `
-SELECT request_hash,`+orgDeploymentColumns+` FROM app_org_deployment_operations WHERE org_id=$1 AND idempotency_key=$2`,
-			org, key).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt)
+SELECT request_hash,`+orgDeploymentColumns+`, app=$3 AND created_at>=`+incarnationStart("$1", "$3")+`
+FROM app_org_deployment_operations WHERE org_id=$1 AND idempotency_key=$2`,
+			org, key, app).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &currentIncarnation)
 		if err == nil {
-			if existingHash != requestHash {
+			if existingHash != requestHash || !currentIncarnation {
 				return ErrOrgConflict
 			}
 			return nil
@@ -251,9 +253,9 @@ WHERE org_id=$1 AND app=$2 AND state='staged'`, org, app); err != nil {
 		}
 		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 INSERT INTO app_org_deployment_operations
-  (operation_id,org_id,app,revision_id,idempotency_key,request_hash,state,rollback_source_revision_id)
-VALUES ($1,$2,$3,$4,$5,$6,'staged',NULLIF($7,'')) RETURNING `+orgDeploymentColumns,
-			newOrgID("dep_"), org, app, revision.ID, key, requestHash, source))
+  (operation_id,org_id,app,revision_id,idempotency_key,request_hash,state,rollback_source_revision_id,created_at,updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,'staged',NULLIF($7,''),$8,$8) RETURNING `+orgDeploymentColumns,
+			newOrgID("dep_"), org, app, revision.ID, key, requestHash, source, revision.CreatedAt))
 		if err != nil {
 			return err
 		}
@@ -279,7 +281,8 @@ func (s *Store) OrgDeployments(ctx context.Context, token, org, app string) ([]O
 		}
 		rows, err := tx.Query(ctx, `
 SELECT `+orgDeploymentColumns+` FROM app_org_deployment_operations
-WHERE org_id=$1 AND app=$2 ORDER BY created_at DESC,operation_id DESC LIMIT 50`, org, app)
+WHERE org_id=$1 AND app=$2 AND created_at>=`+incarnationStart("$1", "$2")+`
+ORDER BY created_at DESC,operation_id DESC LIMIT 50`, org, app)
 		if err != nil {
 			return err
 		}
@@ -297,7 +300,7 @@ func (s *Store) OrgDeployment(ctx context.Context, token, org, app, operation st
 		var err error
 		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 SELECT `+orgDeploymentColumns+` FROM app_org_deployment_operations
-WHERE org_id=$1 AND app=$2 AND operation_id=$3`, org, app, operation))
+WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStart("$1", "$2"), org, app, operation))
 		if err == nil && op.State == "staged" {
 			op.CandidateReady, err = candidateReady(ctx, tx, org, app, op.RevisionID, false)
 		}
@@ -315,7 +318,7 @@ func (s *Store) OrgRevision(ctx context.Context, token, org, app, revision strin
 		var raw json.RawMessage
 		err := tx.QueryRow(ctx, `
 SELECT revision_id,app,spec_sha256,secret_versions,created_at,resolved_image,spec FROM app_org_revisions
-WHERE org_id=$1 AND app=$2 AND revision_id=$3`, org, app, revision).
+WHERE org_id=$1 AND app=$2 AND revision_id=$3 AND created_at>=`+incarnationStart("$1", "$2"), org, app, revision).
 			Scan(&row.ID, &row.App, &row.SpecSHA256, &row.SecretVersions, &row.CreatedAt, &row.ResolvedImage, &raw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -348,7 +351,7 @@ func (s *Store) CancelOrgDeployment(ctx context.Context, token, org, app, operat
 		var err error
 		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 SELECT `+orgDeploymentColumns+` FROM app_org_deployment_operations
-WHERE org_id=$1 AND app=$2 AND operation_id=$3`, org, app, operation))
+WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStart("$1", "$2"), org, app, operation))
 		if err != nil || op.State == "cancelled" {
 			return err
 		}
@@ -407,7 +410,7 @@ func (s *Store) PromoteOrgDeployment(ctx context.Context, token, org, app, opera
 		}
 		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 SELECT `+orgDeploymentColumns+` FROM app_org_deployment_operations
-WHERE org_id=$1 AND app=$2 AND operation_id=$3`, org, app, operation))
+WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStart("$1", "$2"), org, app, operation))
 		if err != nil {
 			return err
 		}

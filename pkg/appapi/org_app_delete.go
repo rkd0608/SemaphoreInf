@@ -15,7 +15,7 @@ type orgAppDeleteStore interface {
 	OrgAppDeletionStatus(ctx context.Context, token, org, app string) (appdir.OrgAppDeletion, error)
 	ReconcileOrgAppDeletions(ctx context.Context) ([]appdir.OrgAppRef, error)
 	PendingRepositoryDeletions(ctx context.Context, limit int) ([]appdir.OrgAppRef, error)
-	MarkRepositoryDeleted(ctx context.Context, org, app string) error
+	RemoveRetiredRepository(ctx context.Context, ref appdir.OrgAppRef, remove func(context.Context, string, string) error) error
 }
 
 func (s *Server) orgAppDeleteRoutes(mux *http.ServeMux) {
@@ -50,9 +50,13 @@ func (s *Server) reconcileOrgAppDeletions(ctx context.Context) {
 	if _, err := store.ReconcileOrgAppDeletions(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("app delete reconciliation failed", "error", err)
 	}
-	remover, ok := s.registry.(appregistry.Remover)
-	if !ok {
-		return
+	remover, hasRemover := s.registry.(appregistry.Remover)
+	if s.registry != nil && !hasRemover {
+		return // a registry that cannot remove repositories: leave them pending for an operator
+	}
+	var remove func(context.Context, string, string) error
+	if hasRemover {
+		remove = remover.RemoveRepository
 	}
 	pending, err := store.PendingRepositoryDeletions(ctx, 16)
 	if err != nil {
@@ -62,12 +66,9 @@ func (s *Server) reconcileOrgAppDeletions(ctx context.Context) {
 		return
 	}
 	for _, ref := range pending {
-		if err := remover.RemoveRepository(ctx, ref.Org, ref.App); err != nil {
+		// Without a platform registry there is no repository: the name is free at once (ADR-121).
+		if err := store.RemoveRetiredRepository(ctx, ref, remove); err != nil && ctx.Err() == nil {
 			s.log.Warn("removing a retired app's repository failed; will retry", "org", ref.Org, "app", ref.App, "error", err)
-			continue
-		}
-		if err := store.MarkRepositoryDeleted(ctx, ref.Org, ref.App); err != nil && ctx.Err() == nil {
-			s.log.Warn("recording a removed repository failed", "org", ref.Org, "app", ref.App, "error", err)
 		}
 	}
 }

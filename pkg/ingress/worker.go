@@ -122,6 +122,30 @@ func (w *Worker) Install(identity string, certDER, caDER []byte) error {
 	return nil
 }
 
+// LinkCredential is the current epoch's certificate, the CA roots and the identity, for the
+// worker's outbound links to gateways (ADR-120). ok is false before the first Install.
+func (w *Worker) LinkCredential() (cert *tls.Certificate, roots *x509.CertPool, identity string, ok bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.cert == nil || w.roots == nil {
+		return nil, nil, "", false
+	}
+	return w.cert, w.roots, w.identity, true
+}
+
+type linkKey struct{}
+
+// WithLink marks a connection context as a stream on a verified worker link (ADR-120): the
+// link's mutual TLS checked the gateway identity, so ServeHTTP accepts it like a TLS
+// connection. Only the worker's link listener may set it.
+func WithLink(ctx context.Context) context.Context { return context.WithValue(ctx, linkKey{}, true) }
+
+// OnLink reports whether ctx belongs to a stream on a verified worker link.
+func OnLink(ctx context.Context) bool {
+	on, _ := ctx.Value(linkKey{}).(bool)
+	return on
+}
+
 // Identity is the epoch identity currently served, or empty before the first Install.
 func (w *Worker) Identity() string {
 	w.mu.RLock()
@@ -157,14 +181,15 @@ func (w *Worker) TLSConfig() *tls.Config {
 // ServeHTTP forwards one gateway request after the named replica generation is confirmed as
 // this epoch's serving replica. Platform headers never reach the app.
 func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	if r.TLS != nil && r.Method == http.MethodOptions && r.Header.Get(WarmHeader) != "" {
+	verified := r.TLS != nil || OnLink(r.Context())
+	if verified && r.Method == http.MethodOptions && r.Header.Get(WarmHeader) != "" {
 		// A connection warm-up (plan 24 A3): answered here, never forwarded, no control-plane call.
 		rw.WriteHeader(http.StatusNoContent)
 		return
 	}
 	replica := r.Header.Get(ReplicaHeader)
 	generation, err := strconv.ParseInt(r.Header.Get(GenerationHeader), 10, 64)
-	if r.TLS == nil || replica == "" || err != nil || generation < 0 {
+	if !verified || replica == "" || err != nil || generation < 0 {
 		http.Error(rw, "replica binding required", http.StatusBadRequest)
 		return
 	}

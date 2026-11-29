@@ -115,6 +115,27 @@ func finalizeOrgArchive(ctx context.Context, tx pgx.Tx, org string) error {
 	if _, err := tx.Exec(ctx, `UPDATE app_registry SET state='deleted',updated_at=now() WHERE tenant_id=$1 AND state='active'`, org); err != nil {
 		return err
 	}
+	// The archive retires every app the way an app delete does (Plan 26 J3c), so the repository
+	// sweeper removes their platform-registry repositories too.
+	if _, err := tx.Exec(ctx, `
+UPDATE app_org_revision_state
+SET delete_requested_at=COALESCE(delete_requested_at,clock_timestamp()),deleted_at=clock_timestamp()
+WHERE org_id=$1 AND deleted_at IS NULL`, org); err != nil {
+		return err
+	}
+	apps, err := tx.Query(ctx, `SELECT app FROM app_registry WHERE tenant_id=$1`, org)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(apps, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, app := range names {
+		if err := retireOrgApp(ctx, tx, org, app); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE app_organizations SET archived_at=clock_timestamp() WHERE org_id=$1`, org); err != nil {
 		return err
 	}

@@ -43,7 +43,8 @@ resource "aws_iam_role_policy" "registry_push" {
 }
 
 # The API creates each app's repository (with tags and a lifecycle rule), assumes the push role,
-# and deletes a repository once its app's delete is confirmed (Plan 26 J3c).
+# deletes a repository once its app's delete is confirmed (Plan 26 J3c), and reads image sizes for
+# the per-organization storage cap (ADR-118 §6).
 resource "aws_iam_role_policy" "api_registry" {
   role = aws_iam_role.service["api"].id
   name = "StagingPlatformRegistry"
@@ -55,7 +56,7 @@ resource "aws_iam_role_policy" "api_registry" {
       Resource = aws_iam_role.registry_push.arn
       }, {
       Effect   = "Allow"
-      Action   = ["ecr:CreateRepository", "ecr:TagResource", "ecr:PutLifecyclePolicy", "ecr:DeleteRepository"]
+      Action   = ["ecr:CreateRepository", "ecr:TagResource", "ecr:PutLifecyclePolicy", "ecr:DeleteRepository", "ecr:DescribeImages"]
       Resource = local.platform_repositories
     }]
   })

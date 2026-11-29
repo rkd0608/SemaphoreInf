@@ -156,7 +156,7 @@ func (s *Store) OrgSessionTiming(ctx context.Context, token, org, app, session s
 		err = tx.QueryRow(ctx, `
 SELECT t.revision_id,t.measurement,t.ended_at,u.session_minutes
 FROM app_session_timing t JOIN app_usage u USING (session_id)
-WHERE t.session_id=$1 AND t.org_id=$2 AND t.app=$3 AND t.ended_at>`+timingCutoff,
+WHERE t.session_id=$1 AND t.org_id=$2 AND t.app=$3 AND u.started_at>=`+incarnationStart("$2", "$3")+` AND t.ended_at>`+timingCutoff,
 			session, org, scoped).Scan(&r.Revision, &r.Measurement, &r.EndedAt, &r.SettledMinutes)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

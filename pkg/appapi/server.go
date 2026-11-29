@@ -51,15 +51,16 @@ type Server struct {
 	artifacts *appartifact.LocalStore
 	objects   *appartifact.ObjectStore
 	// placementObjects sign grants for workers on placements with their own store (ADR-112).
-	placementObjects map[string]*appartifact.ObjectStore
-	workerIdentity   WorkerIdentityVerifier
-	workerIngress    *ingress.Authority
-	hosted           *hostedIdentity
-	adminToken       string
-	secretKey        []byte
-	log              *slog.Logger
-	series           SeriesReader
-	streamTiming     streamTiming
+	placementObjects   map[string]*appartifact.ObjectStore
+	workerIdentity     WorkerIdentityVerifier
+	workerIngress      *ingress.Authority
+	workerLinkGateways []string
+	hosted             *hostedIdentity
+	adminToken         string
+	secretKey          []byte
+	log                *slog.Logger
+	series             SeriesReader
+	streamTiming       streamTiming
 	// registry issues platform-registry push credentials; registryLayout also gates which
 	// platform-registry images an organization may deploy (ADR-118).
 	registry       appregistry.Issuer
@@ -167,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
 		mux.Handle("PUT /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
 		mux.Handle("GET /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/registry-limit", withOrgRequestID(http.HandlerFunc(s.setOrgRegistryLimit)))
 		if s.hosted == nil {
 			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
 		} else {

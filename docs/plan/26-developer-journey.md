@@ -32,7 +32,7 @@ so the MVP has one ordered list.
 | Track | Why | Open items | Home |
 | --- | --- | --- | --- |
 | **M1. One outside developer through the whole product** | Until this works, nobody can use the platform. CLI binaries are not published, hosted sign-in has not been proven with a real browser, and nobody outside the project has gone install → deploy → connect → roll back → delete on their own. | J1–J9 below | Plan 18 CLI-03, CLI-08, REL-06, BASE-04 |
-| **M2. Reliability a customer would notice** | Customers feel these first after onboarding. | Killing a worker loses 2 of 32 sessions (R2 and R5). Refuse new sessions cleanly under overload instead of degrading live ones. Fix the 4.5 s recycle regression in the device-baseline step. | Plan 18 OPS-05, STAGE-03; [Plan 25](25-production-admission.md) item 2; [Plan 24](24-session-path-and-recycle.md) B2 |
+| **M2. Reliability a customer would notice** | Customers feel these first after onboarding. | ~~Killing a worker loses 2 of 32 sessions (R2 and R5).~~ Resolved by the accepted fault interpretation and RS-01 correction. Retain worker-kill regression coverage. Refuse new sessions cleanly under overload instead of degrading live ones. Investigate the 4.5 s device-baseline step. | Plan 18 OPS-05, STAGE-03; [Plan 25](25-production-admission.md) item 2; [Plan 24](24-session-path-and-recycle.md) B2 |
 | **M3. Security gaps before real customer code runs** | Real customer code and secrets need these. | Secrets are not stored in KMS yet; the organization key stands in for it. Nebius workers sit on public addresses behind a gateway-only firewall rule, not on a private network. | Plan 18 CORE-02e, CORE-02d |
 | **M4. Shorter time to a live endpoint** | Plan 18's "time from container to live endpoint" target is minutes. | Weights upload from the operator's Mac takes about 22 minutes, and deploy-to-ready takes 3–5 minutes. The fix is in-region uploads using copies per placement. | [ADR-112](../adr/0112-placement-artifact-copies.md); Plan 18 PROV-08 |
 | **M5. A real-model test** | Synthetic and echo workloads prove the infrastructure, not the product claim. | None of REL-01 to REL-03, or the one-hour REL-05, has run with a real model. | Plan 18 REL-01, REL-02, REL-03, REL-05 |
@@ -43,6 +43,17 @@ hosted run in any track needs its own frozen plan and approval.
 
 **2026-11-29 (user):** J8 is deferred. M1's local steps stay open (J7 steps 5–8), M2's free items
 are built (uncommitted), and work moves to **M3**.
+
+**2026-11-29 planning update.** The user closed the 2-of-32 worker-kill item as an open defect.
+The [accepted interpretation and revised RS-01 check](../verification/plan26-m2-worker-kill-analysis-20261129.md)
+remain regression coverage for the combined campaign. The next design discussion covers deployment
+time, recycle time, and cost per successful session-minute across arbitrary containers. Artifact
+inputs must support both public sources and private/local files. The user accepted comparing short,
+medium and long session workloads. Recycle improvements must apply across engines and modalities.
+The user agreed to delivery, caching, cleanup and warm-capacity tuning first, with checkpoint/reset
+research following separately. Measure cost versus waiting before choosing defaults.
+[Plan 28](28-deployment-recycle-economics.md) records implementation order and the combined
+validation matrix. Exact workloads, duration, rates and the costed campaign freeze remain to be prepared.
 
 ### 0.1 Bottlenecks found in the paid runs (review of 2026-11-29)
 
@@ -73,11 +84,17 @@ matters for many short calls.
 
 ### 0.2 What to build next, in order (from 0.1)
 
+**2026-11-29 sequence update.** Plan 28 coordinates deployment, recycle and economics work
+with the remaining security and admission checks in one paid campaign. Complete the free local
+implementation and rehearsal before preparing the concrete paid freeze and estimate.
+
 1. **M3 security** (now): KMS-backed secrets (CORE-02e), private worker networking on Nebius
    (CORE-02d). Required before anyone brings secrets. 2026-11-29: CORE-02e built locally
-   ([ADR-119](../adr/0119-kms-envelope-secret-versions.md), proposed;
+   ([ADR-119](../adr/0119-kms-envelope-secret-versions.md), accepted 2026-11-29;
    [evidence](../verification/plan26-m3-kms-secrets-20261129.md)); the hosted KMS proof and
-   CORE-02d remain.
+   CORE-02d remain. Plan 27 option B and ADR-120 now deliver gateway link addresses with worker
+   epoch credentials. The authenticated stack checks and hosted private-worker proof remain open.
+   [Worker-link evidence](../verification/adr120-worker-link-core-20261129.md).
 2. **M1 local finish:** J7 steps 5–8 by the user. J8 (hosted download origin, staging window,
    real ECR proof) is deferred by the user.
 3. **M4 time to live:** in-region uploads (ADR-112) in place of the laptop upload; a registry
@@ -218,3 +235,18 @@ verbs are shortcuts over them.
   [Evidence](../verification/plan26-j7-prep-20261129.md)
 - Next: J7, the user runs `stack.py rehearse` and follows only the quickstart, signing in with
   Auth0 (steps 2 and 5 to 8 are not yet exercised by a person).
+- 2026-11-29: **Decisions (user).** (1) A deleted app's name becomes reusable once the delete
+  reports `deleted` (no sessions, workers or platform repository left); usage and audit records
+  keep the old app's identity. (2) Developers may mint the same 5-minute, single-app session key
+  that `connect` already uses and revokes; no long-lived minting right. (3) ADR-118 storage cap:
+  100 GiB per organization by default, raisable per organization by an operator. (4) The console
+  test page (J5 second half) is built in the console's existing design, after the user approves a
+  mockup; mockup shown 2026-11-29 (`console/src/pages/app/AppTest.tsx`, demo mode, simulated run).
+  Also open and free: organization archive must queue its apps' repositories for removal (J3c gap).
+- 2026-11-29: **Pending items built locally** ([evidence](../verification/plan26-pending-items-20261129.md)):
+  developer try-app keys; the console Test tab (WebSocket, HTTP streaming, WebRTC offer/answer);
+  organization archive queues repositories; the 100 GiB registry storage cap (soft, checked at
+  credential issue); worker-link command wiring (ADR-120); Plan 25 D2 time limits and the D3
+  circuit breaker with gateway flags; deleted-name reuse with an app incarnation ID
+  ([ADR-121](../adr/0121-app-incarnation-id.md)). **Held:** `release_residue_mib`, Plan 25 D4. Still needs a person or a paid window: J7 steps 5–8, J8, J9,
+  the hosted KMS proof, the RS-01 worker-kill run.

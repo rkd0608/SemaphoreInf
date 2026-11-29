@@ -141,6 +141,13 @@ it per model per region).
 
 ## 10. Current status
 
+**2026-11-29 continuation.** The latest paid measurements are
+[Phase 2b](../verification/bench-phase2b-20261128.md). Paired warm LLM TTFT overhead reached
+0.29 ms p50 and 10.2 ms p99, with 110 measured pairs at concurrency one. Recycle measured
+10.5 seconds p50 for Echo and 65.4 seconds for the LLM. [Plan 28](28-deployment-recycle-economics.md)
+coordinates the next delivery, recycle and economics work and one combined campaign covering
+accumulated changes. Campaign implementation, exact pins, duration and paid approval remain open.
+
 **2026-11-27 — Phase 2 measured** ([evidence](../verification/bench-phase2-20261127.md)). L40S,
 Stockholm, in-region client, the same vLLM image, command, limits and weights on both arms.
 - **TTFT:** p50 45.7 ms direct vs 107.9 ms through the platform. The overhead is p50 62 ms,

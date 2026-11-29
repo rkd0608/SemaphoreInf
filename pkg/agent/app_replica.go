@@ -444,6 +444,17 @@ func (r *AppReplica) ExecutionStatus() map[string]any {
 	return map[string]any{"restarts": r.supervisor.Restarts(), "idle_baseline_mib": r.supervisor.Baseline(), "release_residue_mib": r.supervisor.LastResidue(), "release_baseline_wait": r.supervisor.LastBaselineWait(), "contained": r.contained}
 }
 
+// ReleaseEvidence returns a detached copy of the most recent recycle's device check.
+func (r *AppReplica) ReleaseEvidence() *appcontrol.ReleaseEvidence {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wait := r.supervisor.LastBaselineWait()
+	if wait == nil {
+		return nil
+	}
+	return &appcontrol.ReleaseEvidence{ResidueMiB: r.supervisor.LastResidue(), Wait: *wait}
+}
+
 func (r *AppReplica) Recycle(ctx context.Context) error {
 	return r.recycle(ctx, r.spec.RestartAfterSession(), nil)
 }
@@ -476,6 +487,10 @@ func (r *AppReplica) recycle(ctx context.Context, restart bool, observe appcontr
 		return errors.New("app replica: not ready")
 	}
 	r.ready = false
+	// An artifact failure before restart must not report a previous release as this attempt.
+	r.supervisor.mu.Lock()
+	r.supervisor.lastWait, r.supervisor.residue = nil, nil
+	r.supervisor.mu.Unlock()
 	if observe == nil {
 		observe = func(context.Context, appcontrol.StartupPhase) {}
 	}

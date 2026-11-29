@@ -185,7 +185,16 @@ WHERE org_id=$1 AND key_id=$2`, org, keyID, replacement.ID, overlapSeconds); err
 	return replacement, nil
 }
 
+// RevokeOrgServiceKey revokes any key for an owner or admin, and a developer's own try-app key.
 func (s *Store) RevokeOrgServiceKey(ctx context.Context, token, org, keyID string) error {
+	err := s.revokeOrgServiceKey(ctx, token, org, keyID)
+	if fallsBackToTry(err) {
+		return s.revokeOwnTryKey(ctx, token, org, keyID)
+	}
+	return err
+}
+
+func (s *Store) revokeOrgServiceKey(ctx context.Context, token, org, keyID string) error {
 	return s.orgTx(ctx, token, org, orgRevokeKey, true, func(tx pgx.Tx, actor orgActor) error {
 		tag, err := tx.Exec(ctx, `
 UPDATE app_org_service_keys SET revoked_at=COALESCE(revoked_at,now()) WHERE org_id=$1 AND key_id=$2`, org, keyID)

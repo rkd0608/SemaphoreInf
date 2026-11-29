@@ -119,7 +119,7 @@ SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY first_output_ms),
        percentile_cont(0.5) WITHIN GROUP (ORDER BY reply_p50_ms),
        count(first_output_ms)::int
 FROM app_sessions
-WHERE tenant_id=$1 AND ($2='' OR app=$2) AND admitted_at > clock_timestamp() - `+latencyWindow+`
+WHERE tenant_id=$1 AND ($2='' OR (app=$2 AND admitted_at>=`+incarnationStart("$1", "$2")+`)) AND admitted_at > clock_timestamp() - `+latencyWindow+`
   AND (first_output_ms IS NOT NULL OR reply_p50_ms IS NOT NULL)`, org, scoped).
 			Scan(&out.Latency.FirstOutputP50MS, &out.Latency.FirstOutputP95MS, &out.Latency.ReplyP50MS, &out.Latency.Sessions); err != nil {
 			return err
@@ -241,7 +241,7 @@ func (s *Store) ConsoleSessions(ctx context.Context, token, org, app, state, cur
 	}
 	err = s.consoleRead(ctx, token, org, app, func(tx pgx.Tx, scoped string) error {
 		rows, err := tx.Query(ctx, `SELECT `+consoleSessionColumns+` FROM `+consoleSessionFrom+`
-WHERE tenant_id=$1 AND ($2='' OR app=$2)
+WHERE tenant_id=$1 AND ($2='' OR (app=$2 AND admitted_at>=`+incarnationStart("$1", "$2")+`))
   AND ($3='' OR ($3='live' AND state<>'ended') OR ($3='ended' AND state='ended'))
   AND ($4::timestamptz IS NULL OR (admitted_at, session_id) < ($4, $5))
 ORDER BY admitted_at DESC, session_id DESC LIMIT $6`,
@@ -286,7 +286,7 @@ func (s *Store) ConsoleSession(ctx context.Context, token, org, app, session str
 	err := s.consoleRead(ctx, token, org, app, func(tx pgx.Tx, scoped string) error {
 		var err error
 		out, err = scanConsoleSession(tx.QueryRow(ctx, `SELECT `+consoleSessionColumns+` FROM `+consoleSessionFrom+`
-WHERE session_id=$1 AND tenant_id=$2 AND ($3='' OR app=$3)`, session, org, scoped))
+WHERE session_id=$1 AND tenant_id=$2 AND ($3='' OR (app=$3 AND admitted_at>=`+incarnationStart("$2", "$3")+`))`, session, org, scoped))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -335,7 +335,7 @@ func (s *Store) ConsoleActivity(ctx context.Context, token, org, app string, bef
 	err := s.consoleRead(ctx, token, org, app, func(tx pgx.Tx, scoped string) error {
 		var err error
 		page.Events, err = consoleEvents(ctx, tx,
-			`tenant_id=$1 AND ($2='' OR app=$2) AND ($3=0 OR event_id<$3) ORDER BY event_id DESC LIMIT $4`,
+			`tenant_id=$1 AND ($2='' OR (app=$2 AND at>=`+incarnationStart("$1", "$2")+`)) AND ($3=0 OR event_id<$3) ORDER BY event_id DESC LIMIT $4`,
 			org, scoped, before, consolePage+1)
 		return err
 	})
@@ -410,7 +410,7 @@ LEFT JOIN LATERAL (
   SELECT state, capacity, held, suspect_at FROM app_replicas
   WHERE agent_id=a.allocation_id ORDER BY updated_at DESC LIMIT 1) r ON true
 LEFT JOIN app_worker_gpu g ON g.allocation_id=a.allocation_id AND a.state IN ('running','unknown')
-WHERE a.org_id=$1 AND ($2='' OR a.app=$2) AND ($3='' OR a.allocation_id=$3)
+WHERE a.org_id=$1 AND ($2='' OR (a.app=$2 AND a.created_at>=`+incarnationStart("$1", "$2")+`)) AND ($3='' OR a.allocation_id=$3)
   AND ($3<>'' OR a.state IN ('intent','running','unknown','terminating')
        OR a.updated_at > clock_timestamp() - make_interval(secs => $4::float8))
 ORDER BY a.created_at DESC LIMIT 500`, org, app, worker, consoleStoppedWindow.Seconds())

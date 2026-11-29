@@ -45,6 +45,8 @@ status below is historical. See [shared project memory](../context/README.md) an
 | 24a | [LiveKit/Pipecat study](./24a-oss-study-livekit-pipecat.md) | What LiveKit (local token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool) and Pipecat (self-hosted voice app, metric naming) change in plan 24 |
 | 25 | [production admission](./25-production-admission.md) | Proposed: admission that stays correct and available under pressure (no over-admission, single-use grants, fair line, liveness never starved, lock and failover bounds, overload shedding) and reaches 1 round trip via a versioned PL/pgSQL function; safety harness and D2–D4 before the function |
 | 26 | [MVP readiness and developer journey](./26-developer-journey.md) | Accepted direction: MVP tracks M1-M5 (journey, reliability, security, time to endpoint, real model); M1 is five commands from nothing to a live endpoint, modeled on Reactor and Modal (installer and upgrade, no flags, one deploy, starters, connect, quickstart as a test) |
+| 27 | [private worker networking](./27-private-worker-networking.md) | CORE-02d design note (2026-11-29): site-to-site VPN vs workers dialing out to gateways vs gateways inside Nebius; recommends worker dial-out as the target, with Q-009 and default-deny egress first |
+| 28 | [deployment, recycle and economics](./28-deployment-recycle-economics.md) | Agreed 2026-11-29: general artifact delivery/cache and cleanup improvements, cost-versus-waiting experiments, then one combined paid campaign for accumulated changes |
 
 ## Original planning status (historical, 2026-11-03)
 

@@ -24,8 +24,9 @@ type OrgAppDeletion struct {
 
 // OrgAppRef names one organization app.
 type OrgAppRef struct {
-	Org string `json:"org"`
-	App string `json:"app"`
+	Org   string `json:"org"`
+	App   string `json:"app"`
+	AppID string `json:"app_id,omitempty"`
 }
 
 const orgAppDeleteResources = `
@@ -135,6 +136,9 @@ func finalizeOrgAppDelete(ctx context.Context, tx pgx.Tx, org, app string) error
 	if _, err := tx.Exec(ctx, `UPDATE app_org_revision_state SET deleted_at=clock_timestamp() WHERE org_id=$1 AND app=$2 AND deleted_at IS NULL`, org, app); err != nil {
 		return err
 	}
+	if err := retireOrgApp(ctx, tx, org, app); err != nil {
+		return err
+	}
 	return auditOrg(ctx, tx, org, orgActor{kind: "system", id: "app-delete"}, "app.deleted", app)
 }
 
@@ -147,10 +151,11 @@ func (s *Store) ReconcileOrgAppDeletions(ctx context.Context) ([]OrgAppRef, erro
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, `
-SELECT st.org_id,st.app FROM app_org_revision_state st `+orgAppDeleteResources+`
+SELECT st.org_id,st.app FROM app_org_revision_state st
+JOIN app_registry g ON g.tenant_id=st.org_id AND g.app=st.app `+orgAppDeleteResources+`
 WHERE st.delete_requested_at IS NOT NULL AND st.deleted_at IS NULL
   AND resources.sessions=0 AND resources.replicas=0 AND resources.allocations=0
-ORDER BY st.delete_requested_at,st.org_id,st.app LIMIT 32 FOR UPDATE OF st SKIP LOCKED`)
+ORDER BY st.delete_requested_at,st.org_id,st.app LIMIT 32 FOR UPDATE OF g SKIP LOCKED`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,21 +177,49 @@ ORDER BY st.delete_requested_at,st.org_id,st.app LIMIT 32 FOR UPDATE OF st SKIP 
 // PendingRepositoryDeletions lists deleted apps whose platform repository is not yet removed.
 func (s *Store) PendingRepositoryDeletions(ctx context.Context, limit int) ([]OrgAppRef, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT org_id,app FROM app_org_revision_state
-WHERE deleted_at IS NOT NULL AND repository_deleted_at IS NULL ORDER BY deleted_at LIMIT $1`, limit)
+SELECT st.org_id,st.app,COALESCE(r.app_id,'') FROM app_org_revision_state st
+JOIN app_registry r ON r.tenant_id=st.org_id AND r.app=st.app
+WHERE st.deleted_at IS NOT NULL AND st.repository_deleted_at IS NULL ORDER BY st.deleted_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrgAppRef, error) {
 		var ref OrgAppRef
-		return ref, row.Scan(&ref.Org, &ref.App)
+		return ref, row.Scan(&ref.Org, &ref.App, &ref.AppID)
 	})
 }
 
-// MarkRepositoryDeleted records that a deleted app's platform repository is gone.
-func (s *Store) MarkRepositoryDeleted(ctx context.Context, org, app string) error {
-	_, err := s.pool.Exec(ctx, `
+// RemoveRetiredRepository runs cleanup for the listed incarnation at most once concurrently.
+// The row stays locked through the provider call so a second sweeper cannot remove a repository
+// after the first sweeper marks it gone and the name becomes reusable.
+func (s *Store) RemoveRetiredRepository(ctx context.Context, ref OrgAppRef, remove func(context.Context, string, string) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var pending bool
+	err = tx.QueryRow(ctx, `
+SELECT true FROM app_org_revision_state st
+JOIN app_registry r ON r.tenant_id=st.org_id AND r.app=st.app
+WHERE st.org_id=$1 AND st.app=$2 AND COALESCE(r.app_id,'')=$3
+  AND st.deleted_at IS NOT NULL AND st.repository_deleted_at IS NULL
+FOR UPDATE OF st SKIP LOCKED`, ref.Org, ref.App, ref.AppID).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if remove != nil {
+		if err := remove(ctx, ref.Org, ref.App); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_org_revision_state SET repository_deleted_at=clock_timestamp()
-WHERE org_id=$1 AND app=$2 AND deleted_at IS NOT NULL AND repository_deleted_at IS NULL`, org, app)
-	return err
+WHERE org_id=$1 AND app=$2`, ref.Org, ref.App); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

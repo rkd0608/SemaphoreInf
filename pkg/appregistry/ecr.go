@@ -44,6 +44,9 @@ type ECRConfig struct {
 	STS         STSAPI
 	Admin       ECRAdminAPI
 	TokenClient func(aws.Credentials) ECRTokenAPI
+	// Usage reads repository and image sizes for the per-organization storage cap. Without it
+	// the cap cannot be checked and credential issuance refuses (fail closed).
+	Usage ECRUsageAPI
 }
 
 // ECRIssuer issues ECR push credentials scoped to one repository (ADR-118).

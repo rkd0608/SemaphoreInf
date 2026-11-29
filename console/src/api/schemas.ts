@@ -15,6 +15,7 @@ export type Identity = z.infer<typeof identity>;
 
 export const appStatus = z.object({
   app: z.string(),
+  app_id: z.string().optional(),
   version: z.number(),
   spec_sha256: z.string(),
   state: z.string(),
@@ -97,6 +98,7 @@ export const usageSession = z.object({
   session_id: z.string(),
   org_id: z.string(),
   app: z.string(),
+  app_id: z.string().optional(),
   revision_id: z.string(),
   replica_id: z.string(),
   started_at: time,
@@ -190,6 +192,8 @@ export const serviceKey = z.object({
 });
 export type ServiceKey = z.infer<typeof serviceKey>;
 export const serviceKeys = list(serviceKey);
+export const sessionGrant = z.object({ token: z.string(), expires_at: time.optional() });
+export const empty = z.unknown();
 
 export const auditEvent = z.object({
   id: z.number(),

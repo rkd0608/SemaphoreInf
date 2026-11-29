@@ -1,8 +1,9 @@
 # ADR-119 KMS envelope encryption for organization secret versions
 
-Status: **proposed** 2026-11-29 for Plan 26 M3 / Plan 18 CORE-02e. **Built locally** the same day
-([evidence](../verification/plan26-m3-kms-secrets-20261129.md)). Needs the user's acceptance and
-then a hosted proof in an approved staging window before any customer secret is stored with it.
+Status: **accepted** 2026-11-29 by the user (proposed the same day for Plan 26 M3 / Plan 18
+CORE-02e). **Built locally** the same day
+([evidence](../verification/plan26-m3-kms-secrets-20261129.md)). A hosted proof in an approved
+staging window is still required before any customer secret is stored with it.
 
 ## Context
 

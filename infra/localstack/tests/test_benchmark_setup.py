@@ -77,3 +77,25 @@ def test_recycle_steps_carry_the_split_device_release():
     got = benchmark.recycle_steps_s(starts, since=since, until=until)
     assert got["steps"]["device_baseline"]["max"] == 1.1
     assert got["steps"]["device_processes"]["max"] == 3.3
+
+
+def test_release_evidence_retains_failed_and_incomplete_attempts():
+    since = datetime(2026, 11, 29, 0, 0, tzinfo=UTC)
+    until = datetime(2026, 11, 29, 1, 0, tzinfo=UTC)
+    first = _start("2026-11-29T00:10:00Z", ready=None, admittable=None)
+    first.update(outcome="failed", generation=1, release_evidence={
+        "release_baseline_wait": {"passes": 3, "accepted": False}
+    })
+    second = _start("2026-11-29T00:15:00Z")
+    second.update(outcome="admittable", generation=2, release_evidence={
+        "release_baseline_wait": {"passes": 1, "accepted": True},
+        "release_residue_mib": {"0": 12},
+    })
+    third = _start("2026-11-29T00:20:00Z", ready=None, admittable=None)
+    third.update(outcome="in_progress", generation=3)
+    got = benchmark.recycle_steps_s({"r1": [first, second, third]}, since=since, until=until)
+    assert got["recycles"] == 3
+    assert got["release_evidence_samples"] == 2
+    assert [a["outcome"] for a in got["attempts"]] == ["failed", "admittable", "in_progress"]
+    assert got["attempts"][1]["release_evidence"]["release_residue_mib"]["0"] == 12
+    assert got["admittable_s"]["n"] == 1

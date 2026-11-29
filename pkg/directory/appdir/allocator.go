@@ -510,8 +510,8 @@ WHERE cluster = ANY($1) AND app=$2 AND state IN ('intent','running','unknown','t
 		if revision != "" {
 			_, err := tx.Exec(ctx, `
 INSERT INTO app_allocations (allocation_id,cluster,app,spec_sha256,state,controller_id,controller_epoch,org_id,org_revision_id,artifact_sha256,
-  request_sha256,provider_token,profile_id,placement,reservation,expected_children)
-VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14,$15)`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
+  request_sha256,provider_token,profile_id,placement,reservation,expected_children,created_at)
+VALUES ($1,$2,$3,$4,'intent',$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14,$15,clock_timestamp())`, alloc.ID, a.cfg.Cluster, rec.App, alloc.SpecSHA256,
 				a.member.ID, a.member.Epoch, rec.TenantID, revision, request.ArtifactSHA256,
 				intent.request, intent.token, intent.profile, intent.placement, intent.reservation, intent.children)
 			if err != nil {

@@ -3,12 +3,16 @@ package appapi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +26,8 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/workerlink"
 )
 
 // localProcessProvider implements appdir.PreparedRevisionProvider with compiled prepared
@@ -32,6 +38,7 @@ type localProcessProvider struct {
 	t           *testing.T
 	ctx         context.Context
 	binary, api string
+	linkMode    bool
 	mu          sync.Mutex
 	workers     map[string]*compiledWorker // by provider reference
 	creates     []appdir.CreateRequest
@@ -69,7 +76,11 @@ func (p *localProcessProvider) CreatePreparedRevision(_ context.Context, req app
 		return appdir.CreateResult{}, errors.New("create request is not an exact prepared release")
 	}
 	p.creates = append(p.creates, req)
-	w := startCompiledWorker(p.t, p.ctx, p.binary, p.api, req.AllocationID, ref)
+	var workerArgs []string
+	if p.linkMode {
+		workerArgs = []string{"--worker-path=link"}
+	}
+	w := startCompiledWorker(p.t, p.ctx, p.binary, p.api, req.AllocationID, ref, workerArgs...)
 	p.workers[ref] = w
 	p.unenrolled = append(p.unenrolled, w)
 	return appdir.CreateResult{Ref: ref}, nil
@@ -376,12 +387,23 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	if binary == "" || os.Getenv("SEMA_TEST_DOCKER") == "" {
 		t.Skip("set SEMA_TEST_APP_BINARY and SEMA_TEST_DOCKER to run real prepared workers")
 	}
+	linkMode := os.Getenv("SEMA_TEST_WORKER_PATH") == "link"
+	t.Setenv("SEMA_WORKER_LINK_GATEWAYS", "")
 	// Two workers start an emulated linux/amd64 image on arm64 hosts.
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	f := newHostedArtifactFixture(t, ctx)
-	loopback := httptest.NewServer(f.server.Handler())
-	defer loopback.Close()
+	var listener net.Listener
+	var linkGateways []string
+	if linkMode {
+		var err error
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		linkGateways = []string{listener.Addr().String()}
+	}
+	f := newHostedArtifactFixture(t, ctx, linkGateways...)
 	payload := bytes.Repeat([]byte{0x5a}, appartifact.ObjectChunkBytes+17)
 	spec, imageProof := preparedEchoSpec(t, payload)
 	// Sessions must outlive the candidate's warm-up without traffic-driven keepalive.
@@ -394,9 +416,43 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 		"spec": spec, "image_proof": imageProof, "artifact_id": artifact.ID, "secret_versions": []string{secret.ID},
 	}, &deployed, 200)
 	revA := deployed.ActiveRevision
+	certPEM, keyPEM := (&preparedReadinessCheck{t: t, authority: f.ingressAuthority}).gatewayPEM()
+	credential, err := ingress.NewGatewayClient(f.ingressCA, certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer credential.Close()
+	if linkMode {
+		cert, err := tls.X509KeyPair(certPEM, keyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(f.ingressCA) {
+			t.Fatal("invalid ingress CA")
+		}
+		links, err := workerlink.NewGateway(workerlink.GatewayConfig{
+			Certificate: cert, Roots: roots,
+			Live: func(ctx context.Context, identity string) error {
+				allocation, epoch, ok := ingress.ParseWorkerIdentity(identity)
+				if !ok {
+					return errors.New("invalid worker epoch identity")
+				}
+				return f.store.PreparedWorkerEpochLive(ctx, allocation, epoch)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = links.Close() })
+		go func() { _ = links.Serve(listener) }()
+		credential.UseLinks(links.Dial)
+	}
+	loopback := httptest.NewServer(f.server.Handler())
+	defer loopback.Close()
 	f.prepareWithCompiledJob(binary, loopback.URL, app, revA)
-
 	provider := newLocalProcessProvider(t, ctx, binary, loopback.URL)
+	provider.linkMode = linkMode
 	alloc, err := appdir.NewAllocator(ctx, appdir.AllocatorConfig{
 		// Nothing renews this fixture controller; the lease outlives the test context.
 		Store: f.store, Provider: provider, Cluster: "prepared-fleet", ID: "fleet-controller", TTL: 20 * time.Minute,
@@ -409,7 +465,6 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close(context.WithoutCancel(ctx)) }()
-	credential := (&preparedReadinessCheck{t: t, authority: f.ingressAuthority, caPEM: f.ingressCA}).gatewayCredential()
 	issuer, err := f.store.IssueOrgAppSessionKey(ctx, f.owner, f.org.ID, app, "fleet session backend", 600)
 	if err != nil {
 		t.Fatal(err)
@@ -424,6 +479,14 @@ func TestPgDockerPreparedFleetRealWorkers(t *testing.T) {
 	r.scale(appdir.ScaleReport{Allocated: 1})
 	allocA := r.allocation(revA)
 	replicaA, generationA := r.waitServing(allocA, 0)
+	if linkMode {
+		worker := provider.worker(allocA)
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(worker.ingressPort)), time.Second)
+		if err == nil {
+			_ = conn.Close()
+			t.Fatal("link-mode worker opened its ingress port")
+		}
+	}
 	r.scale(appdir.ScaleReport{})
 
 	// 2. A live session through the gateway and worker ingress is pinned to A.
@@ -572,6 +635,9 @@ func (r *realFleet) requireTimedStarts(allocation, replica string) {
 		r.t.Fatalf("replica %s has %d timed starts, want a cold start and a recycle: %+v", replica, len(starts), starts)
 	}
 	cold, recycle := starts[0], starts[1]
+	if recycle.ReleaseEvidence == nil || !recycle.ReleaseEvidence.Wait.Accepted {
+		r.t.Fatalf("recycle did not persist the worker's release evidence: %+v", recycle)
+	}
 	if cold.Kind != appdir.StartCold || cold.Outcome != appdir.StartAdmittable || cold.AdmittableSeconds == nil ||
 		cold.ReadySeconds == nil || *cold.AdmittableSeconds < *cold.ReadySeconds || cold.IdleSeconds == nil {
 		r.t.Fatalf("cold start was not timed to admission and first session: %+v", cold)

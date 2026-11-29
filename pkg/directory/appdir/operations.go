@@ -20,7 +20,8 @@ const orgAppStatusColumns = `g.app,g.version,g.spec_sha256,g.state,s.active_revi
             WHEN counts.ready=0 THEN 'warming'
             ELSE 'serving' END,
        counts.held,counts.ready,counts.starting,
-       CASE WHEN g.state='active' AND s.admission_mode='open' THEN counts.free_slots ELSE 0 END`
+       CASE WHEN g.state='active' AND s.admission_mode='open' THEN counts.free_slots ELSE 0 END,
+       COALESCE(g.app_id,'')`
 
 const replicaIngressReady = "(r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
 
@@ -42,7 +43,7 @@ CROSS JOIN LATERAL (
 func (a *OrgAppStatus) scanFields() []any {
 	return []any{
 		&a.App, &a.Version, &a.SpecSHA256, &a.State, &a.ActiveRevision, &a.DesiredRevision, &a.AdmissionMode,
-		&a.TrafficPhase, &a.OpenSessions, &a.ReadyReplicas, &a.StartingReplicas, &a.AvailableSlots,
+		&a.TrafficPhase, &a.OpenSessions, &a.ReadyReplicas, &a.StartingReplicas, &a.AvailableSlots, &a.AppID,
 	}
 }
 
@@ -108,7 +109,8 @@ SELECT r.replica_id,r.state,l.tail,l.updated_at
 FROM app_replica_logs l JOIN app_replicas r USING (replica_id)
 JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
 JOIN app_org_app_output o ON o.org_id=v.org_id AND o.app=v.app
-WHERE v.org_id=$1 AND r.app=$2 AND l.updated_at >= now() - make_interval(hours => o.retention_hours)
+WHERE v.org_id=$1 AND r.app=$2 AND v.created_at>=`+incarnationStart("$1", "$2")+`
+  AND l.updated_at >= now() - make_interval(hours => o.retention_hours)
 ORDER BY l.updated_at DESC,r.replica_id LIMIT 20`, org, app)
 		if err != nil {
 			return err
@@ -151,7 +153,7 @@ SELECT a.app,count(u.session_id)::int,COALESCE(sum(u.session_minutes),0)
 FROM (
   SELECT app FROM app_org_revision_state WHERE org_id=$1 AND app>$2 AND ($3='' OR app=$3)
   ORDER BY app LIMIT $4
-) a LEFT JOIN app_usage u ON u.tenant_id=$1 AND u.app=a.app
+) a LEFT JOIN app_usage u ON u.tenant_id=$1 AND u.app=a.app AND u.started_at>=`+incarnationStart("$1", "a.app")+`
 GROUP BY a.app ORDER BY a.app`, org, after, app, orgOperationsPageSize+1)
 		if err != nil {
 			return err

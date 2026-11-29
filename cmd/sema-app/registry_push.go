@@ -42,12 +42,14 @@ func registryPushConfig(getenv func(string) string) (appregistry.Issuer, appregi
 		if err != nil {
 			return nil, layout, err
 		}
+		admin := ecr.New(ecr.Options{Region: region, Credentials: credentials})
 		issuer, err := appregistry.NewECRIssuer(appregistry.ECRConfig{
 			Layout:      layout,
 			PushRoleARN: role,
 			STS:         sts.New(sts.Options{Region: region, Credentials: credentials}),
-			Admin:       ecr.New(ecr.Options{Region: region, Credentials: credentials}),
+			Admin:       admin,
 			TokenClient: appregistry.DefaultTokenClient(region),
+			Usage:       admin,
 		})
 		return issuer, layout, err
 	case user != "" || password != "":

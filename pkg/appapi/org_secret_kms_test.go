@@ -70,7 +70,7 @@ func TestPgOrganizationSecretVersionsAreSealedThroughKMS(t *testing.T) {
 	if err := store.Migrate(t.Context(), "../../infra/migrations/0010_app_organizations.sql", "../../infra/migrations/0019_app_organization_archive.sql",
 		"../../infra/migrations/0021_app_service_key_rotation_audit.sql", "../../infra/migrations/0022_app_service_key_permissions.sql",
 		"../../infra/migrations/0020_app_invitation_lifecycle.sql", "../../infra/migrations/0011_app_deployment_revisions.sql",
-		"../../infra/migrations/0074_org_app_delete.sql"); err != nil {
+		"../../infra/migrations/0074_org_app_delete.sql", "../../infra/migrations/0075_service_key_creator.sql", "../../infra/migrations/0076_org_registry_limit.sql", "../../infra/migrations/0077_app_incarnations.sql"); err != nil {
 		t.Fatal(err)
 	}
 	s, err := New(store, admin, nil, nil)

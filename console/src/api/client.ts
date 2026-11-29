@@ -58,6 +58,11 @@ export interface SendOptions {
 export interface Client {
   get<S extends z.ZodType>(path: string, schema: S, signal?: AbortSignal): Promise<z.output<S>>;
   send<S extends z.ZodType>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, schema: S, options?: SendOptions): Promise<z.output<S>>;
+  /**
+   * Sends one request authorized by a short-lived organization key held in memory (the test page's
+   * try-app key), without the browser's session cookie.
+   */
+  sendWithKey<S extends z.ZodType>(key: string, method: "POST", path: string, schema: S, options?: SendOptions): Promise<z.output<S>>;
   /** Fetches a non-JSON download such as the usage CSV. */
   download(path: string): Promise<Blob>;
   /**
@@ -89,7 +94,7 @@ async function readEnvelope(response: Response): Promise<Envelope | null> {
 export function createClient(transport: Transport = (url, init) => fetch(url, init)): Client {
   async function call(path: string, init: RequestInit): Promise<Response> {
     try {
-      return await transport(path, { ...init, credentials: "same-origin", cache: "no-store" });
+      return await transport(path, { credentials: "same-origin", ...init, cache: "no-store" });
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
       throw new ApiError("network", 0);
@@ -124,6 +129,13 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
       const body = options.body === undefined ? undefined : JSON.stringify(options.body);
       return request(path, { method, headers, body, signal: options.signal }, schema);
+    },
+    sendWithKey: (key, method, path, schema, options = {}) => {
+      if (!/^svc_[A-Za-z0-9_-]{16,}$/.test(key)) return Promise.reject(new ApiError("invalid", 0, "Invalid short-lived key."));
+      const headers = new Headers({ Authorization: `Bearer ${key}` });
+      if (options.body !== undefined) headers.set("Content-Type", "application/json");
+      const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+      return request(path, { method, headers, body, signal: options.signal, credentials: "omit" }, schema);
     },
     stream: async (path, onMessage, { signal, lastEventId }) => {
       const headers = new Headers({ Accept: "text/event-stream" });

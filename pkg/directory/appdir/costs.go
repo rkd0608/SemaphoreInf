@@ -126,7 +126,7 @@ func costAttribution(ctx context.Context, q costQuerier, org, app string, from, 
 SELECT allocation_id, app, COALESCE(org_revision_id,''), profile_id, placement, created_at,
        state, updated_at, reservation
 FROM app_allocations
-WHERE org_id=$1 AND ($2='' OR app=$2) AND created_at < $4
+WHERE org_id=$1 AND ($2='' OR (app=$2 AND created_at>=`+incarnationStart("$1", "$2")+`)) AND created_at < $4
   AND (CASE WHEN state IN ('terminated','absent','failed') THEN updated_at ELSE $5::timestamptz END) > $3
 ORDER BY created_at, allocation_id`, org, app, from, to, now)
 	if err != nil {

@@ -56,7 +56,7 @@ func freeLoopbackPort(t *testing.T) int {
 
 // startCompiledWorker starts the trusted guest bootstrap against a numeric-loopback API. It
 // writes one relay request line on stdout and waits for the relayed challenge on stdin.
-func startCompiledWorker(t *testing.T, ctx context.Context, binary, apiURL, allocation, providerRef string) *compiledWorker {
+func startCompiledWorker(t *testing.T, ctx context.Context, binary, apiURL, allocation, providerRef string, workerArgs ...string) *compiledWorker {
 	t.Helper()
 	w := &compiledWorker{
 		t: t, ctx: ctx, binary: binary, api: apiURL, allocation: allocation,
@@ -66,9 +66,10 @@ func startCompiledWorker(t *testing.T, ctx context.Context, binary, apiURL, allo
 	if err := os.Mkdir(w.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	w.cmd = exec.CommandContext(ctx, binary, "prepared-worker", "--allocation", allocation, "--artifact-root", w.dir,
+	args := []string{"prepared-worker", "--allocation", allocation, "--artifact-root", w.dir,
 		"--base-port", strconv.Itoa(w.port), "--ingress-port", strconv.Itoa(w.ingressPort), "--ttl", "5s",
-		"--enroll-stdio", "--identity", "local-test", "--provider-ref", providerRef)
+		"--enroll-stdio", "--identity", "local-test", "--provider-ref", providerRef}
+	w.cmd = exec.CommandContext(ctx, binary, append(args, workerArgs...)...)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "SEMA_WORKER_ARTIFACT_TOKEN=") {
 			w.cmd.Env = append(w.cmd.Env, kv)

@@ -166,6 +166,7 @@ func (s *EngineSupervisor) Restart(ctx context.Context) error {
 func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Context) error, observe appcontrol.RecycleObserver) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.lastWait, s.residue = nil, nil
 	if s.cmd == nil {
 		return errors.New("engine supervisor: engine not running")
 	}
@@ -357,21 +358,7 @@ func (s *EngineSupervisor) finishStop(ctx context.Context) error {
 // BaselineWait is how one wait for the device's idle baseline went, so the recycle's
 // device_baseline step can be split into sampling cost, memory release and process exit
 // (Plan 26 M2: a ~4.5 s device_baseline on a CPU-light echo app was unexplained).
-type BaselineWait struct {
-	// Passes is how many samples it took, including the accepting one.
-	Passes int `json:"passes"`
-	// MemoryPasses: passes where device memory was still above baseline plus tolerance (or
-	// the sample failed). ProcessPasses: memory was back but compute processes remained.
-	MemoryPasses  int `json:"memory_passes"`
-	ProcessPasses int `json:"process_passes"`
-	// SampleMs and ProcessListMs are the total time spent in the memory sampler and the
-	// process lister; the rest of TotalMs is polling sleep.
-	SampleMs      float64 `json:"sample_ms"`
-	ProcessListMs float64 `json:"process_list_ms"`
-	TotalMs       float64 `json:"total_ms"`
-	PollMs        float64 `json:"poll_ms"`
-	Accepted      bool    `json:"accepted"`
-}
+type BaselineWait = appcontrol.BaselineWait
 
 func msSince(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }
 

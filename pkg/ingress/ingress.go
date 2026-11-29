@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -101,14 +102,15 @@ func serial() *big.Int {
 // CA returns the authority certificate in DER form for workers and gateways to trust.
 func (a *Authority) CA() []byte { return a.cert.Raw }
 
-// IssueWorker signs a server certificate for the CSR's P-256 key, bound to one identity.
-// The CSR proves key possession; its requested names are ignored.
+// IssueWorker signs a certificate for the CSR's P-256 key, bound to one identity. It serves the
+// ingress listener (server use) and opens the worker's outbound links to gateways (client use,
+// ADR-120). The CSR proves key possession; its requested names are ignored.
 func (a *Authority) IssueWorker(csrDER []byte, identity string, lifetime time.Duration) ([]byte, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil || csr.CheckSignature() != nil {
 		return nil, errors.New("ingress: invalid worker key request")
 	}
-	return a.issue(csr.PublicKey, identity, x509.ExtKeyUsageServerAuth, lifetime, MaxWorkerLifetime)
+	return a.issue(csr.PublicKey, identity, linkUsages, lifetime, MaxWorkerLifetime)
 }
 
 // Lifetime bounds. A worker certificate covers one epoch; an operator installs gateway ones.
@@ -117,12 +119,19 @@ const (
 	MaxGatewayLifetime = 30 * 24 * time.Hour
 )
 
-// IssueGateway signs a gateway client certificate for a P-256 public key.
+// IssueGateway signs a gateway certificate for a P-256 public key. It dials worker ingress
+// (client use) and serves the gateway's worker-link listener (server use, ADR-120). Gateway
+// certificates issued before ADR-120 carry client use only and cannot serve links.
 func (a *Authority) IssueGateway(public crypto.PublicKey, lifetime time.Duration) ([]byte, error) {
-	return a.issue(public, GatewayIdentity, x509.ExtKeyUsageClientAuth, lifetime, MaxGatewayLifetime)
+	return a.issue(public, GatewayIdentity, linkUsages, lifetime, MaxGatewayLifetime)
 }
 
-func (a *Authority) issue(public crypto.PublicKey, identity string, usage x509.ExtKeyUsage, lifetime, max time.Duration) ([]byte, error) {
+// linkUsages lets both certificate kinds act as either TLS side: the gateway dials workers on
+// the inbound path, and workers dial gateways on the link path (ADR-120). Each side still checks
+// the peer's exact URI identity, so the roles never blur.
+var linkUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+
+func (a *Authority) issue(public crypto.PublicKey, identity string, usages []x509.ExtKeyUsage, lifetime, max time.Duration) ([]byte, error) {
 	key, ok := public.(*ecdsa.PublicKey)
 	if !ok || key.Curve != elliptic.P256() {
 		return nil, errors.New("ingress: certificates require a P-256 key")
@@ -139,10 +148,15 @@ func (a *Authority) issue(public crypto.PublicKey, identity string, usage x509.E
 	template := &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: identity},
 		NotBefore: now.Add(-time.Minute), NotAfter: notAfter,
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usages,
 		URIs: []*url.URL{uri}, BasicConstraintsValid: true,
 	}
 	return x509.CreateCertificate(rand.Reader, template, a.cert, key, a.key)
+}
+
+// VerifyPeer checks the chain to the ingress CA for one usage and the exact URI identity.
+func VerifyPeer(state tls.ConnectionState, roots *x509.CertPool, usage x509.ExtKeyUsage, identity string) error {
+	return verifyPeer(state, roots, usage, identity)
 }
 
 // verifyPeer checks the chain to the ingress CA for one usage and the exact URI identity.
@@ -162,6 +176,50 @@ func verifyPeer(state tls.ConnectionState, roots *x509.CertPool, usage x509.ExtK
 		return errors.New("ingress: peer identity does not match")
 	}
 	return nil
+}
+
+// PeerIdentity checks the chain to the ingress CA for one usage and returns the peer's single
+// URI identity. A gateway's worker-link listener uses it before it knows which worker dialed.
+func PeerIdentity(state tls.ConnectionState, roots *x509.CertPool, usage x509.ExtKeyUsage) (string, error) {
+	if len(state.PeerCertificates) == 0 {
+		return "", errors.New("ingress: peer certificate required")
+	}
+	leaf := state.PeerCertificates[0]
+	if len(leaf.URIs) != 1 {
+		return "", errors.New("ingress: peer must carry one identity")
+	}
+	identity := leaf.URIs[0].String()
+	if err := verifyPeer(state, roots, usage, identity); err != nil {
+		return "", err
+	}
+	return identity, nil
+}
+
+// ParseWorkerIdentity splits a WorkerIdentity into its allocation and epoch.
+func ParseWorkerIdentity(identity string) (allocation string, epoch int64, ok bool) {
+	rest, found := strings.CutPrefix(identity, "semaphore://allocation/")
+	if !found {
+		return "", 0, false
+	}
+	escaped, number, found := strings.Cut(rest, "/epoch/")
+	if !found || escaped == "" || strings.Contains(escaped, "/") {
+		return "", 0, false
+	}
+	n, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || n < 0 || strconv.FormatInt(n, 10) != number {
+		return "", 0, false
+	}
+	allocation, err = url.PathUnescape(escaped)
+	if err != nil || allocation == "" || WorkerIdentity(allocation, n) != identity {
+		return "", 0, false
+	}
+	return allocation, n, true
+}
+
+// IsWorkerIdentity reports whether identity names an allocation epoch (WorkerIdentity form).
+func IsWorkerIdentity(identity string) bool {
+	_, _, ok := ParseWorkerIdentity(identity)
+	return ok
 }
 
 // GatewayClient is a gateway's credential for dialing worker ingress.
@@ -207,6 +265,11 @@ func (g *GatewayClient) Warming(identity string) bool { return g.pool.warmingFor
 
 // Close closes the pooled idle connections.
 func (g *GatewayClient) Close() { g.pool.Close() }
+
+// UseLinks routes every worker hop over worker-opened links (ADR-120) in place of dialing the
+// worker's ingress address. Call it before the first Transport; transports already built keep
+// dialing.
+func (g *GatewayClient) UseLinks(dial StreamDialer) { g.pool.useLinks(dial) }
 
 // TLSConfig dials one worker incarnation: it accepts only a server certificate for identity.
 // Hostname checks are replaced by the exact URI identity check.

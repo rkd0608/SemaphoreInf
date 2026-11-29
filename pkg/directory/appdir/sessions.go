@@ -38,9 +38,10 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 	}
 	a := Admission{SessionID: hex.EncodeToString(id[:]), TenantID: tenant, App: app}
 	var waiting, quotaWait, wroteClaim bool
+	limits := s.admissionTimeouts()
 	err := s.admitTx(ctx, func(tx pgx.Tx) error {
 		orgApp := strings.HasPrefix(tenant, "org_")
-		p, err := runAdmitPrefix(ctx, tx, m, tenant, app, specSHA256, checkRegistry || orgApp, orgApp, claim)
+		p, err := runAdmitPrefix(ctx, tx, m, tenant, app, specSHA256, checkRegistry || orgApp, orgApp, claim, limits)
 		if err != nil {
 			return err
 		}
@@ -78,7 +79,7 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 			if claim != nil {
 				waitingLock += " FOR SHARE OF ag SKIP LOCKED"
 			}
-			err = pickWaiting(ctx, tx, &a, ingressIdentityColumn(orgApp), p.filter, waitingLock, p.args...)
+			err = pickWaiting(ctx, tx, &a, limits.Lock, ingressIdentityColumn(orgApp), p.filter, waitingLock, p.args...)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			if claim != nil {
@@ -102,12 +103,12 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 	})
 	if err != nil {
 		if !wroteClaim || errors.Is(err, pgx.ErrTxCommitRollback) || ctx.Err() != nil {
-			return Admission{}, err
+			return Admission{}, classifyAdmissionError(ctx, err)
 		}
 		recovery, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if !s.committedGrantClaim(recovery, m, claim, a) {
-			return Admission{}, err
+			return Admission{}, classifyAdmissionError(ctx, err)
 		}
 	}
 	if quotaWait {

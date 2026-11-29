@@ -68,6 +68,7 @@ type deployPlan struct {
 	timeout, poll   time.Duration
 	hasArtifacts    bool
 	gatewayOverride string
+	trace           *deployTrace
 }
 
 // loadDeployPlan reads the project and refuses, before any build or upload, anything that would
@@ -200,17 +201,33 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 	artifactID := ""
 	if plan.hasArtifacts {
 		say(out, "Uploading weights from %s (files already uploaded are reused)", plan.weights)
+		done := plan.trace.phase("artifact_upload")
 		artifactID, err = steps.uploadArtifacts(ctx, plan.org, plan.specPath, plan.weights)
+		done(err)
 		if err != nil {
 			return deployedStatus{}, fmt.Errorf("upload weights: %w", err)
 		}
 	}
+	if plan.trace != nil {
+		plan.trace.Artifact = artifactID
+	}
 	say(out, "Deploying %s to %s", plan.name, plan.org)
+	done := plan.trace.phase("api_deploy")
 	status, err := steps.putApp(ctx, plan.org, plan.name, raw, proof, artifactID)
+	done(err)
+	plan.trace.status(status)
 	if err != nil {
 		return deployedStatus{}, fmt.Errorf("deploy %s: %w", plan.name, err)
 	}
-	return waitForDeploy(ctx, plan, steps, status, out)
+	done = plan.trace.phase("wait_for_ready")
+	status, err = waitForDeploy(ctx, plan, steps, status, out)
+	done(err)
+	plan.trace.status(status)
+	if plan.trace != nil && err == nil && deployIsLive(status) {
+		elapsed := time.Since(plan.trace.began).Seconds()
+		plan.trace.ReadySeconds = &elapsed
+	}
+	return status, err
 }
 
 // prepareDeployImage builds and publishes the Dockerfile when a registry is set, pinning the
@@ -228,7 +245,9 @@ func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps
 	var credential *appregistry.Credential
 	tag := fmt.Sprintf("%s/%s:deploy-%s", plan.registry, plan.name, stamp)
 	if plan.registry == "" {
+		done := plan.trace.phase("registry_credential")
 		issued, err := steps.pushCredential(ctx, plan.org, plan.name)
+		done(err)
 		if err != nil {
 			return nil, nil, fmt.Errorf("get a push credential for the platform registry: %w. To use your own registry, pass --registry HOST/NAMESPACE; to deploy app.json's image as is, pass --no-build", err)
 		}
@@ -236,7 +255,9 @@ func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps
 		tag = fmt.Sprintf("%s/%s:deploy-%s", issued.Registry, issued.Repository, stamp)
 	}
 	say(out, "Building and publishing %s", tag)
+	done := plan.trace.phase("image_prepare")
 	image, proof, err := steps.buildAndPublish(ctx, plan.dir, tag, credential)
+	done(err)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build and publish the image: %w", err)
 	}
@@ -403,6 +424,7 @@ func runDeploy(args []string, out io.Writer) error {
 	noBuild := flags.Bool("no-build", false, "deploy the pinned image in app.json without building the Dockerfile")
 	weights := flags.String("weights", "", "directory holding the files app.json declares (default: ./weights)")
 	timeout := flags.Duration("timeout", defaultDeployTimeout, "how long to wait for the app to go live; the deploy keeps running after it")
+	reportPath := flags.String("report", "", "deployment timing report path (default: .sema/deployments/<attempt>.json)")
 	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
@@ -420,22 +442,42 @@ func runDeploy(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	trace := newDeployTrace(dir, *reportPath, out)
+	defer func() { trace.checkpoint(); say(out, "Deployment timing report: %s", trace.path) }()
+	done := trace.phase("validation")
 	plan, err := loadDeployPlan(dir, deployOptions{
 		org: orgFor(*org, base), registry: *registry, weights: *weights, noBuild: *noBuild,
 		timeout: *timeout, poll: deployPollInterval,
 	})
+	done(err)
 	if err != nil {
+		trace.Outcome = "failed"
 		return err
 	}
+	trace.Org, trace.App = plan.org, plan.name
+	plan.trace = trace
 	plan.gatewayOverride = os.Getenv("SEMA_GATEWAY_URL")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	_, err = runDeployFlow(ctx, plan, cliDeploySteps{base: base}, out)
+	status, err := runDeployFlow(ctx, plan, cliDeploySteps{base: base, trace: trace}, out)
+	switch {
+	case ctx.Err() != nil:
+		trace.Outcome = "cancelled"
+	case err != nil:
+		trace.Outcome = "failed"
+	case deployIsLive(status):
+		trace.Outcome = "ready"
+	default:
+		trace.Outcome = "waiting"
+	}
 	return err
 }
 
 // cliDeploySteps runs the existing image, artifact and organization API commands.
-type cliDeploySteps struct{ base string }
+type cliDeploySteps struct {
+	base  string
+	trace *deployTrace
+}
 
 func (s cliDeploySteps) pushCredential(ctx context.Context, org, app string) (appregistry.Credential, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -463,29 +505,41 @@ func (s cliDeploySteps) pushCredential(ctx context.Context, org, app string) (ap
 }
 
 func (s cliDeploySteps) buildAndPublish(ctx context.Context, dir, tag string, credential *appregistry.Credential) (string, []byte, error) {
-	if err := runImageBuild([]string{"--tag", tag, "--context", dir}, io.Discard); err != nil {
+	done := s.trace.phase("image_build")
+	err := runImageBuild([]string{"--tag", tag, "--context", dir}, io.Discard)
+	done(err)
+	if err != nil {
 		return "", nil, err
 	}
+	done = s.trace.phase("image_publish")
+	var publishErr error
+	defer func() { done(publishErr) }()
 	if credential != nil {
-		return publishWithCredential(ctx, tag, *credential)
+		image, proof, err := publishWithCredential(ctx, tag, *credential)
+		publishErr = err
+		return image, proof, err
 	}
 	staging, err := os.MkdirTemp(dir, ".sema-publish-")
 	if err != nil {
+		publishErr = err
 		return "", nil, err
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	proofPath := filepath.Join(staging, imageProofFile)
 	var published bytes.Buffer
 	if err := runImagePublish([]string{"--tag", tag, "--proof-out", proofPath}, &published); err != nil {
+		publishErr = err
 		return "", nil, err
 	}
 	var result struct {
 		Image string `json:"image"`
 	}
 	if err := json.Unmarshal(published.Bytes(), &result); err != nil || result.Image == "" {
-		return "", nil, errors.New("image publish did not report the published digest")
+		publishErr = errors.New("image publish did not report the published digest")
+		return "", nil, publishErr
 	}
 	proof, err := readImageProof(proofPath)
+	publishErr = err
 	return result.Image, proof, err
 }
 

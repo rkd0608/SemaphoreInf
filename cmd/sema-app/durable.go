@@ -42,7 +42,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql,infra/migrations/0075_service_key_creator.sql,infra/migrations/0076_org_registry_limit.sql,infra/migrations/0077_app_incarnations.sql,infra/migrations/0078_release_evidence.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -68,6 +68,12 @@ func runDurable(command string, args []string) error {
 	admissionTimeout := flags.Duration("admission-timeout", 0, "durable-gateway: safety bound on the whole admission wait (0: none)")
 	readinessWait := flags.Duration("readiness-wait", 0, "durable-gateway: after SIGTERM, how long /readyz fails while sessions are still served, so a load balancer stops routing first (ADR-094)")
 	serverTiming := flags.Bool("server-timing", false, "durable-gateway: answer each admitted session with a Server-Timing header of its setup stages (benchmarks and diagnosis; exposes internal hop timings)")
+	admissionConcurrency := flags.Int("admission-concurrency", 0, "durable-gateway: admission calls run against the database at once (0: pool size minus 2; plan 25 D3)")
+	admissionQueue := flags.Int("admission-queue", 0, "durable-gateway: admissions that may wait for a slot before new arrivals are refused as overloaded (0: 32 per concurrent call)")
+	admissionLock := flags.Duration("admission-lock-timeout", 0, "durable-gateway: lock wait limit inside each admission transaction (0: 500ms; plan 25 D2)")
+	admissionStatement := flags.Duration("admission-statement-timeout", 0, "durable-gateway: statement time limit inside each admission transaction (0: 2s; plan 25 D2)")
+	workerPath := flags.String("worker-path", "dial", `durable-gateway: how it reaches prepared workers: "dial" connects to each worker's ingress port; "link" serves --worker-link-listen and uses the links workers open (ADR-120)`)
+	workerLinkListen := flags.String("worker-link-listen", "", "durable-gateway with --worker-path=link: address workers dial for their links (for example :18444)")
 	drainTimeout := flags.Duration("drain-timeout", 0, "durable-gateway: after the readiness wait, how long relayed sessions may continue while new ones are refused (ADR-094)")
 	receiptPath := flags.String("container-receipt", "", "contained mode: provider receipt binding this container to one image and spec")
 	cluster := flags.String("cluster", "", "controller: cluster name tagged on every provider allocation")
@@ -277,7 +283,16 @@ func runDurable(command string, args []string) error {
 	if err := drain.validate(); err != nil {
 		return err
 	}
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics)
+	links := workerPathConfig{mode: *workerPath, listen: *workerLinkListen}
+	if err := links.validate(); err != nil {
+		return err
+	}
+	if *admissionConcurrency < 0 || *admissionQueue < 0 || *admissionLock < 0 || *admissionStatement < 0 ||
+		(*admissionLock > 0 && *admissionStatement > 0 && *admissionLock > *admissionStatement) {
+		return errors.New("admission limits must not be negative, and the lock limit must not exceed the statement limit")
+	}
+	store.SetAdmissionTimeouts(appdir.AdmissionTimeouts{Lock: *admissionLock, Statement: *admissionStatement})
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links)
 }
 
 type slotPlan struct {
@@ -702,6 +717,11 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 			return err
 		}
 	}
+	if raw := os.Getenv("SEMA_WORKER_LINK_GATEWAYS"); raw != "" {
+		if err := server.EnableWorkerLinkGateways(splitGateways(raw)); err != nil {
+			return fmt.Errorf("SEMA_WORKER_LINK_GATEWAYS: %w", err)
+		}
+	}
 	// The platform-run registry and its push credentials (ADR-118), when configured.
 	if issuer, layout, err := registryPushConfig(os.Getenv); err != nil {
 		return err
@@ -902,7 +922,12 @@ func splitOrigins(value string) []string {
 }
 
 // admissionBounds are the durable gateway's optional admission limits (ADR-090).
-type admissionBounds struct{ queue, scaleReaction, admission time.Duration }
+type admissionBounds struct {
+	queue, scaleReaction, admission time.Duration
+	// concurrency and waiting are the per-gateway admission limit and its queue (plan 25 D3);
+	// zero uses the defaults derived from the pool.
+	concurrency, waiting int
+}
 
 // drainBounds is the durable gateway's planned stop (ADR-094): readiness fails for
 // readinessWait while sessions are still served, then new requests are refused while relayed
@@ -918,7 +943,7 @@ func (d drainBounds) validate() error {
 	return nil
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer, links workerPathConfig) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -933,7 +958,13 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	if err != nil {
 		return err
 	}
-	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: bounds.queue, ScaleReaction: bounds.scaleReaction, SessionGrants: sessionGrants}
+	stopLinks, err := startGatewayLinks(ctx, store, ingressClient, links)
+	if err != nil {
+		return err
+	}
+	defer stopLinks()
+	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: bounds.queue, ScaleReaction: bounds.scaleReaction, SessionGrants: sessionGrants,
+		AdmissionConcurrency: bounds.concurrency, AdmissionQueue: bounds.waiting}
 	if ingressClient != nil {
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
