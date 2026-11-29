@@ -91,6 +91,18 @@ func (s *Server) enableOrganizationStore(key []byte) error {
 		return errors.New("appapi: organizations require an organization store and a separate 32-byte key")
 	}
 	s.orgs, s.orgKey = store, bytes.Clone(key)
+	s.orgSealer = appsecret.StaticSealer{Key: s.orgKey}
+	return nil
+}
+
+// UseOrgSecretSealer replaces the static organization key for sealing and opening secret
+// versions, after organizations are enabled (CORE-02e: KMS envelope encryption). The sealer
+// should still open versions sealed with the static key.
+func (s *Server) UseOrgSecretSealer(sealer appsecret.VersionSealer) error {
+	if s.orgs == nil || sealer == nil {
+		return errors.New("appapi: enable organizations before setting the secret sealer")
+	}
+	s.orgSealer = sealer
 	return nil
 }
 
@@ -569,7 +581,7 @@ func (s *Server) createOrgSecretVersion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	version, err := s.orgs.CreateOrgSecretVersion(r.Context(), bearer(r), org, body.App, name, func(version appdir.OrgSecretVersion) ([]byte, error) {
-		return appsecret.SealVersion(s.orgKey, org, version.App, version.Name, version.ID, body.Value)
+		return s.orgSealer.Seal(r.Context(), appsecret.VersionID{Organization: org, App: version.App, Name: version.Name, Version: version.ID}, []byte(body.Value))
 	})
 	s.orgReply(w, http.StatusCreated, version, err)
 }

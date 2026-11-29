@@ -267,3 +267,50 @@ def test_only_a_benchmark_gateway_reports_server_timing(tmp_path):
     for case, bad in (("bad", "yes"), ("one", 1)):
         _, result = gateway(case, server_timing=bad)
         assert result.returncode != 0 and "server timing" in result.stderr
+
+
+def test_the_api_seals_secret_versions_through_the_runs_kms_key(tmp_path):
+    """CORE-02e: an optional canonical KMS key ARN, in the run's region, for the API only."""
+    arn = "arn:aws:kms:us-east-1:111122223333:key/0b7e1f3c-0000-4000-8000-000000000001"
+
+    def api(case, **extra):
+        directory = tmp_path / case
+        directory.mkdir()
+        settings = {
+            "environment": dict(API),
+            "clickhouse_url": "http://10.0.0.9:8123",
+            "files": {"ca.pem": "p", "ca-key.pem": "p"},
+            **extra,
+        }
+        return run_step(directory, "api", settings, node="api")
+
+    root, result = api("without")
+    assert result.returncode == 0, result.stderr
+    assert "SEMA_APP_ORG_SECRET_KMS_KEY_ARN" not in env_file(root)
+    root, result = api("with", secret_kms_key_arn=arn)
+    assert result.returncode == 0, result.stderr
+    env = env_file(root)
+    assert env["SEMA_APP_ORG_SECRET_KMS_KEY_ARN"] == arn
+    assert env["SEMA_SECRET_KMS_CREDENTIALS"] == "instance-role"
+    for case, bad in (
+        ("alias", "arn:aws:kms:us-east-1:111122223333:alias/sema"),
+        ("region", arn.replace("us-east-1", "eu-north-1")),
+        ("type", 7),
+        ("short", "arn:aws:kms:us-east-1:111122223333:key/x"),
+    ):
+        _, result = api(case, secret_kms_key_arn=bad)
+        assert result.returncode != 0 and "secret KMS key ARN" in result.stderr
+    directory = tmp_path / "gateway"
+    directory.mkdir()
+    _, result = run_step(
+        directory,
+        "gateway",
+        {
+            "environment": {},
+            "turn_control_url": "http://10.0.0.5:8099",
+            "files": {"ca.pem": "p", "gateway.pem": "p", "gateway-key.pem": "p"},
+            "secret_kms_key_arn": arn,
+        },
+        node="gateway-a",
+    )
+    assert result.returncode != 0 and "secret KMS key outside the API" in result.stderr

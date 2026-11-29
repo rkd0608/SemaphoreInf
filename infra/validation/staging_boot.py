@@ -191,6 +191,13 @@ def bootstrap_staging(
                         "environment": api,
                         "clickhouse_url": clickhouse_url,
                         "files": pem(ca, "ca.pem", "ca-key.pem"),
+                        # CORE-02e: new secret versions are sealed through this KMS key; the
+                        # organization key then only opens versions sealed before it.
+                        **(
+                            {"secret_kms_key_arn": outputs["org_secret_kms_key_arn"]}
+                            if "org_secret_kms_key_arn" in outputs
+                            else {}
+                        ),
                     },
                     "api",
                 )

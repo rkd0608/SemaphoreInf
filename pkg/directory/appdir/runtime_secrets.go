@@ -71,10 +71,11 @@ func collectSealedSecrets(rows pgx.Rows) ([]sealedReplicaSecret, error) {
 	return values, nil
 }
 
-func openSealedSecrets(sealed []sealedReplicaSecret, key []byte) ([]appsecret.RuntimeSecret, error) {
+func openSealedSecrets(ctx context.Context, sealed []sealedReplicaSecret, opener appsecret.VersionSealer) ([]appsecret.RuntimeSecret, error) {
 	values := make([]appsecret.RuntimeSecret, 0, len(sealed))
 	for _, item := range sealed {
-		value, err := appsecret.OpenVersion(key, item.Organization, item.App, item.Name, item.Version, item.Sealed)
+		id := appsecret.VersionID{Organization: item.Organization, App: item.App, Name: item.Name, Version: item.Version}
+		value, err := opener.Open(ctx, id, item.Sealed)
 		if err != nil {
 			appsecret.ClearRuntimeSecrets(values)
 			return nil, err
@@ -87,8 +88,9 @@ func openSealedSecrets(sealed []sealedReplicaSecret, key []byte) ([]appsecret.Ru
 // ReplicaRuntimeSecrets is called by the control plane for a prepared worker's epoch
 // credential. It authorizes delivery only to the current epoch's own replica while it is
 // starting or recycling, carrying the allocation's exact running revision, and opens the
-// pinned enabled versions with the control plane's organization secret key.
-func (d PreparedWorkerDirectory) ReplicaRuntimeSecrets(ctx context.Context, m Member, replica string, key []byte) ([]appsecret.RuntimeSecret, error) {
+// pinned enabled versions with the control plane's organization secret sealer (KMS when
+// configured, CORE-02e).
+func (d PreparedWorkerDirectory) ReplicaRuntimeSecrets(ctx context.Context, m Member, replica string, opener appsecret.VersionSealer) ([]appsecret.RuntimeSecret, error) {
 	var sealed []sealedReplicaSecret
 	err := d.allocationTx(ctx, m, func(tx pgx.Tx, a workerAllocation) error {
 		rows, err := tx.Query(ctx, `
@@ -114,7 +116,7 @@ ORDER BY sv.name,sv.version_id`, replica, m.ID, m.Epoch, a.App, a.Revision, a.Sp
 	if err != nil {
 		return nil, err
 	}
-	return openSealedSecrets(sealed, key)
+	return openSealedSecrets(ctx, sealed, opener)
 }
 
 // LoadReplicaRuntimeSecrets is used by the local trusted worker with its separate decryption key.
@@ -123,5 +125,5 @@ func (d LocalRolloutDirectory) LoadReplicaRuntimeSecrets(ctx context.Context, me
 	if err != nil {
 		return nil, err
 	}
-	return openSealedSecrets(sealed, key)
+	return openSealedSecrets(ctx, sealed, appsecret.StaticSealer{Key: key})
 }

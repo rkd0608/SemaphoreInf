@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/semaphoreinf/platform/console"
@@ -653,6 +654,13 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 		if err := server.EnableHostedOrganizations(ctx, cfg, key); err != nil {
 			return err
 		}
+		if sealer, err := orgSecretKMSSealer(key); err != nil {
+			return err
+		} else if sealer != nil {
+			if err := server.UseOrgSecretSealer(sealer); err != nil {
+				return err
+			}
+		}
 		if bucket := os.Getenv("SEMA_ARTIFACT_S3_BUCKET"); bucket != "" {
 			objects, err := hostedArtifactStore(bucket)
 			if err != nil {
@@ -809,6 +817,27 @@ func newEC2Launcher(profile ec2prov.LaunchProfile) (*ec2prov.Launcher, error) {
 // awsCredentials returns process-only keys from <prefix>_ACCESS_KEY, _SECRET_KEY and
 // _SESSION_TOKEN, or the EC2 instance role when <prefix>_CREDENTIALS=instance-role, so a
 // control plane on EC2 never needs a key copied to the instance.
+// orgSecretKMSSealer is KMS envelope encryption for organization secret versions (CORE-02e)
+// when SEMA_APP_ORG_SECRET_KMS_KEY_ARN names a canonical key ARN. Credentials come from
+// SEMA_SECRET_KMS_CREDENTIALS (keys or instance-role), as for the platform's other AWS roles.
+// The static organization key remains the legacy key that opens versions sealed before KMS.
+func orgSecretKMSSealer(legacy []byte) (appsecret.VersionSealer, error) {
+	arn := os.Getenv("SEMA_APP_ORG_SECRET_KMS_KEY_ARN")
+	if arn == "" {
+		return nil, nil
+	}
+	region, err := appsecret.KeyRegion(arn)
+	if err != nil {
+		return nil, fmt.Errorf("SEMA_APP_ORG_SECRET_KMS_KEY_ARN: %w", err)
+	}
+	credentials, _, err := awsCredentials("SEMA_SECRET_KMS")
+	if err != nil {
+		return nil, err
+	}
+	client := kms.New(kms.Options{Region: region, Credentials: credentials})
+	return appsecret.KMSSealer{Client: client, KeyARN: arn, Legacy: legacy}, nil
+}
+
 func awsCredentials(prefix string) (aws.CredentialsProvider, bool, error) {
 	switch os.Getenv(prefix + "_CREDENTIALS") {
 	case "instance-role":

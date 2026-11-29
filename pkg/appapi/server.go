@@ -41,10 +41,13 @@ const (
 
 // Server serves the deploy API.
 type Server struct {
-	store     Store
-	agents    AgentStore
-	orgs      organizationStore
-	orgKey    []byte
+	store  Store
+	agents AgentStore
+	orgs   organizationStore
+	orgKey []byte
+	// orgSealer seals and opens organization secret versions: the static orgKey, or KMS
+	// envelope encryption once UseOrgSecretSealer is set (CORE-02e).
+	orgSealer appsecret.VersionSealer
 	artifacts *appartifact.LocalStore
 	objects   *appartifact.ObjectStore
 	// placementObjects sign grants for workers on placements with their own store (ADR-112).

@@ -166,6 +166,16 @@ if role in ("api", "controller"):
     clickhouse = f" --clickhouse-url {url.geturl()} --clickhouse-database sema"
 else:
     require("clickhouse_url" not in settings, "ClickHouse URL outside the API and controller")
+# CORE-02e: the API seals new organization secret versions through the run's KMS key.
+kms_key = settings.get("secret_kms_key_arn")
+require(kms_key is None or role == "api", "secret KMS key outside the API")
+if kms_key is not None:
+    region = re.escape(environ["REGION"])
+    require(isinstance(kms_key, str) and re.fullmatch(
+        rf"arn:aws:kms:{region}:[0-9]{{12}}:key/[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}",
+        kms_key), "secret KMS key ARN")
+    values["SEMA_APP_ORG_SECRET_KMS_KEY_ARN"] = kms_key
+    values["SEMA_SECRET_KMS_CREDENTIALS"] = "instance-role"
 if role == "api":
     command = "api --listen 127.0.0.1:8080 --hosted-organizations"
     values.update({

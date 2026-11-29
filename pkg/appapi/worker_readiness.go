@@ -112,12 +112,12 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 	case "reaped":
 		err = d.ConfirmReaped(ctx, m)
 	case "secrets":
-		// The organization secret key stands in for a KMS decrypt in this control plane.
-		if len(s.orgKey) != 32 {
+		// Opened with the organization secret sealer: KMS when configured (CORE-02e).
+		if s.orgSealer == nil {
 			reply(w, http.StatusServiceUnavailable, nil, "runtime secret delivery is not configured")
 			return
 		}
-		values, secretErr := d.ReplicaRuntimeSecrets(ctx, m, req.ReplicaID, s.orgKey)
+		values, secretErr := d.ReplicaRuntimeSecrets(ctx, m, req.ReplicaID, s.orgSealer)
 		defer appsecret.ClearRuntimeSecrets(values)
 		if errors.Is(secretErr, appdir.ErrRevisionSecretsUnavailable) {
 			secretErr = appdir.ErrStateConflict
