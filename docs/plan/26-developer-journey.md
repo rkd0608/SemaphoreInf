@@ -41,6 +41,60 @@ M1 goes first by the user's decision. M2 runs next and can overlap M1's later st
 closed before any outside customer runs their own code with secrets. M4 and M5 follow. Any
 hosted run in any track needs its own frozen plan and approval.
 
+**2026-11-29 (user):** J8 is deferred. M1's local steps stay open (J7 steps 5–8), M2's free items
+are built (uncommitted), and work moves to **M3**.
+
+### 0.1 Bottlenecks found in the paid runs (review of 2026-11-29)
+
+A review of the recorded paid-run evidence: the R1–R8 staging campaign
+([review](../verification/staging-campaign-review-20261125.md)), Plan 23 Phases 1, 2 and 2b
+([2b](../verification/bench-phase2b-20261128.md)) and the ~145 entries of the cost ledger
+(`docs/verification/gpu-budget.json`). Numbers are from real cloud unless marked local.
+
+**Strong already.** Paired TTFT overhead 0.29 ms p50 / 10 ms p99 (was 61 ms on 2026-11-27);
+streaming throughput unchanged (110.9 vs 111.7 tokens/s); 2,400/2,400 churn sessions billed with
+no missing or duplicate usage; controller restart 40/40; RDS failover passes since ADR-116;
+GPU memory back to idle after every recycle.
+
+Ranked by what a customer would feel:
+
+| # | Bottleneck | Evidence | Track |
+| --- | --- | --- | --- |
+| B1 | **Time to a live endpoint** | Weights upload from the operator's Mac ~22 min per deploy (a sleeping laptop killed one); deploy to ready 164 s (echo) to 282 s (vLLM); CPU worker to admittable 48–61 s; GPU 108 s (R8), 992 s in R7 with a manual route fix; the 11.5 GB vLLM image works only because it is pre-pulled into the machine image | M4 |
+| B2 | **GPU turnover between sessions** | `restart_after_session`: echo 10.5 s (device baseline 4.46 s, app start 4.80 s); vLLM 65 s, of which vLLM start 57 s, so one GPU serves at most ~1 session/min; two unexplained ~2× outliers (112 s, 124 s) | M2 / M4 |
+| B3 | **Waiting for capacity on bursts and failures** | Ramp beyond the warm pool: queue 22 s p50 / 30 s p95 (R4 CM-04); worker replacement 80 s after a kill, clients waited up to 49 s; admission is database-bound (~145–170 admissions/s for a limited org; plan 25 D2, D4 and the breaker not built; the 2026-11-29 D3 fixes are local only) | M2 |
+| B4 | **Operating the platform is fragile** | Many paid attempts failed before measuring: provider capacity (L40S 0/8, NotEnoughResources), quotas (AWS vCPU, Nebius image count 5), IAM and credential expiry, GPU setup (CDI with userns), SSM agent never online, harness packaging, the operator network's SNI filtering. A customer's scale-up meets the same provider refusals; fallback is proven for CPU (140 s gap), not GPU | M4 / ops |
+| B5 | **No long real-model evidence** | Only echo, a 0.5B vLLM and short Moshi runs; REL-01–03 and the one-hour REL-05 not run; the 2 h hosted soak (PL-12) never completed; provider invoices never reconciled, so cost per session-minute is an estimate | M5 |
+| B6 | **Blockers before customer code** | Secrets are not KMS-backed and Nebius workers are on public addresses (M3); no hosted onboarding proven, and no person has yet taken `deploy` to a real worker (J7 steps 5–8) | M3 / M1 |
+
+Smaller: 7% of new WebSocket sessions pay a one-time ~30 ms on their first message (Phase 1, not
+retested); every HTTP-streaming request is a new admission (~17 ms admission plus fence), which
+matters for many short calls.
+
+### 0.2 What to build next, in order (from 0.1)
+
+1. **M3 security** (now): KMS-backed secrets (CORE-02e), private worker networking on Nebius
+   (CORE-02d). Required before anyone brings secrets. 2026-11-29: CORE-02e built locally
+   ([ADR-119](../adr/0119-kms-envelope-secret-versions.md), proposed;
+   [evidence](../verification/plan26-m3-kms-secrets-20261129.md)); the hosted KMS proof and
+   CORE-02d remain.
+2. **M1 local finish:** J7 steps 5–8 by the user. J8 (hosted download origin, staging window,
+   real ECR proof) is deferred by the user.
+3. **M4 time to live:** in-region uploads (ADR-112) in place of the laptop upload; a registry
+   mirror next to workers; a per-step breakdown of deploy-to-ready to cut its 3–5 minutes.
+4. **GPU turnover (B2):** cut the device-baseline step using the new per-pass timing; size spare
+   warm replicas from recycle time and arrival rate; an opt-in reset cheaper than a full restart;
+   explain the 2× outliers.
+5. **Capacity resilience (B4):** fall back across GPU type, region and provider on a capacity
+   refusal; read provider capacity advice before scale-up; prove it on a GPU run.
+6. **Admission hardening (B3, Plan 25):** D2 timeouts, D4 wake-up on events, the circuit
+   breaker, then the L2 paid run on a production-class database.
+7. **M5 real-model tests:** REL-01–03, REL-05, the 2 h hosted soak, and invoice reconciliation.
+8. **Observability:** export per-session hop timings and per-recycle steps by default; many past
+   conclusions stayed unverified because the number was not recorded.
+
+Every paid step still needs its own frozen plan and the user's approval.
+
 ## 1. What good looks like
 
 Reactor and Modal, read 2026-11-28 ([Reactor install](https://docs.reactor.inc/deploy/platform/installation),
@@ -91,7 +145,7 @@ verbs are shortcuts over them.
 | J5 | **`connect` and a test page** | `sema-app connect` mints a grant and opens a session for any transport, and prints first-output timing. A console page offers the same for a browser. | free |
 | J6 | **Quickstart as a test** | A new quickstart for the J1–J5 journey, plus a test that runs its commands literally against the local stack ([Plan 20](20-local-end-to-end.md)) so it cannot drift again. | free |
 | J7 | **Stand-in rehearsal (local)** | The user follows only the quickstart against the local stack. Every hesitation is recorded and fixed. | free |
-| J8 | **Hosted** | A public download origin for the installer and binaries, and a staging window where the user runs the quickstart through hosted ingress. Needs explicit approval for the download hosting and the window. | paid, approval |
+| J8 | **Hosted** (**deferred**, user 2026-11-29) | A public download origin for the installer and binaries, and a staging window where the user runs the quickstart through hosted ingress. Needs explicit approval for the download hosting and the window. | paid, approval |
 | J9 | **Independent tester** | Someone who did not build the platform runs J8 unaided. Closes CLI-08, REL-06 and the CPU part of BASE-04. | paid, approval |
 
 ## 4. Decisions and limits

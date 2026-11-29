@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-29 (claude-c1849d89). J7 prepared locally and committed (user J7 run 1 reached step 4; org-create and cd hints fixed): stack.py rehearse (platform registry on the local registry, CLI release served with /install on http://127.0.0.1:8791, rehearsal.env with test CA/browser/profile/isolated install dir); stand-in walk of install/doctor/init/run/client.sh found and fixed sema-app run failing on a busy port 8080 (free-port fallback, .sema/dev-url for app test, doctor warns). Evidence docs/verification/plan26-j7-prep-20261129.md. Auth0 sign-in steps (auth login, deploy to a real worker, connect, status/logs/usage, delete) still need the user. 2026-11-28 (claude-1c95af1a). MVP direction (user): Plan 26 section 0, tracks M1 developer journey -> M2 reliability -> M3 security -> M4 time to live endpoint -> M5 real model. M1 J1-J6 built and verified LOCALLY, committed and pushed on checkpoint/2026-11-08-black-box-platform: e707a74 (J1 installer+upgrade, J2 remembered origin/org + app.json project defaults, J3a sema-app deploy, J3b ADR-118 platform-run registry with 15-min push credentials, J3c org app delete with drain/confirmed retirement + migration 0074, J4 init echo|llm --gpu + sema-app run + weights pinning, J5 sema-app connect) and 260393c (J6 quickstart rewritten and run as a test: 15 documented commands pass end to end). Evidence docs/verification/plan26-j*-20261128.md. Nothing hosted yet: no download origin, no staging run, llm starter not run on a GPU, ECR issuer tested against fakes only. Earlier the same day: Plan 18 boxes refreshed from hosted evidence (CORE-03f, STAGE-02 checked). Phase 2b (5becb82) remains the latest paid run; all cloud resources torn down and verified empty.",
-  "blocker": "None. Any paid run (J8 staging window, download origin hosting, GPU) needs fresh explicit user approval. Known pre-existing failures, unrelated to Plan 26: pkg/agent echo source/spec drift (23 cases; apps/echo/server.py vs the inline copy in apps/examples/echo.json; ask the user which side is current); appdir TestPgQuotaWaitsAreAdmittedInArrivalOrder fails 4/5 also on e75c4fc (likely Plan 25 admission order, M2); appapi TestPgHostedArtifactUploadOnMinIO fixture lacks migration 0073; unexplained Release 'member fenced' outcomes in 10 s L1 harness cells. Tooling: installed golangci-lint predates the repo Go version (typecheck error); a stray Python path entry (~/Documents/Stealth/.../ai-agent) shadows the tools package for test_agent_harness.py.",
+  "status": "2026-11-29 (claude-c1849d89), all committed and pushed on checkpoint/2026-11-08-black-box-platform and main: 6b0d7e4 J7 rehearsal stack (stack.py rehearse: platform registry, loopback install origin http://127.0.0.1:8791, rehearsal.env) + first-run fixes (run moves off a busy 8080, cd hint, quickstart org create step); user J7 run 1 reached step 4 (install, doctor, auth login on real Auth0, init, run). 3be3c5c M2: quota waiters keep arrival order (quotaRoom); plan 25 item 2 D3 (2-conn renewal pool, per-gateway admission limit, typed ErrOverloaded 503, FOR KEY SHARE on app_members; F5 enforced pass, renewal p99 43 ms, ~2.7k tx/s flat to 5,000 waiters; HEAD self-fenced under L1, fixed); per-pass BaselineWait + device_processes recycle step into benchmark.json; Q-008 decided (worker-kill in-flight losses accepted) and RS-01 judges from the victim's stop (harness only, not yet run on a stack). 61f23db M3 CORE-02e: KMS envelope secret versions (appsecret.KMSSealer, per-version data key, 4-key encryption context, legacy static reader), API/delivery wired, staging KMS key + API-only policy + boot plumbing; ADR-119 PROPOSED (needs user acceptance); fake KMS only, no real KMS call. Plan 26 section 0.1/0.2 hold the paid-run bottleneck review (B1-B6) and the build order; J8 deferred by the user. CORE-02d (Nebius private networking) not started: waiting on the user's choice (design note comparing VPN/WireGuard, worker-dials-out tunnel, gateways inside Nebius; or harden first via Q-009 + worker egress lockdown). Local J7 rehearsal stack run 20261129-0510-b5b3 was left running in the user's Terminal tab 'J7 stack' (free, local; Ctrl-C tears it down). Earlier: 2026-11-28 (claude-1c95af1a). MVP direction (user): Plan 26 section 0, tracks M1 developer journey -> M2 reliability -> M3 security -> M4 time to live endpoint -> M5 real model. M1 J1-J6 built and verified LOCALLY, committed and pushed on checkpoint/2026-11-08-black-box-platform: e707a74 (J1 installer+upgrade, J2 remembered origin/org + app.json project defaults, J3a sema-app deploy, J3b ADR-118 platform-run registry with 15-min push credentials, J3c org app delete with drain/confirmed retirement + migration 0074, J4 init echo|llm --gpu + sema-app run + weights pinning, J5 sema-app connect) and 260393c (J6 quickstart rewritten and run as a test: 15 documented commands pass end to end). Evidence docs/verification/plan26-j*-20261128.md. Nothing hosted yet: no download origin, no staging run, llm starter not run on a GPU, ECR issuer tested against fakes only. Earlier the same day: Plan 18 boxes refreshed from hosted evidence (CORE-03f, STAGE-02 checked). Phase 2b (5becb82) remains the latest paid run; all cloud resources torn down and verified empty.",
+  "blocker": "Waiting on the user: (1) CORE-02d approach (design note first, or Q-009/egress hardening first); (2) ADR-119 acceptance. Any paid or hosted step (real KMS proof, J8, GPU runs, Q-009 Nebius changes) needs fresh explicit approval. Known pre-existing failures: pkg/agent echo source/spec drift (15 FAIL lines: 8 tests + 5 subtests; apps/echo/server.py vs the inline copy in apps/examples/echo.json; ask the user which side is current); appapi TestPgHostedArtifactUploadOnMinIO fixture lacks migration 0073 (needs SEMA_TEST_DOCKER). Fixed 2026-11-29: TestPgQuotaWaitsAreAdmittedInArrivalOrder. Tooling: installed golangci-lint predates the repo Go version; `go build ./...` fails only in dist/ evidence snapshots (build ./pkg/... ./cmd/...); two ruff E501 lines pre-exist (workloads.py:470, staging_boot.py:128).",
   "next_steps": [
-    "1. Plan 26 J7: the user runs `python3 infra/localstack/stack.py rehearse` in a Terminal tab (Auth0 test user ID + masked client secret), sources the printed rehearsal.env in a new terminal, and follows ONLY docs/quickstart.md with <download-origin>=http://127.0.0.1:8791; record every hesitation and fix it. Steps 2 and 5-8 are unexercised by a person. Stand-in tester: not independent evidence.",
-    "2. Plan 26 J8 (paid, needs approval): choose and host the download origin (install script + binaries; release signing before public), staging window with API runtime SEMA_PLATFORM_REGISTRY/role ARN, staging teardown of API-created ECR repos by prefix, real scoped push + token-vs-session lifetime check (ADR-118 unverified point), llm starter on an L40S, hosted connect timings.",
-    "3. Plan 26 open decisions for the user: deleted app name reuse; developer (non-admin) short-lived session keys for connect; console test page (WebRTC); per-org registry storage cap; org archive queueing repository removal.",
-    "4. Plan 26 J9: an independent tester runs J8 unaided (closes CLI-08, REL-06, CPU part of BASE-04).",
-    "5. M2 reliability (Plan 26 section 0): worker-kill loses 2/32 sessions; Plan 25 item 2 overload refusal; recycle device_baseline ~4.5 s regression (export per-pass awaitBaseline timing in pkg/agent/engine_restart.go); TestPgQuotaWaitsAreAdmittedInArrivalOrder.",
-    "6. M3 security: CORE-02e KMS-backed secrets; CORE-02d private networking for Nebius workers. M4: ADR-112 in-region uploads, deploy-to-ready. M5: REL-01..03 and REL-05 with real models.",
-    "7. Earlier Phase 2b follow-ups (still open): release_residue_mib export, bench_client.wait_online retry, vLLM recycle outliers, --serving-check=local default decision (ADR-117)."
+    "1. NOW, M3 (user 2026-11-29): ask the user the open CORE-02d choice: (a) a design note comparing site-to-site VPN/WireGuard AWS<->Nebius, workers dialing out to gateways (no inbound port), and gateways inside Nebius (cross-cloud admission ~6 DB round trips until plan 25 D1), or (b) harden first: Q-009 (remove the standing 0.0.0.0/0:18443 SG rule, narrow nebius-controller-sa; human approval, read-only inventory first) plus worker egress default-deny on Nebius. Nebius facts (private networking, NAT for workers without public IPs) need live docs; the nebius MCP failed to connect on 2026-11-29. Also ask the user to accept ADR-119.",
+    "2. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; create a version through the API, start a prepared worker that reads it, confirm CloudTrail shows the sema:* context and a Decrypt with another context is denied. Later: re-create pre-KMS versions and retire SEMA_APP_ORG_SECRET_KEY; per-org keys; KMS custody of the ingress CA key; explicit env delivery.",
+    "3. Plan 26 J7 (user, free): the stack run 20261129-0510-b5b3 may still be running in the user's 'J7 stack' tab; otherwise `python3 infra/localstack/stack.py rehearse`. In a new terminal source the printed rehearsal.env and continue docs/quickstart.md from `sema-app org create --name NAME`, then deploy (real local worker), connect, app status/logs/usage, delete. Record hesitations and fix them. Stand-in tester only.",
+    "4. M2 remaining: run worker-kill with the new RS-01 judgement on a stack (local first; needs the user's sign-in) and read fault_in_flight; release_residue_mib into benchmark.json; plan 25 D3 circuit breaker; plan 25 item 3 (D2 timeouts, F1) and item 4 (D4 LISTEN/NOTIFY); durable-gateway flags for the admission limits.",
+    "5. After M3, Plan 26 section 0.2 order: M4 time to live (ADR-112 in-region uploads, registry mirror near workers, deploy-to-ready breakdown), GPU turnover (device_baseline cut, warm-spare sizing, opt-in cheaper reset, 2x outliers), capacity resilience (GPU fallback across type/region/provider), admission hardening + L2 paid run, M5 real-model tests and invoice reconciliation, observability.",
+    "6. DEFERRED by the user 2026-11-29: Plan 26 J8 (hosted download origin, staging window with SEMA_PLATFORM_REGISTRY/role ARN, ECR teardown by prefix, real scoped push, llm starter on an L40S, hosted connect timings) and J9 (independent tester).",
+    "7. Plan 26 open decisions for the user: deleted app name reuse; developer (non-admin) short-lived session keys for connect; console test page (WebRTC); per-org registry storage cap; org archive queueing repository removal. Phase 2b follow-ups: bench_client.wait_online retry, vLLM recycle outliers, --serving-check=local default (ADR-117)."
   ],
   "constraints": [
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
@@ -325,7 +325,7 @@
     {
       "path": "docs/plan/25-production-admission.md",
       "claim": "2026-11-27 PROPOSED plan 25: production admission targets P1-P8, failure modes from code facts, design D1-D6 (versioned PL/pgSQL function with server-side checks and per-statement snapshots, DB timeouts, liveness pool and shedding, per-app poller, hot-row hygiene, non-burstable DB), proof tests C1-C4/F1-F5/L1-L2, ordered work items.",
-      "sha256": "332265b5e5e5920baa250030162e08553231ec07a13c17c351ddb25ef683f33e"
+      "sha256": "f15fd378db0a87f96bfe076e5e1952dc72e36d0d5845bf719da4ec473e0f6ec0"
     },
     {
       "path": "docs/verification/plan25-harness-baseline-20261127.md",
@@ -350,7 +350,7 @@
     {
       "path": "docs/plan/26-developer-journey.md",
       "claim": "Plan 26 MVP readiness: section 0 assessment and tracks M1-M5 (user 2026-11-28); M1 = developer journey J1-J9, J1 done locally.",
-      "sha256": "26f79ed8e5c8b67c6217d831c28160bef2db9895d5881ae782fe53c8ee6e2f6a"
+      "sha256": "0358c6e6f0513e8e82a8afb056a2e7961e2f555843641797a57ab8ca88e27c2b"
     },
     {
       "path": "docs/verification/plan26-j1-installer-20261128.md",
@@ -360,7 +360,7 @@
     {
       "path": "docs/plan/18-platform-blueprint.md",
       "claim": "2026-11-28: CORE-03f and STAGE-02 checked from hosted evidence; hosted slices for CORE-06c, CORE-05d, OPS-09, OPS-06, PROV-08, STAGE-03 progress; CLI-03 J1 slice.",
-      "sha256": "75d2621475c067ba7d4f1f59f0db85f69fb52c24374fb4fbe5a2228a262d2df8"
+      "sha256": "19cb8c6856071e53ff48402ca8e446e89fcc1aae78f62cdf56493b8c938a3369"
     },
     {
       "path": "docs/verification/plan26-j2-no-flags-20261128.md",
@@ -406,6 +406,31 @@
       "path": "docs/verification/plan26-j7-prep-20261129.md",
       "claim": "2026-11-29 local: stack.py rehearse (registry, download origin, rehearsal.env) and the sema-app run busy-8080 fix; install/doctor/init/run/client.sh verified, sign-in steps not.",
       "sha256": "73f38746ca8cbb7e8796d17ed7cdcab879c61cc5a725738c61725605cf28dbac"
+    },
+    {
+      "path": "docs/verification/plan26-m2-admission-baseline-20261129.md",
+      "claim": "2026-11-29 local: quota waiters keep arrival order (quotaRoom in behindWaiters), 20/20; appdir -race on PG17 pass; per-pass BaselineWait recorded and exposed.",
+      "sha256": "7f598ab296a2dc29a6df3e2fa6fca2c96b2fc47c9a3ffe4cf13d901adfca0dd0"
+    },
+    {
+      "path": "docs/verification/plan26-m2-worker-kill-analysis-20261129.md",
+      "claim": "2026-11-29: Q-008 worker-kill analysis (both saved runs: losses admitted to the victim after the kill request, cut together) and the user-approved RS-01 judgement; 5 harness tests pass.",
+      "sha256": "63a06b83995dcc6063443d4c13fc07b38ebde76f6a63124140deaf57d3f53654"
+    },
+    {
+      "path": "docs/verification/plan25-d3-overload-20261129.md",
+      "claim": "2026-11-29 local: plan 25 D3 built; F5 enforced pass (p99 43 ms, flat ~2.7k tx/s); FOR KEY SHARE ends renewal starvation and L1 self-fencing seen on HEAD; limiter costs no throughput (K=8 vs 10).",
+      "sha256": "61a8ec7a500514f0552a3a3ceaa6ae86524ca120acdf4c76d7b593fe93e2546b"
+    },
+    {
+      "path": "docs/verification/plan26-m3-kms-secrets-20261129.md",
+      "claim": "2026-11-29 local: KMS envelope secret versions (fake KMS enforcing context), API + delivery + staging boot plumbing, terraform validate; no real KMS call.",
+      "sha256": "c1c12d07f517d3e370c76a9f65c7319339ca5c3f6cc89df9046133dc79a6a1df"
+    },
+    {
+      "path": "docs/adr/0119-kms-envelope-secret-versions.md",
+      "claim": "ADR-119 proposed 2026-11-29: KMS envelope encryption for organization secret versions.",
+      "sha256": "50ba96fba0c0ac6635e8e2d1f87b4a74350ebd352a328d52118ca9e47eaf5429"
     }
   ]
 }
