@@ -24,7 +24,10 @@
     "User 2026-11-27: run each paid/stack step in a Claude Terminal-panel tab so the user can watch it (it also gives the suite its TTY). Keep the Mac awake: the artifact upload runs from the Mac (~22 min per deploy); sleep killed one upload.",
     "The operator Mac's network once SNI-filtered *.tryproxima.xyz (TLS answered with 0xff bytes); symptom 'API answered in plain text / RECORD_LAYER_FAILURE'. Check with openssl s_client -servername before suspecting AWS.",
     "Asset pack built-source provenance: hold the pack's pinned sources (dist/bench-phase2-20261127/hold-sources.sh hold) for any freeze/run/rerun, restore after; never edit pins.",
-    "User 2026-11-27: the platform must stay modality-agnostic - realtime voice, interactive world models, later robotics control. No payload reading or modality switches in platform code; benchmarks cover traffic shapes (conversational, generative stream, control loop), not just voice (plan 24 section 7)."
+    "User 2026-11-27: the platform must stay modality-agnostic - realtime voice, interactive world models, later robotics control. No payload reading or modality switches in platform code; benchmarks cover traffic shapes (conversational, generative stream, control loop), not just voice (plan 24 section 7).",
+    "User 2026-11-28: MVP order is Plan 26 section 0 (M1 developer journey first, then M2 reliability, M3 security, M4 time to live endpoint, M5 real model). Make onboarding as simple as Reactor and Modal: one-line install, few commands, sensible defaults, no flags, one deploy that builds, pushes, uploads and waits.",
+    "User 2026-11-28: the user is the stand-in tester for the journey (J7). A stand-in run finds rough edges but is not independent evidence; BASE-04 and REL-06 stay open until someone who did not build the platform runs it (J9).",
+    "User 2026-11-28: ADR-118 (platform-run registry) accepted. Builds go into per-app ECR repositories with short-lived push credentials; the deploy-time cross-organization repository check is a required safety property."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
