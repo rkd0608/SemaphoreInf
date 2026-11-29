@@ -133,7 +133,7 @@ then R7 on Nebius L40S. Everything below serves that.
 
 ## Q-008 — Decide worker-kill session-loss semantics
 
-- status: queued
+- status: done (user decision 2026-11-29)
 - approval: human
 - risk: medium
 - scope: decision record and `infra/localstack/resilience.py`; no runtime change until
@@ -142,8 +142,11 @@ then R7 on Nebius L40S. Everything below serves that.
   sessions are acceptable, and distinguishes in-flight from post-fault losses. The RS-01
   check encodes that decision: either it reports the in-flight count separately, or a fix
   is scoped with its own acceptance. The user approves before any code change.
-- evidence:
-- result:
+- evidence: docs/verification/plan26-m2-worker-kill-analysis-20261129.md
+- result: In-flight losses on an abruptly lost worker are accepted (explicit end, billed to it).
+  RS-01 now buckets from when the victim stopped serving, reports in-flight losses separately,
+  and fails on any loss off the victim, unsettled, billed past its end, or requested after the
+  stop. Harness only; not yet run against a stack.
 
 ## Q-009 — Narrow the Nebius controller service account and remove the standing SG rule
 

@@ -116,6 +116,7 @@ type EngineSupervisor struct {
 	done        chan struct{}
 	baseline    map[string]int
 	residue     map[string]int // used minus baseline per GPU at the last accepted release
+	lastWait    *BaselineWait  // how the last baseline wait went (M2: device_baseline timing)
 	restarts    int
 	afterStop   func() // test seam: the fake device releases memory when the process exits
 	pendingStop bool
@@ -184,7 +185,7 @@ func (s *EngineSupervisor) restart(ctx context.Context, prepare func(context.Con
 		return err
 	}
 	observe(ctx, appcontrol.RecycleBaseline)
-	if err := s.awaitBaseline(ctx); err != nil {
+	if err := s.awaitBaselineObserved(ctx, func() { observe(ctx, appcontrol.RecycleProcesses) }); err != nil {
 		return err
 	}
 	if prepare != nil {
@@ -353,17 +354,67 @@ func (s *EngineSupervisor) finishStop(ctx context.Context) error {
 	return nil
 }
 
+// BaselineWait is how one wait for the device's idle baseline went, so the recycle's
+// device_baseline step can be split into sampling cost, memory release and process exit
+// (Plan 26 M2: a ~4.5 s device_baseline on a CPU-light echo app was unexplained).
+type BaselineWait struct {
+	// Passes is how many samples it took, including the accepting one.
+	Passes int `json:"passes"`
+	// MemoryPasses: passes where device memory was still above baseline plus tolerance (or
+	// the sample failed). ProcessPasses: memory was back but compute processes remained.
+	MemoryPasses  int `json:"memory_passes"`
+	ProcessPasses int `json:"process_passes"`
+	// SampleMs and ProcessListMs are the total time spent in the memory sampler and the
+	// process lister; the rest of TotalMs is polling sleep.
+	SampleMs      float64 `json:"sample_ms"`
+	ProcessListMs float64 `json:"process_list_ms"`
+	TotalMs       float64 `json:"total_ms"`
+	PollMs        float64 `json:"poll_ms"`
+	Accepted      bool    `json:"accepted"`
+}
+
+func msSince(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }
+
 func (s *EngineSupervisor) awaitBaseline(ctx context.Context) error {
-	deadline := time.Now().Add(time.Duration(s.Launch.BaselineWaitS) * time.Second)
+	return s.awaitBaselineObserved(ctx, nil)
+}
+
+// awaitBaselineObserved also calls memoryBack once, on the first pass where device memory is
+// at baseline, when compute processes are listed too; the wait then lasts until they are gone.
+func (s *EngineSupervisor) awaitBaselineObserved(ctx context.Context, memoryBack func()) error {
+	began := time.Now()
+	wait := &BaselineWait{PollMs: float64(s.poll().Microseconds()) / 1000}
+	defer func() {
+		wait.TotalMs = msSince(began)
+		s.lastWait = wait
+	}()
+	deadline := began.Add(time.Duration(s.Launch.BaselineWaitS) * time.Second)
 	for {
+		wait.Passes++
+		sampled := time.Now()
 		used, err := s.Sample(ctx, s.Launch.GPUs)
+		wait.SampleMs += msSince(sampled)
 		memoryOK := err == nil && s.atBaseline(used)
 		var procs map[string]int
 		var procErr error
 		if memoryOK && s.Processes != nil {
+			if memoryBack != nil {
+				memoryBack()
+				memoryBack = nil
+			}
+			listed := time.Now()
 			procs, procErr = s.Processes(ctx, s.Launch.GPUs)
+			wait.ProcessListMs += msSince(listed)
 		}
-		if memoryOK && procErr == nil && noComputeProcesses(procs, s.Launch.GPUs, s.Processes != nil) {
+		released := memoryOK && procErr == nil && noComputeProcesses(procs, s.Launch.GPUs, s.Processes != nil)
+		switch {
+		case !memoryOK:
+			wait.MemoryPasses++
+		case !released:
+			wait.ProcessPasses++
+		}
+		if released {
+			wait.Accepted = true
 			s.residue = make(map[string]int, len(s.Launch.GPUs))
 			for _, gpu := range s.Launch.GPUs {
 				s.residue[gpu] = used[gpu] - s.baseline[gpu]
@@ -506,6 +557,17 @@ func (s *EngineSupervisor) LastResidue() map[string]int {
 		out[gpu] = mib
 	}
 	return out
+}
+
+// LastBaselineWait reports how the last baseline wait went. Nil before the first wait.
+func (s *EngineSupervisor) LastBaselineWait() *BaselineWait {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastWait == nil {
+		return nil
+	}
+	out := *s.lastWait
+	return &out
 }
 
 // Baseline returns a copy of the recorded idle device memory.

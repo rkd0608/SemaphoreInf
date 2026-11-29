@@ -320,3 +320,31 @@ func TestLaunchTimingsOrderMilestonesFromIntent(t *testing.T) {
 		t.Fatal("a launch was reported without an intent")
 	}
 }
+
+// M2: a GPU worker's recycle reports device_processes after device_baseline, so the device
+// release splits into memory release and compute-process exit in the start record.
+func TestStartTimingsRecycleSplitsTheDeviceRelease(t *testing.T) {
+	if !validRecyclePhase(appcontrol.RecycleProcesses) {
+		t.Fatal("device_processes is not an accepted recycle step")
+	}
+	base := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	starts := startTimings(timelineAt(base,
+		1, timelineState, StateStarting, 0,
+		1, timelinePhase, "application_startup", 0,
+		1, timelineState, StateReady, 10,
+		1, timelineState, StateRecycling, 20,
+		1, timelinePhase, string(appcontrol.RecycleStop), 20,
+		1, timelinePhase, string(appcontrol.RecycleBaseline), 21,
+		1, timelinePhase, string(appcontrol.RecycleProcesses), 24,
+		1, timelinePhase, string(appcontrol.StartupApplication), 26,
+		2, timelineState, StateReady, 31,
+	))
+	if len(starts) != 2 {
+		t.Fatalf("got %d starts: %+v", len(starts), starts)
+	}
+	recycle := starts[1]
+	requireStep(t, recycle, 0, string(appcontrol.RecycleStop), 1)
+	requireStep(t, recycle, 1, string(appcontrol.RecycleBaseline), 3)
+	requireStep(t, recycle, 2, string(appcontrol.RecycleProcesses), 2)
+	requireStep(t, recycle, 3, string(appcontrol.StartupApplication), 5)
+}

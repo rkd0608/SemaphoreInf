@@ -198,7 +198,7 @@ func readEmptyObject(body io.Reader) (int, string) {
 // publicAdmissionError names only platform outcomes, never internal error detail.
 func publicAdmissionError(err error) string {
 	for _, known := range []error{
-		appcontrol.ErrSessionGrant, appcontrol.ErrSessionQuota, appcontrol.ErrQueueFull, appcontrol.ErrUnknownApp,
+		appcontrol.ErrSessionGrant, appcontrol.ErrSessionQuota, appcontrol.ErrQueueFull, appcontrol.ErrOverloaded, appcontrol.ErrUnknownApp,
 		appcontrol.ErrWrongTransport, appcontrol.ErrUnsupportedProtocol, appcontrol.ErrRelayUnavailable,
 		appcontrol.ErrAppPaused, appcontrol.ErrAppSuspended, appcontrol.ErrCapacity,
 		appcontrol.ErrResidentNotDetached, appcontrol.ErrResidentStateLost,

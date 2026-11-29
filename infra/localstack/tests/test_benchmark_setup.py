@@ -1,7 +1,7 @@
 """Plan 24 A1/B1: per-stage session setup and recycle step distributions."""
 
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -66,3 +66,14 @@ def test_instant_refuses_a_non_timestamp():
 ])
 def test_instant_pads_short_fractions(text, micros):
     assert benchmark._instant(text).microsecond == micros
+
+
+def test_recycle_steps_carry_the_split_device_release():
+    """Plan 26 M2: GPU workers report device_processes after device_baseline."""
+    since = datetime(2026, 11, 29, 0, 0, tzinfo=UTC)
+    until = datetime(2026, 11, 29, 1, 0, tzinfo=UTC)
+    split = (("app_stop", 0.4), ("device_baseline", 1.1), ("device_processes", 3.3))
+    starts = {"r1": [_start("2026-11-29T00:10:00Z", steps=split)]}
+    got = benchmark.recycle_steps_s(starts, since=since, until=until)
+    assert got["steps"]["device_baseline"]["max"] == 1.1
+    assert got["steps"]["device_processes"]["max"] == 3.3

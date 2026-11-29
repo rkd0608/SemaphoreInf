@@ -291,3 +291,35 @@ func TestRestartReportsItsStepsInOrder(t *testing.T) {
 		t.Fatalf("restart steps without preparation = %v, want %v", steps, want)
 	}
 }
+
+// M2: a worker that lists compute processes splits the baseline wait: device_baseline lasts
+// until memory is back, device_processes until no compute process remains. It is reported
+// once, even when processes linger for several passes.
+func TestRestartReportsDeviceProcessesOnceWhenProcessesAreListed(t *testing.T) {
+	gpu := &gpuState{used: map[string]int{"0": 4, "1": 4}}
+	s := testSupervisor(t, gpu, okHealth)
+	lists := 0
+	s.Processes = func(context.Context, []string) (map[string]int, error) {
+		lists++
+		if lists%3 != 0 { // two passes with a lingering process per wait
+			return map[string]int{"0": 1, "1": 0}, nil
+		}
+		return map[string]int{"0": 0, "1": 0}, nil
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var steps []appcontrol.StartupPhase
+	observe := func(_ context.Context, step appcontrol.StartupPhase) { steps = append(steps, step) }
+	if err := s.restart(context.Background(), nil, observe); err != nil {
+		t.Fatal(err)
+	}
+	want := []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleBaseline, appcontrol.RecycleProcesses, appcontrol.StartupApplication}
+	if !slices.Equal(steps, want) {
+		t.Fatalf("restart steps = %v, want %v", steps, want)
+	}
+	if w := s.LastBaselineWait(); w == nil || w.ProcessPasses != 2 {
+		t.Fatalf("baseline wait = %+v, want 2 process passes", w)
+	}
+}

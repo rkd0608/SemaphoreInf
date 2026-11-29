@@ -153,12 +153,24 @@ func (f *harnessFixture) processStore(t *testing.T, ctx context.Context, maxConn
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return &Store{pool: pool}
+	// As Open does in production: lease renewal has its own small pool (plan 25 D3).
+	livenessConfig := config.Copy()
+	livenessConfig.MaxConns = livenessConns
+	liveness, err := pgxpool.NewWithConfig(ctx, livenessConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(liveness.Close)
+	return &Store{pool: pool, liveness: liveness}
 }
 
 func (f *harnessFixture) gateway(t *testing.T, ctx context.Context, store *Store, id string, ttl time.Duration) *Gateway {
 	t.Helper()
-	g, err := NewGateway(ctx, GatewayConfig{Store: store, ID: id, TTL: ttl, SessionGrants: true, ScaleReaction: time.Hour})
+	// SEMA_HARNESS_ADMISSION_CONCURRENCY overrides the gateway's admission limit (plan 25 D3),
+	// for an A/B against the default (the pool size minus 2).
+	concurrency, _ := strconv.Atoi(os.Getenv("SEMA_HARNESS_ADMISSION_CONCURRENCY"))
+	g, err := NewGateway(ctx, GatewayConfig{Store: store, ID: id, TTL: ttl, SessionGrants: true, ScaleReaction: time.Hour,
+		AdmissionConcurrency: concurrency})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +414,8 @@ func outcome(err error) string {
 		return "refused_quota"
 	case errors.Is(err, appcontrol.ErrQueueFull):
 		return "refused_queue_full"
+	case errors.Is(err, appcontrol.ErrOverloaded):
+		return "refused_overloaded"
 	case errors.Is(err, appcontrol.ErrSessionGrant):
 		return "refused_grant"
 	case errors.Is(err, ErrFenced):

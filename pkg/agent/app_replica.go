@@ -441,7 +441,7 @@ func (r *AppReplica) ExecutionStatus() map[string]any {
 		return nil
 	}
 	defer r.mu.Unlock()
-	return map[string]any{"restarts": r.supervisor.Restarts(), "idle_baseline_mib": r.supervisor.Baseline(), "release_residue_mib": r.supervisor.LastResidue(), "contained": r.contained}
+	return map[string]any{"restarts": r.supervisor.Restarts(), "idle_baseline_mib": r.supervisor.Baseline(), "release_residue_mib": r.supervisor.LastResidue(), "release_baseline_wait": r.supervisor.LastBaselineWait(), "contained": r.contained}
 }
 
 func (r *AppReplica) Recycle(ctx context.Context) error {

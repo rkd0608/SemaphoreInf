@@ -188,7 +188,8 @@ The [reference clients](../apps/clients/README.md) show a WebSocket exchange and
 browser over WebRTC.
 
 **If no replica is free,** the gateway waits briefly, then refuses with HTTP 503 and
-`Retry-After`. It never puts two sessions into one slot.
+`Retry-After`. It never puts two sessions into one slot. If the gateway itself is overloaded,
+it refuses a new session at once with HTTP 503, `Retry-After` and `gateway overloaded`.
 
 **Closing.** Close codes and reasons sent by either side reach the other side unchanged. When
 the platform ends a session, the client receives:

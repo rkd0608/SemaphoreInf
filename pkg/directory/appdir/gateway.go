@@ -40,7 +40,12 @@ type GatewayConfig struct {
 	ProbeTick time.Duration
 	// Relays sets up the session-scoped WebRTC relay before an attach ticket is returned.
 	Relays WebRTCRelays
-	Logger *slog.Logger
+	// AdmissionConcurrency caps concurrent admission calls to the database (zero: the store's
+	// pool size minus 2). AdmissionQueue bounds the calls waiting for one (zero: 32 per
+	// concurrent call); a new session beyond it is refused as overloaded (plan 25 D3).
+	AdmissionConcurrency int
+	AdmissionQueue       int
+	Logger               *slog.Logger
 }
 
 type gatewaySession struct {
@@ -70,6 +75,7 @@ type Gateway struct {
 	sessions     map[string]*gatewaySession
 	keys         map[string]cachedKey
 	serving      *servingCache
+	admissions   *admissionLimiter
 }
 
 type cachedKey struct {
@@ -124,7 +130,9 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 	if err != nil {
 		return nil, fmt.Errorf("appdir gateway: join: %w", err)
 	}
-	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache()}, nil
+	concurrency, queue := admissionLimits(cfg)
+	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
+		admissions: newAdmissionLimiter(concurrency, queue)}, nil
 }
 
 // Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
@@ -234,7 +242,7 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		remove(waiter)
 	}()
 	var waiterAdded time.Time
-	for {
+	for first := true; ; first = false {
 		if claim != nil {
 			claim.queueUntil = wait.waiterUntil()
 		}
@@ -242,11 +250,23 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		var a Admission
 		err = ErrFenced
 		if ok {
+			var done func()
+			done, err = g.admissions.acquire(ctx, first, wait.slotLimit())
+			if errors.Is(err, errAdmissionSlotTimeout) {
+				if refusal := wait.expired(); refusal != nil {
+					return appcontrol.Lease{}, Member{}, refusal
+				}
+				return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
+			}
+			if err != nil {
+				return appcontrol.Lease{}, Member{}, err
+			}
 			if claim == nil {
 				a, err = g.cfg.Store.admitCurrent(ctx, member, tenant, app, rec.SpecSHA256)
 			} else {
 				a, err = g.cfg.Store.admit(ctx, member, tenant, app, rec.SpecSHA256, true, claim)
 			}
+			done()
 		}
 		if errors.Is(err, appcontrol.ErrSessionQuota) && claim != nil {
 			// A quota frees as soon as one of the organization's own sessions ends, so wait

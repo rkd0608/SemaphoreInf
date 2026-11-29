@@ -69,6 +69,8 @@ func admissionOutcome(err error) string {
 		return "unauthorized"
 	case errors.Is(err, appcontrol.ErrQueueFull):
 		return "queue_full"
+	case errors.Is(err, appcontrol.ErrOverloaded):
+		return "overloaded"
 	case errors.Is(err, appcontrol.ErrSessionQuota):
 		return "session_quota"
 	case errors.Is(err, appcontrol.ErrCapacity):

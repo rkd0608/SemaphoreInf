@@ -1703,9 +1703,78 @@ def worker_kill(run):
     run.end()
     # Usage records the final replica even for a connected session that produced no output.
     run.outcome["fault_failures"] = fault_failures(sessions, run.outcome.get("usage"))
-    settle_checks(run, j, fault_at)
-    after = run.outcome["fault_sessions"].get("after", {})
-    j.expect("sessions requested after the fault are served", set(after) <= {"ok"}, after)
+    # Q-008 (user decision 2026-11-29): sessions live on the lost worker when it stops are lost
+    # by design for a black-box app; they are reported as in flight, not failures. "After the
+    # fault" starts when the worker stopped serving, not when its kill was requested: an
+    # abrupt kill takes seconds, and the gateway rightly admits to a worker that still serves.
+    victim_replicas = {r["replica_id"] for r in fault["replicas"]}
+    acknowledged = datetime.fromisoformat(fault["kill_acknowledged_at"]).timestamp()
+    stopped_at = victim_stopped_at(run.outcome["fault_failures"], victim_replicas, acknowledged)
+    fault["victim_stopped_at"] = utc_stamp(datetime.fromtimestamp(stopped_at, UTC))
+    failures = run.outcome["fault_failures"]
+    verdict = judge_worker_kill(sessions, failures, victim_replicas, stopped_at)
+    run.outcome["fault_in_flight"] = verdict
+    settle_checks(run, j, stopped_at)
+    j.expect(
+        "only sessions live on the lost worker were lost, each settled and billed to its end",
+        not verdict["unexplained"],
+        verdict["unexplained"] or None,
+    )
+    j.expect(
+        "sessions requested after the lost worker stopped serving are served",
+        set(verdict["after"]) <= {"ok"},
+        verdict["after"],
+    )
+
+
+# A lost session's usage may end a little after the client saw the loss: the gateway settles it
+# when it notices. Past this, usage ran on after the session was gone.
+FAULT_USAGE_SLACK_S = 5.0
+
+
+def _stamp(value):
+    """Seconds since the epoch for an RFC 3339 stamp, or None."""
+    return datetime.fromisoformat(value).timestamp() if value else None
+
+
+def victim_stopped_at(failures, victim_replicas, fallback):
+    """When the lost worker stopped serving: its first lost session's end, else the fallback."""
+    ends = [
+        _stamp(f["ended_at"])
+        for f in failures
+        if f.get("usage_replica_id") in victim_replicas and f.get("ended_at")
+    ]
+    return min(ends) if ends else fallback
+
+
+def judge_worker_kill(sessions, failures, victim_replicas, stopped_at):
+    """Split worker-kill losses into in-flight (allowed) and unexplained (a failure).
+
+    A loss is in flight when usage places it on one of the lost worker's replicas, it was
+    settled, and its usage ended within FAULT_USAGE_SLACK_S of the client's loss. Anything else,
+    a loss on a surviving replica, one never settled, or one billed past its end, is unexplained.
+    """
+    in_flight, unexplained = [], []
+    for f in failures:
+        ended, billed = _stamp(f.get("ended_at")), _stamp(f.get("usage_ended_at"))
+        reasons = []
+        if f.get("usage_replica_id") not in victim_replicas:
+            reasons.append("not on the lost worker")
+        if billed is None:
+            reasons.append("never settled")
+        elif ended is not None and billed > ended + FAULT_USAGE_SLACK_S:
+            reasons.append("billed past its end")
+        entry = {"index": f.get("index"), "session_id": f.get("session_id")}
+        if reasons:
+            unexplained.append({**entry, "reasons": reasons})
+        else:
+            in_flight.append(entry)
+    return {
+        "in_flight_lost": len(in_flight),
+        "in_flight": in_flight,
+        "unexplained": unexplained,
+        "after": classify(sessions, stopped_at).get("after", {}),
+    }
 
 
 def fault_failures(sessions, usage=None):

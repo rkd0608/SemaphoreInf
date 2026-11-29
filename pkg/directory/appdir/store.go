@@ -73,9 +73,20 @@ type Usage struct {
 type SweepResult struct{ GatewayLost, ReplicaLost, ReplicasLost int }
 
 // Store wraps the shared pool. It holds no directory state of its own.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// liveness, when set, serves only lease renewal, so a renewal never queues behind
+	// admissions on a busy pool and the member never fences itself under load (plan 25 D3,
+	// P4). Nil uses pool.
+	liveness *pgxpool.Pool
+}
 
-// Open connects and pings.
+// livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one
+// spare while a broken connection is replaced.
+const livenessConns = 2
+
+// Open connects and pings. It also prepares the small lease-renewal pool, which connects
+// only when a member first renews.
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	pool, err := pgpool.New(ctx, dsn)
 	if err != nil {
@@ -85,11 +96,29 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("appdir: ping: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	liveness, err := pgpool.NewSized(ctx, dsn, livenessConns)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("appdir: open liveness pool: %w", err)
+	}
+	return &Store{pool: pool, liveness: liveness}, nil
 }
 
-// Close releases the pool.
-func (s *Store) Close() { s.pool.Close() }
+// Close releases the pools.
+func (s *Store) Close() {
+	s.pool.Close()
+	if s.liveness != nil {
+		s.liveness.Close()
+	}
+}
+
+// renewalPool is the pool lease renewal uses.
+func (s *Store) renewalPool() *pgxpool.Pool {
+	if s.liveness != nil {
+		return s.liveness
+	}
+	return s.pool
+}
 
 // Migrate applies checked-in schema and idempotent backfill statements. Statements end
 // with ';' at line end and never contain ';' or '--' inside literals.
@@ -211,7 +240,7 @@ RETURNING epoch`, id, kind, address, secs(ttl)).Scan(&epoch)
 
 // Renew extends a live lease. A lapsed lease never revives: the caller must rejoin.
 func (s *Store) Renew(ctx context.Context, m Member) error {
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := s.renewalPool().Exec(ctx, `
 UPDATE app_members SET renewed_at = now(), expires_at = now() + make_interval(secs => $3::float8)
 WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch, secs(m.TTL))
 	if err != nil {
@@ -223,11 +252,13 @@ WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch, secs(m.T
 	return nil
 }
 
-// live locks the member row against a concurrent rejoin and checks epoch and lease.
+// live locks the member row against a concurrent rejoin or leave and checks epoch and lease.
+// FOR KEY SHARE conflicts with their FOR UPDATE but not with lease renewal, which only extends
+// the lease (plan 25 D3: renewal must never queue behind admissions).
 func live(ctx context.Context, tx pgx.Tx, m Member) error {
 	var ok bool
 	err := tx.QueryRow(ctx, `
-SELECT epoch=$2 AND expires_at > now() FROM app_members WHERE member_id=$1 FOR SHARE`, m.ID, m.Epoch).Scan(&ok)
+SELECT epoch=$2 AND expires_at > now() FROM app_members WHERE member_id=$1 FOR KEY SHARE`, m.ID, m.Epoch).Scan(&ok)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !ok) {
 		return ErrFenced
 	}
@@ -249,12 +280,25 @@ func (s *Store) inTx(ctx context.Context, m Member, fn func(pgx.Tx) error) error
 	return tx.Commit(ctx)
 }
 
-// Leave expires the member's lease now and sweeps, so a clean stop settles immediately.
+// Leave expires the member's lease now and sweeps, so a clean stop settles immediately. It
+// locks the row FOR UPDATE first, so it waits for the member's in-flight transactions, which
+// hold FOR KEY SHARE and would not otherwise block a non-key update.
 func (s *Store) Leave(ctx context.Context, m Member) error {
-	if _, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM app_members WHERE member_id=$1 AND epoch=$2 FOR UPDATE`, m.ID, m.Epoch); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_members SET expires_at = now() WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch); err != nil {
 		return err
 	}
-	_, err := s.Sweep(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	_, err = s.Sweep(ctx)
 	return err
 }

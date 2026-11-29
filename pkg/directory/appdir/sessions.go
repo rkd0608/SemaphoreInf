@@ -44,9 +44,9 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 		if err != nil {
 			return err
 		}
-		behind := false
+		behind, behindQuota := false, false
 		if claim != nil && !p.quota {
-			if behind, err = p.behindWaiters(ctx, tx); err != nil {
+			if behind, behindQuota, err = p.behindWaiters(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -57,7 +57,7 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 			if err := checkQueueLimit(ctx, tx, tenant, app, claim.hash); err != nil {
 				return err
 			}
-			if p.quota {
+			if p.quota || behindQuota {
 				quotaWait = true
 				return queueGrant(ctx, tx, claim, m, app, waitQuota)
 			}

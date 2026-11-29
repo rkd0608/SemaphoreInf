@@ -306,7 +306,7 @@ Any failure means a fix and a rerun of that test, never a waiver.
 | --- | --- | --- |
 | 1 | **Harness first:** C2 stress test, F5 storm test, L1 delay proxy, all run against today's Go admission | **Done 2026-11-27** ([baseline](../verification/plan25-harness-baseline-20261127.md)): no self-fence locally; convoy, quota cap and P6 found |
 | 1b | **D0 convoy fix** (locked rows ≠ no capacity; FIFO only when scarce) | **Built 2026-11-27** ([evidence](../verification/plan25-d0-convoy-fix-20261127.md)): convoy gone (L1 waiting-while-free 0% in every cell, 2 × 32 at 16 clients 9 → 372/s), P1/P2 hold. Open gates: C2 free-slot idle time waits on D4 wake-up; 2 × 32 reaches 75–77% of 32 × 2, which waits on D1's shorter row hold |
-| 2 | D3 liveness pool + admission concurrency limit + overload refusal | F5 passes on the Go path |
+| 2 | D3 liveness pool + admission concurrency limit + overload refusal | **Built 2026-11-29** ([evidence](../verification/plan25-d3-overload-20261129.md)): F5 passes enforced (renewal p99 43 ms, load flat at ~2.7k tx/s to 5,000 waiters); admission now takes `FOR KEY SHARE` on the member row, which ended self-fencing under L1 load. Circuit breaker not built |
 | 3 | D2 timeouts (in the Go transaction first: `SET LOCAL`) | F1 passes on the Go path |
 | 4 | D4 wake on `LISTEN/NOTIFY` (Redis pub/sub fallback), per-app poller waking the oldest waiter, slow safety poll | D4 acceptance above; C3 passes |
 | 5 | ADR for D1 (function-based admission, versioning, idempotency key) | User accepts |

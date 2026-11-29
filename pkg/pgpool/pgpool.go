@@ -88,9 +88,18 @@ func Config(dsn string) (*pgxpool.Config, error) {
 // resets the whole pool: when the database went away every idle connection is dead, and
 // pinging them one by one would cost each caller PingTimeout per connection.
 func New(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return NewSized(ctx, dsn, 0)
+}
+
+// NewSized is New with at most maxConns connections when maxConns is positive, for a small
+// dedicated pool such as lease renewal's (plan 25 D3). It opens no connection until used.
+func NewSized(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := Config(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if maxConns > 0 {
+		cfg.MaxConns, cfg.MinConns = maxConns, 0
 	}
 	var (
 		created  atomic.Pointer[pgxpool.Pool]

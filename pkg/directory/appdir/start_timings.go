@@ -231,7 +231,7 @@ func recentStarts(events []ReplicaEvent) []ReplicaStart {
 func validRecyclePhase(phase appcontrol.StartupPhase) bool {
 	switch phase {
 	case appcontrol.StartupArtifacts, appcontrol.RecycleStop, appcontrol.RecycleBaseline,
-		appcontrol.RecycleReplace, appcontrol.StartupApplication:
+		appcontrol.RecycleProcesses, appcontrol.RecycleReplace, appcontrol.StartupApplication:
 		return true
 	}
 	return false

@@ -21,8 +21,11 @@ import (
 // never be taken speculatively.
 
 const (
+	// FOR KEY SHARE, not FOR SHARE (plan 25 D3, 2026-11-29): it still blocks a rejoin, which
+	// locks the row FOR UPDATE, but not lease renewal, a non-key UPDATE that only extends the
+	// lease. With FOR SHARE, a steady stream of admissions starved renewal on the row lock.
 	sqlMemberLive = `
-SELECT epoch=$2 AND expires_at > now() FROM app_members WHERE member_id=$1 FOR SHARE`
+SELECT epoch=$2 AND expires_at > now() FROM app_members WHERE member_id=$1 FOR KEY SHARE`
 	sqlOrgShare = "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR SHARE"
 	sqlRegistry = `
 SELECT spec_sha256 FROM app_registry WHERE app=$1 AND tenant_id=$2 AND state='active' FOR SHARE`
@@ -90,6 +93,8 @@ type admitPrefix struct {
 	quota bool
 	// waitersAhead: live grant waiters for the app that arrived first.
 	waitersAhead int
+	// quotaRoom: sessions the organization's limits still allow, or -1 with no limit.
+	quotaRoom int
 }
 
 // readBatch runs read over a sent batch and always closes it, keeping the first error.
@@ -206,7 +211,23 @@ func (p *admitPrefix) readGrant(br pgx.BatchResults, claim *grantClaim) error {
 		return err
 	}
 	p.quota = (orgLimit > 0 && orgHeld >= orgLimit) || (appLimit > 0 && appHeld >= appLimit)
+	p.quotaRoom = quotaRoom(orgLimit, orgHeld, appLimit, appHeld)
 	return br.QueryRow().Scan(&p.waitersAhead)
+}
+
+// quotaRoom is how many more sessions the organization and app limits allow (a limit of 0 is
+// no limit), or -1 when neither is set.
+func quotaRoom(orgLimit, orgHeld, appLimit, appHeld int) int {
+	room := -1
+	for _, l := range [][2]int{{orgLimit, orgHeld}, {appLimit, appHeld}} {
+		if l[0] <= 0 {
+			continue
+		}
+		if left := max(l[0]-l[1], 0); room < 0 || left < room {
+			room = left
+		}
+	}
+	return room
 }
 
 // sqlFreeSlots counts unheld slots on admittable replicas, without locks. The filter and
@@ -218,18 +239,24 @@ JOIN app_members ag ON ag.member_id = r.agent_id AND ag.epoch = r.agent_epoch AN
 WHERE r.app=$1 AND r.spec_sha256=$2 AND r.state='ready' AND r.held < r.capacity AND ` + replicaAdmittable
 
 // behindWaiters decides first come, first served (plan 25 D0): a new arrival waits behind
-// older waiters only while capacity is scarce, that is, when the free slots do not exceed the
-// waiters ahead. With more free slots than waiters, every waiter can still be served, so taking
-// one does not overtake anybody.
-func (p *admitPrefix) behindWaiters(ctx context.Context, tx pgx.Tx) (bool, error) {
+// older waiters only while admission is scarce, that is, when the places left do not exceed the
+// waiters ahead. With more places than waiters, every waiter can still be served, so taking one
+// does not overtake anybody. The places left are the free slots, and also the organization's
+// quota room: with two free slots but room for one more session, the one place belongs to the
+// oldest waiter (M2, 2026-11-29). byQuota says the quota, not capacity, is what is scarce, so
+// the wait is not counted as demand for workers.
+func (p *admitPrefix) behindWaiters(ctx context.Context, tx pgx.Tx) (behind, byQuota bool, err error) {
 	if p.waitersAhead == 0 {
-		return false, nil
+		return false, false, nil
+	}
+	if p.quotaRoom >= 0 && p.quotaRoom <= p.waitersAhead {
+		return true, true, nil
 	}
 	var free int
 	if err := tx.QueryRow(ctx, sqlFreeSlots+p.filter, p.args...).Scan(&free); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return free <= p.waitersAhead, nil
+	return free <= p.waitersAhead, false, nil
 }
 
 // replicaPickLockTimeout bounds the waiting pick: an admitter holds a replica row only from

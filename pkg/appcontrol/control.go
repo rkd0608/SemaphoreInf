@@ -26,6 +26,9 @@ var (
 	ErrUnsupportedProtocol = errors.New("app transport not implemented by this gateway")
 	ErrSessionGrant        = errors.New("invalid or unavailable session grant")
 	ErrSessionQuota        = errors.New("session quota reached")
+	// ErrOverloaded: the gateway sheds a new admission because its admission queue is full
+	// (plan 25 D3). Nothing was admitted or queued; retry after the Retry-After delay.
+	ErrOverloaded = errors.New("gateway overloaded")
 )
 
 type Replica interface {
