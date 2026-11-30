@@ -24,6 +24,12 @@
     ],
     "combined_dispatcher_implemented": false,
     "local_rehearsal_dispatcher": "infra/localstack/plan28_campaign.py",
+    "staging_slice": {
+      "cases": ["P28-LOAD", "P28-FAULT"],
+      "entrypoint": "infra/localstack/staging_suite.py",
+      "offline_only": true,
+      "receipt_reporter": "infra/localstack/plan28_campaign.py"
+    },
     "maximum_attempts": 1,
     "retry_policy": "one attempt per diagnosis; fresh approval for paid launch",
     "keep_stack_at_every_outcome": true,

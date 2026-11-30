@@ -34,6 +34,9 @@ from ec2_run import Shell, plan_digest, register  # noqa: E402
 from gpu_workers import R7, r7_requirement  # noqa: E402
 from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
+from plan28_campaign import DRAFT as PLAN28_DRAFT  # noqa: E402
+from plan28_campaign import compile_draft  # noqa: E402
+from plan28_staging import validate_staging_pin  # noqa: E402
 from r7_authorization import claim as claim_r7  # noqa: E402
 from r8_observation import R8_WORKLOADS, summarize_lane, validate_lane  # noqa: E402
 from resilience import (  # noqa: E402
@@ -163,11 +166,6 @@ def main():
         help=f"'staging' ({','.join(STAGING)}), a matrix row ({', '.join(ROWS)}) or a list",
     )
     args = parser.parse_args()
-    names = (
-        STAGING
-        if args.workload == "staging"
-        else ROWS.get(args.workload) or args.workload.split(",")
-    )
     if args.teardown_only and not args.attach:
         parser.error("--teardown-only resumes a registered run: use it with --attach")
     if args.resume_provisioning and (not args.attach or args.teardown_only):
@@ -176,6 +174,24 @@ def main():
         not args.attach or args.teardown_only or args.resume_provisioning or not args.work
     ):
         parser.error("--resume-uploads requires the attached R7 work directory")
+    plan = json.loads(args.plan.read_text())
+    draft_slice = "plan28_staging_slice" in plan
+    names = (
+        STAGING
+        if args.workload == "staging"
+        else ROWS.get(args.workload) or args.workload.split(",")
+    )
+    if draft_slice:
+        if args.run or args.attach or args.image_preflight:
+            parser.error("The Plan 28 staging slice is an offline draft")
+        try:
+            pin = compile_draft(PLAN28_DRAFT.read_bytes())["staging_slice_pin"]
+            validate_staging_pin(plan, pin)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if args.workload != "staging" and names != pin["workloads"]:
+            parser.error("Select the exact workloads pinned by the Plan 28 draft")
+        names = pin["workloads"]
     if args.attach and args.workload == "staging":
         names = unfinished(args.work)
     if args.teardown_only:
@@ -183,7 +199,6 @@ def main():
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}")
-    plan = json.loads(args.plan.read_text())
     if plan.get("kind") != "aws-staging-suite":
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
@@ -228,7 +243,10 @@ def main():
         print(runner.preflight_images())
         return
     if not args.run:
-        print(json.dumps({"valid": True, "plan_sha256": plan_digest(plan), "workloads": names}))
+        report = {"valid": True, "plan_sha256": plan_digest(plan), "workloads": names}
+        if draft_slice:
+            report["launch_ready"] = False
+        print(json.dumps(report))
         return
     if not args.owner or not args.work or not temporary_aws_session():
         parser.error("a live run needs the writer, a new work directory and temporary AWS access")

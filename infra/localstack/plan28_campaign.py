@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
+
 ROOT = Path(__file__).resolve().parents[2]
 DRAFT = ROOT / "docs/plan/28-campaign-draft-20261130.json"
 CASE_PHASES = {
@@ -48,10 +50,12 @@ def compile_draft(raw):
         raise ValueError("Campaign cases must be a list of objects")
     if [(case.get("id"), case.get("phase")) for case in cases] != list(CASE_PHASES.items()):
         raise ValueError("Campaign must include every required case once, in phase order")
+    campaign_sha256 = hashlib.sha256(raw).hexdigest()
     report = {
         "schema_version": 1,
-        "campaign_sha256": hashlib.sha256(raw).hexdigest(),
+        "campaign_sha256": campaign_sha256,
         "launch_ready": False,
+        "staging_slice_pin": staging_pin(campaign_sha256),
         "cases": [],
     }
     for case in cases:
@@ -65,19 +69,27 @@ def compile_draft(raw):
         if case.get("hosted_result") is not None:
             raise ValueError(f"{case['id']} cannot supply hosted results in a draft")
         scope = PREPARED_SCOPE.get(case["id"])
-        report["cases"].append(
-            {
-                "id": case["id"],
-                "phase": case["phase"],
-                "assertions": assertions,
-                "local_rehearsal": (
-                    {"status": "pending", "adapter": "prepared-cpu", "scope": scope}
-                    if scope
-                    else {"status": "blocked", "reason": "No local adapter is wired for this case"}
-                ),
-                "hosted": {"status": "blocked", "reason": "Campaign is still a draft"},
+        case_id = case["id"]
+        entry = {
+            "id": case_id,
+            "phase": case["phase"],
+            "assertions": assertions,
+            "local_rehearsal": (
+                {"status": "pending", "adapter": "prepared-cpu", "scope": scope}
+                if scope
+                else {"status": "blocked", "reason": "No local adapter is wired for this case"}
+            ),
+            "hosted": {"status": "blocked", "reason": "Campaign is still a draft"},
+        }
+        if case_id in STAGING_CASES:
+            entry["staging_slice"] = {
+                "workloads": [
+                    {"name": name, "scope": scope, "status": "pending"}
+                    for name, (scope, _) in STAGING_CASES[case_id].items()
+                ],
+                "open_assertions": OPEN_ASSERTIONS[case_id],
             }
-        )
+        report["cases"].append(entry)
     return report
 
 
@@ -170,18 +182,29 @@ def run_prepared(report, out):
 
 
 def main():
-    """Print the draft verdicts or execute the local prepared-worker adapter."""
+    """Print draft verdicts, join a staging receipt or run the prepared-worker adapter."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--draft", type=Path, default=DRAFT)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--run-prepared-cpu",
         type=Path,
         metavar="NEW_RESULTS_DIRECTORY",
         help="Run the local prepared-worker rehearsal and save its campaign report",
     )
+    mode.add_argument(
+        "--staging-result", type=Path, help="Join an existing staging receipt offline"
+    )
+    parser.add_argument("--staging-plan", type=Path, help="Exact frozen plan for --staging-result")
     args = parser.parse_args()
+    if (args.staging_plan is None) != (args.staging_result is None):
+        parser.error("--staging-plan and --staging-result must be supplied together")
     try:
         report = compile_draft(args.draft.read_bytes())
+        if args.staging_result is not None:
+            join_staging_result(
+                report, args.staging_plan.read_bytes(), args.staging_result.read_bytes()
+            )
         if args.run_prepared_cpu is None:
             print(json.dumps(report, indent=2))
             return 0

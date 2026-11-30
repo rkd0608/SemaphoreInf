@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Plan 28 load and fault bindings, 2026-11-30 ET.** The staging entry point
+validates and selects seven existing workloads from an offline campaign draft.
+The reporter binds the suite plan and run, records scoped workload verdicts
+and blocks subsequent credit after unverified release. A frozen simulated
+packet verified order, receipt handling and refusal of the live mode. All
+474 selected Python tests passed with the compiled CLI. Production load,
+fault and cost qualification remain open.
+[Staging workload bindings](../verification/plan28-staging-slice-20261130.md).
+
 **Plan 28 local dispatcher and verified Phase 2b baseline, 2026-11-30 ET.**
 The local dispatcher records all 13 campaign cases. Its prepared CPU adapter
 passed four scoped delivery, session, recycle and readiness assertions from a
