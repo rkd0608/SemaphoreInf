@@ -59,9 +59,10 @@ func objectPrefix(org, app, id string) (string, error) {
 }
 
 type objectReceipt struct {
-	Prefix   string     `json:"prefix"`
-	Versions []string   `json:"versions,omitempty"`
-	Parts    [][]string `json:"parts,omitempty"`
+	PublishedAt time.Time  `json:"published_at,omitempty"`
+	Prefix      string     `json:"prefix"`
+	Versions    []string   `json:"versions,omitempty"`
+	Parts       [][]string `json:"parts,omitempty"`
 	// Layout "blobs" means each file's parts live in the organization's content-addressed blobs
 	// (placement copies, ADR-112); the keys derive from the file's SHA-256, never from the receipt.
 	Layout string `json:"layout,omitempty"`
@@ -100,6 +101,9 @@ func (s *ObjectStore) Complete(ctx context.Context, org, app string, manifest ap
 }
 
 func (s *ObjectStore) publishReceipt(ctx context.Context, receipt objectReceipt, manifest appspec.ArtifactManifest) error {
+	if receipt.PublishedAt.IsZero() {
+		receipt.PublishedAt = time.Now().UTC()
+	}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return err

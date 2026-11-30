@@ -18,6 +18,8 @@ type Generator struct {
 	SendSamples        int      `json:"send_samples"`
 	MissedSendTicks    int      `json:"missed_send_ticks"`
 	SkippedArrivals    int      `json:"skipped_arrivals"`
+	ArrivalSamples     int      `json:"arrival_samples"`
+	ArrivalLatenessP99 float64  `json:"arrival_lateness_p99_ms"`
 	GeneratorBound     bool     `json:"generator_bound"`
 	BrowserCPUIncluded bool     `json:"browser_cpu_included,omitempty"`
 }
@@ -33,7 +35,11 @@ func (h *lateness) record(delay time.Duration, count int) {
 func generatorStats(results []Result, cpu *float64) Generator {
 	s := Generator{CPUPercent: cpu}
 	var sends lateness
+	var arrivals []float64
 	for _, r := range results {
+		if r.ArrivalLatenessMS != nil {
+			arrivals = append(arrivals, *r.ArrivalLatenessMS)
+		}
 		if r.Outcome == OutcomeGeneratorLimited {
 			s.SkippedArrivals++
 		}
@@ -53,7 +59,8 @@ func generatorStats(results []Result, cpu *float64) Generator {
 			break
 		}
 	}
-	s.GeneratorBound = s.SkippedArrivals > 0 || s.SendLatenessP99 > 10 || (cpu != nil && *cpu > 70)
+	s.ArrivalSamples, s.ArrivalLatenessP99 = len(arrivals), percentile(arrivals, .99)
+	s.GeneratorBound = s.SkippedArrivals > 0 || s.SendLatenessP99 > 10 || s.ArrivalLatenessP99 > 10 || (cpu != nil && *cpu > 70)
 	return s
 }
 
@@ -90,13 +97,14 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 	results := make([][]Result, len(plans))
 	slots := make(chan struct{}, w.Concurrency)
 	var workers sync.WaitGroup
+	openLoop := w.Profile != nil || w.Arrivals != nil
 	for index, plan := range plans {
 		at := time.Now()
-		if w.Profile != nil {
+		if openLoop {
 			at = start.Add(plan.offset)
 		}
 		r := Result{Index: index, Attempt: 1, ScheduledAt: at, PlannedSeconds: plan.duration.Seconds(), AttachDelayMS: plan.attachDelayMS}
-		if !waitUntil(ctx, at) || !takeGeneratorSlot(ctx, slots, w.Profile != nil) {
+		if !waitUntil(ctx, at) || !takeGeneratorSlot(ctx, slots, openLoop) {
 			outcome, reason := OutcomeGeneratorLimited, "generator concurrency limit"
 			if ctx.Err() != nil {
 				outcome, reason = OutcomeCancelled, "run cancelled before start"
@@ -108,6 +116,10 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 		go func() {
 			defer workers.Done()
 			defer func() { <-slots }()
+			if openLoop {
+				delay := ms(max(time.Since(r.ScheduledAt), 0))
+				r.ArrivalLatenessMS = &delay
+			}
 			runLength := plan.duration
 			if plan.behavior == dropSession {
 				runLength = plan.duration / 2
@@ -130,7 +142,7 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 			replacement.StateLost = replacement.SessionID != "" && replacement.SessionID != first.SessionID
 			results[index] = append(results[index], replacement)
 		}()
-		if w.Profile == nil && w.ArrivalIntervalMS > 0 && index+1 < len(plans) {
+		if !openLoop && w.ArrivalIntervalMS > 0 && index+1 < len(plans) {
 			waitUntil(ctx, time.Now().Add(time.Duration(w.ArrivalIntervalMS)*time.Millisecond))
 		}
 	}

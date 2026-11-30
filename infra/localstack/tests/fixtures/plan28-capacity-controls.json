@@ -1,0 +1,41 @@
+{
+  "base_spec": {
+    "name": "echo",
+    "image": "example.invalid/echo@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "command": ["/echo"],
+    "port": 8080,
+    "path": "/ws",
+    "protocol": "websocket",
+    "health": {"path": "/healthz", "startup_timeout_s": 60},
+    "gpu": {"type": "", "count": 0},
+    "sessions_per_replica": 1,
+    "session": {"idle_timeout_s": 10, "max_duration_s": 1800},
+    "recycle": "restart_after_session",
+    "scaling": {"min_warm": 1, "max_replicas": 2}
+  },
+  "base_workload": {
+    "app": "echo",
+    "gateway_url": "ws://127.0.0.1:9999",
+    "transport": "websocket",
+    "sessions": 1,
+    "concurrency": 4,
+    "session_seconds": 1,
+    "dial_timeout_s": 5,
+    "probe": {
+      "media": [{"text": "echo"}],
+      "cadence_ms": 20,
+      "first_media": {"text_contains": "echo"}
+    }
+  },
+  "base_replicas": 1,
+  "max_simultaneous_gpus": 0,
+  "burst_size": 2,
+  "minimum_wait_samples": 2,
+  "observation_tail_ms": 1000,
+  "expected_cost_components": ["cpu"],
+  "cohorts": [
+    {"name": "short", "duration_ms": 30000, "sessions": 4, "interval_ms": 1000},
+    {"name": "medium", "duration_ms": 180000, "sessions": 4, "interval_ms": 1000},
+    {"name": "long", "duration_ms": 900000, "sessions": 4, "interval_ms": 1000}
+  ]
+}

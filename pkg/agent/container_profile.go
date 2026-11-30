@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -189,13 +187,6 @@ func verifyContainerProfile(c containerInspection, spec appspec.Spec, limits Con
 
 // inspectContainerProfile reads the container's profile from the runtime.
 func (r *AppReplica) inspectContainerProfile(ctx context.Context) (containerInspection, error) {
-	out, err := r.docker(ctx, "inspect", "--type", "container", r.container)
-	if err != nil {
-		return containerInspection{}, fmt.Errorf("app replica: inspect profile: %w", err)
-	}
-	var inspected []containerInspection
-	if err := json.Unmarshal([]byte(out), &inspected); err != nil || len(inspected) != 1 {
-		return containerInspection{}, errors.New("app replica: unreadable container profile")
-	}
-	return inspected[0], nil
+	snapshot, err := r.inspectContainerSnapshot(ctx)
+	return snapshot.profile, err
 }

@@ -87,6 +87,7 @@ type Result struct {
 	ICERelayProtocol  string    `json:"ice_relay_protocol,omitempty"`
 	ExpectUnconnected bool      `json:"expect_unconnected,omitempty"`
 	AttachDelayMS     int       `json:"requested_attach_delay_ms,omitempty"`
+	ArrivalLatenessMS *float64  `json:"arrival_lateness_ms,omitempty"`
 	Timing            *Timing   `json:"timing,omitempty"`
 	// ServerSetupMS is the gateway's Server-Timing setup stages for this session, in
 	// milliseconds, when the gateway answers with them (plan 24 A1).

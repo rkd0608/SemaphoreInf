@@ -30,6 +30,9 @@ import (
 )
 
 func runArtifact(action string, args []string, out io.Writer) error {
+	if action == "import" || action == "import-status" || action == "import-cancel" {
+		return runArtifactImport(action, args, out)
+	}
 	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
 	jsonOutputFlag(flags)
 	org := flags.String("org", "", "organization ID")
@@ -146,7 +149,8 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 		Data  json.RawMessage `json:"data"`
 		Error string          `json:"error"`
 	}
-	if resp.StatusCode != http.StatusOK {
+	acceptedImport := resp.StatusCode == http.StatusAccepted && method == http.MethodPost && path == "" && strings.HasSuffix(api.base, "/artifact-imports")
+	if resp.StatusCode != http.StatusOK && !acceptedImport {
 		failure := cliHTTPError{api: "artifact API", status: resp.StatusCode}
 		if resp.StatusCode == http.StatusConflict && len(raw) <= maxReply && json.Unmarshal(raw, &envelope) == nil {
 			for _, known := range []error{appartifact.ErrUploadIntegrity, appartifact.ErrObjectUploadIntegrity} {

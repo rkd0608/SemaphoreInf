@@ -29,7 +29,7 @@ var cliCommands = []cliCommand{
 	{name: "run", summary: "Build the project and run it on this machine behind a local gateway"},
 	{name: "connect", summary: "Try the deployed app once: send a message or request, print the reply and timings"},
 	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
-	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status"},
+	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status import import-status import-cancel"},
 	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
 	{name: "session", summary: "Manage session access and termination", actions: "grant end"},
 	{name: "org", summary: "Manage organizations and membership", actions: "create list use members rename member-role member-remove transfer-ownership audit archive archive-status"},

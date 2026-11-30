@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-29 ET",
+  "qualification": "CPU/offline contracts only; no actual model, Docker, GPU, live warm-capacity or cost/wait measurements",
+  "sources": {
+    "pkg/loadtest/arrivals.go": "03c37259e0b49efc1162b0e5cfdfa69bb775d8796333c0934c2a4354ddecc8e0",
+    "pkg/loadtest/arrivals_test.go": "a2f55a64e983bd0521120bdf65e5a3fdace28ed174e16857b9d04132101f6400",
+    "pkg/loadtest/profile.go": "4462e6f2fd7e075b7f9c89515e095df15f365d872617d2f12967246352f5b3fa",
+    "pkg/loadtest/workload.go": "7f38f92ca8a02be50e9356b9a14b80d22a722aa6c8ddcc8fca2b9e5e3a6724e3",
+    "pkg/loadtest/schedule.go": "da5058dae6243d8a332ff2b3a8d2ad833ac410e96a6d8d79e98caee55e7d6da2",
+    "pkg/loadtest/report.go": "e4e34b968a511cef1fe3f398176d4b7418fadfc00eae7cd976ea63f730c85ed1",
+    "pkg/loadtest/run.go": "8f595104667036fbb58b47931deb1c6825d57a0d98fd338bfeb614ed38eb31c5",
+    "pkg/loadtest/browser.go": "a04a5569654e033a995ff25254541e842f201afbff4505b2e1a0d0a26cb60609",
+    "cmd/sema-app/load.go": "5b7d2c7c02a04d97ca9d0ad3a8df3de792c516648966c8076e60900d200bd440",
+    "cmd/sema-app/load_plan_test.go": "ce2a1926a785bdba9b0bacf6d3a27050ffcece80f174ee561da25378391cd66f",
+    "infra/localstack/capacity_experiments.py": "0b2bac2f1081aed44a1b27fafc071ba96d7ac78537bd971f7ea14bae7717cc90",
+    "infra/localstack/tests/test_capacity_experiments.py": "57926b384d4aa77d903f4572aa42531bf294e6cb8a459c57d98d1c324be7744e",
+    "infra/localstack/tests/fixtures/plan28-capacity-controls.json": "d85db92b0036eeed4dfad267ec2cfc93eaaa61be212bc8e4dbefcd951586bd7c",
+    "infra/localstack/workloads.py": "1c32e34552eedfd8c02d6101bce6e662c3ecd4b4157c5fd8f594afbbd664ce83",
+    "infra/localstack/tests/test_load_budget.py": "af9e58364dedc2e2369c3a7a324bb8fd9f51bc2db763f622e2428a3b2f1e8551",
+    "infra/localstack/economics.py": "122e5353c6eb448ac08406a106f0e058981ea5a6ffc932e18807a5575c43f72d",
+    "tools/verify_public_import_jobs.sh": "9b29fc3439078d9a8765e9e3d7a7120c9f6a71c8ae36d8c74ed86d598eb1929b"
+  },
+  "go": {
+    "packages": [
+      {
+        "Package": "github.com/semaphoreinf/platform/pkg/loadtest",
+        "Action": "pass",
+        "Elapsed": 1.525
+      },
+      {
+        "Package": "github.com/semaphoreinf/platform/cmd/sema-app",
+        "Action": "pass",
+        "Elapsed": 1.798
+      }
+    ],
+    "passed_tests_and_subtests": [
+      "TestExplicitArrivalValidationAndTransportPlans/profile",
+      "TestExplicitArrivalValidationAndTransportPlans/interval",
+      "TestExplicitArrivalValidationAndTransportPlans/empty",
+      "TestExplicitArrivalValidationAndTransportPlans/negative",
+      "TestExplicitArrivalValidationAndTransportPlans/unordered",
+      "TestExplicitArrivalValidationAndTransportPlans/overflow",
+      "TestExplicitArrivalValidationAndTransportPlans/length",
+      "TestExplicitArrivalValidationAndTransportPlans/missing",
+      "TestExplicitArrivalValidationAndTransportPlans/zero_duration",
+      "TestExplicitArrivalValidationAndTransportPlans/unbounded",
+      "TestExplicitArrivalValidationAndTransportPlans",
+      "TestExplicitArrivalsNeverStretchUnderBackpressure",
+      "TestExplicitArrivalCancellationAndLateness",
+      "TestExplicitArrivalCanonicalHash",
+      "TestExplicitArrivalBrowserReplyRetainsGeneratorEvidence",
+      "TestUsageReconciliationFindsMissingDuplicateAndUnattributed",
+      "TestCostKeepsIdleAndFailedCapacityInTheDenominator",
+      "TestWorkloadIsValidatedAndHashed",
+      "TestUsageReconciliationMatchesRefusalAfterAdmission",
+      "TestSeededPoissonLengthsAndBehaviors",
+      "TestProfileBurstReportsGeneratorLimitsWithoutDialling",
+      "TestScheduleCancellationInterruptsFutureArrival",
+      "TestFailedAndDeniedMinutesUseDifferentInputs",
+      "TestGeneratorThresholdsIncludeMissedTicks",
+      "TestFreshReconnectCannotReuseASettledIdentity",
+      "TestDisconnectedGrantDoesNotLeakInReport",
+      "TestParseServerSetupKeepsOnlyTheGatewaysKnownStages",
+      "TestSummarizeTimingReportsEachSetupStage",
+      "TestStreamingWorkloadIsValidated",
+      "TestLoadExplicitPlanRequiresNoCredentials",
+      "TestLoadExplicitPythonPlanMatchesStrictGoControls"
+    ],
+    "raw_log_sha256": "534a656d9f90fd7d1eaf41f4cbda8711400f5ab5e16b2711dcf7523d0845a09c",
+    "vet_packages": [
+      "./pkg/loadtest",
+      "./cmd/sema-app"
+    ]
+  },
+  "python": {
+    "tests": 55,
+    "failures": 0,
+    "errors": 0,
+    "junit_sha256": "1efd2e42a661c366c8705a66a16af2c8b763fbd0c13726a92f75c6c2a65607fd"
+  },
+  "fixture": {
+    "launch_ready": false,
+    "image": "example.invalid placeholder; not a deployed image",
+    "arms": [
+      {
+        "id": "short-steady-warm0",
+        "pair": "short-steady",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "69ed7d96d153349156842729b2a86f83299d24672ba03af3174968004ddce64b",
+        "workload_sha256": "7417bdc85b9826abfcbfe4072d8628f40f3e972f577dec315fc1571396db5093",
+        "offered_minutes": 2.0,
+        "offered_window_ms": 33000
+      },
+      {
+        "id": "short-steady-warm1",
+        "pair": "short-steady",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "69ed7d96d153349156842729b2a86f83299d24672ba03af3174968004ddce64b",
+        "workload_sha256": "17009ecb8c862a27a3a12c69cda08b21a4980f349c9ddd460444acee35a50c24",
+        "offered_minutes": 2.0,
+        "offered_window_ms": 33000
+      },
+      {
+        "id": "short-burst-warm0",
+        "pair": "short-burst",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "de7003eb8e9e87227441989137cd6813014100fae14cef10d93250ed25588145",
+        "workload_sha256": "2e1aa3aeabd3cc1c6f8b77b5749f2d49e56ae73d381ce30efa0468c136056a38",
+        "offered_minutes": 2.0,
+        "offered_window_ms": 32000
+      },
+      {
+        "id": "short-burst-warm1",
+        "pair": "short-burst",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "de7003eb8e9e87227441989137cd6813014100fae14cef10d93250ed25588145",
+        "workload_sha256": "b7e43da7fcde20b3612c8434e31e634c376cd7ef04ccd94c5968d0824f44c040",
+        "offered_minutes": 2.0,
+        "offered_window_ms": 32000
+      },
+      {
+        "id": "medium-steady-warm0",
+        "pair": "medium-steady",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "1e7c639c78e3465d94f80442891b974bcd90471363a1fdddc51e49848b915516",
+        "workload_sha256": "3816bb2a00d33c90ac91cf39ef61f9a2d1539499b4bf3878b0b8135b74a9de80",
+        "offered_minutes": 12.0,
+        "offered_window_ms": 183000
+      },
+      {
+        "id": "medium-steady-warm1",
+        "pair": "medium-steady",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "1e7c639c78e3465d94f80442891b974bcd90471363a1fdddc51e49848b915516",
+        "workload_sha256": "300e3e094620bcbd98748cd38d5c22304d5dcf699ad18dc2b07f362b26cd2c72",
+        "offered_minutes": 12.0,
+        "offered_window_ms": 183000
+      },
+      {
+        "id": "medium-burst-warm0",
+        "pair": "medium-burst",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "cb32dba46c479b217e091838fa4d797b26257eed346b2ffb6f3b6d605135efea",
+        "workload_sha256": "beba1019d644c59301f1d01d97e55adb5ddd70b60b8e19bcf0cd7a8b4c7d4a0a",
+        "offered_minutes": 12.0,
+        "offered_window_ms": 182000
+      },
+      {
+        "id": "medium-burst-warm1",
+        "pair": "medium-burst",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "cb32dba46c479b217e091838fa4d797b26257eed346b2ffb6f3b6d605135efea",
+        "workload_sha256": "7003b649ee18adbe56e88ffa91cb74d76d1875bad4e22648a570ea6037774333",
+        "offered_minutes": 12.0,
+        "offered_window_ms": 182000
+      },
+      {
+        "id": "long-steady-warm0",
+        "pair": "long-steady",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "06dc3d729ad1aec502012440a7f07ed78cb1b3a220da2ba59305dd9f17108475",
+        "workload_sha256": "c760d5cdb90cadec241b5bc25596841682bea8309efdd58793576cdceba289e3",
+        "offered_minutes": 60.0,
+        "offered_window_ms": 903000
+      },
+      {
+        "id": "long-steady-warm1",
+        "pair": "long-steady",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "06dc3d729ad1aec502012440a7f07ed78cb1b3a220da2ba59305dd9f17108475",
+        "workload_sha256": "d5eea727c888828213833bcd48b707e8cdbae87aa44bd8bd23cb393d26c255a3",
+        "offered_minutes": 60.0,
+        "offered_window_ms": 903000
+      },
+      {
+        "id": "long-burst-warm0",
+        "pair": "long-burst",
+        "extra_warm_floor": 0,
+        "arrival_sha256": "a34173ff9ee890e0525c5eab4c451c8d63fc2fdd7a36a98aad10f157c1ee7065",
+        "workload_sha256": "4d1ed856bc3435721120e805db2e599a5e41f195611c97bb0f84d8982ee40ce7",
+        "offered_minutes": 60.0,
+        "offered_window_ms": 902000
+      },
+      {
+        "id": "long-burst-warm1",
+        "pair": "long-burst",
+        "extra_warm_floor": 1,
+        "arrival_sha256": "a34173ff9ee890e0525c5eab4c451c8d63fc2fdd7a36a98aad10f157c1ee7065",
+        "workload_sha256": "c23c7c04bd33a2b9e5241bfb5bb00a46799264692053285ba96256bc13569792",
+        "offered_minutes": 60.0,
+        "offered_window_ms": 902000
+      }
+    ],
+    "total_offered_minutes": 296.0,
+    "offered_and_tail_minutes_not_campaign_runtime": 74.7,
+    "observed_cost_wait_points": 0,
+    "missing_arm_observations": 12
+  },
+  "remaining": [
+    "collector with generation/readiness/session provenance and clock binding",
+    "real local transport/container lifecycle rehearsal of combined diff",
+    "complete campaign collector and cost inventory",
+    "exact-diff review and fresh worker bake",
+    "costed freeze and fresh paid authorization"
+  ]
+}

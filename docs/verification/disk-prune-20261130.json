@@ -1,0 +1,380 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30 ET",
+  "authorization": "User requested disk pruning of useless data",
+  "method": "APFS/native clonefile copy-on-write consolidation; independent-write probe passed",
+  "free_bytes_before": 2299666432,
+  "clones": [
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-20261127-p2/assets/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-h100-assets-20261126/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795719939658726012
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-l40s-assets-20261127/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261122-c/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795398930459645435
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261123-retry5/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795464606843629240
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-fix/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795489920803021534
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-fix2/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-h100-fast/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-h100/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-l40s-fix/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-retained-20261125/assets/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r8-observation-20261125/assets/gpu/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/nvidia-artifacts/NVIDIA-Linux-x86_64-575.57.08.run",
+      "target": "dist/r7-image-artifacts-a/NVIDIA-Linux-x86_64-575.57.08.run",
+      "bytes": 389558524,
+      "sha256": "2aa701dac180a7b20a6e578cccd901ded8d44e57d60580f08f9d28dd1fffc6f2",
+      "mode": 420,
+      "mtime_ns": 1795397756324333099
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/bench-20261127-p2/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795565905346868792
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/bench-h100-assets-20261126/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795719938102926893
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/bench-l40s-assets-20261127/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795565905346868792
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261122-c/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795398931000257988
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261123-retry5/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795464607820596763
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261124-fix/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795489921782856030
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261124-fix2/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795497069080824634
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261124-h100-fast/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795497069080824634
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261124-h100/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795497069080824634
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-assets-20261124-l40s-fix/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795565905346868792
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r7-retained-20261125/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795565905346868792
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "target": "dist/r8-observation-20261125/assets/gpu/bundles/speaches/hf/hub/models--Systran--faster-distil-whisper-small.en/snapshots/ef77d90526ccd62cde3808ee70626a01e5cf83e4/model.bin",
+      "bytes": 332308257,
+      "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7",
+      "mode": 420,
+      "mtime_ns": 1795565905346868792
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/bench-20261127-p2/assets/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795565906785117110
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/bench-h100-assets-20261126/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795719936952490743
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/bench-l40s-assets-20261127/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795565906785117110
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261122-c/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795398931234292820
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261123-retry5/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795464608278496103
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261124-fix/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795489922483563072
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261124-fix2/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795497069396026982
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261124-h100-fast/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795497069396026982
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261124-h100/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795497069396026982
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-assets-20261124-l40s-fix/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795565906785117110
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r7-retained-20261125/assets/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795565906785117110
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r8-observation-20261125/assets/cpu/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 384,
+      "mtime_ns": 1795360570932840664
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/r8-observation-20261125/assets/gpu/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795565906785117110
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/staging-release-canary-20261125/assets/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 420,
+      "mtime_ns": 1795613269383101420
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/clickhouse.tar",
+      "target": "dist/w0-assets-20261122-r6e/clickhouse.tar",
+      "bytes": 148488704,
+      "sha256": "d9b51976ea8099976a39e9b7417818cdaf06f7ae5c6e7365439f52db000aa081",
+      "mode": 384,
+      "mtime_ns": 1795360570932840664
+    }
+  ],
+  "removed_test_data": [
+    {
+      "path": "/tmp/sema-public-import-verification.R4a199/pg",
+      "allocated_bytes": 63373312,
+      "reason": "completed disposable database; shutdown verified; logs and source/runtime pins retained"
+    },
+    {
+      "path": "/tmp/sema-public-import-verification.ojvtVk/pg",
+      "allocated_bytes": 64028672,
+      "reason": "completed disposable database; shutdown verified; logs and source/runtime pins retained"
+    },
+    {
+      "path": "/tmp/sema-public-import-verification.Vesynn/pg",
+      "allocated_bytes": 41590784,
+      "reason": "completed disposable database; shutdown verified; logs and source/runtime pins retained"
+    }
+  ],
+  "skipped": [],
+  "preserved": "All artifact paths and bytes; sources, model weights, logs/evidence, Terraform/kept-stack state and the active Go cache",
+  "free_bytes_after": 11785568256,
+  "measured_free_bytes_increase": 9485901824,
+  "logical_duplicate_bytes_consolidated": 18461762056,
+  "post_cleanup_full_hash_mode_mtime_verification": true,
+  "rehearsal_failure": {
+    "results": "/tmp/sema-public-import-verification.Vesynn",
+    "exit_code": 1,
+    "stage": "initial object-store PutObject before worker startup",
+    "code": "XMinioStorageFull",
+    "http_status": 507,
+    "postgres_stopped": true,
+    "minio_pid_gone": true,
+    "workers_created": 0,
+    "job_settled": true
+  },
+  "runner_changes": [
+    "scratch-root selection",
+    "prepared-mode free-space budget before service startup",
+    "actual MinIO versioned write/read canary before worker CLI build"
+  ],
+  "verification": {
+    "python_checks": 95,
+    "ruff": "passed",
+    "shell_syntax": "passed",
+    "current_headroom_check": "passed",
+    "live_prepared_rehearsal": "pending"
+  },
+  "runner_source_sha256": {
+    "tools/verify_public_import_jobs.sh": "54a0308f4bcbd05f246ede30493bf6ed5c7b43f149c2b2de7ee13320af318949",
+    "tools/plan28_prepared_cleanup.py": "8f7a7c1cd0f47beffe16764e14589a16f7acd465c04c6c1b6abec2e442afc15b",
+    "tools/tests/test_plan28_prepared_cleanup.py": "67f88907b7e2a17529548c9e418852fb7467eb9ec799f4828de9cdba6b8acc0d"
+  }
+}

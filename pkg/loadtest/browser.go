@@ -309,6 +309,7 @@ func (b *loadBrowser) attempt(ctx context.Context, job browserJob, r Result) Res
 func applyBrowserReply(r Result, reply browserReply) Result {
 	result := reply.Result
 	result.Index, result.Attempt, result.ScheduledAt = r.Index, r.Attempt, r.ScheduledAt
+	result.ArrivalLatenessMS = r.ArrivalLatenessMS
 	result.AttachDelayMS = r.AttachDelayMS
 	result.ReplacementOf = r.ReplacementOf
 	if result.Outcome != OutcomePlannedDrop {

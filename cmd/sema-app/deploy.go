@@ -43,6 +43,7 @@ type deploySteps interface {
 	// buildAndPublish builds and pushes tag; credential nil uses the Docker configuration.
 	buildAndPublish(ctx context.Context, dir, tag string, credential *appregistry.Credential) (image string, proof []byte, err error)
 	uploadArtifacts(ctx context.Context, org, specPath, source string) (artifactID string, err error)
+	importArtifacts(ctx context.Context, org, app string, request appdir.ArtifactImportRequest) (artifactID string, err error)
 	putApp(ctx context.Context, org, app string, spec, proof []byte, artifactID string) (deployedStatus, error)
 	appStatus(ctx context.Context, org, app string) (deployedStatus, error)
 }
@@ -64,6 +65,7 @@ type deployPlan struct {
 	build           bool
 	dockerfile      bool
 	weights         string
+	publicImport    *appdir.ArtifactImportRequest
 	pinnedWeights   int // weight files newly pinned into app.json; 0 when unchanged
 	timeout, poll   time.Duration
 	hasArtifacts    bool
@@ -101,7 +103,23 @@ func loadDeployPlan(dir string, opts deployOptions) (deployPlan, error) {
 		plan.dockerfile = true
 	}
 	plan.build = plan.dockerfile && !opts.noBuild
-	if plan.hasArtifacts {
+	sourcePath := filepath.Join(dir, artifactSourceFile)
+	if _, err := os.Stat(sourcePath); err == nil {
+		if spec.Artifacts == nil {
+			return deployPlan{}, errors.New("artifact-source.json requires a pinned artifact manifest in app.json")
+		}
+		if weights != "" {
+			return deployPlan{}, errors.New("choose artifact-source.json or --weights, not both")
+		}
+		request, err := resolveArtifactSource(sourcePath, *spec.Artifacts)
+		if err != nil {
+			return deployPlan{}, err
+		}
+		plan.publicImport = &request
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return deployPlan{}, err
+	}
+	if plan.hasArtifacts && plan.publicImport == nil {
 		if weights == "" {
 			weights = filepath.Join(dir, weightsDirectory)
 		}
@@ -199,7 +217,15 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 		return deployedStatus{}, err
 	}
 	artifactID := ""
-	if plan.hasArtifacts {
+	if plan.publicImport != nil {
+		say(out, "Importing pinned public artifacts")
+		done := plan.trace.phase("artifact_import")
+		artifactID, err = steps.importArtifacts(ctx, plan.org, plan.name, *plan.publicImport)
+		done(err)
+		if err != nil {
+			return deployedStatus{}, fmt.Errorf("import weights: %w", err)
+		}
+	} else if plan.hasArtifacts {
 		say(out, "Uploading weights from %s (files already uploaded are reused)", plan.weights)
 		done := plan.trace.phase("artifact_upload")
 		artifactID, err = steps.uploadArtifacts(ctx, plan.org, plan.specPath, plan.weights)

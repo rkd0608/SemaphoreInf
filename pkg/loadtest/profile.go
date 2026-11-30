@@ -89,6 +89,12 @@ type sessionPlan struct {
 // Plans are drawn before the run so goroutine scheduling cannot change the workload.
 func (w Workload) plan() []sessionPlan {
 	plans := make([]sessionPlan, w.Sessions)
+	if w.Arrivals != nil {
+		for i, a := range w.Arrivals {
+			plans[i] = sessionPlan{offset: time.Duration(a.OffsetMS) * time.Millisecond, duration: time.Duration(a.DurationMS) * time.Millisecond}
+		}
+		return plans
+	}
 	interval := time.Duration(w.ArrivalIntervalMS) * time.Millisecond
 	fixedLength := time.Duration(w.SessionSeconds * float64(time.Second))
 	p := w.Profile

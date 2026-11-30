@@ -83,6 +83,9 @@ type Workload struct {
 	Probe             Probe    `json:"probe"`
 	Prices            Prices   `json:"prices"`
 	Profile           *Profile `json:"profile,omitempty"`
+	// Arrivals fixes offered work independently of server speed and generator slots.
+	// It is mutually exclusive with profile and the legacy interval/length fields.
+	Arrivals []Arrival `json:"arrivals,omitempty"`
 	// NoEdgeRetry turns off the ADR-095 retry of upgrades refused before any session existed.
 	// It is for comparison runs that reproduce the behaviour before that retry.
 	NoEdgeRetry bool `json:"no_edge_retry,omitempty"`
@@ -107,7 +110,7 @@ func (w Workload) Validate() error {
 		return errors.New("workload: WebSocket requires a ws:// or wss:// gateway_url")
 	case w.Sessions < 1 || w.Sessions > 10000 || w.Concurrency < 1 || w.Concurrency > 1000:
 		return errors.New("workload: sessions 1-10000 and concurrency 1-1000 required")
-	case (w.SessionSeconds < .001 && (w.Profile == nil || w.Profile.Length == nil)) || w.SessionSeconds < 0 ||
+	case (w.SessionSeconds < .001 && w.Arrivals == nil && (w.Profile == nil || w.Profile.Length == nil)) || w.SessionSeconds < 0 ||
 		w.SessionSeconds > 24*3600 || math.IsNaN(w.SessionSeconds) || w.DialTimeoutS < 1 || w.DialTimeoutS > 3600 ||
 		w.ArrivalIntervalMS < 0 || w.ArrivalIntervalMS > 24*3600*1000:
 		return errors.New("workload: positive bounded session_seconds and dial_timeout_s required")
@@ -116,6 +119,11 @@ func (w Workload) Validate() error {
 		return errors.New("workload: probe media and a positive cadence_ms required")
 	case w.Prices.GPUHourUSD < 0 || w.Prices.ControlPlaneHourUSD < 0 || w.MinWarm < 0:
 		return errors.New("workload: prices and min_warm must be non-negative")
+	}
+	if w.Arrivals != nil {
+		if err := w.validateArrivals(); err != nil {
+			return err
+		}
 	}
 	if w.Profile != nil {
 		if err := w.Profile.validate(w); err != nil {

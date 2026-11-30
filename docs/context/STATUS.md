@@ -1,5 +1,101 @@
 # Implementation and evidence snapshot
 
+**Plan 28 full-cost compiler and campaign draft, 2026-11-30 ET.** Frozen quotes
+and independently declared resource intervals now compile into estimated accounting
+records across 12 explicit cost categories. Missing rates, resources or meter coverage
+keep the affected component incomplete; overlapping charges and projected costs presented
+as observed costs are rejected. 118 selected offline Python checks passed. The combined
+campaign draft records 13 coverage rows and unresolved execution adapters, counts,
+prices, runtime and worker-bake pins. It is not executable or ready for paid approval.
+[Implementation and limits](../verification/plan28-cost-inventory-20261130.md).
+
+**Plan 28 prepared CPU lifecycle passed, 2026-11-30 ET.** Operator run `IArW0z`
+passed the actual versioned MinIO probe and compiled Docker worker/gateway/recycle
+fixture, 98 selected Go cases, 56 loadtest cases and 95 Python checks. All 800
+then-current source identities matched. The settled session retained generation 1,
+epoch 4 after the replica reached generation 2; the bounded readiness join passed.
+One allocation/worker PID and owned Docker resources were confirmed clean, local
+services stopped and the job settled. Full warm-hit eligibility, capacity curves,
+GPU timing and hosted qualification remain open.
+[Result and runtime pins](../verification/plan28-prepared-capacity-20261130.md).
+
+**Prepared rehearsal storage failure resolved locally, 2026-11-30 ET.** `Vesynn`
+failed at MinIO's first object write with `XMinioStorageFull`, before any worker started;
+source identities and cleanup were verified. User-authorized copy-on-write consolidation
+and removal of stopped private test databases recovered 8.83 GiB while retaining artifact
+paths/bytes and evidence. Scratch headroom now passes; the runner checks it before startup
+and probes actual versioned storage before worker build. 95 selected Python checks pass.
+The subsequent Docker lifecycle retry passed in `IArW0z`, recorded above.
+[Failure, recovery and runner changes](../verification/plan28-prepared-capacity-20261130.md).
+
+**Plan 28 operator gate passed; CPU lifecycle rehearsal prepared, 2026-11-30 ET.**
+Run `ojvtVk` passed the actual collector SQL case, selected Go races, transport loads
+and 89 Python checks with unchanged source hashes and confirmed cleanup. The next
+opt-in rehearsal hooks real before/after capture and generation joins into the existing
+compiled CPU Docker worker fixture, with independent owned-resource cleanup checks.
+Its source compiles and 94 selected Python checks pass, but actual Docker execution
+was subsequently completed by the operator in `IArW0z`, recorded above.
+[Result and next command](../verification/plan28-prepared-capacity-20261130.md).
+
+**Plan 28 capacity collector, 2026-11-30 ET.** Added an operator-only, bounded,
+read-only database snapshot of admission pins and retained readiness events across worker
+epochs. The capture/join records clock uncertainty, binds native spec digests to offline
+controls, derives the initial floor from a pre-load snapshot and preserves unknown results.
+Focused Go races/vet and 89 Python checks passed. The actual PostgreSQL case compiled but
+skipped here and is included in the operator wrapper. Real transport/container rehearsal
+and complete cost collection remain open; generation readiness is not full warm-hit
+eligibility and that rate remains null.
+[Contract, evidence and next executable gate](../verification/plan28-capacity-collector-20261130.md).
+
+**Plan 28 capacity controls, 2026-11-29 ET.** Explicit open-loop arrivals preserve
+matched offered work across steady/burst and zero/one additional warm-floor arms.
+The offline CLI verifies schedules without credentials or connections. The report
+keeps refusals, missing evidence and unqualified minutes visible, with frozen cost
+inventory checks and conditional admitted-wait distributions. Focused Go races/vet
+and 55 selected Python checks passed; all 12 fixture arms passed strict Go validation.
+Live collection, generation-bound warm-hit evidence and cost/wait measurements remain
+open. No capacity default or paid run was selected.
+[Evidence and runnable fixture](../verification/plan28-capacity-controls-20261129.md).
+
+**Plan 28 R2 inspection consolidation, 2026-11-29 ET.** Replacement preparation now
+uses one fresh container inspection for image, mounts and profile instead of four
+when both artifact and secret mounts are present. A five-sample CPU fixture comparison
+and focused agent race/vet checks passed. GPU checks and artifact hashing remain; real
+Docker/GPU timing is open. The preceding expanded PostgreSQL/CLI/retention rehearsal
+passed in operator run R4a199, with unchanged source and confirmed cleanup.
+[Evidence and limits](../verification/plan28-recycle-inspection-20261129.md).
+
+**Plan 28 retention, selected local rehearsal passed, 2026-11-29 ET.**
+Added bounded terminal-job pruning and redundant upload-chunk cleanup. Shared blobs,
+legacy consumers and uncertain/unfinished data stay. Artifact race tests and vet passed;
+the subsequent operator run R4a199 passed the expiry/pruning and expanded local gate. Retention runs
+separately from import preparation and does not imply a deletion-time SLO.
+[Evidence](../verification/plan28-retention-20261129.md).
+
+**Plan 28 CLI delivery/reuse, 2026-11-29 ET.** Normal deploy now selects a pinned public
+source description or local weights. CLI import/status/cancel commands and job timing IDs
+are built. Ordinary object uploads and public imports reuse verified organization blobs
+across manifests. Focused race tests and vet passed; no hosted speed/cost claim is made.
+Promotion adds storage work and retained chunks; broader local rehearsal and retention
+policy remain open. [Evidence](../verification/plan28-cli-delivery-20261129.md).
+
+**Plan 28 durable imports, selected local gate passed, 2026-11-29 ET.** Migration 0079,
+authenticated job routes and the opt-in CPU runner passed the selected PostgreSQL/race
+regressions, including cancellation, leases, quotas, concurrency, stale completion and
+pre-redeploy imports after repository retirement. Artifact-core SDK fixtures separately
+verify versioned publication and placement copying. The wrapper's postcheck quoting
+error was repaired and the original source inventory rechecked; database cleanup and
+resource settlement are confirmed. Hosted public-source proof, client UX and ordinary
+upload promotion across manifests remain open.
+[Evidence](../verification/plan28-public-import-20261129.md).
+
+**Plan 28 public import core, 2026-11-29 ET.** Local and versioned-object-store preparation primitives fetch
+operator-allowlisted HTTPS files, verify pinned hashes/sizes and reuse verified
+organization blobs on retry. In-memory SDK fixtures passed placement-copy and upload
+completion checks; focused race tests and vet passed. ADR-122 records the job API;
+the subsequent selected durable-job gate is recorded above. Hosted proof remains open.
+[Evidence](../verification/plan28-public-import-20261129.md).
+
 **Plan 28 measurement foundations, 2026-11-29 ET.** Deployment reports now time the CLI phases,
 and a client-side wrapper distinguishes ready from fixture-confirmed useful output. Release
 residue and baseline-wait diagnostics reach the durable starts API and benchmark export with

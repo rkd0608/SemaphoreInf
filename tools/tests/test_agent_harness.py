@@ -729,3 +729,17 @@ def test_stale_claim_fails_without_waiting_for_registration(checkout):
     )
     assert result.returncode == 1
     assert "checkout_or_budget_changed_since_handover" in result.stderr
+
+
+def test_atomic_state_preserves_owner_permissions_under_restrictive_umask(tmp_path):
+    target = tmp_path / "state.json"
+    code = (
+        "import os, pathlib, stat; from tools import agent_harness as h; "
+        "os.umask(0o700); "
+        f"p=pathlib.Path({str(target)!r}); "
+        "h.atomic(p, 'first'); assert p.read_text() == 'first'; "
+        "assert stat.S_IMODE(p.stat().st_mode) == 0o600; "
+        "h.atomic(p, 'second'); assert p.read_text() == 'second'; "
+        "assert stat.S_IMODE(p.stat().st_mode) == 0o600"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

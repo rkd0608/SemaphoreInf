@@ -87,4 +87,5 @@ No provider price, bill or production savings is established by these tests.
 
 The initial sandboxed Python run could not bind loopback sockets. The rerun with local socket
 access passed. Temporary services stopped and the Docker test inventory was empty after cleanup.
-Changes remain uncommitted under the user's instruction.
+The user subsequently authorized commit and push. Engineering commit fde52ec is on main and
+the checkpoint branch.

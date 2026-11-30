@@ -53,6 +53,24 @@ def test_the_budget_covers_the_plan_and_never_shrinks_below_an_hour():
     assert budget < 4 * 3600  # still inside the suite's wall clock
 
 
+def test_explicit_schedule_budget_does_not_stretch_to_generator_slots():
+    assert (
+        workloads.planned_load_seconds(
+            sessions=3,
+            concurrency=1,
+            session_seconds=0,
+            arrivals=[
+                {"offset_ms": 0, "duration_ms": 30000},
+                {"offset_ms": 0, "duration_ms": 180000},
+                {"offset_ms": 2000, "duration_ms": 900000},
+            ],
+        )
+        == 902
+    )
+    with pytest.raises(ValueError, match="one entry"):
+        workloads.planned_load_seconds(sessions=3, concurrency=1, session_seconds=0, arrivals=[])
+
+
 def test_an_overrun_is_stopped_gracefully_and_reported_as_such(tmp_path):
     # A stand-in for the load generator: on SIGTERM it writes its report and exits.
     script = tmp_path / "gen.py"

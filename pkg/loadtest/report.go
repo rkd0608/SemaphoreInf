@@ -88,6 +88,7 @@ type Cost struct {
 // Report is the harness output, bound to the exact workload by its hash.
 type Report struct {
 	WorkloadSHA256  string                     `json:"workload_sha256"`
+	ArrivalSHA256   string                     `json:"arrival_sha256,omitempty"`
 	StartedAt       time.Time                  `json:"started_at"`
 	EndedAt         time.Time                  `json:"ended_at"`
 	Summary         Summary                    `json:"summary"`
@@ -121,6 +122,7 @@ func distribution(values []float64) Distribution {
 // Build aggregates results, reconciles usage, and (when allocations are given) estimates cost.
 func Build(w Workload, sha string, start, end time.Time, results []Result, usage []UsageRow, allocations []Allocation) Report {
 	rep := Report{WorkloadSHA256: sha, StartedAt: start, EndedAt: end, Sessions: results, Generator: generatorStats(results, nil)}
+	rep.ArrivalSHA256 = w.ArrivalSHA256()
 	s := Summary{Total: len(results), Failures: map[string]int{}}
 	var firsts, gaps, admission, attach, peerReady, useful, observedGaps []float64
 	connected := map[string]Result{}

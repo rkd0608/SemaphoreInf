@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30 ET",
+  "scope": "offline estimates and combined campaign draft; no provider discovery or paid execution",
+  "sources": [
+    {
+      "path": "infra/localstack/cost_inventory.py",
+      "sha256": "657693e77203285043bce5bf1c717fc49738381676ba716e44771e04808c291a"
+    },
+    {
+      "path": "infra/localstack/tests/test_cost_inventory.py",
+      "sha256": "3282e36ff9b271359d7a61213efae98ffc97c8995aa79fccc95927450d848617"
+    },
+    {
+      "path": "docs/plan/28-campaign-draft-20261130.json",
+      "sha256": "822ba74ca0f89d0b9123160a982166842ea400d57b031992ceda38b7644e72e6"
+    },
+    {
+      "path": "tools/verify_public_import_jobs.sh",
+      "sha256": "b4da33fd8dc7a94764c62060019d97c31f13c1f7829d6e4440b45037f85bf4ad"
+    },
+    {
+      "path": "docs/verification/plan28-cost-inventory-20261130.md",
+      "sha256": "5ef54e9afc389194b700c9f10c60b397b04c8b454ec65b5cc822e24eac6b02e5"
+    }
+  ],
+  "checks": {
+    "selected_python": {
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "118",
+      "time": "3.470",
+      "timestamp": "2026-11-30T08:39:28.706644-05:00",
+      "hostname": "Rakshits-MacBook-Pro-2.local"
+    },
+    "junit_path": "/tmp/sema-plan28-cost-inventory-python.xml",
+    "junit_sha256": "85a176cce29f209b6e53a5618207e4f855a402f406279b7efde1051e8538a3eb",
+    "ruff_format": "pass",
+    "ruff_lint": "pass",
+    "shell_syntax": "pass",
+    "git_diff_whitespace": "pass",
+    "draft_case_ids_and_evidence_paths": "pass"
+  },
+  "prior_operator_gate": {
+    "id": "IArW0z",
+    "record": "docs/verification/plan28-prepared-capacity-20261130.json",
+    "new_cost_sources_not_part_of_prior_run": true
+  },
+  "limits": [
+    "Synthetic test quotes only; current prices, automatic complete provider resource inventory and invoices absent",
+    "Draft has 13 coverage rows but no combined dispatcher or complete execution adapters",
+    "Exact baseline delta, workload counts/pins, topology/caps, duration, hosted bake and retained costs unresolved",
+    "CPU prepared lifecycle does not qualify warm-hit eligibility, GPU timing, capacity curves or all hosted rows"
+  ]
+}

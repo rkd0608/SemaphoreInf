@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "kind": "combined-campaign-draft",
+  "date": "2026-11-30 ET",
+  "launch_ready": false,
+  "baseline": {
+    "result": "docs/verification/bench-phase2b-20261128.md",
+    "exact_build_source_pin": null,
+    "delta_review": "pending exact comparison to the proven build"
+  },
+  "latest_local_gate": {
+    "result": "docs/verification/plan28-prepared-capacity-20261130.md",
+    "run_id": "IArW0z",
+    "source_inventory_sha256": "946ce575ee25f127cdcf6b0749e68abbad16215ee022f1f106b6c76a4f8653b4",
+    "scope": "actual local CPU prepared worker/gateway/session/recycle/collector; not GPU, provider networking, all-in pricing or all product rows"
+  },
+  "execution": {
+    "existing_paid_launcher": "infra/validation/bench_launch.py",
+    "currently_supported_lanes": [
+      "phase1",
+      "phase2"
+    ],
+    "combined_dispatcher_implemented": false,
+    "maximum_attempts": 1,
+    "retry_policy": "one attempt per diagnosis; fresh approval for paid launch",
+    "keep_stack_at_every_outcome": true,
+    "teardown": "only on explicit user instruction",
+    "timing_and_economics_windows": "separate from setup and injected faults"
+  },
+  "workload_freeze": {
+    "candidate_session_seconds": [
+      30,
+      180,
+      900
+    ],
+    "durations_final": false,
+    "sample_counts": null,
+    "workload_pins": null,
+    "topology_pin": null,
+    "max_simultaneous_gpus": null,
+    "expected_runtime_s": null,
+    "worst_runtime_s": null,
+    "retained_duration_s": null
+  },
+  "cost_inventory": {
+    "compiler": "infra/localstack/cost_inventory.py",
+    "required_categories": [
+      "api_controller",
+      "artifact_preparation",
+      "artifact_storage",
+      "artifact_transfer",
+      "database",
+      "gateway",
+      "load_generator",
+      "observability",
+      "retained_resources",
+      "worker_bake",
+      "worker_compute",
+      "worker_storage"
+    ],
+    "supported_units": [
+      "byte",
+      "byte_second",
+      "fixed",
+      "gib_second",
+      "request",
+      "resource_second"
+    ],
+    "quote_cards": [],
+    "resource_meter_inventory": null,
+    "estimate": null,
+    "basis": "estimates from rates and observed intervals, separately reconciled to invoices; reservations are not bills"
+  },
+  "worker_bake": {
+    "fresh_hosted_bake_required": true,
+    "source_pin": null,
+    "image_pin": null,
+    "cost_and_runtime": null,
+    "local_compiled_cpu_binary_is_not_hosted_bake": true
+  },
+  "cases": [
+    {
+      "id": "P28-PF",
+      "phase": "preflight",
+      "assertions": [
+        "exact source/asset provenance",
+        "current capacity/quotas",
+        "disk, certificates and routes",
+        "all-in cost inventory"
+      ],
+      "local_evidence": [
+        "docs/verification/plan28-prepared-capacity-20261130.md"
+      ],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-PRODUCT",
+      "phase": "product_identity",
+      "assertions": [
+        "CLI deploy/connect/status/logs/usage",
+        "try-key expiry and revocation",
+        "console Test tab",
+        "registry ownership/cap",
+        "app delete/archive/repository cleanup",
+        "name reuse history isolation"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-SEC",
+      "phase": "security",
+      "assertions": [
+        "real secret encryption context and denied foreign context",
+        "private worker without public IP/ingress",
+        "allowlisted egress",
+        "link discovery and epoch fencing"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-DELIVERY",
+      "phase": "delivery",
+      "assertions": [
+        "pinned public import and private/local upload",
+        "interruption and safe retry",
+        "cold, unchanged and changed redeploy",
+        "prepared placement content",
+        "invocation-to-useful timing"
+      ],
+      "local_evidence": [
+        "docs/verification/plan28-cli-delivery-20261129.md",
+        "docs/verification/plan28-public-import-20261129.md"
+      ],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-SESSION",
+      "phase": "session_path",
+      "assertions": [
+        "paired direct/platform timing",
+        "dial/link comparison",
+        "readiness and warm-up",
+        "WebSocket/HTTP stream and declared WebRTC cohort"
+      ],
+      "local_evidence": [
+        "docs/verification/plan28-capacity-collector-20261130.md"
+      ],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-RECYCLE",
+      "phase": "recycle",
+      "assertions": [
+        "fresh generation, cleanup phases and release evidence",
+        "artifact/secret/profile integrity",
+        "repeated diagnostic and model recycle samples"
+      ],
+      "local_evidence": [
+        "docs/verification/plan28-recycle-inspection-20261129.md",
+        "docs/verification/plan28-prepared-capacity-20261130.md"
+      ],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-CAPACITY",
+      "phase": "capacity_economics",
+      "assertions": [
+        "zero/one extra floor under a common maximum cap",
+        "short/medium/long steady and burst offered work",
+        "refusals, waits and useful quality",
+        "GPU lifecycle and complete prices",
+        "generation readiness distinct from full warm eligibility"
+      ],
+      "local_evidence": [
+        "docs/verification/plan28-capacity-controls-20261129.md",
+        "docs/verification/plan28-prepared-capacity-20261130.md"
+      ],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-LOAD",
+      "phase": "load",
+      "assertions": [
+        "admission concurrency and overload/timeouts/breaker",
+        "renewal under pressure",
+        "rollout pinning"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-FAULT",
+      "phase": "faults",
+      "assertions": [
+        "gateway/worker/controller loss and restart",
+        "corrected RS-01 worker loss interpretation",
+        "database failover",
+        "ownership/release established before proceeding"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-SOAK",
+      "phase": "sustained_serving",
+      "assertions": [
+        "continuous hour of fixture-qualified useful output",
+        "final release and reuse",
+        "resource/backlog trends over the frozen soak duration"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P28-CLOSE",
+      "phase": "closeout",
+      "assertions": [
+        "per-case verdict including blocked/failed rows",
+        "saved raw observations",
+        "usage and estimated cost reconciliation",
+        "retained inventory/projection",
+        "later provider invoice reconciliation"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P25-D4",
+      "phase": "release_prerequisite",
+      "assertions": [
+        "LISTEN/NOTIFY implementation and qualification or explicit blocked row"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    },
+    {
+      "id": "P25-IDLE-TX",
+      "phase": "release_prerequisite",
+      "assertions": [
+        "service-role idle transaction timeout implementation/applied configuration or explicit blocked row"
+      ],
+      "local_evidence": [],
+      "execution_adapter": null,
+      "sample_count": null,
+      "hosted_result": null
+    }
+  ],
+  "blockers": [
+    "wire combined manifest dispatcher and selected case adapters",
+    "complete missing release prerequisites or preserve explicit blocked rows",
+    "pin exact source delta against the proven Phase 2b build",
+    "freeze executable fixture inputs, topology, counts, GPU cap and phase windows",
+    "collect complete resource meters, fresh quote cards and retained-resource projection",
+    "fresh hosted worker bake source/image/price pins",
+    "full local campaign rehearsal and exact-diff review",
+    "fresh explicit paid authorization"
+  ],
+  "deferred": [
+    "MiniCPM-o Gate A remains paused",
+    "checkpoint/reset research follows this workstream",
+    "capacity defaults await actual cost-versus-waiting results"
+  ]
+}

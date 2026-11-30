@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30 ET",
+  "qualification": "Prepared CPU lifecycle runner compiles; cleanup/evidence oracles passed. Actual Docker/MinIO lifecycle not run in this chat.",
+  "sources": {
+    "pkg/appapi/capacity_lifecycle_test.go": "788f721bb997f9a2853143013b4bde71395ecf60c335304153ec1aca52a8049f",
+    "pkg/appapi/compiled_worker_test.go": "0b41678fea072418c31cd1fcd320fccac72223f51cf506f364c865ec826de799",
+    "pkg/appapi/worker_readiness_test.go": "85f6fac47e0d6d9bbae57be11d7a73c8444f2c0634740f94f8e108db793f97b2",
+    "pkg/appapi/object_artifacts_test.go": "4800c7e71b0f11cfe0ab22963037d555690fa451c492428b68b3672b1e6096c3",
+    "pkg/appapi/hosted_artifact_fixture_test.go": "2c4585f6d568163a8f9c83022a5291f97a02399cc6f8ab40b1272e474f210f14",
+    "tools/verify_public_import_jobs.sh": "3621786b4cc3601b898eb39cdbaadb21983aa7969ccb88e3e811834da88afa23",
+    "tools/plan28_prepared_cleanup.py": "0f94052643237be9eab1c68abcc52089488a98f6259ef72d738ebdb742eb8aa3",
+    "tools/tests/test_plan28_prepared_cleanup.py": "ff500cc1b41123fd64876c42ca454dc0785b9ba1dd594778e87086527d0b5aa2",
+    "infra/localstack/capacity_observations.py": "721e801baf7f4a3a3814e00c3575abadd4e91b822bc18ef0baf0f7584f7c9c1b",
+    "apps/starters/websocket/image-proof.json": "7ba99a51d7e19a509d675bb60929253f563185424a573586aa637630fba4ce72",
+    "go.mod": "996b8134b9b1993357abbffd35675da0404b34bfe27e4567cfc43fa1881c1976",
+    "go.sum": "9b6a70165fdb38fcb683366f91ff5002799d8bb247ef5392f8215e0f6834a079"
+  },
+  "go": {
+    "passed": [
+      "TestCapacityEvidenceOperatorRouteIsBoundedAndPrivate"
+    ],
+    "skipped": [
+      "TestPgHostedArtifactUploadOnMinIO"
+    ],
+    "vet_packages": [
+      "./pkg/appapi"
+    ],
+    "raw_log_sha256": "06e8922776435934d4127b609e63e4d25028fff6250bd80ef54d7a95a7efaec6"
+  },
+  "python": {
+    "tests": 94,
+    "failures": 0,
+    "errors": 0,
+    "junit_sha256": "ea912a9288bf00d83a54bb827908cd2673c3a6767eeea7c5d7551df07afe594e"
+  },
+  "previous_operator_gate": {
+    "results": "/tmp/sema-public-import-verification.ojvtVk",
+    "exit_code": 0,
+    "scope": "pre-rehearsal source: actual PostgreSQL collector, 98 selected Go cases, 56 loadtest cases, 89 Python checks, source match and cleanup"
+  },
+  "next_command": "SEMA_VERIFY_PREPARED_CPU=1 SEMA_VERIFY_GO_CACHE=/tmp/sema-public-import-verification.k87x54/go-cache bash tools/verify_public_import_jobs.sh",
+  "next_gate_completed": true,
+  "compute_authorization_changed": false,
+  "cloud_or_gpu_run": false,
+  "full_warm_hit_eligibility_proved": false,
+  "failed_prepared_attempt": {
+    "results": "/tmp/sema-public-import-verification.Vesynn",
+    "exit_code": 1,
+    "cause": "MinIO initial PutObject returned HTTP 507 XMinioStorageFull",
+    "stage": "before worker creation",
+    "source_match_at_review": true,
+    "workers_created": 0,
+    "postgres_stopped": true,
+    "minio_stopped": true,
+    "job_settled": true,
+    "log_sha256": {
+      "source-before.json": "ccfb074dc230cbcbde3afd3fe3432241b0a68ef3f9e39c4be3c4b08f238946af",
+      "prepared-tests.jsonl": "528376f472f3489bebddcbf4f774591e22196e00cb2b8f7e9b46b27f7a916f0e",
+      "worker-cleanup.json": "c8f73d8457d54b4ee7e2a8ee98812711ca6dfe65a8a474682a548e5c001e4501",
+      "runtime-pins.json": "5fbded8edae2cea20ba861cc0ee4a09b24f780a8ce683da6a29238519b233385",
+      "postgres.log": "f9f58d363053593db2d9bfdbf0782a5b331bfc626edc15b5b8d527854df7ac29",
+      "exit-code": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    }
+  },
+  "storage_recovery": {
+    "report": "docs/verification/disk-prune-20261130.json",
+    "reclaimed_gib": 8.83,
+    "free_gib_after_measurement": 10.98,
+    "artifact_paths_hashes_modes_mtimes_preserved": true,
+    "headroom_check_passed": true,
+    "python_checks": 95,
+    "live_storage_probe_rerun": "pending normal-terminal rehearsal",
+    "storage_guard_disabled": false,
+    "runner_source_sha256": {
+      "tools/verify_public_import_jobs.sh": "54a0308f4bcbd05f246ede30493bf6ed5c7b43f149c2b2de7ee13320af318949",
+      "tools/plan28_prepared_cleanup.py": "8f7a7c1cd0f47beffe16764e14589a16f7acd465c04c6c1b6abec2e442afc15b",
+      "tools/tests/test_plan28_prepared_cleanup.py": "67f88907b7e2a17529548c9e418852fb7467eb9ec799f4828de9cdba6b8acc0d"
+    }
+  },
+  "passed_operator_run": {
+    "results": "/tmp/sema-public-import-verification.IArW0z",
+    "exit_code": 0,
+    "source_files_matched": 800,
+    "storage_probe_passed": true,
+    "prepared_lifecycle_passed": true,
+    "collector_joined_recycle_samples": 1,
+    "session_generation": 1,
+    "post_recycle_generation": 2,
+    "agent_epoch": 4,
+    "worker_allocations_cleanup_checked": 1,
+    "worker_pids_cleanup_checked": 1,
+    "services_stopped": true,
+    "job_settled": true,
+    "selected_go_tests": 98,
+    "load_tests_passed": 56,
+    "optional_external_echo_skipped": 1,
+    "python_checks": 95,
+    "logs_sha256": {
+      "storage-probe.jsonl": "8d584141280a4b0c1e1ae42e2f433890e0eb388cae0d3e896c9caa0c9c014c0d",
+      "prepared-tests.jsonl": "61dc7f67b11c21af799fa9a4acf4d16a2a0a97a3392d53ebfa5be9cd68fc2cac",
+      "tests.jsonl": "74ec660d2bf0998ef64e363316ff52ba0e562e60308bfa290714eb456e84aff2",
+      "loadtests.jsonl": "1c053adbbfd541e9d6c95182332a2bc701a4848def3585d081c86c1f7937361c",
+      "capacity-python.log": "4c9c5b0fa4c30ea452b63428c0e246609d26120f3afd6f93846538f1343ee16c",
+      "collector-rehearsal.json": "1280e9e4e70d43426c6de1e176016fbdcc563c94971e7820ad7fe9d6ca559c87",
+      "worker-cleanup.json": "78c78f92aa1174ed8b2a2034edbfb9f8361f92e417fb6867a74bdc469ecdc842",
+      "runtime-pins.json": "5fbded8edae2cea20ba861cc0ee4a09b24f780a8ce683da6a29238519b233385",
+      "source-before.json": "946ce575ee25f127cdcf6b0749e68abbad16215ee022f1f106b6c76a4f8653b4",
+      "exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+  }
+}

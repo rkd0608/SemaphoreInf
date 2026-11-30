@@ -978,6 +978,7 @@ func (c *preparedReadinessCheck) gatewaySession(db *pgx.Conn, owner, org, app, r
 	}
 	before := instance()
 	c.waitGatewayPath(replicaID, generation)
+	capacityProbe := c.beginCapacityProbe(db, org, app, replicaID)
 	issuer, err := c.store.IssueOrgAppSessionKey(ctx, owner, org, app, "prepared session backend", 600)
 	if err != nil {
 		t.Fatal(err)
@@ -986,7 +987,9 @@ func (c *preparedReadinessCheck) gatewaySession(db *pgx.Conn, owner, org, app, r
 	if err != nil {
 		t.Fatal(err)
 	}
+	requestedAt := time.Now().UTC()
 	conn, session := gw.dialSession(t, ctx, app, grant.Token)
+	admittedAt := time.Now().UTC()
 	requireEcho(t, ctx, conn, "through the gateway")
 	var routed string
 	var state string
@@ -998,6 +1001,7 @@ func (c *preparedReadinessCheck) gatewaySession(db *pgx.Conn, owner, org, app, r
 	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 		t.Fatal(err)
 	}
+	endedAt := time.Now().UTC()
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		var ended bool
@@ -1015,6 +1019,7 @@ WHERE s.session_id=$1`, session).Scan(&ended, &replicaState, &current)
 			}
 			// The recycled generation is admittable only after the gateway probes it again.
 			c.waitGatewayPath(replicaID, generation+1)
+			capacityProbe.finish(session, replicaID, generation, requestedAt, admittedAt, endedAt)
 			c.refusedWithoutIngress(ctx, db, authority, owner, org, app, issuer.Token)
 			return
 		}

@@ -70,6 +70,7 @@ func startCompiledWorker(t *testing.T, ctx context.Context, binary, apiURL, allo
 		"--base-port", strconv.Itoa(w.port), "--ingress-port", strconv.Itoa(w.ingressPort), "--ttl", "5s",
 		"--enroll-stdio", "--identity", "local-test", "--provider-ref", providerRef}
 	w.cmd = exec.CommandContext(ctx, binary, append(args, workerArgs...)...)
+	registerCapacityWorker(t, allocation, 0)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "SEMA_WORKER_ARTIFACT_TOKEN=") {
 			w.cmd.Env = append(w.cmd.Env, kv)
@@ -101,6 +102,7 @@ func startCompiledWorker(t *testing.T, ctx context.Context, binary, apiURL, allo
 		}
 		w.removeDockerResources()
 	})
+	registerCapacityWorker(t, allocation, w.cmd.Process.Pid)
 	return w
 }
 

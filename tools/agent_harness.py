@@ -60,6 +60,9 @@ def atomic(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".handover-")
     try:
+        # mkstemp applies the caller's umask, which can remove even owner bits.
+        # Restore the private owner permissions promised by this state writer.
+        os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w") as stream:
             stream.write(value)
             stream.flush()

@@ -3,8 +3,9 @@
 Status — approach agreed with the user on 2026-11-29. This document specifies the implementation
 sequence and a combined paid validation campaign. Detailed interfaces, workload pins, runtime and
 cost estimates are prepared before the campaign freeze. Measurement foundations for slice 1 are
-built locally. Delivery/cache and cleanup optimizations, complete campaign data collection and
-hosted verification remain open.
+built locally. Public/local artifact reuse and bounded retention, the first inspection cleanup
+improvement and offline slice-4 capacity controls are also built. Complete campaign data collection,
+broader local rehearsal, optimization measurements and hosted verification remain open.
 [Measurement evidence](../verification/plan28-measurements-20261129.md).
 
 This advances Plan 26 M2/M4, Plan 24 B/C and Plan 23 Phase 3. Plan 27 and ADR-120 continue to own
@@ -79,6 +80,18 @@ record a failed transfer, and distinguish a ready container from useful output.
 
 ### D2 — One verified store for both source paths
 
+Local and versioned-object-store preparation cores built 2026-11-29 ET; [ADR-122](../adr/0122-public-artifact-import.md)
+proposes the job interface and trust boundary. [Local evidence](../verification/plan28-public-import-20261129.md).
+In-memory SDK fixtures verify upload completion and placement-copy compatibility.
+Durable jobs and the opt-in CPU runner passed the selected PostgreSQL/race gate,
+including corrected name-reuse and retired-name import paths. Pinned-file/full-commit source descriptions, normal-deploy import waiting and CLI job
+operations are built, as is ordinary-upload cross-manifest blob promotion. Focused
+race tests and vet passed. A first bounded retention implementation is built: job metadata expiry and verified
+redundant-chunk cleanup; artifact tests/vet and the expanded operator SQL/CLI rehearsal passed.
+Shared/orphan blobs are retained pending authoritative reference/expiry policy. Metadata
+discovery, broader local rehearsal and hosted proof remain open.
+[Retention evidence](../verification/plan28-retention-20261129.md). [CLI/cache evidence](../verification/plan28-cli-delivery-20261129.md).
+
 Reuse organization-scoped content-addressed artifacts, manifests, resumable upload and placement
 copies in ADR-112.
 
@@ -130,6 +143,11 @@ failure and cancellation. Reports preserve values and identify incomplete recycl
 
 ### R2 — Reduce measured common overhead
 
+First local change built: consolidate fresh replacement-container inspection while
+preserving image/mount/profile checks. Five-sample before/after CPU fixture and focused
+agent race checks passed. No GPU latency result is claimed.
+[Inspection comparison](../verification/plan28-recycle-inspection-20261129.md).
+
 Use the phase breakdown to remove avoidable sleeps, repeated device queries and repeated
 artifact work. Device verification must still establish the required release before reuse.
 Measure polling changes against both cleanup latency and sampler cost.
@@ -161,6 +179,26 @@ recycling or crossing a revision's ownership boundary.
 Output — cost versus p95 waiting, warm hit rate and refusal rate for each cohort. Choose defaults
 with the user after reviewing those curves. Generic checkpoint/reset research is subsequent work.
 
+**Local progress, 2026-11-29 ET.** Explicit open-loop schedules, paired warm-floor controls,
+an offline CLI validation mode and the cost/wait report foundation are built. Every pair retains
+the same offered work, declared slots, recycle policy and maximum replica cap. Refusals and missing
+evidence remain visible; warm-hit rate is unknown pending a generation/readiness/session join.
+The 12-arm CPU fixture is a schema/behavior check, not a costed campaign or measured result.
+[Controls, reporting contract and evidence](../verification/plan28-capacity-controls-20261129.md).
+
+**Collector progress, 2026-11-30 ET.** An operator-only read-only snapshot and clock-bounded
+session/generation/readiness join are built with native-spec/control binding. Initial floor
+checks can use captured pre-load evidence. Go races/vet and 89 selected Python checks passed;
+the real SQL and transport/container gate remains pending. Full warm-hit eligibility still
+needs slot/lease history; the narrower readiness lead must not replace it.
+[ADR-123](../adr/0123-capacity-observation-boundary.md) and
+[collector evidence / next gate](../verification/plan28-capacity-collector-20261130.md).
+
+The later operator gate `ojvtVk` passed the actual SQL/transport checks with unchanged
+source identities and cleanup. A new opt-in prepared CPU worker rehearsal now captures
+and joins real lifecycle evidence through a recycle; it is implemented but not executed
+in this restricted chat. [Rehearsal scope and command](../verification/plan28-prepared-capacity-20261130.md).
+
 ## 5. Economics work
 
 Extend the existing allocation-price ledger and usage attribution. Preserve original prices,
@@ -180,6 +218,14 @@ Rates and measured intervals produce an estimated report at campaign completion.
 billing produces a reconciliation report with its gap and remaining unattributed line items.
 The reservation ledger records authorization envelopes, and cannot supply billed cost.
 
+2026-11-30 local implementation: `infra/localstack/cost_inventory.py` compiles frozen
+rate cards and resource meters into the existing accounting format. All 12 categories
+must be explicit; nonapplicability needs evidence. A missing rate or incomplete resource
+interval leaves a cost gap. Estimates retain quote/meter provenance, exact rational
+quantities and component-level rounding; observed and projected windows stay distinct.
+Provider inventory collection, actual current quotes and invoice reconciliation remain
+open. [Evidence and usage](../verification/plan28-cost-inventory-20261130.md).
+
 Acceptance — local accounting fixtures reconcile totals, overlapping sessions, failed attempts,
 zero successful minutes and idle periods. The report shows useful minutes/GPU-hour, recycle
 GPU-seconds/session, warm waste, and cost/successful minute for each workload/capacity setting.
@@ -191,7 +237,7 @@ GPU-seconds/session, warm waste, and cost/successful minute for each workload/ca
 | 1 | D1, R1 and economics records. Local foundations built 2026-11-29, including installed-CLI and compiled-worker checks. Exact campaign probes, preparation-phase joins and automatic cost inventory collection remain. |
 | 2 | D2 remote-import ADR and implementation, plus D3's supported placement/cache path. |
 | 3 | R2 common cleanup improvements, with integrity checks and local comparisons. |
-| 4 | R3 experiment controls and deterministic arrival schedules, then cost-versus-waiting reports. |
+| 4 | R3 controls, explicit schedules and offline cost/wait reporting built locally. Live collection, warm-hit provenance and measured curves remain open. |
 | 5 | Finish selected-path Plan 27 local acceptance and campaign plumbing for all accumulated changes. |
 | 6 | Rehearse the complete campaign locally, review the exact source/artifact delta, then prepare the paid freeze and estimate. |
 
@@ -205,6 +251,12 @@ Use one release, one campaign manifest and one staged execution window. Reuse th
 freeze, detached-run and kept-stack workflow. The existing benchmark launcher currently permits
 only fixed phase1/phase2 workload sets. A combined manifest and its validation need implementation
 before this campaign is executable.
+
+The [2026-11-30 combined draft](28-campaign-draft-20261130.json) records 13 coverage
+rows, including Plan 25 D4 and idle-transaction timeouts. It explicitly leaves execution
+adapters, exact cohorts, counts, source delta, topology, bake and prices unresolved and
+sets `launch_ready` false. The selected prepared CPU lifecycle passed in `IArW0z`;
+that does not qualify the complete combined campaign.
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. Include the complete diff since the last proven Phase 2b build.

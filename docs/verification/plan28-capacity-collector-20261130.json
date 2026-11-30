@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30 ET",
+  "qualification": "CPU/offline collector contract and in-process API only; PostgreSQL case skipped; no live transport/container/GPU/cost result",
+  "sources": {
+    "pkg/directory/appdir/capacity_evidence.go": "2e36d45abf70cd89e3cb000bd5247a61a1fa55d23d4b0fa7e2015ed236b3282a",
+    "pkg/directory/appdir/capacity_evidence_test.go": "6fca1171fba404643220aa192ac7d516bc961f3922712a13feb04be143a2f556",
+    "pkg/appapi/capacity_evidence.go": "f5333fd5f9bbc5f2dec1c45592850aab9927838df60c6d250d2ab99238e5691b",
+    "pkg/appapi/capacity_evidence_test.go": "05c2eff522e9552d908c33493dd188805ae7ea8a8adc1c3e875505b90fc75411",
+    "pkg/appapi/server.go": "860e8d5d996494082f1e5b3ed4c90230d2b13e02826e361b4a9ad819bd9327fb",
+    "cmd/sema-app/load.go": "0b0c1f083ab5535c0407f90259b406573b1f57b4dbdc50c62ccd92555b73a952",
+    "cmd/sema-app/load_plan_test.go": "0e46aaf74c0e16996a5dd00f1e9bb465705faf31c9867721c348d7b971721edc",
+    "infra/localstack/capacity_observations.py": "721e801baf7f4a3a3814e00c3575abadd4e91b822bc18ef0baf0f7584f7c9c1b",
+    "infra/localstack/tests/test_capacity_observations.py": "0e1023bfab1f0899d26bb5e27ebb0dd21d1293ff7a3acafe3533c4d7925ca828",
+    "infra/localstack/capacity_experiments.py": "6ffb8b595f9326bdb3bdef7d5858584c710689ff4dec9cbd8c98472ec57c9819",
+    "infra/localstack/tests/test_capacity_experiments.py": "57926b384d4aa77d903f4572aa42531bf294e6cb8a459c57d98d1c324be7744e",
+    "infra/localstack/tests/fixtures/plan28-capacity-controls.json": "d85db92b0036eeed4dfad267ec2cfc93eaaa61be212bc8e4dbefcd951586bd7c",
+    "infra/localstack/economics.py": "122e5353c6eb448ac08406a106f0e058981ea5a6ffc932e18807a5575c43f72d",
+    "infra/localstack/workloads.py": "1c32e34552eedfd8c02d6101bce6e662c3ecd4b4157c5fd8f594afbbd664ce83",
+    "tools/verify_public_import_jobs.sh": "a1deb2665dbbb4bd90700455ed07cca5c3055070074233c0d843df308ee383af",
+    "infra/migrations/0004_app_directory.sql": "dbb460d9935283025744729a911aab78c4375e5a232b91e8c830147c057bbfef",
+    "infra/migrations/0017_app_session_grants.sql": "d0d6cd29277f002b6e712e1c16ba08b328c7352db4bc2b54f81225115741e5c1",
+    "infra/migrations/0035_replica_timeline.sql": "1669d25d64165be73411123c23d8a918a95ecfccca467b7efd4f927814b31df9",
+    "infra/migrations/0077_app_incarnations.sql": "9e0c0e6fe35ee8d49f99b573eae62f6f7d24707846aa40dba578b7c09a067b7e"
+  },
+  "go": {
+    "packages": [
+      {
+        "Package": "github.com/semaphoreinf/platform/pkg/appapi",
+        "Action": "pass",
+        "Elapsed": 1.63
+      },
+      {
+        "Package": "github.com/semaphoreinf/platform/pkg/directory/appdir",
+        "Action": "pass",
+        "Elapsed": 2.011
+      },
+      {
+        "Package": "github.com/semaphoreinf/platform/pkg/loadtest",
+        "Action": "pass",
+        "Elapsed": 2.524
+      },
+      {
+        "Package": "github.com/semaphoreinf/platform/cmd/sema-app",
+        "Action": "pass",
+        "Elapsed": 1.9689999999999999
+      }
+    ],
+    "passed_tests_and_subtests": [
+      "TestCapacityEvidenceOperatorRouteIsBoundedAndPrivate",
+      "TestCapacityEvidenceRejectsUnboundedWindowsBeforeDB",
+      "TestExplicitArrivalValidationAndTransportPlans/interval",
+      "TestExplicitArrivalValidationAndTransportPlans/length",
+      "TestExplicitArrivalValidationAndTransportPlans/empty",
+      "TestExplicitArrivalValidationAndTransportPlans/missing",
+      "TestExplicitArrivalValidationAndTransportPlans/negative",
+      "TestExplicitArrivalValidationAndTransportPlans/unordered",
+      "TestExplicitArrivalValidationAndTransportPlans/overflow",
+      "TestExplicitArrivalValidationAndTransportPlans/profile",
+      "TestExplicitArrivalValidationAndTransportPlans/zero_duration",
+      "TestExplicitArrivalValidationAndTransportPlans/unbounded",
+      "TestExplicitArrivalValidationAndTransportPlans",
+      "TestExplicitArrivalsNeverStretchUnderBackpressure",
+      "TestExplicitArrivalCancellationAndLateness",
+      "TestExplicitArrivalCanonicalHash",
+      "TestExplicitArrivalBrowserReplyRetainsGeneratorEvidence",
+      "TestUsageReconciliationFindsMissingDuplicateAndUnattributed",
+      "TestCostKeepsIdleAndFailedCapacityInTheDenominator",
+      "TestWorkloadIsValidatedAndHashed",
+      "TestUsageReconciliationMatchesRefusalAfterAdmission",
+      "TestSeededPoissonLengthsAndBehaviors",
+      "TestProfileBurstReportsGeneratorLimitsWithoutDialling",
+      "TestScheduleCancellationInterruptsFutureArrival",
+      "TestFailedAndDeniedMinutesUseDifferentInputs",
+      "TestGeneratorThresholdsIncludeMissedTicks",
+      "TestFreshReconnectCannotReuseASettledIdentity",
+      "TestDisconnectedGrantDoesNotLeakInReport",
+      "TestParseServerSetupKeepsOnlyTheGatewaysKnownStages",
+      "TestSummarizeTimingReportsEachSetupStage",
+      "TestStreamingWorkloadIsValidated",
+      "TestLoadExplicitPlanRequiresNoCredentials",
+      "TestLoadExplicitPythonPlanMatchesStrictGoControls"
+    ],
+    "skipped_tests": [
+      "TestPgCapacityEvidenceKeepsAdmissionPinsAndHistoricalEpochs"
+    ],
+    "raw_log_sha256": "11a6edbe6b8823c7297d1faac767aa7d170e0b8bf77e96d0630fe4fee2db9ddb",
+    "vet_packages": [
+      "./pkg/directory/appdir",
+      "./pkg/appapi",
+      "./pkg/loadtest",
+      "./cmd/sema-app"
+    ]
+  },
+  "python": {
+    "tests": 89,
+    "failures": 0,
+    "errors": 0,
+    "junit_sha256": "19ced2058d9796f726993b8f32fa2884ec3ffdb4ddbedf3a4b3f89dcf911ab58"
+  },
+  "readiness_metric": "selected generation admittable transition before/after clock-bounded client request; unknown when evidence is missing or ambiguous",
+  "warm_hit_rate": null,
+  "warm_hit_limit": "continuous slot and lease eligibility history is not established",
+  "observed_live_capacity_arms": 0,
+  "next_gate": {
+    "command": "SEMA_VERIFY_GO_CACHE=/tmp/sema-public-import-verification.k87x54/go-cache bash tools/verify_public_import_jobs.sh",
+    "scope": "normal-terminal PostgreSQL regression, loadtest transports, API/CLI and selected Python; not Docker/GPU qualification",
+    "completed": true
+  },
+  "remaining": [
+    "run expanded operator wrapper and inspect immutable source/cleanup evidence",
+    "actual CPU prepared-worker/gateway lifecycle with collected snapshots",
+    "complete campaign observation and cost inventory",
+    "continuous warm-slot/lease eligibility evidence, or explicitly narrower metric",
+    "exact-diff review, fresh worker bake and costed paid freeze"
+  ],
+  "operator_gate": {
+    "results": "/tmp/sema-public-import-verification.ojvtVk",
+    "exit_code": 0,
+    "source_files_verified": 579,
+    "collector_sql_test": "TestPgCapacityEvidenceKeepsAdmissionPinsAndHistoricalEpochs passed",
+    "selected_go_tests_and_subtests": 98,
+    "loadtest_tests_and_subtests_passed": 56,
+    "loadtest_skips": 1,
+    "skip_reason": "optional external echo endpoint was not configured",
+    "python_checks": 89,
+    "postgres_stopped": true,
+    "job_settled": "plan28-public-import-terminal-20261130T124847Z-60825",
+    "logs_sha256": {
+      "source-before.json": "c72a5f068d4ece50619c024c6c8c948b88e567c527adc2068e98e8a7e6cfe101",
+      "tests.jsonl": "f5af4cf03203da34cfabf4cbaf366cf046edc4dfba99b8be63cc329fc4b132da",
+      "loadtests.jsonl": "e38ca1c910883aad6f59b5af39e3eece0230a397a44c860b20cd2b7de18d4fed",
+      "capacity-python.log": "a113d2c6336bcc34e44948234fefc1117f0d1bf4755623c8468523762b93cd21",
+      "postgres.log": "3a382f01372c1aed04a81e7684d7dc158c51508ee514b5a08dee7455bede2654",
+      "exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+  }
+}

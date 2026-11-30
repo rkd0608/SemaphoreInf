@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-29 Codex takeover of 7cf2971272ffc31839439104. Writer claimed the existing checkout. All work remains uncommitted by user instruction. ADR-120 worker dial-out, Plan 26 try keys/Console Test tab/registry cap, and Plan 25 D2/D3 are present locally. Finished the ADR-121 review: legacy key revocation and secret erasure, residual-setting retirement at name reuse, incarnation-fenced repository deletion, usage ID and deployment replay fixes, app lifecycle audit and event IDs, and PostgreSQL regressions. Fixed Echo source/spec drift and restored the Go gate. The final full PostgreSQL 17 Go run passed. Console typecheck, 118 tests (26 skipped), and build passed. The compiled worker passed the Docker fleet WebSocket lifecycle in dial and link modes using local PostgreSQL and MinIO. Link mode kept ingress closed. Both modes verified rollout pinning, recycle and drain. All disposable verification jobs settled. Prior staging Terraform validation remains local evidence only. See docs/verification/plan26-pending-items-20261129.md and docs/verification/adr120-worker-link-core-20261129.md. Next slice also completed locally: the API advertises validated SEMA_WORKER_LINK_GATEWAYS addresses with the epoch credential. Link-mode workers discover the list, bind it to their epoch, and drain old links on rotation. Race tests passed for workerlink, ingress, appapi and the command wiring. The compiled Docker fleet passed again in dial and discovered-link modes, including a closed worker ingress port. All local resources settled. User planning update 2026-11-29: the 2-of-32 worker-kill defect is resolved and struck from Plan 26, with regression coverage retained. Plan deployment time, recycle time and cost per successful session-minute before implementation, then prepare one combined paid campaign for the accumulated changes. Support both public artifact sources and private/local weights. Keep lifecycle optimizations general across arbitrary engines and modalities. User accepted short/medium/long session cohorts; campaign breadth and remaining design choices are under discussion. Plan 28 written after user agreement: delivery/caching/common cleanup and warm-capacity experiments first, checkpoint/reset research subsequently, cost-versus-waiting curves before defaults. One combined paid validation matrix covers accumulated changes. The detailed interfaces, exact workloads, campaign duration and costed freeze remain to prepare. Plan 28 measurement foundations implemented locally: normal deploy writes private phase reports, an executable client wrapper measures invocation to fixture-confirmed useful output, and structured release residue/baseline counters persist through the agent/API/timeline to benchmark export with epoch and generation checks. Migration 0078 is in the normal list. An offline economics command reconciles costs, useful minutes, GPU state intervals, refusal counts and allocation gaps. Compiled link-worker and installed CLI quickstart checks passed, as did focused PostgreSQL race checks and 234 Python localstack checks (then 24 affected checks after one additional refusal regression). Evidence is docs/verification/plan28-measurements-20261129.md. User authorized committing and pushing the accumulated source/documentation changes on 2026-11-29 and bringing main to the latest code. The root sema-app binary and .codex backup remain excluded under project instructions. Git history records the resulting revision.",
-  "blocker": "The authenticated stack rehearsal and J7 customer journey need the user's sign-in. Q-009 Nebius inventory needs approval; SG/IAM changes and hosted or paid proofs require separate approval. The worker egress allowlist still needs the control-plane, registry, object-store and gateway destinations. Commit/push and updating main are authorized by the user on 2026-11-29.",
+  "status": "2026-11-30 ET: Plan 28 prepared CPU gate IArW0z passed actual MinIO/Docker worker/gateway/recycle/capture; all 800 then-current sources matched; 98 selected Go, 56 loadtest and 95 Python checks passed, optional external echo skipped. Generation 1/epoch 4 session retained after replica reached generation 2; readiness join unambiguous, full warm_hit_rate null. Owned allocation/PID/Docker resources clean, PG/MinIO stopped and job settled. Added offline 12-category cost compiler: explicit quotes/resources/full meter coverage, gap preservation, overlap rejection, observed/projection separation, existing accounting join. 118 offline Python checks plus lint/syntax pass. Combined 13-row campaign draft is launch_ready=false with execution adapters/counts/quotes/caps/bake unresolved. No cloud/GPU launch or new paid authority; preserve root binary/hook backup exclusions. User requests manual new-chat handover on 6.1 Sol High. Native list_projects failed (Codex app tool request failed); no successor created. Successor claimed 88251803edb9f7ae66aa5cfa. Approved agent commands verified Docker Desktop 29.5.3 with a cached network-isolated container and native PostgreSQL 17 SQL via Unix socket and loopback; container removal and database stop verified, job settled. Default commands still lack Docker socket and loopback access. The selected 118-check offline suite passed again.",
+  "blocker": "Selected CPU lifecycle gate passed. Combined dispatcher/adapters, full resource meters/current quotes, exact Phase 2b source delta, campaign pins/caps/counts and hosted bake remain before complete rehearsal/costed approval.",
   "next_steps": [
-    "0. Continue Plan 28 slice 2: remote-source import ADR and implementation using the existing verified artifact store, with private/local upload reuse and supported placement caching. Then measured common cleanup improvements and cost-versus-waiting experiments. Slice 1 foundations are local: exact campaign probes, preparation-phase timeline joins and automatic service/provider cost inventory still need wiring. A costed combined freeze and fresh paid approval follow local rehearsal.",
+    "0. Finish the authorized publication of accumulated source/evidence to main and checkpoint/2026-11-08-black-box-platform (exclude root sema-app and hook backup). Then continue Plan 28 with combined validation/dispatch, exact Phase 2b delta, workload/count/topology/cap pins, full resource meters/current prices, bake/retention costs and complete rehearsal and exact review before fresh paid approval. Use command-scoped approvals for local Docker access and PostgreSQL IPC/loopback. Full warm eligibility remains unknown.",
     "1. Finish ADR-120 local acceptance: run the authenticated stack with a Docker replica, verify SSE and the worker-kill/gateway-restart/epoch-rotation cases, then compare dial vs link TTFT and Echo latency with at least 100 samples per arm. The compiled Docker WebSocket lifecycle passed both modes.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
@@ -53,7 +53,7 @@
     "sema_app_test_binary": "Build per session: go build -o <scratch>/sema-app ./cmd/sema-app; pass SEMA_TEST_APP_BINARY=<that path> SEMA_TEST_DOCKER=1 for the compiled-worker tests (TestPgDockerPreparedFleetRealWorkers, TestPgHostedArtifactUploadOnMinIO). SEMA_TEST_EXACT_IMAGE_PROOF stays unset: the echo image proof is not in the repo.",
     "lint_and_toolchain": "Go 1.27.4. Rebuilt golangci-lint 2.15 in /private/tmp/sema-r6-tools/golangci-lint; installed older-built binary panics. Use race tests without coverage; no measured coverage claimed.",
     "nebius_cli": "~/.local/bin/nebius (symlink to dist/nebius-tools/nebius, CLI 0.12.307), profile semaphoreinf, signed in by the user 2026-11-22 (federated; expires, user renews with `nebius iam whoami`). Controller service-account key: ~/.config/semaphore/nebius/controller-sa.json (user-held; read only into process memory by staging_w0 for a fleet run). No Nebius object-store or registry key is stored: per-run access keys and service-account IAM tokens (docs/plan/22-r6-plan.md).",
-    "disk_space": "2026-11-27 prune (user-approved): 19 GiB free (was 3.3). Removed regenerable caches (Go build caches, /tmp/semaphore-staging-evidence-build-cache, Homebrew cleanup, JetBrains Toolbox download cache; the Toolbox backup was kept by user request) and the bundles/tars/binaries of 7 superseded R7 asset packs (r7-assets-20261122-a/-b/-d, 20261123-localfix/-retry2/-retry3, 20261124-h100-fix). Their JSON/markdown records remain; those packs can no longer be re-run. Kept intact: r7-assets-20261124-h100-fast and -fix2 (pinned by the H100 bake plan image-plan-b.json), -l40s-fix, -22-c, -fix, -h100, -retry5, the bench asset packs and all session/evidence dirs.",
+    "disk_space": "2026-11-30 user-authorized cleanup recovered 8.83 GiB; ~10.97 GiB free. COW-consolidated duplicate dist artifacts (all bytes/paths/modes/mtimes verified), removed stopped private PG data for R4a199/ojvtVk/Vesynn, preserved their logs/pins and active Go cache. Audit: docs/verification/disk-prune-20261130.json.",
     "r6_staging_session": "dist/r6-session.XEf6El; plan-r6e.json frozen; final work run-r6e-authfix/result.json status partial, teardown verified empty; no active job.",
     "r6_staging_pack": "dist/w0-assets-20261122-r6e; sema-linux SHA256 88115d03a7ca1eb17974cfb5cf88c8fc68599f4259bd257288b3a8aabb68c6c6; refreshed manifest verified.",
     "r6_nebius_image": "computeimage-u02qjeaymmgdrgm0sn; READY AMD64, min 30 GiB; approved build/preflight passed, cleanup verified.",
@@ -136,7 +136,7 @@
     {
       "path": "docs/context/STATUS.md",
       "claim": "Current evidence snapshot with the ADR-121 review, Docker-backed dial/link WebSocket verification and epoch gateway discovery. Full ADR-120 qualification remains open.",
-      "sha256": "5091fada76ac10000239a77673b2f408c51dd89e9dee28e40dab9d2210c5f6dc"
+      "sha256": "b3bf811db1d6fa58034d165b95105651a33731ba375d7f34ccbb1c6b4e7bd13e"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -472,12 +472,97 @@
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
       "claim": "User-agreed general deployment/recycle/economics approach, implementation sequence and combined paid validation matrix. Interfaces, exact cohorts and costed freeze still to prepare.",
-      "sha256": "19bfbc5bcfffdc3a47445dda3d05e56f5e79d302cc85ff44f508df01752faf8d"
+      "sha256": "b4e804c72358ea994cd069b7b03b29118a083d3080bdfb665d29c31bce228f67"
     },
     {
       "path": "docs/verification/plan28-measurements-20261129.md",
       "note": "Local Plan 28 measurement foundations: installed CLI traces, compiled worker release reports, epoch/generation fencing and offline successful-minute economics. Optimization and paid proof remain open.",
-      "sha256": "e7a21f2779a4634fb54f533187282786d19e636eddc11e172315badc54755b60"
+      "sha256": "e09eb1ea8660c8d79b216bb61b003ae0787e0d81c84e2785dc635e6fd7d51f3a"
+    },
+    {
+      "path": "docs/adr/0122-public-artifact-import.md",
+      "note": "Public import trust boundary, durable job API and CLI contract; selected local rehearsal passed, hosted qualification remains open.",
+      "sha256": "fa2893ccecb64db1f4ae44e21b3cfcca9260738ba5adb24f32e103cc3c8a2339"
+    },
+    {
+      "path": "docs/verification/plan28-public-import-20261129.md",
+      "note": "Plan 28 public import local core; customer API and hosted qualification remain open.",
+      "sha256": "fce6f1ad9eaacf40acc7894365158cb55a3ee77e69898dae79d59c8d6e0959f9"
+    },
+    {
+      "path": "docs/verification/plan28-cli-delivery-20261129.md",
+      "note": "Local CLI source/import flow and ordinary-upload cross-manifest blob reuse; hosted performance and broad rehearsal remain open.",
+      "sha256": "aebafd1953063cafa2c782140f043e5c183d7813a39c57a874948c489123e425"
+    },
+    {
+      "path": "docs/verification/plan28-retention-20261129.md",
+      "note": "Bounded metadata/redundant-chunk retention; artifact races/vet and expanded operator PostgreSQL rehearsal R4a199 passed. No orphan/shared-blob deletion guarantee.",
+      "sha256": "9929b4319887372939d57f323047377fccd9fad1dd8924f43242f1b80a34ba74"
+    },
+    {
+      "path": "docs/verification/plan28-recycle-inspection-20261129.md",
+      "note": "Plan 28 R2 CPU comparison and source identities; actual Docker/GPU timing remains open.",
+      "sha256": "ed9c2857118f9d65e79c3933bab47fb315c66e836fdc05c5ab267012f597ac86"
+    },
+    {
+      "path": "docs/verification/plan28-recycle-inspection-20261129.json",
+      "note": "Plan 28 R2 CPU comparison and source identities; actual Docker/GPU timing remains open.",
+      "sha256": "35efb7f2240f6fc7a6e4fdb1221308d8c7985d09e32c6cb7a83e047dd2cb7152"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-controls-20261129.md",
+      "note": "Plan 28 explicit arrival/paired warm-floor controls and offline cost/wait contract. CPU/Go/Python validation only; actual collection and measurements remain open.",
+      "sha256": "230ff052b21d108ac4e5031920c83726e4d5606fcfe4b8905274123c87d7ba06"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-controls-20261129.json",
+      "note": "Plan 28 explicit arrival/paired warm-floor controls and offline cost/wait contract. CPU/Go/Python validation only; actual collection and measurements remain open.",
+      "sha256": "e4e0d5bf5bb9cf6031af920140588361e9071e6ff9747e13c8430a924387202d"
+    },
+    {
+      "path": "docs/adr/0123-capacity-observation-boundary.md",
+      "note": "Plan 28 read-only operator capacity snapshot, control/native-digest binding and clock-bounded generation readiness. CPU/API fixtures pass; real PostgreSQL and lifecycle qualification pending; full warm-hit eligibility remains unknown.",
+      "sha256": "00c265eff835f5540f34c64f8f2aab61199814cf2ccdbe5a1e070089701db09b"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-collector-20261130.md",
+      "note": "Operator gate ojvtVk passed real PostgreSQL collector, 98 selected Go cases, 56 loadtest cases and 89 Python checks with matching source hashes and cleanup. Preparing actual Docker lifecycle capture next.",
+      "sha256": "5dd86de153a19412be66cd3ff6314e1bb3fe180b8817519c8d265e8f12670aa5"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-collector-20261130.json",
+      "note": "Operator gate ojvtVk passed real PostgreSQL collector, 98 selected Go cases, 56 loadtest cases and 89 Python checks with matching source hashes and cleanup. Preparing actual Docker lifecycle capture next.",
+      "sha256": "2b2c96f1f35608511f7d23a9e813debf70e768f3e483e87017eac7e6132a1949"
+    },
+    {
+      "path": "docs/verification/plan28-prepared-capacity-20261130.md",
+      "note": "IArW0z passed actual CPU Docker/MinIO lifecycle and generation-bound capture; 800 sources matched, 98 Go/56 loadtest/95 Python checks, owned-resource cleanup and settlement confirmed. Full warm eligibility/GPU/hosted claims remain open.",
+      "sha256": "5cd80f02586a59e9a7f596260512cd81e8d7b48be5ea6c45fbcacf8280133424"
+    },
+    {
+      "path": "docs/verification/plan28-prepared-capacity-20261130.json",
+      "note": "IArW0z passed actual CPU Docker/MinIO lifecycle and generation-bound capture; 800 sources matched, 98 Go/56 loadtest/95 Python checks, owned-resource cleanup and settlement confirmed. Full warm eligibility/GPU/hosted claims remain open.",
+      "sha256": "9ffe8b0b2bce54b78e84019c8f01f3bef3980878ec778bd97794f24864ba155d"
+    },
+    {
+      "path": "docs/verification/disk-prune-20261130.json",
+      "note": "User-authorized disk recovery: 40 byte-identical COW artifact consolidations and 3 stopped private test databases; 8.83 GiB measured free-space increase, full hash/mode/mtime verification; runner storage fix and failure scope.",
+      "sha256": "f289effcf1299ffd6fe1b3b3242cc3e857fa0505516c3be0ea2b9aec68fbb0de"
+    },
+    {
+      "path": "docs/verification/plan28-cost-inventory-20261130.md",
+      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
+      "sha256": "5ef54e9afc389194b700c9f10c60b397b04c8b454ec65b5cc822e24eac6b02e5"
+    },
+    {
+      "path": "docs/verification/plan28-cost-inventory-20261130.json",
+      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
+      "sha256": "531c31f73069bcad3483c964dca9f39ec7b04a76f4c67c8acaf3844e557cb34c"
+    },
+    {
+      "path": "docs/plan/28-campaign-draft-20261130.json",
+      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
+      "sha256": "822ba74ca0f89d0b9123160a982166842ea400d57b031992ceda38b7644e72e6"
     }
   ]
 }

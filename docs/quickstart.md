@@ -100,6 +100,58 @@ sema-app deploy
 If you press Ctrl-C, the deploy keeps going. To use your own registry instead, pass
 `--registry HOST/NAMESPACE`.
 
+### Import public weights during deploy
+
+For public files whose sizes and SHA-256 hashes are already pinned in `app.json`, add
+`artifact-source.json` beside it. Explicit files use this shape (replace the example URL
+and path with your real pinned release and manifest path):
+
+```json
+{
+  "source_revision": "release-123",
+  "sources": {
+    "weights/model.bin": "https://models.example/releases/123/model.bin"
+  }
+}
+```
+
+Then run the same command:
+
+```bash
+sema-app deploy
+```
+
+Semaphore imports and verifies the files near storage instead of uploading them from your
+computer. It waits for the import to succeed before deploying. No local `weights` directory
+is needed for this path. Remove the source file to return to local/private uploads; an
+explicit `--weights` argument cannot be combined with it.
+
+For a public Hugging Face model repository, a source description can instead contain
+`huggingface.repository` (`owner/repository`) and `huggingface.revision` (the full 40-character
+lowercase commit hash). The CLI constructs file URLs at that commit for every manifest path.
+Branch names, tags and shortened hashes are refused. File sizes and SHA-256 hashes still need
+to be pinned in `app.json`; the CLI does not discover a model's manifest or trust its filename
+as a checksum. See [Hugging Face's revision documentation](https://huggingface.co/docs/huggingface_hub/en/guides/download#from-specific-version).
+
+The operator must enable public imports and allow the source and redirect/CDN hostnames.
+Source descriptions cannot contain URL credentials or query tokens. Private remote-source
+authentication is not supported; use the existing local upload path for private files.
+
+The CLI prints the import job ID and saves it in the deployment timing report. Ctrl-C stops
+waiting without cancelling that durable job. You can inspect or explicitly cancel it:
+
+```bash
+sema-app artifact import-status --job IMPORT_JOB_ID
+sema-app artifact import-cancel --job IMPORT_JOB_ID
+```
+
+`sema-app artifact import` also imports the current project's source file without deploying.
+Rerunning an identical active or successful request finds the same job. A failed or cancelled
+request can start a new attempt; verified blobs can be reused. Switching to a new app incarnation
+invalidates jobs from its earlier identity. Terminal job status is eligible to expire
+after seven days; resubmitting the same successful request refreshes it. Your verified
+artifact is separate from this job-status history.
+
 ## 6. Try the live app
 
 ```bash

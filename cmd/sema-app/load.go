@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/loadtest"
 )
@@ -21,6 +23,8 @@ import (
 func runLoad(args []string) error {
 	flags := flag.NewFlagSet("sema-app load", flag.ContinueOnError)
 	path := flags.String("workload", "", "workload JSON")
+	plan := flags.Bool("plan", false, "validate explicit arrivals and write an offline plan; no credentials or network")
+	specPath := flags.String("spec", "", "bind an app spec to the offline --plan output")
 	out := flags.String("out", "", "report path")
 	settle := flags.Duration("settle", 30*time.Second, "wait for usage rows of ended sessions")
 	browser := flags.String("browser", "", "Chrome or Chromium executable for WebRTC load")
@@ -28,13 +32,63 @@ func runLoad(args []string) error {
 	if err := parseAutomationFlags(flags, args); err != nil {
 		return err
 	}
-	key, api := os.Getenv("SEMA_API_KEY"), strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
-	if *path == "" || *out == "" || key == "" || api == "" || *settle < 0 || flags.NArg() != 0 {
-		return usageError("--workload, --out, SEMA_API_KEY and SEMA_API_URL are required and --settle must be nonnegative")
+	if *path == "" || *out == "" || *settle < 0 || flags.NArg() != 0 {
+		return usageError("--workload and --out are required and --settle must be nonnegative")
+	}
+	if *specPath != "" && !*plan {
+		return usageError("--spec requires --plan")
 	}
 	w, sha, err := loadtest.Load(*path)
 	if err != nil {
 		return err
+	}
+	if *plan {
+		if w.Arrivals == nil {
+			return usageError("--plan requires explicit arrivals")
+		}
+		var specSHA, nativeSHA string
+		if *specPath != "" {
+			raw, err := os.ReadFile(*specPath)
+			if err != nil {
+				return err
+			}
+			spec, err := appspec.Parse(raw)
+			if err != nil {
+				return err
+			}
+			transport := w.Transport
+			if transport == "" {
+				transport = "websocket"
+			}
+			if spec.Name != w.App || spec.Protocol != transport || spec.Scaling.MinWarm != w.MinWarm {
+				return usageError("workload app, transport and min_warm must match the bound spec")
+			}
+			for _, a := range w.Arrivals {
+				if a.DurationMS > int64(spec.Session.MaxDurationS)*1000 {
+					return usageError("offered duration exceeds bound app session limit")
+				}
+			}
+			nativeSHA, err = spec.Digest()
+			if err != nil {
+				return err
+			}
+			specSHA = fmt.Sprintf("%x", sha256.Sum256(raw))
+		}
+		data, err := json.MarshalIndent(struct {
+			WorkloadSHA256   string             `json:"workload_sha256"`
+			ArrivalSHA256    string             `json:"arrival_sha256"`
+			Arrivals         []loadtest.Arrival `json:"arrivals"`
+			SpecFileSHA256   string             `json:"spec_file_sha256,omitempty"`
+			NativeSpecSHA256 string             `json:"native_spec_sha256,omitempty"`
+		}{sha, w.ArrivalSHA256(), w.Arrivals, specSHA, nativeSHA}, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(*out, append(data, '\n'), 0o600)
+	}
+	key, api := os.Getenv("SEMA_API_KEY"), strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
+	if key == "" || api == "" {
+		return usageError("SEMA_API_KEY and SEMA_API_URL are required")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

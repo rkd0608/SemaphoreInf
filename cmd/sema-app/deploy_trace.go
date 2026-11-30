@@ -27,6 +27,7 @@ type deployTrace struct {
 	App            string        `json:"app,omitempty"`
 	AppID          string        `json:"app_id,omitempty"`
 	Revision       string        `json:"revision_id,omitempty"`
+	ImportJob      string        `json:"artifact_import_job,omitempty"`
 	Artifact       string        `json:"artifact_id,omitempty"`
 	SpecSHA256     string        `json:"spec_sha256,omitempty"`
 	Outcome        string        `json:"outcome"`

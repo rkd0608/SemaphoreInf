@@ -32,17 +32,25 @@ type UploadGrant struct {
 }
 
 func (s *ObjectStore) StartUpload(ctx context.Context, org, app string, manifest appspec.ArtifactManifest) (UploadStatus, error) {
-	id, err := manifest.Digest()
+	id, err := s.writeUploadManifest(ctx, org, app, manifest)
 	if err != nil {
 		return UploadStatus{}, err
+	}
+	return s.UploadStatus(ctx, org, app, id)
+}
+
+func (s *ObjectStore) writeUploadManifest(ctx context.Context, org, app string, manifest appspec.ArtifactManifest) (string, error) {
+	id, err := manifest.Digest()
+	if err != nil {
+		return "", err
 	}
 	prefix, err := objectPrefix(org, app, id)
 	if err != nil {
-		return UploadStatus{}, err
+		return "", err
 	}
 	raw, err := json.Marshal(manifest.Canonical())
 	if err != nil {
-		return UploadStatus{}, err
+		return "", err
 	}
 	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: &s.bucket, Key: aws.String(prefix + "manifest.json"), Body: bytes.NewReader(raw),
@@ -51,10 +59,10 @@ func (s *ObjectStore) StartUpload(ctx context.Context, org, app string, manifest
 	if err != nil {
 		var api smithy.APIError
 		if !errors.As(err, &api) || (api.ErrorCode() != "PreconditionFailed" && api.ErrorCode() != "ConditionalRequestConflict") {
-			return UploadStatus{}, err
+			return "", err
 		}
 	}
-	return s.UploadStatus(ctx, org, app, id)
+	return id, nil
 }
 
 func (s *ObjectStore) uploadManifest(ctx context.Context, prefix, id string) (appspec.ArtifactManifest, error) {
@@ -108,6 +116,12 @@ func (s *ObjectStore) UploadStatus(ctx context.Context, org, app, id string) (Up
 		}
 	}
 	for i, file := range manifest.Files {
+		if _, err := s.reuseBlob(ctx, org, file); err == nil {
+			status.Files[i].Offset = file.Size
+			continue
+		} else if !errors.Is(err, ErrUploadNotFound) {
+			return UploadStatus{}, err
+		}
 		for part := range objectPartCount(file.Size) {
 			offset := int64(part) * ObjectChunkBytes
 			size := objectPartSize(file.Size, part)
@@ -203,22 +217,44 @@ func (s *ObjectStore) CompleteUpload(ctx context.Context, org, app, id string) (
 	} else if !errors.Is(err, ErrUploadNotFound) {
 		return UploadStatus{}, err
 	}
-	receipt := objectReceipt{Prefix: prefix, Parts: make([][]string, len(manifest.Files))}
+	// New uploads and public imports share organization blobs. First verify the
+	// exact upload versions; publish only blob-layout receipts so placement/grants
+	// and cache reuse have one representation. Promotion currently reads/writes an
+	// extra storage copy; quantify this preparation overhead in Plan 28 timings.
+	uploaded := objectReceipt{Prefix: prefix, Parts: make([][]string, len(manifest.Files))}
+	published := objectReceipt{Prefix: prefix, Parts: make([][]string, len(manifest.Files)), Layout: blobLayout}
 	for i, file := range manifest.Files {
+		versions, err := s.reuseBlob(ctx, org, file)
+		if err == nil {
+			published.Parts[i] = versions
+			continue
+		}
+		if !errors.Is(err, ErrUploadNotFound) {
+			return UploadStatus{}, err
+		}
 		hash := sha256.New()
 		for part := range objectPartCount(file.Size) {
-			key := objectChunkKey(prefix, i, part)
-			version, err := s.hashUploadChunk(ctx, key, objectPartSize(file.Size, part), hash)
+			version, err := s.hashUploadChunk(ctx, objectChunkKey(prefix, i, part), objectPartSize(file.Size, part), hash)
 			if err != nil {
 				return UploadStatus{}, fmt.Errorf("verify artifact %s: %w", file.Path, err)
 			}
-			receipt.Parts[i] = append(receipt.Parts[i], version)
+			uploaded.Parts[i] = append(uploaded.Parts[i], version)
 		}
 		if fmt.Sprintf("sha256:%x", hash.Sum(nil)) != file.SHA256 {
 			return UploadStatus{}, ErrObjectUploadIntegrity
 		}
 	}
-	return complete, s.publishReceipt(ctx, receipt, manifest)
+	for i, file := range manifest.Files {
+		if len(published.Parts[i]) != 0 {
+			continue
+		}
+		versions, err := s.copyBlob(ctx, s, org, prefix, uploaded, i, file)
+		if err != nil {
+			return UploadStatus{}, err
+		}
+		published.Parts[i] = versions
+	}
+	return complete, s.publishReceipt(ctx, published, manifest)
 }
 
 var ErrObjectUploadIntegrity = errors.New("artifact SHA-256 differs from the manifest; correct the source and rerun with --restart")

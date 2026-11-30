@@ -1,0 +1,66 @@
+{
+  "before": {
+    "samples": [
+      {
+        "elapsed_ms": 322.076,
+        "inspect_calls": 4
+      },
+      {
+        "elapsed_ms": 358.722,
+        "inspect_calls": 4
+      },
+      {
+        "elapsed_ms": 377.769,
+        "inspect_calls": 4
+      },
+      {
+        "elapsed_ms": 365.259,
+        "inspect_calls": 4
+      },
+      {
+        "elapsed_ms": 367.45,
+        "inspect_calls": 4
+      }
+    ],
+    "median_ms": 365.259,
+    "min_ms": 322.076,
+    "max_ms": 377.769
+  },
+  "after": {
+    "samples": [
+      {
+        "elapsed_ms": 200.031,
+        "inspect_calls": 1
+      },
+      {
+        "elapsed_ms": 224.006,
+        "inspect_calls": 1
+      },
+      {
+        "elapsed_ms": 233.844,
+        "inspect_calls": 1
+      },
+      {
+        "elapsed_ms": 315.412,
+        "inspect_calls": 1
+      },
+      {
+        "elapsed_ms": 216.618,
+        "inspect_calls": 1
+      }
+    ],
+    "median_ms": 224.006,
+    "min_ms": 200.031,
+    "max_ms": 315.412
+  },
+  "before_source_sha256": {
+    "pkg/agent/app_replica.go": "2e0e30977dfa413a76b2abf06fd5ba66ce75a9d773b3f523df8b0a13669e1130",
+    "pkg/agent/container_profile.go": "86011d90d16fa24590e1284f634182a995d06c1fe54ee90098720478b38e7893"
+  },
+  "after_source_sha256": {
+    "pkg/agent/app_replica.go": "6e187486afab95081095990f6922e89e989bc5c1455993550e56c4b73b0c0597",
+    "pkg/agent/container_profile.go": "071641160b4b64dd183ce1409f805b21e785f5f213da7b2834c1e8378609e82d",
+    "pkg/agent/container_inspection.go": "355ca77499f16e6f3f67f73d7474ee35ac9c6edb96c41f132a138f8da5e5b60b"
+  },
+  "qualification": "CPU fixture; 20 ms injected per inspect; replacement create/inspect subpath only; no real Docker daemon or GPU timing"
+}

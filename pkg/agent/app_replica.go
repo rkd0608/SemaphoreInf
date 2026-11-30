@@ -318,27 +318,29 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		return errors.New("app replica: invalid create receipt; cleanup required")
 	}
 	r.runningImage = ""
-	if expected := r.opts.ResolvedImage; expected != nil {
+	if r.opts.ResolvedImage != nil {
 		if err := observe(ctx, appcontrol.StartupImage); err != nil {
 			return err
 		}
-		actual, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", r.container)
-		if err != nil {
-			return fmt.Errorf("app replica: inspect image identity: %w", err)
-		}
-		// Docker image stores can identify the container by its child manifest or its config.
-		// Both are bound to the verified image, and create always requests the child digest.
+	}
+	snapshot, err := r.inspectContainerSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if expected := r.opts.ResolvedImage; expected != nil {
+		// Docker identifies the pinned child manifest or its verified config.
 		_, manifestDigest, _ := strings.Cut(expected.Reference, "@")
-		if actual := strings.TrimSpace(actual); actual != expected.ConfigDigest && actual != manifestDigest {
+		actual := strings.TrimSpace(snapshot.Image)
+		if actual != expected.ConfigDigest && actual != manifestDigest {
 			return errors.New("app replica: container image differs from the verified manifest and config digests")
 		}
-		r.runningImage = strings.TrimSpace(actual)
+		r.runningImage = actual
 	}
 	if artifactSource != "" {
 		if err := observe(ctx, appcontrol.StartupMount); err != nil {
 			return err
 		}
-		if err := r.inspectMount(ctx, r.container, "bind", artifactSource, r.spec.Artifacts.MountPath, true); err != nil {
+		if err := verifyPreparedMount(snapshot.Mounts, "bind", artifactSource, r.spec.Artifacts.MountPath, true); err != nil {
 			return err
 		}
 	}
@@ -346,15 +348,11 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		if err := observe(ctx, appcontrol.StartupMount); err != nil {
 			return err
 		}
-		if err := r.inspectMount(ctx, r.container, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
+		if err := verifyPreparedMount(snapshot.Mounts, "volume", r.secretVolume, runtimeSecretPath, true); err != nil {
 			return err
 		}
 	}
 	// The created container must hold its profile before it ever starts (CORE-02c).
-	inspected, err := r.inspectContainerProfile(ctx)
-	if err != nil {
-		return err
-	}
 	allowed := map[string]bool{}
 	if r.spec.Artifacts != nil {
 		allowed[r.spec.Artifacts.MountPath] = true
@@ -362,7 +360,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	if r.opts.LoadSecrets != nil {
 		allowed[runtimeSecretPath] = true
 	}
-	if err := verifyContainerProfile(inspected, r.spec, r.opts.Limits, allowed); err != nil {
+	if err := verifyContainerProfile(snapshot.profile, r.spec, r.opts.Limits, allowed); err != nil {
 		return err
 	}
 	r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
@@ -386,33 +384,11 @@ func (r *AppReplica) inspectMount(ctx context.Context, container, kind, source, 
 	if err != nil {
 		return fmt.Errorf("app replica: inspect prepared mount: %w", err)
 	}
-	var mounts []struct {
-		Type, Name, Source, Destination string
-		RW                              *bool
-	}
+	var mounts []preparedMount
 	if err := json.Unmarshal([]byte(out), &mounts); err != nil {
 		return errors.New("app replica: invalid prepared mount receipt")
 	}
-	count := 0
-	for _, mount := range mounts {
-		if strings.HasPrefix(mount.Destination, target+"/") {
-			return errors.New("app replica: another mount overlaps the prepared files")
-		}
-		if mount.Destination == target {
-			actual := mount.Source
-			if kind == "volume" {
-				actual = mount.Name
-			}
-			if mount.Type != kind || actual != source || mount.RW == nil || *mount.RW == readonly {
-				return errors.New("app replica: mount differs from the prepared source or access mode")
-			}
-			count++
-		}
-	}
-	if count != 1 {
-		return errors.New("app replica: expected one verified prepared mount")
-	}
-	return nil
+	return verifyPreparedMount(mounts, kind, source, target, readonly)
 }
 
 // RunningImage is the verified image ID of the current container, or "" when the replica runs

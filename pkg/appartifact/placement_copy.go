@@ -201,22 +201,30 @@ func (s *ObjectStore) DeleteBundle(ctx context.Context, prefix string) error {
 
 // deleteVersions deletes every version of every object whose key starts with prefix.
 func (s *ObjectStore) deleteVersions(ctx context.Context, prefix string) error {
+	_, err := s.deleteVersionsCount(ctx, prefix)
+	return err
+}
+
+func (s *ObjectStore) deleteVersionsCount(ctx context.Context, prefix string) (int, error) {
+	removed := 0
 	pages := s3.NewListObjectVersionsPaginator(s.client, &s3.ListObjectVersionsInput{Bucket: aws.String(s.bucket), Prefix: aws.String(prefix)})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
-			return err
+			return removed, err
 		}
 		for _, v := range page.Versions {
 			if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: v.Key, VersionId: v.VersionId}); err != nil {
-				return err
+				return removed, err
 			}
+			removed++
 		}
 		for _, m := range page.DeleteMarkers {
 			if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: m.Key, VersionId: m.VersionId}); err != nil {
-				return err
+				return removed, err
 			}
+			removed++
 		}
 	}
-	return nil
+	return removed, nil
 }

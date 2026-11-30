@@ -61,6 +61,11 @@ func (f *fakeDeploySteps) uploadArtifacts(_ context.Context, org, specPath, sour
 	return f.artifactID, nil
 }
 
+func (f *fakeDeploySteps) importArtifacts(_ context.Context, org, app string, request appdir.ArtifactImportRequest) (string, error) {
+	f.calls = append(f.calls, "import")
+	return f.artifactID, nil
+}
+
 func (f *fakeDeploySteps) putApp(_ context.Context, org, app string, spec, proof []byte, artifactID string) (deployedStatus, error) {
 	f.calls = append(f.calls, "put")
 	f.putSpec, f.putProof, f.putArtifact = spec, proof, artifactID

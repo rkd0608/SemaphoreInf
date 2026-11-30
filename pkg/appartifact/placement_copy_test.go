@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,38 @@ func (f *versionedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	if r.Method == http.MethodGet && r.URL.Query().Has("versions") {
 		f.listVersions(w, name, r.URL.Query().Get("prefix"))
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
+		prefix := r.URL.Query().Get("prefix")
+		keys := []string{}
+		for key, versions := range f.objects {
+			file, ok := strings.CutPrefix(key, name+"/")
+			if ok && strings.HasPrefix(file, prefix) && len(versions) > 0 && file > r.URL.Query().Get("continuation-token") {
+				keys = append(keys, file)
+			}
+		}
+		sort.Strings(keys)
+		limit, err := strconv.Atoi(r.URL.Query().Get("max-keys"))
+		if err != nil || limit < 1 {
+			limit = 1000
+		}
+		truncated := len(keys) > limit
+		if truncated {
+			keys = keys[:limit]
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, `<ListBucketResult><IsTruncated>%t</IsTruncated>`, truncated)
+		for _, file := range keys {
+			versions := f.objects[name+"/"+file]
+			fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", file, len(versions[len(versions)-1].data))
+		}
+		if truncated {
+			fmt.Fprintf(&b, "<NextContinuationToken>%s</NextContinuationToken>", keys[len(keys)-1])
+		}
+		b.WriteString(`</ListBucketResult>`)
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, b.String())
 		return
 	}
 	switch r.Method {

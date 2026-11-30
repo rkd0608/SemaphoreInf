@@ -47,9 +47,11 @@ type Server struct {
 	orgKey []byte
 	// orgSealer seals and opens organization secret versions: the static orgKey, or KMS
 	// envelope encryption once UseOrgSecretSealer is set (CORE-02e).
-	orgSealer appsecret.VersionSealer
-	artifacts *appartifact.LocalStore
-	objects   *appartifact.ObjectStore
+	orgSealer        appsecret.VersionSealer
+	artifacts        *appartifact.LocalStore
+	objects          *appartifact.ObjectStore
+	artifactImporter *appartifact.PublicImporter
+	importPublisher  publicImportPublisher
 	// placementObjects sign grants for workers on placements with their own store (ADR-112).
 	placementObjects   map[string]*appartifact.ObjectStore
 	workerIdentity     WorkerIdentityVerifier
@@ -138,6 +140,9 @@ func (s *Server) Handler() http.Handler {
 	if rs, ok := s.store.(ReportStore); ok {
 		s.reportRoutes(mux, rs)
 	}
+	if evidence, ok := s.store.(capacityEvidenceStore); ok {
+		s.capacityEvidenceRoute(mux, evidence)
+	}
 	if releases, ok := s.store.(workerReleaseStore); ok {
 		s.workerReleaseRoutes(mux, releases)
 	}
@@ -148,6 +153,9 @@ func (s *Server) Handler() http.Handler {
 	if s.orgs != nil {
 		orgMux := http.NewServeMux()
 		s.organizationRoutes(orgMux)
+		if s.artifactImporter != nil {
+			s.artifactImportRoutes(orgMux, s.store.(artifactImportStore))
+		}
 		if timingEnabled {
 			s.sessionTimingTenantRoute(orgMux, timing)
 		}

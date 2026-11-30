@@ -128,6 +128,7 @@ def planned_load_seconds(
     arrival_interval_ms=0,
     profile=None,
     per_session_allowance_s=0,
+    arrivals=None,
 ):
     """How long the load generator plans to run, from its own schedule (pkg/loadtest).
 
@@ -138,6 +139,11 @@ def planned_load_seconds(
     sessions also wait on the platform before admission (a closed loop over restarts) adds
     per_session_allowance_s to each slot hold.
     """
+    if arrivals is not None:
+        # Open-loop capacity experiments never stretch work to fit generator slots.
+        if not arrivals or len(arrivals) != sessions:
+            raise ValueError("explicit arrivals require one entry per session")
+        return max(a["offset_ms"] + a["duration_ms"] for a in arrivals) / 1000
     longest = session_seconds
     length = (profile or {}).get("length")
     if length:
@@ -636,6 +642,7 @@ class Run:
             session_seconds=session_seconds,
             arrival_interval_ms=extra.get("arrival_interval_ms", 0),
             profile=extra.get("profile"),
+            arrivals=extra.get("arrivals"),
             per_session_allowance_s=per_session_allowance_s,
         )
         budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
