@@ -1,5 +1,15 @@
 # Plan 26 — MVP readiness, starting with the developer journey (five commands to a live endpoint)
 
+## Completion status
+
+- [ ] Implementation Done
+- [ ] Environment Testing Done
+
+The J1–J6 developer flow has local implementation and fixture coverage. The broader MVP
+implementation still includes the private-worker path and deployment and recycle improvements.
+Environment testing remains pending for the remaining J7 steps, hosted and independent onboarding,
+hosted reliability and security, and the real-model acceptance runs.
+
 Status: **accepted direction** (user, 2026-11-28: "developer journey first", "make it simple and
 easy to use like how [Modal and Reactor] do"). Items are built in the order below. Free local work
 comes first. Anything hosted or public (download URL, staging window) needs its own approval.

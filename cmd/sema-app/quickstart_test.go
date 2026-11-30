@@ -26,6 +26,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appregistry"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 )
@@ -61,21 +62,23 @@ func quickstartCommands(t *testing.T) []string {
 // the doc must appear here, so a changed doc needs a changed test.
 var quickstartSteps = map[string]string{
 	"curl -fsSL https://<download-origin>/install | bash": "install",
-	"sema-app doctor":                      "literal",
-	"sema-app auth login":                  "ci-key", // browser sign-in; the doc's CI path (SEMA_API_KEY) stands in
-	"sema-app org create --name NAME":      "ci-key", // first sign-in; the CI organization (SEMA_ORG) stands in
-	"sema-app org use ORG_ID":              "ci-key", // needs a hosted HTTPS origin; SEMA_ORG stands in
-	"sema-app init my-app":                 "literal",
-	"cd my-app":                            "cd",
-	"sema-app run":                         "run",
-	"./client.sh":                          "client",
-	"sema-app deploy":                      "literal",
-	"sema-app connect --message \"hello\"": "connect",
-	"sema-app app status":                  "literal",
-	"sema-app app logs --follow":           "follow",
-	"sema-app app usage":                   "literal",
-	"sema-app app delete":                  "literal",
-	"sema-app session grant --output json": "grant",
+	"sema-app doctor":                 "literal",
+	"sema-app auth login":             "ci-key", // browser sign-in; the doc's CI path (SEMA_API_KEY) stands in
+	"sema-app org create --name NAME": "ci-key", // first sign-in; the CI organization (SEMA_ORG) stands in
+	"sema-app org use ORG_ID":         "ci-key", // needs a hosted HTTPS origin; SEMA_ORG stands in
+	"sema-app init my-app":            "literal",
+	"cd my-app":                       "cd",
+	"sema-app run":                    "run",
+	"./client.sh":                     "client",
+	"sema-app deploy":                 "literal",
+	"sema-app artifact import-status --job IMPORT_JOB_ID": "import-status",
+	"sema-app artifact import-cancel --job IMPORT_JOB_ID": "import-cancel",
+	"sema-app connect --message \"hello\"":                "connect",
+	"sema-app app status":                                 "literal",
+	"sema-app app logs --follow":                          "follow",
+	"sema-app app usage":                                  "literal",
+	"sema-app app delete":                                 "literal",
+	"sema-app session grant --output json":                "grant",
 }
 
 func TestQuickstartCommandsAreAllCovered(t *testing.T) {
@@ -135,6 +138,7 @@ func TestPgDockerQuickstartEndToEnd(t *testing.T) {
 	home := t.TempDir()
 	workdir := t.TempDir()
 	cwd := workdir
+	var importJob appdir.ArtifactImport
 	sh := func(step, command string, extraEnv ...string) string {
 		t.Helper()
 		stepCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -211,6 +215,26 @@ func TestPgDockerQuickstartEndToEnd(t *testing.T) {
 			}
 		case "run":
 			env.devRun(t, cwd, home, command)
+		case "import-status", "import-cancel":
+			want := "queued"
+			if step == "import-status" {
+				importJob = env.queueImport(t, "my-app")
+			} else {
+				want = "cancelled"
+			}
+			out := sh(command, strings.ReplaceAll(command, "IMPORT_JOB_ID", importJob.ID))
+			var observed appdir.ArtifactImport
+			if err := json.Unmarshal([]byte(out), &observed); err != nil ||
+				observed.ID != importJob.ID || observed.Organization != env.org ||
+				observed.App != importJob.App || observed.State != want {
+				t.Fatalf("import job %s: expected %s, got %s (%v)", importJob.ID, want, out, err)
+			}
+			if want == "cancelled" {
+				stored, err := env.store.OrgArtifactImport(ctx, env.owner, env.org, importJob.App, importJob.ID, false)
+				if err != nil || stored.State != want {
+					t.Fatalf("stored import state = %q, want %q (%v)", stored.State, want, err)
+				}
+			}
 		case "client":
 			if !env.devRunning() {
 				t.Fatal("./client.sh needs sema-app run")
@@ -329,7 +353,7 @@ func newQuickstartEnv(t *testing.T, dsn string) *quickstartEnv {
 	if err := api.EnableRegistryPush(issuer, layout); err != nil {
 		t.Fatal(err)
 	}
-	apiServer := httptest.NewServer(api.Handler())
+	apiServer := httptest.NewServer(quickstartImportRoutes(api.Handler(), store))
 	t.Cleanup(apiServer.Close)
 	sweep, stopSweep := context.WithCancel(context.Background())
 	t.Cleanup(stopSweep)
@@ -347,6 +371,42 @@ func newQuickstartEnv(t *testing.T, dsn string) *quickstartEnv {
 	env := &quickstartEnv{store: store, conn: conn, schema: schema, owner: owner, org: org.ID, api: apiServer, gateway: gatewayServer, registry: reg}
 	env.startStandInWorker(t, "my-app")
 	return env
+}
+
+// The local rollout API uses the stand-in worker. The hosted import routes are
+// covered by the API tests, so bridge just the CLI's job operations to the same
+// durable store without a publisher or a remote source in this fixture.
+func quickstartImportRoutes(api http.Handler, store *appdir.Store) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", api)
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		mux.HandleFunc(method+" /v1/orgs/{org}/apps/{app}/artifact-imports/{job}", func(w http.ResponseWriter, r *http.Request) {
+			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			job, err := store.OrgArtifactImport(r.Context(), token, r.PathValue("org"), r.PathValue("app"), r.PathValue("job"), r.Method == http.MethodDelete)
+			if err != nil {
+				http.Error(w, "fixture import job unavailable", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": job})
+		})
+	}
+	return mux
+}
+
+func (e *quickstartEnv) queueImport(t *testing.T, app string) appdir.ArtifactImport {
+	t.Helper()
+	job, err := e.store.CreateArtifactImport(t.Context(), e.owner, e.org, app, appdir.ArtifactImportRequest{
+		Manifest: appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
+			{Path: "weights/model.bin", Size: 4, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("data")))},
+		}},
+		Sources:        map[string]string{"weights/model.bin": "https://models.example/releases/123/model.bin"},
+		SourceRevision: "release-123",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
 }
 
 func (e *quickstartEnv) processEnv(home string) []string {

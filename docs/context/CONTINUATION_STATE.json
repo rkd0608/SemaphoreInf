@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-30 ET: Codex claimed handover 88251803edb9f7ae66aa5cfa. Approved agent commands verified Docker Desktop 29.5.3 using a cached network-isolated container and PostgreSQL 17 SQL via Unix socket and loopback, with cleanup confirmed. Default commands still lack Docker socket and loopback access. Accumulated work published at c51ef04 to main and checkpoint/2026-11-08-black-box-platform. The root sema-app binary and hook backup match their handover hashes and remain local. Both completed Phase 2b arms match 286 build pins and 116 further tracked inputs at 5becb82, plus four archived inputs and all 41 release artifacts per arm; the tracked delta through c51ef04 covers 278 paths. The Plan 28 local dispatcher keeps verdicts for all 13 cases. Agent rehearsal Oi7Qo3 passed four scoped prepared CPU assertions with real PostgreSQL/MinIO/Docker, 804 stable source identities, generation 1/epoch 4 retained after the replica reached generation 2, and verified cleanup. Full warm hit rate stays null. The broader local Python/harness suite passed 392 tests under approved loopback access. All registered jobs settled. The preceding IArW0z gate and the offline 12-category cost compiler remain documented. No hosted or paid action was started. The follow-up added the Plan 28 load/fault slice with seven existing staging workloads, exact draft/plan/run/workload binding and scoped result verification. Frozen simulated packet selection and receipt joining passed. Live dispatch is blocked for the draft. 474 local Python tests passed with compiled CLI and loopback approval. Real prepared CPU regression 9auG0c passed with 806 stable source hashes and verified cleanup. No provider resources were created or changed. Load follow-up: the gateway emits a public overloaded code and Retry-After and Go/JS clients retain it. Local race gate ZSJyTS matched 811 sources: 5,000 waiters, 68 renewal samples over 17 s, p99 11.956 ms against a 3333 ms budget, zero failures or fencing, 4704 overload and 296 timed capacity refusals. A real PostgreSQL statement stall opened the breaker after five timeouts; two sessions admitted after cooldown with zero held slots. In the prepared-fleet fixture one original WebSocket stayed on its original replica through both switches using real PostgreSQL, gateway, scaler and TLS Echo, with fake provider allocation/enrollment. Separate development rollout and 225 total Go checks passed; four optional Go checks skipped. 490 Python checks passed with one optional flag check skipped. The RDS receipt join is wired and fixture-tested, with the new validator pinned in suite freezes. PostgreSQL stopped and jobs settled. No AWS account or paid resource action was taken.",
-  "blocker": "Local load and rollout proofs pass for the bounded fixtures. Hosted load qualification and live RDS event/zone collection, remaining campaign adapters, workload/topology/count/cap pins, resource meters/current quotes, bake and retention, and the final reviewed paid freeze remain. The 17-second highest-tier local sample does not qualify Plan 25’s 120-second storm or hosted launch.",
+  "status": "2026-11-30 ET: Same-checkout handover c8bd1df208256d1156219b0f claimed. Product/security run GMQxot passed eight scoped product checks and three scoped security checks with 904 matched source identities. The installed CLI verified starter deployment timing and completed the journey including durable fixture import status/cancellation and app deletion. The optional public-source deploy selection ran separately. Console (13 simulated tests), PostgreSQL lifecycle, local KMS and loopback worker-link checks passed. PostgreSQL and Docker test resources were clean and the job settled. Plans 25–28 retain both completion boxes unchecked. See indexed evidence for the exact Phase 2b baseline at 5becb82, cost compiler, prepared CPU lineage, seven staging workloads, RDS receipt join and ZSJyTS admission/rollout. No hosted or paid action or new approval.",
+  "blocker": "The scoped local product/security, load and prepared CPU rehearsals passed. Explicit prepared delivery receipts, remaining campaign adapters, hosted load qualification and live RDS event/zone collection, workload/topology/count/cap pins, resource meters/current quotes, bake and retention, and the reviewed paid freeze remain. The 17-second highest-tier local sample does not qualify Plan 25’s 120-second storm or hosted launch.",
   "next_steps": [
-    "0. Continue Plan 28 by binding the remaining product/identity and security/delivery cases to fixture-owned assertions, then session/recycle/capacity/soak/closeout. Keep the locally proved load scopes distinct from the hosted counterparts. Collect scoped live RDS completion and primary transition evidence only in an approved window. Freeze fixtures, counts, topology, caps, complete meter inventory and current rates, bake and retained costs. Refresh the exact source delta from proven 5becb82 and obtain exact review and fresh paid approval after full rehearsal. Keep stacks until the user orders teardown. Full warm eligibility remains unknown.",
+    "0. Extend the prepared CPU rehearsal with per-assertion delivery receipts using real local MinIO/Docker and the existing import, resume, reuse and placement-content fixtures. Then session/recycle/capacity/soak/closeout, the exact candidate delta from 5becb82 and the complete costed freeze. Keep hosted rows open until their own proof. No paid launches/teardown or Q-009 inventory without their distinct approvals. Full warm eligibility stays unknown.",
     "1. Finish ADR-120 local acceptance: run the authenticated stack with a Docker replica, verify SSE and the worker-kill/gateway-restart/epoch-rotation cases, then compare dial vs link TTFT and Echo latency with at least 100 samples per arm. The compiled Docker WebSocket lifecycle passed both modes.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
@@ -90,38 +90,26 @@
     },
     "tmp_engine_pins_missing": "2026-11-27: /tmp/semaphore-engine-v032-review, /tmp/semaphore-vllm-v032-review, /tmp/semaphore-engine-cpu312-venv, /tmp/semaphore-pinned-processing_minicpmo.py and /tmp/sema-app-b5-amd64 no longer exist (gone before this session's disk prune). MiniCPM-o Gate A is paused; rebuild from the recorded pins if it resumes.",
     "phase2b_scoping": {
-      "found_2026_11_28": [
-        "The worker binary is BAKED into the GPU image (infra/validation/nebius_gpu_bake.py uploads sema-linux and sha256-checks it, ~line 467): B2 and A2 changed worker code, so Phase 2b needs a NEW GPU bake.",
-        "The Phase 2 asset pack dist/bench-l40s-assets-20261127 predates all plan 24/25 code; build a new pack from HEAD with infra/validation/r7_pack.py (refresh mode, --reuse-models, --gpu-type L40S) into the new campaign packet's assets/ (bench_launch.py uses packet/'assets' when the packet is not the default).",
-        "Gateway --server-timing: add to the durable-gateway command in infra/staging/service-bootstrap.sh (~line 189, gateway role).",
-        "--serving-check A/B: the worker's command line is rendered by the controller into the Nebius boot script (pkg/provider/nebiusprov), not by the stack config; a setting must be plumbed stack config -> controller -> boot script, one fresh worker per mode. --rerun does not re-apply Terraform.",
-        "Non-burstable RDS: the frozen plan pins postgres_instance_class db.t4g.medium; change it in the freeze config (plan 23 fairness rule 4).",
-        "Live capacity 2026-11-28 12:10Z (nebius capacity resource-advice list --parent-id '' --all): L40S gpu-l40s-a 1gpu-8vcpu-32gb on-demand 7/8 (LOW); H100 1gpu 8/8 HIGH. Stay on L40S for comparability with Phase 2.",
-        "Nebius CLI profile semaphoreinf signed in (iam whoami OK 2026-11-28). AWS bridge (aws login --profile w0-console) not re-checked.",
-        "Cost basis: L40S worker_hourly_cost_micros 1550000 ($1.55/h) from dist/bench-20261127-p2/plan-bench.json; AWS prices were estimates, not checked against pricing."
-      ],
       "estimate_presented_to_user": "bake ~1.5 h ~$2.50; raw vLLM baseline ~6 h ~$9.50; two A/B workers ~5 h ~$8; AWS stack ~7 h ~$10-15; total ~$30-35, up to ~$60 with one failed attempt. Not yet confirmed by the user.",
       "phase2_tooling": "dist/bench-20261127-p2/p2.sh (freeze|check|run|client-up|rerun|report|teardown), its delta-vs-run-bench-7.md is the template for the new delta list; bake via dist/bench-phase2-20261127/generate-bake-plan.py + bake-plan.json; raw vLLM via infra/validation/raw_vllm.py; hold-sources.sh pattern for built-source provenance.",
       "user_2026_11_28": "User approved the two-stack Phase 2b run (~$55-70, up to ~$110 with one retry): 'Yes, start the bake'. Do not commit yet. Option 1: two stacks in sequence, one per serving-check mode.",
       "prepared_2026_11_28": "Pack dist/bench-20261128-p2b/assets (r7_pack refresh --reuse-models L40S from the uncommitted working tree; fixture specs identical to the Phase 2 pack, only binaries rebuilt). Bake plan dist/bench-20261128-p2b/bake-plan.json 3d5e5bbe (agent = the pack's sema-linux; generator generate-bake-plan.py). AWS login OK (account 014498623375). db.m6i.large orderable PG 17.7-17.9 MultiAZ gp3 eu-north-1. L40S 1gpu-8vcpu-32gb on-demand 8/8 HIGH 12:16Z. vCPU quota 32 fits one GPU stack, so stack 1 must be torn down (user's word) before stack 2.",
-      "run_2026_11_28": "Bake plan 3d5e5bbe authorized in gpu-budget.json and launched detached 2026-11-28 (PID in dist/bench-20261128-p2b/bake.pid, log bake.log, work bake-work, watch-bake.sh in Terminal tab 'p2b bake'). Campaign packets dist/bench-20261128-p2bdir and -p2blocal (assets hard-linked from dist/bench-20261128-p2b/assets). Operator script dist/bench-20261128-p2b/p2b.sh <directory|local> <freeze|check|run|client-up|rerun|report|teardown>. New load client dist/bench-load-client-20261128-p2b (944c5d8b, records server_setup_ms); bench_launch --load-client added. Next: raw vLLM freeze on the new bake (raw_container.py --mode vllm --bake dist/bench-20261128-p2b/bake-work --out dist/bench-20261128-p2b/raw-plan.json), authorize, run --keep --keep-hours 14 detached; then p2b.sh directory freeze/run/client-up; stack 1 torn down only on the user's word before stack 2.",
       "bake_attempt_1": "2026-11-28 bake 3d5e5bbe FAILED at image create: Nebius quota compute.image.count limit 5 (tenant has 5 READY images: e00n1kr88svd73pb62 Phase2 L40S, e00fs0w6xxwes1xx06 H100 b, e00g8w87eh08hrkf55 R8 L40S, e00k9dvcyk68azr8p8 R7 L40S, e00a79zcx3bfrtyxmh R7 H100 fix). Cleanup verified empty, no image retained, claim consumed. Retry needs one image deleted (user's explicit word) and a fresh plan + authorization.",
       "bake_attempt_b": "User 'Yes, delete and retry': computeimage-e00a79zcx3bfrtyxmh deleted 2026-11-28 12:50Z (4 images remain). Attempt a archived (bake-plan-a.json, bake-work-a, bake-a.log). Retry b plan 1ad7820f authorized and launched detached (bake.pid; Terminal tab 'p2b bake b'). PASSED 2026-11-28: retained computeimage-e00nsx7k3n11v3kdzv (vLLM + Speaches pre-pulled), cleanup verified empty.",
       "raw_vllm": "Raw vLLM plan dist/bench-20261128-p2b/raw-plan.json 2195d4dd (run benchraw-20261128-131401, image e00nsx7k) authorized and launched detached with --keep --keep-hours 14 (raw.pid, raw.log, raw-work; Terminal tab 'p2b raw vLLM'). Teardown ONLY on the user's word: raw_container.py --plan dist/bench-20261128-p2b/raw-plan.json --work dist/bench-20261128-p2b/raw-work --teardown-only. Torn down 2026-11-28 on the user's word ('Yes, tear down both'): cleanup verified_empty (no instance/disk/security group/rule).",
       "stack1": "Stack 1 (directory) plan 42bfd4a7 up and KEPT (run-bench-1, suite partial only because workloads need the client - expected). Load client i-0dd3827cc661a8581 added (client-up.log). Rerun started 2026-11-28 in Terminal tab 'p2b stack 1 rerun' (rerun-1.log). Teardown only on the user's word, before stack 2.",
       "stack1_bench_llm": "Stack 1 directory bench-llm (14:34Z, dist/bench-20261128-p2bdir/run-bench-1/bench-llm-resume-5a0acdf6/benchmark.json): paired TTFT overhead p50 15.8 ms p95 23.1 p99 47.0 (n=110; Phase 2 was 62 ms p50); direct TTFT p50 47.8, proxied 63.9; tokens/s 111.3 vs 111.7; setup p50 admission 11.1, fence 6.5, ingress_check 12.5, upstream 28.3, total 46.7 ms; deploy_to_ready 214 s.",
       "stack1_bench_recycle": "Stack 1 bench-recycle (gpu_echo, 14:44Z): hangup->admitted p50 10.5 s p95 10.8 (Phase 2 echo 8.0 s: REGRESSION ~2.5 s); ready p50 9.81 s; steps p50 device_baseline 4.46 s, application_startup 4.80, app_stop 0.41, container_replacement 0.10, path_probe 0.07, artifact_verification 0.03. Hypothesis (unverified): B2 compute-process release check makes device_baseline ~4.5 s. release_residue_mib not yet found in exports.",
-      "stack1_bench_llm_recycle": "Stack 1 bench-llm-recycle (15:54Z): hangup->admitted p50 65.4 s p95 66.7 max 111.9 (Phase 2 vLLM 61.3 s); ready n=29/31 p50 64.8 s; steps p50 application_startup 56.9 s, device_baseline 4.49, app_stop 1.30, container_replacement 1.13, artifact_verification 0.97, path_probe 0.09. Suite COMPLETE, stack 1 KEPT (run s5-20261128-1319-1094). release_residue_mib not in the exported benchmark.json files (unverified where it lands: worker/controller metrics).",
-      "next_2026_11_28": "Results in docs/verification/bench-phase2b-20261128.md (uncommitted). ALL TORN DOWN 2026-11-28 on the user's word: stack 1 (teardown verified True), stack 2 (p2b.sh local teardown, verified True, log dist/bench-20261128-p2blocal/teardown.log), raw vLLM (verified_empty, log dist/bench-20261128-p2b/raw-teardown.log). Independent check after: Nebius project-e00grpdppr00rfn67esey8 has no instances or disks; AWS eu-north-1 has no EC2 or RDS instances and only the default VPC. Retained: bake image computeimage-e00nsx7k3n11v3kdzv (counts toward the compute.image.count limit 5). No cloud resources are billing except stored images. Follow-ups: device_baseline 4.5 s (per-pass timing / nvidia-smi cost), release_residue_mib export, SSM agent retry in bench_client.wait_online, the vLLM recycle outliers, commit (user said not yet).",
       "stack1_teardown": "User 'Yes, tear down stack 1': p2b.sh directory teardown -> teardown verified True (result-resumed-155505.json); independent check: Nebius only benchraw VM, no eu-north-1 EC2 instances.",
       "stack2": "Stack 2 (local) plan dist/bench-20261128-p2blocal/plan-bench.json d16e6c78 (only serving_check differs from stack 1) launched via p2b.sh local run in Terminal tab 'p2b stack 2 (local)'. Then client-up + rerun; keep until the user says tear down. Stack up (run s5-20261128-1605-1fd2). client-up attempt a timed out: client i-038711246a38ef6ce never reached SSM Online in 600 s (role created 10 s before launch; same AMI/subnet worked for stack 1 and the other hosts; likely IAM propagation race at agent start, unverified). Rebooted the client -> Online in ~30 s; client-up re-run (idempotent) OK. Rerun started in Terminal tab 'p2b stack 2 rerun' (rerun-1.log). Follow-up: bench_client.wait_online could restart the SSM agent or reboot once on timeout.",
-      "stack2_bench_llm": "Stack 2 LOCAL bench-llm (17:32Z, dist/bench-20261128-p2blocal/run-bench-1/bench-llm-resume-1577107f/benchmark.json): paired TTFT overhead p50 0.29 ms p95 5.9 p99 10.2 (directory: 15.8/23.1/47.0); proxied TTFT p50 49.5 vs direct 47.6; setup p50 ingress_check 0.001 ms (dir 12.5), upstream 16.3 (dir 28.3), total 34.0 (dir 46.7), admission 10.9, fence 6.4; tokens/s 110.9; deploy_to_ready 208 s.",
       "stack2_bench_recycle": "Stack 2 LOCAL bench-recycle (17:42Z): hangup->admitted p50 10.51 s p95 10.78 max 10.79 (directory 10.52/10.76/11.81); steps identical (device_baseline 4.46, application_startup 4.81); ingress_check 0.001 ms. Local serving set handled 30 recycles with no refusal.",
-      "stack2_bench_llm_recycle": "Stack 2 LOCAL bench-llm-recycle (18:44Z): hangup->admitted p50 65.35 s p95 67.7 max 123.7 (directory 65.43/66.7/111.9); steps identical. Suite COMPLETE, stack 2 KEPT (run s5-20261128-1605-1fd2)."
+      "stack2_bench_llm_recycle": "Stack 2 LOCAL bench-llm-recycle (18:44Z): hangup->admitted p50 65.35 s p95 67.7 max 123.7 (directory 65.43/66.7/111.9); steps identical. Suite COMPLETE, stack 2 KEPT (run s5-20261128-1605-1fd2).",
+      "history": "Full historical Phase 2b scoping, run and benchmark notes are preserved in 5489348:docs/context/CONTINUATION_STATE.json; measurements in docs/verification/bench-phase2b-20261128.md. Both stacks and raw controls were torn down on the user's order 2026-11-28."
     },
     "takeover_test_logs": "/tmp/sema-adr121.HoGcs4/test.jsonl (full PostgreSQL gate); /tmp/sema-link.7Oezgo/dial.jsonl and test.jsonl (Docker dial and link respectively). These scratch paths are temporary. Curated summaries are in docs/verification.",
     "worker_link_discovery_tests": "/tmp/sema-discovery.GaZo9I/test.jsonl and command-tests.jsonl (race gates); /tmp/sema-link.Mjx0mD/dial.jsonl and test.jsonl (compiled Docker dial and discovered link). Evidence summary is in docs/verification/adr120-worker-link-core-20261129.md.",
-    "plan28_local_tests": "/tmp/sema-plan28.55urWV/test.jsonl and cli-tests.jsonl (compiled link worker and installed CLI quickstart), /tmp/sema-plan28-race.fIAAv3/test.jsonl and python-tests.log (focused race checks, full localstack suite). Prior /tmp/sema-plan28.Lg28VN/test.jsonl contains the full Go run whose only failure was the subsequently fixed migration-list omission. Scratch logs are temporary. Curated evidence is docs/verification/plan28-measurements-20261129.md."
+    "plan28_local_tests": "/tmp/sema-plan28.55urWV/test.jsonl and cli-tests.jsonl (compiled link worker and installed CLI quickstart), /tmp/sema-plan28-race.fIAAv3/test.jsonl and python-tests.log (focused race checks, full localstack suite). Prior /tmp/sema-plan28.Lg28VN/test.jsonl contains the full Go run whose only failure was the subsequently fixed migration-list omission. Scratch logs are temporary. Curated evidence is docs/verification/plan28-measurements-20261129.md.",
+    "plan28_product_rehearsal": "/private/tmp/p28-product-01a22df4-b/campaign-report.json SHA256 8163ce3bf31bb174978c3b020f5a242b1e56badb9a432abb73eef1ad0dea7982; raw logs in /private/tmp/p28-product-01a22df4-b/sema-public-import-verification.GMQxot. Reproduce with infra/validation/.venv/bin/python infra/localstack/plan28_campaign.py --run-product NEW_ABSOLUTE_SCRATCH. The wrapper owns its local job registration and requires a local Unix Docker endpoint."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -136,7 +124,7 @@
     {
       "path": "docs/context/STATUS.md",
       "claim": "Current snapshot including bounded local load/continuous rollout proof and hosted RDS receipt verification.",
-      "sha256": "93c43ad215e2fded3af40599dbaa056cb0fae7c89cf49c1652f39d88f4e078bf"
+      "sha256": "6170c6e49d5edfc0f6ef6b0f664637af2999b44cad9451897f7412e1d065685f"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -332,7 +320,7 @@
     {
       "path": "docs/plan/25-production-admission.md",
       "claim": "2026-11-27 PROPOSED plan 25: production admission targets P1-P8, failure modes from code facts, design D1-D6 (versioned PL/pgSQL function with server-side checks and per-statement snapshots, DB timeouts, liveness pool and shedding, per-app poller, hot-row hygiene, non-burstable DB), proof tests C1-C4/F1-F5/L1-L2, ordered work items.",
-      "sha256": "121044a2e2f142cc5e4c39522d0bbe3644dbac03b99fdbe49efd000341f8c6b3",
+      "sha256": "cd28291d97ca2d468d1f97704fdf97b9debb6a0056b3b987e372f3fd9658293c",
       "note": " [Updated 2026-11-29: D2 time limits and D3 circuit breaker built locally.]"
     },
     {
@@ -358,7 +346,7 @@
     {
       "path": "docs/plan/26-developer-journey.md",
       "claim": "MVP ordering and developer journey. J7 steps 5–8 and J9 are open, J8 deferred. M3 includes locally verified ADR-120 gateway discovery.",
-      "sha256": "4ae7492f1861e1b72dede396f7f623a7d6a860bd43a9b3750d42b487828e84c4",
+      "sha256": "3c8a60f36077609100656b3a338bb57e1a637f640c0b61a814ac13dffb7a6691",
       "note": " [Updated 2026-11-29: user decisions, pending items built, ADR-121.]"
     },
     {
@@ -447,7 +435,7 @@
     {
       "path": "docs/plan/27-private-worker-networking.md",
       "note": "Plan 27 option B accepted. API supplies gateway link addresses on epoch join. Nebius inventory, destination allowlist and hosted private-worker proof remain open.",
-      "sha256": "334214abaa40327b475fab60b25bcc6743d93c1298c61b75bec422b71e1c8191"
+      "sha256": "243e290917819169926bb71f2f83e09274b5e022b0d462bfb51b82f1a4a01fe3"
     },
     {
       "path": "docs/adr/0120-worker-dial-out-link.md",
@@ -472,7 +460,7 @@
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
       "claim": "Plan 28 campaign gates with verified local admission/rollout and RDS receipt validation.",
-      "sha256": "c04b55b90f099595b4053d608638a1dc68b0b87aa92184c7f5d40e641a8981a6"
+      "sha256": "745554843d68477889bea618b72f0711551920ef5c173806bd451b4fe5808b7d"
     },
     {
       "path": "docs/verification/plan28-measurements-20261129.md",
@@ -561,8 +549,8 @@
     },
     {
       "path": "docs/plan/28-campaign-draft-20261130.json",
-      "note": "Combined draft with prepared CPU, load rehearsal and staging workload bindings. Launch readiness remains false.",
-      "sha256": "0242e9a691319596ac42df4ed0495f483d86bff4ce75aa60981b296aa810623a"
+      "note": "Combined draft with prepared CPU, load rehearsal and staging workload bindings. Launch readiness remains false. Product/security local rehearsal command added; hosted results remain unset.",
+      "sha256": "ce9026f90b330e3313f16637463f723c60c3bec4569f6ab5b13ba9a392065178"
     },
     {
       "path": "docs/verification/plan28-phase2b-source-delta-20261130.md",
@@ -588,6 +576,11 @@
       "path": "docs/verification/plan28-admission-rollout-20261130.md",
       "note": "Run ZSJyTS local admission, two-transition WebSocket continuity, 811 source pins, client overload behavior and offline RDS validation.",
       "sha256": "35979c6e4978bd4a4e8a07329f4669f5a248e9a1b8df260437103e35f4c9da9f"
+    },
+    {
+      "path": "docs/verification/plan28-product-security-20261130.md",
+      "claim": "Run GMQxot passed scoped installed CLI/Console, lifecycle and security tests with 904 source identities and confirmed cleanup.",
+      "sha256": "8cd34b0e018604099c7fbeed561ba8edbc54b121e4d5868564c9fcd4d633f55f"
     }
   ]
 }

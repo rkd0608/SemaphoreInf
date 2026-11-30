@@ -1,5 +1,14 @@
 # Plan 25 — Production admission: one round trip, safe under pressure
 
+## Completion status
+
+- [ ] Implementation Done
+- [ ] Environment Testing Done
+
+Implementation still needs the D4 wake-up path, D1 admission function and remaining database
+maintenance and settings work. Environment testing remains pending for the full local gates and
+hosted L2. The bounded local admission proof is recorded in [Plan 28 verification](../verification/plan28-admission-rollout-20261130.md).
+
 Status: **accepted order** (user, 2026-11-27). Item 1 (the harness) is built and has measured
 today's admission ([baseline](../verification/plan25-harness-baseline-20261127.md)). It found a
 convoy bug that now comes first (item 1b). It follows plan 24 A4 (6 round

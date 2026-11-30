@@ -1,5 +1,14 @@
 # Plan 28 — Deployment time, recycle time and session economics
 
+## Completion status
+
+- [ ] Implementation Done
+- [ ] Environment Testing Done
+
+The implementation still needs the remaining campaign adapters, executable hosted dispatch and
+complete resource metering and freeze inputs. Environment testing remains pending for the
+complete rehearsal and hosted campaign. The sections below track the completed local proofs.
+
 Status — approach agreed with the user on 2026-11-29. This document specifies the implementation
 sequence and a combined paid validation campaign. Detailed interfaces, workload pins, runtime and
 cost estimates are prepared before the campaign freeze. Measurement foundations for slice 1 are

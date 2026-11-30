@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Plan 26 J5 (user decision 2026-11-29): a developer may mint the 5-minute, single-app session
 // key that `connect` and the console test page use, and revoke only their own.
 func TestPgDevelopersMintAndRevokeOnlyShortTryAppKeys(t *testing.T) {
-	store := pilotTestStore(t)
+	store, dsn := pilotTestStoreWithDSN(t)
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0024_app_revision_image_identity.sql",
 		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
@@ -82,6 +84,18 @@ func TestPgDevelopersMintAndRevokeOnlyShortTryAppKeys(t *testing.T) {
 	if grant := send(http.MethodPost, root+"/apps/echo/session-grants", mine["token"].(string), map[string]int{"max_duration_s": 0}, http.StatusCreated); grant["token"] == "" {
 		t.Fatalf("grant: %v", grant)
 	}
+	expiring := tryKey(developer, 300, http.StatusCreated)
+	send(http.MethodPost, root+"/apps/echo/session-grants", expiring["token"].(string), map[string]int{"max_duration_s": 0}, http.StatusCreated)
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(ctx) }()
+	if _, err := db.Exec(ctx, `UPDATE app_org_service_keys SET expires_at=clock_timestamp()-interval '1 second' WHERE key_id=$1`,
+		expiring["id"]); err != nil {
+		t.Fatal(err)
+	}
+	send(http.MethodPost, root+"/apps/echo/session-grants", expiring["token"].(string), map[string]int{"max_duration_s": 0}, http.StatusUnauthorized)
 	ownerKey := tryKey(owner, 3600, http.StatusCreated)
 	send(http.MethodDelete, root+"/keys/"+ownerKey["id"].(string), developer, nil, http.StatusForbidden)
 	send(http.MethodDelete, root+"/keys/"+mine["id"].(string), otherDeveloper, nil, http.StatusForbidden)

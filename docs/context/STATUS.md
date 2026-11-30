@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local product and security rehearsal passed, 2026-11-30 ET.** An
+installed CLI completed the Docker quickstart with a stand-in deployed worker,
+saved its deployment timing report and inspected and cancelled a durable
+fixture job. PostgreSQL lifecycle checks, 13 simulated Console tests, the local
+KMS fixture and loopback mutual-TLS/epoch checks passed. All 904 source hashes
+matched and the harness settled after cleanup. Hosted checks and independent
+onboarding remain open.
+[Product and security evidence](../verification/plan28-product-security-20261130.md).
+
 **Plan 28 local load and rollout proof, 2026-11-30 ET.** The gateway returns a
 typed `overloaded` refusal with `Retry-After`, and Go and browser clients
 retain the code. The local PostgreSQL gate exercises database timeout

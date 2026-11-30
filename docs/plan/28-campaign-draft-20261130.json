@@ -25,6 +25,7 @@
     "combined_dispatcher_implemented": false,
     "local_rehearsal_dispatcher": "infra/localstack/plan28_campaign.py",
     "local_load_rehearsal": "infra/localstack/plan28_campaign.py --run-load",
+    "local_product_rehearsal": "infra/localstack/plan28_campaign.py --run-product",
     "staging_slice": {
       "cases": ["P28-LOAD", "P28-FAULT"],
       "entrypoint": "infra/localstack/staging_suite.py",

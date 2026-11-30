@@ -17,14 +17,15 @@ REQUIRED_GO_TESTS = {
 }
 
 
-def _passed(raw, names):
+def go_terminal_actions(raw, names):
+    """Read terminal events for selected Go tests, keeping skips and duplicates visible."""
     terminal = {name: [] for name in names}
     for line in raw.splitlines():
         event = json.loads(line)
         name, action = event.get("Test"), event.get("Action")
         if name in terminal and action in ("pass", "skip", "fail"):
             terminal[name].append(action)
-    return all(actions == ["pass"] for actions in terminal.values())
+    return terminal
 
 
 def _renewal_storm(report):
@@ -109,7 +110,9 @@ def load_receipt(run):
     }
     try:
         for log, tests in REQUIRED_GO_TESTS.items():
-            if not _passed(files[log], tests):
+            if any(
+                actions != ["pass"] for actions in go_terminal_actions(files[log], tests).values()
+            ):
                 raise ValueError(f"{log} is missing a required unskipped test pass")
         renewal = _renewal_storm(json.loads(files["f5-waiter-storm.json"]))
         breaker = json.loads(files["admission-breaker-recovery.json"])

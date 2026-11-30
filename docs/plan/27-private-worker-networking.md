@@ -1,5 +1,14 @@
 # Plan 27: private worker networking on Nebius (CORE-02d design note)
 
+## Completion status
+
+- [ ] Implementation Done
+- [ ] Environment Testing Done
+
+The ADR-120 link path and epoch-based gateway discovery are implemented. The Plan 27 worker
+egress policy and private Nebius staging configuration remain open. Environment testing still
+needs the remaining local link acceptance and the approved private-worker hosted run.
+
 Status: **decided 2026-11-29: the user chose option B (workers dial out to the gateways)** as the
 target. Design note written the same day at the user's choice ("design note first") for Plan 26
 M3 / Plan 18 CORE-02d. Offline only: no cloud change, no paid run, no new authorization. ADR-120

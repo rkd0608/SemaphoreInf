@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from plan28_load import load_receipt
+from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
 from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,6 +82,16 @@ def compile_draft(raw):
             }
         elif case_id == "P28-LOAD":
             local = {"status": "pending", "adapter": "admission-rollout", "scope": LOAD_SCOPE}
+        elif case_id in PRODUCT_SCOPES:
+            local = {
+                "status": "pending",
+                "adapter": "product-security",
+                "scope": PRODUCT_SCOPES[case_id],
+                "checks": [
+                    {"id": name, "scope": scope, "status": "pending"}
+                    for name, (_, _, scope) in PRODUCT_CHECKS[case_id].items()
+                ],
+            }
         else:
             local = {"status": "blocked", "reason": "No local adapter is wired for this case"}
         entry = {
@@ -102,12 +113,12 @@ def compile_draft(raw):
     return report
 
 
-def _completed_run(out):
+def _completed_run(out, *, exit_code="0"):
     runs = list(out.glob("sema-public-import-verification.*"))
     if len(runs) != 1 or not runs[0].is_dir():
         raise ValueError("Local runner did not produce exactly one results directory")
     run = runs[0]
-    if (run / "exit-code").read_text().strip() != "0":
+    if (run / "exit-code").read_text().strip() != exit_code:
         raise ValueError("Local runner did not complete successfully")
     return run
 
@@ -149,10 +160,10 @@ def prepared_receipt(out):
 
 def run_prepared(report, out):
     """Run the existing owned-resource wrapper in a distinct evidence directory."""
-    return _run_rehearsal(report, out, prepared=True)
+    return _run_rehearsal(report, out, adapter="prepared-cpu")
 
 
-def _run_rehearsal(report, out, *, prepared):
+def _run_rehearsal(report, out, *, adapter):
     out.mkdir(mode=0o700)
     env = {
         key: os.environ[key]
@@ -172,16 +183,22 @@ def _run_rehearsal(report, out, *, prepared):
         )
         if key in os.environ
     }
+    prepared, product = adapter == "prepared-cpu", adapter == "product-security"
     env.update(
         SEMA_VERIFY_PREPARED_CPU="1" if prepared else "0",
-        SEMA_VERIFY_LOAD="0" if prepared else "1",
+        SEMA_VERIFY_LOAD="1" if adapter == "admission-rollout" else "0",
+        SEMA_VERIFY_PRODUCT="1" if product else "0",
         SEMA_VERIFY_SCRATCH_ROOT=str(out),
     )
-    adapter = "prepared-cpu" if prepared else "admission-rollout"
-    evidence = "prepared_cpu" if prepared else "load_rehearsal"
+    evidence = {
+        "prepared-cpu": "prepared_cpu",
+        "admission-rollout": "load_rehearsal",
+        "product-security": "product_rehearsal",
+    }[adapter]
     status = "passed"
+    checks = {}
     try:
-        if prepared:
+        if prepared or product:
             endpoint = subprocess.check_output(
                 ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
                 cwd=ROOT,
@@ -189,23 +206,49 @@ def _run_rehearsal(report, out, *, prepared):
                 text=True,
             ).strip()
             if not endpoint.startswith("unix:///"):
-                raise ValueError("Prepared CPU rehearsal requires a local Unix Docker endpoint")
-        subprocess.run(
-            ["bash", "tools/verify_public_import_jobs.sh"], cwd=ROOT, env=env, check=True
+                raise ValueError("The rehearsal requires a local Unix Docker endpoint")
+        process = subprocess.run(
+            ["bash", "tools/verify_public_import_jobs.sh"], cwd=ROOT, env=env, check=not product
         )
-        report[evidence + "_receipt"] = (
-            prepared_receipt(out) if prepared else load_receipt(_completed_run(out))
-        )
+        if product:
+            if process.returncode not in (0, 1):
+                raise ValueError(f"Product rehearsal exited {process.returncode}")
+            run = _completed_run(out, exit_code=str(process.returncode))
+            if not (run / "product-source-verified").is_file():
+                raise ValueError("Product rehearsal source verification did not complete")
+            receipt = product_receipt(run)
+            checks = receipt["cases"]
+            if process.returncode == 1:
+                status = "failed"
+        elif prepared:
+            receipt = prepared_receipt(out)
+        else:
+            receipt = load_receipt(_completed_run(out))
+        report[evidence + "_receipt"] = receipt
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         status = "failed"
         report[evidence + "_error"] = str(error)
+    passed = status == "passed"
     for case in report["cases"]:
-        if case["local_rehearsal"].get("adapter") == adapter:
-            case["local_rehearsal"]["status"] = status
+        local = case["local_rehearsal"]
+        if local.get("adapter") != adapter:
+            continue
+        local["status"] = status
+        if product:
+            local["checks"] = checks.get(case["id"], local["checks"])
+            outcomes = {row["status"] for row in local["checks"]}
+            if outcomes == {"passed"}:
+                local["status"] = "passed"
+            else:
+                local["status"] = "failed" if not checks or "failed" in outcomes else "blocked"
+                for row in local["checks"]:
+                    if row["status"] == "pending":
+                        row["status"] = "blocked"
+            passed = passed and local["status"] == "passed"
     with (out / "campaign-report.json").open("x", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
-    return status == "passed"
+    return passed
 
 
 def main():
@@ -224,6 +267,12 @@ def main():
         type=Path,
         metavar="NEW_RESULTS_DIRECTORY",
         help="Run the local admission and rollout rehearsal and save its campaign report",
+    )
+    mode.add_argument(
+        "--run-product",
+        type=Path,
+        metavar="NEW_RESULTS_DIRECTORY",
+        help="Run local product, identity and security fixtures and save their verdicts",
     )
     mode.add_argument(
         "--staging-result", type=Path, help="Join an existing staging receipt offline"
@@ -248,7 +297,7 @@ def main():
                 if args.rds_failover_receipt is not None
                 else None,
             )
-        result_dir = args.run_prepared_cpu or args.run_load
+        result_dir = args.run_prepared_cpu or args.run_load or args.run_product
         if result_dir is None:
             print(json.dumps(report, indent=2))
             return 0
@@ -256,7 +305,11 @@ def main():
         passed = (
             run_prepared(report, directory)
             if args.run_prepared_cpu is not None
-            else _run_rehearsal(report, directory, prepared=False)
+            else _run_rehearsal(
+                report,
+                directory,
+                adapter="admission-rollout" if args.run_load else "product-security",
+            )
         )
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")

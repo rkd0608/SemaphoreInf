@@ -115,11 +115,7 @@ and path with your real pinned release and manifest path):
 }
 ```
 
-Then run the same command:
-
-```bash
-sema-app deploy
-```
+Then run `sema-app deploy` again from the project directory.
 
 Semaphore imports and verifies the files near storage instead of uploading them from your
 computer. It waits for the import to succeed before deploying. No local `weights` directory
