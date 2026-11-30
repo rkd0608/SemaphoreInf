@@ -5,8 +5,10 @@
   "launch_ready": false,
   "baseline": {
     "result": "docs/verification/bench-phase2b-20261128.md",
-    "exact_build_source_pin": null,
-    "delta_review": "pending exact comparison to the proven build"
+    "exact_build_source_pin": "5becb82e4a95d36bcd521f835be7d6080c813f6b",
+    "delta_evidence": "docs/verification/plan28-phase2b-source-delta-20261130.json",
+    "delta_snapshot": "c51ef04a195c502ea5daa55bfe9704bf65209ace",
+    "delta_review": "refresh against the eventual campaign source and review the exact running diff"
   },
   "latest_local_gate": {
     "result": "docs/verification/plan28-prepared-capacity-20261130.md",
@@ -21,6 +23,7 @@
       "phase2"
     ],
     "combined_dispatcher_implemented": false,
+    "local_rehearsal_dispatcher": "infra/localstack/plan28_campaign.py",
     "maximum_attempts": 1,
     "retry_policy": "one attempt per diagnosis; fresh approval for paid launch",
     "keep_stack_at_every_outcome": true,
@@ -272,9 +275,9 @@
     }
   ],
   "blockers": [
-    "wire combined manifest dispatcher and selected case adapters",
+    "complete combined hosted dispatch and wire the remaining case adapters",
     "complete missing release prerequisites or preserve explicit blocked rows",
-    "pin exact source delta against the proven Phase 2b build",
+    "refresh the verified Phase 2b source comparison against the final frozen candidate",
     "freeze executable fixture inputs, topology, counts, GPU cap and phase windows",
     "collect complete resource meters, fresh quote cards and retained-resource projection",
     "fresh hosted worker bake source/image/price pins",

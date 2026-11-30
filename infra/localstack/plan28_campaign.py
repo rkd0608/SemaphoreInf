@@ -1,0 +1,197 @@
+"""Validate the Plan 28 campaign draft and dispatch its available local rehearsal."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DRAFT = ROOT / "docs/plan/28-campaign-draft-20261130.json"
+CASE_PHASES = {
+    "P28-PF": "preflight",
+    "P28-PRODUCT": "product_identity",
+    "P28-SEC": "security",
+    "P28-DELIVERY": "delivery",
+    "P28-SESSION": "session_path",
+    "P28-RECYCLE": "recycle",
+    "P28-CAPACITY": "capacity_economics",
+    "P28-LOAD": "load",
+    "P28-FAULT": "faults",
+    "P28-SOAK": "sustained_serving",
+    "P28-CLOSE": "closeout",
+    "P25-D4": "release_prerequisite",
+    "P25-IDLE-TX": "release_prerequisite",
+}
+PREPARED_SCOPE = {
+    "P28-DELIVERY": "Versioned MinIO upload and prepared content on a local CPU worker",
+    "P28-SESSION": "One granted WebSocket Echo session through the gateway",
+    "P28-RECYCLE": "Pinned session lineage across a verified new replica generation",
+    "P28-CAPACITY": "One unambiguous readiness join; full warm eligibility is unknown",
+}
+
+
+def compile_draft(raw):
+    """Keep every required case and its hosted verdict visible in the campaign report."""
+    draft = json.loads(raw)
+    if (
+        not isinstance(draft, dict)
+        or type(draft.get("schema_version")) is not int
+        or draft["schema_version"] != 1
+        or draft.get("kind") != "combined-campaign-draft"
+        or draft.get("launch_ready") is not False
+    ):
+        raise ValueError("Expected an unlaunchable Plan 28 campaign draft at schema version 1")
+    cases = draft.get("cases")
+    if not isinstance(cases, list) or any(not isinstance(case, dict) for case in cases):
+        raise ValueError("Campaign cases must be a list of objects")
+    if [(case.get("id"), case.get("phase")) for case in cases] != list(CASE_PHASES.items()):
+        raise ValueError("Campaign must include every required case once, in phase order")
+    report = {
+        "schema_version": 1,
+        "campaign_sha256": hashlib.sha256(raw).hexdigest(),
+        "launch_ready": False,
+        "cases": [],
+    }
+    for case in cases:
+        assertions = case.get("assertions")
+        if (
+            not isinstance(assertions, list)
+            or not assertions
+            or any(not isinstance(text, str) or not text.strip() for text in assertions)
+        ):
+            raise ValueError(f"{case['id']} needs explicit campaign assertions")
+        if case.get("hosted_result") is not None:
+            raise ValueError(f"{case['id']} cannot supply hosted results in a draft")
+        scope = PREPARED_SCOPE.get(case["id"])
+        report["cases"].append(
+            {
+                "id": case["id"],
+                "phase": case["phase"],
+                "assertions": assertions,
+                "local_rehearsal": (
+                    {"status": "pending", "adapter": "prepared-cpu", "scope": scope}
+                    if scope
+                    else {"status": "blocked", "reason": "No local adapter is wired for this case"}
+                ),
+                "hosted": {"status": "blocked", "reason": "Campaign is still a draft"},
+            }
+        )
+    return report
+
+
+def prepared_receipt(out):
+    """Require a new worker run with a captured lineage join and verified cleanup."""
+    runs = list(out.glob("sema-public-import-verification.*"))
+    if len(runs) != 1 or not runs[0].is_dir():
+        raise ValueError("Prepared CPU runner did not produce exactly one results directory")
+    run = runs[0]
+    if (run / "exit-code").read_text().strip() != "0":
+        raise ValueError("Prepared CPU runner did not complete successfully")
+    files = {
+        name: (run / name).read_bytes()
+        for name in (
+            "collector-rehearsal.json",
+            "worker-cleanup.json",
+            "runtime-pins.json",
+            "source-before.json",
+        )
+    }
+    collector = json.loads(files["collector-rehearsal.json"])
+    cleanup = json.loads(files["worker-cleanup.json"])
+    runtime = json.loads(files["runtime-pins.json"])
+    if (
+        collector.get("collector_executed") is not True
+        or collector.get("joined_recycle_samples") != 1
+        or "warm_hit_rate" not in collector
+        or collector["warm_hit_rate"] is not None
+        or cleanup.get("clean") is not True
+        or cleanup.get("allocations_checked") != 1
+        or cleanup.get("worker_pids_checked") != 1
+        or runtime.get("cpu_only") is not True
+        or not json.loads(files["source-before.json"])
+    ):
+        raise ValueError(
+            "Prepared CPU receipt lacks the expected runtime, lineage or cleanup evidence"
+        )
+    return {
+        "directory": run.name,
+        "sha256": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
+    }
+
+
+def run_prepared(report, out):
+    """Run the existing owned-resource wrapper in a distinct evidence directory."""
+    out.mkdir(mode=0o700)
+    env = {
+        key: os.environ[key]
+        for key in (
+            "HOME",
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "CODEX_THREAD_ID",
+            "DOCKER_CONTEXT",
+            "DOCKER_CONFIG",
+            "GOPATH",
+            "GOTOOLCHAIN",
+            "SEMA_LOCAL_PG_BIN",
+            "SEMA_LOCAL_MINIO_BIN",
+            "SEMA_VERIFY_GO_CACHE",
+        )
+        if key in os.environ
+    }
+    env.update(SEMA_VERIFY_PREPARED_CPU="1", SEMA_VERIFY_SCRATCH_ROOT=str(out))
+    status = "passed"
+    try:
+        endpoint = subprocess.check_output(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+        ).strip()
+        if not endpoint.startswith("unix:///"):
+            raise ValueError("Prepared CPU rehearsal requires a local Unix Docker endpoint")
+        subprocess.run(
+            ["bash", "tools/verify_public_import_jobs.sh"], cwd=ROOT, env=env, check=True
+        )
+        report["prepared_cpu_receipt"] = prepared_receipt(out)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        status = "failed"
+        report["prepared_cpu_error"] = str(error)
+    for case in report["cases"]:
+        if case["id"] in PREPARED_SCOPE:
+            case["local_rehearsal"]["status"] = status
+    with (out / "campaign-report.json").open("x", encoding="utf-8") as handle:
+        json.dump(report, handle, indent=2)
+        handle.write("\n")
+    return status == "passed"
+
+
+def main():
+    """Print the draft verdicts or execute the local prepared-worker adapter."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--draft", type=Path, default=DRAFT)
+    parser.add_argument(
+        "--run-prepared-cpu",
+        type=Path,
+        metavar="NEW_RESULTS_DIRECTORY",
+        help="Run the local prepared-worker rehearsal and save its campaign report",
+    )
+    args = parser.parse_args()
+    try:
+        report = compile_draft(args.draft.read_bytes())
+        if args.run_prepared_cpu is None:
+            print(json.dumps(report, indent=2))
+            return 0
+        directory = args.run_prepared_cpu.resolve()
+        passed = run_prepared(report, directory)
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"{error}\n")
+    print(directory / "campaign-report.json")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

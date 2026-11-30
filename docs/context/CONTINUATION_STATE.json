@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-30 ET: Plan 28 prepared CPU gate IArW0z passed actual MinIO/Docker worker/gateway/recycle/capture; all 800 then-current sources matched; 98 selected Go, 56 loadtest and 95 Python checks passed, optional external echo skipped. Generation 1/epoch 4 session retained after replica reached generation 2; readiness join unambiguous, full warm_hit_rate null. Owned allocation/PID/Docker resources clean, PG/MinIO stopped and job settled. Added offline 12-category cost compiler: explicit quotes/resources/full meter coverage, gap preservation, overlap rejection, observed/projection separation, existing accounting join. 118 offline Python checks plus lint/syntax pass. Combined 13-row campaign draft is launch_ready=false with execution adapters/counts/quotes/caps/bake unresolved. No cloud/GPU launch or new paid authority; preserve root binary/hook backup exclusions. User requests manual new-chat handover on 6.1 Sol High. Native list_projects failed (Codex app tool request failed); no successor created. Successor claimed 88251803edb9f7ae66aa5cfa. Approved agent commands verified Docker Desktop 29.5.3 with a cached network-isolated container and native PostgreSQL 17 SQL via Unix socket and loopback; container removal and database stop verified, job settled. Default commands still lack Docker socket and loopback access. The selected 118-check offline suite passed again.",
-  "blocker": "Selected CPU lifecycle gate passed. Combined dispatcher/adapters, full resource meters/current quotes, exact Phase 2b source delta, campaign pins/caps/counts and hosted bake remain before complete rehearsal/costed approval.",
+  "status": "2026-11-30 ET: Codex claimed handover 88251803edb9f7ae66aa5cfa. Approved agent commands verified Docker Desktop 29.5.3 using a cached network-isolated container and PostgreSQL 17 SQL via Unix socket and loopback, with cleanup confirmed. Default commands still lack Docker socket and loopback access. Accumulated work published at c51ef04 to main and checkpoint/2026-11-08-black-box-platform. The root sema-app binary and hook backup match their handover hashes and remain local. Both completed Phase 2b arms match 286 build pins and 116 further tracked inputs at 5becb82, plus four archived inputs and all 41 release artifacts per arm; the tracked delta through c51ef04 covers 278 paths. The Plan 28 local dispatcher keeps verdicts for all 13 cases. Agent rehearsal Oi7Qo3 passed four scoped prepared CPU assertions with real PostgreSQL/MinIO/Docker, 804 stable source identities, generation 1/epoch 4 retained after the replica reached generation 2, and verified cleanup. Full warm hit rate stays null. The broader local Python/harness suite passed 392 tests under approved loopback access. All registered jobs settled. The preceding IArW0z gate and the offline 12-category cost compiler remain documented. No hosted or paid action was started.",
+  "blocker": "Prepared CPU campaign path and historical Phase 2b baseline verified. Hosted dispatcher and other case adapters, source delta refresh against the actual freeze, fixture/count/topology/cap pins, full resource meters/current quotes, and hosted bake/retention planning remain before full rehearsal, exact review and fresh paid approval.",
   "next_steps": [
-    "0. Finish the authorized publication of accumulated source/evidence to main and checkpoint/2026-11-08-black-box-platform (exclude root sema-app and hook backup). Then continue Plan 28 with combined validation/dispatch, exact Phase 2b delta, workload/count/topology/cap pins, full resource meters/current prices, bake/retention costs and complete rehearsal and exact review before fresh paid approval. Use command-scoped approvals for local Docker access and PostgreSQL IPC/loopback. Full warm eligibility remains unknown.",
+    "0. Continue Plan 28 combined dispatch and case adapters. Start by binding existing staging workloads and their precise assertion/evidence scope to the campaign, then close the remaining adapters. Freeze workload/count/topology/cap pins, full resource meter inventory and current prices, bake and retained-resource cost projections. Refresh the exact delta from proven 5becb82 to the running source and review it after rehearsal before fresh paid approval. Keep existing stacks until the user explicitly orders teardown. Use command-scoped approvals for local Docker and PostgreSQL. Full warm eligibility remains unknown.",
     "1. Finish ADR-120 local acceptance: run the authenticated stack with a Docker replica, verify SSE and the worker-kill/gateway-restart/epoch-rotation cases, then compare dial vs link TTFT and Echo latency with at least 100 samples per arm. The compiled Docker WebSocket lifecycle passed both modes.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
@@ -135,8 +135,8 @@
     },
     {
       "path": "docs/context/STATUS.md",
-      "claim": "Current evidence snapshot with the ADR-121 review, Docker-backed dial/link WebSocket verification and epoch gateway discovery. Full ADR-120 qualification remains open.",
-      "sha256": "b3bf811db1d6fa58034d165b95105651a33731ba375d7f34ccbb1c6b4e7bd13e"
+      "claim": "Current evidence snapshot, including agent-run local campaign rehearsal and verified Phase 2b baseline.",
+      "sha256": "5ade834aefd94ffa7e97868caeb203df1f36dec7260f892418ac479641ca405a"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -471,8 +471,8 @@
     },
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
-      "claim": "User-agreed general deployment/recycle/economics approach, implementation sequence and combined paid validation matrix. Interfaces, exact cohorts and costed freeze still to prepare.",
-      "sha256": "b4e804c72358ea994cd069b7b03b29118a083d3080bdfb665d29c31bce228f67"
+      "claim": "Plan 28 decisions and campaign gates with verified source comparison and local rehearsal.",
+      "sha256": "2b462086a2e8c3ac79351c2d1d9d3f724a341b270dc1bbaa2e41eade378d1268"
     },
     {
       "path": "docs/verification/plan28-measurements-20261129.md",
@@ -561,8 +561,23 @@
     },
     {
       "path": "docs/plan/28-campaign-draft-20261130.json",
-      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
-      "sha256": "822ba74ca0f89d0b9123160a982166842ea400d57b031992ceda38b7644e72e6"
+      "note": "13 cases with a historical source pin and a scoped local dispatcher. Hosted execution and pricing remain open.",
+      "sha256": "32325e1bd64aaec86ba6e416cb7744d976f6e24790f9dcb7bf21e662c8ca0d2e"
+    },
+    {
+      "path": "docs/verification/plan28-phase2b-source-delta-20261130.md",
+      "note": "Both completed Phase 2b arms matched the historical source inputs, packet artifacts and receipts. Reproduction of the exact tracked diff.",
+      "sha256": "8545248708017a7f8ffce1a1f86fc2f8601d282966b5039c724ddf5fcdca9bc4"
+    },
+    {
+      "path": "docs/verification/plan28-phase2b-source-delta-20261130.json",
+      "note": "Complete verified input baseline and 278-path exact Git delta through the published c51ef04 snapshot.",
+      "sha256": "29abf813aa692e60f90d3986a62ebf6aeea503ab6f0075e81f7b820fe33f8171"
+    },
+    {
+      "path": "docs/verification/plan28-campaign-rehearsal-20261130.md",
+      "note": "Agent-run Oi7Qo3 prepared CPU campaign evidence, pinned session lineage, report digest and cleanup. 392 broader local tests passed.",
+      "sha256": "5edb517e25b8f82f16d10d1e95fd4e2d86d2046652e676a169fe7e8669bbbeb5"
     }
   ]
 }

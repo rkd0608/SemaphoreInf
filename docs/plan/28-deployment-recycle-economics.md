@@ -194,10 +194,10 @@ needs slot/lease history; the narrower readiness lead must not replace it.
 [ADR-123](../adr/0123-capacity-observation-boundary.md) and
 [collector evidence / next gate](../verification/plan28-capacity-collector-20261130.md).
 
-The later operator gate `ojvtVk` passed the actual SQL/transport checks with unchanged
-source identities and cleanup. A new opt-in prepared CPU worker rehearsal now captures
-and joins real lifecycle evidence through a recycle; it is implemented but not executed
-in this restricted chat. [Rehearsal scope and command](../verification/plan28-prepared-capacity-20261130.md).
+The operator gate `ojvtVk` passed SQL and transport checks. The later operator run
+`IArW0z` and the local campaign run `Oi7Qo3` each captured real prepared-worker lifecycle
+evidence through a recycle. The bounded readiness join passed and full warm eligibility
+remains open. [Campaign rehearsal](../verification/plan28-campaign-rehearsal-20261130.md).
 
 ## 5. Economics work
 
@@ -249,17 +249,20 @@ binaries or applied configuration.
 
 Use one release, one campaign manifest and one staged execution window. Reuse the harness,
 freeze, detached-run and kept-stack workflow. The existing benchmark launcher currently permits
-only fixed phase1/phase2 workload sets. A combined manifest and its validation need implementation
-before this campaign is executable.
+only fixed phase1/phase2 workload sets. Hosted dispatch and adapters remain open.
 
 The [2026-11-30 combined draft](28-campaign-draft-20261130.json) records 13 coverage
-rows, including Plan 25 D4 and idle-transaction timeouts. It explicitly leaves execution
-adapters, exact cohorts, counts, source delta, topology, bake and prices unresolved and
-sets `launch_ready` false. The selected prepared CPU lifecycle passed in `IArW0z`;
-that does not qualify the complete combined campaign.
+rows, including Plan 25 D4 and idle-transaction timeouts. The local dispatcher validates
+required case order, runs the prepared CPU adapter on request and keeps a separate
+hosted verdict for every case. The adapter exercises scoped delivery, session, recycle
+and readiness assertions. Exact cohorts, counts, topology, bake and prices remain
+unresolved. `launch_ready` is false.
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
-hosted assertion and result. Include the complete diff since the last proven Phase 2b build.
+hosted assertion and result. The two successful Phase 2b arms match the recorded build
+inputs at `5becb82`; the verified comparison through `c51ef04` covers 278 tracked paths.
+Refresh this delta against the exact freeze candidate.
+[Phase 2b source comparison](../verification/plan28-phase2b-source-delta-20261130.md).
 
 | Phase | Coverage and retained evidence |
 | --- | --- |

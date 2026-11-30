@@ -1,12 +1,23 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local dispatcher and verified Phase 2b baseline, 2026-11-30 ET.**
+The local dispatcher records all 13 campaign cases. Its prepared CPU adapter
+passed four scoped delivery, session, recycle and readiness assertions from a
+Codex command with approved local access. Source pins matched, test resources
+were cleaned up and 392 Python/harness tests passed. Both successful Phase 2b
+arms match the historical source pins at `5becb82`; the comparison through
+`c51ef04` covers 278 tracked paths. Hosted adapters, exact candidate pins and
+complete meters/prices remain open.
+[Local rehearsal](../verification/plan28-campaign-rehearsal-20261130.md) and
+[source comparison](../verification/plan28-phase2b-source-delta-20261130.md).
+
 **Plan 28 full-cost compiler and campaign draft, 2026-11-30 ET.** Frozen quotes
 and independently declared resource intervals now compile into estimated accounting
 records across 12 explicit cost categories. Missing rates, resources or meter coverage
 keep the affected component incomplete; overlapping charges and projected costs presented
 as observed costs are rejected. 118 selected offline Python checks passed. The combined
 campaign draft records 13 coverage rows and unresolved execution adapters, counts,
-prices, runtime and worker-bake pins. It is not executable or ready for paid approval.
+prices, runtime and worker-bake pins. Hosted execution and paid approval remain open.
 [Implementation and limits](../verification/plan28-cost-inventory-20261130.md).
 
 **Plan 28 prepared CPU lifecycle passed, 2026-11-30 ET.** Operator run `IArW0z`
