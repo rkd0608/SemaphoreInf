@@ -16,7 +16,7 @@ def test_draft_preserves_all_cases():
     assert [case["id"] for case in report["cases"]] == list(campaign.CASE_PHASES)
     assert {
         case["id"] for case in report["cases"] if case["local_rehearsal"]["status"] == "pending"
-    } == campaign.PREPARED_SCOPE.keys()
+    } == {*campaign.PREPARED_SCOPE, "P28-LOAD"}
     assert all(case["hosted"]["status"] == "blocked" for case in report["cases"])
     assert report["launch_ready"] is False
 
@@ -92,6 +92,8 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         want = "blocked"
         if case["id"] in campaign.PREPARED_SCOPE:
             want = "passed" if outcome == "pass" else "failed"
+        if case["id"] == "P28-LOAD":
+            want = "pending"
         assert case["local_rehearsal"]["status"] == want
     with pytest.raises(FileExistsError):
         campaign.run_prepared(report, out)

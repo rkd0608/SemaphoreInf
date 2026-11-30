@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local load and rollout proof, 2026-11-30 ET.** The gateway returns a
+typed `overloaded` refusal with `Retry-After`, and Go and browser clients
+retain the code. The local PostgreSQL gate exercises database timeout
+classification, breaker recovery and lease renewal under a 5,000-waiter
+storm. A WebSocket stays on the original replica across both promotion and
+rollback in the prepared-fleet fixture, with simulated provider allocation.
+The staging reporter validates independent RDS completion-event and primary
+zone evidence. Live RDS collection and hosted qualification remain open.
+[Admission, rollout and failover evidence](../verification/plan28-admission-rollout-20261130.md).
+
 **Plan 28 load and fault bindings, 2026-11-30 ET.** The staging entry point
 validates and selects seven existing workloads from an offline campaign draft.
 The reporter binds the suite plan and run, records scoped workload verdicts

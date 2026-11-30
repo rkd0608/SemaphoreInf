@@ -95,14 +95,14 @@ export async function connectWebRTC({gateway, app, grant, previousSessionID, res
     if (response.status !== 201) {
       admissionStatus = response.status;
       failure = `WebRTC admission returned HTTP ${response.status}`;
-      // A capacity refusal names its reason and when to retry (ADR-090). The JSON body is
+      // A typed refusal names its reason and when to retry. The JSON body is
       // used because a cross-origin page cannot read the Retry-After header.
       if (admissionStatus === 429 || admissionStatus === 503) {
         try {
           const refusal = await response.json();
           if (Number.isInteger(refusal.retry_after_seconds) && refusal.retry_after_seconds > 0 &&
               refusal.retry_after_seconds <= 3600) retryAfterSeconds = refusal.retry_after_seconds;
-          if (/^capacity_[a-z]+$/.test(refusal.code)) refusalCode = refusal.code;
+          if (refusal.code === "overloaded" || /^capacity_[a-z]+$/.test(refusal.code)) refusalCode = refusal.code;
           // A session refused after admission is named, as the usage export lists it.
           if (/^[a-f0-9]{32}$/.test(refusal.session_id)) refusedSessionID = refusal.session_id;
         } catch {}

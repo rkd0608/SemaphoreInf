@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/sessionclient"
 )
 
 // ADR-090: the client states its own admission deadline; the platform parameter never reaches
@@ -73,6 +75,21 @@ func TestCapacityRefusalSaysWhyAndWhen(t *testing.T) {
 	writeAdmissionError(plain, appcontrol.ErrCapacity, "capacity")
 	if plain.Code != http.StatusServiceUnavailable || plain.Header().Get("Retry-After") != "1" {
 		t.Fatalf("plain capacity error %d %q", plain.Code, plain.Header().Get("Retry-After"))
+	}
+}
+
+func TestAdmissionOverloadIsATypedRefusal(t *testing.T) {
+	for _, err := range []error{appcontrol.ErrOverloaded, fmt.Errorf("%w: internal database detail", appcontrol.ErrOverloaded)} {
+		w := httptest.NewRecorder()
+		writeAdmissionError(w, err, err.Error())
+		if w.Header().Get("Content-Type") != "application/json" || strings.Contains(w.Body.String(), "internal database detail") {
+			t.Fatalf("unsafe or untyped overload response: %s", w.Body.String())
+		}
+		refused := sessionclient.RefusalFrom(w.Result())
+		if refused.Status != http.StatusServiceUnavailable || refused.Code != appcontrol.AdmissionOverloaded ||
+			refused.RetryAfter != time.Second || refused.SessionID != "" || sessionclient.TransientRefusal(refused) {
+			t.Fatalf("incorrectly handled overload: %+v", refused)
+		}
 	}
 }
 

@@ -177,6 +177,67 @@ def test_pre_apply_failure_keeps_every_workload_blocked(packet):
     assert report["staging_receipt"]["observers_clean"] is None
 
 
+@pytest.mark.parametrize("event_is_current", [True, False])
+def test_staging_cli_joins_primary_transition_only_with_current_rds_event(
+    packet, tmp_path, monkeypatch, capsys, event_is_current
+):
+    _, plan, result = packet
+    plan["inputs"].update(region="us-east-1", account_id="012345678901")
+    plan["plan_sha256"] = result["plan_sha256"] = binding.plan_digest(plan)
+    result["workloads"]["postgres-restart"]["steps"]["fault"].update(
+        requested_at="2026-11-30T19:00:00Z", available_at="2026-11-30T19:01:00Z"
+    )
+    arn = "arn:aws:rds:us-east-1:012345678901:db:s5-fixture-db"
+    snapshot = {
+        "DBInstanceIdentifier": "s5-fixture-db",
+        "DBInstanceArn": arn,
+        "DbiResourceId": "db-test",
+        "DBInstanceStatus": "available",
+        "Engine": "postgres",
+        "MultiAZ": True,
+    }
+    rds = {
+        "before": {
+            **snapshot,
+            "observed_at": "2026-11-30T18:59:00Z",
+            "AvailabilityZone": "us-east-1a",
+            "SecondaryAvailabilityZone": "us-east-1b",
+        },
+        "after": {
+            **snapshot,
+            "observed_at": "2026-11-30T19:02:00Z",
+            "AvailabilityZone": "us-east-1b",
+        },
+        "events": [
+            {
+                "Date": "2026-11-30T19:00:45Z" if event_is_current else "2026-11-30T18:59:00Z",
+                "SourceIdentifier": "s5-fixture-db",
+                "SourceArn": arn,
+                "SourceType": "db-instance",
+                "EventCategories": ["failover"],
+                "Message": "Multi-AZ instance failover completed.",
+            }
+        ],
+    }
+    args = ["plan28_campaign"]
+    for option, value in (
+        ("staging-plan", plan),
+        ("staging-result", result),
+        ("rds-failover-receipt", rds),
+    ):
+        path = tmp_path / option
+        path.write_bytes(encode(value))
+        args.extend([f"--{option}", str(path)])
+    monkeypatch.setattr(sys, "argv", args)
+    assert campaign.main() == 0
+    output = json.loads(capsys.readouterr().out)
+    case = next(case for case in output["cases"] if case["id"] == "P28-FAULT")
+    assert case["hosted"]["status"] == "blocked"
+    assert case["staging_slice"]["workloads"][-1]["rds_primary_transition"]["status"] == (
+        "verified" if event_is_current else "failed"
+    )
+
+
 @pytest.mark.parametrize("action", ["offline", "run", "image", "selection", "topology"])
 def test_staging_command_dispatches_only_offline(packet, tmp_path, monkeypatch, capsys, action):
     report, plan, _ = packet

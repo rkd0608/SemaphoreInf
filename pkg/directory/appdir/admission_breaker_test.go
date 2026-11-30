@@ -87,3 +87,74 @@ func TestDatabaseFailureSeparatesOutagesFromAnswers(t *testing.T) {
 		}
 	}
 }
+
+func TestPgAdmissionBreakerRecoversAfterStatementStall(t *testing.T) {
+	ctx := t.Context()
+	fixture := newHarnessFixture(t, ctx, 1, 1)
+	store := fixture.processStore(t, ctx, 10, nil)
+	store.SetAdmissionTimeouts(AdmissionTimeouts{Statement: 150 * time.Millisecond})
+	gateway := fixture.gateway(t, ctx, store, "breaker-stall", time.Minute)
+	now := time.Now()
+	gateway.breaker.now = func() time.Time { return now }
+
+	// Stall only the replica update in this test's disposable schema. A statement timeout
+	// contributes to the breaker, while the dedicated lock-stall test covers a hot row.
+	if _, err := fixture.admin.pool.Exec(ctx, `
+CREATE FUNCTION plan28_stall() RETURNS trigger LANGUAGE plpgsql AS $stall$
+BEGIN
+    PERFORM pg_sleep(1);
+    RETURN NEW;
+END;
+$stall$;
+CREATE TRIGGER plan28_stall BEFORE UPDATE OF held ON app_replicas
+FOR EACH ROW EXECUTE FUNCTION plan28_stall()
+`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range breakerThreshold {
+		token, err := fixture.grant(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = gateway.AcquireGrant(ctx, token, fixture.app)
+		if !errors.Is(err, appcontrol.ErrOverloaded) || !errors.Is(err, errAdmissionSlowDatabase) {
+			t.Fatalf("admission %d: got %v, want typed database timeout", i, err)
+		}
+	}
+	if !gateway.breaker.isOpen() {
+		t.Fatal("database timeouts did not open the breaker")
+	}
+	if _, err := fixture.admin.pool.Exec(ctx, "DROP TRIGGER plan28_stall ON app_replicas"); err != nil {
+		t.Fatal(err)
+	}
+	token, err := fixture.grant(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = gateway.AcquireGrant(ctx, token, fixture.app); !errors.Is(err, appcontrol.ErrOverloaded) ||
+		errors.Is(err, errAdmissionTimedOut) {
+		t.Fatalf("admission while open: got %v, want a breaker refusal after database recovery", err)
+	}
+	now = now.Add(breakerCooldown)
+	for range 2 {
+		lease, err := gateway.AcquireGrant(ctx, token, fixture.app)
+		if err != nil {
+			t.Fatalf("admission after cooldown: %v", err)
+		}
+		if err := gateway.Release(ctx, lease, "closed", false); err != nil {
+			t.Fatal(err)
+		}
+		token, err = fixture.grant(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, held, _ := replicaRow(t, fixture.admin, fixture.replicas[0])
+	if gateway.breaker.isOpen() || held != 0 {
+		t.Fatalf("after recovery: breaker open=%t, held=%d", gateway.breaker.isOpen(), held)
+	}
+	writeResult(t, "admission-breaker-recovery", map[string]any{
+		"statement_timeouts": breakerThreshold, "breaker_refusals": 1,
+		"recovered_admissions": 2, "final_held": held,
+	})
+}

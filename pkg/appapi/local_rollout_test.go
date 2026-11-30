@@ -420,6 +420,7 @@ Echo.frame = rollout_frame
 		return websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/apps/echo/sessions",
 			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer local-rollout-fixture"}}})
 	}
+	usageFrom := time.Now().UTC().Truncate(time.Microsecond)
 	identities := make(map[*websocket.Conn]string)
 	exchange := func(ws *websocket.Conn, message string, port int, artifact string) {
 		t.Helper()
@@ -458,7 +459,7 @@ Echo.frame = rollout_frame
 			identities[ws] = identity
 		}
 	}
-	old, _, err := dial()
+	old, oldUpgrade, err := dial()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,12 +506,13 @@ Echo.frame = rollout_frame
 	if code, _, body := call(t, handler, http.MethodPost, promote, key, nil); code != http.StatusOK {
 		t.Fatalf("promotion returned %d: %s", code, body)
 	}
+	promotedAt := time.Now().UTC()
 	newApp, err := store.OrgApp(ctx, key, org.ID, spec.Name)
 	if err != nil || newApp.ActiveRevision != candidate.RevisionID || newApp.ActiveRevision == active.ActiveRevision ||
 		newApp.Version != active.Version+1 || len(newApp.SecretVersions) != 1 || newApp.SecretVersions[0] != secret.ID {
 		t.Fatalf("unexpected promoted registry: %+v %v", newApp, err)
 	}
-	current, _, err := dial()
+	current, candidateUpgrade, err := dial()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,12 +681,13 @@ Echo.frame = rollout_frame
 	if code, _, body := call(t, handler, http.MethodPost, root+"/deployments/"+op.ID+"/promote", key, nil); code != http.StatusOK {
 		t.Fatalf("rollback promotion returned %d: %s", code, body)
 	}
+	rolledBackAt := time.Now().UTC()
 	restored, err := store.OrgApp(ctx, key, org.ID, spec.Name)
 	if err != nil || restored.ActiveRevision != op.RevisionID || restored.SpecSHA256 != active.SpecSHA256 ||
 		restored.Version != newApp.Version+1 || !slices.Equal(restored.SecretVersions, active.SecretVersions) {
 		t.Fatalf("rollback did not restore the exact configuration: %+v %v", restored, err)
 	}
-	restoredSession, _, err := dial()
+	restoredSession, restoredUpgrade, err := dial()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -873,4 +876,49 @@ Echo.frame = rollout_frame
 		apps := env.Data.(map[string]any)["apps"].([]any)
 		return len(apps) == 1 && apps[0].(map[string]any)["sessions"] == float64(5)
 	})
+
+	usage, err := store.OrgUsageWindow(ctx, key, org.ID, spec.Name, usageFrom, time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySession := make(map[string]appdir.OrgUsageSession, len(usage.Sessions))
+	for _, row := range usage.Sessions {
+		if _, exists := bySession[row.SessionID]; exists {
+			t.Fatalf("duplicate usage for %s", row.SessionID)
+		}
+		bySession[row.SessionID] = row
+	}
+	pin := func(upgrade *http.Response, revision string) appdir.OrgUsageSession {
+		t.Helper()
+		id := upgrade.Header.Get("X-Semaphore-Session-ID")
+		row, ok := bySession[id]
+		if id == "" || !ok || row.Revision != revision || row.ReplicaID == "" {
+			t.Fatalf("WebSocket %q: expected one usage row for revision %s, got %+v", id, revision, row)
+		}
+		return row
+	}
+	originalUsage := pin(oldUpgrade, active.ActiveRevision)
+	candidateUsage := pin(candidateUpgrade, newApp.ActiveRevision)
+	restoredUsage := pin(restoredUpgrade, restored.ActiveRevision)
+	if !originalUsage.StartedAt.Before(promotedAt) || !originalUsage.EndedAt.After(promotedAt) ||
+		candidateUsage.StartedAt.Before(promotedAt) || !candidateUsage.StartedAt.Before(rolledBackAt) ||
+		!candidateUsage.EndedAt.After(rolledBackAt) || restoredUsage.StartedAt.Before(rolledBackAt) {
+		t.Fatal("the metered sessions do not span their expected revision transitions")
+	}
+	if out := os.Getenv("SEMA_PLAN28_ROLLOUT_OUT"); out != "" {
+		record := struct {
+			PromotedAt   time.Time              `json:"promoted_at"`
+			RolledBackAt time.Time              `json:"rolled_back_at"`
+			Original     appdir.OrgUsageSession `json:"original"`
+			Candidate    appdir.OrgUsageSession `json:"candidate"`
+			Restored     appdir.OrgUsageSession `json:"restored"`
+		}{promotedAt, rolledBackAt, originalUsage, candidateUsage, restoredUsage}
+		data, err := json.MarshalIndent(record, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out, append(data, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -174,6 +174,7 @@ def freeze(
         )
     )
     if suite:
+        paths.add(ROOT / "infra/validation/rds_failover_evidence.py")
         paths.update(
             path
             for path in (ROOT / "infra/localstack").iterdir()

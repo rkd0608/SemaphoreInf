@@ -958,9 +958,11 @@ def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(froze
     assert settled["inputs"]["run_id"].startswith("s5-")
     assert capacity["window"] == "w1" and capacity["peak_worker_count"] == 2
     assert capacity["required_standard_vcpus"] == 8 and capacity["gateway_count"] == 2
-    assert {"infra/localstack/target.py", "infra/localstack/staging_target.py"} <= set(
-        settled["sources"]
-    )
+    assert {
+        "infra/localstack/target.py",
+        "infra/localstack/staging_target.py",
+        "infra/validation/rds_failover_evidence.py",
+    } <= set(settled["sources"])
     validate(settled, assets)
     tampered = json.loads(json.dumps(settled))
     tampered["inputs"]["capacity"]["peak_worker_count"] = 3

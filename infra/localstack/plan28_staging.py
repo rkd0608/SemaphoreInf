@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 from ec2_run import plan_digest
+from rds_failover_evidence import verify_primary_transition
 
 CAPACITY_CHECKS = (
     "no replica serves more sessions than its slots",
@@ -73,7 +74,7 @@ OPEN_ASSERTIONS = {
         "Individual live-session pinning through promotion and rollback",
     ],
     "P28-FAULT": [
-        "Hosted failover topology and independent database primary transition evidence",
+        "Hosted failover topology and a live RDS primary-transition receipt",
     ],
 }
 
@@ -166,10 +167,11 @@ def validate_staging_pin(plan, pin):
     return digest, run_id
 
 
-def join_staging_result(report, plan_raw, result_raw):
+def join_staging_result(report, plan_raw, result_raw, *, failover_raw=None):
     """Record bounded observations from one exact-plan staging receipt."""
     pin = report["staging_slice_pin"]
-    digest, run_id = validate_staging_pin(json.loads(plan_raw), pin)
+    plan = json.loads(plan_raw)
+    digest, run_id = validate_staging_pin(plan, pin)
     result = json.loads(result_raw)
     if (
         not isinstance(result, dict)
@@ -231,6 +233,17 @@ def join_staging_result(report, plan_raw, result_raw):
                 stopped_after = stopped_after or name
                 continue
             update_workload(workload, case["id"], row)
+            if (
+                name == "postgres-restart"
+                and failover_raw is not None
+                and workload["status"] == "passed"
+            ):
+                try:
+                    workload["rds_primary_transition"] = verify_primary_transition(
+                        failover_raw, inputs=plan["inputs"], fault=row["steps"]["fault"]
+                    )
+                except ValueError as error:
+                    workload["rds_primary_transition"] = {"status": "failed", "reason": str(error)}
             if not workload["release_verified"] or result.get("aborted_after") == name:
                 stopped_after = name
 

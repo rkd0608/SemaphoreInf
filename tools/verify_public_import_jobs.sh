@@ -1,5 +1,5 @@
 #!/bin/bash
-# Local CPU-only verification for Plan 28 imports, capacity evidence and optional prepared lifecycle.
+# Local CPU verification for Plan 28 imports, prepared lifecycle, or admission and rollout.
 # Run from an ordinary operator terminal; no cloud credentials or services are used.
 set -euo pipefail
 # Owner access must survive even a caller shell whose umask removes owner bits.
@@ -8,12 +8,18 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 pgbin=${SEMA_LOCAL_PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}
 prepared=${SEMA_VERIFY_PREPARED_CPU:-0}
+load=${SEMA_VERIFY_LOAD:-0}
 scratch=${SEMA_VERIFY_SCRATCH_ROOT:-/tmp}
 if [[ ! "$scratch" =~ ^/[[:alnum:]_./-]+$ ]] || [ ! -d "$scratch" ] || [ ! -w "$scratch" ]; then
   echo 'SEMA_VERIFY_SCRATCH_ROOT must be an existing writable absolute directory without spaces or URL metacharacters.' >&2
   exit 2
 fi
 case "$prepared" in 0|1) ;; *) echo 'SEMA_VERIFY_PREPARED_CPU must be 0 or 1.' >&2; exit 2 ;; esac
+case "$load" in 0|1) ;; *) echo 'SEMA_VERIFY_LOAD must be 0 or 1.' >&2; exit 2 ;; esac
+if [ "$prepared" = 1 ] && [ "$load" = 1 ]; then
+  echo 'Select either the prepared CPU mode or the load mode.' >&2
+  exit 2
+fi
 if [ ! -x "$pgbin/initdb" ]; then
   echo 'PostgreSQL 17 binaries are required; set SEMA_LOCAL_PG_BIN to their directory.' >&2
   exit 2
@@ -79,7 +85,7 @@ finish() {
   python3 tools/agent_harness.py settle-local --job "$jobid" --session "$writer" || exit 92
   echo "$status" > "$jobdir/exit-code"
   if [ "$status" -ne 0 ]; then
-    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl"; do
+    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl"; do
       if [ -f "$log" ]; then echo "Recent output: $log"; tail -n 20 "$log"; fi
     done
   fi
@@ -93,7 +99,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # Record source identities so edits made while tests run cannot be mistaken for exact-diff proof.
 python3 -c 'import hashlib,json,pathlib,sys
-files=[pathlib.Path(n) for n in ("tools/verify_public_import_jobs.sh","tools/plan28_prepared_cleanup.py","tools/tests/test_plan28_prepared_cleanup.py","go.mod","go.sum","apps/examples/echo.json","apps/starters/websocket/image-proof.json")]
+files=[pathlib.Path(n) for n in ("tools/verify_public_import_jobs.sh","tools/plan28_prepared_cleanup.py","tools/tests/test_plan28_prepared_cleanup.py","infra/validation/rds_failover_evidence.py","infra/validation/tests/test_rds_failover_evidence.py","go.mod","go.sum","apps/examples/echo.json","apps/starters/websocket/image-proof.json")]
 files.extend(p for p in pathlib.Path("infra/localstack").rglob("*") if p.is_file() and p.suffix in (".py",".json"))
 for base in ("pkg","cmd","apps/clients","infra/migrations"):
     files.extend(p for p in pathlib.Path(base).rglob("*") if p.is_file() and p.suffix in (".go",".sql",".mjs",".html",".json"))
@@ -138,16 +144,29 @@ record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).h
   go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
   python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
 fi
-# The process is CPU-only; the broader migration check catches omissions from normal startup.
-go test -json -race -count=1 ./pkg/directory/appdir ./pkg/appapi ./pkg/appartifact ./pkg/agent ./cmd/sema-app \
+if [ "$load" = 1 ]; then
+  export SEMA_ADMISSION_HARNESS=1 SEMA_HARNESS_ENFORCE=1 SEMA_HARNESS_SCALE=1 SEMA_HARNESS_OUT="$jobdir"
+  export SEMA_PLAN28_ROLLOUT_OUT="$jobdir/rollout-pins.json"
+  go test -json -race -count=1 -timeout=2m ./pkg/directory/appdir \
+    -run '^TestPgPreparedFleetKeepsOneWebSocketThroughPromotionAndRollback$' >"$jobdir/continuity.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=8m ./pkg/directory/appdir \
+    -run '^(TestPgHarnessWaiterStorm|TestPgAdmissionLockStallIsAFastTypedRefusal|TestPgAdmissionBreakerRecoversAfterStatementStall|TestAdmissionBreakerOpensHalfOpensAndCloses)$' >"$jobdir/admission.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=3m ./pkg/appapi \
+    -run '^TestPgLocalRolloutAndTrafficControls$' >"$jobdir/rollout.jsonl" 2>&1
+  go test -json -race -count=1 ./pkg/gateway ./pkg/sessionclient ./pkg/appcontrol ./pkg/loadtest \
+    >"$jobdir/refusals.jsonl" 2>&1
+else
+  # The broader migration check catches omissions from normal startup.
+  go test -json -race -count=1 ./pkg/directory/appdir ./pkg/appapi ./pkg/appartifact ./pkg/agent ./cmd/sema-app \
   -run 'TestPgCapacityEvidence|TestCapacityEvidence|TestPgArtifactImport|TestPgPublicArtifactImport|TestPgArtifactCLIResumes|TestPgDeployUploadsWeights|TestRecycleInspection|TestContainerProfileArgs|TestVerifyContainerProfile|TestBaselineWait|TestCountComputeProcesses|TestGPUReplicaDefaults|TestICEPublicationArguments|TestEngineLaunchValidation|TestSupervisorRefuses|TestStartRecords|TestRestart|TestCancelledRestart|TestLeftoverComputeProcess|TestBaselineTolerance|TestPublicImport|TestArtifactRetention|TestUploadBlobReuse|TestLocalStore|TestArtifact(Source|ImportClient)|TestLoadExplicit|TestDeploy(Pinned|Builds|NoBuild|Explains|Uploads|Refusals|Stops|Shows|Timeout|Interrupt|Reports|Pins|Refuses|Selects)|TestDefault.*Migration' >"$jobdir/tests.jsonl" 2>&1
-go test -json -race -count=1 ./pkg/loadtest >"$jobdir/loadtests.jsonl" 2>&1
-infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py -q >"$jobdir/capacity-python.log" 2>&1
+  go test -json -race -count=1 ./pkg/loadtest >"$jobdir/loadtests.jsonl" 2>&1
+  infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py -q >"$jobdir/capacity-python.log" 2>&1
+fi
 python3 -c 'import hashlib,json,pathlib,sys
 before=json.loads(pathlib.Path(sys.argv[1]).read_text())
 changed=[name for name,digest in before.items() if not pathlib.Path(name).is_file() or hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()!=digest]
 now={str(p) for base in ("pkg","cmd","apps/clients","infra/migrations") for p in pathlib.Path(base).rglob("*") if p.is_file() and p.suffix in (".go",".sql",".mjs",".html",".json")}
-now.update(("tools/verify_public_import_jobs.sh","tools/plan28_prepared_cleanup.py","tools/tests/test_plan28_prepared_cleanup.py","go.mod","go.sum","apps/examples/echo.json","apps/starters/websocket/image-proof.json"))
+now.update(("tools/verify_public_import_jobs.sh","tools/plan28_prepared_cleanup.py","tools/tests/test_plan28_prepared_cleanup.py","infra/validation/rds_failover_evidence.py","infra/validation/tests/test_rds_failover_evidence.py","go.mod","go.sum","apps/examples/echo.json","apps/starters/websocket/image-proof.json"))
 now.update(str(p) for p in pathlib.Path("infra/localstack").rglob("*") if p.is_file() and p.suffix in (".py",".json"))
 changed.extend(sorted(now-set(before)))
 if changed:

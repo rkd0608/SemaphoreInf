@@ -261,9 +261,15 @@ unresolved. `launch_ready` is false.
 The load and fault cases now bind seven existing staging workloads in order.
 The staging command validates that slice offline. The campaign reporter checks
 the exact plan and run before using a receipt, and requires verified workload
-release before crediting subsequent results. Individual rollout pinning,
-overload and renewal under pressure, and independent database primary evidence
-remain open. [Staging workload bindings](../verification/plan28-staging-slice-20261130.md).
+release before crediting subsequent results.
+[Staging workload bindings](../verification/plan28-staging-slice-20261130.md).
+
+The local load adapter exercises typed overload and timeout refusals, breaker
+recovery, gateway renewal under pressure and live WebSocket pinning across a
+promotion and rollback. The staging reporter accepts independent RDS
+primary-transition evidence for the exact database fault window. The live
+RDS receipt and hosted load proof remain open.
+[Admission, rollout and failover evidence](../verification/plan28-admission-rollout-20261130.md).
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build

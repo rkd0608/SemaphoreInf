@@ -468,13 +468,17 @@ func (p *AppProxy) admitSession(ctx context.Context, route appRoute, h appHandsh
 // capacity refusal says why and when, in Retry-After and a JSON body (ADR-090).
 func writeAdmissionError(w http.ResponseWriter, err error, message string) {
 	var refusal *appcontrol.CapacityRefusal
-	if errors.As(err, &refusal) {
-		seconds := max(1, int(math.Ceil(refusal.RetryAfter.Seconds())))
+	if errors.As(err, &refusal) || errors.Is(err, appcontrol.ErrOverloaded) {
+		code, reason, seconds := appcontrol.AdmissionOverloaded, appcontrol.ErrOverloaded.Error(), 1
+		if refusal != nil {
+			code, reason = refusal.Code, "app capacity unavailable"
+			seconds = max(1, int(math.Ceil(refusal.RetryAfter.Seconds())))
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok": false, "error": "app capacity unavailable", "code": refusal.Code, "retry_after_seconds": seconds,
+			"ok": false, "error": reason, "code": code, "retry_after_seconds": seconds,
 		})
 		return
 	}

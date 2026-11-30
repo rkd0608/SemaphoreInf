@@ -1903,7 +1903,11 @@ def postgres_restart(run):
     load.start()
     time.sleep(10)
     fault_at = time.time()
-    run.outcome["steps"]["fault"] = {"postgres_restart_s": run.stack.restart_database()}
+    fault = run.outcome["steps"]["fault"] = {
+        "requested_at": utc_stamp(datetime.fromtimestamp(fault_at, UTC)),
+    }
+    fault["postgres_restart_s"] = run.stack.restart_database()
+    fault["available_at"] = utc_stamp(datetime.now(UTC))
     load.finish()
     run.end()
     alive = {

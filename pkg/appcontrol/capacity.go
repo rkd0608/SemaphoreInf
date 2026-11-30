@@ -5,13 +5,15 @@ import (
 	"time"
 )
 
-// Capacity refusal codes (ADR-090).
+// Public admission refusal codes (ADR-090 and Plan 25).
 const (
 	// CapacityBusy: every slot is held and no capacity is starting.
 	CapacityBusy = "capacity_busy"
 	// CapacityStarting: capacity was starting, but the wait reached the client's deadline or
 	// the operator's ceiling first.
 	CapacityStarting = "capacity_starting"
+	// AdmissionOverloaded: the gateway is shedding admissions or the database time limit expired.
+	AdmissionOverloaded = "overloaded"
 )
 
 // CapacityRefusal explains a capacity refusal: why, and when capacity is likely to be free.

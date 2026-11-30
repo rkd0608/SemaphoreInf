@@ -185,7 +185,7 @@ func runStormLevel(t *testing.T, ctx context.Context, f *harnessFixture, g *Gate
 	}
 	level.PoolEmptyAcq = after.EmptyAcquireCount() - before.EmptyAcquireCount()
 	level.Outcomes, level.Errors = outcomes.snapshot()
-	level.LivenessOK = level.RenewFailures == 0 && level.FencedSamples == 0 &&
+	level.LivenessOK = level.Renewal.N > 0 && level.RenewFailures == 0 && level.FencedSamples == 0 &&
 		level.Renewal.P99 < float64((ttl/3).Milliseconds())
 	return level
 }

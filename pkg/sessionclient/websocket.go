@@ -149,7 +149,7 @@ func AdmissionHeaders(ctx context.Context, authorization string) http.Header {
 // admissionMargin leaves time for the upgrade response to arrive before the client's deadline.
 const admissionMargin = 500 * time.Millisecond
 
-// RefusalFrom reads a refused upgrade: its status and, for a capacity refusal, the reason
+// RefusalFrom reads a refused upgrade: its status and, for a typed refusal, the reason
 // code and the server's Retry-After. It closes the response body.
 func RefusalFrom(response *http.Response) UpgradeError {
 	refused := UpgradeError{Status: response.StatusCode}
@@ -172,5 +172,5 @@ func RefusalFrom(response *http.Response) UpgradeError {
 }
 
 func validRefusalCode(code string) bool {
-	return code == appcontrol.CapacityBusy || code == appcontrol.CapacityStarting
+	return code == appcontrol.CapacityBusy || code == appcontrol.CapacityStarting || code == appcontrol.AdmissionOverloaded
 }
