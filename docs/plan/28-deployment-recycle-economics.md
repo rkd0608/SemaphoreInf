@@ -262,10 +262,13 @@ only fixed phase1/phase2 workload sets. Hosted dispatch and adapters remain open
 
 The [2026-11-30 combined draft](28-campaign-draft-20261130.json) records 13 coverage
 rows, including Plan 25 D4 and idle-transaction timeouts. The local dispatcher validates
-required case order, runs the prepared CPU adapter on request and keeps a separate
-hosted verdict for every case. The adapter exercises scoped delivery, session, recycle
-and readiness assertions. Exact cohorts, counts, topology, bake and prices remain
-unresolved. `launch_ready` is false.
+their order and keeps a hosted verdict for every case. The product and security fixtures
+passed at local scope. The prepared CPU adapter records delivery, first useful Echo
+output, recycle, readiness and usage checks. The report retains open assertions
+including deploy-to-first-output correlation, capacity arms and cost reconciliation.
+Exact cohorts, counts, topology, bake and prices remain unresolved. `launch_ready` is false.
+[Product and security](../verification/plan28-product-security-20261130.md) and
+[prepared lifecycle](../verification/plan28-lifecycle-rehearsal-20261130.md).
 
 The load and fault cases now bind seven existing staging workloads in order.
 The staging command validates that slice offline. The campaign reporter checks

@@ -3,12 +3,14 @@
 import json
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plan28_campaign as campaign
+from plan28_lifecycle import RECYCLE_STEPS
 
 
 def test_draft_preserves_all_cases():
@@ -21,7 +23,9 @@ def test_draft_preserves_all_cases():
     assert report["launch_ready"] is False
 
 
-@pytest.mark.parametrize("mutation", ["drop", "reorder", "duplicate", "launch", "hosted_result"])
+@pytest.mark.parametrize(
+    "mutation", ["drop", "reorder", "duplicate", "launch", "hosted_result", "delivery_assertion"]
+)
 def test_draft_refuses_coverage_or_launch_changes(mutation):
     draft = json.loads(campaign.DRAFT.read_bytes())
     if mutation == "drop":
@@ -34,12 +38,27 @@ def test_draft_refuses_coverage_or_launch_changes(mutation):
         draft["launch_ready"] = True
     if mutation == "hosted_result":
         draft["cases"][0]["hosted_result"] = "pass"
+    if mutation == "delivery_assertion":
+        delivery = next(case for case in draft["cases"] if case["id"] == "P28-DELIVERY")
+        delivery["assertions"][-1] = "invocation-to-ready timing"
     with pytest.raises(ValueError):
         campaign.compile_draft(json.dumps(draft).encode())
 
 
 @pytest.mark.parametrize(
-    "outcome", ["pass", "remote", "failure", "no_evidence", "unverified_cleanup"]
+    "outcome",
+    [
+        "pass",
+        "remote",
+        "failure",
+        "no_evidence",
+        "unverified_cleanup",
+        "skip_placement",
+        "duplicate",
+        "lifecycle_generation",
+        "lifecycle_usage",
+        "lifecycle_release",
+    ],
 )
 def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
     out = tmp_path / "new-results"
@@ -77,6 +96,65 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             "source-before.json": {"path": "a" * 64},
         }.items():
             (receipt / name).write_text(json.dumps(value))
+        fixtures = defaultdict(set)
+        for _, required in campaign.DELIVERY_CHECKS.values():
+            for log, tests in required.items():
+                fixtures[log].update(tests)
+        for log, tests in fixtures.items():
+            events = []
+            for test in sorted(tests):
+                action = (
+                    "skip"
+                    if outcome == "skip_placement" and test.startswith("TestMinIOPlacement")
+                    else "pass"
+                )
+                events.append(json.dumps({"Action": action, "Test": test}))
+            if outcome == "duplicate":
+                events.append(events[-1])
+            (receipt / log).write_text("\n".join(events))
+        lifecycle = receipt / "prepared-capacity-sample"
+        lifecycle.mkdir()
+        session = {
+            "session_id": "echo-session",
+            "replica_id": "echo-replica",
+            "allocation_id": "echo-worker",
+            "agent_epoch": 4,
+            "generation": 1,
+            "classification": "ready_before_request",
+        }
+        cold, recycle = (
+            {
+                "kind": kind,
+                "generation": generation,
+                "outcome": "admittable",
+                "steps": [{"name": name, "seconds": 1} for name in names],
+                "ready_seconds": len(names) - 1,
+                "admittable_seconds": len(names),
+            }
+            for kind, generation, names in (
+                ("cold_start", 1, ["application_startup", "gateway_path_probe"]),
+                ("recycle", 3 if outcome == "lifecycle_generation" else 2, RECYCLE_STEPS),
+            )
+        )
+        recycle["release_evidence"] = {
+            "release_baseline_wait": {"accepted": outcome != "lifecycle_release", "passes": 1}
+        }
+        for name, value in {
+            "lifecycle.json": {
+                **session,
+                "starts": [cold, recycle],
+                "request_to_admission_ms": 5,
+                "request_to_first_useful_ms": 10,
+                "request_to_close_ms": 20,
+                "usage_rows": 0 if outcome == "lifecycle_usage" else 1,
+                "billed_session_minutes": 0.001,
+            },
+            "joined.json": {"sessions": [session], "warm_hit_rate": None},
+            "before.json": {},
+            "after.json": {},
+            "join-input.json": {},
+        }.items():
+            (lifecycle / name).write_text(json.dumps(value))
 
     monkeypatch.setattr(campaign.subprocess, "run", run)
     report = campaign.compile_draft(campaign.DRAFT.read_bytes())
@@ -91,9 +169,15 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         assert case["hosted"]["status"] == "blocked"
         want = "blocked"
         if case["id"] in campaign.PREPARED_SCOPE:
-            want = "passed" if outcome == "pass" else "failed"
+            want = "blocked" if outcome == "pass" else "failed"
+        if case["id"] == "P28-DELIVERY" and outcome == "pass":
+            checks = case["local_rehearsal"]["checks"]
+            assert [row["status"] for row in checks] == ["passed"] * 4 + ["blocked"]
+            assert "delivery-artifact.jsonl" in saved["prepared_cpu_receipt"]["sha256"]
         if case["id"] == "P28-LOAD" or case["id"] in campaign.PRODUCT_SCOPES:
             want = "pending"
         assert case["local_rehearsal"]["status"] == want
+    if outcome == "pass":
+        assert saved["prepared_cpu_receipt"]["lifecycle"]["settled_usage_rows"] == 1
     with pytest.raises(FileExistsError):
         campaign.run_prepared(report, out)

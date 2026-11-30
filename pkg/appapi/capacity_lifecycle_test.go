@@ -2,6 +2,7 @@ package appapi
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/loadtest"
 )
 
@@ -85,7 +87,7 @@ func (p *capacityLifecycleProbe) sample(name string) {
 	p.python("sample", "--api", p.check.api.URL, "--org", p.org, "--app", p.app, "--from", p.from.UTC().Format(time.RFC3339Nano), "--to", p.to.UTC().Format(time.RFC3339Nano), "--out", filepath.Join(p.dir, name+".json"))
 }
 
-func (p *capacityLifecycleProbe) finish(session, replica string, generation int64, requested, admitted, ended time.Time) {
+func (p *capacityLifecycleProbe) finish(db *pgx.Conn, session, replica string, generation int64, requested, admitted, echoed, ended time.Time) {
 	if p == nil {
 		return
 	}
@@ -107,7 +109,7 @@ func (p *capacityLifecycleProbe) finish(session, replica string, generation int6
 	input := map[string]any{
 		"scope": p.scope, "samples": []json.RawMessage{read("before"), read("after")},
 		"clock_policy": map[string]any{"max_drift_ppm": 100, "max_distance_ms": 180000, "max_wall_error_ms": 10},
-		"load_report":  map[string]any{"started_at": requested, "ended_at": ended, "sessions": []loadtest.Result{{Index: 0, Attempt: 1, SessionID: session, Outcome: loadtest.OutcomeOK, ScheduledAt: requested, RequestedAt: requested, AdmittedAt: admitted, EndedAt: ended, Sent: 1, Received: 1}}},
+		"load_report":  map[string]any{"started_at": requested.UTC(), "ended_at": ended.UTC(), "sessions": []loadtest.Result{{Index: 0, Attempt: 1, SessionID: session, Outcome: loadtest.OutcomeOK, ScheduledAt: requested.UTC(), RequestedAt: requested.UTC(), AdmittedAt: admitted.UTC(), EndedAt: ended.UTC(), Sent: 1, Received: 1}}},
 	}
 	raw, err := json.MarshalIndent(input, "", "  ")
 	if err != nil {
@@ -152,5 +154,41 @@ func (p *capacityLifecycleProbe) finish(session, replica string, generation int6
 			t.Fatal("joined evidence contains a credential or runtime secret")
 		}
 	}
+	p.writeLifecycle(db, session, replica, generation, requested, admitted, echoed, ended)
 	t.Logf("capacity collector joined settled session to generation %d after recycle; evidence: %s", generation, p.dir)
+}
+
+func (p *capacityLifecycleProbe) writeLifecycle(db *pgx.Conn, session, replica string, generation int64, requested, admitted, echoed, ended time.Time) {
+	t := p.check.t
+	t.Helper()
+	var starts map[string][]appdir.ReplicaStart
+	p.check.request(http.MethodGet, "/v1/worker-enrollment/"+p.check.allocation+"/starts", admin, nil, &starts, http.StatusOK)
+	var usageRows int
+	var sessionMinutes float64
+	if err := db.QueryRow(p.check.ctx, `
+SELECT count(*),COALESCE(sum(u.session_minutes),0)
+FROM app_usage u JOIN app_sessions s USING (session_id)
+WHERE s.session_id=$1 AND s.state='ended' AND s.generation=$2
+  AND u.tenant_id=s.tenant_id AND u.app=s.app AND u.replica_id=s.replica_id
+  AND u.started_at=s.started_at AND u.ended_at=s.ended_at AND u.reason=s.end_reason`,
+		session, generation).Scan(&usageRows, &sessionMinutes); err != nil || usageRows != 1 || sessionMinutes <= 0 {
+		t.Fatalf("prepared session usage did not reconcile: rows=%d minutes=%g error=%v", usageRows, sessionMinutes, err)
+	}
+	ms := func(duration time.Duration) float64 { return float64(duration) / float64(time.Millisecond) }
+	result := map[string]any{
+		"session_id": session, "replica_id": replica, "allocation_id": p.check.allocation,
+		"generation": generation, "agent_epoch": p.epoch, "starts": starts[replica],
+		"request_to_admission_ms":    ms(admitted.Sub(requested)),
+		"request_to_first_useful_ms": ms(echoed.Sub(requested)),
+		"request_to_close_ms":        ms(ended.Sub(requested)),
+		"usage_rows":                 usageRows, "billed_session_minutes": sessionMinutes,
+	}
+	raw, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(p.dir, "lifecycle.json")
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

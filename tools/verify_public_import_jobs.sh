@@ -102,7 +102,7 @@ finish() {
   python3 tools/agent_harness.py settle-local --job "$jobid" --session "$writer" || exit 92
   echo "$status" > "$jobdir/exit-code"
   if [ "$status" -ne 0 ]; then
-    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
+    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir"/delivery-*.jsonl "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
       if [ -f "$log" ]; then echo "Recent output: $log"; tail -n 20 "$log"; fi
     done
   fi
@@ -167,6 +167,12 @@ record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).h
 (job/"runtime-pins.json").write_text(json.dumps(record,indent=2)+"\n")' "$jobdir" "$minio" "$image"
   go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
   python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
+  go test -json -race -count=1 -timeout=3m ./pkg/appartifact \
+    -run '^(TestPublicImportObjectStoreRetryReuseAndPlacement|TestPublicImportObjectStoreCorruptionDoesNotPublish|TestUploadBlobReuseAcrossManifestsAndPublicImports|TestMinIOPlacementCopyReusesBlobsAndDeletes)$' >"$jobdir/delivery-artifact.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=3m ./pkg/appapi \
+    -run '^TestPgPublicArtifactImportRoutesAndRunner$' >"$jobdir/delivery-api.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=3m ./pkg/directory/appdir \
+    -run '^(TestPgArtifactImportDurableLeaseAndCancellation|TestPgFleetCopiesArtifactsBeforeTheFirstWorkerOnAPlacement)$' >"$jobdir/delivery-directory.jsonl" 2>&1
 fi
 if [ "$product" = 1 ]; then
   product_status=0

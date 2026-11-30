@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from plan28_delivery import DELIVERY_CHECKS, delivery_receipt
+from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
 from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
@@ -29,10 +31,11 @@ CASE_PHASES = {
     "P25-IDLE-TX": "release_prerequisite",
 }
 PREPARED_SCOPE = {
-    "P28-DELIVERY": "Versioned MinIO upload and prepared content on a local CPU worker",
+    "P28-DELIVERY": "Scoped import, upload, retry and placement checks for local prepared content",
     "P28-SESSION": "One granted WebSocket Echo session through the gateway",
     "P28-RECYCLE": "Pinned session lineage across a verified new replica generation",
     "P28-CAPACITY": "One unambiguous readiness join; full warm eligibility is unknown",
+    "P28-CLOSE": "One local session reconciled to usage with raw observations and cleanup checks",
 }
 LOAD_SCOPE = (
     "Local typed admission refusals, breaker recovery, lease renewal and WebSocket rollout pins"
@@ -80,6 +83,33 @@ def compile_draft(raw):
                 "adapter": "prepared-cpu",
                 "scope": PREPARED_SCOPE[case_id],
             }
+            if case_id == "P28-DELIVERY":
+                if assertions != list(DELIVERY_CHECKS):
+                    raise ValueError(
+                        "P28-DELIVERY assertions must match their local receipt checks"
+                    )
+                local["checks"] = [
+                    {
+                        "assertion": assertion,
+                        "scope": scope,
+                        "status": "pending" if tests else "blocked",
+                    }
+                    for assertion, (scope, tests) in DELIVERY_CHECKS.items()
+                ]
+            elif case_id in LIFECYCLE_CHECKS:
+                scopes = LIFECYCLE_CHECKS[case_id]
+                if not scopes.keys() <= set(assertions):
+                    raise ValueError(
+                        f"{case_id} assertions must match their local lifecycle checks"
+                    )
+                local["checks"] = [
+                    {
+                        "assertion": assertion,
+                        "scope": scopes.get(assertion, "Additional campaign evidence required"),
+                        "status": "pending" if assertion in scopes else "blocked",
+                    }
+                    for assertion in assertions
+                ]
         elif case_id == "P28-LOAD":
             local = {"status": "pending", "adapter": "admission-rollout", "scope": LOAD_SCOPE}
         elif case_id in PRODUCT_SCOPES:
@@ -152,9 +182,14 @@ def prepared_receipt(out):
         raise ValueError(
             "Prepared CPU receipt lacks the expected runtime, lineage or cleanup evidence"
         )
+    hashes = {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}
+    checks = delivery_receipt(run, hashes)
+    lifecycle = lifecycle_receipt(run, hashes)
     return {
         "directory": run.name,
-        "sha256": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
+        "sha256": hashes,
+        "delivery_checks": checks,
+        "lifecycle": lifecycle,
     }
 
 
@@ -222,6 +257,7 @@ def _run_rehearsal(report, out, *, adapter):
                 status = "failed"
         elif prepared:
             receipt = prepared_receipt(out)
+            checks = {"P28-DELIVERY": receipt["delivery_checks"]}
         else:
             receipt = load_receipt(_completed_run(out))
         report[evidence + "_receipt"] = receipt
@@ -234,6 +270,20 @@ def _run_rehearsal(report, out, *, adapter):
         if local.get("adapter") != adapter:
             continue
         local["status"] = status
+        if prepared and case["id"] == "P28-DELIVERY":
+            if status == "passed":
+                local["checks"] = checks[case["id"]]
+                if any(row["status"] == "blocked" for row in local["checks"]):
+                    local["status"] = "blocked"
+            else:
+                for row in local["checks"]:
+                    row["status"] = "blocked"
+        if prepared and case["id"] in LIFECYCLE_CHECKS:
+            for row in local["checks"]:
+                if row["status"] == "pending":
+                    row["status"] = "passed" if status == "passed" else "blocked"
+            if status == "passed" and any(row["status"] == "blocked" for row in local["checks"]):
+                local["status"] = "blocked"
         if product:
             local["checks"] = checks.get(case["id"], local["checks"])
             outcomes = {row["status"] for row in local["checks"]}

@@ -82,6 +82,21 @@ func TestMinIOPlacementCopyReusesBlobsAndDeletes(t *testing.T) {
 		return len(out.Versions) + len(out.DeleteMarkers)
 	}
 	publish(manifest, files)
+	prefix, err := ObjectPrefix(org, spec.Name, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgPrefix := "release-artifacts/" + org + "/"
+	initialVersions := versions(orgPrefix)
+	if initialVersions == 0 {
+		t.Fatal("initial placement copy wrote no objects")
+	}
+	if copied, err := platform.CopyBundle(ctx, placement, org, spec.Name, manifest); err != nil || copied != prefix {
+		t.Fatalf("repeat placement copy: %s %v", copied, err)
+	}
+	if repeated := versions(orgPrefix); repeated != initialVersions {
+		t.Fatalf("repeat placement copy changed object versions: %d -> %d", initialVersions, repeated)
+	}
 	blobs := "release-artifacts/" + org + "/_blobs/"
 	before := versions(blobs)
 	changed := map[string][]byte{}

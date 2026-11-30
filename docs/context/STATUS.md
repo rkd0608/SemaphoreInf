@@ -1,5 +1,19 @@
 # Implementation and evidence snapshot
 
+**Plan 28 prepared CPU lifecycle, 2026-11-30 ET.** Run `LwKz71` recorded one
+useful WebSocket Echo, the cold and recycle phase timings, an accepted CPU release
+check and one exactly matched settled usage row. The same replica advanced from
+generation 1 to 2. All 815 source hashes matched and the job settled after cleanup.
+Warm-hit rate stays unknown. Model soak, costs and hosted qualification remain open.
+[Prepared lifecycle evidence](../verification/plan28-lifecycle-rehearsal-20261130.md).
+
+**Plan 28 local prepared delivery, 2026-11-30 ET.** Run `bmSRGW` passed
+scoped import, upload, retry and placement checks with 814 matched source hashes
+and confirmed cleanup. The compiled CLI resumed a MinIO upload, and an identical
+placement copy added zero object versions. A Docker CPU worker served prepared
+content. The correlated invocation-to-useful timing and hosted delivery remain open.
+[Prepared delivery evidence](../verification/plan28-delivery-rehearsal-20261130.md).
+
 **Plan 28 local product and security rehearsal passed, 2026-11-30 ET.** An
 installed CLI completed the Docker quickstart with a stand-in deployed worker,
 saved its deployment timing report and inspected and cancelled a durable
