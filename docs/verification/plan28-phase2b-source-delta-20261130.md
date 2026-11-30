@@ -32,3 +32,23 @@ against the exact campaign source revision and include the new artifact, topolog
 runner pins in the review. The recorded snapshot predates the local campaign dispatcher.
 
 [Phase 2b results](bench-phase2b-20261128.md) and [verified inputs and delta index](plan28-phase2b-source-delta-20261130.json).
+
+## Local candidate refresh
+
+Committed local candidate `c75cf980307a1da8bc08dfa765d7b99e84867c89` changes
+309 tracked paths from `5becb82`. Of the historical pins present in Git, 68 build
+inputs and six other inputs have different blobs or were removed. All 815 inputs
+in the prepared CPU rehearsal's source inventory match the candidate's Git blobs.
+The raw diff includes full object IDs and modes and excludes working-tree changes.
+
+```sh
+git diff --raw --no-renames --no-abbrev --no-ext-diff 5becb82 c75cf98
+```
+
+This pins the local source snapshot and the rehearsed CPU path. The final campaign
+still needs the hosted runner, workload and topology pins, resource meters,
+current rates and a new worker bake. Refresh the comparison after selecting those
+inputs and before reviewing the exact launch candidate.
+
+[Local candidate delta index](plan28-local-candidate-delta-20261130.json) and
+[prepared lifecycle rehearsal](plan28-lifecycle-rehearsal-20261130.md).
