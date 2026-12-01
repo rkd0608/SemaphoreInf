@@ -1,5 +1,13 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local deploy and redeploy cohorts passed, 2026-11-30 ET.** Run `9PIvSI`
+built and published an image, uploaded 47 weight bytes, and returned verified Echo
+output in 6.459 s. An unchanged deploy transferred zero weight bytes. A staged
+replacement transferred only the 36-byte changed file. All 816 source identities
+matched, and the wrapper verified local worker and registry cleanup. The paired
+session measurements and costed hosted launch freeze remain open.
+[Deploy cohort evidence](../verification/plan28-delivery-cohorts-20261130.md).
+
 **Plan 28 deploy-to-useful timing, 2026-11-30 ET.** Run `CKkX8k` captured a
 compiled CLI deploy through MinIO upload, API acceptance, CPU preparation, Docker
 startup and the first exact WebSocket Echo. This cached-image sample took 4.372 s

@@ -161,6 +161,7 @@ def prepared_receipt(out):
         for name in (
             "collector-rehearsal.json",
             "worker-cleanup.json",
+            "registry-cleanup.json",
             "runtime-pins.json",
             "source-before.json",
             "worker-resources.jsonl",
@@ -168,6 +169,7 @@ def prepared_receipt(out):
     }
     collector = json.loads(files["collector-rehearsal.json"])
     cleanup = json.loads(files["worker-cleanup.json"])
+    registry = json.loads(files["registry-cleanup.json"])
     runtime = json.loads(files["runtime-pins.json"])
     if (
         collector.get("collector_executed") is not True
@@ -175,8 +177,9 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 2
-        or cleanup.get("worker_pids_checked") != 2
+        or cleanup.get("allocations_checked") != 3
+        or cleanup.get("worker_pids_checked") != 3
+        or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
     ):
@@ -187,8 +190,10 @@ def prepared_receipt(out):
     checks = delivery_receipt(run, hashes)
     lifecycle = lifecycle_receipt(run, hashes)
     timing = deploy_timing_receipt(run, hashes)
-    if timing["image"] != runtime.get("image"):
-        raise ValueError("Prepared deploy does not match the cached runtime image pin")
+    if timing["base_image"] != runtime.get("image") or timing["registry"] != registry.get(
+        "registry"
+    ):
+        raise ValueError("Prepared deploy does not match its runtime or disposable registry pins")
     try:
         workers = {
             json.loads(line)["allocation_id"]
@@ -196,7 +201,12 @@ def prepared_receipt(out):
         }
     except (KeyError, TypeError) as error:
         raise ValueError("Malformed prepared worker resource records") from error
-    if len(workers) != 2 or workers != {lifecycle["allocation_id"], timing["allocation_id"]}:
+    expected_workers = {
+        lifecycle["allocation_id"],
+        timing["allocation_id"],
+        timing["redeployments"]["changed"]["allocation_id"],
+    }
+    if len(workers) != 3 or workers != expected_workers:
         raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,
@@ -287,8 +297,6 @@ def _run_rehearsal(report, out, *, adapter):
         if prepared and case["id"] == "P28-DELIVERY":
             if status == "passed":
                 local["checks"] = checks[case["id"]]
-                local["status"] = "blocked"
-                local["reason"] = "Complete build, publish and redeploy timing cohorts remain open"
             else:
                 for row in local["checks"]:
                     row["status"] = "blocked"

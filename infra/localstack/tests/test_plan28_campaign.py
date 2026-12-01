@@ -26,6 +26,7 @@ def write_timing_fixture(run, outcome):
     for name, phases, status in (
         ("deploy-transfer-failed.json", failed_phases, "failed"),
         ("deploy-ready.json", ready_phases, "ready"),
+        ("deploy-unchanged.json", ready_phases, "ready"),
     ):
         trace = {
             "schema_version": 1,
@@ -45,14 +46,35 @@ def write_timing_fixture(run, outcome):
             ],
         }
         if status == "ready":
-            trace.update(identity, ready_seconds=2.0)
+            trace.update(identity, ready_seconds=2.0, attempt_id="deploy_" + name)
+            if name == "deploy-ready.json":
+                trace["phases"][1:1] = [
+                    {
+                        "name": phase,
+                        "started_seconds": started,
+                        "seconds": duration,
+                        "outcome": "complete",
+                        **({"parent": "image_prepare"} if child else {}),
+                    }
+                    for phase, started, duration, child in (
+                        ("registry_credential", 0.125, 0.125, False),
+                        ("image_prepare", 0.25, 0.25, False),
+                        ("image_build", 0.25, 0.125, True),
+                        ("image_publish", 0.375, 0.125, True),
+                    )
+                ]
+                trace["phases"][0]["seconds"] = 0.125
         elif outcome == "timing_failed_ready":
             trace["ready_seconds"] = 2.0
         (run / name).write_text(json.dumps(trace))
     sample = {
         **identity,
-        "cohort": "cached_image_local_weights",
-        "image": "fixture-image",
+        "cohort": "build_publish_local_weights",
+        "image": "127.0.0.1:1234/sema/org1/echo@sha256:fixture",
+        "base_image": "fixture-image",
+        "registry": "127.0.0.1:1234",
+        "upload_parts": 2,
+        "upload_bytes": 48,
         "placement": "local_process",
         "organization": "org1",
         "allocation_id": "deploy-worker",
@@ -66,6 +88,7 @@ def write_timing_fixture(run, outcome):
         "acceptance_s": 1.5,
         "preparation_start_s": 1.5,
         "preparation_end_s": 1.8,
+        "image_prefetch_end_s": 1.9,
         "serving_observed_s": 2.0,
         "cli_exit_s": 2.2,
         "probe_start_s": 2.3,
@@ -105,6 +128,44 @@ def write_timing_fixture(run, outcome):
         },
     }
     (run / "deploy-to-useful.json").write_text(json.dumps(sample))
+    for name, data in {
+        "deploy-redeployments.json": {
+            "app_id": "app1",
+            "image": sample["image"],
+            "changed_file_size": 36,
+            "unchanged": {
+                "allocation_id": "deploy-worker",
+                "revision_id": "rev1",
+                "artifact_id": "weights1",
+                "generation": 2,
+                "session_id": "repeat",
+                "upload_bytes": 0,
+                "upload_parts": 0,
+                "cli_exit_s": 2.2,
+                "first_useful_s": 2.5,
+            },
+            "changed": {
+                "allocation_id": "changed-worker",
+                "revision_id": "rev2",
+                "artifact_id": "weights2",
+                "session_id": "changed",
+                "upload_parts": 1,
+                "upload_bytes": 72 if outcome == "timing_reuploaded_unchanged_file" else 36,
+                "upload_end_s": 0.1,
+                "stage_end_s": 0.2,
+                "promotion_end_s": 5,
+                "first_useful_s": 5.3,
+            },
+        },
+        "deploy-changed-upload.json": {"artifact_id": "weights2", "complete": True},
+        "deploy-changed-stage.json": {
+            "data": {"id": "op1", "state": "staged", "revision_id": "rev2"}
+        },
+        "deploy-changed-promote.json": {
+            "data": {"id": "op1", "state": "promoted", "revision_id": "rev2"}
+        },
+    }.items():
+        (run / name).write_text(json.dumps(data))
 
 
 def test_draft_preserves_all_cases():
@@ -155,6 +216,7 @@ def test_draft_refuses_coverage_or_launch_changes(mutation):
         "timing_too_fast",
         "timing_failed_ready",
         "timing_unrelated_worker",
+        "timing_reuploaded_unchanged_file",
     ],
 )
 def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
@@ -186,9 +248,10 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 2,
-                "worker_pids_checked": 2,
+                "allocations_checked": 3,
+                "worker_pids_checked": 3,
             },
+            "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
             "source-before.json": {"path": "a" * 64},
         }.items():
@@ -196,7 +259,7 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         (receipt / "worker-resources.jsonl").write_text(
             "\n".join(
                 json.dumps({"allocation_id": worker, "pid": pid})
-                for worker, pid in (("echo-worker", 1), ("deploy-worker", 2))
+                for worker, pid in (("echo-worker", 1), ("deploy-worker", 2), ("changed-worker", 3))
             )
         )
         write_timing_fixture(receipt, outcome)
@@ -275,6 +338,7 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         if case["id"] in campaign.PREPARED_SCOPE:
             want = "blocked" if outcome == "pass" else "failed"
         if case["id"] == "P28-DELIVERY" and outcome == "pass":
+            want = "passed"
             checks = case["local_rehearsal"]["checks"]
             assert [row["status"] for row in checks] == ["passed"] * 5
             assert "delivery-artifact.jsonl" in saved["prepared_cpu_receipt"]["sha256"]

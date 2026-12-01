@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,6 +72,46 @@ def check_cleanup(directory):
     }
 
 
+def clean_registry(job, host):
+    """Remove only the disposable job's registry and its unique repository references."""
+    if not re.fullmatch(r"plan28-public-import-terminal-[0-9]{8}T[0-9]{6}Z-[0-9]+", job):
+        raise ValueError("Invalid rehearsal registry owner")
+    if host and not re.fullmatch(r"127\.0\.0\.1:[1-9][0-9]{0,4}", host):
+        raise ValueError("Invalid rehearsal registry address")
+
+    def docker(*args):
+        result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            raise ValueError(f"Could not verify registry cleanup with docker {args[0]}")
+        return result.stdout.splitlines()
+
+    selector = "label=semaphore.plan28-job=" + job
+    containers = docker("ps", "-aq", "--filter", selector)
+    for owned in containers:
+        docker("container", "stop", owned)
+    if docker("ps", "-aq", "--filter", selector):
+        raise ValueError("Rehearsal registry remains after stopping it")
+    if host:
+
+        def own_images():
+            rows = docker(
+                "image", "ls", "--digests", "--format", "{{.Repository}} {{.Tag}} {{.Digest}}"
+            )
+            return {tuple(row.split()) for row in rows if row.startswith(f"{host}/sema/")}
+
+        for repo, tag, _ in own_images():
+            if tag != "<none>":
+                ref = f"{repo}:{tag}"
+                docker("image", "rm", ref)
+        for repo, _, digest in own_images():
+            if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+                raise ValueError("Unexpected rehearsal registry image reference")
+            docker("image", "rm", f"{repo}@{digest}")
+        if own_images():
+            raise ValueError("Rehearsal registry image references remain")
+    return {"clean": True, "registry": host}
+
+
 def verify_joins(directory):
     """Require captured readiness for a settled old generation after a real next generation."""
     allocations, _ = resources(directory)
@@ -111,14 +152,19 @@ def verify_joins(directory):
 
 
 def main():
-    """Check owned resources or collected evidence without deleting anything."""
+    """Check collected evidence and settle the rehearsal's disposable registry."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("cleanup", "joins", "space"))
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("command", choices=("cleanup", "joins", "space", "registry"))
+    parser.add_argument("target")
+    parser.add_argument("registry_host", nargs="?", default="")
     args = parser.parse_args()
     functions = {"cleanup": check_cleanup, "joins": verify_joins, "space": check_headroom}
     try:
-        value = functions[args.command](args.directory)
+        value = (
+            clean_registry(args.target, args.registry_host)
+            if args.command == "registry"
+            else functions[args.command](Path(args.target))
+        )
     except ValueError as error:
         parser.exit(2, str(error) + "\n")
     print(json.dumps(value))

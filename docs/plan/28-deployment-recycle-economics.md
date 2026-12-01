@@ -87,10 +87,11 @@ number omits.
 Acceptance — local CLI-to-worker tests reconcile phase boundaries with a known delayed fixture,
 record a failed transfer, and distinguish a ready container from useful output.
 
-The cached-image CPU rehearsal correlates the compiled CLI trace, failed weight transfer,
-API acceptance, preparation, worker launch and the fixture's delayed useful response.
-The full build-and-publish cohort and hosted timing remain open.
-[Deploy timing evidence](../verification/plan28-deploy-timing-20261130.md).
+The local CPU rehearsal correlates the compiled CLI build, publish and weight upload
+with API acceptance, preparation, worker launch and the fixture's delayed useful response.
+It also records a failed weight transfer, an unchanged deploy and a staged changed-file
+replacement. Repeated hosted timing remains open.
+[Deploy and redeploy timing evidence](../verification/plan28-delivery-cohorts-20261130.md).
 
 ### D2 — One verified store for both source paths
 
@@ -270,7 +271,7 @@ rows, including Plan 25 D4 and idle-transaction timeouts. The local dispatcher v
 their order and keeps a hosted verdict for every case. The product and security fixtures
 passed at local scope. The prepared CPU adapter records delivery, first useful Echo
 output, recycle, readiness and usage checks. The report retains open assertions
-including deploy-to-first-output correlation, capacity arms and cost reconciliation.
+including paired transport timing, capacity arms and cost reconciliation.
 Exact cohorts, counts, topology, bake and prices remain unresolved. `launch_ready` is false.
 [Product and security](../verification/plan28-product-security-20261130.md) and
 [prepared lifecycle](../verification/plan28-lifecycle-rehearsal-20261130.md).

@@ -47,6 +47,7 @@ jobdir=$(mktemp -d "$scratch/sema-public-import-verification.XXXXXX")
 chmod 700 "$jobdir"
 export TMPDIR="$jobdir"
 minio_pid=''
+registry_host=''
 jobid="plan28-public-import-terminal-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 writer=$(python3 tools/agent_harness.py status | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["owner"], "No recorded writer"; print(s["owner"])')
 # Only curated local-job bookkeeping is changed, under the coordinator lock.
@@ -82,6 +83,7 @@ finish() {
   if [ -s "$jobdir/pg/postmaster.pid" ]; then cleanup_ok=0; fi
   if [ "$prepared" = 1 ]; then
     if ! python3 tools/plan28_prepared_cleanup.py cleanup "$jobdir" >"$jobdir/worker-cleanup.json" 2>"$jobdir/worker-cleanup.err"; then cleanup_ok=0; fi
+    if ! python3 tools/plan28_prepared_cleanup.py registry "$jobid" "$registry_host" >"$jobdir/registry-cleanup.json" 2>"$jobdir/registry-cleanup.err"; then cleanup_ok=0; fi
   fi
   if [ "$product" = 1 ] && [ -f "$jobdir/product-containers-before" ]; then
     if docker ps -aq --filter label=semaphore.local-app=my-app | LC_ALL=C sort >"$jobdir/product-containers-after" &&
@@ -161,14 +163,65 @@ if [ "$prepared" = 1 ]; then
   go test -json -race -count=1 ./pkg/appartifact -run '^TestMinIOVersionedArtifactPreparation$' >"$jobdir/storage-probe.jsonl" 2>&1
   go build -o "$jobdir/sema-app" ./cmd/sema-app >"$jobdir/build.log" 2>&1
   export SEMA_TEST_APP_BINARY="$jobdir/sema-app" SEMA_TEST_DOCKER=1 SEMA_TEST_CAPACITY_COLLECTOR=1 SEMA_CAPACITY_EVIDENCE_DIR="$jobdir"
+  registry_image='registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e'
+  registry_id=$(docker run -d --rm --pull never --label "semaphore.plan28-job=$jobid" -p 127.0.0.1::5000 "$registry_image")
+  registry_host=$(docker port "$registry_id" 5000/tcp)
+  export SEMA_TEST_DELIVERY_REGISTRY="$registry_host"
+  python3 -c 'import sys,time,urllib.error,urllib.request
+for attempt in range(50):
+    try:
+        with urllib.request.urlopen("http://"+sys.argv[1]+"/v2/",timeout=1) as response:
+            if response.status==200:raise SystemExit(0)
+    except OSError:pass
+    time.sleep(.2)
+raise SystemExit("Disposable registry did not become ready")' "$registry_host"
+  # Docker Desktop exposes the published port to the client host. Docker pulls
+  # originate from the daemon's Linux host, which has a separate loopback.
+  if [ "$(docker info --format '{{.OperatingSystem}}')" = 'Docker Desktop' ]; then
+    registry_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$registry_id")
+    registry_port=${registry_host##*:}
+    registry_relay=$(docker run -d --rm --pull never --platform linux/amd64 --network host \
+      --label "semaphore.plan28-job=$jobid" "$image" python -u -c '
+import ipaddress, select, socket, socketserver, sys
+
+class RegistryRelay(socketserver.BaseRequestHandler):
+    def handle(self):
+        with socket.create_connection((str(ipaddress.IPv4Address(sys.argv[1])), 5000), timeout=10) as upstream:
+            upstream.settimeout(30)
+            pair = {self.request: upstream, upstream: self.request}
+            readable = list(pair)
+            while readable:
+                ready, _, _ = select.select(readable, [], [], 30)
+                if not ready:
+                    return
+                for sender in ready:
+                    data = sender.recv(65536)
+                    if data:
+                        pair[sender].sendall(data)
+                    else:
+                        pair[sender].shutdown(socket.SHUT_WR)
+                        readable.remove(sender)
+
+with socketserver.ThreadingTCPServer(("127.0.0.1", int(sys.argv[2])), RegistryRelay) as server:
+    server.serve_forever()' "$registry_ip" "$registry_port")
+    docker exec "$registry_relay" python -c '
+import sys,time,urllib.request
+for attempt in range(40):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:"+sys.argv[1]+"/v2/",timeout=1) as r:
+            if r.status==200:raise SystemExit(0)
+    except OSError:pass
+    time.sleep(.2)
+raise SystemExit("Docker daemon loopback registry relay did not become ready")' "$registry_port"
+  fi
   python3 -c 'import hashlib,json,pathlib,subprocess,sys
 job=pathlib.Path(sys.argv[1]);cli=job/"sema-app";mini=pathlib.Path(sys.argv[2])
 record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).hexdigest(),"minio_sha256":hashlib.sha256(mini.read_bytes()).hexdigest(),"image":sys.argv[3],"go_version":subprocess.check_output(["go","version"],text=True).strip()}
 (job/"runtime-pins.json").write_text(json.dumps(record,indent=2)+"\n")' "$jobdir" "$minio" "$image"
-  go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
-  python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
   go test -json -race -count=1 -timeout=5m ./pkg/appapi \
     -run '^TestPgDockerPreparedDeployToFirstUseful$' >"$jobdir/delivery-timing.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
+  python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
   go test -json -race -count=1 -timeout=3m ./pkg/appartifact \
     -run '^(TestPublicImportObjectStoreRetryReuseAndPlacement|TestPublicImportObjectStoreCorruptionDoesNotPublish|TestUploadBlobReuseAcrossManifestsAndPublicImports|TestMinIOPlacementCopyReusesBlobsAndDeletes)$' >"$jobdir/delivery-artifact.jsonl" 2>&1
   go test -json -race -count=1 -timeout=3m ./pkg/appapi \

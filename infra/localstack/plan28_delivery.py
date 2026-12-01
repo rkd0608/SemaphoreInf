@@ -35,14 +35,15 @@ DELIVERY_CHECKS = {
         },
     ),
     "cold, unchanged and changed redeploy": (
-        "Initial placement copy, identical copy with no new MinIO object versions, and changed "
-        "file reuse; the full deploy timing cohorts remain open",
+        "Initial local deploy, repeat with zero weight PUTs and staged replacement uploading only "
+        "the changed file, with versioned placement reuse checked independently",
         {
             "delivery-artifact.jsonl": (
                 PUBLIC_IMPORT_TEST,
                 "TestUploadBlobReuseAcrossManifestsAndPublicImports",
                 PLACEMENT_TEST,
             ),
+            "delivery-timing.jsonl": ("TestPgDockerPreparedDeployToFirstUseful",),
         },
     ),
     "prepared placement content": (
@@ -57,7 +58,7 @@ DELIVERY_CHECKS = {
         },
     ),
     "invocation-to-useful timing": (
-        "Compiled CLI deploy with a cached image and local weights through the first matching "
+        "Compiled CLI build, registry push and local weight upload through the first matching "
         "Docker worker response, with a separate failed transfer attempt",
         {"delivery-timing.jsonl": ("TestPgDockerPreparedDeployToFirstUseful",)},
     ),
@@ -97,16 +98,30 @@ def _cli_phases(trace, expected):
     ):
         raise ValueError("Unexpected CLI deploy report or phases")
     phase_end = 0
+    containers = {}
+    child_end = 0
     for phase in trace["phases"]:
         started, duration = phase["started_seconds"], phase["seconds"]
+        elapsed = started + duration
         if not (
-            math.isfinite(started)
-            and math.isfinite(duration)
-            and started >= phase_end
-            and duration > 0
+            math.isfinite(started) and math.isfinite(duration) and started >= 0 and duration > 0
         ):
             raise ValueError("CLI deploy phases are out of order or lack durations")
-        phase_end = started + duration
+        parent = phase.get("parent")
+        if parent:
+            low, high = containers[parent]
+            if (
+                parent != "image_prepare"
+                or phase["name"] not in ("image_build", "image_publish")
+                or not max(low, child_end) <= started < elapsed <= high
+            ):
+                raise ValueError("CLI image build and publish do not fit the preparation phase")
+            child_end = elapsed
+            continue
+        if started < phase_end or phase["name"] in ("image_build", "image_publish"):
+            raise ValueError("CLI deploy phases overlap or lose their parent phase")
+        containers[phase["name"]] = (started, elapsed)
+        phase_end = elapsed
     if not math.isfinite(trace["elapsed_seconds"]) or phase_end > trace["elapsed_seconds"]:
         raise ValueError("CLI deploy phases exceed elapsed time")
     return phase_end
@@ -115,19 +130,37 @@ def _cli_phases(trace, expected):
 def deploy_timing_receipt(run, hashes):
     """Join the two CLI attempts to a workload result and the exact worker release."""
     files = {}
-    paths = ("deploy-transfer-failed.json", "deploy-ready.json", "deploy-to-useful.json")
+    paths = (
+        "deploy-transfer-failed.json",
+        "deploy-ready.json",
+        "deploy-to-useful.json",
+        "deploy-unchanged.json",
+        "deploy-redeployments.json",
+        "deploy-changed-upload.json",
+        "deploy-changed-stage.json",
+        "deploy-changed-promote.json",
+    )
     for name in paths:
         raw = (run / name).read_bytes()
         files[name] = json.loads(raw)
         hashes[name] = hashlib.sha256(raw).hexdigest()
-    failed, ready, sample = (files[name] for name in paths)
+    failed, ready, sample = (files[name] for name in paths[:3])
     try:
         _cli_phases(failed, [("validation", "complete"), ("artifact_upload", "failed")])
         ready_phase_end = _cli_phases(
             ready,
             [
                 (phase, "complete")
-                for phase in ("validation", "artifact_upload", "api_deploy", "wait_for_ready")
+                for phase in (
+                    "validation",
+                    "registry_credential",
+                    "image_prepare",
+                    "image_build",
+                    "image_publish",
+                    "artifact_upload",
+                    "api_deploy",
+                    "wait_for_ready",
+                )
             ],
         )
         if (
@@ -137,8 +170,13 @@ def deploy_timing_receipt(run, hashes):
             )
             or ready["outcome"] != "ready"
             or failed["attempt_id"] == ready["attempt_id"]
-            or sample["cohort"] != "cached_image_local_weights"
+            or sample["cohort"] != "build_publish_local_weights"
             or sample["placement"] != "local_process"
+            or not sample["image"].startswith(
+                sample["registry"] + "/sema/" + sample["organization"] + "/"
+            )
+            or sample["upload_parts"] != 2
+            or sample["upload_bytes"] <= 0
             or type(sample["rejected_transfer_bytes"]) is not int
             or sample["rejected_transfer_bytes"] <= 0
             or any(failed[key] != ready[key] for key in ("org_id", "app"))
@@ -155,6 +193,7 @@ def deploy_timing_receipt(run, hashes):
             "acceptance_s",
             "preparation_start_s",
             "preparation_end_s",
+            "image_prefetch_end_s",
             "serving_observed_s",
             "cli_exit_s",
             "probe_start_s",
@@ -163,14 +202,24 @@ def deploy_timing_receipt(run, hashes):
             "acceptance_to_first_useful_s",
             "fixture_delay_s",
         )
-        accept, prep_start, prep_end, serving, cli_exit, probe, sent, useful, platform, delay = (
-            sample[field] for field in timing_fields
-        )
+        (
+            accept,
+            prep_start,
+            prep_end,
+            prefetch,
+            serving,
+            cli_exit,
+            probe,
+            sent,
+            useful,
+            platform,
+            delay,
+        ) = (sample[field] for field in timing_fields)
         if (
             not all(
                 type(sample[k]) in (int, float) and math.isfinite(sample[k]) for k in timing_fields
             )
-            or not 0 < accept <= prep_start < prep_end < serving < probe < sent < useful
+            or not 0 < accept <= prep_start < prep_end < prefetch < serving < probe < sent < useful
             or not ready_phase_end
             <= ready["ready_seconds"]
             <= ready["elapsed_seconds"]
@@ -184,6 +233,7 @@ def deploy_timing_receipt(run, hashes):
                 "Deploy milestones do not reconcile through the delayed useful response"
             )
         _validate_worker(sample)
+        redeployments = _validate_redeployments(files, ready, sample)
     except (TypeError, KeyError, AttributeError) as error:
         raise ValueError("Malformed deploy-to-useful evidence") from error
     return {
@@ -192,12 +242,77 @@ def deploy_timing_receipt(run, hashes):
         "failed_transfer_attempt_id": failed["attempt_id"],
         "allocation_id": sample["allocation_id"],
         "image": sample["image"],
+        "base_image": sample["base_image"],
+        "registry": sample["registry"],
         "placement": sample["placement"],
+        "upload_bytes": sample["upload_bytes"],
         "invocation_to_useful_s": useful,
         "acceptance_to_useful_s": platform,
         "cli_invocation_to_ready_s": ready["ready_seconds"],
-        "build_and_publish_included": False,
+        "build_and_publish_included": True,
+        "redeployments": redeployments,
     }
+
+
+def _validate_redeployments(files, ready, initial):
+    repeat = files["deploy-unchanged.json"]
+    end = _cli_phases(
+        repeat,
+        [
+            (phase, "complete")
+            for phase in ("validation", "artifact_upload", "api_deploy", "wait_for_ready")
+        ],
+    )
+    series = files["deploy-redeployments.json"]
+    unchanged, changed = series["unchanged"], series["changed"]
+    upload = files["deploy-changed-upload.json"]
+    stage = files["deploy-changed-stage.json"]["data"]
+    promotion = files["deploy-changed-promote.json"]["data"]
+    if (
+        repeat["outcome"] != "ready"
+        or repeat["attempt_id"] == ready["attempt_id"]
+        or any(
+            repeat[key] != ready[key]
+            for key in ("org_id", "app", "app_id", "artifact_id", "revision_id", "spec_sha256")
+        )
+        or series["app_id"] != initial["app_id"]
+        or series["image"] != initial["image"]
+        or any(
+            unchanged[key] != initial[key]
+            for key in ("allocation_id", "revision_id", "artifact_id")
+        )
+        or unchanged["generation"] <= initial["generation"]
+        or unchanged["upload_bytes"] != 0
+        or unchanged["upload_parts"] != 0
+        or not end
+        <= repeat["ready_seconds"]
+        <= repeat["elapsed_seconds"]
+        <= unchanged["cli_exit_s"]
+        < unchanged["first_useful_s"]
+        or any(
+            not changed[key] or changed[key] == initial[key]
+            for key in ("allocation_id", "revision_id", "artifact_id")
+        )
+        or len({initial["session_id"], unchanged["session_id"], changed["session_id"]}) != 3
+        or not 0 < changed["upload_bytes"] == series["changed_file_size"]
+        or changed["upload_parts"] != 1
+        or not 0
+        < changed["upload_end_s"]
+        < changed["stage_end_s"]
+        < changed["promotion_end_s"]
+        < changed["first_useful_s"]
+        or upload["artifact_id"] != changed["artifact_id"]
+        or upload["complete"] is not True
+        or stage["id"] != promotion["id"]
+        or stage["state"] != "staged"
+        or promotion["state"] != "promoted"
+        or stage["revision_id"] != changed["revision_id"]
+        or promotion["revision_id"] != changed["revision_id"]
+    ):
+        raise ValueError(
+            "Redeployment evidence does not prove zero-byte reuse and one changed file"
+        )
+    return series
 
 
 def _validate_worker(sample):
