@@ -237,6 +237,8 @@ func TestPgDockerWorkerPathFaults(t *testing.T) {
 				t.Fatalf("crashed gateway epoch failed to advance: %d -> %d: %v", crashEpoch, crashRecoveryEpoch, err)
 			}
 			crashSeconds := time.Since(started).Seconds()
+			controller := r.restartFaultController(conn, crashRecoveredID, allocation, mode, evidence)
+			allocator = r.alloc
 			r.endSession(conn, crashRecoveredID)
 			crashRecoveredUsage := r.faultUsage(crashRecoveredID, "closed")
 
@@ -305,12 +307,20 @@ func TestPgDockerWorkerPathFaults(t *testing.T) {
 				"crash_state_before_rejoin": stateBeforeRejoin, "crash_pid": crashPID,
 				"crash_last_renewed_at": crashRenewedAt, "recycled_generation": recycledGeneration, "recycled_worker": recycledWorker,
 				"crash_session": json.RawMessage(crashUsage), "crash_recovery_session": json.RawMessage(crashRecoveredUsage),
+				"controller_restart":  controller,
 				"worker_loss_session": json.RawMessage(lostUsage), "replacement_session": json.RawMessage(replacementUsage),
 				"orphan_containers_removed": len(leftovers), "lost_inner_cleanup": cleanup, "settlement_rechecks": 3,
-				"scope": "orderly gateway restart; SIGKILL gateway subprocess and worker; explicit fixture-owned outer cleanup; fresh sessions only"}
+				"scope": "orderly gateway restart; SIGKILL gateway/controller subprocesses and worker; controller session continuity; fixture-owned outer cleanup; fresh sessions after gateway/worker loss"}
 			f.request("POST", "/v1/operator/allocations/"+replacement+"/release", admin, nil, nil, 202)
 			r.scaleUntilReleased(appdir.ScaleReport{ReleasedOperator: 1})
 			r.requireConfirmedStop(replacement, "confirmed")
+			var released string
+			if err := db.QueryRow(ctx, `SELECT jsonb_build_object('allocation_id',allocation_id,'state',state,
+'controller_id',controller_id,'controller_epoch',controller_epoch,'release_reason',release_reason,
+'inner_cleanup',inner_cleanup)::text FROM app_allocations WHERE allocation_id=$1`, replacement).Scan(&released); err != nil {
+				t.Fatal(err)
+			}
+			controller["release"] = json.RawMessage(released)
 			raw, err := json.MarshalIndent(result, "", "  ")
 			if err != nil {
 				t.Fatal(err)

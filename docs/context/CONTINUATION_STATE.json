@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-11-30 ET: Plan 28 local abrupt gateway loss u4pwXm passed in dial/link modes. SIGKILL caused EOF; rejoin settled gateway_lost at the last confirmed renewal and required generation 1 -> 2 before fresh serving. Twelve fault/recovery sessions settled once after three rechecks. All eleven workers, two gateway subprocesses and owned registry/services were independently cleaned and the job settled. All 822 sources stayed fixed during the run; final Python formatting passed 156 checks, lint and receipt revalidation, with Go/runtime pins unchanged. No hosted or paid action.",
-  "blocker": "Abrupt gateway loss and orderly gateway/worker-loss checks pass locally. Controller restart, corrected RS-01 load, database failover, authenticated-stack acceptance, real-model TTFT/recycle/soak and capacity/closeout adapters remain open. Paid readiness requires executable combined dispatch, pinned topology/workloads/counts/concurrency, current quotes and meters, bake/retention estimates, refreshed exact source delta/freeze, review and fresh explicit approval.",
+  "status": "2026-12-01 ET: Plan 28 local controller SIGKILL QlfnlV passed in dial/link modes. Live Echo continued through loss/rejoin with identical session, placement and generation snapshots. Epochs 1/2/3 fenced stale release/renewal; the current controller later released the replacement with confirmed cleanup. All twelve fault/recovery sessions settled once after three rechecks. Eleven workers, two gateway and two controller PIDs and owned services/registry were cleaned; job settled. All 823 sources matched, 98 selected Go/56 load/165 Python checks passed, with one external Echo skip. No hosted or paid action.",
+  "blocker": "Local gateway/worker/controller loss checks pass at their bounded fixture scopes. Corrected RS-01 load, database failover, authenticated-stack acceptance, real-model TTFT/recycle/soak and capacity/closeout adapters remain open. Paid readiness requires executable combined dispatch, pinned topology/workloads/counts/concurrency, current quotes and meters, bake/retention estimates, refreshed exact source delta/freeze, review and fresh explicit approval.",
   "next_steps": [
-    "0. Continue P28-FAULT with controller restart and ownership/release proof, then corrected RS-01 load, database failover and authenticated-stack acceptance. Finish real-model TTFT/recycle/soak, capacity/closeout adapters and the executable costed freeze. Keep hosted verdicts open; distinct approvals remain required for launch, teardown and Q-009 inventory.",
-    "1. ADR-120 local WebSocket/SSE comparisons, orderly gateway restart, abrupt gateway subprocess SIGKILL and worker SIGKILL pass with compiled Docker workers in both modes. Link workers redial; gateway loss restarts the touched replica generation. Hosted private-worker/authenticated-stack and real-model acceptance remain open.",
+    "0. Continue P28-FAULT with the corrected RS-01 load cohort and ownership/release proof, then database failover and authenticated-stack acceptance. Finish real-model TTFT/recycle/soak, capacity/closeout adapters and the executable costed freeze. Keep hosted verdicts open; distinct approvals remain required for launch, teardown and Q-009 inventory.",
+    "1. ADR-120 local WebSocket/SSE comparisons, orderly gateway restart and gateway/controller/worker SIGKILL checks pass with compiled Docker workers in both modes. Controller loss preserves the live session; gateway loss restarts the touched generation. Hosted private-worker/authenticated-stack and real-model acceptance remain open.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
     "4. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; CloudTrail sema:* context; denied foreign-context Decrypt.",
@@ -95,21 +95,17 @@
     },
     "takeover_test_logs": "/tmp/sema-adr121.HoGcs4/test.jsonl (full PostgreSQL gate); /tmp/sema-link.7Oezgo/dial.jsonl and test.jsonl (Docker dial and link respectively). These scratch paths are temporary. Curated summaries are in docs/verification.",
     "worker_link_discovery_tests": "/tmp/sema-discovery.GaZo9I/test.jsonl and command-tests.jsonl (race gates); /tmp/sema-link.Mjx0mD/dial.jsonl and test.jsonl (compiled Docker dial and discovered link). Evidence summary is in docs/verification/adr120-worker-link-core-20261129.md.",
-    "plan28_local_tests": "/tmp/sema-plan28.55urWV/test.jsonl and cli-tests.jsonl (compiled link worker and installed CLI quickstart), /tmp/sema-plan28-race.fIAAv3/test.jsonl and python-tests.log (focused race checks, full localstack suite). Prior /tmp/sema-plan28.Lg28VN/test.jsonl contains the full Go run whose only failure was the subsequently fixed migration-list omission. Scratch logs are temporary. Curated evidence is docs/verification/plan28-measurements-20261129.md.",
-    "plan28_product_rehearsal": "/private/tmp/p28-product-01a22df4-b/campaign-report.json SHA256 8163ce3bf31bb174978c3b020f5a242b1e56badb9a432abb73eef1ad0dea7982; raw logs in /private/tmp/p28-product-01a22df4-b/sema-public-import-verification.GMQxot. Reproduce with infra/validation/.venv/bin/python infra/localstack/plan28_campaign.py --run-product NEW_ABSOLUTE_SCRATCH. The wrapper owns its local job registration and requires a local Unix Docker endpoint.",
-    "plan28_delivery_rehearsal": "/private/tmp/p28-delivery-01a22df4/campaign-report.json SHA256 6e9c0fe35634d02823610178f9918b09426f88ecb422f8a6c8962a226d47ab3f; raw logs in /private/tmp/p28-delivery-01a22df4/sema-public-import-verification.bmSRGW; 814 source identities, cleanup confirmed. The invocation-to-useful claim remains blocked.",
-    "plan28_lifecycle_rehearsal": "/private/tmp/p28-lifecycle-01a22df4/campaign-report.json SHA256 f0a368913ee668a0aca35b2b57b9b2cef12738dd0f154389ae4c892f277dc7f1; raw evidence in /private/tmp/p28-lifecycle-01a22df4/sema-public-import-verification.LwKz71. 815 stable source identities and cleanup confirmed.",
     "plan28_timing_first_attempt": "Historical attempt details and cleanup preserved in db5b184:docs/context/CONTINUATION_STATE.json environment.plan28_timing_first_attempt. Later passing results supersede these attempts.",
     "plan28_timing_corrected_attempt": "Run ScoPbS passed after fixing the delayed fixture and applying the existing placement-block migration in the test schema; final exact run CKkX8k supersedes it.",
-    "plan28_deploy_timing_rehearsal": "/private/tmp/p28-timing-final/campaign-report.json SHA256 7c732ac7a4a978121e6f24caadb753767b0876b2aba4fa38a6e2966953fe254e; raw logs in /private/tmp/p28-timing-final/sema-public-import-verification.CKkX8k; 816 stable source identities and exact worker cleanup.",
     "plan28_full_delivery_attempts": "Historical attempt details and cleanup preserved in db5b184:docs/context/CONTINUATION_STATE.json environment.plan28_full_delivery_attempts. Later passing results supersede these attempts.",
-    "plan28_full_delivery": "Run 9PIvSI report /private/tmp/p28-delivery-full-c/campaign-report.json SHA256 eb49e8fb3e62c5dae0449be593b66e1e15fe0ca675c8a9ff790135b1fca20085. Raw logs in /private/tmp/p28-delivery-full-c/sema-public-import-verification.9PIvSI. Full build and staged replacement used the exact image from Docker Desktop through a disposable daemon loopback relay, with owned cleanup verified.",
     "plan28_session_comparison": "/private/tmp/p28-session-comparison-a/campaign-report.json SHA256 7f401291797fd000980a9bae5f44875ab50cc7f9af5d161e0b15f0887b514c70; raw samples in /private/tmp/p28-session-comparison-a/sema-public-import-verification.6ELhTp. 818 source identities matched, five local workers and registry cleaned, job settled.",
     "plan28_sse_first_attempt": "Historical attempt details and cleanup preserved in db5b184:docs/context/CONTINUATION_STATE.json environment.plan28_sse_first_attempt. Later passing results supersede these attempts.",
     "plan28_sse_comparison": "/private/tmp/p28-sse-comparison-final/campaign-report.json SHA256 b165d450dae6b065f2940cf7fb9ef656c31cbaea0e533ee59cb5704b9ccda8e3; raw samples in /private/tmp/p28-sse-comparison-final/sema-public-import-verification.5YXwHP. 818 stable source identities, seven owned workers plus registry/services verified clean.",
     "plan28_fault_first_attempt": "Historical attempt details and cleanup preserved in db5b184:docs/context/CONTINUATION_STATE.json environment.plan28_fault_first_attempt. Later passing results supersede these attempts.",
     "plan28_worker_path_faults": "/private/tmp/p28-worker-faults-final/campaign-report.json SHA256 25073063b17f556a5fc94210d395dcd7bf3b47985fa3c89096feb224b2ae70b3; raw evidence /private/tmp/p28-worker-faults-final/sema-public-import-verification.0XB0Dx. All eleven owned workers and registry/services verified clean and job settled. A post-run wrapper-only correction removed two unused preflight test arguments; all runtime/fault/validator sources remain as tested.",
-    "plan28_gateway_crash": "u4pwXm report /private/tmp/p28-gateway-crash-c/campaign-report.json SHA256 65728cdf82d216f65c522e464edab6f901cc655149398200bc3c7dd32234860f. Runtime sources match; final Python formatting and receipt checks recorded in final-source-checks.json. Cleanup/settlement verified. Failed t5fiUh (wrong close-code assertion) also cleaned; see docs/verification/plan28-gateway-crash-20261130.md."
+    "plan28_gateway_crash": "u4pwXm report /private/tmp/p28-gateway-crash-c/campaign-report.json SHA256 65728cdf82d216f65c522e464edab6f901cc655149398200bc3c7dd32234860f. Runtime sources match; final Python formatting and receipt checks recorded in final-source-checks.json. Cleanup/settlement verified. Failed t5fiUh (wrong close-code assertion) also cleaned; see docs/verification/plan28-gateway-crash-20261130.md.",
+    "plan28_controller_restart": "QlfnlV report /private/tmp/p28-controller-loss-a/campaign-report.json SHA256 85d7a6af6558e670c651295885ae528a2f35309d0008d692ff630a9ad5149f7f. Exact source, current-owner release, owned-process cleanup and job settlement verified. Evidence docs/verification/plan28-controller-restart-20261201.md.",
+    "plan28_earlier_runs": "Historical local tests, product/security, delivery, lifecycle, deploy timing and full delivery raw paths/hashes remain in 28b3d58:docs/context/CONTINUATION_STATE.json environment (plan28_local_tests, plan28_product_rehearsal, plan28_delivery_rehearsal, plan28_lifecycle_rehearsal, plan28_deploy_timing_rehearsal, plan28_full_delivery). Their curated verification documents remain in the evidence index."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -124,7 +120,7 @@
     {
       "path": "docs/context/STATUS.md",
       "claim": "Current snapshot including bounded local load/continuous rollout proof and hosted RDS receipt verification.",
-      "sha256": "ce60b00d3a7971eb42445c5d910a31a8734b0df6479d2dff961100c5f2a30e46"
+      "sha256": "cf7e77d9d944339a27e38e2e65f34007f36ec3ce7a0e7288c7e8116d03036d4c"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -460,7 +456,7 @@
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
       "claim": "Plan 28 campaign gates with verified local admission/rollout and RDS receipt validation.",
-      "sha256": "c3e17d50029ce8628fb65278a6fa3f929e9a53f5d040e392962bb6c36dd43c08"
+      "sha256": "3676fdb0c6901196fbae5eaf706f6ceef23b1e624af44344a4ff25501d3a7872"
     },
     {
       "path": "docs/verification/plan28-measurements-20261129.md",
@@ -626,6 +622,11 @@
       "path": "docs/verification/plan28-gateway-crash-20261130.md",
       "claim": "u4pwXm passed real local gateway subprocess SIGKILL in both modes, renewal-capped gateway_lost usage, generation restart and exact cleanup. Final Python style checks and receipt revalidation passed; hosted fault gates remain open.",
       "sha256": "a87c9f1cf17606939ffd91e558f8992d1ba2ee0688446fa1062136b4fe7fac15"
+    },
+    {
+      "path": "docs/verification/plan28-controller-restart-20261201.md",
+      "claim": "QlfnlV passed local controller SIGKILL continuity, stale-owner fencing, current-owner confirmed release and exact process cleanup in both modes. All 823 sources matched; hosted gates remain open.",
+      "sha256": "78a0773c527eedf56f98aa720e05266578516116142cba47a886dde014da3d71"
     }
   ]
 }

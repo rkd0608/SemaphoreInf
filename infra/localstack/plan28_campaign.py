@@ -182,6 +182,7 @@ def prepared_receipt(out):
         or cleanup.get("allocations_checked") != 11
         or cleanup.get("worker_pids_checked") != 11
         or cleanup.get("gateway_pids_checked") != 2
+        or cleanup.get("controller_pids_checked") != 2
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])

@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local controller SIGKILL passed, 2026-12-01 ET.** Run `QlfnlV`
+kept the same admitted session serving in dial/link modes while an isolated
+controller process was killed and replaced. Epochs advanced 1/2/3; stale release
+and renewal were fenced, live placement stayed unchanged, and the current owner
+later released the replacement worker with confirmed cleanup. All 823 sources
+matched. Eleven workers, two gateway processes, two controller processes and
+owned services/registry were verified clean. Corrected RS-01 load, database
+failover, authenticated-stack acceptance and the hosted freeze remain open.
+[Controller scope and evidence](../verification/plan28-controller-restart-20261201.md).
+
 **Plan 28 local abrupt gateway loss passed, 2026-11-30 ET.** Run `u4pwXm`
 sent SIGKILL to an isolated gateway process in both dial/link modes. Rejoin
 advanced epochs, settled `gateway_lost` usage at the last confirmed renewal,

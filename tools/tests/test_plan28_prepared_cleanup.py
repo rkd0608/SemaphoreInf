@@ -48,6 +48,7 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
         "allocations_checked": 1,
         "worker_pids_checked": 1,
         "gateway_pids_checked": 0,
+        "controller_pids_checked": 0,
         "clean": True,
     }
     assert len(calls) == 3
@@ -56,8 +57,9 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
         cleanup.check_cleanup(tmp_path)
 
 
-def test_gateway_process_must_be_recorded_and_absent(tmp_path, monkeypatch):
-    path = tmp_path / "gateway-resources.jsonl"
+@pytest.mark.parametrize("kind", ["gateway", "controller"])
+def test_fault_process_must_be_recorded_and_absent(tmp_path, monkeypatch, kind):
+    path = tmp_path / f"{kind}-resources.jsonl"
     path.write_text(json.dumps({"pid": 123}) + "\n")
     monkeypatch.setattr(cleanup.os, "kill", lambda *_: None)
     with pytest.raises(ValueError, match="still live"):
@@ -67,9 +69,9 @@ def test_gateway_process_must_be_recorded_and_absent(tmp_path, monkeypatch):
         raise ProcessLookupError()
 
     monkeypatch.setattr(cleanup.os, "kill", absent)
-    assert cleanup.check_cleanup(tmp_path)["gateway_pids_checked"] == 1
+    assert cleanup.check_cleanup(tmp_path)[f"{kind}_pids_checked"] == 1
     path.write_text(json.dumps({"pid": 0}) + "\n")
-    with pytest.raises(ValueError, match="invalid local gateway"):
+    with pytest.raises(ValueError, match=f"invalid local {kind}"):
         cleanup.check_cleanup(tmp_path)
 
 

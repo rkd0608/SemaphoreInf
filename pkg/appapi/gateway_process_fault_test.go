@@ -119,12 +119,22 @@ func TestWorkerFaultGatewayProcess(t *testing.T) {
 // its recorded PID, including failed rehearsals. No process discovery/kill by name.
 func startFaultGatewayProcess(t *testing.T, ctx context.Context, cfg faultGatewayConfig, evidence string) (*testGateway, func(), int) {
 	t.Helper()
+	var ready struct{ Address string }
+	kill, pid := startFaultProcess(t, ctx, "TestWorkerFaultGatewayProcess", "SEMA_FAULT_GATEWAY_CHILD", "gateway-resources.jsonl", evidence, cfg, &ready)
+	if ready.Address == "" {
+		t.Fatal("gateway subprocess has no address")
+	}
+	return &testGateway{addr: ready.Address, close: kill}, kill, pid
+}
+
+func startFaultProcess(t *testing.T, ctx context.Context, name, marker, records, evidence string, cfg, ready any) (func(), int) {
+	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWorkerFaultGatewayProcess$")
-	cmd.Env = append(os.Environ(), "SEMA_FAULT_GATEWAY_CHILD=1")
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^"+name+"$")
+	cmd.Env = append(os.Environ(), marker+"=1")
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -146,13 +156,17 @@ func startFaultGatewayProcess(t *testing.T, ctx context.Context, cfg faultGatewa
 		err := cmd.Process.Kill()
 		_ = input.Close()
 		waitErr := cmd.Wait()
+		if cmd.ProcessState == nil {
+			t.Errorf("fault subprocess wait returned no process state: %v", waitErr)
+			return
+		}
 		status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
 		if err != nil || waitErr == nil || !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
-			t.Errorf("gateway SIGKILL/wait: %v / %v", err, waitErr)
+			t.Errorf("fault subprocess SIGKILL/wait: %v / %v", err, waitErr)
 		}
 	}
 	t.Cleanup(kill)
-	file, err := os.OpenFile(filepath.Join(evidence, "gateway-resources.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(filepath.Join(evidence, records), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +178,8 @@ func startFaultGatewayProcess(t *testing.T, ctx context.Context, cfg faultGatewa
 	if err := json.NewEncoder(input).Encode(cfg); err != nil {
 		t.Fatal(err)
 	}
-	var ready struct{ Address string }
-	if err := json.NewDecoder(output).Decode(&ready); err != nil || ready.Address == "" {
-		t.Fatalf("gateway subprocess readiness: %v", err)
+	if err := json.NewDecoder(output).Decode(ready); err != nil {
+		t.Fatalf("fault subprocess readiness: %v", err)
 	}
-	return &testGateway{addr: ready.Address, close: kill}, kill, cmd.Process.Pid
+	return kill, cmd.Process.Pid
 }

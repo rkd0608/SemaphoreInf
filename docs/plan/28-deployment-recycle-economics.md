@@ -294,10 +294,13 @@ SIGKILL in both dial/link modes, fresh-session recovery, exact usage settlement,
 and explicit fixture-owned outer cleanup of the killed worker. It retains
 `inner_cleanup=unobserved`. A later gateway subprocess SIGKILL check passed in both
 modes: rejoin settles `gateway_lost` at the last confirmed renewal and the same
-replica advances its generation before fresh serving. Controller loss, corrected
+replica advances its generation before fresh serving. An isolated controller
+SIGKILL check also preserves the live session and placement through rejoin,
+fences stale owners and verifies release by the replacement controller. Corrected
 RS-01 load, database failover and hosted provider cleanup remain open.
 [Local fault scope and receipts](../verification/plan28-worker-path-faults-20261130.md).
 [Abrupt gateway evidence](../verification/plan28-gateway-crash-20261130.md).
+[Controller process-loss evidence](../verification/plan28-controller-restart-20261201.md).
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build

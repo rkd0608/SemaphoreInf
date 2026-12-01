@@ -8,6 +8,89 @@ from datetime import datetime
 from plan28_load import go_terminal_actions
 
 
+def controller_fault(row, recorded_pids):
+    """Bind live-session continuity and fenced release to the restarted controller."""
+    controller = row["controller_restart"]
+    if (
+        controller["id"] != "fault-controller-" + row["mode"]
+        or controller["epoch_before"] < 1
+        or controller["epoch_process"] != controller["epoch_before"] + 1
+        or controller["epoch_after"] != controller["epoch_process"] + 1
+        or controller["pid"] not in recorded_pids
+        or controller["stale_release_fenced"] is not True
+        or controller["stale_renewal_fenced"] is not True
+        or controller["provider_creates"] != 1
+        or controller["provider_terminations"] != 0
+        or controller["verified_echoes"] != 3
+        or type(controller["recovery_s"]) not in (int, float)
+        or not math.isfinite(controller["recovery_s"])
+        or controller["recovery_s"] <= 0
+    ):
+        raise ValueError("Controller restart lacks process loss, fencing or live Echo evidence")
+    recorded_pids.remove(controller["pid"])
+    snapshot = controller["before"]
+    session, replica, allocation = (snapshot[key] for key in ("session", "replica", "allocation"))
+    settled = row["crash_recovery_session"]["session"]
+    if (
+        snapshot != controller["after_kill"]
+        or snapshot != controller["after"]
+        or snapshot["usage_rows"] != 0
+        or session["state"] != "connected"
+        or session["ended_at"] is not None
+        or any(
+            session[key] != settled[key]
+            for key in (
+                "session_id",
+                "started_at",
+                "tenant_id",
+                "app",
+                "allocation_id",
+                "replica_id",
+                "generation",
+                "org_revision_id",
+                "gateway_epoch",
+            )
+        )
+        or replica["replica_id"] != row["replica_id"]
+        or replica["agent_epoch"] != row["worker"]["agent_epoch"]
+        or replica["generation"] != row["recycled_generation"]
+        or replica["state"] != "ready"
+        or replica["held"] != 1
+        or allocation["allocation_id"] != row["allocation_id"]
+        or allocation["state"] != "running"
+        or not allocation["provider_ref"]
+    ):
+        raise ValueError("Controller loss changed the exact live session or worker placement")
+    release = controller["release"]
+    if (
+        release["allocation_id"] != row["replacement_allocation_id"]
+        or release["state"] != "terminated"
+        or release["inner_cleanup"] != "confirmed"
+        or release["release_reason"] != "operator"
+        or release["controller_id"] != controller["id"]
+        or release["controller_epoch"] != controller["epoch_after"]
+    ):
+        raise ValueError("Replacement controller lacks exact confirmed-release ownership")
+
+
+def process_records(run, hashes, kind):
+    """Read the exact independently checked subprocess records for both modes."""
+    name = kind + "-resources.jsonl"
+    raw = (run / name).read_bytes()
+    hashes[name] = hashlib.sha256(raw).hexdigest()
+    try:
+        pids = [json.loads(line)["pid"] for line in raw.splitlines()]
+    except (KeyError, TypeError) as error:
+        raise ValueError("Malformed fault process records") from error
+    if (
+        len(pids) != 2
+        or any(type(pid) is not int or pid < 1 for pid in pids)
+        or len(set(pids)) != 2
+    ):
+        raise ValueError("Faults require two distinct recorded subprocesses per kind")
+    return pids
+
+
 def fault_receipt(run, hashes):
     """Require fenced recovery, bounded billing and exactly matched fault sessions."""
     log = (run / "worker-path-faults.jsonl").read_bytes()
@@ -16,18 +99,8 @@ def fault_receipt(run, hashes):
     if any(actions != ["pass"] for actions in go_terminal_actions(log, names).values()):
         raise ValueError("Worker faults require both unskipped Docker transport arms")
     arms, allocations, sessions = {}, set(), set()
-    raw_pids = (run / "gateway-resources.jsonl").read_bytes()
-    hashes["gateway-resources.jsonl"] = hashlib.sha256(raw_pids).hexdigest()
-    try:
-        recorded_pids = [json.loads(line)["pid"] for line in raw_pids.splitlines()]
-    except (KeyError, TypeError) as error:
-        raise ValueError("Malformed gateway process records") from error
-    if (
-        len(recorded_pids) != 2
-        or len(set(recorded_pids)) != 2
-        or any(type(pid) is not int or pid < 1 for pid in recorded_pids)
-    ):
-        raise ValueError("Gateway faults require two distinct recorded subprocesses")
+    recorded_pids = process_records(run, hashes, "gateway")
+    controllers = process_records(run, hashes, "controller")
     for mode in ("dial", "link"):
         name = f"worker-path-faults-{mode}.json"
         raw = (run / name).read_bytes()
@@ -117,6 +190,7 @@ def fault_receipt(run, hashes):
                 datetime.fromisoformat(row["crash_last_renewed_at"]),
             ):
                 raise ValueError("Gateway loss billing must stop at its last confirmed renewal")
+            controller_fault(row, controllers)
             for key, prefix, epoch, generation, reasons in (
                 (
                     "restart_session",
@@ -203,13 +277,13 @@ def fault_receipt(run, hashes):
         raise ValueError("Worker fault modes changed their release inputs")
     return {
         "scope": (
-            "Local orderly gateway restart, gateway subprocess SIGKILL, worker SIGKILL "
-            "and fixture-owned outer cleanup; fresh sessions only"
+            "Local orderly gateway restart, gateway/controller subprocess SIGKILL, worker SIGKILL "
+            "and fixture-owned outer cleanup; controller session continuity, "
+            "fresh sessions after gateway/worker loss"
         ),
         "allocations": sorted(allocations),
         "by_mode": arms,
         "remaining": [
-            "controller restart",
             "corrected RS-01 load cohort",
             "database failover",
             "hosted provider cleanup",

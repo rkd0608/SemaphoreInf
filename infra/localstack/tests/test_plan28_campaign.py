@@ -169,6 +169,9 @@ def write_timing_fixture(run, outcome):
 
 
 def write_fault_fixture(run):
+    (run / "controller-resources.jsonl").write_text(
+        "\n".join(json.dumps({"pid": pid}) for pid in (125, 126))
+    )
     (run / "gateway-resources.jsonl").write_text(
         "\n".join(json.dumps({"pid": pid}) for pid in (123, 124))
     )
@@ -257,6 +260,45 @@ def write_fault_fixture(run):
                 for k in ("session_id", "replica_id", "started_at", "ended_at", "tenant_id", "app")
             }
             row[key] = {"session": session, "usage": {**usage, "reason": reason}}
+        live = {**row["crash_recovery_session"]["session"], "state": "connected", "ended_at": None}
+        snapshot = {
+            "session": live,
+            "replica": {
+                "replica_id": row["replica_id"],
+                "agent_epoch": 1,
+                "generation": 2,
+                "state": "ready",
+                "held": 1,
+            },
+            "allocation": {
+                "allocation_id": row["allocation_id"],
+                "state": "running",
+                "provider_ref": "local-ref",
+            },
+            "usage_rows": 0,
+        }
+        row["controller_restart"] = {
+            "id": "fault-controller-" + mode,
+            "pid": 125 if mode == "dial" else 126,
+            "epoch_before": 1,
+            "epoch_process": 2,
+            "epoch_after": 3,
+            "stale_release_fenced": True,
+            "stale_renewal_fenced": True,
+            "provider_creates": 1,
+            "provider_terminations": 0,
+            "verified_echoes": 3,
+            "recovery_s": 0.1,
+            **{key: json.loads(json.dumps(snapshot)) for key in ("before", "after_kill", "after")},
+            "release": {
+                "allocation_id": row["replacement_allocation_id"],
+                "state": "terminated",
+                "inner_cleanup": "confirmed",
+                "release_reason": "operator",
+                "controller_id": "fault-controller-" + mode,
+                "controller_epoch": 3,
+            },
+        }
         (run / f"worker-path-faults-{mode}.json").write_text(json.dumps(row))
 
 
@@ -343,6 +385,7 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                 "allocations_checked": 11,
                 "worker_pids_checked": 11,
                 "gateway_pids_checked": 2,
+                "controller_pids_checked": 2,
             },
             "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
