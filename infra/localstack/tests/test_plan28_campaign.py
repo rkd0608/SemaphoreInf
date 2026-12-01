@@ -13,6 +13,100 @@ import plan28_campaign as campaign
 from plan28_lifecycle import RECYCLE_STEPS
 
 
+def write_timing_fixture(run, outcome):
+    failed_phases = ["validation", "artifact_upload"]
+    ready_phases = [*failed_phases, "api_deploy", "wait_for_ready"]
+    identity = {
+        "app": "echo",
+        "app_id": "app1",
+        "artifact_id": "weights1",
+        "revision_id": "rev1",
+        "spec_sha256": "spec1",
+    }
+    for name, phases, status in (
+        ("deploy-transfer-failed.json", failed_phases, "failed"),
+        ("deploy-ready.json", ready_phases, "ready"),
+    ):
+        trace = {
+            "schema_version": 1,
+            "attempt_id": "deploy_" + status,
+            "org_id": "org1",
+            "app": "echo",
+            "outcome": status,
+            "elapsed_seconds": 2.1,
+            "phases": [
+                {
+                    "name": phase,
+                    "started_seconds": index / 2,
+                    "seconds": 0.5,
+                    "outcome": "failed" if status == "failed" and index == 1 else "complete",
+                }
+                for index, phase in enumerate(phases)
+            ],
+        }
+        if status == "ready":
+            trace.update(identity, ready_seconds=2.0)
+        elif outcome == "timing_failed_ready":
+            trace["ready_seconds"] = 2.0
+        (run / name).write_text(json.dumps(trace))
+    sample = {
+        **identity,
+        "cohort": "cached_image_local_weights",
+        "image": "fixture-image",
+        "placement": "local_process",
+        "organization": "org1",
+        "allocation_id": "deploy-worker",
+        "session_id": "deploy-session",
+        "preparation_job_id": "job1",
+        "replica_id": "deploy-replica",
+        "generation": 1,
+        "agent_epoch": 1,
+        "rejected_transfer_bytes": 23,
+        "fixture_delay_s": 0.2,
+        "acceptance_s": 1.5,
+        "preparation_start_s": 1.5,
+        "preparation_end_s": 1.8,
+        "serving_observed_s": 2.0,
+        "cli_exit_s": 2.2,
+        "probe_start_s": 2.3,
+        "probe_send_s": 2.4,
+        "first_useful_s": 2.5 if outcome == "timing_too_fast" else 2.7,
+        "acceptance_to_first_useful_s": 1.0 if outcome == "timing_too_fast" else 1.2,
+        "worker": {
+            "allocation_id": "deploy-worker",
+            "organization": "org1",
+            "app": "echo",
+            "revision": "other" if outcome == "timing_unrelated_worker" else "rev1",
+            "agent_epoch": 1,
+            "artifact_verified_epoch": 1,
+            "launch": {"milestones": [{"name": "admittable"}], "admittable_seconds": 0.1},
+            "replicas": [
+                {
+                    "replica_id": "deploy-replica",
+                    "generation": 1,
+                    "agent_epoch": 1,
+                    "gateway_path_healthy": True,
+                    "native_probe_verified": True,
+                    "starts": [
+                        {
+                            "kind": "cold_start",
+                            "generation": 1,
+                            "outcome": "admittable",
+                            "ready_seconds": 0.1,
+                            "admittable_seconds": 0.2,
+                            "steps": [
+                                {"name": "application_startup", "seconds": 0.1},
+                                {"name": "gateway_path_probe", "seconds": 0.1},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    (run / "deploy-to-useful.json").write_text(json.dumps(sample))
+
+
 def test_draft_preserves_all_cases():
     report = campaign.compile_draft(campaign.DRAFT.read_bytes())
     assert [case["id"] for case in report["cases"]] == list(campaign.CASE_PHASES)
@@ -58,6 +152,9 @@ def test_draft_refuses_coverage_or_launch_changes(mutation):
         "lifecycle_generation",
         "lifecycle_usage",
         "lifecycle_release",
+        "timing_too_fast",
+        "timing_failed_ready",
+        "timing_unrelated_worker",
     ],
 )
 def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
@@ -89,13 +186,20 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 1,
-                "worker_pids_checked": 1,
+                "allocations_checked": 2,
+                "worker_pids_checked": 2,
             },
-            "runtime-pins.json": {"cpu_only": True},
+            "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
             "source-before.json": {"path": "a" * 64},
         }.items():
             (receipt / name).write_text(json.dumps(value))
+        (receipt / "worker-resources.jsonl").write_text(
+            "\n".join(
+                json.dumps({"allocation_id": worker, "pid": pid})
+                for worker, pid in (("echo-worker", 1), ("deploy-worker", 2))
+            )
+        )
+        write_timing_fixture(receipt, outcome)
         fixtures = defaultdict(set)
         for _, required in campaign.DELIVERY_CHECKS.values():
             for log, tests in required.items():
@@ -172,12 +276,13 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             want = "blocked" if outcome == "pass" else "failed"
         if case["id"] == "P28-DELIVERY" and outcome == "pass":
             checks = case["local_rehearsal"]["checks"]
-            assert [row["status"] for row in checks] == ["passed"] * 4 + ["blocked"]
+            assert [row["status"] for row in checks] == ["passed"] * 5
             assert "delivery-artifact.jsonl" in saved["prepared_cpu_receipt"]["sha256"]
         if case["id"] == "P28-LOAD" or case["id"] in campaign.PRODUCT_SCOPES:
             want = "pending"
         assert case["local_rehearsal"]["status"] == want
     if outcome == "pass":
         assert saved["prepared_cpu_receipt"]["lifecycle"]["settled_usage_rows"] == 1
+        assert saved["prepared_cpu_receipt"]["deploy_timing"]["invocation_to_useful_s"] == 2.7
     with pytest.raises(FileExistsError):
         campaign.run_prepared(report, out)

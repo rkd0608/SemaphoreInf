@@ -1,5 +1,13 @@
 # Implementation and evidence snapshot
 
+**Plan 28 deploy-to-useful timing, 2026-11-30 ET.** Run `CKkX8k` captured a
+compiled CLI deploy through MinIO upload, API acceptance, CPU preparation, Docker
+startup and the first exact WebSocket Echo. This cached-image sample took 4.372 s
+from invocation to verified output. A separate attempt recorded HTTP 503 during
+upload. All 816 source hashes matched and the two owned workers were cleaned up.
+Full build/publish, redeploy cohorts and hosted timing remain open.
+[Deploy timing evidence](../verification/plan28-deploy-timing-20261130.md).
+
 **Plan 28 prepared CPU lifecycle, 2026-11-30 ET.** Run `LwKz71` recorded one
 useful WebSocket Echo, the cold and recycle phase timings, an accepted CPU release
 check and one exactly matched settled usage row. The same replica advanced from

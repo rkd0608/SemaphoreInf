@@ -47,7 +47,8 @@ def _finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def _validate_start(row, kind, generation):
+def validate_start(row, kind, generation):
+    """Require completed phases through the gateway probe for the selected generation."""
     ready, admittable = row["ready_seconds"], row["admittable_seconds"]
     steps = [step["seconds"] for step in row["steps"]]
     if (
@@ -114,8 +115,8 @@ def lifecycle_receipt(run, hashes):
                 "Prepared CPU lifecycle lacks settled usage or ordered useful-output timing"
             )
         cold, recycle = sample["starts"]
-        _validate_start(cold, "cold_start", generation)
-        _validate_start(recycle, "recycle", generation + 1)
+        validate_start(cold, "cold_start", generation)
+        validate_start(recycle, "recycle", generation + 1)
         release = recycle["release_evidence"]["release_baseline_wait"]
         if (
             [step["name"] for step in recycle["steps"]] != RECYCLE_STEPS
@@ -130,6 +131,7 @@ def lifecycle_receipt(run, hashes):
         raise ValueError("Malformed prepared CPU lifecycle evidence") from error
     return {
         "evidence": path.relative_to(run).as_posix(),
+        "allocation_id": sample["allocation_id"],
         "request_to_first_useful_ms": timings[1],
         "recycle_admittable_s": recycle["admittable_seconds"],
         "settled_usage_rows": sample["usage_rows"],

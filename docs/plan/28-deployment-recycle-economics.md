@@ -87,6 +87,11 @@ number omits.
 Acceptance — local CLI-to-worker tests reconcile phase boundaries with a known delayed fixture,
 record a failed transfer, and distinguish a ready container from useful output.
 
+The cached-image CPU rehearsal correlates the compiled CLI trace, failed weight transfer,
+API acceptance, preparation, worker launch and the fixture's delayed useful response.
+The full build-and-publish cohort and hosted timing remain open.
+[Deploy timing evidence](../verification/plan28-deploy-timing-20261130.md).
+
 ### D2 — One verified store for both source paths
 
 Local and versioned-object-store preparation cores built 2026-11-29 ET; [ADR-122](../adr/0122-public-artifact-import.md)

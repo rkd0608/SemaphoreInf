@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from plan28_delivery import DELIVERY_CHECKS, delivery_receipt
+from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
 from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
@@ -163,6 +163,7 @@ def prepared_receipt(out):
             "worker-cleanup.json",
             "runtime-pins.json",
             "source-before.json",
+            "worker-resources.jsonl",
         )
     }
     collector = json.loads(files["collector-rehearsal.json"])
@@ -174,8 +175,8 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 1
-        or cleanup.get("worker_pids_checked") != 1
+        or cleanup.get("allocations_checked") != 2
+        or cleanup.get("worker_pids_checked") != 2
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
     ):
@@ -185,11 +186,24 @@ def prepared_receipt(out):
     hashes = {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}
     checks = delivery_receipt(run, hashes)
     lifecycle = lifecycle_receipt(run, hashes)
+    timing = deploy_timing_receipt(run, hashes)
+    if timing["image"] != runtime.get("image"):
+        raise ValueError("Prepared deploy does not match the cached runtime image pin")
+    try:
+        workers = {
+            json.loads(line)["allocation_id"]
+            for line in files["worker-resources.jsonl"].splitlines()
+        }
+    except (KeyError, TypeError) as error:
+        raise ValueError("Malformed prepared worker resource records") from error
+    if len(workers) != 2 or workers != {lifecycle["allocation_id"], timing["allocation_id"]}:
+        raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,
         "sha256": hashes,
         "delivery_checks": checks,
         "lifecycle": lifecycle,
+        "deploy_timing": timing,
     }
 
 
@@ -273,8 +287,8 @@ def _run_rehearsal(report, out, *, adapter):
         if prepared and case["id"] == "P28-DELIVERY":
             if status == "passed":
                 local["checks"] = checks[case["id"]]
-                if any(row["status"] == "blocked" for row in local["checks"]):
-                    local["status"] = "blocked"
+                local["status"] = "blocked"
+                local["reason"] = "Complete build, publish and redeploy timing cohorts remain open"
             else:
                 for row in local["checks"]:
                     row["status"] = "blocked"

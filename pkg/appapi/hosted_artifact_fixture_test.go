@@ -88,6 +88,7 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context, linkGateways ..
 		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
 		migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql",
+		migrations+"0053_placement_blocks.sql",
 		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql",
 		migrations+"0025_local_startup_reports.sql", migrations+"0028_app_worker_enrollment.sql",
 		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql",
