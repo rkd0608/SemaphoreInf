@@ -248,8 +248,8 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 3,
-                "worker_pids_checked": 3,
+                "allocations_checked": 5,
+                "worker_pids_checked": 5,
             },
             "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
@@ -259,9 +259,51 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         (receipt / "worker-resources.jsonl").write_text(
             "\n".join(
                 json.dumps({"allocation_id": worker, "pid": pid})
-                for worker, pid in (("echo-worker", 1), ("deploy-worker", 2), ("changed-worker", 3))
+                for worker, pid in (
+                    ("echo-worker", 1),
+                    ("deploy-worker", 2),
+                    ("changed-worker", 3),
+                    ("dial-worker", 4),
+                    ("link-worker", 5),
+                )
             )
         )
+        (receipt / "session-comparison.jsonl").write_text(
+            "\n".join(
+                json.dumps({"Test": "TestPgDockerSessionPathComparison" + suffix, "Action": "pass"})
+                for suffix in ("", "/dial", "/link")
+            )
+        )
+        for mode in ("dial", "link"):
+            (receipt / f"session-comparison-{mode}.json").write_text(
+                json.dumps(
+                    {
+                        "mode": mode,
+                        "samples": 100,
+                        "warmup": 5,
+                        "settled_usage_rows": 105,
+                        "generation": 1,
+                        "allocation_id": mode + "-worker",
+                        "revision_id": "rev-" + mode,
+                        "artifact_id": "art",
+                        "image": "image",
+                        "app_id": "app-" + mode,
+                        "spec_sha256": "spec",
+                        "replica_id": "r-" + mode,
+                        "worker": {
+                            "allocation_id": mode + "-worker",
+                            "revision": "rev-" + mode,
+                            "agent_epoch": 1,
+                            "artifact_verified_epoch": 1,
+                        },
+                        "direct": [{"index": i, "connect_ms": 1, "echo_ms": 1} for i in range(100)],
+                        "platform": [
+                            {"index": i, "connect_ms": 2, "echo_ms": 2, "session_id": f"{mode}-{i}"}
+                            for i in range(100)
+                        ],
+                    }
+                )
+            )
         write_timing_fixture(receipt, outcome)
         fixtures = defaultdict(set)
         for _, required in campaign.DELIVERY_CHECKS.values():

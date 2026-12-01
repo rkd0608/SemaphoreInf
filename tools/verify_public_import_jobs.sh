@@ -220,6 +220,8 @@ record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).h
 (job/"runtime-pins.json").write_text(json.dumps(record,indent=2)+"\n")' "$jobdir" "$minio" "$image"
   go test -json -race -count=1 -timeout=5m ./pkg/appapi \
     -run '^TestPgDockerPreparedDeployToFirstUseful$' >"$jobdir/delivery-timing.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=9m ./pkg/appapi \
+    -run '^TestPgDockerSessionPathComparison$' >"$jobdir/session-comparison.jsonl" 2>&1
   go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
   python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
   go test -json -race -count=1 -timeout=3m ./pkg/appartifact \

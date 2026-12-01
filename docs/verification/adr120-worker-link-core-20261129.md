@@ -85,3 +85,13 @@ completed local tests restored enough space for both modes.
 The race tests cover switching gateway lists across epochs, keeping an open stream during the
 drain, and refusing new streams on the retired link. The authenticated stack flow and hosted
 private networking remain separate acceptance steps.
+
+## Local Echo comparison, 2026-11-30 ET
+
+The compiled CPU worker comparison collected 100 direct and 100 platform WebSocket
+sessions in each mode after five warm-ups. Platform Echo p50 measured 5.140 ms
+with dial and 2.739 ms with link. Both used the same workload/image/artifact pins
+and retained one reuse generation. The wrapper confirmed cleanup. Direct traffic
+used the app's plaintext loopback port. SSE/model TTFT, the authenticated stack,
+gateway restart and worker-loss acceptance, and hosted private networking remain open.
+[Comparison and raw evidence](plan28-session-comparison-20261130.md).

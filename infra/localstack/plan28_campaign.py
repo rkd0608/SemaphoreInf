@@ -11,6 +11,7 @@ from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_rec
 from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
+from plan28_sessions import session_receipt
 from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -177,8 +178,8 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 3
-        or cleanup.get("worker_pids_checked") != 3
+        or cleanup.get("allocations_checked") != 5
+        or cleanup.get("worker_pids_checked") != 5
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
@@ -190,6 +191,7 @@ def prepared_receipt(out):
     checks = delivery_receipt(run, hashes)
     lifecycle = lifecycle_receipt(run, hashes)
     timing = deploy_timing_receipt(run, hashes)
+    sessions = session_receipt(run, hashes)
     if timing["base_image"] != runtime.get("image") or timing["registry"] != registry.get(
         "registry"
     ):
@@ -206,7 +208,8 @@ def prepared_receipt(out):
         timing["allocation_id"],
         timing["redeployments"]["changed"]["allocation_id"],
     }
-    if len(workers) != 3 or workers != expected_workers:
+    expected_workers.update(sessions["allocations"])
+    if len(workers) != 5 or workers != expected_workers:
         raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,
@@ -214,6 +217,7 @@ def prepared_receipt(out):
         "delivery_checks": checks,
         "lifecycle": lifecycle,
         "deploy_timing": timing,
+        "session_comparison": sessions,
     }
 
 

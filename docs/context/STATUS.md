@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local dial/link Echo comparison passed, 2026-11-30 ET.** Run `6ELhTp`
+collected 100 measured direct and platform sessions per mode after five warm-ups.
+Platform Echo p50 was 5.140 ms in dial mode and 2.739 ms over a worker link.
+Each mode settled 105 matching usage rows at one replica generation. The link
+worker's ingress port stayed closed. All 818 source identities matched and the
+wrapper verified cleanup of its five workers, registry and services. SSE/model
+TTFT, faults and the reviewed costed campaign remain open.
+[Session comparison evidence](../verification/plan28-session-comparison-20261130.md).
+
 **Plan 28 local deploy and redeploy cohorts passed, 2026-11-30 ET.** Run `9PIvSI`
 built and published an image, uploaded 47 weight bytes, and returned verified Echo
 output in 6.459 s. An unchanged deploy transferred zero weight bytes. A staged
