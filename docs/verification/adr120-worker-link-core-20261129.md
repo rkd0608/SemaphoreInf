@@ -95,3 +95,14 @@ and retained one reuse generation. The wrapper confirmed cleanup. Direct traffic
 used the app's plaintext loopback port. SSE/model TTFT, the authenticated stack,
 gateway restart and worker-loss acceptance, and hosted private networking remain open.
 [Comparison and raw evidence](plan28-session-comparison-20261130.md).
+
+## Local SSE comparison, 2026-11-30 ET
+
+Run `5YXwHP` extended the compiled Docker CPU worker comparison to streaming HTTP
+in both modes. Each direct and platform arm collected 100 measured streams plus
+five warm-ups. The client verified exact events and a visible streaming interval,
+with 105 matching platform usage rows per mode. Local first-event p50 was
+23.621 ms for dial and 24.498 ms for link. The fixture deliberately delays output.
+All owned resources were verified clean. The authenticated stack, gateway restart,
+worker loss, model TTFT and hosted network acceptance remain open.
+[SSE measurements and scope](plan28-sse-comparison-20261130.md).

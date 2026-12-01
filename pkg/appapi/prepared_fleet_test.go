@@ -256,6 +256,11 @@ func (r *realFleet) endSession(conn *websocket.Conn, id string) {
 	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 		r.t.Fatal(err)
 	}
+	r.waitSessionSettlement(id)
+}
+
+func (r *realFleet) waitSessionSettlement(id string) {
+	r.t.Helper()
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		var ended bool

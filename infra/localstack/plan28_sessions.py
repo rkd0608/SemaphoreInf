@@ -8,20 +8,26 @@ from benchmark import direct_vs_proxied
 from plan28_load import go_terminal_actions
 
 
-def session_receipt(run, hashes):
+def session_receipt(run, hashes, protocol="websocket"):
     """Require two complete arms with exactly matched usage and worker identities."""
     log = (run / "session-comparison.jsonl").read_bytes()
     hashes["session-comparison.jsonl"] = hashlib.sha256(log).hexdigest()
+    prefix = "TestPgDockerSessionPathComparison/" + protocol
+    metrics = (
+        ("connect_ms", "echo_ms")
+        if protocol == "websocket"
+        else ("connect_ms", "ttft_ms", "complete_ms")
+    )
     names = [
         "TestPgDockerSessionPathComparison",
-        *["TestPgDockerSessionPathComparison/" + mode for mode in ("dial", "link")],
+        *[prefix + "/" + mode for mode in ("dial", "link")],
     ]
     if any(actions != ["pass"] for actions in go_terminal_actions(log, names).values()):
         raise ValueError("Session comparison lacks both unskipped Docker arms")
     arms = {}
     all_sessions = set()
     for mode in ("dial", "link"):
-        name = "session-comparison-" + mode + ".json"
+        name = "session-comparison-" + protocol + "-" + mode + ".json"
         raw = (run / name).read_bytes()
         hashes[name] = hashlib.sha256(raw).hexdigest()
         row = json.loads(raw)
@@ -29,6 +35,7 @@ def session_receipt(run, hashes):
             worker = row["worker"]
             if (
                 row["mode"] != mode
+                or row["protocol"] != protocol
                 or row["samples"] != 100
                 or row["warmup"] != 5
                 or row["settled_usage_rows"] != 105
@@ -58,9 +65,17 @@ def session_receipt(run, hashes):
                         type(sample[k]) not in (int, float)
                         or not math.isfinite(sample[k])
                         or sample[k] <= 0
-                        for k in ("echo_ms", "connect_ms")
+                        for k in metrics
                     ):
                         raise ValueError("Session comparison has invalid timings")
+                    if protocol == "http_stream" and (
+                        sample["events"] != 3
+                        or not sample["connect_ms"] < sample["ttft_ms"] < sample["complete_ms"]
+                        or sample["ttft_ms"] < 10
+                        or sample["complete_ms"] < 30
+                        or sample["complete_ms"] - sample["ttft_ms"] < 5
+                    ):
+                        raise ValueError("Stream comparison lacks complete ordered SSE output")
                     session = sample.get("session_id")
                     if arm == "platform":
                         if not session or session in all_sessions:
@@ -80,6 +95,7 @@ def session_receipt(run, hashes):
     return {
         "allocations": [arms[mode]["allocation_id"] for mode in ("dial", "link")],
         "samples_per_arm": 100,
+        "protocol": protocol,
         "scope": "Sequential local CPU sessions with five warmups; direct uses plaintext loopback, "
         "platform includes admission and authenticated worker ingress",
         "by_mode": {
@@ -87,7 +103,7 @@ def session_receipt(run, hashes):
                 metric: direct_vs_proxied(
                     [r[metric] for r in row["direct"]], [r[metric] for r in row["platform"]]
                 )
-                for metric in ("connect_ms", "echo_ms")
+                for metric in metrics
             }
             for mode, row in arms.items()
         },
@@ -96,6 +112,6 @@ def session_receipt(run, hashes):
                 [r[metric] for r in arms["dial"]["platform"]],
                 [r[metric] for r in arms["link"]["platform"]],
             )
-            for metric in ("connect_ms", "echo_ms")
+            for metric in metrics
         },
     }

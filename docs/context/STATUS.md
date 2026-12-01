@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local SSE comparison passed, 2026-11-30 ET.** Run `5YXwHP` measured
+100 direct and platform streams per dial/link mode after five warm-ups. The client
+verified three exact SSE events and a visible first-output-to-completion interval.
+Platform first-event p50 was 23.621 ms for dial and 24.498 ms for link on the delayed
+CPU fixture. Each mode reconciled 105 usage rows. All 818 source identities matched
+and seven workers plus registry/services were confirmed clean. Restart and loss
+faults, real-model TTFT/soak and the paid freeze remain open.
+[SSE evidence](../verification/plan28-sse-comparison-20261130.md).
+
 **Plan 28 local dial/link Echo comparison passed, 2026-11-30 ET.** Run `6ELhTp`
 collected 100 measured direct and platform sessions per mode after five warm-ups.
 Platform Echo p50 was 5.140 ms in dial mode and 2.739 ms over a worker link.

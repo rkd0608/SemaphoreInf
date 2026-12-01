@@ -178,8 +178,8 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 5
-        or cleanup.get("worker_pids_checked") != 5
+        or cleanup.get("allocations_checked") != 7
+        or cleanup.get("worker_pids_checked") != 7
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
@@ -191,7 +191,10 @@ def prepared_receipt(out):
     checks = delivery_receipt(run, hashes)
     lifecycle = lifecycle_receipt(run, hashes)
     timing = deploy_timing_receipt(run, hashes)
-    sessions = session_receipt(run, hashes)
+    sessions = {
+        protocol: session_receipt(run, hashes, protocol)
+        for protocol in ("websocket", "http_stream")
+    }
     if timing["base_image"] != runtime.get("image") or timing["registry"] != registry.get(
         "registry"
     ):
@@ -208,8 +211,9 @@ def prepared_receipt(out):
         timing["allocation_id"],
         timing["redeployments"]["changed"]["allocation_id"],
     }
-    expected_workers.update(sessions["allocations"])
-    if len(workers) != 5 or workers != expected_workers:
+    for comparison in sessions.values():
+        expected_workers.update(comparison["allocations"])
+    if len(workers) != 7 or workers != expected_workers:
         raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,

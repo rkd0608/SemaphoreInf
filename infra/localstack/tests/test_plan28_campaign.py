@@ -248,8 +248,8 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 5,
-                "worker_pids_checked": 5,
+                "allocations_checked": 7,
+                "worker_pids_checked": 7,
             },
             "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
@@ -265,20 +265,31 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                     ("changed-worker", 3),
                     ("dial-worker", 4),
                     ("link-worker", 5),
+                    ("http_stream-dial-worker", 6),
+                    ("http_stream-link-worker", 7),
                 )
             )
         )
         (receipt / "session-comparison.jsonl").write_text(
             "\n".join(
                 json.dumps({"Test": "TestPgDockerSessionPathComparison" + suffix, "Action": "pass"})
-                for suffix in ("", "/dial", "/link")
+                for suffix in (
+                    "",
+                    "/websocket",
+                    "/websocket/dial",
+                    "/websocket/link",
+                    "/http_stream",
+                    "/http_stream/dial",
+                    "/http_stream/link",
+                )
             )
         )
         for mode in ("dial", "link"):
-            (receipt / f"session-comparison-{mode}.json").write_text(
+            (receipt / f"session-comparison-websocket-{mode}.json").write_text(
                 json.dumps(
                     {
                         "mode": mode,
+                        "protocol": "websocket",
                         "samples": 100,
                         "warmup": 5,
                         "settled_usage_rows": 105,
@@ -304,6 +315,15 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                     }
                 )
             )
+        for mode in ("dial", "link"):
+            row = json.loads((receipt / f"session-comparison-websocket-{mode}.json").read_bytes())
+            row["protocol"] = "http_stream"
+            row["allocation_id"] = "http_stream-" + mode + "-worker"
+            row["worker"]["allocation_id"] = row["allocation_id"]
+            for arm in ("direct", "platform"):
+                for sample in row[arm]:
+                    sample.update(ttft_ms=12, complete_ms=35, events=3)
+            (receipt / f"session-comparison-http_stream-{mode}.json").write_text(json.dumps(row))
         write_timing_fixture(receipt, outcome)
         fixtures = defaultdict(set)
         for _, required in campaign.DELIVERY_CHECKS.values():
