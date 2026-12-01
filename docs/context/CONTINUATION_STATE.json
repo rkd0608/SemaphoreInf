@@ -30,7 +30,8 @@
     "User 2026-11-28: the user is the stand-in tester for the journey (J7). A stand-in run finds rough edges but is not independent evidence; BASE-04 and REL-06 stay open until someone who did not build the platform runs it (J9).",
     "User 2026-11-28: ADR-118 (platform-run registry) accepted. Builds go into per-app ECR repositories with short-lived push credentials; the deploy-time cross-organization repository check is a required safety property.",
     "User 2026-11-29: optimize deployment/recycle generally across engines and modalities, support public sources and private/local weights, measure cost versus waiting before default changes. Delivery/caching/cleanup/warm-capacity tuning precede separate checkpoint/reset research. Plan a combined paid campaign for the accumulated changes.",
-    "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision."
+    "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision.",
+    "User 2026-12-01 in Codex chat 01a22f68-c00f-7fe0-8181-e4d363c214b6: \"Approve this and later verified pushes\" in response to pushing 2bb4616 and later commits from this same local qualification work, after their checks pass, to checkpoint/2026-11-08-black-box-platform and main. This authorizes Git publication within that scope; the distinct paid/hosted launch, teardown and Q-009 approval gates still apply."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
