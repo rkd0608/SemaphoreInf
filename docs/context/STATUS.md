@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local corrected RS-01 load passed, 2026-12-01 ET.** Run `NWPVqS`
+used the compiled CLI for 40 sessions per dial/link arm. Each recorded 38 successes,
+two explicit `1014` in-flight victim losses, no unexplained losses and 32 successful
+post-stop requests. All 80 usage rows matched; the largest observed billing lag
+was 13.892 ms against the accepted 5 s slack. All 827 sources matched, and all 17
+workers plus gateway/controller/load processes and owned services were cleaned.
+Database failover, authenticated-stack acceptance and the costed hosted freeze
+remain open. [RS-01 scope and evidence](../verification/plan28-rs01-load-20261201.md).
+
 **Plan 28 local controller SIGKILL passed, 2026-12-01 ET.** Run `QlfnlV`
 kept the same admitted session serving in dial/link modes while an isolated
 controller process was killed and replaced. Epochs advanced 1/2/3; stale release

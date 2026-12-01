@@ -57,12 +57,15 @@ type Result struct {
 	// read it.
 	AdmissionStatus int `json:"admission_status,omitempty"`
 	// RetryAfterMS is a capacity refusal's suggested wait, reported by the browser client.
-	RetryAfterMS      int64     `json:"retry_after_ms,omitempty"`
-	SessionID         string    `json:"session_id,omitempty"`
-	ReplacementOf     string    `json:"replacement_of,omitempty"`
-	StateLost         bool      `json:"state_lost,omitempty"`
-	Outcome           string    `json:"outcome"`
-	Reason            string    `json:"reason,omitempty"`
+	RetryAfterMS  int64  `json:"retry_after_ms,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	ReplacementOf string `json:"replacement_of,omitempty"`
+	StateLost     bool   `json:"state_lost,omitempty"`
+	Outcome       string `json:"outcome"`
+	Reason        string `json:"reason,omitempty"`
+	// CloseStatus preserves the peer's WebSocket close code for fault qualification;
+	// -1 means no close frame was received. It is recorded for disconnected trials.
+	CloseStatus       int       `json:"close_status,omitempty"`
 	ScheduledAt       time.Time `json:"scheduled_at,omitzero"`
 	RequestedAt       time.Time `json:"requested_at,omitzero"`
 	AdmittedAt        time.Time `json:"admitted_at,omitzero"`
@@ -411,6 +414,7 @@ func webSocketAttempt(ctx context.Context, w Workload, key string, issue GrantIs
 
 	switch {
 	case sendErr != nil:
+		r.CloseStatus = int(websocket.CloseStatus(readErr))
 		_, reason := sessionclient.CloseOutcome(readErr)
 		return r.finish(OutcomeDisconnected, reason)
 	case r.FirstMediaAt.IsZero():

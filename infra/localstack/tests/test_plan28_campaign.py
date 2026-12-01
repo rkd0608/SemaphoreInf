@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from rs01_fixture import write_rs01_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plan28_campaign as campaign
@@ -382,10 +383,11 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 11,
-                "worker_pids_checked": 11,
+                "allocations_checked": 17,
+                "worker_pids_checked": 17,
                 "gateway_pids_checked": 2,
                 "controller_pids_checked": 2,
+                "load_pids_checked": 2,
             },
             "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
@@ -407,6 +409,12 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                     ("replacement-dial", 9),
                     ("fault-link", 10),
                     ("replacement-link", 11),
+                    ("rs01-victim-dial", 12),
+                    ("rs01-survivor-dial", 13),
+                    ("rs01-replacement-dial", 14),
+                    ("rs01-victim-link", 15),
+                    ("rs01-survivor-link", 16),
+                    ("rs01-replacement-link", 17),
                 )
             )
         )
@@ -465,6 +473,7 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                     sample.update(ttft_ms=12, complete_ms=35, events=3)
             (receipt / f"session-comparison-http_stream-{mode}.json").write_text(json.dumps(row))
         write_fault_fixture(receipt)
+        write_rs01_fixture(receipt)
         write_timing_fixture(receipt, outcome)
         fixtures = defaultdict(set)
         for _, required in campaign.DELIVERY_CHECKS.values():

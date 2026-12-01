@@ -89,3 +89,9 @@ platform defect and the decision above does not cover it.
 
 The 5 s slack is a judgement, not a measurement; the next run's `fault_in_flight` gives the real
 gap between the client's loss and settlement.
+
+**2026-12-01 local follow-up:** the [compiled-CLI counterpart](plan28-rs01-load-20261201.md)
+passed both dial/link arms using this judge and the 40-session workload shape.
+Each had two explicit in-flight victim losses, no unexplained losses and 32
+successful post-stop requests. Actual billing gaps were at most 13.892 ms.
+The authenticated-stack `worker-kill` entry point and hosted provider timing remain open.

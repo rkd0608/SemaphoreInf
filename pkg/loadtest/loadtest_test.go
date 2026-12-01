@@ -118,6 +118,9 @@ func TestFailuresAreAttributed(t *testing.T) {
 		if r.Outcome != want || r.Reason == "" {
 			t.Fatalf("%s: got %s (%q), want %s", mode, r.Outcome, r.Reason, want)
 		}
+		if mode == "close_after" && r.CloseStatus != int(websocket.StatusInternalError) {
+			t.Fatalf("lost the peer's actual close status: %+v", r)
+		}
 	}
 	w := workload("ws://127.0.0.1:1/v1/apps/echo/sessions")
 	w.Sessions, w.Concurrency, w.DialTimeoutS = 1, 1, 1

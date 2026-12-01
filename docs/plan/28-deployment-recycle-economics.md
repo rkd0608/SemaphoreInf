@@ -296,11 +296,15 @@ and explicit fixture-owned outer cleanup of the killed worker. It retains
 modes: rejoin settles `gateway_lost` at the last confirmed renewal and the same
 replica advances its generation before fresh serving. An isolated controller
 SIGKILL check also preserves the live session and placement through rejoin,
-fences stale owners and verifies release by the replacement controller. Corrected
-RS-01 load, database failover and hosted provider cleanup remain open.
+fences stale owners and verifies release by the replacement controller. A local
+compiled-CLI RS-01 cohort now also passes in both modes: each has 38 successes,
+two explicit victim losses, no unexplained losses and 32 successful post-stop
+requests, with matched usage and confirmed release. Database failover and hosted
+provider cleanup remain open.
 [Local fault scope and receipts](../verification/plan28-worker-path-faults-20261130.md).
 [Abrupt gateway evidence](../verification/plan28-gateway-crash-20261130.md).
 [Controller process-loss evidence](../verification/plan28-controller-restart-20261201.md).
+[Corrected local RS-01 load](../verification/plan28-rs01-load-20261201.md).
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build

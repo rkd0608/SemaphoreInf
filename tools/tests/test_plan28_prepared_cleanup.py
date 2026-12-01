@@ -49,6 +49,7 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
         "worker_pids_checked": 1,
         "gateway_pids_checked": 0,
         "controller_pids_checked": 0,
+        "load_pids_checked": 0,
         "clean": True,
     }
     assert len(calls) == 3
@@ -57,7 +58,7 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
         cleanup.check_cleanup(tmp_path)
 
 
-@pytest.mark.parametrize("kind", ["gateway", "controller"])
+@pytest.mark.parametrize("kind", ["gateway", "controller", "load"])
 def test_fault_process_must_be_recorded_and_absent(tmp_path, monkeypatch, kind):
     path = tmp_path / f"{kind}-resources.jsonl"
     path.write_text(json.dumps({"pid": 123}) + "\n")

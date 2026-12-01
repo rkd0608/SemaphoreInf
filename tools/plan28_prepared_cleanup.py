@@ -48,7 +48,7 @@ def check_cleanup(directory):
     """Fail on a live PID, any remaining labelled object or an unavailable Docker API."""
     allocations, pids = resources(directory)
     observed = {}
-    for kind in ("gateway", "controller"):
+    for kind in ("gateway", "controller", "load"):
         records = directory / f"{kind}-resources.jsonl"
         observed[kind] = []
         if records.exists():
@@ -56,7 +56,7 @@ def check_cleanup(directory):
             if any(type(pid) is not int or pid < 1 for pid in values):
                 raise ValueError(f"invalid local {kind} cleanup record")
             observed[kind] = sorted(set(values))
-    for pid in [*pids, *observed["gateway"], *observed["controller"]]:
+    for pid in [*pids, *observed["gateway"], *observed["controller"], *observed["load"]]:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -79,6 +79,7 @@ def check_cleanup(directory):
         "worker_pids_checked": len(pids),
         "gateway_pids_checked": len(observed["gateway"]),
         "controller_pids_checked": len(observed["controller"]),
+        "load_pids_checked": len(observed["load"]),
         "clean": True,
     }
 
