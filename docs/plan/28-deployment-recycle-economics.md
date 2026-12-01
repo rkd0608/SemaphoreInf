@@ -292,9 +292,12 @@ RDS receipt and hosted load proof remain open.
 The compiled CPU fault fixture now verifies orderly gateway restart and worker
 SIGKILL in both dial/link modes, fresh-session recovery, exact usage settlement,
 and explicit fixture-owned outer cleanup of the killed worker. It retains
-`inner_cleanup=unobserved`. Controller loss, abrupt gateway loss, corrected RS-01
-load, database failover and hosted provider cleanup remain open.
+`inner_cleanup=unobserved`. A later gateway subprocess SIGKILL check passed in both
+modes: rejoin settles `gateway_lost` at the last confirmed renewal and the same
+replica advances its generation before fresh serving. Controller loss, corrected
+RS-01 load, database failover and hosted provider cleanup remain open.
 [Local fault scope and receipts](../verification/plan28-worker-path-faults-20261130.md).
+[Abrupt gateway evidence](../verification/plan28-gateway-crash-20261130.md).
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build

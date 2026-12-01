@@ -21,7 +21,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/workerlink"
 )
 
-// The gateway restart is orderly, including its link listener. Worker loss is SIGKILL;
+// Gateway coverage includes orderly restart and subprocess SIGKILL. Worker loss is SIGKILL;
 // fixture-owned Docker cleanup models the provider removing the lost machine afterwards.
 // Neither case promises restoration of the interrupted black-box session.
 func TestPgDockerWorkerPathFaults(t *testing.T) {
@@ -170,7 +170,77 @@ func TestPgDockerWorkerPathFaults(t *testing.T) {
 			r.endSession(conn, recoveredID)
 			recoveredUsage := r.faultUsage(recoveredID, "closed")
 
-			conn, killedID := r.session("before-worker-loss", allocation, deployed.ActiveRevision, replica, generation)
+			// Move the idle gateway to an isolated process, then kill that exact
+			// process during a verified session. No shutdown/Leave runs there.
+			gw.close()
+			credential.Close()
+			var linkAddress string
+			if links != nil {
+				if err := links.Close(); err != nil {
+					t.Fatal(err)
+				}
+				linkAddress = addresses[0]
+			}
+			processGateway, killGateway, crashPID := startFaultGatewayProcess(t, ctx, faultGatewayConfig{
+				DSN: f.dsn, LinkAddress: linkAddress, CA: f.ingressCA, Cert: certPEM, Key: keyPEM,
+				WorkerIdentity: ingress.WorkerIdentity(allocation, *workerBefore.AgentEpoch),
+			}, evidence)
+			r.gw = processGateway
+			conn, crashID := r.session("before-gateway-sigkill", allocation, deployed.ActiveRevision, replica, generation)
+			var crashEpoch, crashRecoveryEpoch int64
+			if err := db.QueryRow(ctx, `SELECT gateway_epoch FROM app_sessions WHERE session_id=$1`, crashID).Scan(&crashEpoch); err != nil || crashEpoch <= epochAfter {
+				t.Fatalf("subprocess gateway epoch: %d: %v", crashEpoch, err)
+			}
+			started = time.Now()
+			killGateway()
+			// A killed native socket has no WebSocket close frame (-1).
+			faultDisconnected(t, ctx, conn, -1)
+			var stateBeforeRejoin string
+			var crashRenewedAt time.Time
+			if err := db.QueryRow(ctx, `SELECT s.state,m.renewed_at FROM app_sessions s JOIN app_members m ON m.member_id=s.gateway_id WHERE s.session_id=$1`, crashID).Scan(&stateBeforeRejoin, &crashRenewedAt); err != nil || stateBeforeRejoin != "connected" {
+				t.Fatalf("abrupt gateway unexpectedly settled before rejoin: %s: %v", stateBeforeRejoin, err)
+			}
+			if mode == "link" {
+				listener, err = net.Listen("tcp", addresses[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			startIngress()
+			gw = startTestGateway(t, ctx, f.store, credential, fleetGatewayID)
+			r.gw = gw
+			r.waitSessionSettlement(crashID)
+			crashUsage := r.faultUsage(crashID, "gateway_lost")
+			var billingBound bool
+			if err := db.QueryRow(ctx, `SELECT ended_at=GREATEST(started_at,$2::timestamptz) FROM app_sessions WHERE session_id=$1`, crashID, crashRenewedAt).Scan(&billingBound); err != nil || !billingBound {
+				t.Fatalf("gateway loss billed beyond its last confirmed renewal: %v", err)
+			}
+			if links != nil {
+				deadline := time.Now().Add(30 * time.Second)
+				for !links.Has(ingress.WorkerIdentity(allocation, *workerBefore.AgentEpoch)) {
+					if time.Now().After(deadline) {
+						t.Fatal("worker did not reconnect after gateway SIGKILL")
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+			}
+			recycledReplica, recycledGeneration := r.waitServing(allocation, generation)
+			if recycledReplica != replica || recycledGeneration != generation+1 {
+				t.Fatalf("gateway loss did not recycle the exact replica: %s/%d", recycledReplica, recycledGeneration)
+			}
+			recycledWorker, err := f.store.PreparedWorkerStatus(ctx, allocation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, crashRecoveredID := r.session("after-gateway-sigkill", allocation, deployed.ActiveRevision, replica, recycledGeneration)
+			if err := db.QueryRow(ctx, `SELECT gateway_epoch FROM app_sessions WHERE session_id=$1`, crashRecoveredID).Scan(&crashRecoveryEpoch); err != nil || crashRecoveryEpoch <= crashEpoch {
+				t.Fatalf("crashed gateway epoch failed to advance: %d -> %d: %v", crashEpoch, crashRecoveryEpoch, err)
+			}
+			crashSeconds := time.Since(started).Seconds()
+			r.endSession(conn, crashRecoveredID)
+			crashRecoveredUsage := r.faultUsage(crashRecoveredID, "closed")
+
+			conn, killedID := r.session("before-worker-loss", allocation, deployed.ActiveRevision, replica, recycledGeneration)
 			worker := provider.worker(allocation)
 			started = time.Now()
 			if err := worker.cmd.Process.Kill(); err != nil {
@@ -216,7 +286,7 @@ func TestPgDockerWorkerPathFaults(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for id, before := range map[string]string{restartID: restartUsage, recoveredID: recoveredUsage, killedID: lostUsage, replacementID: replacementUsage} {
+			for id, before := range map[string]string{restartID: restartUsage, recoveredID: recoveredUsage, crashID: crashUsage, crashRecoveredID: crashRecoveredUsage, killedID: lostUsage, replacementID: replacementUsage} {
 				if after := r.faultUsage(id); after != before {
 					t.Fatalf("usage changed after repeated settlement for %s", id)
 				}
@@ -231,9 +301,13 @@ func TestPgDockerWorkerPathFaults(t *testing.T) {
 				"replacement_allocation_id": replacement, "replacement_replica_id": replacementReplica, "replacement_generation": replacementGeneration, "replacement_worker": workerAfter,
 				"gateway_epoch_before": epochBefore, "gateway_epoch_after": epochAfter, "restart_recovery_s": restartSeconds, "worker_loss_recovery_s": lossSeconds,
 				"restart_session": json.RawMessage(restartUsage), "restart_recovery_session": json.RawMessage(recoveredUsage),
+				"crash_epoch_before": crashEpoch, "crash_epoch_after": crashRecoveryEpoch, "crash_recovery_s": crashSeconds,
+				"crash_state_before_rejoin": stateBeforeRejoin, "crash_pid": crashPID,
+				"crash_last_renewed_at": crashRenewedAt, "recycled_generation": recycledGeneration, "recycled_worker": recycledWorker,
+				"crash_session": json.RawMessage(crashUsage), "crash_recovery_session": json.RawMessage(crashRecoveredUsage),
 				"worker_loss_session": json.RawMessage(lostUsage), "replacement_session": json.RawMessage(replacementUsage),
 				"orphan_containers_removed": len(leftovers), "lost_inner_cleanup": cleanup, "settlement_rechecks": 3,
-				"scope": "orderly gateway restart; SIGKILL worker; explicit fixture-owned outer cleanup; fresh sessions only"}
+				"scope": "orderly gateway restart; SIGKILL gateway subprocess and worker; explicit fixture-owned outer cleanup; fresh sessions only"}
 			f.request("POST", "/v1/operator/allocations/"+replacement+"/release", admin, nil, nil, 202)
 			r.scaleUntilReleased(appdir.ScaleReport{ReleasedOperator: 1})
 			r.requireConfirmedStop(replacement, "confirmed")

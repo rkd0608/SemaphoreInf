@@ -8,11 +8,11 @@ import subprocess
 from pathlib import Path
 
 from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
+from plan28_faults import fault_receipt
 from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
 from plan28_sessions import session_receipt
-from plan28_faults import fault_receipt
 from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,6 +181,7 @@ def prepared_receipt(out):
         or cleanup.get("clean") is not True
         or cleanup.get("allocations_checked") != 11
         or cleanup.get("worker_pids_checked") != 11
+        or cleanup.get("gateway_pids_checked") != 2
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])

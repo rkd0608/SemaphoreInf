@@ -3,12 +3,31 @@
 import json
 
 import pytest
-
 from plan28_faults import fault_receipt
 from test_plan28_campaign import write_fault_fixture
 
 
-@pytest.mark.parametrize("mutation", [None, "skip", "epoch", "usage", "replacement", "cleanup", "duplicate", "worker_epoch"])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        None,
+        "skip",
+        "epoch",
+        "usage",
+        "replacement",
+        "cleanup",
+        "duplicate",
+        "worker_epoch",
+        "crash_reason",
+        "crash_epoch",
+        "crash_pid",
+        "crash_settled",
+        "crash_usage",
+        "recycle",
+        "billing",
+        "recycled_epoch",
+    ],
+)
 def test_fault_receipt_requires_recovery_and_exact_settlement(tmp_path, mutation):
     write_fault_fixture(tmp_path)
     path = tmp_path / "worker-path-faults-link.json"
@@ -28,6 +47,23 @@ def test_fault_receipt_requires_recovery_and_exact_settlement(tmp_path, mutation
         row["replacement_session"] = row["restart_recovery_session"]
     elif mutation == "worker_epoch":
         row["worker"]["replicas"][0]["agent_epoch"] += 1
+    elif mutation == "crash_reason":
+        row["crash_session"]["session"]["end_reason"] = "gateway_shutdown"
+        row["crash_session"]["usage"]["reason"] = "gateway_shutdown"
+    elif mutation == "crash_epoch":
+        row["crash_epoch_after"] = row["crash_epoch_before"]
+    elif mutation == "crash_pid":
+        row["crash_pid"] = 123
+    elif mutation == "crash_settled":
+        row["crash_state_before_rejoin"] = "ended"
+    elif mutation == "crash_usage":
+        row["crash_session"]["usage"]["ended_at"] = "wrong"
+    elif mutation == "recycle":
+        row["recycled_generation"] = row["generation"]
+    elif mutation == "billing":
+        row["crash_last_renewed_at"] = "2026-11-30T00:00:00Z"
+    elif mutation == "recycled_epoch":
+        row["recycled_worker"]["agent_epoch"] += 1
     path.write_text(json.dumps(row))
     if mutation is None:
         result = fault_receipt(tmp_path, {})

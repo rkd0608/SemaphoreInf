@@ -1,12 +1,21 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local abrupt gateway loss passed, 2026-11-30 ET.** Run `u4pwXm`
+sent SIGKILL to an isolated gateway process in both dial/link modes. Rejoin
+advanced epochs, settled `gateway_lost` usage at the last confirmed renewal,
+and required generation 2 before fresh serving. Twelve fault/recovery sessions
+settled once. Eleven workers, two gateway processes and owned services/registry
+were verified clean. Controller restart, corrected RS-01 load, database failover,
+authenticated-stack acceptance and the costed hosted freeze remain open.
+[Gateway crash evidence and source scope](../verification/plan28-gateway-crash-20261130.md).
+
 **Plan 28 local worker-path faults passed, 2026-11-30 ET.** Run `0XB0Dx`
 verified orderly gateway restart and worker SIGKILL in both dial and link modes.
 Workers reconnected their links, fresh granted sessions served after recovery,
 and eight session/usage receipts remained unchanged through repeated settlement.
 Killed-worker cleanup was explicitly fixture-owned; the ledger retained
 `inner_cleanup=unobserved`. Eleven local workers and all owned services/registry
-were verified clean. Controller loss, abrupt gateway loss, corrected RS-01 load,
+were verified clean. Controller loss, corrected RS-01 load,
 database failover, the authenticated stack and the costed hosted freeze remain open.
 [Fault scope and evidence](../verification/plan28-worker-path-faults-20261130.md).
 

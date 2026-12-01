@@ -47,12 +47,21 @@ def resources(directory):
 def check_cleanup(directory):
     """Fail on a live PID, any remaining labelled object or an unavailable Docker API."""
     allocations, pids = resources(directory)
-    for pid in pids:
+    gateway_pids = []
+    gateway_records = directory / "gateway-resources.jsonl"
+    if gateway_records.exists():
+        gateway_pids = [
+            json.loads(line)["pid"] for line in gateway_records.read_text().splitlines()
+        ]
+        if any(type(pid) is not int or pid < 1 for pid in gateway_pids):
+            raise ValueError("invalid local gateway cleanup record")
+        gateway_pids = sorted(set(gateway_pids))
+    for pid in [*pids, *gateway_pids]:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             continue
-        raise ValueError(f"recorded prepared-worker PID {pid} is still live or ambiguous")
+        raise ValueError(f"recorded rehearsal PID {pid} is still live or ambiguous")
     for allocation in allocations:
         selector = "label=semaphore.agent=" + allocation
         for args in (["ps", "-aq"], ["volume", "ls", "-q"], ["network", "ls", "-q"]):
@@ -68,6 +77,7 @@ def check_cleanup(directory):
     return {
         "allocations_checked": len(allocations),
         "worker_pids_checked": len(pids),
+        "gateway_pids_checked": len(gateway_pids),
         "clean": True,
     }
 

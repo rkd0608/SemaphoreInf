@@ -47,11 +47,29 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
     assert cleanup.check_cleanup(tmp_path) == {
         "allocations_checked": 1,
         "worker_pids_checked": 1,
+        "gateway_pids_checked": 0,
         "clean": True,
     }
     assert len(calls) == 3
     monkeypatch.setattr(cleanup.os, "kill", lambda *_: None)
     with pytest.raises(ValueError, match="still live"):
+        cleanup.check_cleanup(tmp_path)
+
+
+def test_gateway_process_must_be_recorded_and_absent(tmp_path, monkeypatch):
+    path = tmp_path / "gateway-resources.jsonl"
+    path.write_text(json.dumps({"pid": 123}) + "\n")
+    monkeypatch.setattr(cleanup.os, "kill", lambda *_: None)
+    with pytest.raises(ValueError, match="still live"):
+        cleanup.check_cleanup(tmp_path)
+
+    def absent(*_):
+        raise ProcessLookupError()
+
+    monkeypatch.setattr(cleanup.os, "kill", absent)
+    assert cleanup.check_cleanup(tmp_path)["gateway_pids_checked"] == 1
+    path.write_text(json.dumps({"pid": 0}) + "\n")
+    with pytest.raises(ValueError, match="invalid local gateway"):
         cleanup.check_cleanup(tmp_path)
 
 
