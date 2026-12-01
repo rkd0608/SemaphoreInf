@@ -25,7 +25,15 @@ def _session(i, ttft, rate, events=gpu.LLM_MAX_TOKENS):
     }
 
 
-def _paired(path, *, n=gpu.LLM_SESSIONS, bound=False, comparison=True, short_stream=False):
+def _paired(
+    path,
+    *,
+    n=gpu.LLM_SESSIONS,
+    bound=False,
+    comparison=True,
+    short_stream=False,
+    disjoint_losses=False,
+):
     platform = [_session(i, 30 + i % 3, 200.0) for i in range(n)]
     if short_stream:
         platform[gpu.LLM_WARMUP + 5]["timing"]["stream_events"] = 3
@@ -37,6 +45,12 @@ def _paired(path, *, n=gpu.LLM_SESSIONS, bound=False, comparison=True, short_str
             "direct_sessions": [_session(i, 25 + i % 3, 210.0) for i in range(n)],
             "platform_minus_direct_ttft_ms": {"samples": n, "p50": 5},
         }
+        if disjoint_losses:
+            start = gpu.LLM_WARMUP
+            for row in platform[start : start + 10]:
+                row["outcome"] = "failed"
+            for row in report["direct_stream"]["direct_sessions"][start + 10 : start + 20]:
+                row["outcome"] = "failed"
     path.write_text(json.dumps(report))
 
 
@@ -99,6 +113,7 @@ def test_bench_llm_is_one_paired_stream_load_against_the_raw_vllm(tmp_path):
         ({"bound": True}, "bound"),
         ({"short_stream": True}, "tokens"),
         ({"n": 40}, "need >="),
+        ({"disjoint_losses": True}, "paired arm collected 90 samples; need >= 100"),
     ],
 )
 def test_bench_llm_refuses_an_invalid_comparison(tmp_path, report, message):

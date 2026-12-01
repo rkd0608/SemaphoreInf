@@ -74,6 +74,11 @@ placement content, and reusable worker cache as separate cohorts. A pre-pulled b
 gets its own cohort. Preserve sample counts and missing milestones. The small paid samples will
 support comparisons and diagnosis, with tail estimates labeled by their sample size.
 
+The existing LLM benchmark now requires at least 100 matched first-attempt
+TTFT pairs after warm-up. A fixture with 100 usable streams in each arm and
+only 90 matching pairs fails before writing a benchmark result. Both archived
+Phase 2b reports still pass an offline replay with 110 matched pairs each.
+
 ## 3. Deployment work
 
 ### D1 — Trace the complete deploy

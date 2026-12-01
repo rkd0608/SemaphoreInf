@@ -701,7 +701,13 @@ def stream_samples(sessions, field):
 
 def bench_llm(run):
     """Plan-23 Phase 2: TTFT and tokens/s, warm platform replica vs raw vLLM, n>=100."""
-    from benchmark import direct_vs_proxied, require_minimum, rounded, server_setup_ms, write_benchmark
+    from benchmark import (
+        direct_vs_proxied,
+        require_minimum,
+        rounded,
+        server_setup_ms,
+        write_benchmark,
+    )
     from report import percentiles
 
     client = require_client(run, "bench-llm")
@@ -740,10 +746,14 @@ def bench_llm(run):
         require_minimum(distribution, arm=arm, minimum_samples=ttft["minimum_samples"])
         rates[arm] = rounded(distribution)
     platform_by, direct_by = measured(platform), measured(direct)
-    pairs = [
-        platform_by[i]["timing"]["ttft_ms"] - direct_by[i]["timing"]["ttft_ms"]
-        for i in sorted(platform_by.keys() & direct_by.keys())
-    ]
+    deltas = []
+    for index in sorted(platform_by.keys() & direct_by.keys()):
+        platform_ttft = platform_by[index]["timing"].get("ttft_ms")
+        direct_ttft = direct_by[index]["timing"].get("ttft_ms")
+        if platform_ttft is not None and direct_ttft is not None:
+            deltas.append(platform_ttft - direct_ttft)
+    paired_ttft = percentiles(deltas)
+    require_minimum(paired_ttft, arm="paired", minimum_samples=ttft["minimum_samples"])
     summary = {
         "direct_ttft_ms": ttft["direct_ms"],
         "proxied_ttft_ms": ttft["proxied_ms"],
@@ -757,7 +767,7 @@ def bench_llm(run):
         "warmup_sessions": LLM_WARMUP,
         "paired": {
             "expected_pairs": comparison.get("expected_pairs"),
-            "platform_minus_direct_ttft_ms": rounded(percentiles(pairs)) if pairs else None,
+            "platform_minus_direct_ttft_ms": rounded(paired_ttft),
             "direct_endpoint": raw_endpoint(run),
         },
         "deploy_to_ready_s": run.outcome["steps"].get("deploy", {}).get("deploy_to_ready_s"),
