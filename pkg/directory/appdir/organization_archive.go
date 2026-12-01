@@ -24,7 +24,7 @@ const orgArchiveResources = `
 CROSS JOIN LATERAL (
   SELECT (SELECT count(*) FROM app_sessions s WHERE s.tenant_id=o.org_id AND s.state<>'ended') AS sessions,
          (SELECT count(*) FROM app_replicas r JOIN app_registry g USING (app)
-          WHERE g.tenant_id=o.org_id AND (r.state<>'removed' OR r.held<>0)) AS replicas,
+          WHERE g.tenant_id=o.org_id AND ` + replicaNeedsCleanup + `) AS replicas,
          (SELECT count(*) FROM app_allocations a JOIN app_registry g USING (app)
           WHERE g.tenant_id=o.org_id AND a.state IN ('intent','unknown','running','terminating')) AS allocations
 ) resources`

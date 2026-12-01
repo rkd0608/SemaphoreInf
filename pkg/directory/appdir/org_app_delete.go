@@ -32,7 +32,7 @@ type OrgAppRef struct {
 const orgAppDeleteResources = `
 CROSS JOIN LATERAL (
   SELECT (SELECT count(*) FROM app_sessions s WHERE s.tenant_id=st.org_id AND s.app=st.app AND s.state<>'ended') AS sessions,
-         (SELECT count(*) FROM app_replicas r WHERE r.app=st.app AND (r.state<>'removed' OR r.held<>0)) AS replicas,
+         (SELECT count(*) FROM app_replicas r WHERE r.app=st.app AND ` + replicaNeedsCleanup + `) AS replicas,
          (SELECT count(*) FROM app_allocations a WHERE a.app=st.app AND a.state IN ('intent','unknown','running','terminating')) AS allocations
 ) resources`
 

@@ -1,5 +1,17 @@
 # Implementation and evidence snapshot
 
+**Plan 28 authenticated local fault workloads passed, 2026-12-01 ET.** Run
+`20261201-1356-9242` passed worker kill and local PostgreSQL restart through
+Auth0, the compiled CLI, TLS edge and Docker prepared workers. The first run
+exposed stuck suspension after provider-confirmed termination. The fix keeps
+lost-replica history and lets confirmed outer cleanup settle app suspension,
+deletion and organization archival. On rerun, worker kill recorded 38 successes
+and two explicit victim losses, PostgreSQL restart served all 40 sessions,
+and all 80 usage rows matched. Both workload releases and local teardown
+verified. Local replacement took 106.3 s. Hosted provider and RDS/DNS
+qualification remain open.
+[Authenticated-stack evidence](../verification/plan28-authenticated-faults-20261201.md).
+
 **Plan 28 local physical database failover passed, 2026-12-01 ET.** Run `y80N3b`
 promoted a synchronous PostgreSQL standby from timeline 1 to 2 in both dial/link
 modes. A stable fixture endpoint reset old connections; live Echo and ownership
@@ -7,8 +19,8 @@ survived the roughly 244 ms outage, admission failed with HTTP 503 during it,
 and fresh sessions served afterward. Four usage rows settled once, current-owner
 release was confirmed, and all 832 sources matched. Nineteen workers and all
 gateway/controller/load/database processes and owned services were verified clean.
-Authenticated-stack and hosted RDS/DNS qualification remain separate from this
-short local path. [Database scope and evidence](../verification/plan28-database-failover-20261201.md).
+The hosted RDS/DNS qualification remains separate from this short local path.
+[Database scope and evidence](../verification/plan28-database-failover-20261201.md).
 
 **Plan 28 local corrected RS-01 load passed, 2026-12-01 ET.** Run `NWPVqS`
 used the compiled CLI for 40 sessions per dial/link arm. Each recorded 38 successes,
@@ -16,8 +28,8 @@ two explicit `1014` in-flight victim losses, no unexplained losses and 32 succes
 post-stop requests. All 80 usage rows matched; the largest observed billing lag
 was 13.892 ms against the accepted 5 s slack. All 827 sources matched, and all 17
 workers plus gateway/controller/load processes and owned services were cleaned.
-Database failover, authenticated-stack acceptance and the costed hosted freeze
-remain open. [RS-01 scope and evidence](../verification/plan28-rs01-load-20261201.md).
+The costed hosted freeze remains open.
+[RS-01 scope and evidence](../verification/plan28-rs01-load-20261201.md).
 
 **Plan 28 local controller SIGKILL passed, 2026-12-01 ET.** Run `QlfnlV`
 kept the same admitted session serving in dial/link modes while an isolated

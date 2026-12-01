@@ -302,13 +302,17 @@ two explicit victim losses, no unexplained losses and 32 successful post-stop
 requests, with matched usage and confirmed release. A short local database
 failover now promotes a physical synchronous standby, preserves the live session
 and epochs, refuses admission during the outage and settles exact usage after
-fresh serving and confirmed release. Authenticated-stack database faults, the
-hosted RDS receipt and hosted provider cleanup remain open.
+fresh serving and confirmed release. The authenticated local stack completed
+worker kill and PostgreSQL container restart after fixing suspension for a lost
+replica whose provider allocation had already terminated. Both workload releases
+and all 80 usage joins verified. Local replacement took 106.3 s. Hosted RDS
+primary transition, DNS and provider cleanup remain open.
 [Local fault scope and receipts](../verification/plan28-worker-path-faults-20261130.md).
 [Abrupt gateway evidence](../verification/plan28-gateway-crash-20261130.md).
 [Controller process-loss evidence](../verification/plan28-controller-restart-20261201.md).
 [Corrected local RS-01 load](../verification/plan28-rs01-load-20261201.md).
 [Local physical database failover](../verification/plan28-database-failover-20261201.md).
+[Authenticated local worker and database faults](../verification/plan28-authenticated-faults-20261201.md).
 
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build

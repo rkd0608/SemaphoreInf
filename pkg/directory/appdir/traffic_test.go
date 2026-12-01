@@ -144,3 +144,49 @@ func TestPgQueuedAdmissionAndSuspensionReconciliation(t *testing.T) {
 		t.Fatalf("resume after reaping: %+v, %v", current, err)
 	}
 }
+
+func TestPgPreparedReplicaLossClearsCleanupAfterProviderConfirmation(t *testing.T) {
+	f := newPreparedFleet(t)
+	f.scale(ScaleReport{Allocated: 1})
+	allocation := f.open()[f.active()][0]
+	const replica = "lost-prepared-replica"
+	f.ready(allocation, replica)
+	f.exec("UPDATE app_members SET expires_at=now()-interval '1 second' WHERE member_id=$1", allocation)
+	if _, err := f.s.Sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	appStatus := func(phase string) {
+		t.Helper()
+		app, err := f.s.OrgAppRuntimeStatus(f.ctx, f.key, f.org, fleetApp)
+		if err != nil || app.TrafficPhase != phase {
+			t.Fatalf("wanted traffic phase %s, got %+v: %v", phase, app, err)
+		}
+	}
+	if _, err := f.s.SetOrgAppTraffic(f.ctx, f.key, f.org, fleetApp, "suspend"); err != nil {
+		t.Fatal(err)
+	}
+	appStatus("cleanup_pending")
+	if err := f.alloc.Release(f.ctx, allocation); err != nil {
+		t.Fatal(err)
+	}
+	appStatus("cleanup_pending")
+	if _, err := f.s.SetOrgAppTraffic(f.ctx, f.key, f.org, fleetApp, "resume"); !errors.Is(err, ErrSuspensionPending) {
+		t.Fatalf("resume before provider confirmation: %v", err)
+	}
+	if _, err := f.alloc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	appStatus("suspended")
+	if state, held, _ := replicaRow(t, f.s, replica); state != StateLost || held != 0 || f.innerCleanup(allocation) != "unobserved" {
+		t.Fatalf("expected the lost replica and unobserved inner cleanup to remain, got %s with %d held", state, held)
+	}
+	if app, err := f.s.SetOrgAppTraffic(f.ctx, f.key, f.org, fleetApp, "resume"); err != nil || app.TrafficPhase != "warming" {
+		t.Fatalf("resume after provider confirmation: %+v, %v", app, err)
+	}
+	if app, err := f.s.DeleteOrgApp(f.ctx, f.key, f.org, fleetApp); err != nil || app.Phase != "deleted" || app.UnreleasedReplicas != 0 {
+		t.Fatalf("delete after provider confirmation: %+v, %v", app, err)
+	}
+	if org, err := f.s.ArchiveOrganization(f.ctx, f.key, f.org); err != nil || org.Phase != "archived" || org.UnreleasedReplicas != 0 {
+		t.Fatalf("archive after provider confirmation: %+v, %v", org, err)
+	}
+}

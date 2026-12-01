@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-01 ET: Plan 28 local physical PostgreSQL failover y80N3b passed both modes. A synchronous standby promoted from timeline 1 to 2 under the same cluster ID; the stable fixture endpoint reset connections. Live Echo, placement and epochs survived ~244 ms outages; admission returned 503 while unavailable, fresh sessions served afterward, and four exact usage rows stayed stable after rechecks. Current-owner release confirmed. All 832 sources matched; 98 selected Go/56 load/200 Python checks passed, one external Echo skip. Nineteen workers and all gateway/controller/load/private database processes and owned services were cleaned and the job settled. No paid action.",
-  "blocker": "Bounded local gateway/worker/controller faults, corrected RS-01 and short synchronous database promotion pass. Authenticated-stack acceptance, hosted RDS primary-transition/DNS qualification, real-model TTFT/recycle/soak and capacity/closeout adapters remain open. Paid readiness requires executable combined dispatch, pinned topology/workloads/counts/concurrency, current quotes and meters, bake/retention estimates, refreshed exact source delta/freeze, review and fresh explicit approval.",
+  "status": "2026-12-01 ET: Plan 28 authenticated local stack 20261201-1356-9242 passed worker-kill and PostgreSQL container restart after fixing stuck suspension on a lost replica with provider-confirmed outer termination. Worker kill had 38 successes, two explicit 1014 victim losses and 32 post-stop successes; replacement was ready after 106.3 s. PostgreSQL restart served all 40 sessions; both workloads reconciled all 80 usage rows and verified release. Both local stack runs and the private regression database settled, with verified cleanup. Ten targeted Go race checks and 436 offline localstack Python checks passed. The earlier short physical standby promotion still passes in both modes. No paid action.",
+  "blocker": "Hosted private-worker and RDS primary-transition/DNS qualification, real-model TTFT/recycle/soak and capacity/closeout adapters remain open. Paid readiness requires executable combined dispatch, pinned topology/workloads/counts/concurrency, current quotes and meters, bake/retention estimates, refreshed exact source delta/freeze, review and fresh explicit approval.",
   "next_steps": [
-    "0. Continue authenticated-stack acceptance, including the existing worker-kill and database fault entry points. Preserve the distinction between short local database promotion and hosted RDS/DNS or lease-expiring faults. Finish real-model TTFT/recycle/soak, capacity/closeout adapters and the executable costed freeze. Keep hosted verdicts open; distinct approvals remain required for launch, teardown and Q-009 inventory.",
-    "1. ADR-120 local WebSocket/SSE, gateway/controller/worker SIGKILL, compiled-CLI RS-01 and short synchronous PostgreSQL promotion pass in both modes. Controller/database loss preserves live placement within the tested bounds; gateway loss restarts the touched generation. Hosted private-worker/authenticated-stack and real-model acceptance remain open.",
+    "0. Continue executable combined campaign wiring: bind the real-model TTFT/recycle/soak inputs and implement the remaining capacity/closeout adapters before the costed freeze. Keep hosted verdicts open; distinct approvals remain required for launch, teardown and Q-009 inventory.",
+    "1. ADR-120 local WebSocket/SSE, gateway/controller/worker SIGKILL, compiled-CLI RS-01 and short synchronous PostgreSQL promotion pass in both modes. Authenticated local worker-kill and PostgreSQL restart pass in dial mode. Hosted private workers and RDS/DNS or lease-expiring faults remain separate.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path (paid, approval): Q-009 inventory then change; worker egress allowlist; one Nebius worker with no public IP and no ingress rule serving through an AWS gateway (ADR-120 acceptance 5). Reissue gateway certs (server EKU) before link mode.",
     "4. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; CloudTrail sema:* context; denied foreign-context Decrypt.",
@@ -105,7 +105,8 @@
     "plan28_earlier_runs": "Historical local tests, product/security, delivery, lifecycle, deploy timing and full delivery raw paths/hashes remain in 28b3d58:docs/context/CONTINUATION_STATE.json environment (plan28_local_tests, plan28_product_rehearsal, plan28_delivery_rehearsal, plan28_lifecycle_rehearsal, plan28_deploy_timing_rehearsal, plan28_full_delivery). Their curated verification documents remain in the evidence index.",
     "plan28_rs01_load": "NWPVqS report /private/tmp/p28-rs01-load-a/campaign-report.json SHA256 5ae57b4d2da0e9d52733756c5036a671be0f41949f731684ac137887fcf790ee. All 827 sources matched; 80 exact usage joins, current-owner releases, process/container cleanup and local settlement verified. Evidence docs/verification/plan28-rs01-load-20261201.md.",
     "plan28_session_fault_history": "Earlier WebSocket/SSE, orderly gateway/worker faults and abrupt gateway raw paths/hashes remain in 986ccca:docs/context/CONTINUATION_STATE.json environment (plan28_session_comparison, plan28_sse_comparison, plan28_worker_path_faults, plan28_gateway_crash). Their dated verification documents remain in the evidence index.",
-    "plan28_database_failover": "y80N3b report /private/tmp/p28-database-failover-a/campaign-report.json SHA256 9f6a29314abbc100ddf223f5eeee1ad90d6da428bb0ffb8e7b294df49aad952d. All 832 sources matched; four exact usage joins, current-owner releases and process/container/database cleanup verified; job settled. Evidence docs/verification/plan28-database-failover-20261201.md."
+    "plan28_database_failover": "y80N3b report /private/tmp/p28-database-failover-a/campaign-report.json SHA256 9f6a29314abbc100ddf223f5eeee1ad90d6da428bb0ffb8e7b294df49aad952d. All 832 sources matched; four exact usage joins, current-owner releases and process/container/database cleanup verified; job settled. Evidence docs/verification/plan28-database-failover-20261201.md.",
+    "plan28_authenticated_faults": "20261201-1356-9242 result dist/localstack/runs/20261201-1356-9242/result.json SHA256 883ea633365b993ad9fe4f22a811d2b8f9e3548b30cbf42b7f034ef00e559feb. Both signed-in workloads, 80 usage joins, workload release, local cleanup and job settlement passed. The initial run 20261201-1347-53df recorded the stuck suspension and settled after verified cleanup. Evidence docs/verification/plan28-authenticated-faults-20261201.md."
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -119,8 +120,8 @@
     },
     {
       "path": "docs/context/STATUS.md",
-      "claim": "Current snapshot including bounded local load/continuous rollout proof and hosted RDS receipt verification.",
-      "sha256": "a7e142ed31491bb15f63d71e3b9d09cfe800821de10a4ea4f17506da65482786"
+      "claim": "Current snapshot including authenticated local worker kill and PostgreSQL restart, bounded physical standby promotion and open hosted qualification.",
+      "sha256": "21942e47b1ed12243828ab5da7fa2d3d2b35fcc40ac038bbdc3a860bb3a69f6d"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -455,8 +456,8 @@
     },
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
-      "claim": "Plan 28 campaign gates with verified local admission/rollout and RDS receipt validation.",
-      "sha256": "f97e35625cab8c833133bd66f6394eeabcc2b33edc840dd85c12290457967936"
+      "claim": "Plan 28 campaign gates with verified local admission/rollout, authenticated local faults and offline RDS receipt validation.",
+      "sha256": "d85a6916336092cc37398c77997f790f64ab35d9674fc58ab7aae209e66d1c68"
     },
     {
       "path": "docs/verification/plan28-measurements-20261129.md",
@@ -630,13 +631,18 @@
     },
     {
       "path": "docs/verification/plan28-rs01-load-20261201.md",
-      "claim": "NWPVqS passed the bounded local compiled-CLI RS-01 counterpart in both modes: explicit victim losses only, clean post-stop requests, exact usage and cleanup. Hosted and authenticated-stack entry points remain open.",
+      "claim": "NWPVqS passed the bounded local compiled-CLI RS-01 counterpart in both modes: explicit victim losses only, clean post-stop requests, exact usage and cleanup. Hosted results remain open.",
       "sha256": "de57bc56a97a94d45bc7a33ba628d1ffb920ce9d816e2a1c09c47427f4532bfb"
     },
     {
       "path": "docs/verification/plan28-database-failover-20261201.md",
-      "claim": "y80N3b passed bounded local synchronous standby promotion, stable live ownership, outage admission refusal, exact usage and current-owner release in both modes. Hosted and authenticated-stack qualifications remain open.",
+      "claim": "y80N3b passed bounded local synchronous standby promotion, stable live ownership, outage admission refusal, exact usage and current-owner release in both modes. Hosted results remain open.",
       "sha256": "bea4fcb68bf6b2995a1bf7a6246d68f9c9d7a395a1fdf5c239d9ab18547e2e11"
+    },
+    {
+      "path": "docs/verification/plan28-authenticated-faults-20261201.md",
+      "claim": "Run 20261201-1356-9242 passed signed-in worker kill, local PostgreSQL restart, 80 usage joins, verified release and empty teardown after correcting lost-replica cleanup accounting.",
+      "sha256": "5f0977bb2f6b4067a6099955a0a26423b3a938e807e0641c08d65009a5136d59"
     }
   ]
 }

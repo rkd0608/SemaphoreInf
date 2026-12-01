@@ -25,6 +25,15 @@ const orgAppStatusColumns = `g.app,g.version,g.spec_sha256,g.state,s.active_revi
 
 const replicaIngressReady = "(r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
 
+// Keep lost replicas pending until their own allocation has confirmed outer
+// termination. Keep the lost row for session history and inner cleanup reporting.
+const replicaNeedsCleanup = `(r.held<>0 OR (r.state<>'removed' AND NOT (
+  r.state='lost' AND r.org_revision_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM app_allocations a WHERE a.allocation_id=r.agent_id AND a.app=r.app
+      AND a.spec_sha256=r.spec_sha256 AND NOT a.orphan AND a.state='terminated'
+  )
+)))`
+
 const orgAppStatusFrom = `
 FROM app_registry g
 JOIN app_org_revision_state s ON s.org_id=g.tenant_id AND s.app=g.app
@@ -37,7 +46,7 @@ CROSS JOIN LATERAL (
   FROM app_replicas r LEFT JOIN app_members m ON m.member_id=r.agent_id AND m.epoch=r.agent_epoch
   CROSS JOIN LATERAL (SELECT r.org_revision_id=s.active_revision_id AND r.spec_sha256=g.spec_sha256
                          AND m.expires_at>statement_timestamp() AS eligible) active_replica
-  WHERE r.app=s.app AND r.org_revision_id IS NOT NULL AND r.state<>'removed'
+  WHERE r.app=s.app AND r.org_revision_id IS NOT NULL AND ` + replicaNeedsCleanup + `
 ) counts`
 
 func (a *OrgAppStatus) scanFields() []any {
