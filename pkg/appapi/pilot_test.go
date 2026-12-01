@@ -38,10 +38,18 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+		// A primary transition invalidates the original direct connection. Cleanup
+		// reconnects through the same endpoint, just as a fresh client would.
+		_ = conn.Close(ctx)
+		cleanup, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Errorf("connect for schema cleanup: %v", err)
+			return
+		}
+		defer func() { _ = cleanup.Close(ctx) }()
+		if _, err := cleanup.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
 			t.Errorf("drop test schema: %v", err)
 		}
-		_ = conn.Close(ctx)
 	})
 	if _, err := conn.Exec(t.Context(), "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)

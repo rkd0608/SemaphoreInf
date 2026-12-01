@@ -50,6 +50,8 @@ def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monke
         "gateway_pids_checked": 0,
         "controller_pids_checked": 0,
         "load_pids_checked": 0,
+        "database_dirs_checked": 0,
+        "database_pids_checked": 0,
         "clean": True,
     }
     assert len(calls) == 3
@@ -136,3 +138,30 @@ def test_no_worker_creation_is_clean_but_cannot_pass_rehearsal(tmp_path):
     assert cleanup.check_cleanup(tmp_path)["clean"] is True
     with pytest.raises(ValueError, match="did not execute"):
         cleanup.verify_joins(tmp_path)
+
+
+def test_database_directories_and_pids_must_be_settled(tmp_path, monkeypatch):
+    data = tmp_path / "database-failover-dial" / "primary"
+    data.mkdir(parents=True)
+    path = tmp_path / "database-resources.jsonl"
+    path.write_text(
+        json.dumps({"data_dir": str(data), "pid": 0})
+        + "\n"
+        + json.dumps({"data_dir": str(data), "pid": 123})
+        + "\n"
+    )
+    monkeypatch.setattr(cleanup.os, "kill", lambda *_: None)
+    with pytest.raises(ValueError, match="still live"):
+        cleanup.check_cleanup(tmp_path)
+
+    def absent(*_):
+        raise ProcessLookupError()
+
+    monkeypatch.setattr(cleanup.os, "kill", absent)
+    assert cleanup.check_cleanup(tmp_path)["database_pids_checked"] == 1
+    (data / "postmaster.pid").write_text("123\n")
+    with pytest.raises(ValueError, match="database cleanup is unresolved"):
+        cleanup.check_cleanup(tmp_path)
+    path.write_text(json.dumps({"data_dir": "/unowned/primary", "pid": 123}) + "\n")
+    with pytest.raises(ValueError, match="invalid private database"):
+        cleanup.check_cleanup(tmp_path)

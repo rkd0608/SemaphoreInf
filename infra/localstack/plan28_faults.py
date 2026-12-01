@@ -284,7 +284,6 @@ def fault_receipt(run, hashes):
         "allocations": sorted(allocations),
         "by_mode": arms,
         "remaining": [
-            "database failover",
             "hosted provider cleanup",
         ],
     }

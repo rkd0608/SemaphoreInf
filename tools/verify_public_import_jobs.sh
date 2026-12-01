@@ -104,7 +104,7 @@ finish() {
   python3 tools/agent_harness.py settle-local --job "$jobid" --session "$writer" || exit 92
   echo "$status" > "$jobdir/exit-code"
   if [ "$status" -ne 0 ]; then
-    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir/session-comparison.jsonl" "$jobdir/worker-path-faults.jsonl" "$jobdir/worker-kill-load.jsonl" "$jobdir"/delivery-*.jsonl "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
+    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir/session-comparison.jsonl" "$jobdir/worker-path-faults.jsonl" "$jobdir/worker-kill-load.jsonl" "$jobdir/database-failover.jsonl" "$jobdir"/delivery-*.jsonl "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
       if [ -f "$log" ]; then echo "Recent output: $log"; tail -n 20 "$log"; fi
     done
   fi
@@ -162,7 +162,7 @@ if [ "$prepared" = 1 ]; then
   unset SEMA_TEST_APP_BINARY
   go test -json -race -count=1 ./pkg/appartifact -run '^TestMinIOVersionedArtifactPreparation$' >"$jobdir/storage-probe.jsonl" 2>&1
   go build -o "$jobdir/sema-app" ./cmd/sema-app >"$jobdir/build.log" 2>&1
-  export SEMA_TEST_APP_BINARY="$jobdir/sema-app" SEMA_TEST_DOCKER=1 SEMA_TEST_CAPACITY_COLLECTOR=1 SEMA_CAPACITY_EVIDENCE_DIR="$jobdir"
+  export SEMA_TEST_PG_BIN="$pgbin" SEMA_TEST_APP_BINARY="$jobdir/sema-app" SEMA_TEST_DOCKER=1 SEMA_TEST_CAPACITY_COLLECTOR=1 SEMA_CAPACITY_EVIDENCE_DIR="$jobdir"
   registry_image='registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e'
   registry_id=$(docker run -d --rm --pull never --label "semaphore.plan28-job=$jobid" -p 127.0.0.1::5000 "$registry_image")
   registry_host=$(docker port "$registry_id" 5000/tcp)
@@ -227,6 +227,8 @@ record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).h
   go test -json -race -count=1 -timeout=12m ./pkg/appapi \
     -run '^TestPgDockerWorkerKillLoad$' >"$jobdir/worker-kill-load.jsonl" 2>&1
   go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=12m ./pkg/appapi \
+    -run '^TestPgDockerDatabaseFailover$' >"$jobdir/database-failover.jsonl" 2>&1
   python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
   go test -json -race -count=1 -timeout=3m ./pkg/appartifact \
     -run '^(TestPublicImportObjectStoreRetryReuseAndPlacement|TestPublicImportObjectStoreCorruptionDoesNotPublish|TestUploadBlobReuseAcrossManifestsAndPublicImports|TestMinIOPlacementCopyReusesBlobsAndDeletes)$' >"$jobdir/delivery-artifact.jsonl" 2>&1
@@ -263,7 +265,7 @@ else
   go test -json -race -count=1 ./pkg/directory/appdir ./pkg/appapi ./pkg/appartifact ./pkg/agent ./cmd/sema-app \
   -run 'TestPgCapacityEvidence|TestCapacityEvidence|TestPgArtifactImport|TestPgPublicArtifactImport|TestPgArtifactCLIResumes|TestPgDeployUploadsWeights|TestRecycleInspection|TestContainerProfileArgs|TestVerifyContainerProfile|TestBaselineWait|TestCountComputeProcesses|TestGPUReplicaDefaults|TestICEPublicationArguments|TestEngineLaunchValidation|TestSupervisorRefuses|TestStartRecords|TestRestart|TestCancelledRestart|TestLeftoverComputeProcess|TestBaselineTolerance|TestPublicImport|TestArtifactRetention|TestUploadBlobReuse|TestLocalStore|TestArtifact(Source|ImportClient)|TestLoadExplicit|TestDeploy(Pinned|Builds|NoBuild|Explains|Uploads|Refusals|Stops|Shows|Timeout|Interrupt|Reports|Pins|Refuses|Selects)|TestDefault.*Migration' >"$jobdir/tests.jsonl" 2>&1
   go test -json -race -count=1 ./pkg/loadtest >"$jobdir/loadtests.jsonl" 2>&1
-  infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py infra/localstack/tests/test_plan28_campaign.py infra/localstack/tests/test_plan28_faults.py infra/localstack/tests/test_worker_kill_judgement.py infra/localstack/tests/test_plan28_rs01.py -q >"$jobdir/capacity-python.log" 2>&1
+  infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py infra/localstack/tests/test_plan28_campaign.py infra/localstack/tests/test_plan28_faults.py infra/localstack/tests/test_worker_kill_judgement.py infra/localstack/tests/test_plan28_rs01.py infra/localstack/tests/test_plan28_database.py -q >"$jobdir/capacity-python.log" 2>&1
 fi
 python3 -c 'import hashlib,json,pathlib,sys
 before=json.loads(pathlib.Path(sys.argv[1]).read_text())

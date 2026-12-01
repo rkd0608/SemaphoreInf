@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local physical database failover passed, 2026-12-01 ET.** Run `y80N3b`
+promoted a synchronous PostgreSQL standby from timeline 1 to 2 in both dial/link
+modes. A stable fixture endpoint reset old connections; live Echo and ownership
+survived the roughly 244 ms outage, admission failed with HTTP 503 during it,
+and fresh sessions served afterward. Four usage rows settled once, current-owner
+release was confirmed, and all 832 sources matched. Nineteen workers and all
+gateway/controller/load/database processes and owned services were verified clean.
+Authenticated-stack and hosted RDS/DNS qualification remain separate from this
+short local path. [Database scope and evidence](../verification/plan28-database-failover-20261201.md).
+
 **Plan 28 local corrected RS-01 load passed, 2026-12-01 ET.** Run `NWPVqS`
 used the compiled CLI for 40 sessions per dial/link arm. Each recorded 38 successes,
 two explicit `1014` in-flight victim losses, no unexplained losses and 32 successful

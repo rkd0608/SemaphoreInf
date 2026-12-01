@@ -7,6 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from plan28_database import database_receipt
 from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
 from plan28_faults import fault_receipt
 from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
@@ -180,11 +181,13 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 17
-        or cleanup.get("worker_pids_checked") != 17
+        or cleanup.get("allocations_checked") != 19
+        or cleanup.get("worker_pids_checked") != 19
         or cleanup.get("gateway_pids_checked") != 2
         or cleanup.get("controller_pids_checked") != 2
         or cleanup.get("load_pids_checked") != 2
+        or cleanup.get("database_dirs_checked") != 4
+        or cleanup.get("database_pids_checked") != 4
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
@@ -202,6 +205,7 @@ def prepared_receipt(out):
     }
     faults = fault_receipt(run, hashes)
     rs01 = rs01_receipt(run, hashes)
+    database = database_receipt(run, hashes)
     if timing["base_image"] != runtime.get("image") or timing["registry"] != registry.get(
         "registry"
     ):
@@ -222,7 +226,8 @@ def prepared_receipt(out):
         expected_workers.update(comparison["allocations"])
     expected_workers.update(faults["allocations"])
     expected_workers.update(rs01["allocations"])
-    if len(workers) != 17 or workers != expected_workers:
+    expected_workers.update(database["allocations"])
+    if len(workers) != 19 or workers != expected_workers:
         raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,
@@ -233,6 +238,7 @@ def prepared_receipt(out):
         "session_comparison": sessions,
         "worker_path_faults": faults,
         "worker_kill_load": rs01,
+        "database_failover": database,
     }
 
 

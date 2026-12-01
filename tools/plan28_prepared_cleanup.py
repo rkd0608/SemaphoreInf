@@ -44,9 +44,36 @@ def resources(directory):
     return sorted(allocations), sorted(pids)
 
 
+def database_resources(directory):
+    """Keep every owned database directory and nonzero postmaster PID accountable."""
+    path = directory / "database-resources.jsonl"
+    directories, pids = set(), set()
+    if not path.exists():
+        return [], []
+    for line in path.read_text().splitlines():
+        row = json.loads(line)
+        data = Path(row["data_dir"]).resolve()
+        pid = row["pid"]
+        if (
+            not data.is_relative_to(directory.resolve())
+            or data.name not in ("primary", "standby")
+            or not data.parent.name.startswith("database-failover-")
+            or type(pid) is not int
+            or pid < 0
+        ):
+            raise ValueError("invalid private database cleanup record")
+        if (data / "postmaster.pid").exists():
+            raise ValueError("private database cleanup is unresolved: " + str(data))
+        directories.add(str(data))
+        if pid:
+            pids.add(pid)
+    return sorted(directories), sorted(pids)
+
+
 def check_cleanup(directory):
     """Fail on a live PID, any remaining labelled object or an unavailable Docker API."""
     allocations, pids = resources(directory)
+    database_dirs, database_pids = database_resources(directory)
     observed = {}
     for kind in ("gateway", "controller", "load"):
         records = directory / f"{kind}-resources.jsonl"
@@ -56,7 +83,13 @@ def check_cleanup(directory):
             if any(type(pid) is not int or pid < 1 for pid in values):
                 raise ValueError(f"invalid local {kind} cleanup record")
             observed[kind] = sorted(set(values))
-    for pid in [*pids, *observed["gateway"], *observed["controller"], *observed["load"]]:
+    for pid in [
+        *pids,
+        *database_pids,
+        *observed["gateway"],
+        *observed["controller"],
+        *observed["load"],
+    ]:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -80,6 +113,8 @@ def check_cleanup(directory):
         "gateway_pids_checked": len(observed["gateway"]),
         "controller_pids_checked": len(observed["controller"]),
         "load_pids_checked": len(observed["load"]),
+        "database_dirs_checked": len(database_dirs),
+        "database_pids_checked": len(database_pids),
         "clean": True,
     }
 
