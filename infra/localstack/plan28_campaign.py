@@ -12,6 +12,7 @@ from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
 from plan28_sessions import session_receipt
+from plan28_faults import fault_receipt
 from plan28_staging import OPEN_ASSERTIONS, STAGING_CASES, join_staging_result, staging_pin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,8 +179,8 @@ def prepared_receipt(out):
         or "warm_hit_rate" not in collector
         or collector["warm_hit_rate"] is not None
         or cleanup.get("clean") is not True
-        or cleanup.get("allocations_checked") != 7
-        or cleanup.get("worker_pids_checked") != 7
+        or cleanup.get("allocations_checked") != 11
+        or cleanup.get("worker_pids_checked") != 11
         or registry.get("clean") is not True
         or runtime.get("cpu_only") is not True
         or not json.loads(files["source-before.json"])
@@ -195,6 +196,7 @@ def prepared_receipt(out):
         protocol: session_receipt(run, hashes, protocol)
         for protocol in ("websocket", "http_stream")
     }
+    faults = fault_receipt(run, hashes)
     if timing["base_image"] != runtime.get("image") or timing["registry"] != registry.get(
         "registry"
     ):
@@ -213,7 +215,8 @@ def prepared_receipt(out):
     }
     for comparison in sessions.values():
         expected_workers.update(comparison["allocations"])
-    if len(workers) != 7 or workers != expected_workers:
+    expected_workers.update(faults["allocations"])
+    if len(workers) != 11 or workers != expected_workers:
         raise ValueError("Prepared CPU cleanup does not cover the exact timed workers")
     return {
         "directory": run.name,
@@ -222,6 +225,7 @@ def prepared_receipt(out):
         "lifecycle": lifecycle,
         "deploy_timing": timing,
         "session_comparison": sessions,
+        "worker_path_faults": faults,
     }
 
 

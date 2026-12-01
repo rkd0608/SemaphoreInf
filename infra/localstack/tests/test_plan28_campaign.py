@@ -168,6 +168,42 @@ def write_timing_fixture(run, outcome):
         (run / name).write_text(json.dumps(data))
 
 
+def write_fault_fixture(run):
+    (run / "worker-path-faults.jsonl").write_text("\n".join(
+        json.dumps({"Test": "TestPgDockerWorkerPathFaults" + suffix, "Action": "pass"})
+        for suffix in ("", "/dial", "/link")))
+    for mode in ("dial", "link"):
+        worker = {"allocation_id": "fault-" + mode, "revision": "fault-rev",
+                  "agent_epoch": 1, "artifact_verified_epoch": 1}
+        row = {"mode": mode, "organization": "org1", "app": "echo", "app_id": "fault-app",
+               "revision_id": "fault-rev", "artifact_id": "artifact", "image": "image", "spec_sha256": "spec",
+               "allocation_id": worker["allocation_id"], "replica_id": "fault-replica-" + mode,
+               "generation": 1, "worker": worker,
+               "replacement_allocation_id": "replacement-" + mode,
+               "replacement_replica_id": "replacement-replica-" + mode, "replacement_generation": 1,
+               "replacement_worker": {**worker, "allocation_id": "replacement-" + mode},
+               "gateway_epoch_before": 1, "gateway_epoch_after": 2,
+               "restart_recovery_s": 1, "worker_loss_recovery_s": 2,
+               "orphan_containers_removed": 1, "lost_inner_cleanup": "unobserved", "settlement_rechecks": 3}
+        for prefix in ("", "replacement_"):
+            row[prefix + "worker"]["replicas"] = [{"replica_id": row[prefix + "replica_id"],
+                "agent_epoch": 1, "generation": 1, "gateway_path_healthy": True}]
+        for key, prefix, epoch, reason in (
+            ("restart_session", "", 1, "gateway_shutdown"),
+            ("restart_recovery_session", "", 2, "closed"),
+            ("worker_loss_session", "", 2, "replica_lost"),
+            ("replacement_session", "replacement_", 2, "closed"),
+        ):
+            session = {"session_id": mode + key, "state": "ended", "allocation_id": row[prefix + "allocation_id"],
+                       "replica_id": row[prefix + "replica_id"], "generation": 1,
+                       "org_revision_id": "fault-rev", "gateway_epoch": epoch, "end_reason": reason,
+                       "tenant_id": "org1", "app": "echo", "started_at": "2026-11-30T00:00:00Z",
+                       "ended_at": "2026-11-30T00:00:01Z"}
+            usage = {k: session[k] for k in ("session_id", "replica_id", "started_at", "ended_at", "tenant_id", "app")}
+            row[key] = {"session": session, "usage": {**usage, "reason": reason}}
+        (run / f"worker-path-faults-{mode}.json").write_text(json.dumps(row))
+
+
 def test_draft_preserves_all_cases():
     report = campaign.compile_draft(campaign.DRAFT.read_bytes())
     assert [case["id"] for case in report["cases"]] == list(campaign.CASE_PHASES)
@@ -248,8 +284,8 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
             },
             "worker-cleanup.json": {
                 "clean": outcome != "unverified_cleanup",
-                "allocations_checked": 7,
-                "worker_pids_checked": 7,
+                "allocations_checked": 11,
+                "worker_pids_checked": 11,
             },
             "registry-cleanup.json": {"clean": True, "registry": "127.0.0.1:1234"},
             "runtime-pins.json": {"cpu_only": True, "image": "fixture-image"},
@@ -267,6 +303,10 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                     ("link-worker", 5),
                     ("http_stream-dial-worker", 6),
                     ("http_stream-link-worker", 7),
+                    ("fault-dial", 8),
+                    ("replacement-dial", 9),
+                    ("fault-link", 10),
+                    ("replacement-link", 11),
                 )
             )
         )
@@ -324,6 +364,7 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
                 for sample in row[arm]:
                     sample.update(ttft_ms=12, complete_ms=35, events=3)
             (receipt / f"session-comparison-http_stream-{mode}.json").write_text(json.dumps(row))
+        write_fault_fixture(receipt)
         write_timing_fixture(receipt, outcome)
         fixtures = defaultdict(set)
         for _, required in campaign.DELIVERY_CHECKS.values():

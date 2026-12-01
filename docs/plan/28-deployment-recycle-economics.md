@@ -289,6 +289,13 @@ primary-transition evidence for the exact database fault window. The live
 RDS receipt and hosted load proof remain open.
 [Admission, rollout and failover evidence](../verification/plan28-admission-rollout-20261130.md).
 
+The compiled CPU fault fixture now verifies orderly gateway restart and worker
+SIGKILL in both dial/link modes, fresh-session recovery, exact usage settlement,
+and explicit fixture-owned outer cleanup of the killed worker. It retains
+`inner_cleanup=unobserved`. Controller loss, abrupt gateway loss, corrected RS-01
+load, database failover and hosted provider cleanup remain open.
+[Local fault scope and receipts](../verification/plan28-worker-path-faults-20261130.md).
+
 Every changed capability gets a test ID, pinned implementation/configuration, local evidence,
 hosted assertion and result. The two successful Phase 2b arms match the recorded build
 inputs at `5becb82`; the verified comparison through `c51ef04` covers 278 tracked paths.

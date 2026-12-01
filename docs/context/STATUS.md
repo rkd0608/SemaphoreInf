@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Plan 28 local worker-path faults passed, 2026-11-30 ET.** Run `0XB0Dx`
+verified orderly gateway restart and worker SIGKILL in both dial and link modes.
+Workers reconnected their links, fresh granted sessions served after recovery,
+and eight session/usage receipts remained unchanged through repeated settlement.
+Killed-worker cleanup was explicitly fixture-owned; the ledger retained
+`inner_cleanup=unobserved`. Eleven local workers and all owned services/registry
+were verified clean. Controller loss, abrupt gateway loss, corrected RS-01 load,
+database failover, the authenticated stack and the costed hosted freeze remain open.
+[Fault scope and evidence](../verification/plan28-worker-path-faults-20261130.md).
+
 **Plan 28 local SSE comparison passed, 2026-11-30 ET.** Run `5YXwHP` measured
 100 direct and platform streams per dial/link mode after five warm-ups. The client
 verified three exact SSE events and a visible first-output-to-completion interval.

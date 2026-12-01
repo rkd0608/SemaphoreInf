@@ -106,3 +106,16 @@ with 105 matching platform usage rows per mode. Local first-event p50 was
 All owned resources were verified clean. The authenticated stack, gateway restart,
 worker loss, model TTFT and hosted network acceptance remain open.
 [SSE measurements and scope](plan28-sse-comparison-20261130.md).
+
+## Local orderly gateway restart and worker loss, 2026-11-30 ET
+
+Run `0XB0Dx` passed the compiled CPU worker fault fixture in dial and link modes.
+An orderly gateway restart advanced its epoch, and the link worker redialed the
+recreated listener before a fresh session served on its existing replica generation.
+A worker SIGKILL ended the live session explicitly. After fixture-owned outer
+cleanup, reconciliation recorded `inner_cleanup=unobserved`; the scaler created a
+distinct allocation that served a new granted session. Eight exact session/usage
+receipts survived repeated settlement unchanged, and independent cleanup passed.
+This is bounded local acceptance, with one sample per mode. Corrected RS-01 load,
+abrupt gateway process loss, the authenticated stack and hosted proof remain open.
+[Fault fixture, measurements and scope](plan28-worker-path-faults-20261130.md).

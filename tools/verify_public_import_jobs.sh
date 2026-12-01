@@ -104,7 +104,7 @@ finish() {
   python3 tools/agent_harness.py settle-local --job "$jobid" --session "$writer" || exit 92
   echo "$status" > "$jobdir/exit-code"
   if [ "$status" -ne 0 ]; then
-    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir"/delivery-*.jsonl "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
+    for log in "$jobdir/initdb.log" "$jobdir/postgres.log" "$jobdir/tests.jsonl" "$jobdir/loadtests.jsonl" "$jobdir/capacity-python.log" "$jobdir/prepared-tests.jsonl" "$jobdir/storage-probe.jsonl" "$jobdir/session-comparison.jsonl" "$jobdir/worker-path-faults.jsonl" "$jobdir"/delivery-*.jsonl "$jobdir/admission.jsonl" "$jobdir/rollout.jsonl" "$jobdir/continuity.jsonl" "$jobdir/refusals.jsonl" "$jobdir"/product-*.jsonl "$jobdir/product-console.log"; do
       if [ -f "$log" ]; then echo "Recent output: $log"; tail -n 20 "$log"; fi
     done
   fi
@@ -222,6 +222,8 @@ record={"cpu_only":True,"compiled_cli_sha256":hashlib.sha256(cli.read_bytes()).h
     -run '^TestPgDockerPreparedDeployToFirstUseful$' >"$jobdir/delivery-timing.jsonl" 2>&1
   go test -json -race -count=1 -timeout=9m ./pkg/appapi \
     -run '^TestPgDockerSessionPathComparison$' >"$jobdir/session-comparison.jsonl" 2>&1
+  go test -json -race -count=1 -timeout=9m ./pkg/appapi \
+    -run '^TestPgDockerWorkerPathFaults$' >"$jobdir/worker-path-faults.jsonl" 2>&1
   go test -json -race -count=1 -timeout=10m ./pkg/appapi -run '^TestPgHostedArtifactUploadOnMinIO$' >"$jobdir/prepared-tests.jsonl" 2>&1
   python3 tools/plan28_prepared_cleanup.py joins "$jobdir" >"$jobdir/collector-rehearsal.json"
   go test -json -race -count=1 -timeout=3m ./pkg/appartifact \
@@ -259,7 +261,7 @@ else
   go test -json -race -count=1 ./pkg/directory/appdir ./pkg/appapi ./pkg/appartifact ./pkg/agent ./cmd/sema-app \
   -run 'TestPgCapacityEvidence|TestCapacityEvidence|TestPgArtifactImport|TestPgPublicArtifactImport|TestPgArtifactCLIResumes|TestPgDeployUploadsWeights|TestRecycleInspection|TestContainerProfileArgs|TestVerifyContainerProfile|TestBaselineWait|TestCountComputeProcesses|TestGPUReplicaDefaults|TestICEPublicationArguments|TestEngineLaunchValidation|TestSupervisorRefuses|TestStartRecords|TestRestart|TestCancelledRestart|TestLeftoverComputeProcess|TestBaselineTolerance|TestPublicImport|TestArtifactRetention|TestUploadBlobReuse|TestLocalStore|TestArtifact(Source|ImportClient)|TestLoadExplicit|TestDeploy(Pinned|Builds|NoBuild|Explains|Uploads|Refusals|Stops|Shows|Timeout|Interrupt|Reports|Pins|Refuses|Selects)|TestDefault.*Migration' >"$jobdir/tests.jsonl" 2>&1
   go test -json -race -count=1 ./pkg/loadtest >"$jobdir/loadtests.jsonl" 2>&1
-  infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py -q >"$jobdir/capacity-python.log" 2>&1
+  infra/validation/.venv/bin/python -m pytest tools/tests/test_plan28_prepared_cleanup.py infra/localstack/tests/test_cost_inventory.py infra/localstack/tests/test_capacity_observations.py infra/localstack/tests/test_capacity_experiments.py infra/localstack/tests/test_economics.py infra/localstack/tests/test_load_budget.py infra/localstack/tests/test_plan28_campaign.py infra/localstack/tests/test_plan28_faults.py -q >"$jobdir/capacity-python.log" 2>&1
 fi
 python3 -c 'import hashlib,json,pathlib,sys
 before=json.loads(pathlib.Path(sys.argv[1]).read_text())
