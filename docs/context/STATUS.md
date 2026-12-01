@@ -1,5 +1,36 @@
 # Implementation and evidence snapshot
 
+**Plan 28 native closeout and two-worker topology checked, 2026-12-01 ET.**
+The closeout reporter reconciles raw native load files, attempt identities,
+session usage and release, preserving failed and missing workloads. Waiting
+comparisons can remain qualified when economic records are missing. Explicit
+two-single-GPU-worker topology is supported with matching frozen provider caps;
+existing defaults and the two-hour H100 guard remain. Local/simulated validation
+passed 545 checks with one optional CLI parser skip. Actual paired capacity
+execution, combined hosted dispatch and independent retained inventory remain open.
+[Scope, replay and verification](../verification/plan28-closeout-topology-20261201.md).
+
+**Q-009 first hardening change verified, 2026-12-01 ET.** Following separately
+approved inventory and change, the standing Nebius worker group has no rules
+and the controller's tenant editors membership is removed. Its existing
+project admin grant remains. Complete scoped inventories returned no instances
+or disks in the selected Nebius project, and no instances, volumes, RDS instances
+or ELBv2 load balancers in AWS Stockholm. The worker identity's tenant editors
+membership, per-run egress allowlisting and hosted private-worker proof remain
+open. No paid resources were launched.
+[Inventory, exact changes and limitations](../verification/plan28-q009-inventory-20261201.md).
+
+**Plan 28 model adapters implemented locally, 2026-12-01 ET.** Native receipts
+recompute paired TTFT and recycle phases, and the registered model soak requests
+useful 128-token responses at five-second intervals across an hour, followed
+by an independent reuse probe. The collector retains recycle starts across the
+API's bounded history. Local product, prepared-worker and admission slices each
+passed after the documented fixture corrections, on separate source snapshots.
+The final offline suite passed 461 checks. Actual GPU measurements, capacity
+execution, closeout and combined hosted dispatch/freeze remain open. The user
+waived pre-run pricing; missing prices still leave economic qualification open.
+[Adapter implementation and verification scope](../verification/plan28-campaign-adapters-20261201.md).
+
 **Plan 28 authenticated local fault workloads passed, 2026-12-01 ET.** Run
 `20261201-1356-9242` passed worker kill and local PostgreSQL restart through
 Auth0, the compiled CLI, TLS edge and Docker prepared workers. The first run

@@ -568,3 +568,44 @@ def test_prepared_dispatch(tmp_path, monkeypatch, outcome):
         assert saved["prepared_cpu_receipt"]["deploy_timing"]["invocation_to_useful_s"] == 2.7
     with pytest.raises(FileExistsError):
         campaign.run_prepared(report, out)
+
+
+@pytest.mark.parametrize("unclean", [False, True])
+def test_local_campaign_preserves_prior_verdicts_and_stops_on_unresolved_cleanup(
+    tmp_path, monkeypatch, unclean
+):
+    root = tmp_path / "checkout"
+    state = root / "docs/context/CONTINUATION_STATE.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"active_resources": [], "safe_to_handoff": True}))
+    monkeypatch.setattr(campaign, "ROOT", root)
+    calls = []
+
+    def rehearse(report, out, *, adapter):
+        out.mkdir()
+        calls.append(adapter)
+        for row in report["cases"]:
+            if row["local_rehearsal"].get("adapter") == adapter:
+                row["local_rehearsal"]["status"] = "passed"
+        report[adapter + "_receipt"] = {"verified": True}
+        if unclean and adapter == "prepared-cpu":
+            state.write_text(
+                json.dumps({"active_resources": [{"id": "unsettled"}], "safe_to_handoff": False})
+            )
+        return True
+
+    monkeypatch.setattr(campaign, "_run_rehearsal", rehearse)
+    report = campaign.compile_draft(campaign.DRAFT.read_bytes())
+    out = tmp_path / "campaign"
+    assert campaign.run_local_campaign(report, out) is not unclean
+    assert calls == (
+        ["product-security", "prepared-cpu"]
+        if unclean
+        else ["product-security", "prepared-cpu", "admission-rollout"]
+    )
+    saved = json.loads((out / "campaign-report.json").read_text())
+    assert not saved["launch_ready"]
+    assert all(case["hosted"]["status"] == "blocked" for case in saved["cases"])
+    assert saved["cases"][1]["local_rehearsal"]["status"] == "passed"
+    assert saved["product-security_receipt"]["verified"]
+    assert ("local_campaign_stop" in saved) is unclean

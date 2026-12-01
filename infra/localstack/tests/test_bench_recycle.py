@@ -104,11 +104,17 @@ def test_bench_recycle_records_where_each_recycle_spent_its_time(tmp_path):
 
     def operator(method, path):
         paths.append((method, path))
-        return {"r1": [{
-            "kind": "recycle", "started_at": "2026-11-27T23:30:00.000000001Z",
-            "steps": [{"name": "baseline_check", "seconds": 59.9}],
-            "ready_seconds": 61.0, "admittable_seconds": 61.2,
-        }]}
+        return {
+            "r1": [
+                {
+                    "kind": "recycle",
+                    "started_at": "2026-11-27T23:30:00.000000001Z",
+                    "steps": [{"name": "baseline_check", "seconds": 59.9}],
+                    "ready_seconds": 61.0,
+                    "admittable_seconds": 61.2,
+                }
+            ]
+        }
 
     gpu.bench_recycle(_windowed_run(tmp_path, operator))
     # Only a well-formed allocation id is ever put in an operator path.
@@ -135,8 +141,17 @@ def test_one_unreadable_allocation_keeps_the_others_and_flags_the_shortfall(tmp_
     def operator(method, path):
         if "alloc-1" in path:
             raise RuntimeError("404 allocation has no revision")
-        return {"r1": [{"kind": "recycle", "started_at": "2026-11-27T23:30:00.5Z",
-                        "steps": [], "ready_seconds": 8.0, "admittable_seconds": None}]}
+        return {
+            "r1": [
+                {
+                    "kind": "recycle",
+                    "started_at": "2026-11-27T23:30:00.5Z",
+                    "steps": [],
+                    "ready_seconds": 8.0,
+                    "admittable_seconds": None,
+                }
+            ]
+        }
 
     run = _windowed_run(tmp_path, operator)
     run.stack.allocations = lambda: [{"allocation_id": "alloc-1"}, {"allocation_id": "alloc-2"}]
@@ -147,3 +162,45 @@ def test_one_unreadable_allocation_keeps_the_others_and_flags_the_shortfall(tmp_
     assert "alloc-1" in summary["recycle_steps_error"]
     assert f"found 1 of {gpu.RECYCLE_SESSIONS - 1}" in summary["recycle_steps_error"]
     assert "alloc-2/r1" in json.loads((tmp_path / "replica-starts.json").read_text())
+
+
+def test_recycle_capture_keeps_all_generations_beyond_the_api_window(tmp_path):
+    captured = {}
+    latest = []
+    run = _windowed_run(tmp_path, lambda _method, _path: {"r1": latest})
+    run.begin()
+    # An in-progress cycle initially carries the prior generation. Its stable
+    # start timestamp must replace that snapshot when readiness increments it.
+    latest[:] = [
+        {
+            "kind": "recycle",
+            "generation": 1,
+            "outcome": "in_progress",
+            "started_at": "2026-11-27T23:01:00Z",
+            "steps": [],
+        }
+    ]
+    gpu.collect_recycle_steps(run, captured=captured)
+    for index in range(30):
+        start = {
+            "kind": "recycle",
+            "generation": index + 2,
+            "outcome": "admittable",
+            "started_at": f"2026-11-27T23:{index + 1:02d}:00Z",
+            "steps": [{"name": "application_startup", "seconds": 1}],
+            "ready_seconds": 1,
+            "admittable_seconds": 1.1,
+        }
+        latest[:] = [*latest, start][-4:]
+        # The API replaces the in-progress snapshot at this same started_at.
+        if index == 0:
+            latest[:] = [start]
+        gpu.collect_recycle_steps(run, captured=captured)
+    run.end()
+    summary, error = gpu.collect_recycle_steps(run, captured=captured, expected=30)
+    assert error is None
+    assert summary["recycles"] == 30
+    assert len(summary["attempts"]) == 30
+    assert [row["generation"] for row in summary["attempts"]] == list(range(2, 32))
+    saved = json.loads((tmp_path / "replica-starts.json").read_text())
+    assert len(saved["alloc-1/r1"]) == 30

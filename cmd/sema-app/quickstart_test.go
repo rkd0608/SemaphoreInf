@@ -487,8 +487,19 @@ func (e *quickstartEnv) startStandInWorker(t *testing.T, app string) {
 	host, portText, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "http://"))
 	port, _ := strconv.Atoi(portText)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	workerConn, err := pgx.ConnectConfig(ctx, e.conn.Config())
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		_ = workerConn.Close(context.Background())
+	})
 	go func() {
+		defer close(done)
 		dir := appdir.LocalRolloutDirectory{Store: e.store, App: app}
 		var member appdir.Member
 		var replica string
@@ -499,7 +510,7 @@ func (e *quickstartEnv) startStandInWorker(t *testing.T, app string) {
 				_ = e.store.Renew(ctx, member)
 			}
 			var deployed, deleting bool
-			_ = e.conn.QueryRow(ctx, "SELECT count(*)>0, bool_or(delete_requested_at IS NOT NULL) FROM "+e.schema+".app_org_revision_state WHERE app=$1", app).Scan(&deployed, &deleting)
+			_ = workerConn.QueryRow(ctx, "SELECT count(*)>0, bool_or(delete_requested_at IS NOT NULL) FROM "+e.schema+".app_org_revision_state WHERE app=$1", app).Scan(&deployed, &deleting)
 			switch {
 			case deployed && replica == "" && !deleting:
 				m, err := e.store.Join(ctx, appdir.KindAgent, "quickstart-worker", upstream.URL, time.Minute)

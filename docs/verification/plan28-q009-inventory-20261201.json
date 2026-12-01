@@ -1,0 +1,80 @@
+{
+  "observed_at": "2026-12-01",
+  "scope": {
+    "aws_account": "014498623375",
+    "aws_region": "eu-north-1",
+    "aws_categories": [
+      "instances",
+      "volumes",
+      "databases",
+      "load_balancers",
+      "security_groups"
+    ],
+    "nebius_region": "eu-north1",
+    "nebius_project": "project-e00grpdppr00rfn67esey8"
+  },
+  "provider_changes_applied": true,
+  "raw_directory": "/private/tmp/p28-q009-20261201",
+  "raw_sha256": {
+    "aws-databases.json": "061d455a643b02c2207f25aa3da592728f22fbaa7543c9c7e7e7f0c744eb2e9a",
+    "aws-instances.json": "a558389fab0de895d5a68bf8fb6d7ae1124322fd344788d481cbdbf33534d348",
+    "aws-load-balancers.json": "46b0cd50dd9219bac5d0d38329b95d6e4534888ccd1b35cad2edb23b87c1a848",
+    "aws-security-groups.json": "931c3cbed1a60908bf8903178a9ff5fb74ca144d1083cf557b6a73774dc2e5eb",
+    "aws-volumes.json": "1f611fbb38b6a88e51654a4fe8bd79265fff4267cc0030a498ddeb0e13cce04b",
+    "change-delete-membership.json": "61b9a73c02a6a46481cc51252ee16f4af49a52fa3e404474adb9cb5173d52887",
+    "change-delete-rule.json": "8532b5ee3fac50fb4ac00ad48539aaea2b01eff0fcd0b4cdef75270f966ba706",
+    "change-post-admin-permit.json": "193ba3ec264b763f94573f0b75d06401991a5d134b0f3926dbfa5769bd7a422d",
+    "change-post-controller-groups.json": "b3eff237087744bfe1cabe71b539d200fba3980d84409384272b755a1f54453a",
+    "change-post-rules.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "change-pre-admin-membership.json": "06b8b65b44c4daa6874237533d9a1410456ef20b08793730638e4f4e65bc7218",
+    "change-pre-admin-permit.json": "193ba3ec264b763f94573f0b75d06401991a5d134b0f3926dbfa5769bd7a422d",
+    "change-pre-instances.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "change-pre-membership.json": "a33ea377b9c5f707a3b51a09ffeaa8d2f72401cd68220f884bc831fc3a1de0ec",
+    "change-pre-rule.json": "496caaba4e8089b611c6ffc3b9af3b9949b689c5025f1f97f7033dd50f8324c6",
+    "change-result.json": "40845ea2397be7c83cef3a3ef5859d6b8c54e1caec4e76abe8e5e2ab5ed48b13",
+    "controller-membership-1.json": "8995cdf41bce2fc276fab34ecd20bc60c3e2694db912976280112e3630a2d943",
+    "followup-index.json": "68182f0e88f9decf0708df456b3d6361e539794663b3e07b30ae1bc5ee6c57f9",
+    "index.json": "b59e62624f248b46bda3f43d391e40e488466f43d3aa03d28c1f1dcce2eaf76a",
+    "members-group-e00dq4ap9z763s4x24-1.json": "767378dcd4d8303b774c7725be41fd41308f1539d1a1adf11c12bc8793f870a6",
+    "members-group-e00dq4ap9z763s4x24-2.json": "073868f7ac24da28ed14503ac2884a6ceeca5a6cd093700704e2032be2824a12",
+    "members-group-e00ktavt21ama35vsh-1.json": "56070ecaafd83f8b9645bce8251a73fed0e0dd12c3cd7f11d3d2ec89fce783ef",
+    "membership-index.json": "a94dac307c33508016932cd620b8111047b504bc784c8753166174905d8360a8",
+    "nebius-controller.json": "381f8ecfeae1831f4f29250eb418ed7f9c438745b8bac9027148fe08f62b8b90",
+    "nebius-disks.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "nebius-instances.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "nebius-project.json": "b7e24577af1a51c6d944477c38c5770f459615086fad9fa73dcc9b598d10d2a1",
+    "nebius-security-groups.json": "13180b60fd5c7ea8bebb653699c8ff926f76410d3c424530edf54382697a3a1b",
+    "nebius-service-accounts.json": "ab5c79ecd0fc3973ba6ae42855fe22be964f07454ded4766002acf74bb58b0ad",
+    "permits-group-e00dq4ap9z763s4x24.json": "6e2e405215420d7cc1e0d6a3a6b1d5300b6389b4c8450c6d0c6d9e2f37a10214",
+    "permits-group-e00ktavt21ama35vsh.json": "193ba3ec264b763f94573f0b75d06401991a5d134b0f3926dbfa5769bd7a422d",
+    "rules-vpcsecuritygroup-e00ddc5a11j8qbt36f.json": "2c47bacdd0799b74d0a16342d46e0c7271f72bf184c4ddfb25d22834986fdcc2",
+    "rules-vpcsecuritygroup-e00tcpzsbmsyq13x4c.json": "28b13c0f4b7d45f4d18be614e1b91adb94f9729326c187209a443b205fa72252",
+    "security-group-vpcsecuritygroup-e00ddc5a11j8qbt36f.json": "be5528855ff29816a8c0de80e52d3d3fb023433098be1db359f1acdfc6c5a0b9",
+    "security-group-vpcsecuritygroup-e00tcpzsbmsyq13x4c.json": "78d32b1dbc516443ed9ca06597c12304be96aba7015f9f09e082610a445721f2",
+    "subnet.json": "a4aabd2f31bce7752d3ccdf24218cad0ce959dbf508e15a7c412326c1be6fb68"
+  },
+  "proposed_changes": [
+    {
+      "action": "delete_security_rule",
+      "id": "vpcsecurityrule-e00t0syawtgewf0123",
+      "parent_id": "vpcsecuritygroup-e00ddc5a11j8qbt36f",
+      "expected_resource_version": "5",
+      "expected_source_cidrs": [
+        "0.0.0.0/0"
+      ],
+      "expected_destination_ports": [
+        18443
+      ]
+    },
+    {
+      "action": "delete_group_membership",
+      "id": "groupmembership-e00j3kmnnq6mtrgjtq",
+      "parent_id": "group-e00dq4ap9z763s4x24",
+      "member_id": "serviceaccount-e00txs1ygf4hhjpqxr"
+    }
+  ],
+  "retained_project_admin_membership": "groupmembership-e00y22wsgygjfetjep",
+  "separate_open_worker_editor_membership": "groupmembership-e00yzhhx6empp6t83q",
+  "change_approval": "User explicitly approved these two changes in this chat on 2026-12-01",
+  "change_result": "verified"
+}

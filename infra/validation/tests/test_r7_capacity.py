@@ -58,6 +58,46 @@ def test_r7_m5_services_fit_exact_launcher_budget():
     assert historical["required_standard_vcpus"] == 22
 
 
+def test_plan28_explicit_two_worker_capacity_and_provider_cap_agree():
+    capacity = resolve(window="w1", nebius_gpu=True, nebius_gpu_type="H100", nebius_gpu_count=2)
+    assert capacity["peak_worker_count"] == capacity["nebius_h100_count"] == 2
+    assert capacity["required_p_family_vcpus"] == 0
+    assert (
+        capacity["required_standard_vcpus"]
+        == resolve(window="w1", nebius_gpu=True)["required_standard_vcpus"]
+    )
+    profile = sn.fleet_catalog(aws=None, nebius={**l40s(), "cap": 2}, **WORKER)["profiles"][0]
+    assert profile["max_allocations"] == 2
+    assert profile["config"]["gpu"]["count"] == 1
+    with pytest.raises(ValueError):
+        resolve(window="w1", nebius_gpu=True, worker_count=2)
+    with pytest.raises(ValueError):
+        resolve(nebius_gpu_count=2)
+    with pytest.raises(ValueError):
+        resolve(window="w1", nebius_gpu=True, nebius_gpu_count=3)
+
+
+def test_two_worker_freeze_rejects_a_one_worker_provider_before_cloud_reads(tmp_path):
+    from staging_freeze import freeze
+
+    class NoCloud:
+        def run(self, *args, **kwargs):
+            raise AssertionError("mismatched capacity reached a cloud call")
+
+    with pytest.raises(ValueError, match="profile cap must match"):
+        freeze(
+            {"region": "eu-north-1", "account_id": "fixture"},
+            tmp_path,
+            subject="test-subject",
+            operator_cidr="192.0.2.1/32",
+            cloud=NoCloud(),
+            suite=True,
+            nebius=l40s(),
+            nebius_gpu=True,
+            nebius_gpu_count=2,
+        )
+
+
 def test_r7_catalog_contains_only_the_exact_gpu_placement():
     cat = sn.fleet_catalog(aws=None, nebius=l40s(), **WORKER)
     assert [p["name"] for p in cat["profiles"]] == ["nebius-l40s"]
@@ -74,7 +114,9 @@ def test_h100_catalog_and_capacity_pin_the_exact_same_nebius_shape():
     catalog = sn.fleet_catalog(aws=None, nebius=nebius, **WORKER)
     assert sn.profile_names(catalog) == ["nebius-h100"]
     assert catalog["profiles"][0]["config"]["gpu"] == gpu
-    assert set(sn.placement_table({"nebius": nebius, "worker_hourly_cost_micros": 1})) == {"nebius-h100"}
+    assert set(sn.placement_table({"nebius": nebius, "worker_hourly_cost_micros": 1})) == {
+        "nebius-h100"
+    }
     capacity = resolve(window="w1", nebius_gpu=True, nebius_gpu_type="H100")
     assert capacity["nebius_h100_count"] == 1
     assert capacity["required_p_family_vcpus"] == 0

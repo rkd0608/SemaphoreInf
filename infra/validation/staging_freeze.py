@@ -16,7 +16,6 @@ from staging_boot import digest
 from staging_capacity import capacity_args, resolve
 from staging_w0 import temporary_aws_session, validate
 
-
 DEFAULT_DATABASE_CLASS = "db.t4g.medium"
 DATABASE_CLASS = re.compile(r"db\.[a-z0-9]{2,8}\.[a-z0-9]{4,10}")
 
@@ -51,6 +50,8 @@ def freeze(
     if bool(capacity.get("nebius_gpu")) != bool(nebius and nebius.get("gpu")):
         if capacity.get("nebius_gpu") or (nebius and nebius.get("gpu")):
             raise ValueError("R7 GPU capacity and the Nebius GPU profile must be selected together")
+    if capacity.get("nebius_gpu") and nebius.get("cap") != capacity["peak_worker_count"]:
+        raise ValueError("Nebius profile cap must match the explicit GPU worker count")
     if worker_hourly_cost_micros is None and capacity["worker_instance_type"] == "t3.small":
         worker_hourly_cost_micros = 20800
     if type(worker_hourly_cost_micros) is not int or worker_hourly_cost_micros <= 0:
@@ -302,6 +303,7 @@ def main():
                 "worker_type",
                 "worker_count",
                 "nebius_gpu",
+                "nebius_gpu_count",
             )
         },
     )

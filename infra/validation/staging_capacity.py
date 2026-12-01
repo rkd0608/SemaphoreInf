@@ -28,6 +28,7 @@ def resolve(
     worker_count=None,
     nebius_gpu=False,
     nebius_gpu_type="L40S",
+    nebius_gpu_count=1,
     build_worker_ami=None,
 ):
     """Compute peak vCPUs per quota family with a builder-before-workers schedule."""
@@ -38,10 +39,18 @@ def resolve(
     gpu = window in ("w2", "w3")
     service_type = service_type or ("t2.small" if standard_vcpus < 14 else "t3.small")
     worker_type = worker_type or (H100_TYPE if gpu else "t3.small")
+    if type(nebius_gpu_count) is not int or nebius_gpu_count not in (1, 2):
+        raise ValueError("select one or two single-GPU Nebius workers explicitly")
+    if not nebius_gpu and nebius_gpu_count != 1:
+        raise ValueError("Nebius worker count requires Nebius GPU mode")
     if worker_count is None:
-        worker_count = 1 if nebius_gpu else (2 if window in ("w1", "w3") else 1)
-    if nebius_gpu and (window != "w1" or worker_count != 1 or worker_type not in CPU_TYPES):
-        raise ValueError("R7 uses one Nebius GPU and a W1 CPU control plane")
+        worker_count = nebius_gpu_count if nebius_gpu else (2 if window in ("w1", "w3") else 1)
+    if nebius_gpu and (
+        window != "w1" or worker_count != nebius_gpu_count or worker_type not in CPU_TYPES
+    ):
+        raise ValueError(
+            "Nebius GPU workers must match the explicit count on a W1 CPU control plane"
+        )
     if nebius_gpu and nebius_gpu_type not in ("L40S", "H100"):
         raise ValueError("unsupported R7 GPU type")
     if build_worker_ami is None:
@@ -74,7 +83,11 @@ def resolve(
         "builder_instance_type": builder_type,
         "worker_instance_type": worker_type,
         "peak_worker_count": worker_count,
-        **({"nebius_gpu": True, f"nebius_{nebius_gpu_type.lower()}_count": 1} if nebius_gpu else {}),
+        **(
+            {"nebius_gpu": True, f"nebius_{nebius_gpu_type.lower()}_count": nebius_gpu_count}
+            if nebius_gpu
+            else {}
+        ),
         **({"build_worker_ami": False} if not build_worker_ami else {}),
     }
 
@@ -90,6 +103,13 @@ def capacity_args(parser):
     parser.add_argument("--worker-count", type=int)
     parser.add_argument(
         "--nebius-gpu", action="store_true", help="R7: one Nebius GPU, AWS CPU services only"
+    )
+    parser.add_argument(
+        "--nebius-gpu-count",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Explicit single-GPU worker count; two enables paired warm-floor experiments",
     )
 
 

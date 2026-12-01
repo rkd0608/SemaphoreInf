@@ -104,6 +104,8 @@ def validate(
         receipt = config.get("r7_preflight") or {}
         nebius = config["nebius"]
         staging_nebius.gpu_runtime(nebius)
+        if nebius["cap"] != capacity["peak_worker_count"]:
+            raise ValueError("Nebius profile cap must match the explicit GPU worker count")
         if nebius["gpu"]["type"] == "H100" and plan["max_wall_clock_s"] > 7200:
             raise ValueError("the R7 H100 suite is bounded to two hours")
         if (
@@ -135,6 +137,7 @@ def validate(
         worker_type=config["worker_instance_type"],
         nebius_gpu=capacity.get("nebius_gpu", False),
         nebius_gpu_type=(config.get("nebius", {}).get("gpu") or {}).get("type", "L40S"),
+        nebius_gpu_count=capacity["peak_worker_count"] if capacity.get("nebius_gpu") else 1,
         build_worker_ami=tf.get("build_worker_ami", True),
     )
     if capacity != expected_capacity or (
@@ -173,9 +176,8 @@ def validate(
                 or spec.get("image") != fixture["remote_image"]
                 or not re.fullmatch(r"[a-z0-9./_-]+@sha256:[0-9a-f]{64}", fixture["remote_image"])
                 or spec.get("gpu") != config["nebius"]["gpu"]
-                or spec.get("placement") != {
-                    "providers": ["nebius"], "gpu_types": [config["nebius"]["gpu"]["type"]]
-                }
+                or spec.get("placement")
+                != {"providers": ["nebius"], "gpu_types": [config["nebius"]["gpu"]["type"]]}
             ):
                 raise ValueError(
                     "remote image/spec/descriptor must name the same pinned GPU fixture"
@@ -293,7 +295,8 @@ SNAPSHOT_CHECKS = 20
 def replacement_addresses(changes):
     """Identify actions that may remove or replace a retained resource."""
     return {
-        address for address, row in changes.items()
+        address
+        for address, row in changes.items()
         if not set(row["change"]["actions"]) <= {"no-op", "read", "create", "update"}
     }
 
@@ -420,7 +423,8 @@ class StagingRun(Run):
             # EC2 observed a public address after the managed EIP attached. The exact
             # retained relay needs no change; target the pending resources and recheck.
             targets = {
-                name for name, row in changes.items()
+                name
+                for name, row in changes.items()
                 if set(row["change"]["actions"]) & {"create", "update"} and name not in disallowed
             }
             plan = "w0-recovery-preserve-relay.tfplan"
@@ -440,7 +444,10 @@ class StagingRun(Run):
     def recovery_plan(self, plan, targets=()):
         """Read the exact managed-resource actions in a saved provisioning plan."""
         self.tf(
-            "plan", "-input=false", "-var-file=w0.tfvars.json", f"-out={plan}",
+            "plan",
+            "-input=false",
+            "-var-file=w0.tfvars.json",
+            f"-out={plan}",
             *(f"-target={name}" for name in sorted(targets)),
         )
         report = json.loads(self.tf("show", "-json", plan))
@@ -450,7 +457,11 @@ class StagingRun(Run):
         """Restore outputs after a targeted apply using a state-only Terraform plan."""
         plan = "w0-recovery-outputs.tfplan"
         self.tf(
-            "plan", "-refresh-only", "-input=false", "-var-file=w0.tfvars.json", f"-out={plan}",
+            "plan",
+            "-refresh-only",
+            "-input=false",
+            "-var-file=w0.tfvars.json",
+            f"-out={plan}",
         )
         report = json.loads(self.tf("show", "-json", plan))
         if any(

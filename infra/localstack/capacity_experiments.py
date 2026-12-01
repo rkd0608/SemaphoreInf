@@ -208,6 +208,8 @@ def _arm_report(arm, observation, plan):
         return {
             **result,
             "comparable": False,
+            "waiting_comparable": False,
+            "waiting_problems": ["missing observation"],
             "problems": ["missing observation"],
             "admitted_wait_ms": distribution([]),
             "refusal_rate": None,
@@ -348,6 +350,13 @@ def _arm_report(arm, observation, plan):
         problems.append("missing schedule origin")
     if len(waits) < plan["minimum_wait_samples"]:
         problems.append("fewer admitted wait samples than the declared minimum")
+    window = observation.get("observation_window")
+    if not window or (
+        _seconds(window["started_at"], load["started_at"]) < 0
+        or _seconds(load["ended_at"], window["ended_at"]) < arm["observation_tail_ms"] / 1000
+    ):
+        problems.append("observation window omits load time or declared observation tail")
+    waiting_problems = sorted(set(problems))
     accounting = observation.get("economics_records")
     economics = summarize_economics(accounting) if accounting is not None else None
     if economics is None:
@@ -414,6 +423,8 @@ def _arm_report(arm, observation, plan):
     return {
         **result,
         "comparable": not problems,
+        "waiting_comparable": not waiting_problems,
+        "waiting_problems": waiting_problems,
         "problems": sorted(set(problems)),
         "outcomes": outcomes,
         "admitted_wait_ms": distribution(waits),
@@ -467,6 +478,18 @@ def compare(plan, observations):
             raise ValueError("paired arms differ beyond the warm floor")
         points = [a for a in arms if a["pair"] == name]
         pair_problems = list(campaign_problems)
+        waiting_problems = list(campaign_problems)
+        if all(a["waiting_comparable"] for a in points):
+            identities = [indexed[a["id"]]["identity"] for a in planned]
+            if any(
+                identities[0][key] != identities[1][key]
+                for key in ("app_id", "artifact_digest", "placement")
+            ):
+                waiting_problems.append(
+                    "paired app incarnation, artifact or placement identity differs"
+                )
+        else:
+            waiting_problems.append("one or more arms lack comparable waiting evidence")
         comparable = all(a["comparable"] for a in points) and not pair_problems
         if comparable:
             identities = [indexed[a["id"]]["identity"] for a in planned]
@@ -486,6 +509,8 @@ def compare(plan, observations):
             {
                 "pair": name,
                 "comparable": comparable,
+                "waiting_comparable": not waiting_problems,
+                "waiting_problems": waiting_problems,
                 "problems": pair_problems,
                 "arm_ids": [a["id"] for a in points],
             }

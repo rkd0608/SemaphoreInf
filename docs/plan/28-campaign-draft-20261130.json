@@ -27,7 +27,10 @@
     "local_load_rehearsal": "infra/localstack/plan28_campaign.py --run-load",
     "local_product_rehearsal": "infra/localstack/plan28_campaign.py --run-product",
     "staging_slice": {
-      "cases": ["P28-LOAD", "P28-FAULT"],
+      "cases": [
+        "P28-LOAD",
+        "P28-FAULT"
+      ],
       "entrypoint": "infra/localstack/staging_suite.py",
       "offline_only": true,
       "receipt_reporter": "infra/localstack/plan28_campaign.py"
@@ -36,7 +39,9 @@
     "retry_policy": "one attempt per diagnosis; fresh approval for paid launch",
     "keep_stack_at_every_outcome": true,
     "teardown": "only on explicit user instruction",
-    "timing_and_economics_windows": "separate from setup and injected faults"
+    "timing_and_economics_windows": "separate from setup and injected faults",
+    "native_closeout_reporter": "infra/localstack/plan28_campaign.py --closeout-result RESULT --closeout-plan PLAN --closeout-work DIR",
+    "model_receipt_reporter": "infra/localstack/plan28_campaign.py --model-result RESULT --model-plan PLAN --model-work DIR"
   },
   "workload_freeze": {
     "candidate_session_seconds": [
@@ -80,7 +85,9 @@
     "quote_cards": [],
     "resource_meter_inventory": null,
     "estimate": null,
-    "basis": "estimates from rates and observed intervals, separately reconciled to invoices; reservations are not bills"
+    "basis": "estimates from rates and observed intervals, separately reconciled to invoices; reservations are not bills",
+    "prelaunch_pricing_required": false,
+    "decision": "User 2026-12-01 waived pre-run pricing and cost estimate; missing prices keep cost economics unqualified."
   },
   "worker_bake": {
     "fresh_hosted_bake_required": true,
@@ -255,7 +262,7 @@
         "later provider invoice reconciliation"
       ],
       "local_evidence": [],
-      "execution_adapter": null,
+      "execution_adapter": "infra/localstack/plan28_closeout.py (native usage/raw-record join; retained provider inventory and costs remain open)",
       "sample_count": null,
       "hosted_result": null
     },
@@ -287,8 +294,7 @@
     "complete missing release prerequisites or preserve explicit blocked rows",
     "refresh the verified Phase 2b source comparison against the final frozen candidate",
     "freeze executable fixture inputs, topology, counts, GPU cap and phase windows",
-    "collect complete resource meters, fresh quote cards and retained-resource projection",
-    "fresh hosted worker bake source/image/price pins",
+    "fresh hosted worker bake source/image pins",
     "full local campaign rehearsal and exact-diff review",
     "fresh explicit paid authorization"
   ],

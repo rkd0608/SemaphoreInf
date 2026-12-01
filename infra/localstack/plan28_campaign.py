@@ -1,17 +1,20 @@
 """Validate the Plan 28 campaign draft and dispatch its available local rehearsal."""
 
 import argparse
+import copy
 import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 
+from plan28_closeout import join_closeout
 from plan28_database import database_receipt
 from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
 from plan28_faults import fault_receipt
 from plan28_lifecycle import LIFECYCLE_CHECKS, lifecycle_receipt
 from plan28_load import load_receipt
+from plan28_models import join_model_run
 from plan28_product import PRODUCT_CHECKS, PRODUCT_SCOPES, product_receipt
 from plan28_rs01 import rs01_receipt
 from plan28_sessions import session_receipt
@@ -247,6 +250,35 @@ def run_prepared(report, out):
     return _run_rehearsal(report, out, adapter="prepared-cpu")
 
 
+def run_local_campaign(report, out):
+    """Run the implemented local slices in order and retain every scoped verdict."""
+    out.mkdir(mode=0o700)
+    passed = True
+    for adapter in ("product-security", "prepared-cpu", "admission-rollout"):
+        section = copy.deepcopy(report)
+        successful = _run_rehearsal(section, out / adapter, adapter=adapter)
+        for case, observed in zip(report["cases"], section["cases"], strict=True):
+            if observed["local_rehearsal"].get("adapter") == adapter:
+                case["local_rehearsal"] = observed["local_rehearsal"]
+        for key, value in section.items():
+            if key.endswith(("_receipt", "_error")):
+                report[key] = value
+        passed = passed and successful
+        state = json.loads((ROOT / "docs/context/CONTINUATION_STATE.json").read_bytes())
+        if state.get("active_resources") or state.get("safe_to_handoff") is not True:
+            report["local_campaign_stop"] = {
+                "after": adapter,
+                "reason": "Local resource cleanup remains unresolved",
+            }
+            passed = False
+        with (out / "campaign-report.json").open("w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2)
+            handle.write("\n")
+        if "local_campaign_stop" in report:
+            break
+    return passed
+
+
 def _run_rehearsal(report, out, *, adapter):
     out.mkdir(mode=0o700)
     env = {
@@ -354,6 +386,12 @@ def main():
     parser.add_argument("--draft", type=Path, default=DRAFT)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--run-local",
+        type=Path,
+        metavar="NEW_RESULTS_DIRECTORY",
+        help="Run the implemented product, prepared-worker and load slices sequentially",
+    )
+    mode.add_argument(
         "--run-prepared-cpu",
         type=Path,
         metavar="NEW_RESULTS_DIRECTORY",
@@ -374,17 +412,51 @@ def main():
     mode.add_argument(
         "--staging-result", type=Path, help="Join an existing staging receipt offline"
     )
+    mode.add_argument(
+        "--model-result", type=Path, help="Join original native LLM benchmark results offline"
+    )
+    mode.add_argument(
+        "--closeout-result", type=Path, help="Reconcile original native suite raw loads offline"
+    )
+    parser.add_argument("--closeout-plan", type=Path, help="Exact suite plan for closeout")
+    parser.add_argument("--closeout-work", type=Path, help="Native suite artifact directory")
+    parser.add_argument("--model-plan", type=Path, help="Exact frozen suite plan for model results")
+    parser.add_argument("--model-work", type=Path, help="Directory holding native model artifacts")
     parser.add_argument("--staging-plan", type=Path, help="Exact frozen plan for --staging-result")
     parser.add_argument(
         "--rds-failover-receipt", type=Path, help="Independent RDS evidence for the database fault"
     )
     args = parser.parse_args()
+    if any((args.closeout_result, args.closeout_plan, args.closeout_work)) and not all(
+        (args.closeout_result, args.closeout_plan, args.closeout_work)
+    ):
+        parser.error(
+            "--closeout-result, --closeout-plan and --closeout-work must be supplied together"
+        )
     if (args.staging_plan is None) != (args.staging_result is None):
         parser.error("--staging-plan and --staging-result must be supplied together")
     if args.rds_failover_receipt is not None and args.staging_result is None:
         parser.error("--rds-failover-receipt requires a staging result")
+    if any((args.model_result, args.model_plan, args.model_work)) and not all(
+        (args.model_result, args.model_plan, args.model_work)
+    ):
+        parser.error("--model-result, --model-plan and --model-work must be supplied together")
     try:
         report = compile_draft(args.draft.read_bytes())
+        if args.closeout_result is not None:
+            join_closeout(
+                report,
+                args.closeout_plan.read_bytes(),
+                args.closeout_result.read_bytes(),
+                args.closeout_work,
+            )
+        if args.model_result is not None:
+            join_model_run(
+                report,
+                args.model_plan.read_bytes(),
+                args.model_result.read_bytes(),
+                args.model_work,
+            )
         if args.staging_result is not None:
             join_staging_result(
                 report,
@@ -394,11 +466,15 @@ def main():
                 if args.rds_failover_receipt is not None
                 else None,
             )
-        result_dir = args.run_prepared_cpu or args.run_load or args.run_product
+        result_dir = args.run_local or args.run_prepared_cpu or args.run_load or args.run_product
         if result_dir is None:
             print(json.dumps(report, indent=2))
             return 0
         directory = result_dir.resolve()
+        if args.run_local:
+            passed = run_local_campaign(report, directory)
+            print(directory / "campaign-report.json")
+            return 0 if passed else 1
         passed = (
             run_prepared(report, directory)
             if args.run_prepared_cpu is not None

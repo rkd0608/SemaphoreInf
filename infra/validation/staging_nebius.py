@@ -246,10 +246,14 @@ def gpu_runtime(nebius):
         or nebius["region"] != "eu-north1"
         or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", nebius.get("gpu_profile_path", ""))
         or not re.fullmatch(r"[0-9a-f]{64}", nebius.get("gpu_profile_sha256", ""))
-        or nebius.get("cap") != 1
+        or type(nebius.get("cap")) is not int
+        or nebius["cap"] not in (1, 2)
         or nebius.get("refusing") is not None
     ):
-        raise ValueError("R7 requires one supported eu-north1 GPU with its pinned runtime profile")
+        raise ValueError(
+            "Nebius requires a supported eu-north1 single-GPU shape, cap one or two, "
+            "and its pinned runtime profile"
+        )
     return {key: nebius[key] for key in keys - {"gpu"}}
 
 
@@ -470,7 +474,8 @@ def worker_boot_events(records):
         if "worker claim refused; retrying" in line:
             events["claim-retrying"] = None
         if match := re.search(
-            r"worker boot stage.*\bstage=(runtime-verify|http-client|enroll|claim|join|heartbeat)\b.*\bstatus=(started|ok|failed)\b",
+            r"worker boot stage.*\bstage=(runtime-verify|http-client|enroll|claim|join|heartbeat)\b"
+            r".*\bstatus=(started|ok|failed)\b",
             line,
         ):
             events[f"{match[1]}-{match[2]}"] = None
@@ -508,8 +513,14 @@ def worker_evidence(cli, *, nebius, run_id, state):
         instance_id = item["metadata"]["id"]
         try:
             history = cli(
-                "compute", "instance", "operation", "list",
-                "--resource-id", instance_id, "--all", timeout=30,
+                "compute",
+                "instance",
+                "operation",
+                "list",
+                "--resource-id",
+                instance_id,
+                "--all",
+                timeout=30,
             )
             operations[instance_id] = history.get("operations", [])
             if history.get("next_page_token"):

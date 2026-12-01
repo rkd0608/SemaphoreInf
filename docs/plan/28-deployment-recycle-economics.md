@@ -354,6 +354,12 @@ must be applied explicitly, since attaching to a kept stack does not apply them.
 
 ## 8. Freeze and exit criteria
 
+**User decision, 2026-12-01.** Pre-run pricing and a cost estimate are waived as
+launch prerequisites. Freeze the executable workloads, resource topology,
+sample counts, runtime bounds and retained-stack behavior. Collect resource
+observations during the run. Missing prices keep cost-per-successful-minute
+qualification open. This decision supersedes the pricing prerequisites below.
+
 Before requesting paid approval, prepare the executable workload list, sample counts, cohort
 schedule, topology, maximum simultaneous GPU count, expected/worst-case duration, current rate
 sources, estimated cost, retry policy, evidence paths and retained-resource costs. Include a new

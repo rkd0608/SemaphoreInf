@@ -298,3 +298,33 @@ def test_complete_but_unfrozen_cost_inventory_is_rejected():
     assert arm["economics"]["complete_cost_inventory"] is True
     assert arm["comparable"] is False
     assert "cost inventory differs from frozen controls" in arm["problems"]
+
+
+def test_price_waiver_keeps_waiting_evidence_and_economics_distinct():
+    plan = capacity.make_plan(controls())
+    left, right = [observed(a) for a in plan["arms"][:2]]
+    for obs in (left, right):
+        obs.pop("economics_records")
+
+    def shift(value):
+        if isinstance(value, dict):
+            return {k: shift(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [shift(v) for v in value]
+        if isinstance(value, str) and value.startswith("2026-11-29T"):
+            return (datetime.fromisoformat(value) + timedelta(seconds=2000)).isoformat()
+        return value
+
+    right = shift(right)
+    report = capacity.compare(plan, [left, right])
+    pair = report["pairs"][0]
+    assert pair["waiting_comparable"]
+    assert not pair["comparable"]
+    assert all(a["economics"] is None for a in report["arms"][:2])
+    right["identity"]["app_id"] = "other-incarnation"
+    pair = capacity.compare(plan, [left, right])["pairs"][0]
+    assert not pair["waiting_comparable"]
+    assert "identity differs" in pair["waiting_problems"][0]
+    right["identity"]["app_id"] = left["identity"]["app_id"]
+    right["observation_window"] = span(4000, 5001)
+    assert not capacity.compare(plan, [left, right])["pairs"][0]["waiting_comparable"]

@@ -1,0 +1,22 @@
+{
+  "environment": "local/simulated",
+  "passed": 545,
+  "skipped": 1,
+  "skip": "optional frozen CLI parser; SEMA_TEST_CLI unset",
+  "source_sha256": {
+    "infra/localstack/plan28_closeout.py": "17539871e992129c1c5b0ec117e6cd441c109fea1852ef42205fad80deb5c2b3",
+    "infra/localstack/plan28_campaign.py": "8efded8f53ff4511462f8f2c6436a0698ba49d30128746842000bbf17d0b252e",
+    "infra/localstack/capacity_experiments.py": "ae1b1ec3fdf8c7cf13ca235a71cffe72ac27a10797448915537de6f82fbbfd47",
+    "infra/localstack/tests/test_plan28_closeout.py": "38e8394ed5bce4ec17ebba574161d44393986da4ba488d9ea42930af7e6acf23",
+    "infra/localstack/tests/test_capacity_experiments.py": "f0808930f86bff3cd8b36057efa8f6ae46017bfdd77af254a32ffb34a4822e48",
+    "infra/validation/staging_capacity.py": "6dca5d16109a4f61366e0be59abd29a133bba7a5ccfe8fc871834a0384cdbd9e",
+    "infra/validation/staging_nebius.py": "8dc42d4fdd73b0e283987dfaf2575c50d41241663d137640396b3a46cddcc36d",
+    "infra/validation/staging_freeze.py": "1bbf78c1595ad506141c47f619577acd87d3ca899817cf6c3047ae7e2219da4e",
+    "infra/validation/staging_w0.py": "71c0022685090cc8f2bbcd8911a6a00ca8b306c2a39b7c8c5e2511ebc744d2ee",
+    "infra/validation/tests/test_r7_capacity.py": "e38f0b3a343d0518679b642f980870ae724e5168ad7fc92666acb0bfcf833ece"
+  },
+  "raw_sha256": {
+    "/private/tmp/p28-q009-20261201/topology-tests.log": "11982c2544626b24ca44723be3d55d36bb2d78130ea86a34d1765154c42463b0",
+    "/private/tmp/p28-q009-20261201/historical-closeout.json": "6d755e89482c0ee82101d2ea8b6a7134830349dbc762027179618303699b3f45"
+  }
+}

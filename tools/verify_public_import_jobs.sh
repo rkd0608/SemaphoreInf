@@ -134,7 +134,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps({str(p):hashlib.sha256(p.read_by
 "$pgbin/initdb" -D "$jobdir/pg" -A trust -U sematest --no-locale -E UTF8 >"$jobdir/initdb.log" 2>&1
 if [ "$prepared" = 1 ]; then
   read -r pgport miniport consoleport < <(python3 -c 'import socket; sockets=[socket.socket() for _ in range(3)]; [s.bind(("127.0.0.1",0)) for s in sockets]; print(*(s.getsockname()[1] for s in sockets)); [s.close() for s in sockets]')
-  "$pgbin/pg_ctl" -D "$jobdir/pg" -l "$jobdir/postgres.log" -o "-k $jobdir -p $pgport -c listen_addresses=127.0.0.1 -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap" -w start
+  "$pgbin/pg_ctl" -D "$jobdir/pg" -l "$jobdir/postgres.log" -o "-k '' -p $pgport -c listen_addresses=127.0.0.1 -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap" -w start
   export SEMA_TEST_PG="postgresql://sematest@127.0.0.1:$pgport/postgres?sslmode=disable"
   export MINIO_ROOT_USER="sema-local-test"
   export MINIO_ROOT_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
@@ -154,8 +154,9 @@ for attempt in range(100):
 raise SystemExit("Local MinIO did not become ready; inspect its private log.")' "http://127.0.0.1:$miniport"
   export SEMA_TEST_MINIO="http://127.0.0.1:$miniport"
 else
-  "$pgbin/pg_ctl" -D "$jobdir/pg" -l "$jobdir/postgres.log" -o "-k $jobdir -c listen_addresses='' -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap" -w start
-  export SEMA_TEST_PG="postgresql://sematest@/postgres?host=$jobdir&sslmode=disable"
+  pgport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+  "$pgbin/pg_ctl" -D "$jobdir/pg" -l "$jobdir/postgres.log" -o "-k '' -p $pgport -c listen_addresses=127.0.0.1 -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap" -w start
+  export SEMA_TEST_PG="postgresql://sematest@127.0.0.1:$pgport/postgres?sslmode=disable"
 fi
 export GOCACHE="${SEMA_VERIFY_GO_CACHE:-$jobdir/go-cache}"
 if [ "$prepared" = 1 ]; then

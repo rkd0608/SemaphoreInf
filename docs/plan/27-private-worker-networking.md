@@ -171,6 +171,11 @@ edge. Revisit C after plan 25 D1, when the latency to customers near Nebius is w
 1. ~~Accept B as the target (or choose A or C).~~ **Decided 2026-11-29: B.**
 2. Approve starting step 1: the read-only Nebius inventory for Q-009 (no change). The change
    itself is a separate approval.
+   **2026-12-01:** inventory and the first two changes were separately approved.
+   The standing world-open worker rule and controller tenant editors membership
+   were removed and read back. Project admin remains; worker tenant editors
+   membership and egress allowlisting remain open. See
+   [the scoped evidence](../verification/plan28-q009-inventory-20261201.md).
 3. Confirm the egress allowlist destinations (control plane, registry, object store, gateways).
    Anything else a customer app needs (model downloads, third-party APIs) becomes a declared,
    destination-scoped app-spec field, not a default.

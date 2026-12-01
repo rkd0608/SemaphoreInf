@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
 import time
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 
 R7 = ["gpu-echo", "gpu-speaches", "gpu-http-llm"]
@@ -556,15 +558,39 @@ def recycle_lane(run, *, name, fixture, allowance_s, dial_timeout_s, session_s, 
         **({"startup_timeout_s": LLM_STARTUP_TIMEOUT_S} if fixture == "http_llm" else {}),
     )
     run.begin()
-    path = run.load(
-        "recycle",
-        sessions=RECYCLE_SESSIONS,
-        concurrency=1,
-        session_seconds=session_s,
-        dial_timeout_s=dial_timeout_s,
-        per_session_allowance_s=allowance_s,
-        **load_extra,
-    )
+    captured = {}
+    capture_errors = []
+    stop_capture = threading.Event()
+
+    def capture_starts():
+        # Worker status retains four recent starts. Capture while the measured
+        # workload runs so the last status read cannot discard earlier cycles.
+        while not stop_capture.wait(2):
+            try:
+                collect_recycle_steps(run, captured=captured)
+            except (OSError, ValueError, TypeError) as error:
+                capture_errors.append(type(error).__name__)
+
+    observer = None
+    if callable(getattr(run.stack, "operator", None)) and callable(
+        getattr(run.stack, "allocations", None)
+    ):
+        observer = threading.Thread(target=capture_starts, daemon=True)
+        observer.start()
+    try:
+        path = run.load(
+            "recycle",
+            sessions=RECYCLE_SESSIONS,
+            concurrency=1,
+            session_seconds=session_s,
+            dial_timeout_s=dial_timeout_s,
+            per_session_allowance_s=allowance_s,
+            **load_extra,
+        )
+    finally:
+        stop_capture.set()
+        if observer is not None:
+            observer.join()
     run.end()
     first, waits = recycle_wait_ms(path)
     distribution = percentiles(waits)
@@ -580,14 +606,18 @@ def recycle_lane(run, *, name, fixture, allowance_s, dial_timeout_s, session_s, 
     }
     # Plan 24 B1: where each recycle's seconds went. Diagnostic only: a failed read is
     # recorded in the summary and never fails the measured lane.
-    summary["recycle_steps_s"], error = collect_recycle_steps(run, expected=len(waits))
+    if capture_errors:
+        summary["recycle_capture_errors"] = capture_errors
+    summary["recycle_steps_s"], error = collect_recycle_steps(
+        run, expected=len(waits), captured=captured
+    )
     if error:
         summary["recycle_steps_error"] = error
     write_benchmark(run.dir / "benchmark.json", summary)
     run.outcome["benchmark"] = summary
 
 
-def collect_recycle_steps(run, *, expected=None):
+def collect_recycle_steps(run, *, expected=None, captured=None):
     """Read every recorded start of the run's workers and summarize the window's recycles.
 
     Returns (summary or None, error or None). The raw starts are kept as replica-starts.json,
@@ -599,12 +629,12 @@ def collect_recycle_steps(run, *, expected=None):
     window = run.outcome.get("window") or {}
     operator = getattr(run.stack, "operator", None)
     allocations = getattr(run.stack, "allocations", None)
-    if not window.get("start") or not window.get("end") or operator is None or allocations is None:
+    if not window.get("start") or operator is None or allocations is None:
         return None, "no measured window or no operator access on this stack"
-    starts, errors = {}, []
+    starts, errors = captured if captured is not None else {}, []
     try:
         rows = allocations()
-    except Exception as error:  # noqa: BLE001 - diagnostic read; report it, never fail the lane
+    except Exception as error:  # Diagnostic reads retain their failures.
         return None, f"allocations: {type(error).__name__}: {str(error)[-300:]}"
     for row in rows:
         allocation = row.get("allocation_id", "")
@@ -612,20 +642,30 @@ def collect_recycle_steps(run, *, expected=None):
             continue
         try:
             read = operator("GET", f"/v1/worker-enrollment/{allocation}/starts") or {}
-        except Exception as error:  # noqa: BLE001 - one allocation never hides the others
+        except Exception as error:  # One allocation never hides the others.
             errors.append(f"{allocation}: {type(error).__name__}: {str(error)[-200:]}")
             continue
         for replica, replica_starts in read.items():
-            starts[f"{allocation}/{replica}"] = replica_starts
+            identity = f"{allocation}/{replica}"
+            known = {
+                (start.get("kind"), start.get("started_at")): start
+                for start in starts.get(identity, [])
+            }
+            for start in replica_starts:
+                known[(start.get("kind"), start.get("started_at"))] = start
+            starts[identity] = sorted(known.values(), key=lambda start: start["started_at"])
     (run.dir / "replica-starts.json").write_text(json.dumps(starts, indent=2))
     try:
-        since, until = (datetime.fromisoformat(window[k]) for k in ("start", "end"))
+        since = datetime.fromisoformat(window["start"])
+        until = datetime.fromisoformat(window.get("end") or datetime.now().astimezone().isoformat())
         summary = recycle_steps_s(starts, since=since, until=until)
-    except Exception as error:  # noqa: BLE001
-        return None, "; ".join(errors + [f"summary: {type(error).__name__}: {str(error)[-200:]}"])
+    except Exception as error:
+        return None, "; ".join([*errors, f"summary: {type(error).__name__}: {str(error)[-200:]}"])
     found = (summary or {}).get("recycles", 0)
     if expected is not None and found < expected:
-        errors.append(f"found {found} of {expected} expected recycles (bounded timeline or unread allocation)")
+        errors.append(
+            f"found {found} of {expected} expected recycles (bounded timeline or unread allocation)"
+        )
     return summary, "; ".join(errors) or None
 
 
@@ -791,6 +831,120 @@ def bench_llm_recycle(run):
     )
 
 
+# One request every five seconds with a 128-token output. The scheduled 3,610
+# seconds leave ten seconds of boundary margin around one observed useful hour.
+LLM_SOAK_SESSIONS = 723
+LLM_SOAK_INTERVAL_MS = 5000
+LLM_SOAK_SECONDS = 3600
+LLM_SOAK_SESSION_S = 4
+LLM_SOAK_MAX_OUTPUT_GAP_S = 10
+
+
+def llm_soak_observation(report):
+    """Qualify an hour of cadenced model output from native client timestamps."""
+    from benchmark import _instant
+
+    sessions = report.get("sessions") or []
+    if (
+        len(sessions) != LLM_SOAK_SESSIONS
+        or [row.get("index") for row in sessions] != list(range(LLM_SOAK_SESSIONS))
+        or (report.get("generator") or {}).get("generator_bound")
+        or any(row.get("outcome") != "ok" or row.get("attempt", 1) != 1 for row in sessions)
+    ):
+        raise ValueError("Model soak lacks every successful first attempt on its schedule")
+    firsts = []
+    for row in sessions:
+        timing = row.get("timing") or {}
+        if (
+            timing.get("stream_events") != LLM_MAX_TOKENS
+            or not row.get("first_media_at")
+            or not row.get("service_ended_at")
+            or not finite(timing.get("stream_events_per_s"))
+            or timing["stream_events_per_s"] <= 0
+        ):
+            raise ValueError("Model soak lacks complete fixture-qualified streams")
+        first = _instant(row["first_media_at"])
+        if _instant(row["service_ended_at"]) <= first:
+            raise ValueError("Model soak lacks incremental useful output")
+        firsts.append(first)
+    span = (firsts[-1] - firsts[0]).total_seconds()
+    gaps = [(right - left).total_seconds() for left, right in pairwise(firsts)]
+    if span < LLM_SOAK_SECONDS or any(gap <= 0 or gap > LLM_SOAK_MAX_OUTPUT_GAP_S for gap in gaps):
+        raise ValueError("Model soak does not cover an uninterrupted hour of cadenced output")
+    return {
+        "sessions": len(sessions),
+        "useful_output_span_s": span,
+        "maximum_request_output_gap_s": max(gaps),
+        "tokens_per_completion": LLM_MAX_TOKENS,
+        "scope": "One hour of model service with a useful completion every five seconds",
+    }
+
+
+def bench_llm_soak(run):
+    """Plan 28 useful-output soak, followed by a separate reuse probe."""
+    from concurrency import metric_boundary, metric_windows
+    from report import write_observation
+    from resilience_faults import backlog_window
+
+    require_client(run, "bench-llm-soak")
+    run.kind, run.fixture = "http_stream", "http_llm"
+    run.deploy(
+        warm=1,
+        max_replicas=1,
+        placement=["nebius"],
+        startup_timeout_s=LLM_STARTUP_TIMEOUT_S,
+        wait_timeout_s=1800,
+        recycle="reuse",
+    )
+    run.begin()
+    before = time.time()
+
+    def boundary(at):
+        return metric_boundary(
+            at,
+            processes=lambda stamp: metric_windows(run.stack, stamp, timeout=4),
+            backlogs=lambda stamp: backlog_window(run.stack, stamp, timeout=4),
+        )
+
+    initial = boundary(before)
+    path = run.load(
+        "soak",
+        sessions=LLM_SOAK_SESSIONS,
+        concurrency=1,
+        session_seconds=LLM_SOAK_SESSION_S,
+        dial_timeout_s=120,
+        arrival_interval_ms=LLM_SOAK_INTERVAL_MS,
+        probe=llm_probe(),
+    )
+    report = json.loads(Path(path).read_text())
+    observed = llm_soak_observation(report)
+    final = time.time()
+    observed["resource_boundaries"] = {
+        "before": initial,
+        "after": boundary(final),
+    }
+    # This distinct request verifies that the same deployed service remains usable.
+    reuse = run.load(
+        "reuse",
+        sessions=1,
+        concurrency=1,
+        session_seconds=LLM_SESSION_S,
+        dial_timeout_s=120,
+        probe=llm_probe(),
+    )
+    again = json.loads(Path(reuse).read_text()).get("sessions") or []
+    if (
+        len(again) != 1
+        or again[0].get("outcome") != "ok"
+        or (again[0].get("timing") or {}).get("stream_events") != LLM_MAX_TOKENS
+    ):
+        raise ValueError("Model soak service failed its final reuse probe")
+    run.end()
+    run.outcome["model_soak"] = observed
+    write_observation(run.dir / "model-soak.json", observed)
+    run.checkpoint()
+
+
 GPU_WORKLOADS = {
     "gpu-echo": echo_lifecycle,
     "gpu-speaches": speech,
@@ -799,4 +953,5 @@ GPU_WORKLOADS = {
     "bench-recycle": bench_recycle,
     "bench-llm": bench_llm,
     "bench-llm-recycle": bench_llm_recycle,
+    "bench-llm-soak": bench_llm_soak,
 }
