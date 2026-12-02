@@ -150,6 +150,10 @@ if "SEMA_OIDC_CONNECTIONS" in values:
                     and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", v) for k, v in connections.items()),
             "sign-in connections")
     required["api"].add("SEMA_OIDC_CONNECTIONS")
+if "SEMA_OIDC_OPEN_SIGNUP" in values:
+    # Anyone who signs up may create an organization; absent keeps the pilot subject list.
+    require(role == "api" and values["SEMA_OIDC_OPEN_SIGNUP"] == "true", "open sign-up")
+    required["api"].add("SEMA_OIDC_OPEN_SIGNUP")
 require(set(values) == required[role], "role environment fields")
 if environ.get("SERVICE_LOG_GROUP"):
     values.update({

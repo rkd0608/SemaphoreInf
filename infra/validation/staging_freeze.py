@@ -219,7 +219,9 @@ def freeze(
     if config.get("console_hostname"):
         console = config["console_hostname"]
         if not re.fullmatch(r"[a-z0-9.-]+", console) or console == config["api_hostname"]:
-            raise ValueError("console_hostname must be a lowercase hostname other than api_hostname")
+            raise ValueError(
+                "console_hostname must be a lowercase hostname other than api_hostname"
+            )
         tf["console_hostname"] = console
     if "central_service_logs" in config:
         if type(config["central_service_logs"]) is not bool:
@@ -249,6 +251,11 @@ def freeze(
         ):
             raise ValueError("oidc_connections must map provider names to connection names")
         inputs["oidc_connections"] = dict(connections)
+    if "oidc_open_signup" in config:
+        # Anyone who signs up may create an organization (user decision 2026-12-02).
+        if type(config["oidc_open_signup"]) is not bool:
+            raise ValueError("oidc_open_signup must be true or false")
+        inputs["oidc_open_signup"] = config["oidc_open_signup"]
     if "capacity_wakeups" in config:
         if type(config["capacity_wakeups"]) is not bool:
             raise ValueError("capacity_wakeups must be boolean")

@@ -371,6 +371,17 @@ def test_malformed_sign_in_connections_are_refused(tmp_path):
         assert result.returncode != 0 and "sign-in connections" in result.stderr, bad
 
 
+def test_the_api_takes_open_sign_up_and_refuses_other_values(tmp_path):
+    root, result = run_step(tmp_path, "api", api_settings(SEMA_OIDC_OPEN_SIGNUP="true"), node="api")
+    assert result.returncode == 0, result.stderr
+    assert env_file(root)["SEMA_OIDC_OPEN_SIGNUP"].strip('"') == "true"
+    (tmp_path / "bad").mkdir()
+    _, result = run_step(
+        tmp_path / "bad", "api", api_settings(SEMA_OIDC_OPEN_SIGNUP="yes"), node="api"
+    )
+    assert result.returncode != 0 and "open sign-up" in result.stderr
+
+
 def test_the_api_takes_a_separate_api_origin_beside_the_console(tmp_path):
     root, result = run_step(
         tmp_path,
@@ -383,7 +394,9 @@ def test_the_api_takes_a_separate_api_origin_beside_the_console(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert env_file(root)["SEMA_API_ORIGIN"] == "https://api.example.test"
-    for i, bad in enumerate(["https://console.example.test", "http://api.example.test", "https://api.example.test/"]):
+    for i, bad in enumerate(
+        ["https://console.example.test", "http://api.example.test", "https://api.example.test/"]
+    ):
         (tmp_path / str(i)).mkdir()
         _, result = run_step(
             tmp_path / str(i),

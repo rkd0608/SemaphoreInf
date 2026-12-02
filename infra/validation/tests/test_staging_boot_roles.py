@@ -165,18 +165,25 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     for role in ("gateway", "controller"):
         assert "SEMA_API_ORIGIN" not in json.loads(run.stored[f"{role}-runtime"])["environment"]
     del run.outputs["control_settings"]["console_origin"]
-    run.inputs["oidc_connections"] = {"google": "google-oauth2", "github": "github", "email": "email"}
+    run.inputs["oidc_connections"] = {
+        "google": "google-oauth2",
+        "github": "github",
+        "email": "email",
+    }
+    run.inputs["oidc_open_signup"] = True
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(
             run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
         )
     api_environment = json.loads(run.stored["api-runtime"])["environment"]
     assert json.loads(api_environment["SEMA_OIDC_CONNECTIONS"]) == run.inputs["oidc_connections"]
+    assert api_environment["SEMA_OIDC_OPEN_SIGNUP"] == "true"
     assert set(api_environment) == allowed["api"] | {
         "SEMA_PUBLIC_ARTIFACT_HOSTS",
         "SEMA_OIDC_CONNECTIONS",
+        "SEMA_OIDC_OPEN_SIGNUP",
     }
-    del run.inputs["oidc_connections"]
+    del run.inputs["oidc_connections"], run.inputs["oidc_open_signup"]
     run.inputs["terraform"] = {"central_service_logs": True}
     run.outputs["service_log_groups"] = {
         role: f"/semaphore/staging/s5-test/{role}" for role in ("api", "controller", "gateway")

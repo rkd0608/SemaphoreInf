@@ -165,6 +165,8 @@ def bootstrap_staging(
         api["SEMA_API_ORIGIN"] = control["api_origin"]
     if inputs.get("oidc_connections"):
         api["SEMA_OIDC_CONNECTIONS"] = json.dumps(inputs["oidc_connections"], sort_keys=True)
+    if inputs.get("oidc_open_signup"):
+        api["SEMA_OIDC_OPEN_SIGNUP"] = "true"
     if getattr(run, "plan", {}).get("plan28_dispatch", {}).get("window") == "cpu-product-load":
         api["SEMA_PUBLIC_ARTIFACT_HOSTS"] = "huggingface.co"
 
