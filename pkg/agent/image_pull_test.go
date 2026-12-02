@@ -27,7 +27,7 @@ case "$1" in
         esac
         printf '%064d\n' 1
         ;;
-    inspect) printf 'sha256:%064d\n' 2 ;;
+    inspect) printf '[{"Image":"sha256:%064d"}]\n' 2 ;;
     *) exit 1 ;;
 esac
 `

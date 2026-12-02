@@ -28,7 +28,9 @@ type admissionWait struct {
 	idleSince, checked time.Time
 	typical            time.Duration
 	// idle is true when the last outlook read found nothing coming.
-	idle bool
+	idle      bool
+	capacity  *capacityWaiter
+	durableID string
 }
 
 func (g *Gateway) newAdmissionWait(ctx context.Context, app string) *admissionWait {
@@ -75,7 +77,7 @@ func (w *admissionWait) observe(ctx context.Context) error {
 		return nil
 	}
 	w.checked = now
-	outlook, err := w.g.cfg.Store.AdmissionOutlook(ctx, w.app)
+	outlook, err := w.sharedOutlook(ctx)
 	if err != nil {
 		return nil
 	}

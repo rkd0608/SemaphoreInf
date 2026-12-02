@@ -65,7 +65,7 @@ export function Settings() {
         </Card>
 
         <Card title="Limits">
-          <p className="muted">Session and fleet limits are set by Semaphore operators and are not readable through the organization API yet. Ask your Semaphore contact for your current limits.</p>
+          <p className="muted">Session and fleet limits are set by Semafore operators and are not readable through the organization API yet. Ask your Semafore contact for your current limits.</p>
         </Card>
 
         {mayArchive && (

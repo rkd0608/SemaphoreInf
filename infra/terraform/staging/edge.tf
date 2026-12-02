@@ -1,24 +1,30 @@
 resource "aws_acm_certificate" "api" {
-  domain_name       = var.api_hostname
-  validation_method = "DNS"
+  domain_name = var.api_hostname
+  # The console host (console.semafore.app) shares the API's balancer and process.
+  subject_alternative_names = var.console_hostname == "" ? [] : [var.console_hostname]
+  validation_method         = "DNS"
 }
 
 locals {
-  api_validation = one(aws_acm_certificate.api.domain_validation_options)
-  target_ports   = { api = 8080, gateway = 8081 }
+  target_ports    = { api = 8080, gateway = 8081 }
+  cert_validation = { for o in aws_acm_certificate.api.domain_validation_options : o.domain_name => o }
 }
 
 resource "aws_route53_record" "api_validation" {
-  zone_id = var.public_zone_id
-  name    = local.api_validation.resource_record_name
-  type    = local.api_validation.resource_record_type
-  ttl     = 60
-  records = [local.api_validation.resource_record_value]
+  # Keyed by the configured names: the options themselves are known only after apply.
+  for_each = toset(compact([var.api_hostname, var.console_hostname]))
+  zone_id  = var.public_zone_id
+  name     = local.cert_validation[each.key].resource_record_name
+  type     = local.cert_validation[each.key].resource_record_type
+  ttl      = 60
+  records  = [local.cert_validation[each.key].resource_record_value]
+  # Both names may share one validation record.
+  allow_overwrite = true
 }
 
 resource "aws_acm_certificate_validation" "api" {
   certificate_arn         = aws_acm_certificate.api.arn
-  validation_record_fqdns = [aws_route53_record.api_validation.fqdn]
+  validation_record_fqdns = [for r in aws_route53_record.api_validation : r.fqdn]
 }
 
 resource "aws_security_group" "edge" {
@@ -247,6 +253,19 @@ resource "aws_route53_record" "api" {
   alias {
     name                   = each.value.dns_name
     zone_id                = each.value.zone_id
+    evaluate_target_health = true
+  }
+}
+
+# The console's public name points at the same public balancer as the API.
+resource "aws_route53_record" "console" {
+  count   = var.console_hostname == "" ? 0 : 1
+  zone_id = var.public_zone_id
+  name    = var.console_hostname
+  type    = "A"
+  alias {
+    name                   = aws_lb.api["public"].dns_name
+    zone_id                = aws_lb.api["public"].zone_id
     evaluate_target_health = true
   }
 }

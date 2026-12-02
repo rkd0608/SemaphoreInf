@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-01 ET",
+  "scope": "Three sequential local CPU fixture slices at one source snapshot; hosted qualification remains blocked",
+  "base_commit": "6bec410c222f5760bb8b277d54689298c8a436c8",
+  "artifacts": [
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/campaign-report.json",
+      "sha256": "6cff94aec73354c72335cdfa85ef7374762c4fd5b5af305962cea4e1bcfe0f3a"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a.log",
+      "sha256": "2103a23349c2f53e4cf75c32bb6c2a05a1dc4f795943e4a08688394ded38e91e"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/product-security/campaign-report.json",
+      "sha256": "965eae3b6e1c1a98a9f0da1e135b5e2e46affc5e646e3a97a5434bb043ba21a1"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/product-security/sema-public-import-verification.HPj30N/source-before.json",
+      "sha256": "8f7de5794354e3f840002dd9f157e916f2cd0a4a397bfbccf1f24d6c654a4427"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/product-security/sema-public-import-verification.HPj30N/exit-code",
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/product-security/sema-public-import-verification.HPj30N/product-cleanup.json",
+      "sha256": "412bca2dc995adef35159b8aed5073b4f4cc10a90ed911fd4dfd4a91d3514b8e"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/product-security/sema-public-import-verification.HPj30N/product-source-verified",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/campaign-report.json",
+      "sha256": "1ba21f2d429b76c370a82a07678927afd04cb0af7db769aaea7ae6b8228ecb3b"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/sema-public-import-verification.Q653lR/source-before.json",
+      "sha256": "7158e0f1e642cf5103257a02902ff3da633f92c34136ae882aa314fab72b35ff"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/sema-public-import-verification.Q653lR/exit-code",
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/sema-public-import-verification.Q653lR/storage-cleanup.json",
+      "sha256": "c1d329f76cd5fb1ddc49de50e3c2d0b0a52300dd630161064db26c25129cbbbd"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/sema-public-import-verification.Q653lR/registry-cleanup.json",
+      "sha256": "15f6dbc31fdcc2371b8e6fffaa82e09a73c769e9c5519ecfe9690c8d32ad9af8"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/prepared-cpu/sema-public-import-verification.Q653lR/worker-cleanup.json",
+      "sha256": "a24caba59ca1206d9fc8b4e2b99b21513ba8d610b8df77759d2566a23b78dd58"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/admission-rollout/campaign-report.json",
+      "sha256": "6cff94aec73354c72335cdfa85ef7374762c4fd5b5af305962cea4e1bcfe0f3a"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/admission-rollout/sema-public-import-verification.8rouSz/source-before.json",
+      "sha256": "7158e0f1e642cf5103257a02902ff3da633f92c34136ae882aa314fab72b35ff"
+    },
+    {
+      "path": "/private/tmp/p28-combined-local-20261201-final-a/admission-rollout/sema-public-import-verification.8rouSz/exit-code",
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    }
+  ]
+}

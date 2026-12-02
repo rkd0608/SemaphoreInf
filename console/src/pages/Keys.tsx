@@ -79,7 +79,7 @@ export function Keys() {
       <PageHead
         eyebrow={org.name}
         title="API keys"
-        sub="Keys let your CI and services call Semaphore. Each key has a fixed set of scopes and always expires."
+        sub="Keys let your CI and services call Semafore. Each key has a fixed set of scopes and always expires."
         actions={
           manage && (
             <button className="btn btn-primary" type="button" onClick={openCreate}>

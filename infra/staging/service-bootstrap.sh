@@ -131,7 +131,33 @@ if ec2_workers and role in ("api", "controller"):
     required[role].update(worker)
     if role == "controller":
         required[role].update(worker_launcher)
+if "SEMA_PUBLIC_ARTIFACT_HOSTS" in values:
+    require(role == "api" and values["SEMA_PUBLIC_ARTIFACT_HOSTS"] == "huggingface.co",
+            "campaign public artifact source")
+    required["api"].add("SEMA_PUBLIC_ARTIFACT_HOSTS")
+if "SEMA_API_ORIGIN" in values:
+    # A separate public API host beside the console (api.semafore.app, console.semafore.app).
+    api_origin = urlsplit(values["SEMA_API_ORIGIN"])
+    require(role == "api" and api_origin.scheme == "https" and api_origin.hostname
+            and values["SEMA_API_ORIGIN"] == f"https://{api_origin.netloc}"
+            and values["SEMA_API_ORIGIN"] != values.get("SEMA_PUBLIC_ORIGIN"), "API origin")
+    required["api"].add("SEMA_API_ORIGIN")
+if "SEMA_OIDC_CONNECTIONS" in values:
+    # Auth0 sign-in buttons: console provider name to connection name, at most eight.
+    connections = json.loads(values["SEMA_OIDC_CONNECTIONS"])
+    require(role == "api" and isinstance(connections, dict) and 0 < len(connections) <= 8
+            and all(re.fullmatch(r"[a-z0-9-]{1,32}", k) and isinstance(v, str)
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", v) for k, v in connections.items()),
+            "sign-in connections")
+    required["api"].add("SEMA_OIDC_CONNECTIONS")
 require(set(values) == required[role], "role environment fields")
+if environ.get("SERVICE_LOG_GROUP"):
+    values.update({
+        "SEMA_LOG_FORMAT": "json",
+        "SEMA_LOG_ENVIRONMENT": "staging",
+        "SEMA_LOG_SERVICE": environ["NODE_NAME"],
+        "SEMA_LOG_RELEASE_SHA256": environ["AGENT_SHA256"],
+    })
 if fleet is not None:
     values.update({
         "SEMA_NEBIUS_LAUNCH_KEY": nebius["launch_key"],
@@ -178,6 +204,14 @@ if kms_key is not None:
     values["SEMA_SECRET_KMS_CREDENTIALS"] = "instance-role"
 if role == "api":
     command = "api --listen 127.0.0.1:8080 --hosted-organizations"
+    link_gateways = settings.get("worker_link_gateways")
+    if link_gateways is not None:
+        require(isinstance(link_gateways, list) and link_gateways
+                and all(isinstance(address, str) and re.fullmatch(
+                    r"[a-z0-9][a-z0-9.-]*\.elb\.[a-z]{2}-[a-z]+-[0-9]\.amazonaws\.com:1844[45]", address)
+                    for address in link_gateways)
+                and len(set(link_gateways)) == len(link_gateways), "worker link gateways")
+        values["SEMA_WORKER_LINK_GATEWAYS"] = ",".join(link_gateways)
     values.update({
         "SEMA_ARTIFACT_S3_BUCKET": environ["BUCKET"],
         "SEMA_ARTIFACT_S3_REGION": environ["REGION"],
@@ -206,6 +240,14 @@ elif role == "gateway":
     require(type(server_timing) is bool, "server timing setting")
     if server_timing:
         command += " --server-timing"
+    capacity_wakeups = settings.get("capacity_wakeups", False)
+    require(type(capacity_wakeups) is bool, "capacity wakeup setting")
+    if capacity_wakeups:
+        command += " --capacity-wakeups"
+    worker_links = settings.get("worker_links", False)
+    require(type(worker_links) is bool, "worker link setting")
+    if worker_links:
+        command += f" --worker-path link --worker-link-listen {private_ip}:18444"
     credentials = {"SEMA_GATEWAY_INGRESS_CA": "ca.pem", "SEMA_GATEWAY_INGRESS_CERT": "gateway.pem",
                    "SEMA_GATEWAY_INGRESS_KEY": "gateway-key.pem"}
 else:
@@ -278,6 +320,32 @@ for file in providers.json nebius-profile.json; do
 done
 install -m 0644 "$scratch/sema-stage.service" /etc/systemd/system/sema-stage.service
 
+if [ -n "${SERVICE_LOG_GROUP:-}" ]; then
+  [ "$SERVICE_LOG_GROUP" = "/semaphore/staging/$RUN_ID/$role" ] ||
+    { echo 'invalid staging service log group' >&2; exit 2; }
+  dnf install -y amazon-cloudwatch-agent
+  python3 - "$scratch/cloudwatch.json" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+
+config = {
+    "agent": {"region": os.environ["REGION"]},
+    "logs": {"logs_collected": {"journald": {"collect_list": [{
+        "units": ["sema-stage.service"],
+        "priority": "info",
+        "log_group_name": os.environ["SERVICE_LOG_GROUP"],
+        "log_stream_name": os.environ["NODE_NAME"] + "-{instance_id}",
+    }]}}},
+}
+Path(sys.argv[1]).write_text(json.dumps(config))
+PY
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    -a fetch-config -m ec2 -s -c "file:$scratch/cloudwatch.json"
+  systemctl is-active --quiet amazon-cloudwatch-agent
+fi
+
 if [ "$role" = api ]; then
   # Only this API node migrates. The window must start other roles after this.
   install -d -m 0755 /opt/semaphore/infra
@@ -293,6 +361,12 @@ if [ "$role" = api ]; then
       grep -iE "migrat|sema|error|fatal|panic|psql|refus|denied" |
       tail -40 >&2 || echo "(the journal had no matching lines)" >&2
     exit 1
+  fi
+  if [ "${VERIFY_IDLE_TX_DEFAULT:-0}" = 1 ]; then
+    idle_default=$(systemd-run --quiet --pipe --wait --collect \
+      --property="EnvironmentFile=$runtime/service.env" \
+      /opt/semaphore/sema-app db-idle-default)
+    printf 'SEMA_IDLE_TX_DEFAULT=%s\n' "$idle_default"
   fi
   cat >/etc/systemd/system/sema-stage-api-proxy.socket <<UNIT
 [Socket]

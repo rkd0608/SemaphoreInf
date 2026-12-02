@@ -45,7 +45,9 @@ type GatewayConfig struct {
 	// concurrent call); a new session beyond it is refused as overloaded (plan 25 D3).
 	AdmissionConcurrency int
 	AdmissionQueue       int
-	Logger               *slog.Logger
+	// CapacityWakeups enables the qualified Plan 25 D4 per-app queue and LISTEN path.
+	CapacityWakeups bool
+	Logger          *slog.Logger
 }
 
 type gatewaySession struct {
@@ -66,17 +68,20 @@ type gatewayRelease struct {
 // Gateway implements the proxy's AppAuthority against the durable directory. Session
 // liveness is the gateway's lease: if it cannot renew in time, it closes every client itself.
 type Gateway struct {
-	cfg          GatewayConfig
-	reconciling  atomic.Bool
-	residentEnds atomic.Bool
-	mu           sync.Mutex
-	member       Member
-	fenced       bool
-	sessions     map[string]*gatewaySession
-	keys         map[string]cachedKey
-	serving      *servingCache
-	admissions   *admissionLimiter
-	breaker      *admissionBreaker
+	cfg               GatewayConfig
+	reconciling       atomic.Bool
+	residentEnds      atomic.Bool
+	mu                sync.Mutex
+	member            Member
+	fenced            bool
+	sessions          map[string]*gatewaySession
+	keys              map[string]cachedKey
+	serving           *servingCache
+	admissions        *admissionLimiter
+	breaker           *admissionBreaker
+	capacityMu        sync.Mutex
+	capacityQueues    map[string]*capacityQueue
+	capacityListening atomic.Bool
 }
 
 type cachedKey struct {
@@ -217,10 +222,12 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 		return appcontrol.Lease{}, Member{}, err
 	}
 	wait := g.newAdmissionWait(ctx, app)
+	defer func() { g.leaveCapacityQueue(wait.capacity) }()
 	waiter := ""
 	if claim != nil {
 		waiter, claim.queueUntil = claim.requestID, wait.waiterUntil()
 	}
+	wait.durableID = waiter
 	admitted := false
 	defer func() {
 		// An admitted grant's waiter row was deleted in the admitting transaction
@@ -296,6 +303,15 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			// in line up to the client's deadline instead of applying the scale reaction.
 			if wait.expired() != nil {
 				return appcontrol.Lease{}, Member{}, err
+			}
+			if g.cfg.CapacityWakeups {
+				if paused := wait.pauseCapacity(ctx, true); paused != nil {
+					if ctx.Err() == nil && wait.expired() != nil {
+						return appcontrol.Lease{}, Member{}, err
+					}
+					return appcontrol.Lease{}, Member{}, paused
+				}
+				continue
 			}
 			select {
 			case <-ctx.Done():
@@ -394,8 +410,18 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 				return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", werr)
 			}
 		}
+		if g.cfg.CapacityWakeups {
+			wait.durableID = waiter
+			wait.ensureCapacityQueue(ctx)
+		}
 		if refusal := wait.observe(ctx); refusal != nil {
 			return appcontrol.Lease{}, Member{}, refusal
+		}
+		if g.cfg.CapacityWakeups {
+			if err := wait.pauseCapacity(ctx, false); err != nil {
+				return appcontrol.Lease{}, Member{}, err
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -523,6 +549,12 @@ func (g *Gateway) Watch(ctx context.Context, lease appcontrol.Lease) (context.Co
 // Run renews the lease, sweeps, and closes sessions the directory ended. Past the lease
 // deadline it closes all of its clients (self-fencing), then rejoins with a new epoch.
 func (g *Gateway) Run(ctx context.Context) error {
+	if g.cfg.CapacityWakeups {
+		listening, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); g.capacityListen(listening) }()
+		defer func() { stop(); <-done }()
+	}
 	if g.cfg.Ingress != nil {
 		// Probes can take seconds; they run on their own loop and never delay lease renewal.
 		go g.probeLoop(ctx)

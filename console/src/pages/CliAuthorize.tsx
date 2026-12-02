@@ -4,10 +4,10 @@ import { useSearchParams } from "react-router";
 import { ApiError } from "../api/client";
 import { client } from "../api/runtime";
 import * as s from "../api/schemas";
-import { BrandMark } from "../components/Icon";
 import { LoadError } from "../components/ui";
 import { relativeTime } from "../lib/format";
-import { SignIn } from "./Gate";
+import { AuthHead, AuthLayout } from "./auth/AuthLayout";
+import { RequireSignIn } from "./auth/Login";
 
 /** XXXX-XXXX as the CLI shows it; typing is forgiving (case, spaces, dash). */
 export function normalize(code: string): string {
@@ -35,7 +35,7 @@ export function CliAuthorize() {
       client.send("POST", "/v1/auth/cli/device/decide", s.deviceDecision, { body: { user_code: code, approve } }),
   });
 
-  if (pending.error instanceof ApiError && pending.error.kind === "unauthorized") return <SignIn />;
+  if (pending.error instanceof ApiError && pending.error.kind === "unauthorized") return <RequireSignIn />;
 
   let body: React.ReactNode;
   if (code.length !== 9) {
@@ -98,12 +98,11 @@ export function CliAuthorize() {
   }
 
   return (
-    <div className="gate">
-      <div className="card gate-card">
-        <BrandMark />
-        <h1>Sign in the Semaphore CLI</h1>
+    <AuthLayout>
+      <div className="au-view au-cli">
+        <AuthHead eyebrow="Authorize the CLI" title="Sign in the Semafore CLI" />
         {body}
       </div>
-    </div>
+    </AuthLayout>
   );
 }

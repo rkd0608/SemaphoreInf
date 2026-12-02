@@ -26,6 +26,49 @@ def test_disk_headroom_fails_before_any_service_or_worker_start(tmp_path, monkey
         cleanup.check_headroom(tmp_path / "missing")
 
 
+def test_private_backend_keeps_a_host_scratch_budget(tmp_path, monkeypatch):
+    gib = 2**30
+    monkeypatch.setattr(
+        cleanup.shutil, "disk_usage", lambda _: SimpleNamespace(total=460 * gib, free=4 * gib)
+    )
+    assert cleanup.check_headroom(tmp_path, private_minio=True)["required_free_bytes"] == 3 * gib
+    with pytest.raises(ValueError):
+        cleanup.check_headroom(tmp_path)
+    monkeypatch.setattr(
+        cleanup.shutil, "disk_usage", lambda _: SimpleNamespace(total=460 * gib, free=2 * gib)
+    )
+    with pytest.raises(ValueError):
+        cleanup.check_headroom(tmp_path, private_minio=True)
+
+
+def test_private_storage_close_requires_verified_detach_and_preserves_image(tmp_path, monkeypatch):
+    image = tmp_path / "minio-backend.dmg"
+    image.write_bytes(b"backend bytes")
+    mounted = [True]
+    monkeypatch.setattr(cleanup.os.path, "ismount", lambda _: mounted[0])
+    calls = []
+
+    def detach(args, **kwargs):
+        calls.append(args)
+        mounted[0] = False
+
+    monkeypatch.setattr(cleanup.subprocess, "run", detach)
+    receipt = cleanup.private_storage(tmp_path, close=True)
+    assert receipt["detached"] and len(receipt["sha256"]) == 64
+    assert image.read_bytes() == b"backend bytes"
+    assert calls == [["hdiutil", "detach", str(tmp_path / "minio-volume")]]
+    mounted[0] = True
+    monkeypatch.setattr(cleanup.subprocess, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError, match="still mounted"):
+        cleanup.private_storage(tmp_path, close=True)
+
+
+def test_private_storage_refuses_existing_backend(tmp_path):
+    (tmp_path / "minio-backend.dmg").write_bytes(b"existing")
+    with pytest.raises(ValueError, match="must be new"):
+        cleanup.private_storage(tmp_path)
+
+
 def test_cleanup_checks_only_recorded_pids_and_allocation_labels(tmp_path, monkeypatch):
     (tmp_path / "worker-resources.jsonl").write_text(
         json.dumps({"allocation_id": "owned-one", "pid": 123}) + "\n"

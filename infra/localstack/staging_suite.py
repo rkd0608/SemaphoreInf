@@ -36,6 +36,7 @@ from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
 from plan28_campaign import DRAFT as PLAN28_DRAFT  # noqa: E402
 from plan28_campaign import compile_draft  # noqa: E402
+from plan28_dispatch import dispatch_report, setup_load_client, validate_dispatch  # noqa: E402
 from plan28_staging import validate_staging_pin  # noqa: E402
 from r7_authorization import claim as claim_r7  # noqa: E402
 from r8_observation import R8_WORKLOADS, summarize_lane, validate_lane  # noqa: E402
@@ -48,6 +49,7 @@ from resilience import (  # noqa: E402
     wait_until_online,
 )
 from resilience_faults import R5  # noqa: E402
+from retained_inventory import collect_inventory  # noqa: E402
 from staging_boot import digest  # noqa: E402
 from staging_target import StagingTarget  # noqa: E402
 from staging_w0 import (  # noqa: E402
@@ -167,6 +169,11 @@ def main():
         default="staging",
         help=f"'staging' ({','.join(STAGING)}), a matrix row ({', '.join(ROWS)}) or a list",
     )
+    parser.add_argument(
+        "--approve-costs",
+        action="store_true",
+        help="Explicit approval for a frozen combined campaign",
+    )
     args = parser.parse_args()
     if args.teardown_only and not args.attach:
         parser.error("--teardown-only resumes a registered run: use it with --attach")
@@ -177,12 +184,36 @@ def main():
     ):
         parser.error("--resume-uploads requires the attached R7 work directory")
     plan = json.loads(args.plan.read_text())
+    combined = "plan28_dispatch" in plan
     draft_slice = "plan28_staging_slice" in plan
     names = (
         STAGING
         if args.workload == "staging"
         else ROWS.get(args.workload) or args.workload.split(",")
     )
+    combined_budgets = None
+    if combined:
+        try:
+            combined_budgets = validate_dispatch(plan)
+        except ValueError as error:
+            parser.error(str(error))
+        if args.attach and not args.teardown_only:
+            parser.error(
+                "Combined campaigns are single-attempt; attach permits explicit teardown only"
+            )
+        if args.workload not in ("staging", "plan28-combined") and names != list(combined_budgets):
+            parser.error("Select the exact frozen combined schedule")
+        names = list(combined_budgets)
+        if (args.run or args.image_preflight) and not args.keep:
+            parser.error("Combined campaigns require --keep at every outcome")
+        if args.run and not args.approve_costs:
+            parser.error("Combined campaign launch requires fresh explicit --approve-costs")
+        if (
+            args.run
+            and not args.attach
+            and plan["plan28_dispatch"].get("window", "combined") == "combined"
+        ):
+            parser.error("Freeze a bounded campaign window with its matching CPU or GPU placement")
     if draft_slice:
         if args.run or args.attach or args.image_preflight:
             parser.error("The Plan 28 staging slice is an offline draft")
@@ -324,7 +355,7 @@ def main():
             budget_claim, resume_marker = retained_apply_claim(work, plan)
         else:
             work.mkdir(mode=0o700)
-            if r8_lane or any(name in R7 for name in names):
+            if combined or r8_lane or any(name in R7 for name in names):
                 budget_claim = claim_r7(plan, work)
             register(registry, plan, args.owner)
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
@@ -341,9 +372,17 @@ def main():
     signal.signal(signal.SIGHUP, interrupt)  # closing the terminal tears down (kept with --keep)
     started = datetime.now(UTC).isoformat()
     outcome, teardown = {"status": "not run"}, None
+    overall_deadline = runner.deadline
     try:
         if not args.attach:
+            if combined:
+                runner.deadline = min(
+                    overall_deadline, time.monotonic() + plan["plan28_dispatch"]["setup_budget_s"]
+                )
             staging.up()
+            if combined and plan["plan28_dispatch"].get("load_client"):
+                setup_load_client(runner)
+            runner.deadline = overall_deadline
         elif args.resume_provisioning:
             runner.apply_started = True
             deadline = datetime.fromisoformat(mine[0]["deadline"])
@@ -376,13 +415,23 @@ def main():
                     json.dump({"source": upload_receipt.name, "workloads": names}, stream)
                 staging.resume_uploads = frozenset(names)
                 attached["continued_uploads"] = upload_receipt.name
+        if combined:
+            runner.deadline = overall_deadline - plan["plan28_dispatch"]["closeout_budget_s"]
         run_suite(
             staging,
             names,
             outcome,
             keep_on_failure=args.keep_on_failure,
             observation_only=bool(r8_lane or retain_r7),
-            retry_connection=names != ROWS["release-canary"],
+            retry_connection=not combined and names != ROWS["release-canary"],
+            workload_budgets=combined_budgets,
+            checkpoint=(
+                lambda current: (work / "campaign-progress.json").write_text(
+                    json.dumps(current, indent=2)
+                )
+            )
+            if combined
+            else None,
         )
     except KeyboardInterrupt:
         outcome["status"] = "interrupted"
@@ -391,6 +440,7 @@ def main():
     except Exception as error:
         outcome.update(status="failed", error=f"{type(error).__name__}: {str(error)[-600:]}")
     finally:
+        runner.deadline = overall_deadline
         keep = args.keep or (
             args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
         )
@@ -414,6 +464,15 @@ def main():
     }
     if args.attach:
         result["attached"] = attached
+    if combined:
+        idle_default = work / "idle-tx-default.json"
+        if not args.attach and idle_default.is_file():
+            result["idle_tx_default"] = {
+                "status": "verified",
+                "observed": json.loads(idle_default.read_bytes()),
+                "receipt_sha256": digest(idle_default),
+            }
+        result["combined_campaign"] = dispatch_report(plan, result)
     if retain_r7 and not args.teardown_only:
         result["r7_checks"] = {
             name: outcome.get("workloads", {}).get(name, {}).get("checks", {}) for name in R7
@@ -577,6 +636,13 @@ def final_work(staging, runner, names, outcome, *, keep=False, retain=False):
                 kept["local_left"] = staging.stop_observing()
             except Exception as error:
                 kept["observer_error"] = type(error).__name__
+            if getattr(runner, "plan", {}).get("plan28_dispatch"):
+                try:
+                    kept["provider_inventory"] = collect_inventory(
+                        runner, runner.work / "retained-inventory"
+                    )
+                except Exception as error:
+                    kept["provider_inventory_error"] = str(error)
             return kept
         return teardown_until_verified(staging)
 

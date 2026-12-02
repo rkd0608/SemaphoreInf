@@ -125,6 +125,7 @@ output "target_groups" {
 output "control_settings" {
   value = merge({
     api_origin             = "https://${var.api_hostname}"
+    console_origin         = "https://${var.console_hostname == "" ? var.api_hostname : var.console_hostname}"
     db_address             = aws_db_instance.staging.address
     db_secret_arn          = aws_db_instance.staging.master_user_secret[0].secret_arn
     worker_subnet          = aws_subnet.workers[0].id

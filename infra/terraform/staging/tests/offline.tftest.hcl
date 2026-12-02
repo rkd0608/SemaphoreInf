@@ -5,9 +5,9 @@ mock_provider "aws" {
   mock_resource "aws_acm_certificate" {
     defaults = {
       arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
-      domain_validation_options = [{
-        domain_name           = "stage.example.com"
-        resource_record_name  = "_x.stage.example.com."
+      domain_validation_options = [for name in ["api.staging.example.com", "console.staging.example.com"] : {
+        domain_name           = name
+        resource_record_name  = "_x.${name}."
         resource_record_type  = "CNAME"
         resource_record_value = "_y.acm-validations.aws."
       }]
@@ -257,5 +257,20 @@ run "fleet_worker_lifecycle_is_scoped_to_run_clusters" {
       jsondecode(aws_iam_role_policy.api.policy).Statement[3].Condition.StringLike["ssm:resourceTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"]
     ])
     error_message = "Launch, cleanup and SSM enrollment must cover only this run and its placement clusters."
+  }
+}
+
+run "console_host_shares_the_public_balancer" {
+  command = plan
+  variables {
+    console_hostname = "console.staging.example.com"
+  }
+  assert {
+    condition     = contains(aws_acm_certificate.api.subject_alternative_names, "console.staging.example.com") && aws_route53_record.console[0].name == "console.staging.example.com" && aws_route53_record.console[0].zone_id == var.public_zone_id
+    error_message = "the console host must be on the API certificate and point at the public balancer"
+  }
+  assert {
+    condition     = output.control_settings.console_origin == "https://console.staging.example.com" && output.control_settings.api_origin == "https://api.staging.example.com"
+    error_message = "control settings must name both origins"
   }
 }

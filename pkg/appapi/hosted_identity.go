@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -32,6 +33,9 @@ const (
 type OIDCConfig struct {
 	Issuer, ClientID, ClientSecret, Origin string
 	PilotSubjects                          []string
+	// Connections maps console sign-in choices (google, github, email, ...) to the provider's
+	// connection names, sent as Auth0's connection parameter. Empty shows one generic sign-in.
+	Connections map[string]string
 }
 
 type hostedIdentityStore interface {
@@ -57,6 +61,7 @@ type hostedIdentity struct {
 	store                 hostedIdentityStore
 	issuer, origin, scope string
 	pilotSubjects         []string
+	connections           map[string]string
 	client                *http.Client
 	oauth                 oauth2.Config
 	verifier              *oidc.IDTokenVerifier
@@ -79,6 +84,9 @@ func (s *Server) enableHostedOrganizations(ctx context.Context, cfg OIDCConfig, 
 	}
 	if _, ok := httpsURL(cfg.Issuer); !ok {
 		return errors.New("appapi: OIDC issuer must be an HTTPS URL")
+	}
+	if !validConnections(cfg.Connections) {
+		return errors.New("appapi: invalid OIDC connections")
 	}
 	for _, subject := range cfg.PilotSubjects {
 		if !validProviderSubject(subject) {
@@ -110,7 +118,7 @@ func (s *Server) enableHostedOrganizations(ctx context.Context, cfg OIDCConfig, 
 	s.hosted = &hostedIdentity{
 		store: store, issuer: cfg.Issuer, origin: cfg.Origin,
 		scope:         fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Issuer+"\x00"+cfg.ClientID+"\x00"+cfg.Origin))),
-		pilotSubjects: slices.Clone(cfg.PilotSubjects), client: &client,
+		pilotSubjects: slices.Clone(cfg.PilotSubjects), connections: maps.Clone(cfg.Connections), client: &client,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 			RedirectURL: cfg.Origin + oidcCallback, Endpoint: endpoints, Scopes: []string{oidc.ScopeOpenID, "email"},
@@ -193,8 +201,18 @@ func (s *Server) organizationAuth(next http.Handler) http.Handler {
 
 func (s *Server) hostedIdentityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		// The console's sign-in choice: a provider, a sign-up intent, an email address for a code.
+		hints, err := s.hosted.loginHints(r.URL.Query())
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			reply(w, http.StatusBadRequest, nil, "unsupported sign-in option")
+			return
+		}
 		// The console page that sent the person here, such as a CLI approval (ADR-098).
-		s.startHostedLogin(w, r, appdir.CLILogin{ReturnPath: consoleReturnPath(r.URL.Query().Get("return"))})
+		s.startHostedLogin(w, r, appdir.CLILogin{ReturnPath: consoleReturnPath(r.URL.Query().Get("return"))}, hints...)
+	})
+	mux.HandleFunc("GET /v1/auth/providers", func(w http.ResponseWriter, r *http.Request) {
+		s.orgReply(w, http.StatusOK, s.hosted.loginProviders(), nil)
 	})
 	s.cliDeviceRoutes(mux)
 	mux.HandleFunc("GET "+appauth.CLILoginPath, s.startCLILogin)
@@ -246,7 +264,7 @@ func (h *hostedIdentity) sessionCredential(r *http.Request) (string, error) {
 	return "", appdir.ErrUnauthorized
 }
 
-func (s *Server) startHostedLogin(w http.ResponseWriter, r *http.Request, cli appdir.CLILogin) {
+func (s *Server) startHostedLogin(w http.ResponseWriter, r *http.Request, cli appdir.CLILogin, hints ...oauth2.AuthCodeOption) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	state, browser, nonce := rand.Text(), rand.Text(), rand.Text()
@@ -257,7 +275,8 @@ func (s *Server) startHostedLogin(w http.ResponseWriter, r *http.Request, cli ap
 		return
 	}
 	authCookie(w, loginCookie, browser, time.Now().Add(5*time.Minute), 5*60)
-	http.Redirect(w, r, h.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)), http.StatusFound)
+	opts := append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}, hints...)
+	http.Redirect(w, r, h.oauth.AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 func (s *Server) finishHostedLogin(w http.ResponseWriter, r *http.Request) {

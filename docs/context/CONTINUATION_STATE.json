@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-01 ET: Native paired capacity execution passed the local CPU rehearsal 20261202-0115-edc1: four arms,16 successful distinct sessions/exact usage rows, both waiting comparisons qualified,zero unknown readiness and verified releases. Floor-grouped order and same-spec revision reuse fit the two-worker selected path. All2333source identities matched; all owned resources cleaned and job settled.571 regression checks pass,1optional CLI skip;Ruff/format/diff clean. No cloud or paid launch.",
-  "blocker": "Combined hosted dispatch, independent retained-provider inventory, hosted private-worker/RDS qualification and GPU TTFT/recycle/soak remain open. Local paired capacity execution passes only a small floor-grouped CPU rehearsal; economics/full warm eligibility remain unqualified. Paid readiness still requires exact schedule/topology/source freeze, current worker bake, review and fresh concrete launch approval. User directs execution on localstack, not a Codex cloud machine; pre-run prices waived.",
+  "status": "2026-12-02 ET: User accepted CodePipeline/CodeBuild and asked for auditable runtime logs. Local delivery Terraform, structured organization API request logs and staging CloudWatch forwarding built. Fresh CPU release with embedded console and logging verified. AWS scope unapplied.",
+  "blocker": "Last AWS identity check returned invalid or expired credentials. CD requires GitHub connection and environment-specific target projects. Independent console asset origin and production runtime log ingestion remain unbound. Full hosted backend and CLI/console run requires live freeze, review and approval.",
   "next_steps": [
-    "0. Continue the remaining local preparation for combined campaign dispatch and retained inventory. Paired capacity execution now passes locally; keep the frozen floor_grouped schedule and exact-spec revision reuse within two workers. Do not start cloud execution: user explicitly requested localstack. Any later paid launch needs exact source/topology/workload freeze, fresh worker bake proposal, review and fresh concrete approval. Hosted/model/economic verdicts stay open.",
+    "0. 2026-12-02: all local suites green (Go race incl. fixed stale pkg/agent inspect fakes; infra py 1171; adapters/bench 107; console). Rebuilt CPU pack dist/semafore-auth0-20261202 (new console, 11 hashes verified) and froze dist/semafore-staging-20261202/plan.json (packet 3a021132\u2026, run s5-20261202-1851-3a0c, w1 CPU, 4h cap, staging.tryproxima.xyz host, central logs). AWS works via AWS_PROFILE=w0-run (root session). Local Docker Desktop engine hung; restart before the run. Awaiting user approval to run staging_suite --run --keep, then the developer journey per docs/verification/live-cli-console-run.md. Resume the hosted backend plus CLI/console freeze after AWS credentials refresh using dist/cli-console-logged-20261202 and docs/verification/live-cli-console-run.md. Enable scoped staging journals and verify request-to-audit linkage. For CD, bind CodeConnections, environment-specific deploy projects, roles and targets using infra/terraform/delivery/README.md. Review exact diff and obtain concrete approval before paid work.",
     "1. ADR-120 local WebSocket/SSE, gateway/controller/worker SIGKILL, compiled-CLI RS-01 and short synchronous PostgreSQL promotion pass in both modes. Authenticated local worker-kill and PostgreSQL restart pass in dial mode. Hosted private workers and RDS/DNS or lease-expiring faults remain separate.",
-    "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
+    "2. Idle role migration and D4 wakeups are built and locally tested; finish source-bound campaign prerequisite receipts and hosted readback/load qualification. Carry release residue and real Console/gateway probes through final campaign adapters.",
     "3. CORE-02d hosted path: Q-009 inventory and first approved changes completed (standing public rule and controller tenant editors membership removed). Narrow worker identity and implement egress allowlisting, then separately approved hosted private-worker proof; retain project admin pending a verified narrower attachment permission. Reissue gateway certs (server EKU) before link mode.",
     "4. CORE-02e hosted proof (paid, approval): staging window with secrets_kms.tf applied; CloudTrail sema:* context; denied foreign-context Decrypt.",
     "5. Plan 26 J7 steps 5-8 by the user (stack.py rehearse; quickstart from org create); M2 RS-01 worker-kill run on a stack; J8/J9 deferred by the user.",
@@ -14,6 +14,9 @@
     "7. Open product follow-ups: try keys have no per-person count; demoted developers' live try keys expire within 5 min; storage cap is soft (consider outstanding-credential limit); usage/audit retention for deleted apps."
   ],
   "constraints": [
+    "User 2026-12-02: the product name is Semafore (not Semaphore/SemaphoreInf) and the public domain is semafore.app (never .dev). The console now serves the public landing page (signed-out / and /welcome), /login and /signup (hosted OIDC via /v1/auth/login), and first-run organization creation (POST /v1/orgs). Landing benchmark figures, example per-minute rates, get.semafore.app install host and sales@semafore.app are placeholders to confirm before launch. Design mockups: console/mockups/semafore/.",
+    "Sign-in uses Auth0 (2026-12-02): GET /v1/auth/providers lists SEMA_OIDC_CONNECTIONS keys; /v1/auth/login accepts provider, intent=signup and an email login_hint and sends Auth0 connection, screen_hint and login_hint. Console shows Google, GitHub and email-code options. infra/terraform/auth0 (unapplied, unvalidated against the provider) defines the client and connections; staging takes optional oidc_connections. Org creation stays pilot-gated.",
+    "DNS and hosts (2026-12-02): Route53 zone semafore.app Z06024132R0KMFOQNJFVG (infra/terraform/dns, local state, prevent_destroy), delegated from GoDaddy and verified. User chose three hosts: semafore.app = landing only (CloudFront in infra/terraform/dns/site.tf, content from console host, www 301 to apex, /v1 308 to console; APPLIED 2026-12-02 with user approval: CloudFront E1716G08J2Z37P, ACM cert, alias records); console.semafore.app = sign-in, cookie, OIDC callback, console (SEMA_PUBLIC_ORIGIN); api.semafore.app = CLI/API, tokens only (SEMA_API_ORIGIN; pkg/webconsole SplitHosts 308s console pages and /v1/auth/login|callback to console). One process and balancer serve console+api for the pilot. CLI maps api.* to console.* for links and device approval. turn.semafore.app for TURN. Staging Terraform takes console_hostname (cert SAN, public A record, control_settings.console_origin); freeze/boot/bootstrap/suite carry it. Pilot pack dist/semafore-split-20261202 (11 hashes verified); pilot freeze dist/semafore-pilot-20261202/plan.json packet 84cf3b15\u2026, run s5-20261202-1923-165c. Dev Auth0 client needs callback https://console.semafore.app/v1/auth/callback before sign-in works. Agreed direction: persistent pilot-shaped env, cloud runner and bench clients, 3-customer simulation, soak, published report.",
     "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
     "Handover 2026-11-26 (operator): the agent stopped iterating and handed the Phase 1 offline blocker to a successor; do not blindly re-run.",
     "The H100 switch is a user decision (2026-11-26): L40S on-demand stock in eu-north1 is 0/8 (two NotEnoughResources schedule timeouts). Same-GPU on both arms preserves the fairness rule. Do not switch back without checking live capacity advice.",
@@ -33,23 +36,16 @@
     "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision.",
     "User 2026-12-01 in Codex chat 01a22f68-c00f-7fe0-8181-e4d363c214b6: \"Approve this and later verified pushes\" in response to pushing 2bb4616 and later commits from this same local qualification work, after their checks pass, to checkpoint/2026-11-08-black-box-platform and main. This authorizes Git publication within that scope; the distinct paid/hosted launch, teardown and Q-009 approval gates still apply.",
     "User 2026-12-01 in this chat: does not need pre-run pricing. Current price collection and the cost estimate are waived as launch prerequisites. Continue the executable Plan 28 workload and bounded runtime freeze; missing costs keep cost-per-successful-minute qualification open. Fresh concrete paid launch authorization and resource ownership/retention requirements still apply.",
-    "User 2026-12-01: do not run the stack on a cloud machine; continue CPU rehearsals on the user localstack. No cloud runtime was launched."
+    "User 2026-12-01: do not run the stack on a cloud machine; continue CPU rehearsals on the user localstack. No cloud runtime was launched.",
+    "User explicitly requested manual takeover in a new local chat using GPT-6.1 Sol with medium reasoning, 2026-12-01 ET. Continue the next local combined-campaign preparation slice; preserve dirty root binary and hook backup. No Codex cloud execution.",
+    "User 2026-12-01 explicitly selected Implement every remaining case for the paid campaign, including LISTEN/NOTIFY and private-worker hardening. Finish implementation/preparation; paid-only proofs remain unverified until executed. Live IAM changes retain concrete review/approval gate.",
+    "semafore.app (and www, 301 to apex) serves only the landing page from private S3 bucket semafore-site-014498623375 via CloudFront E1716G08J2Z37P (infra/terraform/dns/site.tf, publish with deploy-site.sh); /v1 and every non-landing path go to console.semafore.app. Live and verified 2026-12-02."
   ],
   "environment": {
-    "engine_source": "/tmp/semaphore-engine-v032-review",
-    "engine_base": "5917730a4b02aedb44d374173cdc1b10484ccd52",
-    "vllm_source": "/tmp/semaphore-vllm-v032-review",
-    "vllm_base": "5df63a7203cdb9328d824a27b682e77c7b9928be",
-    "engine_cpu_python": "/tmp/semaphore-engine-cpu312-venv/bin/python",
-    "processor_source": "/tmp/semaphore-pinned-processing_minicpmo.py",
-    "processor_sha256": "3a1f017339b92c2fa768d7737db76cc4689d2280b68a71866b06f7dedc8ac1c2",
     "validation_python": "infra/validation/.venv/bin/python",
-    "engine_image": "vllm/vllm-omni@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c",
     "model": "openbmb/MiniCPM-o-4_5",
     "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
     "app_entry_linux_amd64_binary": "/tmp/sema-app-b5-amd64",
-    "s5_linux_amd64_binary": "/tmp/sema-s5-moshi.oXXMKU/sema-app-linux-amd64",
-    "s5_moshi_source": "/tmp/sema-s3-moshi-source",
     "terraform_data_dir": "/private/tmp/claude-501/-Users-rakshitdwivedi--claude-spares-spare-BB47m0/616bd076-d43a-44b9-b627-345011a61e7f/scratchpad/tfdata (scratch; re-run terraform init with TF_DATA_DIR outside the repo if missing)",
     "local_job_wrapper": "local_job.sh with run_local.sh, current copy (2026-11-14) in /Users/rakshitdwivedi/Library/Application Support/Claude/side-session-notes/local_02807f20-931f-40ed-85e8-d6146772ce68/. Its MINIO path is stale; copy both into scratch and set MINIO=/Users/rakshitdwivedi/SemaphoreInf/dist/localstack/bin/minio. Export HARNESS_OWNER=<claimed writer session ID>, then run: local_job.sh JOB_ID <go test args>. PostgreSQL 17 alone covers most Pg tests.",
     "minio_binary": "Present at dist/localstack/bin/minio (2026-11-22). The old scratch path is gone; point the scratch run_local.sh MINIO variable at this file. MinIO-gated Go tests pass; MinIO refuses writes near a full disk.",
@@ -57,24 +53,8 @@
     "lint_and_toolchain": "Go 1.27.4. Rebuilt golangci-lint 2.15 in /private/tmp/sema-r6-tools/golangci-lint; installed older-built binary panics. Use race tests without coverage; no measured coverage claimed.",
     "nebius_cli": "~/.local/bin/nebius (symlink to dist/nebius-tools/nebius, CLI 0.12.307), profile semaphoreinf, signed in by the user 2026-11-22 (federated; expires, user renews with `nebius iam whoami`). Controller service-account key: ~/.config/semaphore/nebius/controller-sa.json (user-held; read only into process memory by staging_w0 for a fleet run). No Nebius object-store or registry key is stored: per-run access keys and service-account IAM tokens (docs/plan/22-r6-plan.md).",
     "disk_space": "2026-11-30 user-authorized cleanup recovered 8.83 GiB; ~10.97 GiB free. COW-consolidated duplicate dist artifacts (all bytes/paths/modes/mtimes verified), removed stopped private PG data for R4a199/ojvtVk/Vesynn, preserved their logs/pins and active Go cache. Audit: docs/verification/disk-prune-20261130.json.",
-    "r6_staging_session": "dist/r6-session.XEf6El; plan-r6e.json frozen; final work run-r6e-authfix/result.json status partial, teardown verified empty; no active job.",
-    "r6_staging_pack": "dist/w0-assets-20261122-r6e; sema-linux SHA256 88115d03a7ca1eb17974cfb5cf88c8fc68599f4259bd257288b3a8aabb68c6c6; refreshed manifest verified.",
-    "r6_nebius_image": "computeimage-u02qjeaymmgdrgm0sn; READY AMD64, min 30 GiB; approved build/preflight passed, cleanup verified.",
-    "r6_live_log": "dist/r6-session.XEf6El/run-r6e-authfix-live.log; run complete. Earlier run-r6e/result.json retains pre-apply credential failure.",
     "nebius_mcp": "Codex STDIO entry: /opt/homebrew/bin/uvx --with pydantic>=2.11,<2.12 --refresh-package nebius-mcp-server nebius-mcp-server@git+https://github.com/nebius/mcp-server@main; SAFE_MODE=true; NEBIUS_CLI_BIN=/Users/rakshitdwivedi/.local/bin/nebius. Initialize/list-tools verified 2026-11-22; native app discovery needs reload.",
-    "r6_image_build_plan": "dist/r6-session.XEf6El/image-upgrade-plan-r6f.json; SHA256 0aaee96e243ec47612b3fbbeb452714921b58bf896e9945f9fd40f3343dbb85d. Executed successfully: r6img-20261122-202513-cf80, reusable CPU image retained; builder cleanup verified.",
-    "r7_active_prep": "Prior R7 and both R8 lanes have verified empty run inventory and no active registration.",
-    "r7_final_pack": "dist/r7-assets-20261124-l40s-fix; pinned agent 75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8; source and artifact pins passed offline.",
-    "r7_budget": "974.309999 USD in recorded reservation envelopes (ledger entries; NOT billed spend), including both consumed $20 R8 lanes. 2026-11-25: user removed the cumulative allowance barrier (allowance_note in the ledger); the binding gate is per-run — every paid run still needs a fresh explicit operator approval (authorization entry + single-attempt claim).",
-    "r7_bake_result": "dist/r7-session-20261124-l40s-quota-retry/bake/result.json; pass with verified cleanup. Retained L40S computeimage-e00k9dvcyk68azr8p8.",
-    "r7_operator_launcher": "dist/r7-session-20261124-l40s-suite-retry/launch-full-r7.sh; consumed suite plan 36cd8e49 and historical receipts; no repeat.",
-    "r7_models": "apps/fixtures/r7-models.json pins Speaches/faster-distil-whisper-small.en and vLLM/Qwen2.5-0.5B-Instruct. Model manifest dist/r7-assets-20261122-c/model-manifest.json; release.json is the artifact inventory. Models shipped as bundles, remote OCI image digests use existing publication path.",
-    "r7_retry4": "Suite result partial, teardown verified. Follow-up live inventory covers both worker cluster label forms and found no instances or disks. Nebius audit proves create denial. Historical image computeimage-e00w6ne605nmhcha4m. Existing suite claim consumed.",
-    "r7_retry5": "dist/r7-session-20261123-retry5; bake pass, suite partial permission_denied, teardown verified; both claims consumed; receipt recorded image computeimage-e00sgpthhg16d48gpv.",
-    "r7_retry6": "dist/r7-session-20261123-retry6; continuation-plan.json 97cb74d923338c0a3abc47042b49ed44dfc5448d570307c65ca21d21c1979405; reuses successful retry5 image and exact release. Operator approves one $20 suite; no new bake. Offline --check and simulated freeze pass; no cloud calls.",
     "controller_project_admin": "group-e00ktavt21ama35vsh; permit accesspermit-e00kw7te7fpwwmtqam admin on project-e00grpdppr00rfn67esey8; membership groupmembership-e00y22wsgygjfetjep only controller serviceaccount-e00txs1ygf4hhjpqxr. Approved/applied/readback verified; no postgrant launch.",
-    "r7_h100_launcher": "dist/r7-session-20261124-h100/launch-full-r7.sh with assets dist/r7-assets-20261124-h100. Offline check passed and operator /32 was refreshed.",
-    "r7_h100_fast_launcher": "dist/r7-session-20261124-h100-fast/launch-full-r7.sh. Passed H100 bake; suite partial at GPU Echo. Stack torn down 2026-11-24 18:10Z, verified empty (result-resumed-180842.json); work dir retained as evidence only.",
     "r8_campaign": "dist/r8-observation-20261124/observation-result.json; both lanes partial, audit/cleanup complete; provider billing pending.",
     "stockholm_benchmark": "Performance-benchmark topology decision (2026-11-25): move the serving path to AWS eu-north-1 (Stockholm) ~10ms from the Nebius eu-north1 Finland worker. Region + instance types are now config-driven (freeze-config-r6e.json topology block); the t2.small pins moved to t3.small (eu-north-1 does not offer t2). Nebius eu-north1 CPU quota is 0 and project-level sub-allocation does NOT override the tenant, so the client is not on Nebius.",
     "aws_quota_request": "AWS service-quotas request 09bb9f4cf6bf413c9013dea4064b3718l8Mo0aGp: ec2 L-1216C47A eu-north-1 5 -> 32, APPROVED (CASE_CLOSED) 2026-11-25. Verified live: quota value 32.0. Poll/confirm with get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-north-1.",
@@ -123,10 +103,80 @@
       "result": "4arms/16success/exact usage,both waiting pairs qualified,zero unknown readiness,all2333sources matched,cleanup verified and settled;571tests/1optional skip. Small floor-grouped CPU rehearsal only.",
       "storage": "Private1GiBMinIO image detached and losslessly archived with full restored-hash verification; image-archives.json in supervisor scratch.",
       "user_constraint": "Localstack only. No cloud machine or paid resources launched."
+    },
+    "historical_context": "Historical engine, R6/R7 environment details and complete prior evidence index remain in Git 6bec410:docs/context/CONTINUATION_STATE.json and immutable older handovers. MiniCPM Gate A is paused. Refer there only when needed; historical approvals do not authorize new spending.",
+    "plan28_combined_local": {
+      "evidence": "docs/verification/plan28-combined-local-20261201.md",
+      "hash_index": "docs/verification/plan28-combined-local-20261201.json",
+      "report": "/private/tmp/p28-combined-local-20261201-final-a/campaign-report.json",
+      "report_sha256": "6cff94aec73354c72335cdfa85ef7374762c4fd5b5af305962cea4e1bcfe0f3a",
+      "result": "Product HPj30N, prepared Q653lR and admission 8rouSz all exit zero. All839 shared source pins agree; cleanup and settlement verified. Private1GiB backend retained detached with hashed receipt. Hosted verdicts remain blocked; native four-arm capacity is separate.",
+      "storage": "Prepared backend losslessly compressed to minio-backend.dmg.gz; backend-archive.json verifies restored original SHA256 b94528424c20a08dfd29d3024ebdd1399ca01bb5b15337c595db052eed5329ee; archive SHA25674ca70cac9ab61b8b9dda7f8de9ab243c1337f6b28586ef852cffc9354cffa31. Archive job settled."
+    },
+    "plan28_native_dispatch": {
+      "evidence": "docs/verification/plan28-dispatch-inventory-20261201.md",
+      "hash_index": "docs/verification/plan28-dispatch-inventory-20261201.json",
+      "raw": "/private/tmp/p28-combined-dispatch-20261201-final2",
+      "result": "633 pass,1 optional CLI skip;197 stable Python sources;simulated complete/failure orchestration and paginated inventory;job settled",
+      "scope": "17 native workloads with scoped adapters; broad hosted cases stay blocked. Inventory full verification false. No real hosted/GPU campaign.",
+      "topology": "Two platform plus two dedicated raw-control GPUs; frozen same-project/same-GPU controls and in-region CPU client. Proposal only."
+    },
+    "plan28_d4_attempts": {
+      "a": "/private/tmp/p28-all-case-prep-20261201/d4-a; listener indicator error, transaction and idle timeout tests passed; cleanup settled",
+      "b": "/private/tmp/p28-all-case-prep-20261201/d4-b; C2 median2.473ms/30samples, reconnect and idle timeout passed; F5 failed arrival-overload boundary; cleaned/settled",
+      "c": "/private/tmp/p28-all-case-prep-20261201/d4-c; all target waiters actually queued; F5 still3.3x DB cumulative counter growth despite ~constant main pool acquisitions; cleaned/settled. Now correcting statistics flush boundaries and active queue TTL refresh/epoch handling before requalification.",
+      "d": "/private/tmp/p28-all-case-prep-20261201/d4-d; duplicate minTime compile error, cleaned/settled",
+      "e": "/private/tmp/p28-all-case-prep-20261201/d4-e; 191 pinned sources stable, functionality/20s-level F5/full16-cell L1 both modes passed; cleaned/settled. 20s F5 is shorter than accepted120s requirement.",
+      "f": "/private/tmp/p28-all-case-prep-20261201/d4-f; functional race tests after nil-context guard passed,191 sources stable,cleaned/settled",
+      "g": "/private/tmp/p28-all-case-prep-20261201/d4-g; full120s per level0/500/2000/5000 passed; ~17tx/s at all populated levels,zero renewal failures/fencing;191sources stable,cleaned/settled",
+      "h": "/private/tmp/p28-all-case-prep-20261201/d4-h; role migration/fresh5s readback, idle termination/pool recovery, C2 median2.480ms/30, four-gateway200client invariants passed;192sources stable,cleaned/settled"
+    },
+    "plan28_private_prep": {
+      "local": "/private/tmp/p28-all-case-prep-20261201/private-a",
+      "result": "Race tests: real Docker isolated WebSocket/DNS/metadata/egress probe and private provider identity passed;62 sources matched,owned containers/networks absent and settled. Python77passed/1optional skip; offline Terraform validate passed using cachedprovider, no apply.",
+      "remaining": "Fresh live inventory/IAM proposal, full hosted security probes, WebRTC/private topology placement and exact destination policy proposal remain open.",
+      "final_python_log": "/private/tmp/p28-all-case-prep-20261201/staging-tests-final.log;77passed/1optional skip after listener-port dependency validation"
+    },
+    "plan28_retained_details": {
+      "evidence": "docs/verification/plan28-retained-details-20261202.md",
+      "result": "45 collector/dispatch/closeout tests pass; offline Terraform validates. Applied scope adds native RDS/snapshots,LB,ECRfixture and S3versions/delete-markers. No live calls. Full inventory remains false; IAM/dynamic repositories/Nebius and complete backup scope remain open."
+    },
+    "handover_20261202_notes": {
+      "latest_user_question": "Can the paid run fully run end to end, or are the remaining items necessary? Answer from code: existing dispatcher covers17workloads but explicitly blocks5case rows and lacks parts of broad assertions. Distinguish executable supported slices from full13case campaign. Prioritize accepted requirements, defer unrelated optimization. User then explicitly requested a fresh chat handover.",
+      "next_bounded_slice": "Read native case assertions and actual adapters; make an exact necessary/optional readiness checklist, then implement the next required hosted probe/adapter. Do not repeat completed D4/private/Docker tests without a change or concern. Full inventory IAM/dynamic ECR/Nebius and full native product/security/delivery/fault assertions still need work.",
+      "schedule_constraints": "Current17workload dispatcher is two platform GPUs plus two separate raw controls. CPU/WebRTC fixtures cannot simply run on its GPU-only catalog; private profile deliberately rejects direct ICE. A1h soak,30model recycles and setup/othercohorts may not fit H1002h. Resolve explicit placements and multiple bounded windows if needed; never silently expand caps or alter qualification counts.",
+      "preservation": "Same dirty checkout, no worktree; preserve root sema-app and .codex/hooks.json.backup-1795377239688920000. Base6bec410; all newwork uncommitted. All known local processes/containers/PG jobs have finished and settled. No live resources started.",
+      "completed_local": "D4-e shortF5+16cell L1 control/notify; D4-f guardfunctional; D4-g accepted120s per0/500/2000/5000 waiterlevel; D4-h role5s freshreadback,functionality,4gateway200client invariants. All stable selected sources, cleaned/settled. D4hC2median2.480ms/max5.675,n30. L1 ratios0.970\u20131.073 do not prove literalzero throughputloss; defaultoff. Service roles currently share migrationrole sema;0081sets only that role.",
+      "private_scope": "private-a real Docker isolatedWebSocket+DNS/metadata/external negative probes and private provider identity racechecks passed,62stableGo sources,cleaned/settled.77staging tests/1optional skip, offlineTFvalidate; no cloudapply. Pin egress hostDNS+metadata separately; syntheticmetadata169.254.169.254 fixture is notverified liveIP. Native NLB name format is name.elb.region.amazonaws.com. Egress policy resolves own appliedNLBIPs and knownserviceDNSonce, records /32 list, validates all listener/controlports. Exact IAM/egress liveproposal remains open.",
+      "latest_checks": "Migration list CLI test passed.45retained-details/inventory/dispatch/closeout tests pass;35earlier subset superseded.77staging/1optional skip;41campaign/dispatch tests passed. Ruff,TFfmt,offlineTFvalidate,diffwhitespace pass. Historical633regression predates newD4/private/inventory; do not call it current fullregression."
+    },
+    "full_curated_context_archive": "docs/context/HANDOVER_DETAIL_20261202.json",
+    "plan28_native_candidate": {
+      "docs": "docs/verification/plan28-native-candidate-20261202.md",
+      "root": "dist/plan28-candidate-20261202",
+      "local_checks": "665 passed, 1 optional skip; source-matched D4; actual PostgreSQL 0/default then 5000/user; cached Terraform validation; focused response simulation for resume, revision usage and developer key refusals",
+      "fresh_d4": "d4-j source-matched F5 full120s and paired L1 0.927\u20131.021; job settled.",
+      "remaining": "Complete campaign still needs remaining hosted product/security/D4 adapters, full retained IAM/Nebius/backup inventory, exact live topology/window freeze, fresh H100 bake, review and approval. Hosted delivery and try-key evidence remain pending."
+    },
+    "aws_delivery_observability": {
+      "cpu_release": "dist/cli-console-logged-20261202",
+      "release_sha256": "57aa187ad46f33eb856b153b710059329f968b26434af11b4051a37c091b1aea",
+      "local_logs": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-delivery-observability-a_j2i74x",
+      "proof": "Affected Go packages passed; 51 staging Python tests passed, one optional skip; both Terraform roots validated; 11 release artifacts rehashed."
     }
   },
-  "active_resources": [],
-  "safe_to_handoff": true,
+  "active_resources": [
+    {
+      "id": "ec2-run-s5-20261202-1923-165c",
+      "kind": "aws",
+      "owner": "01a237fc-6289-74c0-b8c6-0829195ccf54",
+      "run_id": "s5-20261202-1923-165c",
+      "provider_ids": [],
+      "deadline": "2026-12-03T00:29:19.808422+00:00",
+      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261202-1923-165c or semaphore:cluster=s5-20261202-1923-165c; verify tag listings are empty."
+    }
+  ],
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
@@ -138,7 +188,7 @@
     {
       "path": "docs/context/STATUS.md",
       "claim": "Current snapshot including authenticated local worker kill and PostgreSQL restart, bounded physical standby promotion and open hosted qualification.",
-      "sha256": "c116b11109e0d4cdf5dbc34f7cb6386df39df3efc214061631f7c1c48cbfcbb9"
+      "sha256": "990088fd7fc88db07510fc0bde7492432ad481d019c6c2b57a0914a996cfaa1a"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -146,425 +196,25 @@
       "sha256": "31376c352dd83cdc886824173dad48c07b7e844e124ea6b55fa5e42f5fd0468a"
     },
     {
-      "path": "dist/bench-probe-20261125/probe-plan.json",
-      "claim": "Frozen $2 single-instance CPU benchmark probe: cpu-d3/2vcpu-8gb in the GPU project eu-north1 subnet, 30-minute wall clock, RTT targets us-east-1/eu-north-1, verified-empty cleanup; offline validation passed. Digest 6c0c1deeb0d3fc1cce0305f2680f4497bc6f5e9b426910ae5d1d997e567e7a2e.",
-      "sha256": "4a51b3b9bc16d14deb88aa9218242c31e80abc8b4a3b25ed95871e5c7c2ffc10"
-    },
-    {
-      "path": "dist/bench-probe-20261125/run_probe.py",
-      "claim": "Probe runner modeled on the bake: harness registration before first create, memory-only SSH key, system ssh-keygen memory SSH key (no cryptography dependency), curl time_connect RTT sampling, run-label sweep cleanup with rules-before-group deletion, registration retired only on verified-empty, shielded reconcile. Reviewer round 1 blocking findings fixed.",
-      "sha256": "4120f32e9b7d194cb89698ece6df9cee70cbee744493b1d42939137f9558522b"
-    },
-    {
-      "path": "dist/bench-probe-20261125/launch-probe.sh",
-      "claim": "Operator wrapper: pins the plan digest and refuses drift, nebius sign-in check, operator /32 re-verify, offline validation, then --authorize --approve-costs + single-attempt run. 2026-11-25: cumulative ledger allowance removed by user instruction; per-run approval is the only cost gate.",
-      "sha256": "817b488e2f88bf6517bd6ab046a2a920c52ea3451887e54d2cca2d8d4dc18fd5"
-    },
-    {
-      "path": "docs/plan/23-performance-benchmark.md",
-      "claim": "Plan 23: comparative benchmark program (orchestration-overhead-as-a-delta, fairness rules, Stockholm topology); status records the 2026-11-25 offline core (comparator + collector landed), bench freeze launcher next. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "0e8f28870001f042696be597377a7cb0204932988c9690f6bdc427b69d6259a9"
-    },
-    {
-      "path": "docs/plan/README.md",
-      "claim": "Plan index; added row 23 for the performance benchmark program. [Updated 2026-11-27: rows 24 and 24a added.]",
-      "sha256": "204d652219c45cef1c3fd3888d7fd7ee597db4380ce57b643040b36162569abc",
-      "note": " [Updated 2026-11-29 (claude-8e6f4426): row 27 private worker networking.]"
-    },
-    {
-      "path": "infra/localstack/benchmark.py",
-      "claim": "Plan-23 collector: direct_vs_proxied per-quantile overhead delta with n>=100 enforcement on both arms; benchmark.json separate from result.json. Local, 6 tests. [Updated 2026-11-27 (b35dc1f): plan 24 server_setup_ms and recycle_steps_s helpers added; tests infra/localstack/tests/test_benchmark_setup.py.]",
-      "sha256": "7b8c60412a2f4d8684b30633733d0617c436e3c8c50b0325157f3e0443e2f77c"
-    },
-    {
-      "path": "infra/localstack/tests/test_benchmark.py",
-      "claim": "6 pytest tests for the collector: percentile/overhead math, short-arm and missing-measurement refusal, positive minimum_samples, benchmark.json capture.",
-      "sha256": "0f4876f1ed17e7b07ea1e19b04718e458eb4fdebcdda5003f658fac6b1c82aa3"
-    },
-    {
-      "path": "docs/verification/benchmark-collector-20261125.md",
-      "claim": "Evidence report: local, exact gates and exit codes; GPU-04 25 ms check still live; no production caller until the bench freeze launcher lands.",
-      "sha256": "a40ff59b75e1330d0b0deafe20c8a974957331a3349a06953a4fe0a4099ebb64"
-    },
-    {
-      "path": "infra/validation/bench_observation.py",
-      "claim": "Plan-23 Phase 1 campaign validation: campaign identity, n>=100, single-attempt no-retries, 4h ceiling (envelope deliberately not gated). Local, 8 tests. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "d239c3b767073474b957ebf5cbd0b63a6b9c5572421c136aaeda1f5eb320204f"
-    },
-    {
-      "path": "infra/validation/bench_launch.py",
-      "claim": "Bench freeze launcher (--freeze/--check/--report/--run) modeled on r8_launch.py, single bench-echo lane, config-driven topology, pre-ledger image preflight, --raw-endpoint pin, budget(0). [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "96da4cae5de1b3cd95d85c08e12a51dae7e5f4c9d95ae1d2f8b63066f3b9ce9e"
-    },
-    {
-      "path": "infra/validation/tests/test_bench_observation.py",
-      "claim": "8 pytest tests for validate_lane: campaign names, n>=100, lane/workload, retries, wall clock, extra keys. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "da11b8d27d8adf204b98cd28b671d035d027139f12f6a9a7b82d684fe4db49de"
-    },
-    {
-      "path": "docs/verification/bench-launcher-20261125.md",
-      "claim": "Evidence report: local, exact gates and exit codes; bench-echo workload not yet registered (Q-013), paid run gated on Q-011+Q-013.",
-      "sha256": "0d77b005144b6f83a42555d2f19fd67e347bad20059d0341a85d8f8e716e6d58"
-    },
-    {
-      "path": "infra/localstack/tests/test_bench_echo.py",
-      "claim": "3 pytest tests: bench-echo registration, matched_echo_ms extraction, simulated run writing benchmark.json with the overhead delta.",
-      "sha256": "9220f9c0c2100fff9b1e00ca147f64e57bd0f58b0f1a3b0782cc787eab43956d"
-    },
-    {
-      "path": "docs/verification/bench-echo-workload-20261125.md",
-      "claim": "Evidence report: local; raw-container direct-arm decision, exact gates; Q-014 provisions the raw container, Q-011/Q-012 gated on it.",
-      "sha256": "0a4b6556a57b44141d802c79a960f49a0cdef89d16bb097064d90dca5fc8ea49"
-    },
-    {
-      "path": "infra/validation/raw_container.py",
-      "claim": "Q-014 runner: bare Nebius L40S running apps/echo/server.py, records ws://<ip>:8765/echo, teardown verified-empty; freeze/authorize/run modes. Attempt 1 ran live: create accepted, NotEnoughResources after 5m21s, teardown verified empty. [Updated 2026-11-27 by the Phase 2 session.]",
-      "sha256": "2c48476de331a0ea387b6593fc86622863047d3402dc5190c27466d4720b73b0"
-    },
-    {
-      "path": "infra/validation/r7_authorization.py",
-      "claim": "claim() no longer gates on the envelope/allowance dollar amounts (user 2026-11-25): explicit approval is the only cost gate; amounts recorded for accounting.",
-      "sha256": "93410c618865c94b7bf34e4b5777a07d4e953dcbde8a2a7d6b84441bf13163ae"
-    },
-    {
-      "path": "docs/verification/bench-raw-container-attempt1-20261126.md",
-      "claim": "Q-014 attempts 1-2: both real-cloud L40S creates accepted, each scheduled ~5m20s, both NotEnoughResources (retry_type NOTHING); teardowns verified empty; advice shows all L40S variants 0/8 on-demand, H100 8/8 HIGH; advice 'available' is advisory, not a placement guarantee.",
-      "sha256": "1c9f25d822605835a2d97152820c220e4bfec14f672368e628d3b838e1923502"
-    },
-    {
-      "path": "dist/bench-raw-container-20261126/raw-plan-b.json",
-      "claim": "Frozen attempt-2 plan 5c104b5e4e8ce42b2055905e1ac2436e957d47e394a624a4e9212c7cfe0c8d90; claim consumed by the same capacity refusal. Attempt-1 plan 394276d7... (raw-plan.json) consumed the same way.",
-      "sha256": "5cd5830023907c01e57c93404c2b8115b750f09c2ac64df6944827f52f567776"
-    },
-    {
-      "path": "dist/bench-raw-container-20261126/run-b/result.json",
-      "claim": "Attempt-2 fail result with verified-empty cleanup.",
-      "sha256": "27ce7008e00882594981967373a328b5ba0b172035899a01d5da33a98782abee"
-    },
-    {
-      "path": "dist/bench-h100-bake-20261126/image-plan-b.json",
-      "claim": "Frozen H100 bake plan da83b12a95abe8bfd254e143e25767240780c9391e29b0b38f2a3dda822fa8b1 (448 current pins); bake PASSED, retained computeimage-e00fs0w6xxwes1xx06.",
-      "sha256": "84674573babf66413da834dbd93d99efbc60c28fe41dc4e42962d7b5ea5cfc26"
-    },
-    {
-      "path": "dist/bench-raw-container-20261126/raw-plan-keep.json",
-      "claim": "Frozen kept-alive raw H100 container plan efc5501f67196984126eb1bfcbe1bdf4bfd15eaf03e5bca275858e1c4c9bc082; live at ws://89.169.96.190:8765/echo, teardown-only after Phase 1.",
-      "sha256": "e11791525afdff0b9cf59fb67bdd3e8953d0d97ad4ae6660263d53ceef253f62"
-    },
-    {
-      "path": "docs/verification/bench-phase1-20261127.md",
-      "sha256": "2f1655cc8d02b84e1d550a286fcde25619062bc040c145b16475bd96782a44ce",
-      "claim": "Plan-23 Phase 1 overhead result (L40S, Stockholm, in-region client, paired n=100): p50 2.61 ms, p95 29.22, p99 29.13; bimodal 7% ~30 ms step; method and scope status. [Updated 2026-11-27 by the Phase 2 session.]"
-    },
-    {
-      "path": "docs/verification/bench-phase2-20261127.md",
-      "sha256": "62835d6d59841b9a9ede779c383b35166c10c93a2014b045fa7952a674cfd5c4",
-      "claim": "Plan-23 Phase 2 results (L40S, Stockholm): TTFT p50 45.7 direct / 107.9 platform (overhead 62 ms p50, undiagnosed); tokens/s 111.7/110.0; echo recycle p50 8.0 s; vLLM recycle p50 61.3 s (constant, cause unverified); deploy-to-ready 282/268/164 s; incidents."
-    },
-    {
-      "path": "docs/verification/bench-phase2-prep-20261127.md",
-      "sha256": "10d7874a467ec4105a89a86b2bd918d6193d33d05f1059e5b705eb92ab6a4e1c",
-      "claim": "Phase 2 build + two code reviews: Speaches fixture fix, bake prepull_images, bench-recycle/bench-llm/bench-llm-recycle, pkg/loadtest stream_timing + direct_stream_url, raw vLLM mode, launcher lanes phase1/phase2, timeouts (4 h window, 1 h upload)."
-    },
-    {
-      "path": "dist/bench-20261127-p2/delta-vs-run-bench-7.md",
-      "sha256": "e0ec26e846756ab5dc82eb3824c013e9dbad3d9b9f8dd3440b1ab8f55d61aa7a",
-      "claim": "Explicit delta list of the Phase 2 launch vs the last proven run (run-bench-7)."
-    },
-    {
-      "path": "dist/bench-20261127-p2/teardown-all.sh",
-      "sha256": "03531350808b9aefa5eaea4bf7e188fcb819e1454c2c2f19eaac22ed0667d5c7",
-      "claim": "One-command Phase 2 teardown: kept stack (AWS + worker + client), raw vLLM, independent Nebius label check; ALL CLEAR / NOT CLEAR."
-    },
-    {
-      "path": "dist/bench-phase2-20261127/bake-work/result.json",
-      "sha256": "b6a591913f5c0528fd83171234a3cfc2ce98653ab5fb96faaa1f154a493fc3c7",
-      "claim": "Pre-pull L40S bake b PASS: retained computeimage-e00n1kr88svd73pb62 (120 GiB min), vLLM + Speaches pre-pulled by digest, cleanup verified empty."
-    },
-    {
-      "path": "dist/bench-phase2-20261127/hold-sources.sh",
-      "sha256": "3f556e5ff678d20ec716ec5b7ddb5fd785a8fd7c2070fee14dde405a1fcf3b4d",
-      "claim": "Holds the asset pack's pinned load-tool/fixture sources (HEAD versions) during freeze/run so built-source provenance passes; restore verifies hashes."
-    },
-    {
-      "path": "infra/validation/raw_vllm.py",
-      "sha256": "24a3250be253321a3d048dde30cfc305ba7bc74a245f56116863fbaffa237393",
-      "claim": "Raw vLLM baseline: platform's exact command (llm_fixture.py), container profile and one-slot limits, pinned HF weights sha-checked, TLS on 8765, fail-fast health, 129-event smoke check."
-    },
-    {
-      "path": "pkg/loadtest/stream_direct.go",
-      "sha256": "ede95740447877b1b8bfb4dd7b41c1316fa296125c3074db700ec8bce6b3550e",
-      "claim": "SSE counter (first-read events excluded from rate), CompareDirectStream paired TTFT by index on first attempts."
-    },
-    {
-      "path": "docs/plan/24-session-path-and-recycle.md",
-      "claim": "2026-11-27 offline diagnosis of Phase 1/2: estimated TTFT overhead split (admission ~25 ms, worker per-request Serving RPC to the control plane ~12-20 ms, per-session mTLS dial, fence); recycle hypotheses (BaselineToleranceMiB defaults to 0; vLLM runs --enforce-eager; recycle phases recorded but not exported). Estimates, not measurements.",
-      "sha256": "68af3906b5248b5a14da49ed5317ef9de5eabd54568927bc04312ed9648fe0c3"
-    },
-    {
-      "path": "docs/plan/24a-oss-study-livekit-pipecat.md",
-      "claim": "2026-11-27 read-only study of livekit/livekit e3aeda5, livekit/agents d49f126, livekit/protocol 245a596 (Apache-2.0) and pipecat fed424b (BSD-2): local signed-token checks, per-worker long-lived connections, worker-local admission, forkserver warm pool; outline designs for plan 24 A2 (gateway-signed generation-bound upstream ticket), A3, A4 options, B4 warm-hit rate; Pipecat self-hosted voice app as the Phase 3 workload. No code copied.",
-      "sha256": "b2d0b05e321a29cfad50031312ef71cb3ce2c42e69cc4e841e641ccc9923c833"
-    },
-    {
-      "path": "docs/verification/plan24-a1-b1-instrumentation-20261127.md",
-      "claim": "2026-11-27 local: plan 24 A1/B1 instrumentation built; gates and exit codes; the agent ICE test failure is unrelated to this work (echo source/spec drift, files unchanged since c87ee80); zero baseline tolerance and the 2.5 s gateway probe tick found in code.",
-      "sha256": "da1343e6536aa30064150fee60a17e16e97ecb1d242b9166c24bae02a9b761f5"
-    },
-    {
-      "path": "docs/verification/plan24-b2-baseline-tolerance-20261127.md",
-      "claim": "2026-11-27 local: plan 24 B2 built - provisional 64 MiB default tolerance for GPU replicas, compute-process release check, recorded residue; gates and exit codes; pkg/agent failures are only the pre-existing echo drift (package passes with the drift check bypassed).",
-      "sha256": "d2b55f95114d0a023efde19396f90c5c0c286cf94c2556345f400b2ee6b828da"
-    },
-    {
-      "path": "docs/verification/plan24-a3-ingress-pool-20261127.md",
-      "claim": "2026-11-27 local: plan 24 A3 built - pooled warmed ingress transports per epoch identity, no TLS session cache (resumption crossed epoch rotation), 250 ms probe tick; gateway metric shows reuse; Pg suite job plan24-a3-pg settled, only failure pre-existing (fixture lacks migration 0073).",
-      "sha256": "5b11a56e6914ebadcb0f9a07224466352a69f2e0e3d789d4cb704d0abd864563"
-    },
-    {
-      "path": "docs/verification/plan24-a4-admission-roundtrips-20261127.md",
-      "claim": "2026-11-27 local: plan 24 A4 built - warm granted admission 19 -> 6 round trips (traced), serving-spec cache, pipelined admit with unchanged statements/locks; Pg suite passes except the pre-existing 0073 fixture gap.",
-      "sha256": "e6da025d482a4a56d53c036bd3b99d2e2adea021e94ff589c3ac245a38a076b0"
-    },
-    {
-      "path": "docs/adr/0117-worker-local-serving-check.md",
-      "claim": "2026-11-27 PROPOSED ADR-117 for plan 24 A2: worker-local serving set with fail-closed rules and a rollout flag; the signed upstream ticket is rejected while the gateway is the admitter; bounded staleness of one reconcile tick, only for sessions admitted before a directory-initiated drain.",
-      "sha256": "4191c3c579c9bd3aee70d7a03ca055195cdba80060bac213dd684f9877c2d59b"
-    },
-    {
       "path": "docs/plan/25-production-admission.md",
       "claim": "2026-11-27 PROPOSED plan 25: production admission targets P1-P8, failure modes from code facts, design D1-D6 (versioned PL/pgSQL function with server-side checks and per-statement snapshots, DB timeouts, liveness pool and shedding, per-app poller, hot-row hygiene, non-burstable DB), proof tests C1-C4/F1-F5/L1-L2, ordered work items.",
-      "sha256": "cd28291d97ca2d468d1f97704fdf97b9debb6a0056b3b987e372f3fd9658293c",
+      "sha256": "2cfa8da8f493455d4e69d2237e1f8ced742f5aa133ba57b975eb4479990d99c7",
       "note": " [Updated 2026-11-29: D2 time limits and D3 circuit breaker built locally.]"
-    },
-    {
-      "path": "docs/verification/plan25-harness-baseline-20261127.md",
-      "claim": "2026-11-27 local: plan 25 harness (C2/L1/F5) built and run against today's admission; P1/P2 hold; convoy bug (SKIP LOCKED all-locked treated as no capacity + strict FIFO behind 100 ms polls) measured; quota cap ~170/s; P6 violated; P4 held locally.",
-      "sha256": "bb6857565957cf50db8b46b665dede5be335f9ae022720b459e6a60b4c9dc8c4"
-    },
-    {
-      "path": "docs/verification/plan25-d0-convoy-fix-20261127.md",
-      "claim": "2026-11-27 local: plan 25 D0 convoy fix built; RED/GREEN unit tests; harness before/after; convoy gone, P1/P2 hold; two acceptance gates honestly not met (D4, D1); open pre-existing Release fenced anomaly.",
-      "sha256": "ff949c57190b53805fbd4d7a6dd2cf703eabf62bd1715030c52e9bc50c4819c7"
-    },
-    {
-      "path": "docs/verification/plan24-a2-local-serving-set-20261127.md",
-      "claim": "2026-11-27 local: plan 24 A2 (ADR-117) built behind --serving-check, default directory; unit + real-agent PG tests for rules 1-6, recycle, retirement, stall, restart; retire red run 3/3; suites pass except the known 0073 fixture.",
-      "sha256": "b84121cd6cf25b069b2925fc6289ed0775094affb41c057ec819f92a7224990a"
-    },
-    {
-      "path": "docs/verification/bench-phase2b-20261128.md",
-      "sha256": "a781cde710df178b11ec95abe546905496f29e2d03771e81e4a05844afe74ac4",
-      "claim": "2026-11-28 Phase 2b real-cloud L40S A/B (serving_check directory vs local): paired TTFT overhead p50 15.8 ms vs 0.29 ms (Phase 2 60.6 ms); recycle +2.5-4 s regression in device_baseline; all resources torn down and verified empty."
-    },
-    {
-      "path": "docs/plan/26-developer-journey.md",
-      "claim": "MVP ordering and developer journey. J7 steps 5–8 and J9 are open, J8 deferred. M3 includes locally verified ADR-120 gateway discovery.",
-      "sha256": "3c8a60f36077609100656b3a338bb57e1a637f640c0b61a814ac13dffb7a6691",
-      "note": " [Updated 2026-11-29: user decisions, pending items built, ADR-121.]"
-    },
-    {
-      "path": "docs/verification/plan26-j1-installer-20261128.md",
-      "claim": "2026-11-28 local: installer + upgrade + release origin; tests and macOS/Linux arm64 end to end.",
-      "sha256": "6be38b1162382321b962b49a9f46d0406fc0ba61ba21dc36e9b615f77c515668"
-    },
-    {
-      "path": "docs/plan/18-platform-blueprint.md",
-      "claim": "2026-11-28: CORE-03f and STAGE-02 checked from hosted evidence; hosted slices for CORE-06c, CORE-05d, OPS-09, OPS-06, PROV-08, STAGE-03 progress; CLI-03 J1 slice.",
-      "sha256": "d607512ad785fd732dc12327ecc15df16566e69d15990f09ccab5a16b72b2dd5",
-      "note": " [Updated 2026-11-29: ADR-119 accepted.]"
-    },
-    {
-      "path": "docs/verification/plan26-j2-no-flags-20261128.md",
-      "claim": "2026-11-28 local: J2 remembered origin/org and project defaults; unit + runClient tests, full package -race pass.",
-      "sha256": "2a1d308d484797a4d4857dc145520ec7a01d11d781d542794b9ea8af96f226c8"
-    },
-    {
-      "path": "docs/verification/plan26-j3a-deploy-20261128.md",
-      "claim": "2026-11-28 local: J3a sema-app deploy; 10 flow tests + real API/PostgreSQL test; full package -race pass.",
-      "sha256": "a7010b84b9393e77a02a1f2bbcefbff4b9de9c8af9547937a4a71e035aebd5cc"
-    },
-    {
-      "path": "docs/verification/plan26-j3b-platform-registry-20261128.md",
-      "claim": "2026-11-28 local: J3b/ADR-118 built; appregistry, PostgreSQL API, real Docker push e2e, Terraform offline tests pass; AWS proof pending J8.",
-      "sha256": "75ab1ca7c5218a8f1d507f24767c93520f80b2d83429bcf65cd8a83314b5440a"
-    },
-    {
-      "path": "docs/adr/0118-platform-registry-push.md",
-      "claim": "ADR-118 accepted 2026-11-28 and built locally (J3b).",
-      "sha256": "e5d0b9f64945b05bc709ead3c51b20fdd0bb953b7cd11e55483d37bc55740836",
-      "note": " [Updated 2026-11-29: 100 GiB soft storage cap built.]"
-    },
-    {
-      "path": "docs/verification/plan26-j3c-app-delete-20261128.md",
-      "claim": "2026-11-28 local: J3c org app delete; PostgreSQL lifecycle, API route + repository removal, CLI tests pass; one pre-existing appdir failure reproduced on e75c4fc.",
-      "sha256": "77102402507cb13f1a71f24a0c61bb3482b09afa0ea06a1e8dd51af1b403017d"
-    },
-    {
-      "path": "docs/verification/plan26-j4-starters-20261128.md",
-      "claim": "2026-11-28 local: J4 starters, sema-app run, weights pinning; real Docker round trip; pkg/agent failures are the pre-existing echo drift only.",
-      "sha256": "d0dbf0a3e59321fee507cf6d78abf91f226a3156dad052485d3bfa440661a709"
-    },
-    {
-      "path": "docs/verification/plan26-j5-connect-20261128.md",
-      "claim": "2026-11-28 local: J5 sema-app connect; fake-gateway tests and a real durable gateway on PostgreSQL pass; keys revoked.",
-      "sha256": "bd88fef3f32f7b367a970dac685ba5a4d5774ea346e298859cde0674a64d8fca"
-    },
-    {
-      "path": "docs/verification/plan26-j6-quickstart-20261128.md",
-      "claim": "2026-11-28 local: J6 quickstart drift guard + end-to-end (15 commands, installed CLI, real API/PG/registry/gateway, stand-in worker) pass; earlier failed attempts recorded.",
-      "sha256": "9b31bb76e6ddab9584e02f1062875ec54f6e5f61fa9fce57534789b78ee319a0"
-    },
-    {
-      "path": "docs/verification/plan26-j7-prep-20261129.md",
-      "claim": "2026-11-29 local: stack.py rehearse (registry, download origin, rehearsal.env) and the sema-app run busy-8080 fix; install/doctor/init/run/client.sh verified, sign-in steps not.",
-      "sha256": "73f38746ca8cbb7e8796d17ed7cdcab879c61cc5a725738c61725605cf28dbac"
-    },
-    {
-      "path": "docs/verification/plan26-m2-admission-baseline-20261129.md",
-      "claim": "2026-11-29 local: quota waiters keep arrival order (quotaRoom in behindWaiters), 20/20; appdir -race on PG17 pass; per-pass BaselineWait recorded and exposed.",
-      "sha256": "7f598ab296a2dc29a6df3e2fa6fca2c96b2fc47c9a3ffe4cf13d901adfca0dd0"
-    },
-    {
-      "path": "docs/verification/plan26-m2-worker-kill-analysis-20261129.md",
-      "claim": "2026-11-29: Q-008 worker-kill analysis (both saved runs: losses admitted to the victim after the kill request, cut together) and the user-approved RS-01 judgement; 5 harness tests pass.",
-      "sha256": "afd1e19e12b4ab05e6e264b188f6ee90211924f1941ad0539c877de82c479150"
-    },
-    {
-      "path": "docs/verification/plan25-d3-overload-20261129.md",
-      "claim": "2026-11-29 local: plan 25 D3 built; F5 enforced pass (p99 43 ms, flat ~2.7k tx/s); FOR KEY SHARE ends renewal starvation and L1 self-fencing seen on HEAD; limiter costs no throughput (K=8 vs 10).",
-      "sha256": "61a8ec7a500514f0552a3a3ceaa6ae86524ca120acdf4c76d7b593fe93e2546b"
-    },
-    {
-      "path": "docs/verification/plan26-m3-kms-secrets-20261129.md",
-      "claim": "2026-11-29 local: KMS envelope secret versions (fake KMS enforcing context), API + delivery + staging boot plumbing, terraform validate; no real KMS call.",
-      "sha256": "c1c12d07f517d3e370c76a9f65c7319339ca5c3f6cc89df9046133dc79a6a1df"
-    },
-    {
-      "path": "docs/adr/0119-kms-envelope-secret-versions.md",
-      "claim": "ADR-119 proposed 2026-11-29: KMS envelope encryption for organization secret versions.",
-      "sha256": "b981b106e7b434e171ab3c2fc2094e0349fc555bdd0b1d146a2ad0a48216c173",
-      "note": " [Updated 2026-11-29: accepted by the user.]"
     },
     {
       "path": "docs/plan/27-private-worker-networking.md",
       "note": "Plan 27 option B accepted. API supplies gateway link addresses on epoch join. Nebius inventory, destination allowlist and hosted private-worker proof remain open.",
-      "sha256": "b9643e7019f1543a98493cf0bab63d96bf6cb4d18082d819292035323c30f082"
-    },
-    {
-      "path": "docs/adr/0120-worker-dial-out-link.md",
-      "note": "Accepted worker link transport contract with local library, command wiring and API gateway discovery.",
-      "sha256": "b73e8ca01aea6271e919fcd2e152bfff51531d751307cd2c27faf6e791f67a46"
-    },
-    {
-      "path": "docs/adr/0121-app-incarnation-id.md",
-      "note": "Accepted ADR-121. App identity, retired credentials and secret erasure, predecessor history boundaries, and incarnation-fenced repository cleanup.",
-      "sha256": "608fe3b68ec5871180b79e9bdf2399178313782e3a217bc9cde1e227325ee84c"
-    },
-    {
-      "path": "docs/verification/adr120-worker-link-core-20261129.md",
-      "note": "Local worker-link and gateway discovery proof: race checks for epoch rotation and draining, compiled Docker dial/link lifecycle with discovered addresses and closed worker ingress.",
-      "sha256": "0b4c8af23612cd67506de8b86dab200401129cea2b0dd9247a40dccebc7c2fb3"
-    },
-    {
-      "path": "docs/verification/plan26-pending-items-20261129.md",
-      "note": "Local Plan 26 work, ADR-121 review, full PostgreSQL Go gate, and links to the later ADR-120 gateway discovery proof.",
-      "sha256": "5e9cebf631b898aad265834366e650b6b000c4dc8df74cdeaf85c2e6faefa065"
+      "sha256": "4813ba10091ac9cf050b021919344599a19ae63d57251a4830085caeb961e584"
     },
     {
       "path": "docs/plan/28-deployment-recycle-economics.md",
       "claim": "Plan 28 campaign gates with verified local admission/rollout, authenticated local faults, a matched TTFT sample minimum and offline RDS receipt validation.",
-      "sha256": "ccb172d6bc490c2bb98cfe93e462648d45aa7b72a15c5207e79f4a646fc57cb6"
-    },
-    {
-      "path": "docs/verification/plan28-measurements-20261129.md",
-      "note": "Local Plan 28 measurement foundations: installed CLI traces, compiled worker release reports, epoch/generation fencing and offline successful-minute economics. Optimization and paid proof remain open.",
-      "sha256": "e09eb1ea8660c8d79b216bb61b003ae0787e0d81c84e2785dc635e6fd7d51f3a"
-    },
-    {
-      "path": "docs/adr/0122-public-artifact-import.md",
-      "note": "Public import trust boundary, durable job API and CLI contract; selected local rehearsal passed, hosted qualification remains open.",
-      "sha256": "fa2893ccecb64db1f4ae44e21b3cfcca9260738ba5adb24f32e103cc3c8a2339"
-    },
-    {
-      "path": "docs/verification/plan28-public-import-20261129.md",
-      "note": "Plan 28 public import local core; customer API and hosted qualification remain open.",
-      "sha256": "fce6f1ad9eaacf40acc7894365158cb55a3ee77e69898dae79d59c8d6e0959f9"
-    },
-    {
-      "path": "docs/verification/plan28-cli-delivery-20261129.md",
-      "note": "Local CLI source/import flow and ordinary-upload cross-manifest blob reuse; hosted performance and broad rehearsal remain open.",
-      "sha256": "aebafd1953063cafa2c782140f043e5c183d7813a39c57a874948c489123e425"
-    },
-    {
-      "path": "docs/verification/plan28-retention-20261129.md",
-      "note": "Bounded metadata/redundant-chunk retention; artifact races/vet and expanded operator PostgreSQL rehearsal R4a199 passed. No orphan/shared-blob deletion guarantee.",
-      "sha256": "9929b4319887372939d57f323047377fccd9fad1dd8924f43242f1b80a34ba74"
-    },
-    {
-      "path": "docs/verification/plan28-recycle-inspection-20261129.md",
-      "note": "Plan 28 R2 CPU comparison and source identities; actual Docker/GPU timing remains open.",
-      "sha256": "ed9c2857118f9d65e79c3933bab47fb315c66e836fdc05c5ab267012f597ac86"
-    },
-    {
-      "path": "docs/verification/plan28-recycle-inspection-20261129.json",
-      "note": "Plan 28 R2 CPU comparison and source identities; actual Docker/GPU timing remains open.",
-      "sha256": "35efb7f2240f6fc7a6e4fdb1221308d8c7985d09e32c6cb7a83e047dd2cb7152"
-    },
-    {
-      "path": "docs/verification/plan28-capacity-controls-20261129.md",
-      "note": "Plan 28 explicit arrival/paired warm-floor controls and offline cost/wait contract. CPU/Go/Python validation only; actual collection and measurements remain open.",
-      "sha256": "230ff052b21d108ac4e5031920c83726e4d5606fcfe4b8905274123c87d7ba06"
-    },
-    {
-      "path": "docs/verification/plan28-capacity-controls-20261129.json",
-      "note": "Plan 28 explicit arrival/paired warm-floor controls and offline cost/wait contract. CPU/Go/Python validation only; actual collection and measurements remain open.",
-      "sha256": "e4e0d5bf5bb9cf6031af920140588361e9071e6ff9747e13c8430a924387202d"
-    },
-    {
-      "path": "docs/adr/0123-capacity-observation-boundary.md",
-      "note": "Plan 28 read-only operator capacity snapshot, control/native-digest binding and clock-bounded generation readiness. CPU/API fixtures pass; real PostgreSQL and lifecycle qualification pending; full warm-hit eligibility remains unknown.",
-      "sha256": "00c265eff835f5540f34c64f8f2aab61199814cf2ccdbe5a1e070089701db09b"
-    },
-    {
-      "path": "docs/verification/plan28-capacity-collector-20261130.md",
-      "note": "Operator gate ojvtVk passed real PostgreSQL collector, 98 selected Go cases, 56 loadtest cases and 89 Python checks with matching source hashes and cleanup. Preparing actual Docker lifecycle capture next.",
-      "sha256": "5dd86de153a19412be66cd3ff6314e1bb3fe180b8817519c8d265e8f12670aa5"
-    },
-    {
-      "path": "docs/verification/plan28-capacity-collector-20261130.json",
-      "note": "Operator gate ojvtVk passed real PostgreSQL collector, 98 selected Go cases, 56 loadtest cases and 89 Python checks with matching source hashes and cleanup. Preparing actual Docker lifecycle capture next.",
-      "sha256": "2b2c96f1f35608511f7d23a9e813debf70e768f3e483e87017eac7e6132a1949"
-    },
-    {
-      "path": "docs/verification/plan28-prepared-capacity-20261130.md",
-      "note": "IArW0z passed actual CPU Docker/MinIO lifecycle and generation-bound capture; 800 sources matched, 98 Go/56 loadtest/95 Python checks, owned-resource cleanup and settlement confirmed. Full warm eligibility/GPU/hosted claims remain open.",
-      "sha256": "5cd80f02586a59e9a7f596260512cd81e8d7b48be5ea6c45fbcacf8280133424"
-    },
-    {
-      "path": "docs/verification/plan28-prepared-capacity-20261130.json",
-      "note": "IArW0z passed actual CPU Docker/MinIO lifecycle and generation-bound capture; 800 sources matched, 98 Go/56 loadtest/95 Python checks, owned-resource cleanup and settlement confirmed. Full warm eligibility/GPU/hosted claims remain open.",
-      "sha256": "9ffe8b0b2bce54b78e84019c8f01f3bef3980878ec778bd97794f24864ba155d"
-    },
-    {
-      "path": "docs/verification/disk-prune-20261130.json",
-      "note": "User-authorized disk recovery: 40 byte-identical COW artifact consolidations and 3 stopped private test databases; 8.83 GiB measured free-space increase, full hash/mode/mtime verification; runner storage fix and failure scope.",
-      "sha256": "f289effcf1299ffd6fe1b3b3242cc3e857fa0505516c3be0ea2b9aec68fbb0de"
-    },
-    {
-      "path": "docs/verification/plan28-cost-inventory-20261130.md",
-      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
-      "sha256": "5ef54e9afc389194b700c9f10c60b397b04c8b454ec65b5cc822e24eac6b02e5"
-    },
-    {
-      "path": "docs/verification/plan28-cost-inventory-20261130.json",
-      "note": "Plan 28 offline 12-category quote/meter compiler and 13-row nonexecutable campaign draft; 118 Python checks passed. Actual pricing, full meters/dispatcher and hosted freeze remain open.",
-      "sha256": "531c31f73069bcad3483c964dca9f39ec7b04a76f4c67c8acaf3844e557cb34c"
+      "sha256": "5e976294a3d8bf5b7c2e0d19bbcaead4bbed0c36351a624f9e00e047555ff367"
     },
     {
       "path": "docs/plan/28-campaign-draft-20261130.json",
       "note": "Combined draft with prepared CPU, load rehearsal and staging workload bindings. Launch readiness remains false. Product/security local rehearsal command added; hosted results remain unset.",
-      "sha256": "a366a5f64de0117b61354f5a82678f608d27178f9b42d589d44d779ec576827a"
+      "sha256": "188d8768c527484988e0efd31ab59ec94299c86d60f46f74402e375fd0ae449b"
     },
     {
       "path": "docs/verification/plan28-phase2b-source-delta-20261130.md",
@@ -577,91 +227,6 @@
       "sha256": "29abf813aa692e60f90d3986a62ebf6aeea503ab6f0075e81f7b820fe33f8171"
     },
     {
-      "path": "docs/verification/plan28-campaign-rehearsal-20261130.md",
-      "note": "Agent-run Oi7Qo3 prepared CPU campaign evidence, pinned session lineage, report digest and cleanup. 392 broader local tests passed.",
-      "sha256": "5edb517e25b8f82f16d10d1e95fd4e2d86d2046652e676a169fe7e8669bbbeb5"
-    },
-    {
-      "path": "docs/verification/plan28-staging-slice-20261130.md",
-      "note": "Seven pinned load/fault workloads and scoped receipt criteria, frozen simulated packet, 474 Python checks, and real prepared CPU gate 9auG0c with 806 source hashes and verified cleanup.",
-      "sha256": "f3add7dc9b0dcbccb41cbbeb8c66bdd7ed5d49bd1d52fdf9eaec8286855eec61"
-    },
-    {
-      "path": "docs/verification/plan28-admission-rollout-20261130.md",
-      "note": "Run ZSJyTS local admission, two-transition WebSocket continuity, 811 source pins, client overload behavior and offline RDS validation.",
-      "sha256": "35979c6e4978bd4a4e8a07329f4669f5a248e9a1b8df260437103e35f4c9da9f"
-    },
-    {
-      "path": "docs/verification/plan28-product-security-20261130.md",
-      "claim": "Run GMQxot passed scoped installed CLI/Console, lifecycle and security tests with 904 source identities and confirmed cleanup.",
-      "sha256": "8cd34b0e018604099c7fbeed561ba8edbc54b121e4d5868564c9fcd4d633f55f"
-    },
-    {
-      "path": "docs/verification/plan28-delivery-rehearsal-20261130.md",
-      "claim": "bmSRGW passed four scoped local delivery checks with matched sources and cleanup; the correlated deploy-to-useful claim remains blocked.",
-      "sha256": "e04d66354ca7b3e26c2d46c6b6b9440011e2d6229cc99ebf1411b4f3c06a600f"
-    },
-    {
-      "path": "docs/verification/plan28-lifecycle-rehearsal-20261130.md",
-      "claim": "LwKz71 prepared CPU receipt recorded one useful WebSocket Echo, same-replica recycle, accepted CPU release, readiness lineage and exactly one billed row; stable source and verified cleanup.",
-      "sha256": "0c0beabdf97a8b4ea350db7ed49168802ffff6a8f651b81cee83b4c334b8db53"
-    },
-    {
-      "path": "docs/verification/plan28-local-candidate-delta-20261130.json",
-      "claim": "Exact local committed candidate delta from the verified Phase 2b baseline, including all 815 matched prepared rehearsal source pins; hosted freeze remains open.",
-      "sha256": "a7df8ed6a76016f57e67fa490f70c4c7ed6d5bb71bc1d6e07e455907778444be"
-    },
-    {
-      "path": "docs/verification/plan28-deploy-timing-20261130.md",
-      "claim": "CKkX8k proves one cached-image/local-weights deploy through its delayed first useful response and one separately recorded failed upload; verified cleanup and matched source.",
-      "sha256": "0693a283925d6aa667869680e85734262babc5d40cfc258fbbf7903065af5a31"
-    },
-    {
-      "path": "docs/verification/plan28-delivery-cohorts-20261130.md",
-      "claim": "9PIvSI verified initial local build/publish and both redeploy cohorts through useful output, actual accepted weight bytes and owned cleanup. Hosted qualification and paid freeze remain open.",
-      "sha256": "cb5b72e98267ce0c29170511cd905fa936aabfe1457465a6efafd05e79399aea"
-    },
-    {
-      "path": "docs/verification/plan28-session-comparison-20261130.md",
-      "claim": "6ELhTp passed 100 measured direct and platform WebSocket sessions per dial/link arm, 105 matched usage rows each, same release pins, closed link ingress and independent cleanup.",
-      "sha256": "79ea3e636f08ff9c2e39787b7ee6b1ce9b4d3031b4141c93a58c01bf6ec7cef0"
-    },
-    {
-      "path": "docs/verification/plan28-sse-comparison-20261130.md",
-      "claim": "5YXwHP passed local compiled Docker SSE in both modes with 100 measured streams per arm, exact event and streaming-interval checks, usage reconciliation and cleanup.",
-      "sha256": "66c10d200700627e0fdeafcdbf2a1adc296977bde72d8d8345e52ca6ac522ad2"
-    },
-    {
-      "path": "docs/verification/plan28-worker-path-faults-20261130.md",
-      "claim": "0XB0Dx passed bounded local orderly gateway restart and worker SIGKILL in both modes with exact usage and explicit fixture-owned outer cleanup; broader fault and paid gates remain open.",
-      "sha256": "80d4424cc03fe79290b38232ef9dacc2b7df6f46b98dc19cb99744ea5d9b4f11"
-    },
-    {
-      "path": "docs/verification/plan28-gateway-crash-20261130.md",
-      "claim": "u4pwXm passed real local gateway subprocess SIGKILL in both modes, renewal-capped gateway_lost usage, generation restart and exact cleanup. Final Python style checks and receipt revalidation passed; hosted fault gates remain open.",
-      "sha256": "a87c9f1cf17606939ffd91e558f8992d1ba2ee0688446fa1062136b4fe7fac15"
-    },
-    {
-      "path": "docs/verification/plan28-controller-restart-20261201.md",
-      "claim": "QlfnlV passed local controller SIGKILL continuity, stale-owner fencing, current-owner confirmed release and exact process cleanup in both modes. All 823 sources matched; hosted gates remain open.",
-      "sha256": "78a0773c527eedf56f98aa720e05266578516116142cba47a886dde014da3d71"
-    },
-    {
-      "path": "docs/verification/plan28-rs01-load-20261201.md",
-      "claim": "NWPVqS passed the bounded local compiled-CLI RS-01 counterpart in both modes: explicit victim losses only, clean post-stop requests, exact usage and cleanup. Hosted results remain open.",
-      "sha256": "de57bc56a97a94d45bc7a33ba628d1ffb920ce9d816e2a1c09c47427f4532bfb"
-    },
-    {
-      "path": "docs/verification/plan28-database-failover-20261201.md",
-      "claim": "y80N3b passed bounded local synchronous standby promotion, stable live ownership, outage admission refusal, exact usage and current-owner release in both modes. Hosted results remain open.",
-      "sha256": "bea4fcb68bf6b2995a1bf7a6246d68f9c9d7a395a1fdf5c239d9ab18547e2e11"
-    },
-    {
-      "path": "docs/verification/plan28-authenticated-faults-20261201.md",
-      "claim": "Run 20261201-1356-9242 passed signed-in worker kill, local PostgreSQL restart, 80 usage joins, verified release and empty teardown after correcting lost-replica cleanup accounting.",
-      "sha256": "5f0977bb2f6b4067a6099955a0a26423b3a938e807e0641c08d65009a5136d59"
-    },
-    {
       "path": "docs/verification/plan28-q009-inventory-20261201.md",
       "claim": "Scoped inventory and separately approved public-rule/controller-membership removal, live preconditions/readback, retained grant and remaining worker/egress scope.",
       "sha256": "f71d5cb1ecdba71c0b9a620b2d333e16c7a09afd1cea84a76649367d196fcba8"
@@ -672,34 +237,74 @@
       "sha256": "47eed6a7003b103b8844ee4b9e55899df7038446d47f1a3c9130db50b9c6dc5b"
     },
     {
-      "path": "docs/verification/plan28-campaign-adapters-20261201.md",
-      "claim": "Local sequential slices and native model adapters/soak, bounded recycle capture, 461 offline checks and precise hosted limitations.",
-      "sha256": "5a48f0da1e1bb74518896e89366658ac3220a6ce3b3489500642427aa6130790"
+      "path": "docs/verification/plan28-combined-local-20261201.md",
+      "claim": "Fixed-source three-slice local CPU campaign, bounded private backend, exact source identities and verified owned cleanup; hosted and capacity integration remain open.",
+      "sha256": "036fb503c7819c9fdf13a2c58b4c050d4554c8a63a67530d14d01a2df04bc408"
     },
     {
-      "path": "docs/verification/plan28-closeout-topology-20261201.md",
-      "claim": "Native closeout, separate waiting qualification and explicit two-worker topology; 545 local/simulated checks, one optional skip; hosted execution remains open.",
-      "sha256": "0f98e91d01b0ac293f930bbcd40bff5e20c4398ddd2733a71a25600efc93cb97"
+      "path": "docs/verification/plan28-combined-local-20261201.json",
+      "claim": "Fixed-source three-slice local CPU campaign, bounded private backend, exact source identities and verified owned cleanup; hosted and capacity integration remain open.",
+      "sha256": "f6e17728ece64bb1fae3c5a24be2359ed0418b30c9c70fc8489c44896ad1492d"
     },
     {
-      "path": "docs/verification/plan28-closeout-topology-20261201.json",
-      "claim": "Native closeout, separate waiting qualification and explicit two-worker topology; 545 local/simulated checks, one optional skip; hosted execution remains open.",
-      "sha256": "a52cd12f586374662565d643db75d40e73c4d6c97dc2954025efeea199825a27"
+      "path": "docs/verification/plan28-dispatch-inventory-20261201.md",
+      "claim": "Native combined dispatch and scoped independent inventory implemented and simulated; no hosted/GPU qualification, full inventory or paid approval.",
+      "sha256": "90f2338554aeedad76c94bfb925659a435c6559eddced7a58db8a872f42fdd98"
     },
     {
-      "path": "docs/verification/plan28-capacity-execution-20261201.md",
-      "claim": "Local four-arm CPU capacity execution passed; exact usage/readiness/release, source pins, cleanup and failed-attempt scope.",
-      "sha256": "fee1e33636ac74e6df026c5675e08ec017917c26e0e15f9000b0f700da803a9a"
+      "path": "docs/verification/plan28-dispatch-inventory-20261201.json",
+      "claim": "Native combined dispatch and scoped independent inventory implemented and simulated; no hosted/GPU qualification, full inventory or paid approval.",
+      "sha256": "df09ed70bdd69dd68bb169b59c7b7c5ae2602b4524970b9c03ef9cf88ac3cb56"
     },
     {
-      "path": "docs/verification/plan28-capacity-execution-20261201.json",
-      "claim": "Hash index and bounded local capacity receipt; no economic/GPU/hosted qualification.",
-      "sha256": "484558f6f5d5a5a85fc2344ccf837a3d6602f101996467b46c94423eac7c062f"
+      "path": "docs/verification/plan28-private-prep-20261202.md",
+      "claim": "Local private profile, real Docker isolation, bootstrap/policy and offline Terraform checks; hosted proof and paid freeze remain open.",
+      "sha256": "df144b97626fba9812eeaf585d8b1cc12adba697cdda7780cecfc37aa79a556e"
     },
     {
-      "path": "docs/verification/disk-prune-cow-20261201.json",
-      "claim": "41 byte-identical APFS artifact consolidations, zero removals, measured0.92GiB recovery.",
-      "sha256": "c598dcd7e7b4d31d27210d8cbf85d2cf27f7326bb19541fd44bf216364785706"
+      "path": "docs/verification/plan28-private-prep-20261202.json",
+      "claim": "Local private profile, real Docker isolation, bootstrap/policy and offline Terraform checks; hosted proof and paid freeze remain open.",
+      "sha256": "b16aea0b24d5a526f1d15b34df7d88664c46c8566e29a04c739281a419a99268"
+    },
+    {
+      "path": "docs/verification/plan25-d4-idle-20261202.md",
+      "claim": "Local PostgreSQL17 D4 full120s storm, latency/invariants and role idle timeout proof; exact L1 ratios and limits; no hosted qualification.",
+      "sha256": "c8ff1f6b0cede24fb8c6f12d104119e6cbdd58ade468d5a52d7898f2fa2f1b8b"
+    },
+    {
+      "path": "docs/verification/plan25-d4-idle-20261202.json",
+      "claim": "Local PostgreSQL17 D4 full120s storm, latency/invariants and role idle timeout proof; exact L1 ratios and limits; no hosted qualification.",
+      "sha256": "8cb2a13dd94f1ea089afffcd89e1e5182c99d47d456a5965e31336756eab55cd"
+    },
+    {
+      "path": "docs/verification/plan28-retained-details-20261202.md",
+      "claim": "Local native declared inventory implementation and simulated pagination/error/closeout checks; no live inventory or full coverage.",
+      "sha256": "8ee181031254e30e0e55330e7f0b2589c6c91efd1b1a7248a08b45e903cce608"
+    },
+    {
+      "path": "docs/verification/plan28-retained-details-20261202.json",
+      "claim": "Local native declared inventory implementation and simulated pagination/error/closeout checks; no live inventory or full coverage.",
+      "sha256": "c96788459877bd7327fd50cb0247d624457bb03212b7411d8307a608a9b692de"
+    },
+    {
+      "path": "docs/context/HANDOVER_DETAIL_20261202.json",
+      "claim": "Complete credential-free curated context before handover compaction, including all earlier evidence references and environment history. Not a transcript.",
+      "sha256": "519d9631ccd81c8e49c2e2e07c09d05b32c35db63a5aaca7e195b92d768e387c"
+    },
+    {
+      "path": "docs/verification/plan28-native-candidate-20261202.md",
+      "sha256": "2a5255f9617900da538c19f43861553620c70850e605b22056944d533986602b",
+      "note": "Local release, bounded CPU/GPU windows and closeout, staged RDS/idle/ECR/verified-content delivery adapters, candidate source delta and proposals."
+    },
+    {
+      "path": "docs/verification/live-cli-console-run.md",
+      "sha256": "b99de3caa37c66ee3962e6b739c557bcb52dce0c86740d0d65c59582c033bab7",
+      "note": "Hosted backend and same-app CLI/console acceptance and freeze preparation."
+    },
+    {
+      "path": "infra/terraform/delivery/README.md",
+      "sha256": "78053ba5637198ad5b4816b7a6c54a1b721954294cd69ab90e6a2040c4c64d59",
+      "note": "AWS delivery and local runtime audit implementation and validation."
     }
   ]
 }

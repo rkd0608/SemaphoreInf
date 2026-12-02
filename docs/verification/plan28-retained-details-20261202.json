@@ -1,0 +1,10 @@
+{
+  "scope": "Local simulated declared-resource inventory; no live calls",
+  "snapshot_after_tests": {
+    "infra/localstack/retained_details.py": "9a2bd1f72296239ebe669dc071da7496746026da53fe8a3ceb558ca2f4f1fc07",
+    "infra/localstack/retained_inventory.py": "86f593d862fd3ca980f5e305f1ce11988616394a969fb28e602a956110243b1a",
+    "infra/localstack/tests/test_retained_details.py": "431c32b0ede62f10e4a89d4391036ee61cef05dd360c394910981737086ffc03",
+    "infra/terraform/staging/inventory.tf": "9e1e900e13937bd98d18a4291c24e5e5a34d68665b1c4b4898b4bba7c8b001f2",
+    "/private/tmp/p28-all-case-prep-20261201/retained-details-tests.log": "296ddbf64f1afbd65c735786219439ee96e6e89f18602cc845b075013bf05559"
+  }
+}

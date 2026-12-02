@@ -209,6 +209,7 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const routes: [string, RegExp, Handler][] = [
     ...consoleRoutes,
     ["GET", /^\/v1\/auth\/session$/, () => state.identity],
+    ["GET", /^\/v1\/auth\/providers$/, () => ({ providers: ["email", "github", "google"], signup: true })],
     ["POST", /^\/v1\/auth\/logout$/, () => null],
     ["GET", /^\/v1\/orgs$/, () => state.orgs],
     ["PATCH", new RegExp(`^${O}$`), (m, body) => {

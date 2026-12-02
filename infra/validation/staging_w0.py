@@ -81,6 +81,11 @@ def validate(
     if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
         raise ValueError("a frozen W0 or suite packet is required")
     suite = plan["kind"] == "aws-staging-suite"
+    if "plan28_dispatch" in plan:
+        sys.path.insert(0, str(ROOT / "infra/localstack"))
+        from plan28_dispatch import validate_dispatch
+
+        validate_dispatch(plan)
     prefix, window = KINDS[plan["kind"]]
     config = plan["inputs"]
     if not re.fullmatch(rf"{prefix}-[a-z0-9-]{{2,27}}", config["run_id"]):
@@ -92,6 +97,11 @@ def validate(
     ):
         raise ValueError("Terraform identity and window must match the packet")
     tf = config["terraform"]
+    if "capacity_wakeups" in config and type(config["capacity_wakeups"]) is not bool:
+        raise ValueError("capacity_wakeups must be boolean")
+    private_workers = (config.get("nebius") or {}).get("private", False)
+    if bool(tf.get("worker_links")) != bool(private_workers):
+        raise ValueError("Terraform gateway links must match the private worker profile")
     capacity = config["capacity"]
     if bool(capacity.get("nebius_gpu")) != bool((config.get("nebius") or {}).get("gpu")):
         raise ValueError("Nebius GPU profile and capacity mode must agree")
@@ -164,7 +174,14 @@ def validate(
         expected_fixture = "gpu_echo" if capacity.get("nebius_gpu") else "websocket"
         if not suite or not isinstance(cfg, dict) or cfg.get("fixture") != expected_fixture:
             raise ValueError("Capacity fixture must match the frozen suite placement")
-        validate_template(cfg, inputs, capacity["peak_worker_count"], plan["max_wall_clock_s"])
+        # A combined capacity cohort must fit its selected phase, not merely the
+        # larger suite window, before any infrastructure is created.
+        capacity_window = (
+            validate_dispatch(plan)["bench-capacity"]
+            if "plan28_dispatch" in plan
+            else plan["max_wall_clock_s"]
+        )
+        validate_template(cfg, inputs, capacity["peak_worker_count"], capacity_window)
     if set(plan["fixtures"]) != expected_fixtures:
         raise ValueError("W0 requires both fixtures")
     if not re.fullmatch(r"ami-[a-f0-9]{17}", config["terraform"]["relay_ami"]):
@@ -337,7 +354,10 @@ class StagingRun(Run):
         self.artifacts, self.work = artifacts, work
         self.cli = artifacts / plan["files"]["cli"]
         self.oidc_secret = oidc_secret
-        self.origin = f"https://{plan['inputs']['terraform']['api_hostname']}"
+        tf = plan["inputs"]["terraform"]
+        self.origin = f"https://{tf['api_hostname']}"
+        # Browser pages live on the console host when the plan names one (console.semafore.app).
+        self.console_origin = f"https://{tf.get('console_hostname') or tf['api_hostname']}"
         self.workers, self.reports = [], {}
         self.remote_image_proofs = {}
         self.terminal_workers = {}

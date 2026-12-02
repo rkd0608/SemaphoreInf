@@ -128,6 +128,7 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
 
     host = {**os.environ, "GOOS": "", "GOARCH": "", "CGO_ENABLED": "0"}
     linux = {**host, "GOOS": "linux", "GOARCH": "amd64"}
+    sources = release_sources()
     build_console(run)
     for name, package, flags, tags in (
         ("sema-cli", "./cmd/sema-app", host, ""),
@@ -235,10 +236,13 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
     pinned = set(files.values()) | {"bundle/fixture.txt"}
     for fixture in fixtures.values():
         pinned.update(fixture[key] for key in ("image_archive", "spec", "workload"))
+    if release_sources() != sources:
+        raise ValueError("source changed while building the staging release")
     release = {
         "files": files,
         "fixtures": fixtures,
         "artifacts": {path: digest(output / path) for path in sorted(pinned)},
+        "source_provenance": sources,
     }
     write("release.json", release)
     shutil.rmtree(work)

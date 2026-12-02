@@ -184,7 +184,11 @@ func consoleCLILogin(ctx context.Context, origin string, client *http.Client, op
 	if err := authRequest(ctx, client, http.MethodPost, origin+appauth.CLIDevicePath, "", appauth.CLIDeviceStart{Device: device}, &grant); err != nil {
 		return "", err
 	}
+	// The approval page is on the API's own host or on its console host beside it.
 	page := origin + appauth.ConsoleAuthorizePath
+	if beside := consoleOrigin(origin) + appauth.ConsoleAuthorizePath; grant.VerificationURI == beside {
+		page = beside
+	}
 	if !appauth.ValidDeviceCode(grant.DeviceCode) || grant.VerificationURI != page ||
 		!strings.HasPrefix(grant.VerificationURIComplete, page+"?code=") || len(grant.UserCode) != 9 ||
 		grant.IntervalSeconds < 1 || grant.IntervalSeconds > 60 || !grant.ExpiresAt.After(time.Now()) {

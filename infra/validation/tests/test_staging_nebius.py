@@ -368,8 +368,12 @@ def test_nebius_inputs_are_checked_before_they_enter_a_plan():
 
 def test_serving_check_is_optional_and_reaches_the_worker_profile():
     """ADR-117 rollout: absent renders no key (unchanged plans); set must be a known mode."""
-    ports = {"control_url": "https://w.example.test", "agent_sha256": "a" * 64,
-             "app_port": 18080, "ingress_port": 18443}
+    ports = {
+        "control_url": "https://w.example.test",
+        "agent_sha256": "a" * 64,
+        "app_port": 18080,
+        "ingress_port": 18443,
+    }
     assert "serving_check" not in sn.nebius_worker_profile(NEBIUS, **ports)
     for mode in ("directory", "local"):
         sn.validate_inputs({**frozen_inputs(), "serving_check": mode})
@@ -598,3 +602,55 @@ def test_freeze_checks_image_minimum_disk_bytes(minimum, ok):
     else:
         with pytest.raises(ValueError, match="minimum"):
             sn.verify_inputs(cli, frozen_inputs())
+
+
+def private_policy():
+    return {
+        **NEBIUS,
+        "private": True,
+        "worker_path": "link",
+        "egress_allowlist": [
+            {"purpose": purpose, "protocol": "TCP", "port": port, "cidrs": [cidr]}
+            for purpose, port, cidr in [
+                ("control-plane", 8443, "@control-plane"),
+                ("gateway-links", 18444, "@gateway-links"),
+                ("registry", 443, "@registry"),
+                ("object-storage", 443, "@object-storage"),
+                ("dns", 53, "169.254.169.2/32"),
+                ("metadata", 80, "169.254.169.254/32"),
+            ]
+        ],
+    }
+
+
+def test_private_policy_resolves_only_run_dependencies_before_any_create():
+    frozen = private_policy()
+    output = {
+        "control_settings": {"nebius_worker_origin": "https://control.example.test:8443"},
+        "worker_link_settings": {
+            "destination_ips": ["3.1.2.3", "3.1.2.4"],
+            "addresses": ["stack.elb.eu-north-1.amazonaws.com:18444"],
+        },
+    }
+    hosts = []
+
+    def resolve(host):
+        hosts.append(host)
+        return ["8.1.2.3"]
+
+    resolved = sn.resolve_private_egress(frozen, output, resolve=resolve)
+    assert all(c.endswith("/32") for r in resolved["egress_allowlist"] for c in r["cidrs"])
+    assert resolved["egress_allowlist"][1]["cidrs"] == ["3.1.2.3/32", "3.1.2.4/32"]
+    assert frozen["egress_allowlist"][1]["cidrs"] == ["@gateway-links"]
+    assert hosts[0] == "control.example.test"
+    cli = FakeNebius()
+    sn.create_run_worker_group(cli, nebius=resolved, run_id="s5-test", gateway_ips=[])
+    assert not any("--ingress-source-cidrs" in c for c in cli.calls)
+    assert not any("0.0.0.0/0" in c for c in cli.calls)
+    for ip in ("10.0.0.1", "127.0.0.1", "169.254.169.254"):
+        with pytest.raises(ValueError):
+            sn.resolve_private_egress(frozen, output, resolve=lambda _, address=ip: [address])
+    cli = FakeNebius()
+    with pytest.raises(ValueError):
+        sn.create_run_worker_group(cli, nebius=frozen, run_id="s5-test", gateway_ips=[])
+    assert cli.calls == []

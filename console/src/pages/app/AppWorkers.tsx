@@ -90,7 +90,7 @@ export function AppWorkers() {
         )}
       </Card>
       <Notice>
-        <strong>Semaphore chooses where workers run.</strong> Each new worker goes where your app's hardware is available at the lowest price; stopped workers stay listed for an hour.
+        <strong>Semafore chooses where workers run.</strong> Each new worker goes where your app's hardware is available at the lowest price; stopped workers stay listed for an hour.
       </Notice>
     </div>
   );

@@ -705,6 +705,26 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, se
     assert settled["inputs"]["terraform"]["service_instance_type"] == service
     assert settled["inputs"]["terraform"]["builder_instance_type"] == "t3.small"
     assert "budget" not in settled and settled["plan_sha256"] == plan_digest(settled)
+    assert "console_hostname" not in settled["inputs"]["terraform"]
+    split = freeze(
+        {**config, "console_hostname": "console.example.test"},
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=ReadOnly(),
+        standard_vcpus=budget,
+    )
+    assert split["inputs"]["terraform"]["console_hostname"] == "console.example.test"
+    for bad in ("api.example.test", "Console.Example.test"):
+        with pytest.raises(ValueError, match="console_hostname"):
+            freeze(
+                {**config, "console_hostname": bad},
+                assets,
+                subject="auth0|fixture",
+                operator_cidr="192.0.2.1/32",
+                cloud=ReadOnly(),
+                standard_vcpus=budget,
+            )
     # Plan 25 D6: the default keeps the burstable class; a config may name a non-burstable one,
     # which is the class the orderability check asks about and the plan pins.
     assert settled["inputs"]["terraform"]["postgres_instance_class"] == "db.t4g.medium"

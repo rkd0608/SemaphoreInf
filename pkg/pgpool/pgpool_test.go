@@ -1,9 +1,51 @@
 package pgpool
 
 import (
+	"context"
+	"os"
 	"testing"
 	"time"
 )
+
+func TestPgIdleTransactionBoundAndPoolRecovery(t *testing.T) {
+	dsn := os.Getenv("SEMA_TEST_PG")
+	if dsn == "" {
+		t.Skip("set SEMA_TEST_PG for real PostgreSQL idle timeout proof")
+	}
+	ctx := t.Context()
+	pool, err := New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var setting string
+	if err = pool.QueryRow(ctx, "SHOW idle_in_transaction_session_timeout").Scan(&setting); err != nil || setting != "5s" {
+		t.Fatalf("idle timeout %q: %v", setting, err)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		conn.Release()
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "SELECT 1"); err != nil {
+		conn.Release()
+		t.Fatal(err)
+	}
+	time.Sleep(5200 * time.Millisecond)
+	_, err = tx.Exec(ctx, "SELECT 1")
+	_ = tx.Rollback(context.Background())
+	conn.Release()
+	if err == nil {
+		t.Fatal("server did not terminate the idle transaction")
+	}
+	if _, err = pool.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("pool did not recover: %v", err)
+	}
+}
 
 const dsn = "postgres://sema@db.example:5432/sema?sslmode=disable"
 
@@ -16,6 +58,9 @@ func TestConfigBoundsEveryWaitOnADeadDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	cc := cfg.ConnConfig
+	if cc.RuntimeParams["idle_in_transaction_session_timeout"] != "5000" {
+		t.Fatal("idle transaction bound missing")
+	}
 	if cc.ConnectTimeout != ConnectTimeout {
 		t.Fatalf("connect timeout %v, want %v", cc.ConnectTimeout, ConnectTimeout)
 	}

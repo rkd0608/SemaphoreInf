@@ -145,7 +145,7 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 			},
 			NetworkInterfaces: []*compute.NetworkInterfaceSpec{{
 				Name: "eth0", SubnetId: p.Subnet, IpAddress: &compute.IPAddress{},
-				PublicIpAddress: &compute.PublicIPAddress{},
+				PublicIpAddress: requestedPublicIP(p),
 				SecurityGroups:  []*compute.SecurityGroup{{Id: p.SecurityGroup}},
 			}},
 			CloudInitUserData: script,
@@ -226,6 +226,17 @@ func (l *Launcher) resource(i *compute.Instance) appdir.ProviderResource {
 	}
 	sort.Strings(groups)
 	res := i.GetSpec().GetResources()
+	private := l.profile.Private
+	for _, nic := range i.GetSpec().GetNetworkInterfaces() {
+		if nic.GetPublicIpAddress() != nil {
+			private = false
+		}
+	}
+	for _, nic := range i.GetStatus().GetNetworkInterfaces() {
+		if nic.GetPublicIpAddress().GetAddress() != "" {
+			private = false
+		}
+	}
 	phase, known := phases[i.GetStatus().GetState()]
 	if !known {
 		phase = appdir.PhasePending
@@ -235,9 +246,25 @@ func (l *Launcher) resource(i *compute.Instance) appdir.ProviderResource {
 		Ref:          i.GetMetadata().GetId(),
 		Running:      phase == appdir.PhaseRunning,
 		Phase:        phase,
-		Profile:      profileID(res.GetPlatform(), res.GetPreset(), subnet, strings.Join(groups, ",")),
+		Profile:      profileID(res.GetPlatform(), res.GetPreset(), subnet, profileNetworkGroups(strings.Join(groups, ","), l.profile.WorkerPath, private)),
 		Placement:    i.GetMetadata().GetParentId() + "/" + l.profile.Region + "/" + subnet,
 	}
+}
+
+func profileNetworkGroups(groups, path string, private bool) string {
+	if path == "link" {
+		groups += "|link"
+	}
+	if private {
+		groups += "|private"
+	}
+	return groups
+}
+func requestedPublicIP(p Profile) *compute.PublicIPAddress {
+	if p.Private {
+		return nil
+	}
+	return &compute.PublicIPAddress{}
 }
 
 // List returns every VM in the project carrying the cluster label, across all pages.

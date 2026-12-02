@@ -25,6 +25,13 @@ import (
 )
 
 func main() {
+	if os.Getenv("SEMA_LOG_FORMAT") == "json" {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With(
+			"environment", os.Getenv("SEMA_LOG_ENVIRONMENT"),
+			"service", os.Getenv("SEMA_LOG_SERVICE"),
+			"release_sha256", os.Getenv("SEMA_LOG_RELEASE_SHA256"),
+		))
+	}
 	if err := validCLIProfile(cliProfile()); err != nil {
 		fmt.Fprintln(os.Stderr, "sema-app:", err)
 		os.Exit(2)

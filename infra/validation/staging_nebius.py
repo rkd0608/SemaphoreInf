@@ -20,9 +20,11 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 AWS_PROFILE = "aws-cpu"
 NEBIUS_PROFILE = "nebius-cpu"
@@ -229,6 +231,7 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "ingress_port": ingress_port,
         # ADR-117 rollout: only an explicit input sets it, so existing plans render unchanged.
         **({"serving_check": nebius["serving_check"]} if "serving_check" in nebius else {}),
+        **({"private": True, "worker_path": "link"} if nebius.get("private") else {}),
     }
 
 
@@ -335,7 +338,9 @@ def gateway_cidrs(gateway_ips):
 
 def create_run_worker_group(cli, *, nebius, run_id, gateway_ips):
     """A security group for the run's Nebius workers: 18443 in from the gateways, all out."""
-    cidrs = gateway_cidrs(gateway_ips)
+    private = nebius.get("private", False)
+    rules = private_egress_rules(nebius) if private else None
+    cidrs = gateway_cidrs(gateway_ips) if not private else []
     group = cli(
         "vpc",
         "security-group",
@@ -351,6 +356,26 @@ def create_run_worker_group(cli, *, nebius, run_id, gateway_ips):
         timeout=900,  # the fleet's create stalled at 180s once (R7 2026-11-23 morning)
     )["metadata"]["id"]
     try:
+        if private:
+            for index, rule in enumerate(rules):
+                cli(
+                    "vpc",
+                    "security-rule",
+                    "create",
+                    "--parent-id",
+                    group,
+                    "--name",
+                    f"egress-{index}-{rule['purpose']}",
+                    "--access",
+                    "ALLOW",
+                    "--protocol",
+                    rule["protocol"],
+                    "--egress-destination-cidrs",
+                    ",".join(rule["cidrs"]),
+                    "--egress-destination-ports",
+                    str(rule["port"]),
+                )
+            return group
         cli(
             "vpc",
             "security-rule",
@@ -387,6 +412,116 @@ def create_run_worker_group(cli, *, nebius, run_id, gateway_ips):
         delete_run_worker_group(cli, group)
         raise
     return group
+
+
+def private_egress_rules(nebius, *, allow_references=False):
+    """Require an explicit frozen list of single-address destinations and ports."""
+    rules = nebius.get("egress_allowlist")
+    required = {"control-plane", "gateway-links", "registry", "object-storage", "dns", "metadata"}
+    if nebius.get("worker_path") != "link" or not isinstance(rules, list) or not rules:
+        raise ValueError("Private workers require link mode and an explicit egress allowlist")
+    seen = set()
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) != {"purpose", "protocol", "port", "cidrs"}:
+            raise ValueError("Private egress rule fields differ from the frozen contract")
+        purpose = rule["purpose"]
+        port = rule["port"]
+        protocol = rule["protocol"]
+        if purpose not in required or protocol not in ("TCP", "UDP") or type(port) is not int:
+            raise ValueError("Unsupported private egress purpose or transport")
+        if purpose == "dns":
+            valid = port == 53
+        elif purpose == "metadata":
+            valid = port == 80 and protocol == "TCP"
+        elif purpose == "gateway-links":
+            valid = 18444 <= port <= 18445 and protocol == "TCP"
+        else:
+            valid = port in (443, 8443) and protocol == "TCP"
+        if not valid or not isinstance(rule["cidrs"], list) or not rule["cidrs"]:
+            raise ValueError("Private egress requires a destination-scoped service port")
+        for cidr in rule["cidrs"]:
+            if (
+                allow_references
+                and cidr == "@" + purpose
+                and purpose in {"gateway-links", "control-plane", "registry", "object-storage"}
+            ):
+                continue
+            network = ipaddress.IPv4Network(cidr)
+            if (
+                network.prefixlen != 32
+                or network.network_address.is_multicast
+                or network.network_address.is_unspecified
+                or network.network_address.is_loopback
+            ):
+                raise ValueError("Private egress must pin individual destination addresses")
+            if purpose not in ("metadata", "dns") and not network.network_address.is_global:
+                raise ValueError("Private egress cannot expose management or peer networks")
+        seen.add(purpose)
+    if seen != required:
+        raise ValueError("Private egress omits a required runtime dependency")
+    return rules
+
+
+def resolve_private_egress(nebius, outputs, *, resolve=None):
+    """Resolve only named run dependencies, once, before creating any worker policy.
+
+    The frozen policy specifies purposes and ports. Applied outputs supply the
+    new stack's addresses; DNS drift never expands an already created group.
+    """
+    if resolve is None:
+
+        def resolve(host):
+            return sorted(
+                {
+                    row[4][0]
+                    for row in socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+                }
+            )
+
+    rules = private_egress_rules(nebius, allow_references=True)
+    origin = urlsplit(outputs["control_settings"].get("nebius_worker_origin", ""))
+    if origin.scheme != "https" or not origin.hostname or origin.username or origin.password:
+        raise ValueError("Private workers require the applied HTTPS control origin")
+    control_port = origin.port or 443
+    if control_port not in {r["port"] for r in rules if r["purpose"] == "control-plane"}:
+        raise ValueError("Private policy omits the applied control port")
+    listeners = outputs.get("worker_link_settings", {}).get("addresses", [])
+    if not listeners:
+        raise ValueError("Private workers require applied gateway listeners")
+    ports = {int(address.rsplit(":", 1)[1]) for address in listeners}
+    if not ports <= {r["port"] for r in rules if r["purpose"] == "gateway-links"}:
+        raise ValueError("Private policy omits an applied gateway listener port")
+    store = artifact_store(nebius)
+    hosts = {
+        "control-plane": [origin.hostname],
+        "registry": [f"cr.{nebius['region']}.nebius.cloud"],
+        "object-storage": [
+            f"storage.{store['region']}.nebius.cloud",
+            f"{store['bucket']}.storage.{store['region']}.nebius.cloud",
+        ],
+    }
+    resolved = []
+    for rule in rules:
+        cidrs = set()
+        for cidr in rule["cidrs"]:
+            if not cidr.startswith("@"):
+                cidrs.add(cidr)
+                continue
+            purpose = rule["purpose"]
+            if purpose == "gateway-links":
+                ips = outputs.get("worker_link_settings", {}).get("destination_ips", [])
+            else:
+                names = hosts[purpose]
+                if not all(names):
+                    raise ValueError("Applied worker control origin is missing")
+                ips = [ip for name in names for ip in resolve(name)]
+            if not ips:
+                raise ValueError(f"No applied destinations for {purpose}")
+            cidrs.update(str(ipaddress.IPv4Address(ip)) + "/32" for ip in ips)
+        resolved.append({**rule, "cidrs": sorted(cidrs)})
+    result = {**nebius, "egress_allowlist": resolved}
+    private_egress_rules(result)
+    return result
 
 
 def delete_run_worker_group(cli, group):
@@ -626,6 +761,10 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
     if not worker_origin:
         raise ValueError("GPU staging is missing the dedicated Nebius worker origin")
     state = {}
+    if nebius.get("private"):
+        nebius = resolve_private_egress(nebius, outputs)
+        state["resolved_egress_allowlist"] = nebius["egress_allowlist"]
+        save_state(state)
     state["group"] = create_run_worker_group(
         cli, nebius=nebius, run_id=inputs["run_id"], gateway_ips=[control["egress_ip"]]
     )
@@ -707,10 +846,26 @@ def validate_inputs(nebius):
     gpu_runtime(nebius)
     if (
         set(nebius)
-        - {"refusing", "store", "gpu", "gpu_profile_path", "gpu_profile_sha256", "serving_check"}
+        - {
+            "refusing",
+            "store",
+            "gpu",
+            "gpu_profile_path",
+            "gpu_profile_sha256",
+            "serving_check",
+            "private",
+            "worker_path",
+            "egress_allowlist",
+        }
         != expected
     ):
         raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing, store)")
+    if "private" in nebius and type(nebius["private"]) is not bool:
+        raise ValueError("Nebius private must be boolean")
+    if nebius.get("private"):
+        private_egress_rules(nebius, allow_references=True)
+    elif "egress_allowlist" in nebius or "worker_path" in nebius:
+        raise ValueError("Explicit private networking controls require private=true")
     if "serving_check" in nebius and not (
         isinstance(nebius["serving_check"], str) and nebius["serving_check"] in SERVING_CHECKS
     ):

@@ -1,0 +1,28 @@
+{
+  "scope": "local private provider and Docker qualification only",
+  "raw_sha256": {
+    "/private/tmp/p28-all-case-prep-20261201/private-a/result.json": "503887d78c44da71d3830026c4b72fa29c325f9bef7d1f0adabca4f2461ce439",
+    "/private/tmp/p28-all-case-prep-20261201/private-a/source-before.json": "822f175d828f4fee6c5ab326f56780f3b4606a3a7676da659dcb4e9bb356534c",
+    "/private/tmp/p28-all-case-prep-20261201/private-a/tests.log": "ae4b286210276184b1d16fc9725c587c75f434309a2b7936579a1bd1ce0b7bed",
+    "/private/tmp/p28-all-case-prep-20261201/staging-tests-final.log": "129c2ca839e294d5e7cfac8245ccae247f31ad5f41a132e35b9198fea1abb60a"
+  },
+  "python_terraform_snapshot_after_tests": {
+    "infra/validation/staging_boot.py": "e8c82ab6ffe7d9d3df5c9a637004d36085bd69bfc1226ec6709a4ee4a7b11334",
+    "infra/validation/staging_nebius.py": "bf7791b603c660892f3c8e203f9b93f071b7027f68b497b1e1b4902900d12798",
+    "infra/validation/staging_freeze.py": "962198dbf5290a7fbed9d5b66d5775cbe6fb0eae066c26ef0da793f012fbcb77",
+    "infra/validation/staging_w0.py": "c5ab2005e5026b44d53c04b7a7d4f72194ed50b742ce7c17e86df134231c4757",
+    "infra/terraform/staging/worker_links.tf": "a508b765806bc8d54ac5b04e438a7656c15af62f2e63ad5e3234bc39e7975de3",
+    "infra/terraform/staging/data.tf": "24b8be15f6dd05ceeb22248a714f1866e2d2f129e60b7bc27ab0485923901e16",
+    "infra/terraform/staging/main.tf": "16354545ad43bdb7703a82c50949fd0dde89354200aca6f689d3e8c3fa768647",
+    "infra/terraform/staging/network.tf": "f805a285e7017a35693926b0da83b66af81aa066c16c3f42d2484f7a02d987e0",
+    "infra/terraform/staging/builder.tf": "0118b2698b4d296575badca79658d1b11890556122c0bffcb5a03fa5bee0ef27",
+    "infra/terraform/staging/secrets_kms.tf": "04797d36d3bebf42c3d02d4f4e7d5032d23a3252c74c21ebf0ce93165b8b67e9",
+    "infra/terraform/staging/variables.tf": "521ecaa8d05238ecde1315b8181bef9bbff7a3d4b539c142fe8b05b2935f4bdf",
+    "infra/terraform/staging/registry.tf": "ea49f96c1787c90489c21bdd6ec8d928f6c49b8e337af959e83057780134b6f0",
+    "infra/terraform/staging/iam.tf": "d16f6129d3a4223b40a0e1a5291c3832cbf02240b61164eb9cf7e17a51670827",
+    "infra/terraform/staging/edge.tf": "69d7253051e696d886eaee2c8c43bc0660d0e1e330c11ee8f435ea81dc2a5b25",
+    "infra/terraform/staging/registry_push.tf": "640819e72a87108bc18baddd1c01f8ed55104b9f38e4468a08dfc90688435fdc",
+    "infra/terraform/staging/services.tf": "f6ea940e70c245ace3a97c055da3e050903f5b6398183d50cd88f087ebb29b1d"
+  },
+  "snapshot_limit": "Post-test snapshot, not a before/after source match receipt for the Python/Terraform checks."
+}

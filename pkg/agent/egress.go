@@ -138,7 +138,9 @@ func (r *AppReplica) createEgressNetwork(ctx context.Context) ([]string, error) 
 	if _, err := r.docker(ctx, append(args, r.network)...); err != nil {
 		return nil, fmt.Errorf("app replica: create internal network: %w", err)
 	}
-	return []string{"--network", r.network, "--network-alias", egressAppAlias}, nil
+	// Docker's embedded resolver otherwise forwards through the host even on a
+	// custom network. Pin upstream DNS to the workload's own loopback namespace.
+	return []string{"--network", r.network, "--network-alias", egressAppAlias, "--dns", "127.0.0.1"}, nil
 }
 
 // startEgressForwarder publishes the app port on host loopback through the forwarder.
@@ -204,6 +206,11 @@ func (r *AppReplica) verifyEgressPlacement(ctx context.Context) error {
 	}
 	if _, ok := app[r.network]; !ok || len(app) != 1 {
 		return errors.New("app replica: app container is not confined to its internal network")
+	}
+	dns, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{json .HostConfig.Dns}}", r.container)
+	var servers []string
+	if err != nil || json.Unmarshal([]byte(dns), &servers) != nil || len(servers) != 1 || servers[0] != "127.0.0.1" {
+		return errors.New("app replica: workload DNS is not confined to its namespace")
 	}
 	fwd, err := networks(r.forwarder)
 	if err != nil {

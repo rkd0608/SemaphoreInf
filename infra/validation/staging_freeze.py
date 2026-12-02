@@ -176,6 +176,12 @@ def freeze(
         )
     )
     if suite:
+        paths.add(ROOT / "infra/validation/bench_client.py")
+        paths.update(
+            path
+            for path in (ROOT / "infra/terraform/bench-client").iterdir()
+            if path.suffix == ".tf" or path.name == ".terraform.lock.hcl"
+        )
         paths.add(ROOT / "infra/validation/rds_failover_evidence.py")
         paths.update(
             path
@@ -193,6 +199,7 @@ def freeze(
         "api_hostname": config["api_hostname"],
         "relay_ami": ami,
         **({"nebius_worker_ingress": True} if capacity.get("nebius_gpu") else {}),
+        **({"worker_links": True} if (nebius or {}).get("private") else {}),
         **({"build_worker_ami": False} if not build_worker_ami else {}),
         **{
             key: capacity[key]
@@ -209,6 +216,15 @@ def freeze(
         "worker_ingress_port": 18443,
         "turn_ports": {"first": 45000, "last": 45007},
     }
+    if config.get("console_hostname"):
+        console = config["console_hostname"]
+        if not re.fullmatch(r"[a-z0-9.-]+", console) or console == config["api_hostname"]:
+            raise ValueError("console_hostname must be a lowercase hostname other than api_hostname")
+        tf["console_hostname"] = console
+    if "central_service_logs" in config:
+        if type(config["central_service_logs"]) is not bool:
+            raise ValueError("central_service_logs must be boolean")
+        tf["central_service_logs"] = config["central_service_logs"]
     inputs = {
         "run_id": run_id,
         "region": region,
@@ -224,6 +240,19 @@ def freeze(
         "browser_executable": config["browser_executable"],
         "worker_hourly_cost_micros": worker_hourly_cost_micros,
     }
+    if "oidc_connections" in config:
+        connections = config["oidc_connections"]
+        if not (
+            type(connections) is dict
+            and 0 < len(connections) <= 8
+            and all(type(k) is str and type(v) is str and k and v for k, v in connections.items())
+        ):
+            raise ValueError("oidc_connections must map provider names to connection names")
+        inputs["oidc_connections"] = dict(connections)
+    if "capacity_wakeups" in config:
+        if type(config["capacity_wakeups"]) is not bool:
+            raise ValueError("capacity_wakeups must be boolean")
+        inputs["capacity_wakeups"] = config["capacity_wakeups"]
     if nebius is not None:
         # A fleet packet (R6): every Nebius reference is checked read-only, then frozen.
         if not suite:

@@ -428,6 +428,15 @@ def raw_endpoint(run):
     platform, reachable directly) to get the "no platform" baseline; its endpoint is
     pinned at freeze time in inputs["benchmark"]["raw_endpoint"].
     """
+    # A combined freeze pins each transport independently. A load-client receipt
+    # for the other transport must not replace this workload's frozen control.
+    endpoints = (
+        getattr(getattr(run.stack, "runner", None), "inputs", {})
+        .get("benchmark", {})
+        .get("raw_endpoints")
+    )
+    if endpoints is not None:
+        return endpoints[run.name]
     # The in-region client records the LIVE raw container (it may have been re-provisioned,
     # e.g. to serve wss, since the freeze); fall back to the frozen endpoint.
     client = getattr(run.stack, "load_client", lambda: None)() or {}

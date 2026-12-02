@@ -43,6 +43,16 @@ variable "api_hostname" {
   type = string
 }
 
+variable "console_hostname" {
+  description = "Optional separate browser host for the console (console.semafore.app). Empty serves both from api_hostname."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.console_hostname == "" || (can(regex("^[a-z0-9.-]+$", var.console_hostname)) && var.console_hostname != var.api_hostname)
+    error_message = "console_hostname must be a lowercase hostname other than api_hostname."
+  }
+}
+
 variable "postgres_version" {
   type        = string
   description = "Exact RDS PostgreSQL 17 release selected for the frozen window."

@@ -55,6 +55,11 @@ func Config(dsn string) (*pgxpool.Config, error) {
 		return nil, errors.New("pgpool: invalid database DSN")
 	}
 	cc := cfg.ConnConfig
+	// Bound abandoned service transactions on every connection, including the
+	// dedicated renewal pools. An explicit DSN setting is preserved.
+	if cc.RuntimeParams["idle_in_transaction_session_timeout"] == "" {
+		cc.RuntimeParams["idle_in_transaction_session_timeout"] = "5000"
+	}
 	if cc.ConnectTimeout <= 0 || cc.ConnectTimeout > ConnectTimeout {
 		cc.ConnectTimeout = ConnectTimeout
 	}

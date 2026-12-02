@@ -314,3 +314,81 @@ def test_the_api_seals_secret_versions_through_the_runs_kms_key(tmp_path):
         node="gateway-a",
     )
     assert result.returncode != 0 and "secret KMS key outside the API" in result.stderr
+
+
+def test_private_gateway_uses_outbound_link_listener(tmp_path):
+    settings = {
+        "environment": {},
+        "turn_control_url": "http://10.0.0.5:8099",
+        "files": {"ca.pem": "p", "gateway.pem": "p", "gateway-key.pem": "p"},
+        "worker_links": True,
+        "capacity_wakeups": True,
+    }
+    root, result = run_step(tmp_path, "gateway", settings, node="gateway-a")
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "--worker-path link --worker-link-listen 10.42.1.10:18444" in unit
+    assert "--capacity-wakeups" in unit
+
+
+def test_api_supplies_only_validated_gateway_link_addresses(tmp_path):
+    settings = {
+        "environment": dict(API),
+        "clickhouse_url": "http://10.0.0.9:8123",
+        "files": {"ca.pem": "p", "ca-key.pem": "p"},
+        "worker_link_gateways": ["stack.elb.eu-north-1.amazonaws.com:18444"],
+    }
+    root, result = run_step(tmp_path, "api", settings)
+    assert result.returncode == 0, result.stderr
+    assert env_file(root)["SEMA_WORKER_LINK_GATEWAYS"] == settings["worker_link_gateways"][0]
+
+
+def api_settings(**extra):
+    return {
+        "environment": {**API, **extra},
+        "clickhouse_url": "http://10.0.0.9:8123",
+        "files": {"ca.pem": "pem", "ca-key.pem": "pem"},
+    }
+
+
+def test_the_api_takes_auth0_sign_in_connections(tmp_path):
+    connections = json.dumps({"google": "google-oauth2", "github": "github", "email": "email"})
+    root, result = run_step(
+        tmp_path, "api", api_settings(SEMA_OIDC_CONNECTIONS=connections), node="api"
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(env_file(root)["SEMA_OIDC_CONNECTIONS"].replace('\\"', '"')) == json.loads(
+        connections
+    )
+
+
+def test_malformed_sign_in_connections_are_refused(tmp_path):
+    for i, bad in enumerate(['{"Google": "google-oauth2"}', '{"google": "google oauth"}', "{}"]):
+        (tmp_path / str(i)).mkdir()
+        _, result = run_step(
+            tmp_path / str(i), "api", api_settings(SEMA_OIDC_CONNECTIONS=bad), node="api"
+        )
+        assert result.returncode != 0 and "sign-in connections" in result.stderr, bad
+
+
+def test_the_api_takes_a_separate_api_origin_beside_the_console(tmp_path):
+    root, result = run_step(
+        tmp_path,
+        "api",
+        api_settings(
+            SEMA_PUBLIC_ORIGIN="https://console.example.test",
+            SEMA_API_ORIGIN="https://api.example.test",
+        ),
+        node="api",
+    )
+    assert result.returncode == 0, result.stderr
+    assert env_file(root)["SEMA_API_ORIGIN"] == "https://api.example.test"
+    for i, bad in enumerate(["https://console.example.test", "http://api.example.test", "https://api.example.test/"]):
+        (tmp_path / str(i)).mkdir()
+        _, result = run_step(
+            tmp_path / str(i),
+            "api",
+            api_settings(SEMA_PUBLIC_ORIGIN="https://console.example.test", SEMA_API_ORIGIN=bad),
+            node="api",
+        )
+        assert result.returncode != 0 and "API origin" in result.stderr, bad

@@ -20,6 +20,17 @@ class Captured(Exception):
     """Raised once the role payloads are stored, before any upload or SSM call."""
 
 
+def test_idle_role_readback_requires_the_role_default_not_a_client_setting(tmp_path):
+    path = tmp_path / "idle-tx-default.json"
+    observed = {"role": "sema", "milliseconds": 5000, "source": "client"}
+    with pytest.raises(ValueError, match="Unexpected staging database idle default"):
+        staging_boot.save_idle_tx_default(f"SEMA_IDLE_TX_DEFAULT={json.dumps(observed)}", path)
+    assert not path.exists()
+    observed["source"] = "user"
+    staging_boot.save_idle_tx_default(f"SEMA_IDLE_TX_DEFAULT={json.dumps(observed)}", path)
+    assert json.loads(path.read_bytes()) == observed
+
+
 def bootstrap_allowlist():
     """The role -> variable sets that service-bootstrap.sh requires, parsed from the script."""
     script = (ROOT / "infra/staging/service-bootstrap.sh").read_text()
@@ -129,6 +140,56 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
             run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
         )
     assert json.loads(run.stored["gateway-runtime"])["server_timing"] is True
+    run.plan = {"plan28_dispatch": {"window": "cpu-product-load"}}
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    assert json.loads(run.stored["api-runtime"])["environment"]["SEMA_PUBLIC_ARTIFACT_HOSTS"] == (
+        "huggingface.co"
+    )
+    for role in ("gateway", "controller"):
+        assert (
+            "SEMA_PUBLIC_ARTIFACT_HOSTS"
+            not in json.loads(run.stored[f"{role}-runtime"])["environment"]
+        )
+    # A split deployment: sign-in on the console host, the API host named separately.
+    run.outputs["control_settings"]["console_origin"] = "https://console.example.test"
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    split_env = json.loads(run.stored["api-runtime"])["environment"]
+    assert split_env["SEMA_PUBLIC_ORIGIN"] == "https://console.example.test"
+    assert split_env["SEMA_API_ORIGIN"] == "https://api.example.test"
+    for role in ("gateway", "controller"):
+        assert "SEMA_API_ORIGIN" not in json.loads(run.stored[f"{role}-runtime"])["environment"]
+    del run.outputs["control_settings"]["console_origin"]
+    run.inputs["oidc_connections"] = {"google": "google-oauth2", "github": "github", "email": "email"}
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    api_environment = json.loads(run.stored["api-runtime"])["environment"]
+    assert json.loads(api_environment["SEMA_OIDC_CONNECTIONS"]) == run.inputs["oidc_connections"]
+    assert set(api_environment) == allowed["api"] | {
+        "SEMA_PUBLIC_ARTIFACT_HOSTS",
+        "SEMA_OIDC_CONNECTIONS",
+    }
+    del run.inputs["oidc_connections"]
+    run.inputs["terraform"] = {"central_service_logs": True}
+    run.outputs["service_log_groups"] = {
+        role: f"/semaphore/staging/s5-test/{role}" for role in ("api", "controller", "gateway")
+    }
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    run.outputs["service_log_groups"]["api"] = "/semaphore/production/api"
+    with pytest.raises(ValueError, match="log groups differ from the frozen staging run"):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
 
 
 def test_a_fleet_boot_pins_the_catalog_and_stores_the_nebius_secret_apart(
@@ -262,3 +323,22 @@ def test_independent_role_boots_overlap_after_their_dependencies(tmp_path, monke
     staging_boot.bootstrap_staging(
         run, cli=cli, rds_ca=rds, clickhouse=analytics, worker_ami="ami-1", oidc_secret="s"
     )
+
+
+def test_private_listener_outputs_require_one_distinct_listener_per_gateway():
+    output = {
+        "worker_link_settings": {
+            "addresses": [
+                "stack.elb.eu-north-1.amazonaws.com:18444",
+                "stack.elb.eu-north-1.amazonaws.com:18445",
+            ]
+        },
+        "services": {"gateway-a": {"role": "gateway"}, "gateway-b": {"role": "gateway"}},
+    }
+    assert len(staging_boot.worker_link_addresses(output)) == 2
+    output["worker_link_settings"]["addresses"].pop()
+    with pytest.raises(ValueError, match="count"):
+        staging_boot.worker_link_addresses(output)
+    output["worker_link_settings"]["addresses"] = ["attacker.example:18444"] * 2
+    with pytest.raises(ValueError, match="distinct"):
+        staging_boot.worker_link_addresses(output)

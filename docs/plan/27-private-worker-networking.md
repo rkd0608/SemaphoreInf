@@ -5,9 +5,11 @@
 - [ ] Implementation Done
 - [ ] Environment Testing Done
 
-The ADR-120 link path and epoch-based gateway discovery are implemented. The Plan 27 worker
-egress policy and private Nebius staging configuration remain open. Environment testing still
-needs the remaining local link acceptance and the approved private-worker hosted run.
+The ADR-120 link path and epoch-based gateway discovery are implemented. Private Nebius
+profiles, destination-scoped egress policy resolution and the staging link endpoint are now built
+and tested locally (2026-12-02). Fresh live inventory/IAM narrowing, final dependency addresses,
+complete hosted probes and the approved private-worker run remain open.
+[Local implementation and qualification](../verification/plan28-private-prep-20261202.md).
 
 Status: **decided 2026-11-29: the user chose option B (workers dial out to the gateways)** as the
 target. Design note written the same day at the user's choice ("design note first") for Plan 26

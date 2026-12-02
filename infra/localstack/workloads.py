@@ -9,6 +9,7 @@ run. Its app is then suspended and its workers confirmed gone, so the next workl
 from an empty fleet. A failed workload is recorded and the suite continues.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -297,6 +298,7 @@ class Run:
         command_prefix="",
         placement=None,
         recycle="reuse",
+        artifact_manifest=None,
     ):
         """Write an echo app spec for this run and return its path.
 
@@ -318,6 +320,8 @@ class Run:
             spec["session"]["max_duration_s"] = max_duration_s
         if startup_timeout_s:
             spec["health"]["startup_timeout_s"] = startup_timeout_s
+        if artifact_manifest is not None:
+            spec["artifacts"] = artifact_manifest
         if command_prefix:
             command = list(spec["command"])
             if command[:3] != ["python", "-u", "-c"]:
@@ -341,6 +345,9 @@ class Run:
         command_prefix="",
         placement=None,
         recycle="reuse",
+        artifact_manifest=None,
+        public_source=None,
+        artifact_source=None,
     ):
         """Publish, upload, deploy, prepare and, unless told not to, wait for the warm floor.
 
@@ -360,36 +367,19 @@ class Run:
             command_prefix=command_prefix,
             placement=placement,
             recycle=recycle,
+            artifact_manifest=artifact_manifest,
         )
         uploaded = {}
-        if json.loads(spec_path.read_text()).get("artifacts"):
-            options = {}
-            if self.name in GPU_WORKLOADS:
-                seconds_left = getattr(self.stack, "seconds_left", None)
-                options = upload_options(
-                    observation_only=self.observation_only,
-                    seconds_left=seconds_left() if seconds_left else None,
+        if public_source is not None:
+            uploaded = self.import_public_artifact(spec_path, public_source)
+        elif json.loads(spec_path.read_text()).get("artifacts"):
+            if artifact_source is None:
+                artifact_source = self.stack.assets / (
+                    self.stack.runner.plan["fixtures"][fixture]["artifact_source"]
+                    if self.fixture
+                    else "bundle"
                 )
-            uploaded = json.loads(
-                self.stack.cli(
-                    "artifact",
-                    "upload",
-                    "--org",
-                    org,
-                    "--spec",
-                    str(spec_path),
-                    "--source",
-                    str(
-                        self.stack.assets
-                        / (
-                            self.stack.runner.plan["fixtures"][fixture]["artifact_source"]
-                            if self.fixture
-                            else "bundle"
-                        )
-                    ),
-                    **options,
-                )
-            )
+            uploaded = self.upload_artifacts(spec_path, artifact_source)
         deployed_at = time.time()
         try:
             deployment = self.stack.api(
@@ -412,6 +402,8 @@ class Run:
             "revision": revision,
             "artifact_id": uploaded.get("artifact_id"),
         }
+        if uploaded and self.name == "prepared-delivery":
+            self.outcome["steps"]["artifact_upload"] = uploaded
         if uploaded:
             self.stack.prepare(org, self.app, revision)
         if wait:
@@ -421,18 +413,116 @@ class Run:
             self.wait_slots(warm_floor * sessions_per_replica, timeout=wait_timeout_s)
         self.outcome["steps"]["deploy"]["deploy_to_ready_s"] = round(time.time() - deployed_at, 2)
         for scope in ("sessions:mint", "usage:read"):
-            self.keys[scope] = self.stack.api(
-                "org-key",
-                "create",
+            if scope not in self.keys:
+                self.keys[scope] = self.stack.api(
+                    "org-key",
+                    "create",
+                    "--org",
+                    org,
+                    "--app",
+                    self.app,
+                    "--name",
+                    f"{self.app}-{scope.split(':')[0]}",
+                    "--scopes",
+                    scope,
+                )["token"]
+
+    def upload_artifacts(self, spec_path, source):
+        """Upload or resume a pinned manifest through the campaign CLI."""
+        options = {}
+        combined = getattr(getattr(self.stack, "runner", None), "plan", {}).get("plan28_dispatch")
+        if self.name in GPU_WORKLOADS or combined:
+            seconds_left = getattr(self.stack, "seconds_left", None)
+            options = upload_options(
+                observation_only=self.observation_only,
+                seconds_left=seconds_left() if seconds_left else None,
+            )
+        return json.loads(
+            self.stack.cli(
+                "artifact",
+                "upload",
                 "--org",
-                org,
+                self.org,
+                "--spec",
+                str(spec_path),
+                "--source",
+                str(source),
+                **options,
+            )
+        )
+
+    def artifact_status(self, artifact):
+        """Read the server's committed offsets for the selected bundle."""
+        return json.loads(
+            self.stack.cli(
+                "artifact",
+                "status",
+                "--org",
+                self.org,
                 "--app",
                 self.app,
-                "--name",
-                f"{self.app}-{scope.split(':')[0]}",
-                "--scopes",
-                scope,
-            )["token"]
+                "--artifact",
+                artifact,
+                timeout=15,
+            )
+        )
+
+    def import_public_artifact(self, spec_path, source):
+        """Start the pinned import and reconcile its owned job if the CLI stops waiting."""
+        org = self.org
+        source_path = self.dir / "artifact-source.json"
+        source_path.write_text(json.dumps(source))
+        try:
+            status = json.loads(
+                self.stack.cli(
+                    "artifact",
+                    "import",
+                    "--org",
+                    org,
+                    "--spec",
+                    str(spec_path),
+                    "--source",
+                    str(source_path),
+                    "--wait",
+                    "120s",
+                    "--output",
+                    "json",
+                    timeout=140,
+                )
+            )
+        except (RuntimeError, caps.CommandOverran) as error:
+            outcome = self.outcome["steps"]["artifact_import_recovery"] = {"settled": False}
+            ids = set(re.findall(r"\bimp_[0-9a-f]{64}\b", str(error)))
+            if len(ids) == 1:
+                job = ids.pop()
+                outcome["job_id"] = job
+                args = ("--org", org, "--app", self.app, "--job", job, "--output", "json")
+                try:
+                    status = json.loads(
+                        self.stack.cli("artifact", "import-status", *args, timeout=10)
+                    )
+                    terminal = {"cancelled", "failed", "succeeded"}
+                    if status.get("organization") == org and status.get("app") == self.app:
+                        if status.get("state") not in terminal:
+                            status = json.loads(
+                                self.stack.cli("artifact", "import-cancel", *args, timeout=10)
+                            )
+                        outcome.update(
+                            state=status.get("state"), settled=status.get("state") in terminal
+                        )
+                except (RuntimeError, ValueError, caps.CommandOverran) as recovery_error:
+                    outcome["error_class"] = type(recovery_error).__name__
+            raise
+        if (
+            status.get("state") != "succeeded"
+            or status.get("organization") != org
+            or status.get("app") != self.app
+            or not status.get("artifact_id")
+        ):
+            self.outcome["steps"]["artifact_import_recovery"] = {"settled": False}
+            raise ValueError("Public import did not publish the artifact for this app")
+        self.outcome["steps"]["artifact_import"] = status
+        return status
 
     def status(self):
         """Return the app's runtime status."""
@@ -447,6 +537,9 @@ class Run:
             deadline = time.monotonic() + self.stack.seconds_left()
         else:
             deadline = time.monotonic() + timeout + self.stack.boot_allowance_s
+            runner = getattr(self.stack, "runner", None)
+            if getattr(runner, "plan", {}).get("plan28_dispatch"):
+                deadline = min(deadline, runner.deadline)
         while True:
             status = self.status()
             runtime = status.get("runtime") or {}
@@ -473,7 +566,9 @@ class Run:
             if remaining <= 0:
                 reason = self.slot_wait_reason()
                 window = (
-                    "before the observation window ended" if self.observation_only else f"in {timeout}s"
+                    "before the observation window ended"
+                    if self.observation_only
+                    else f"in {timeout}s"
                 )
                 raise TimeoutError(
                     f"{self.app} did not reach {slots} slots {window}"
@@ -646,12 +741,18 @@ class Run:
             per_session_allowance_s=per_session_allowance_s,
         )
         budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
-        if getattr(self, "observation_only", False):
+        observation = getattr(self, "observation_only", False)
+        combined = getattr(getattr(self.stack, "runner", None), "plan", {}).get("plan28_dispatch")
+        if observation or combined:
             remaining = self.stack.seconds_left()
             if remaining <= LOAD_STOP_GRACE_S:
-                raise TimeoutError("the observation window has ended before the load phase")
+                raise TimeoutError("the workload window has ended before the load phase")
             if math.isfinite(remaining):
-                budget = math.floor(remaining - LOAD_STOP_GRACE_S)
+                available = math.floor(remaining - LOAD_STOP_GRACE_S)
+                budget = available if observation else min(budget, available)
+                scheduled = extra.get("arrival_interval_ms") or extra.get("arrivals")
+                if combined and scheduled and budget < planned:
+                    raise TimeoutError("The scheduled load cannot finish in the remaining window")
         self.outcome.setdefault("load_budgets", {})[label] = {
             "planned_s": round(planned),
             "budget_s": budget,
@@ -867,6 +968,262 @@ def cold_start(run):
         run.outcome["worker"] = run.stack.operator(
             "GET", f"/v1/worker-enrollment/{allocations[0]['allocation_id']}/status"
         )
+
+
+def prepared_content_check(manifest):
+    """Return fixture startup code that verifies every mounted file before serving."""
+    files = manifest["files"]
+    if not files:
+        raise ValueError("The delivery fixture must pin content")
+    root = manifest["mount_path"]
+    expected_paths = {
+        str(Path(root) / entry["path"]): entry["sha256"].removeprefix("sha256:") for entry in files
+    }
+    return (
+        "import hashlib\n"
+        "from pathlib import Path\n"
+        f"for artifact_path, expected_sha256 in {expected_paths!r}.items():\n"
+        "    if hashlib.sha256(Path(artifact_path).read_bytes()).hexdigest() != expected_sha256:\n"
+        "        raise RuntimeError('artifact mismatch')\n"
+    )
+
+
+def first_prepared_reply(run, label, started):
+    """Measure one useful reply and require its exact usage settlement."""
+    raw = Path(run.load(label, sessions=1, concurrency=1, session_seconds=5, dial_timeout_s=90))
+    report = json.loads(raw.read_bytes())
+    sessions, usage = report["sessions"], report["usage"]
+    if (
+        len(sessions) != 1
+        or sessions[0].get("outcome") != "ok"
+        or sessions[0].get("attempt") != 1
+        or not sessions[0].get("session_id")
+        or usage.get("clean") is not True
+        or usage.get("matched") != 1
+    ):
+        raise ValueError("Prepared delivery lacks one useful reply with matched usage")
+    useful = datetime.fromisoformat(sessions[0]["first_media_at"])
+    latency = (useful - started).total_seconds()
+    if latency <= 0:
+        raise ValueError("Prepared delivery useful output predates invocation")
+    return {
+        "invoked_at": started.isoformat(),
+        "first_useful_at": useful.isoformat(),
+        "invocation_to_useful_s": latency,
+        "session_id": sessions[0]["session_id"],
+    }
+
+
+def prepared_delivery(run, *, manifest=None, public_source=None, source=None, replicas=1):
+    """Measure a prepared bundle from invocation to an artifact-checked worker reply."""
+    if manifest is None:
+        fixture = json.loads((run.stack.assets / "websocket-spec.json").read_bytes())
+        manifest = fixture["artifacts"]
+    files = manifest["files"]
+    started = datetime.now(UTC)
+    run.deploy(
+        warm=1,
+        max_replicas=replicas,
+        command_prefix=prepared_content_check(manifest),
+        artifact_manifest=manifest,
+        public_source=public_source,
+        artifact_source=source,
+    )
+    run.begin()
+    deploy = run.outcome["steps"]["deploy"]
+    bytes_verified = sum(row["size"] for row in files)
+    if public_source is not None:
+        delivery = run.outcome["steps"]["artifact_import"]
+        verified = (
+            delivery["state"] == "succeeded"
+            and delivery["downloaded_bytes"] + delivery["reused_bytes"] == bytes_verified
+        )
+    else:
+        delivery = run.outcome["steps"]["artifact_upload"]
+        expected = {row["path"]: (row["size"], row["sha256"]) for row in files}
+        offsets = {row["path"]: (row["offset"], row["sha256"]) for row in delivery["files"]}
+        verified = (
+            delivery.get("complete") is True
+            and len(offsets) == len(delivery["files"])
+            and offsets == expected
+        )
+    if (
+        not verified
+        or not deploy.get("artifact_id")
+        or deploy["artifact_id"] != delivery.get("artifact_id")
+    ):
+        raise ValueError("Prepared delivery lacks matching content, one useful reply and usage")
+    receipt = first_prepared_reply(run, "load", started)
+    run.end()
+    run.outcome["steps"]["prepared_delivery"] = {
+        **receipt,
+        "artifact_id": delivery["artifact_id"],
+        "revision": deploy.get("revision"),
+        "verified_content_bytes": bytes_verified,
+    }
+
+
+def private_prepared_delivery(run):
+    """Observe committed upload progress, then serve cold, identical and changed cohorts."""
+    source = run.dir / "delivery-source"
+    source.mkdir()
+    seed = f"{run.stack.run_id}/{run.app}".encode()
+    shared, initial, changed = (seed + suffix for suffix in (b":shared", b":initial", b":changed"))
+    first_name, second_name = "a-shared.txt", "b-revision.txt"
+
+    def manifest(payload):
+        return {
+            "mount_path": "/semaphore/artifacts",
+            "files": [
+                {
+                    "path": name,
+                    "size": len(data),
+                    "sha256": "sha256:" + hashlib.sha256(data).hexdigest(),
+                }
+                for name, data in ((first_name, shared), (second_name, payload))
+            ],
+        }
+
+    def expect_offsets(bundle, offsets, *, complete):
+        # This manifest uses the exact Go JSON field order and sorted ASCII paths.
+        artifact = hashlib.sha256(json.dumps(bundle, separators=(",", ":")).encode()).hexdigest()
+        status = run.artifact_status(artifact)
+        expected = [
+            {**entry, "offset": offset}
+            for entry, offset in zip(bundle["files"], offsets, strict=True)
+        ]
+        if (
+            status.get("artifact_id") != artifact
+            or status.get("complete") is not complete
+            or status.get("files") != expected
+        ):
+            raise ValueError("Prepared upload offsets do not match this cohort")
+        return status
+
+    def interrupted(spec):
+        try:
+            run.upload_artifacts(spec, source)
+        except RuntimeError as error:
+            if f"upload {second_name}:" not in str(error):
+                raise
+        else:
+            raise ValueError("Incomplete bundle unexpectedly uploaded")
+
+    steps = run.outcome["steps"]
+    original = manifest(initial)
+    (source / first_name).write_bytes(shared)
+    failed_spec = run.spec(warm=1, max_replicas=2, artifact_manifest=original)
+    interrupted(failed_spec)
+    steps["interrupted_upload"] = expect_offsets(original, (len(shared), 0), complete=False)
+    (source / second_name).write_bytes(initial)
+    prepared_delivery(run, manifest=original, source=source, replicas=2)
+    cold = steps["prepared_delivery"]
+    app_id = run.status()["app_id"]
+    steps["unchanged_pre_upload"] = expect_offsets(
+        original, (len(shared), len(initial)), complete=True
+    )
+    started = datetime.now(UTC)
+    run.deploy(
+        warm=1,
+        max_replicas=2,
+        artifact_manifest=original,
+        artifact_source=source,
+        command_prefix=prepared_content_check(original),
+    )
+    if (
+        any(steps["deploy"][key] != cold[key] for key in ("artifact_id", "revision"))
+        or run.status()["app_id"] != app_id
+    ):
+        raise ValueError("Identical redeploy did not preserve app, revision and artifact")
+    steps["unchanged_delivery"] = {
+        **first_prepared_reply(run, "unchanged", started),
+        "revision": cold["revision"],
+        "artifact_id": cold["artifact_id"],
+    }
+
+    (source / second_name).unlink()
+    replacement = manifest(changed)
+    started = datetime.now(UTC)
+    spec = run.spec(
+        warm=1,
+        max_replicas=2,
+        artifact_manifest=replacement,
+        command_prefix=prepared_content_check(replacement),
+    )
+    interrupted(spec)
+    steps["changed_pre_upload"] = expect_offsets(replacement, (len(shared), 0), complete=False)
+    (source / second_name).write_bytes(changed)
+    uploaded = steps["changed_upload"] = run.upload_artifacts(spec, source)
+    verified = expect_offsets(replacement, (len(shared), len(changed)), complete=True)
+    artifact = uploaded["artifact_id"]
+    if verified["artifact_id"] != artifact or artifact == cold["artifact_id"]:
+        raise ValueError("Changed redeploy did not publish the new manifest")
+    proof, _ = run.suite.publish()
+    staged = steps["changed_stage"] = run.stack.api(
+        "deployment",
+        "stage",
+        "--org",
+        run.org,
+        "--spec",
+        str(spec),
+        "--image-proof",
+        str(proof),
+        "--artifact",
+        artifact,
+        "--idempotency-key",
+        f"{run.stack.run_id}-{run.app}-changed",
+    )
+    revision = staged["revision_id"]
+    if not revision or revision == cold["revision"]:
+        raise ValueError("Changed redeploy did not stage a new revision")
+    run.stack.prepare(run.org, run.app, revision)
+    steps["changed_promote_wait_s"] = promote(run, staged["id"], timeout=run.stack.seconds_left())
+    status = run.status()
+    if status["active_revision_id"] != revision or status["app_id"] != app_id:
+        raise ValueError("Promoted deployment did not activate the candidate for the same app")
+    steps["changed_delivery"] = {
+        **first_prepared_reply(run, "changed", started),
+        "revision": revision,
+        "artifact_id": artifact,
+    }
+    run.end()
+    sessions = [cold, steps["unchanged_delivery"], steps["changed_delivery"]]
+    expected = {row["session_id"]: row["revision"] for row in sessions}
+    metered = run.outcome["usage"]["sessions"]
+    if (
+        not app_id
+        or len(expected) != 3
+        or len(metered) != 3
+        or any(row.get("app_id") != app_id for row in metered)
+        or {row["session_id"]: row["revision_id"] for row in metered} != expected
+    ):
+        raise ValueError("Prepared delivery sessions do not join to the expected serving revisions")
+    steps["delivery_app_id"] = app_id
+
+
+def public_prepared_delivery(run):
+    """Import a small digest-pinned config from the same source revision as the model pack."""
+    prepared_delivery(
+        run,
+        manifest={
+            "mount_path": "/semaphore/artifacts",
+            "files": [
+                {
+                    "path": "config.json",
+                    "size": 659,
+                    "sha256": (
+                        "sha256:18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45"
+                    ),
+                }
+            ],
+        },
+        public_source={
+            "huggingface": {
+                "repository": "Qwen/Qwen2.5-0.5B-Instruct",
+                "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+            }
+        },
+    )
 
 
 def release_canary(run):
@@ -1174,7 +1531,8 @@ def console(run):
     context = ssl.create_default_context(cafile=str(bundle) if bundle else None)
 
     def fetch(path):
-        request = urllib.request.Request(run.stack.origin + path)
+        # The console host (console.semafore.app); one host serves both elsewhere.
+        request = urllib.request.Request(run.stack.console_origin + path)
         try:
             with urllib.request.urlopen(request, timeout=10, context=context) as response:
                 return response.status, dict(response.headers), response.read(400)
@@ -1185,7 +1543,7 @@ def console(run):
     status, headers, body = fetch("/")
     root = {
         "status": status,
-        "html": b"Semaphore Console" in body,
+        "html": b"Semafore Console" in body,
         "csp": headers.get("Content-Security-Policy", ""),
         "frame_options": headers.get("X-Frame-Options", ""),
     }
@@ -1199,7 +1557,7 @@ def console(run):
     )
     status, _, body = fetch(f"/orgs/{run.org}/apps/{run.app}")
     j.expect(
-        "the app route serves the console", status == 200 and b"Semaphore Console" in body, status
+        "the app route serves the console", status == 200 and b"Semafore Console" in body, status
     )
     status, headers, _ = fetch("/v1/auth/session")
     kind = headers.get("Content-Type", "")
@@ -1284,7 +1642,7 @@ def console(run):
     # Chrome's own diagnostics go to a log, so the prompt below stays visible.
     with (run.dir / "chrome.log").open("ab") as chrome_log:
         subprocess.Popen(
-            [str(run.stack.cli_env()["BROWSER"]), run.stack.origin + "/"],
+            [str(run.stack.cli_env()["BROWSER"]), run.stack.console_origin + "/"],
             stdout=chrome_log,
             stderr=subprocess.STDOUT,
         )
@@ -1378,6 +1736,91 @@ def second_person(stack):
     return email, env
 
 
+def developer_try_keys(run, journey, identity):
+    """Exercise the short app-key contract through the signed-in developer and gateway API."""
+    stack = run.stack
+
+    def mint(name, ttl):
+        return stack.api(
+            "org-key",
+            "create",
+            "--org",
+            run.org,
+            "--app",
+            run.app,
+            "--name",
+            name,
+            "--scopes",
+            "sessions:mint",
+            "--ttl-seconds",
+            str(ttl),
+            env=identity,
+        )
+
+    def grant(key):
+        return stack.api(
+            "session",
+            "grant",
+            "--org",
+            run.org,
+            "--app",
+            run.app,
+            env=stack.cli_env(SEMA_API_KEY=key["token"]),
+        )
+
+    def refusal(name, action, status):
+        observed = None
+        try:
+            action()
+        except caps.CommandFailed as error:
+            event = error.api_diagnostic or {}
+            if event.get("class") == "http":
+                observed = event.get("status")
+        journey.expect(name, observed == status, {"observed_http_status": observed})
+
+    refusal(
+        "developer cannot mint a try key longer than five minutes",
+        lambda: mint("try-too-long", 301),
+        403,
+    )
+    key = journey.check(
+        "developer mints an app-bound five-minute try key", lambda: mint("try-revoke", 300)
+    )
+    if key and key.get("token") and key.get("id"):
+        active = journey.check("the developer try key mints a session grant", lambda: grant(key))
+        journey.expect(
+            "the active try key returns a grant token", bool(active and active.get("token"))
+        )
+        journey.check(
+            "the developer revokes their try key",
+            lambda: stack.api(
+                "org-key",
+                "revoke",
+                "--org",
+                run.org,
+                "--key",
+                key["id"],
+                env=identity,
+            ),
+        )
+        refusal("revoked try key is rejected", lambda: grant(key), 401)
+    else:
+        journey.expect("the developer received a usable try key", False)
+
+    ttl = 15
+    short = journey.check("developer mints a short-lived try key", lambda: mint("try-expiry", ttl))
+    if short and short.get("token"):
+        expires = time.monotonic() + ttl
+        active = journey.check("the short-lived key works before expiry", lambda: grant(short))
+        journey.expect(
+            "the short-lived key returns a grant token", bool(active and active.get("token"))
+        )
+        time.sleep(max(0, expires - time.monotonic()))
+        refusal("expired try key is rejected", lambda: grant(short), 401)
+    else:
+        journey.expect("the developer received a usable expiry fixture", False)
+
+
 def team(run):
     """Invitations, roles, ownership transfer, removal, keys, quotas, audit and archive.
 
@@ -1452,6 +1895,15 @@ def team(run):
         lambda: stack.api("app", "suspend", "--org", org, "--name", run.app, env=b),
         refused=True,
     )
+    dispatch = getattr(getattr(stack, "runner", None), "plan", {}).get("plan28_dispatch") or {}
+    if dispatch.get("window") == "cpu-product-load":
+        j.check(
+            "owner makes the second person a developer",
+            lambda: stack.api(
+                "org", "member-role", "--org", org, "--subject", subject, "--role", "developer"
+            ),
+        )
+        developer_try_keys(run, j, b)
     j.check(
         "owner makes the second person an admin",
         lambda: stack.api(
@@ -1898,6 +2350,9 @@ def postgres_restart(run):
     require(run.stack, caps.RESTART_DATABASE)
     j = Journey(run)
     run.deploy(warm=2, max_replicas=2, sessions_per_replica=2)
+    before = getattr(run.stack, "database_failover_before", lambda: None)()
+    if before is not None:
+        (run.dir / "rds-failover-before.json").write_text(json.dumps(before, indent=2) + "\n")
     run.begin()
     load = Background(lambda: run.load("load", **FAULT_LOAD))
     load.start()
@@ -1910,6 +2365,10 @@ def postgres_restart(run):
     fault["available_at"] = utc_stamp(datetime.now(UTC))
     load.finish()
     run.end()
+    if before is not None:
+        fault["rds_primary_transition"] = run.stack.database_failover_after(
+            before, fault, run.dir / "rds-failover.json"
+        )
     alive = {
         n: run.stack.running(n)
         for n in ("api", caps.GATEWAY, "gateway-b", caps.CONTROLLER, caps.RELAY)
@@ -2150,6 +2609,8 @@ WORKLOADS = {
     "release-canary-first": release_canary,
     "release-canary-next": release_canary,
     "cold-start": cold_start,
+    "prepared-delivery": private_prepared_delivery,
+    "public-prepared-delivery": public_prepared_delivery,
     "ramp": ramp,
     "burst": burst,
     "churn": churn,
@@ -2193,7 +2654,15 @@ MORE_FAULTS = [
 
 
 def run_suite(
-    stack, names, outcome, *, keep_on_failure=False, observation_only=False, retry_connection=True
+    stack,
+    names,
+    outcome,
+    *,
+    keep_on_failure=False,
+    observation_only=False,
+    retry_connection=True,
+    workload_budgets=None,
+    checkpoint=None,
 ):
     """Run each named workload in order behind one sign-in; fill outcome in place.
 
@@ -2215,16 +2684,27 @@ def run_suite(
             result.update(status="skipped", reason=reason)
             log(f"workload {name} skipped: {reason}")
             continue
-        result.update(prepare_workload(stack))
-        run_workload(
-            suite,
-            stack,
-            name,
-            result,
-            attempt=1,
-            keep_on_failure=keep_on_failure,
-            observation_only=observation_only,
-        )
+        original_deadline = stack.runner.deadline if workload_budgets is not None else None
+        try:
+            if workload_budgets is not None:
+                stack.runner.deadline = min(
+                    original_deadline, time.monotonic() + workload_budgets[name]
+                )
+            result.update(prepare_workload(stack))
+            run_workload(
+                suite,
+                stack,
+                name,
+                result,
+                attempt=1,
+                keep_on_failure=keep_on_failure,
+                observation_only=observation_only,
+            )
+        finally:
+            if original_deadline is not None:
+                stack.runner.deadline = original_deadline
+            if checkpoint is not None:
+                checkpoint(outcome)
         if result.get("release_error"):
             outcome.update(aborted_after=name, safety_stop="workload release unverified")
             break
@@ -2239,7 +2719,10 @@ def run_suite(
                 outcome["safety_stop"] = "duplicate provider resource ownership"
                 break
             continue
-        if name in GPU_WORKLOADS and result["status"] != "complete":
+        import_recovery = result["steps"].get("artifact_import_recovery")
+        if (name in GPU_WORKLOADS and result["status"] != "complete") or (
+            import_recovery and import_recovery["settled"] is not True
+        ):
             outcome["aborted_after"] = name
             break
         if retry_connection and result["status"] == "failed" and connection_failure(stack, result):

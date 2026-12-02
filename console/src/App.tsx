@@ -1,6 +1,7 @@
-import { Navigate, Route, Routes, useParams } from "react-router";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { ApiError } from "./api/client";
-import { useOrgs } from "./api/hooks";
+import { useIdentity, useOrgs } from "./api/hooks";
 import { Shell } from "./components/Shell";
 import { Skeleton } from "./components/ui";
 import { AppDeployments } from "./pages/app/AppDeployments";
@@ -17,16 +18,21 @@ import { AppSettings } from "./pages/app/AppSettings";
 import { Apps } from "./pages/Apps";
 import { Audit } from "./pages/Audit";
 import { CliAuthorize } from "./pages/CliAuthorize";
-import { Blocked, SignIn } from "./pages/Gate";
+import { CreateOrg } from "./pages/auth/CreateOrg";
+import { Login, RequireSignIn, Signup } from "./pages/auth/Login";
+import { Blocked } from "./pages/Gate";
+import { Landing } from "./pages/marketing/Landing";
 import { Keys } from "./pages/Keys";
 import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
 import { Usage } from "./pages/Usage";
+import { CONSOLE_ORIGIN, isMarketingHost } from "./lib/hosts";
 
 function OrgRoutes() {
   const { org: orgId } = useParams();
   const orgs = useOrgs();
+  const identity = useIdentity();
   if (orgs.isPending) {
     return (
       <div className="gate" aria-busy="true">
@@ -35,23 +41,48 @@ function OrgRoutes() {
     );
   }
   if (orgs.isError) {
-    if (orgs.error instanceof ApiError && orgs.error.kind === "unauthorized") return <SignIn />;
+    // Signed out: the bare address is the public landing page; any console page asks to sign in.
+    if (orgs.error instanceof ApiError && orgs.error.kind === "unauthorized") return orgId === undefined ? <Landing /> : <RequireSignIn />;
     return <Blocked title="The console could not start" error={orgs.error} retry={() => void orgs.refetch()} />;
   }
   const first = orgs.data[0];
   if (first === undefined) {
-    return <Blocked title="No organization yet">Your account is not a member of an organization. Ask an owner for an invitation, or create one with the CLI.</Blocked>;
+    return <CreateOrg email={identity.data?.email} />;
   }
   const org = orgs.data.find((o) => o.id === orgId);
   if (org === undefined) return <Navigate to={`/${first.id}`} replace />;
   return <Shell org={org} orgs={orgs.data} />;
 }
 
+/** On semafore.app, any console address continues on the console host. */
+function ToConsole() {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    window.location.replace(CONSOLE_ORIGIN + pathname + search);
+  }, [pathname, search]);
+  return null;
+}
+
+/** semafore.app shows only the landing page; it never calls the API or holds a session. */
+function MarketingSite() {
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="*" element={<ToConsole />} />
+    </Routes>
+  );
+}
+
 export function App() {
+  if (isMarketingHost(window.location.hostname)) return <MarketingSite />;
   return (
     <Routes>
       {/* Account-level: approving a CLI sign-in needs no organization (ADR-098). */}
       <Route path="/cli/authorize" element={<CliAuthorize />} />
+      {/* Public pages. Static paths outrank /:org, so these names are never read as organization IDs. */}
+      <Route path="/welcome" element={<Landing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Signup />} />
       <Route path="/:org?" element={<OrgRoutes />}>
         <Route index element={<Overview />} />
         <Route path="apps" element={<Apps />} />

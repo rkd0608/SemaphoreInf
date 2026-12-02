@@ -168,15 +168,15 @@ func (s *Server) Handler() http.Handler {
 		if logs, ok := s.store.(logStreamStore); ok {
 			s.logStreamRoutes(orgMux, logs)
 		}
-		organizations := withOrgRequestID(s.organizationAuth(orgMux))
+		organizations := s.withOrgRequestID(s.organizationAuth(orgMux))
 		mux.Handle("/v1/orgs", organizations)
 		mux.Handle("/v1/orgs/", organizations)
-		mux.Handle("PUT /v1/operator/orgs/{org}/session-limits", withOrgRequestID(http.HandlerFunc(s.setOrgSessionLimit)))
-		mux.Handle("PUT /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
-		mux.Handle("GET /v1/operator/orgs/{org}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
-		mux.Handle("PUT /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
-		mux.Handle("GET /v1/operator/orgs/{org}/apps/{app}/fleet-limits", withOrgRequestID(http.HandlerFunc(s.orgFleet)))
-		mux.Handle("PUT /v1/operator/orgs/{org}/registry-limit", withOrgRequestID(http.HandlerFunc(s.setOrgRegistryLimit)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/session-limits", s.withOrgRequestID(http.HandlerFunc(s.setOrgSessionLimit)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
+		mux.Handle("GET /v1/operator/orgs/{org}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.orgFleet)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/apps/{app}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
+		mux.Handle("GET /v1/operator/orgs/{org}/apps/{app}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.orgFleet)))
+		mux.Handle("PUT /v1/operator/orgs/{org}/registry-limit", s.withOrgRequestID(http.HandlerFunc(s.setOrgRegistryLimit)))
 		if s.hosted == nil {
 			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
 		} else {
@@ -200,12 +200,38 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-func withOrgRequestID(next http.Handler) http.Handler {
+func (s *Server) withOrgRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, id := appdir.WithOrgAuditRequest(r.Context())
 		w.Header().Set("X-Request-ID", id)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		started := time.Now()
+		response := &requestStatus{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(response, r.WithContext(ctx))
+		s.log.InfoContext(ctx, "organization API request completed",
+			"request_id", id, "method", r.Method, "route", r.Pattern,
+			"status", response.status, "duration_ms", time.Since(started).Milliseconds())
 	})
+}
+
+// requestStatus preserves ResponseController operations for SSE and artifact uploads.
+type requestStatus struct {
+	http.ResponseWriter
+	status int
+	final  bool
+}
+
+func (w *requestStatus) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *requestStatus) WriteHeader(status int) {
+	if !w.final && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		w.status, w.final = status, true
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *requestStatus) Write(body []byte) (int, error) {
+	w.final = true
+	return w.ResponseWriter.Write(body)
 }
 
 func bearer(r *http.Request) string {

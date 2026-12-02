@@ -105,7 +105,7 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
       <aside className="sidebar" aria-label="Primary">
         <div className="brand">
           <BrandMark />
-          <span className="brand-name">Semaphore</span>
+          <span className="brand-name">Semafore</span>
           <span className="brand-tag">Console</span>
         </div>
         <OrgSwitcher org={org} orgs={orgs} />
@@ -146,7 +146,7 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
             <Icon name="menu" size={18} />
           </button>
           <BrandMark />
-          <span className="brand-name">Semaphore</span>
+          <span className="brand-name">Semafore</span>
         </div>
         <main className="page" key={location.pathname.split("/").slice(0, 4).join("/")}>
           {org.state !== "active" && (

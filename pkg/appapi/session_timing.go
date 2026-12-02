@@ -14,7 +14,7 @@ type sessionTimingStore interface {
 }
 
 func (s *Server) sessionTimingOperatorRoute(mux *http.ServeMux, store sessionTimingStore) {
-	mux.Handle("POST /v1/operator/session-timing", withOrgRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /v1/operator/session-timing", s.withOrgRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
 			reply(w, http.StatusUnauthorized, nil, "operator credential required")

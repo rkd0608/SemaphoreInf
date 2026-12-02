@@ -8,7 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from plan28_closeout import join_closeout
+from plan28_closeout import join_closeout, join_windows
 from plan28_database import database_receipt
 from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
 from plan28_faults import fault_receipt
@@ -296,6 +296,7 @@ def _run_rehearsal(report, out, *, adapter):
             "SEMA_LOCAL_PG_BIN",
             "SEMA_LOCAL_MINIO_BIN",
             "SEMA_VERIFY_GO_CACHE",
+            "SEMA_VERIFY_PRIVATE_MINIO",
         )
         if key in os.environ
     }
@@ -418,6 +419,14 @@ def main():
     mode.add_argument(
         "--closeout-result", type=Path, help="Reconcile original native suite raw loads offline"
     )
+    mode.add_argument(
+        "--window-result",
+        nargs=3,
+        metavar=("PLAN", "RESULT", "WORK"),
+        type=Path,
+        action="append",
+        help="Reconcile one bounded campaign window; repeat for each completed window",
+    )
     parser.add_argument("--closeout-plan", type=Path, help="Exact suite plan for closeout")
     parser.add_argument("--closeout-work", type=Path, help="Native suite artifact directory")
     parser.add_argument("--model-plan", type=Path, help="Exact frozen suite plan for model results")
@@ -449,6 +458,14 @@ def main():
                 args.closeout_plan.read_bytes(),
                 args.closeout_result.read_bytes(),
                 args.closeout_work,
+            )
+        if args.window_result is not None:
+            join_windows(
+                report,
+                [
+                    (plan.read_bytes(), result.read_bytes(), work)
+                    for plan, result, work in args.window_result
+                ],
             )
         if args.model_result is not None:
             join_model_run(

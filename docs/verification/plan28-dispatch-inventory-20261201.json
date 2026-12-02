@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-01 ET",
+  "scope": "Local simulated native dispatch/inventory checks only; no hosted or GPU execution",
+  "checks": {
+    "passed": 633,
+    "skipped": 1,
+    "python_source_identities": 197,
+    "changed": [],
+    "process_group_empty": true
+  },
+  "artifacts": [
+    {
+      "path": "/private/tmp/p28-combined-dispatch-20261201-final2/tests.log",
+      "sha256": "aedeb9df90610b22bfd95193e5fc22ec9f2973f6a6c12c0fc4f05af4e94f57a8"
+    },
+    {
+      "path": "/private/tmp/p28-combined-dispatch-20261201-final2/source-before.json",
+      "sha256": "5a010c1bf6fe75983a4df6b0d4ce83dfa32b849bb518de21d7ff1031eca42805"
+    },
+    {
+      "path": "/private/tmp/p28-combined-dispatch-20261201-final2/source-check.json",
+      "sha256": "752a972eb7c4ad57a2616cb1efa47e53d3a75a1dcbf04e2e7cab98a99bd4d185"
+    },
+    {
+      "path": "/private/tmp/p28-combined-dispatch-20261201-final2/checks.py",
+      "sha256": "8646efdf7554ad17596072ab36141a98076f21d2bd6aef5f1accdb1abb501045"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/plan28_dispatch.py",
+      "sha256": "f5559e5bb973041cd6c3a0c94c9e32a9c1de9a9ee371149bcb51bf0c6cce2b41"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/retained_inventory.py",
+      "sha256": "a2258d196f2d77c128092077aa6d23ec0050eae850fb95606be9812e1332966f"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/plan28_closeout.py",
+      "sha256": "cf5cd9887dee0d6a6c8e4dcd2e5b8b2de8493ea568e4285dde827a0aa06a5224"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/staging_suite.py",
+      "sha256": "3d56d58d80b78bbf9632e787774772947435d631863de914631e17f6eadccf3a"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/staging_target.py",
+      "sha256": "45ec36f7078467ceaddf47d4f94484e7784eebbeec29184c2ea5a1366bd07ef6"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/workloads.py",
+      "sha256": "ae46528914d1b3e68cbb0d4dd6fcfca6099cc36f57928ff4a43220036999e5d5"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/gpu_workers.py",
+      "sha256": "0ac7bb92f6338635773739b35714ee79ac772b0120c796cd0e14492c5d6c7ec4"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/validation/staging_w0.py",
+      "sha256": "4b36ecab25a099900478f234df876a6715cc40800778b5d9bd6148c5b1d92711"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/validation/staging_freeze.py",
+      "sha256": "b6eeae104c550d235b592b940c03dbf5eec557fd641370421615b25a13f1d2c6"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/validation/bench_client.py",
+      "sha256": "b143a99a507b0b93286a393729bd6b36d7a8b184f93e9125f2d01de74fee1012"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/tests/test_plan28_dispatch.py",
+      "sha256": "c86209304eafe6be5d537875d2e60aefdb16bb5de3e864cc0d9c4e6017c71857"
+    },
+    {
+      "path": "/Users/rakshitdwivedi/SemaphoreInf/infra/localstack/tests/test_retained_inventory.py",
+      "sha256": "88e3e6760aa556e126459d795f1492fc2c2fc32de7c9f0fa2f8db251bf3d48bd"
+    }
+  ]
+}

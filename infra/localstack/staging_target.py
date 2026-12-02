@@ -321,6 +321,7 @@ class StagingTarget:
         self.run_id = runner.run_id
         self.dir = runner.work
         self.origin = runner.origin
+        self.console_origin = getattr(runner, "console_origin", runner.origin)
         self.ca_bundle = None  # the API certificate is public (ACM)
         self.assets = runner.artifacts  # the packet's pinned fixture pack
         self.reuse_session = False
@@ -452,62 +453,84 @@ class StagingTarget:
                 ca.write_text(client["raw_ca"])
                 files.append((ca, "raw-ca.pem"))
             for local, name in files:
-                self.runner.aws("s3", "cp", "--only-show-errors", str(local),
-                                f"s3://{bucket}/{exchange}/{name}")
+                self.runner.aws(
+                    "s3", "cp", "--only-show-errors", str(local), f"s3://{bucket}/{exchange}/{name}"
+                )
         s3 = f"aws --region {shlex.quote(region)} s3"
         source = f"s3://{bucket}/{exchange}"
         host, edge = client["api_hostname"], client["public_edge_dns"]
         if not re.fullmatch(r"[a-z0-9.-]+", host) or not re.fullmatch(r"[a-z0-9.-]+", edge):
             raise ValueError("the API and edge names must be plain DNS names")
-        command = "\n".join([
-            "set -u",
-            "umask 077",
-            # Inside the VPC a private zone maps the API name to the INTERNAL balancer; pin it
-            # to the public edge (looked up now: its addresses rotate), as a customer sees it.
-            f"ip=$(getent ahostsv4 {shlex.quote(edge)} | awk 'NR==1{{print $1}}')",
-            '[ -n "$ip" ] || { echo "public edge does not resolve" >&2; exit 1; }',
-            f"sed -i '/ {host.replace('.', chr(92) + '.')}$/d' /etc/hosts",
-            f'echo "$ip {host}" >> /etc/hosts',
-            f"curl -sS -o /dev/null -m 10 https://{shlex.quote(host)}/v1/auth/session "
-            '|| { echo "public edge unreachable from the client" >&2; exit 1; }',
-            'd=$(mktemp -d) && cd "$d" || exit 1',
-            f"{s3} cp --only-show-errors s3://{bucket}/{client['binary_key']} sema-app || exit 1",
-            "chmod 700 sema-app",
-            f"{s3} cp --only-show-errors {source}/workload.json workload.json || exit 1",
-            f"{s3} cp --only-show-errors {source}/env env || exit 1",
-            f"{s3} rm --only-show-errors {source}/env",
-            # The raw container's own certificate, added to the system roots (sema-app reads
-            # SEMA_CA_BUNDLE), so the direct arm verifies wss like the proxied arm does.
-            *(
-                [f"{s3} cp --only-show-errors {source}/raw-ca.pem raw-ca.pem || exit 1",
-                 "export SEMA_CA_BUNDLE=$PWD/raw-ca.pem"]
-                if client.get("raw_ca")
-                else []
-            ),
-            "set -a; . ./env; set +a; rm -f env",
-            f"timeout -s INT -k {int(stop_grace) + 5} {int(timeout)} ./sema-app load "
-            f"--workload workload.json --out report.json --settle {shlex.quote(settle)}",
-            "status=$?",
-            f"[ -f report.json ] && {s3} cp --only-show-errors report.json {source}/report.json",
-            'cd / && rm -rf "$d"',
-            'exit "$status"',
-        ])
+        command = "\n".join(
+            [
+                "set -u",
+                "umask 077",
+                # Inside the VPC a private zone maps the API name to the INTERNAL balancer; pin it
+                # to the public edge (looked up now: its addresses rotate), as a customer sees it.
+                f"ip=$(getent ahostsv4 {shlex.quote(edge)} | awk 'NR==1{{print $1}}')",
+                '[ -n "$ip" ] || { echo "public edge does not resolve" >&2; exit 1; }',
+                f"sed -i '/ {host.replace('.', chr(92) + '.')}$/d' /etc/hosts",
+                f'echo "$ip {host}" >> /etc/hosts',
+                f"curl -sS -o /dev/null -m 10 https://{shlex.quote(host)}/v1/auth/session "
+                '|| { echo "public edge unreachable from the client" >&2; exit 1; }',
+                'd=$(mktemp -d) && cd "$d" || exit 1',
+                f"{s3} cp --only-show-errors "
+                f"s3://{bucket}/{client['binary_key']} sema-app || exit 1",
+                "chmod 700 sema-app",
+                f"{s3} cp --only-show-errors {source}/workload.json workload.json || exit 1",
+                f"{s3} cp --only-show-errors {source}/env env || exit 1",
+                f"{s3} rm --only-show-errors {source}/env",
+                # The raw container's own certificate, added to the system roots (sema-app reads
+                # SEMA_CA_BUNDLE), so the direct arm verifies wss like the proxied arm does.
+                *(
+                    [
+                        f"{s3} cp --only-show-errors {source}/raw-ca.pem raw-ca.pem || exit 1",
+                        "export SEMA_CA_BUNDLE=$PWD/raw-ca.pem",
+                    ]
+                    if client.get("raw_ca")
+                    else []
+                ),
+                "set -a; . ./env; set +a; rm -f env",
+                f"timeout -s INT -k {int(stop_grace) + 5} {int(timeout)} ./sema-app load "
+                f"--workload workload.json --out report.json --settle {shlex.quote(settle)}",
+                "status=$?",
+                f"[ -f report.json ] && {s3} cp --only-show-errors "
+                f"report.json {source}/report.json",
+                'cd / && rm -rf "$d"',
+                'exit "$status"',
+            ]
+        )
         try:
             self.runner.ssm(client["instance_id"], command, timeout=int(timeout + stop_grace + 120))
         finally:
             with contextlib.suppress(RuntimeError):
-                self.runner.aws("s3", "cp", "--only-show-errors", f"{source}/report.json",
-                                str(report_path))
+                self.runner.aws(
+                    "s3", "cp", "--only-show-errors", f"{source}/report.json", str(report_path)
+                )
             # The bucket is versioned: delete every version, so no copy of the keys survives.
             try:
                 listed = json.loads(
-                    self.runner.aws("s3api", "list-object-versions", "--bucket", bucket,
-                                    "--prefix", f"{exchange}/")
+                    self.runner.aws(
+                        "s3api",
+                        "list-object-versions",
+                        "--bucket",
+                        bucket,
+                        "--prefix",
+                        f"{exchange}/",
+                    )
                     or "{}"
                 )
                 for row in listed.get("Versions", []) + listed.get("DeleteMarkers", []):
-                    self.runner.aws("s3api", "delete-object", "--bucket", bucket,
-                                    "--key", row["Key"], "--version-id", row["VersionId"])
+                    self.runner.aws(
+                        "s3api",
+                        "delete-object",
+                        "--bucket",
+                        bucket,
+                        "--key",
+                        row["Key"],
+                        "--version-id",
+                        row["VersionId"],
+                    )
             except (RuntimeError, ValueError, KeyError) as error:
                 print(
                     f"staging: WARNING bench key file versions under s3://{bucket}/{exchange} were "
@@ -595,7 +618,8 @@ class StagingTarget:
         self.worker_boot_poll_at = time.monotonic() + 10
         revision = status.get("active_revision_id")
         allocations = {
-            row["allocation_id"] for row in (status.get("runtime") or {}).get("allocations", [])
+            row["allocation_id"]
+            for row in (status.get("runtime") or {}).get("allocations", [])
             if row.get("revision_id") == revision
         }
         if not allocations:
@@ -616,8 +640,18 @@ class StagingTarget:
             if state in ("RUNNING", "STOPPING", "STOPPED", "DELETING", "ERROR"):
                 try:
                     console = nebius_cli(
-                        "compute", "instance", "logs", "--id", identity, "--project-id", project,
-                        "--limit", "4000", "--forward", "--no-browser", timeout=8,
+                        "compute",
+                        "instance",
+                        "logs",
+                        "--id",
+                        identity,
+                        "--project-id",
+                        project,
+                        "--limit",
+                        "4000",
+                        "--forward",
+                        "--no-browser",
+                        timeout=8,
                     )
                     events.extend(worker_boot_events(console))
                 except (RuntimeError, ValueError, OSError, NebiusNotFound):
@@ -860,6 +894,54 @@ class StagingTarget:
         )
         return round(time.monotonic() - started, 1)
 
+    def database_failover_before(self):
+        """Capture provider identity and topology before the combined fault request."""
+        if "plan28_dispatch" not in getattr(self.runner, "plan", {}):
+            return None
+        from rds_failover_evidence import read_database
+
+        remaining = self.seconds_left()
+        if remaining <= 0:
+            raise TimeoutError("No time left to capture the RDS baseline")
+        return read_database(self.runner.aws, f"{self.run_id}-db", timeout=min(30, remaining))
+
+    def database_failover_after(self, before, fault, path):
+        """Save and verify the provider transition independently of workload recovery."""
+        from rds_failover_evidence import (
+            MissingCompletionEvent,
+            read_database,
+            read_events,
+            verify_primary_transition,
+        )
+
+        deadline = min(self.runner.deadline, time.monotonic() + 300)
+        instance = f"{self.run_id}-db"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("No time left to observe the RDS transition")
+        after = read_database(self.runner.aws, instance, timeout=min(30, remaining))
+        # Preserve the primary identity even if the event query fails or publication lags.
+        receipt = {"before": before, "after": after, "events": []}
+        path.write_text(json.dumps(receipt, indent=2) + "\n")
+        while (remaining := deadline - time.monotonic()) > 0:
+            receipt["events_through"] = datetime.now(UTC).isoformat()
+            receipt["events"] = read_events(
+                self.runner.aws,
+                instance,
+                start=fault["requested_at"],
+                end=receipt["events_through"],
+                timeout=min(30, remaining),
+            )
+            raw = (json.dumps(receipt, indent=2) + "\n").encode()
+            path.write_bytes(raw)
+            try:
+                return verify_primary_transition(raw, inputs=self.runner.inputs, fault=fault)
+            except MissingCompletionEvent:
+                time.sleep(min(5, max(0, deadline - time.monotonic())))
+        raise MissingCompletionEvent(
+            "RDS failover completion event missing within the phase window"
+        )
+
     def stop_dependency(self, name):
         """Stop ClickHouse on the analytics host; AWS runs the other dependencies."""
         if name != "analytics":
@@ -886,7 +968,11 @@ class StagingTarget:
     # -- the operator's own connection ----------------------------------------------------
     def seconds_left(self):
         """Run time left before the teardown reserve."""
-        return self.runner.deadline - time.monotonic() - TEARDOWN_RESERVE_S
+        # Combined work already reserves its explicit closeout window.
+        reserve = (
+            0 if getattr(self.runner, "plan", {}).get("plan28_dispatch") else TEARDOWN_RESERVE_S
+        )
+        return self.runner.deadline - time.monotonic() - reserve
 
     def online(self):
         """None when AWS and the API answer, or why not.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,6 +56,7 @@ type consoleAPI struct {
 	decision          atomic.Value // "", "approved", "denied", "expired"
 	valid, failLogout atomic.Bool
 	foreignPage       bool
+	besidePage        bool // the API names its console host (api.* → console.*)
 	label             atomic.Value
 }
 
@@ -78,6 +80,9 @@ func (f *consoleAPI) serve(w http.ResponseWriter, r *http.Request) {
 		page := origin + appauth.ConsoleAuthorizePath
 		if f.foreignPage {
 			page = "https://phish.example.test" + appauth.ConsoleAuthorizePath
+		}
+		if f.besidePage {
+			page = consoleOrigin(origin) + appauth.ConsoleAuthorizePath
 		}
 		reply(http.StatusOK, appauth.CLIDeviceGrant{
 			DeviceCode: f.device, UserCode: f.userCode, VerificationURI: page,
@@ -266,5 +271,47 @@ func TestMacOSCLICredentialStore(t *testing.T) {
 		if got, err := store.load(t.Context(), origin); err != nil || got != token {
 			t.Fatalf("credential round trip failed: %v", err)
 		}
+	}
+}
+
+// A split deployment: the CLI talks to api.*, and sign-in approval opens on console.* beside it.
+func TestCLIAuthOpensTheConsoleHostBesideTheAPI(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	devicePollWait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	t.Cleanup(func() { devicePollWait = sleepCtx })
+	for _, tt := range []struct {
+		name    string
+		foreign bool
+	}{{"console host beside the API", false}, {"unrelated host", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &consoleAPI{t: t, token: appauth.CLITokenPrefix + oauth2.GenerateVerifier(), device: "dc_" + oauth2.GenerateVerifier(), userCode: "HJKD-QWPT", besidePage: !tt.foreign, foreignPage: tt.foreign}
+			api := httptest.NewTLSServer(http.HandlerFunc(fake.serve))
+			defer api.Close()
+			// Every host dials the test server; its certificate is not for these names.
+			transport := api.Client().Transport.(*http.Transport).Clone()
+			transport.TLSClientConfig.InsecureSkipVerify = true
+			transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, api.Listener.Addr().String())
+			}
+			client := hostedHTTPClient()
+			client.Transport = transport
+			var opened []string
+			open := func(_ context.Context, target string) error { opened = append(opened, target); return nil }
+			var stdout, stderr bytes.Buffer
+			err := executeCLIAuth(ctx, "login", "https://api.example.test", client, fixtureCLICredentials{entries: map[string]string{}}, open, &stdout, &stderr, true, "")
+			if tt.foreign {
+				if err == nil || len(opened) != 0 {
+					t.Fatalf("a page on an unrelated host was accepted: %v %v", err, opened)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(opened) != 1 || opened[0] != "https://console.example.test"+appauth.ConsoleAuthorizePath+"?code=HJKD-QWPT" {
+				t.Fatalf("opened %v", opened)
+			}
+		})
 	}
 }

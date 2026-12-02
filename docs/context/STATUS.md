@@ -1,5 +1,66 @@
 # Implementation and evidence snapshot
 
+**AWS delivery and request audit, 2026-12-02 ET.** Terraform defines manual frontend,
+backend, CLI, and all-component pipelines for each environment, with production approval.
+CodeBuild packages exact source and checksum receipts. The organization API logs its
+server-generated request ID, route pattern, status, and duration. Staging can forward
+the API, controller and gateway service journals into run-scoped CloudWatch groups.
+The connection, deploy targets, production log collection, and live readback remain open.
+[Delivery and audit guide](../../infra/terraform/delivery/README.md)
+
+**Plan 28 native candidate, 2026-12-02 ET.** Local CPU and H100 packs share verified runtime
+artifacts. Native windows place WebRTC and database faults on CPU and keep H100 measurement,
+recycle, capacity and soak within explicit ceilings. Combined bootstrap records the fresh
+database role timeout. The RDS fault adapter and run-scoped ECR inventory are implemented with
+simulated provider checks. The exact hosted release freeze, bake, remaining case adapters and
+inventory coverage, review and fresh paid authorization remain open.
+[Candidate receipts and scope](../verification/plan28-native-candidate-20261202.md).
+
+**Prepared delivery adapters, 2026-12-02 ET.** The native CPU window includes pinned public
+import and private upload probes. Both verify mounted bytes before serving and join the
+artifact to invocation-to-useful timing and settled usage. The staging API's source allowlist
+is confined to the public fixture host for this window. The private cohort covers committed
+partial upload, resume, identical redeploy and changed promotion with exact usage joins.
+The CPU team workload includes strict developer try-key expiry and revocation checks.
+Local simulation and bootstrap tests pass. Hosted execution remains open.
+[Fixture and receipts](../verification/plan28-native-candidate-20261202.md).
+
+**D4 and idle transaction protection, 2026-12-02 ET.** Full 120-second F5 levels to 5,000 waiters
+pass at approximately 17 transactions/second, without renewal failure or fencing. Release-to-admit
+median 2.480 ms, queue/reconnect/rollback checks, four-gateway concurrency invariants, role-default
+readback and idle termination/pool recovery pass locally. L1 throughput ratios and limits remain
+explicit. The source-matched F5 and L1 rerun passed execution. L1 notification/control ranged
+from 0.927 to 1.021 across 16 cells, and the notification default stays off.
+[Receipts and scope](../verification/plan25-d4-idle-20261202.md).
+
+**Private worker preparation, 2026-12-02 ET.** Private Nebius identity checks, outbound-link
+bootstrap wiring, explicit destination resolution and workload DNS isolation pass local checks.
+A real Docker workload served a WebSocket response while DNS/metadata/external probes failed;
+owned cleanup and source pins matched. Offline Terraform validates. Hosted policy/IAM proof,
+full case adapters, campaign schedule, release/bake and paid approval remain open.
+[Evidence and limits](../verification/plan28-private-prep-20261202.md).
+
+**Plan 28 native dispatch and scoped inventory built, 2026-12-01 ET.** The
+native suite accepts an exact combined schedule with in-region client setup,
+separate direct controls, phase deadlines, checkpoints and no retries. Kept
+closeout collects and rehashes independent provider pages; omitted inventory
+categories remain explicit and full inventory verification stays false. The
+selected topology proposes two platform plus two dedicated raw-control GPUs.
+Local simulated regression passed 633 checks with one optional skip, stable
+source identities and settled cleanup. This is not hosted execution or launch
+readiness; unsupported case adapters, inventory coverage and the real freeze,
+bake, review and paid approval remain open.
+[Implementation, scope and receipts](../verification/plan28-dispatch-inventory-20261201.md).
+
+**Plan 28 combined local rehearsal passed, 2026-12-01 ET.** The sequential
+product/security, prepared CPU and admission/load slices all exited zero in one
+fixed-source invocation. All 839 shared source hashes agree; owned cleanup,
+private MinIO image detachment and job settlement verified. An explicit bounded
+private-backend option addresses the observed low-disk MinIO failure without
+disabling its storage guard. Hosted dispatch, retained-provider inventory and
+GPU/economic qualification remain open; capacity execution stays separate.
+[Scope and receipts](../verification/plan28-combined-local-20261201.md).
+
 **Plan 28 paired capacity execution passed locally, 2026-12-01 ET.**
 Run `20261202-0115-edc1` completed steady/burst arms at floors one and two: 16
 successful sessions, exact usage, no unknown readiness joins, both waiting

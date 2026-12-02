@@ -7,11 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
 
 // stormLevel is one F5 measurement at a fixed number of waiting clients.
 type stormLevel struct {
+	QueuedAtStart int               `json:"queued_at_measurement_start"`
+	RampSeconds   float64           `json:"arrival_ramp_seconds"`
 	Waiters       int               `json:"waiters"`
 	Seconds       float64           `json:"measured_seconds"`
 	Renewal       summary           `json:"lease_renewal_latency"`
@@ -38,6 +42,9 @@ func TestPgHarnessWaiterStorm(t *testing.T) {
 	f := newHarnessFixture(t, ctx, 1, 1)
 	store := f.processStore(t, ctx, 10, nil)
 	g := f.gateway(t, ctx, store, "storm-gw", ttl)
+	// F5 measures capacity waiters after arrival, not D3's separate burst-shedding
+	// policy. Admit the complete target population into the setup queue.
+	g.admissions.maxQueue = 10000
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() { _ = g.Run(runCtx) }()
@@ -60,7 +67,9 @@ func TestPgHarnessWaiterStorm(t *testing.T) {
 	}
 	defer func() { _ = g.Release(context.WithoutCancel(ctx), holder, "closed", false) }()
 
-	levelLength := scaled(20 * time.Second)
+	// The accepted F5 gate holds each population for 120 seconds. A scaled
+	// development run is explicitly shorter and cannot qualify that duration.
+	levelLength := scaled(120 * time.Second)
 	var levels []stormLevel
 	for _, waiters := range []int{0, scaledN(500), scaledN(2000), scaledN(5000)} {
 		levels = append(levels, runStormLevel(t, ctx, f, g, store, waiters, levelLength, ttl))
@@ -122,12 +131,15 @@ func runStormLevel(t *testing.T, ctx context.Context, f *harnessFixture, g *Gate
 	level.MintSeconds = time.Since(minted).Seconds()
 
 	outcomes := newCounter()
+	levelCtx, stopLevel := context.WithCancel(ctx)
+	defer stopLevel()
+	ramped := time.Now()
 	var wg sync.WaitGroup
 	for _, token := range tokens {
 		wg.Add(1)
 		go func(token string) {
 			defer wg.Done()
-			call, cancel := context.WithTimeout(appcontrol.WithMaxWait(ctx, length), length+5*time.Second)
+			call, cancel := context.WithTimeout(appcontrol.WithMaxWait(levelCtx, length+time.Minute), length+90*time.Second)
 			defer cancel()
 			lease, err := g.AcquireGrant(call, token, f.app)
 			outcomes.add(err)
@@ -137,15 +149,33 @@ func runStormLevel(t *testing.T, ctx context.Context, f *harnessFixture, g *Gate
 		}(token)
 	}
 
-	// Measure after the ramp, inside the level.
-	time.Sleep(min(2*time.Second, length/4))
+	// Do not charge arrival transactions to steady-state waiting, and never call
+	// 300 surviving requests a 5,000-waiter level. Every requested waiter must exist.
+	for {
+		if err := f.admin.pool.QueryRow(ctx, "SELECT count(*) FROM app_waiters WHERE app=$1 AND expires_at>clock_timestamp()", f.app).Scan(&level.QueuedAtStart); err != nil {
+			t.Fatal(err)
+		}
+		if level.QueuedAtStart == waiters {
+			break
+		}
+		if time.Since(ramped) > 30*time.Second {
+			stopLevel()
+			wg.Wait()
+			t.Fatalf("F5 setup queued %d/%d waiters", level.QueuedAtStart, waiters)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	level.RampSeconds = time.Since(ramped).Seconds()
+	// Let independent backends flush their arrival statistics before the baseline.
+	time.Sleep(1100 * time.Millisecond)
+	flushStormStatistics(t, ctx, f.admin.pool, store.pool, store.renewalPool())
 	before := store.pool.Stat()
 	txBefore, err := f.dbTransactions(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var renewal latencies
-	window := length - min(2*time.Second, length/4) - time.Second
+	window := length
 	measureStart := time.Now()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	for time.Since(measureStart) < window {
@@ -170,11 +200,13 @@ func runStormLevel(t *testing.T, ctx context.Context, f *harnessFixture, g *Gate
 	}
 	ticker.Stop()
 	elapsed := time.Since(measureStart)
+	flushStormStatistics(t, ctx, f.admin.pool, store.pool, store.renewalPool())
 	txAfter, err := f.dbTransactions(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	after := store.pool.Stat()
+	stopLevel()
 	wg.Wait()
 
 	level.Seconds = elapsed.Seconds()
@@ -188,4 +220,28 @@ func runStormLevel(t *testing.T, ctx context.Context, f *harnessFixture, g *Gate
 	level.LivenessOK = level.Renewal.N > 0 && level.RenewFailures == 0 && level.FencedSamples == 0 &&
 		level.Renewal.P99 < float64((ttl/3).Milliseconds())
 	return level
+}
+
+// Idle backends can retain pending cumulative statistics. Flush every idle
+// connection at both boundaries so minting/arrival transactions do not leak into
+// the steady waiter interval. This is measurement-only, never production code.
+func flushStormStatistics(t *testing.T, ctx context.Context, pools ...*pgxpool.Pool) {
+	t.Helper()
+	for _, pool := range pools {
+		connections := pool.AcquireAllIdle(ctx)
+		for _, conn := range connections {
+			defer conn.Release()
+		}
+		for _, conn := range connections {
+			_, err := conn.Exec(ctx, "SELECT pg_stat_force_next_flush()")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Release this pool before inspecting the next, avoiding a deadlock if a
+		// caller passes the same pool twice.
+		for _, conn := range connections {
+			conn.Release()
+		}
+	}
 }

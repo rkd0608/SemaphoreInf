@@ -48,6 +48,7 @@ var cliCommands = []cliCommand{
 	{name: "prepare-artifacts", summary: "Prepare a local app artifact bundle"},
 	{name: "load", summary: "Run a workload and reconcile usage"},
 	{name: "migrate", summary: "Apply directory schema migrations"},
+	{name: "db-idle-default", summary: "Read the database role's idle transaction default"},
 	{name: "api", summary: "Run the deployment API"},
 	{name: "agent", summary: "Run a replica agent"},
 	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
@@ -130,6 +131,8 @@ func run(args []string) error {
 		err = runImage(options[0], options[1:], os.Stdout)
 	case "artifact":
 		err = runArtifact(options[0], options[1:], os.Stdout)
+	case "db-idle-default":
+		err = runDatabaseIdleDefault(options, os.Stdout)
 	default:
 		err = runCommand(args)
 	}

@@ -23,7 +23,7 @@ export function OneTimeSecret({ title, value, hint, onClose }: { title: string; 
           <Copy value={value ?? ""} />
         </code>
       </div>
-      <Notice tone="warn">This is shown once. Semaphore stores only a hash, so it cannot be shown again.</Notice>
+      <Notice tone="warn">This is shown once. Semafore stores only a hash, so it cannot be shown again.</Notice>
     </Modal>
   );
 }

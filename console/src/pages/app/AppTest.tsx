@@ -172,7 +172,7 @@ export function AppTest() {
               <div className="field">
                 <span>Media</span>
                 <p className="muted">
-                  The browser asks for your microphone and camera, sends them to the app and plays back what it returns. Nothing is recorded by the console. This works with apps that answer one SDP offer, as Semaphore's reference WebRTC apps do.
+                  The browser asks for your microphone and camera, sends them to the app and plays back what it returns. Nothing is recorded by the console. This works with apps that answer one SDP offer, as Semafore's reference WebRTC apps do.
                 </p>
               </div>
             ) : (

@@ -42,7 +42,12 @@
     "timing_and_economics_windows": "separate from setup and injected faults",
     "native_closeout_reporter": "infra/localstack/plan28_campaign.py --closeout-result RESULT --closeout-plan PLAN --closeout-work DIR",
     "model_receipt_reporter": "infra/localstack/plan28_campaign.py --model-result RESULT --model-plan PLAN --model-work DIR",
-    "capacity_receipt_reporter": "infra/localstack/capacity_experiments.py report --plan DIR/plan.json --observations DIR/observations.json --out REPORT"
+    "capacity_receipt_reporter": "infra/localstack/capacity_experiments.py report --plan DIR/plan.json --observations DIR/observations.json --out REPORT",
+    "native_combined_dispatcher": "infra/localstack/plan28_dispatch.py -> staging_suite.py --workload plan28-combined",
+    "native_combined_dispatcher_implemented": true,
+    "complete_combined_hosted_coverage": false,
+    "retained_inventory_collector": "infra/localstack/retained_inventory.py (scoped provider pages; full_retained_inventory_verified remains false)",
+    "combined_scope_evidence": "docs/verification/plan28-dispatch-inventory-20261201.md"
   },
   "workload_freeze": {
     "candidate_session_seconds": [
@@ -139,7 +144,9 @@
         "allowlisted egress",
         "link discovery and epoch fencing"
       ],
-      "local_evidence": [],
+      "local_evidence": [
+        "docs/verification/plan28-private-prep-20261202.md"
+      ],
       "execution_adapter": null,
       "sample_count": null,
       "hosted_result": null
@@ -272,10 +279,12 @@
       "id": "P25-D4",
       "phase": "release_prerequisite",
       "assertions": [
-        "LISTEN/NOTIFY implementation and qualification or explicit blocked row"
+        "LISTEN/NOTIFY implementation and qualification"
       ],
-      "local_evidence": [],
-      "execution_adapter": null,
+      "local_evidence": [
+        "docs/verification/plan25-d4-idle-20261202.md"
+      ],
+      "execution_adapter": "Gateway --capacity-wakeups; local PostgreSQL harness implemented; final native source-bound prerequisite receipt remains open",
       "sample_count": null,
       "hosted_result": null
     },
@@ -283,21 +292,23 @@
       "id": "P25-IDLE-TX",
       "phase": "release_prerequisite",
       "assertions": [
-        "service-role idle transaction timeout implementation/applied configuration or explicit blocked row"
+        "service-role idle transaction timeout implementation and applied configuration"
       ],
-      "local_evidence": [],
-      "execution_adapter": null,
+      "local_evidence": [
+        "docs/verification/plan25-d4-idle-20261202.md"
+      ],
+      "execution_adapter": "Migration0081 and pgpool startup default; local role/default/termination/recovery proved; hosted readback remains open",
       "sample_count": null,
       "hosted_result": null
     }
   ],
   "blockers": [
-    "complete combined hosted dispatch and wire the remaining case adapters",
-    "complete missing release prerequisites or preserve explicit blocked rows",
+    "complete remaining hosted case assertions/adapters and omitted retained-provider inventory categories; supported native combined dispatch is implemented but only simulated",
+    "finish release prerequisite integration and qualification for every selected case",
     "refresh the verified Phase 2b source comparison against the final frozen candidate",
     "freeze executable fixture inputs, topology, counts, GPU cap and phase windows",
     "fresh hosted worker bake source/image pins",
-    "full local campaign rehearsal and exact-diff review",
+    "rehearse the real frozen native schedule and review the exact running diff; three earlier local fixture slices already pass together",
     "fresh explicit paid authorization"
   ],
   "deferred": [

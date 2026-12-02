@@ -59,6 +59,11 @@ type harnessFixture struct {
 func newHarnessFixture(t *testing.T, ctx context.Context, replicas, capacity int) *harnessFixture {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
+	if os.Getenv("SEMA_D4_ENABLE") == "1" {
+		if err := s.Migrate(ctx, "../../../infra/migrations/0080_capacity_notifications.sql"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +175,7 @@ func (f *harnessFixture) gateway(t *testing.T, ctx context.Context, store *Store
 	// for an A/B against the default (the pool size minus 2).
 	concurrency, _ := strconv.Atoi(os.Getenv("SEMA_HARNESS_ADMISSION_CONCURRENCY"))
 	g, err := NewGateway(ctx, GatewayConfig{Store: store, ID: id, TTL: ttl, SessionGrants: true, ScaleReaction: time.Hour,
-		AdmissionConcurrency: concurrency})
+		AdmissionConcurrency: concurrency, CapacityWakeups: os.Getenv("SEMA_D4_ENABLE") == "1"})
 	if err != nil {
 		t.Fatal(err)
 	}

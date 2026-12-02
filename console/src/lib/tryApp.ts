@@ -29,7 +29,7 @@ const GRANT = /^sg_[a-f0-9]{64}$/;
 
 /**
  * The gateway origin: VITE_SEMA_GATEWAY_URL when set (local development), else the console's own
- * origin, where hosted Semaphore serves the session routes.
+ * origin, where hosted Semafore serves the session routes.
  */
 export function gatewayOrigin(configured: string | undefined, pageOrigin: string): URL {
   const raw = configured !== undefined && configured.trim() !== "" ? configured.trim() : pageOrigin;
@@ -232,7 +232,7 @@ export interface WebRTCCall {
 }
 
 /**
- * Starts one WebRTC call with the offer/answer convention of Semaphore's reference apps: one
+ * Starts one WebRTC call with the offer/answer convention of Semafore's reference apps: one
  * JSON SDP offer with gathered ICE candidates over the signaling socket, one JSON answer back.
  * Apps with their own signaling protocol need their own client.
  */

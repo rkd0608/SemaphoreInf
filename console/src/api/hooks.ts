@@ -32,6 +32,21 @@ export const useIdentity = () =>
     },
   });
 
+/** Which sign-in buttons to show. A local API has no such route, so any failure means "none". */
+export const useLoginProviders = () =>
+  useQuery({
+    queryKey: ["login-providers"],
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }): Promise<s.LoginProviders> => {
+      try {
+        return await client.get("/v1/auth/providers", s.loginProviders, signal);
+      } catch {
+        return { providers: [], signup: true };
+      }
+    },
+  });
+
 export const useApps = (org: string) =>
   useQuery({
     queryKey: ["apps", org],

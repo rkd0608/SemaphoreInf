@@ -11,6 +11,10 @@ export type Organization = z.infer<typeof organization>;
 export const organizations = list(organization);
 
 export const identity = z.object({ subject: z.string(), email: z.string() });
+
+/** Sign-in choices the hosted API offers (Auth0 connections). Names only, never secrets. */
+export const loginProviders = z.object({ providers: z.array(z.string()), signup: z.boolean() });
+export type LoginProviders = z.infer<typeof loginProviders>;
 export type Identity = z.infer<typeof identity>;
 
 export const appStatus = z.object({

@@ -19,6 +19,9 @@ import (
 // Profile is one Nebius worker placement: project, region, subnet, VM preset, pinned image and
 // the security group that admits only the gateways.
 type Profile struct {
+	// Private requests no public IP and is supported only by the outbound link path.
+	Private       bool   `json:"private,omitempty"`
+	WorkerPath    string `json:"worker_path,omitempty"`
 	Project       string `json:"project"`
 	Region        string `json:"region"`
 	Subnet        string `json:"subnet"`
@@ -59,6 +62,12 @@ var (
 
 // Validate checks offline launch inputs before any credentials are loaded.
 func (p Profile) Validate() error {
+	if p.WorkerPath != "" && p.WorkerPath != "dial" && p.WorkerPath != "link" {
+		return errors.New("nebius profile: worker_path must be dial or link")
+	}
+	if p.Private && (p.WorkerPath != "link" || p.ICEUDPPort != 0) {
+		return errors.New("nebius private workers require link mode without direct ICE ingress")
+	}
 	for _, id := range []string{p.Project, p.Subnet, p.SecurityGroup, p.ImageID} {
 		if !nebiusID.MatchString(id) {
 			return errors.New("nebius profile: project, subnet, security group and image must be Nebius IDs")
@@ -125,5 +134,14 @@ func profileID(platform, preset, subnet, securityGroups string) string {
 	return "nebius:" + hex.EncodeToString(sum[:12])
 }
 
-func (p Profile) id() string        { return profileID(p.Platform, p.Preset, p.Subnet, p.SecurityGroup) }
+func (p Profile) id() string { return p.networkProfile(p.SecurityGroup, p.Private) }
+func (p Profile) networkProfile(groups string, private bool) string {
+	if p.WorkerPath == "link" {
+		groups += "|link"
+	}
+	if private {
+		groups += "|private"
+	}
+	return profileID(p.Platform, p.Preset, p.Subnet, groups)
+}
 func (p Profile) placement() string { return p.Project + "/" + p.Region + "/" + p.Subnet }

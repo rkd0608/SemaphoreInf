@@ -38,7 +38,7 @@ export function AppSettings() {
             }}
           >
             <p className="muted">
-              Semaphore does not keep what your app prints unless you turn this on. When it is on, recent output is stored for the time you set and shown under Logs and in failure reports. Your app may print user data or secrets, so choose the shortest time that is useful.
+              Semafore does not keep what your app prints unless you turn this on. When it is on, recent output is stored for the time you set and shown under Logs and in failure reports. Your app may print user data or secrets, so choose the shortest time that is useful.
             </p>
             <label className="field" style={{ maxWidth: 220 }}>
               <span>Keep output for (hours)</span>

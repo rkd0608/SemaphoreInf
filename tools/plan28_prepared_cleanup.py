@@ -1,6 +1,7 @@
 """Verify only the prepared-capacity rehearsal's recorded workers and local Docker labels."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -10,12 +11,14 @@ import subprocess
 from pathlib import Path
 
 
-def check_headroom(directory):
+def check_headroom(directory, *, private_minio=False):
     """Budget test scratch space before startup; the actual MinIO write probe is authoritative."""
     if not directory.is_dir():
         raise ValueError("scratch root must already be an existing directory")
     usage = shutil.disk_usage(directory)
-    required = max(2 * 2**30, math.ceil(usage.total / 100) + 2**30)
+    # Private mode reserves 1 GiB for the backend image plus 2 GiB for other
+    # scratch. MinIO still applies its own storage guard inside that filesystem.
+    required = 3 * 2**30 if private_minio else max(2 * 2**30, math.ceil(usage.total / 100) + 2**30)
     if usage.free < required:
         raise ValueError(
             f"Prepared CPU scratch has {usage.free / 2**30:.2f} GiB free; "
@@ -23,6 +26,56 @@ def check_headroom(directory):
             "Free space or set SEMA_VERIFY_SCRATCH_ROOT to a roomier local volume."
         )
     return {"free_bytes": usage.free, "required_free_bytes": required, "headroom_ok": True}
+
+
+def private_storage(directory, *, close=False):
+    """Create only this job's backend, or detach and attest its retained bytes."""
+    image, mount = directory / "minio-backend.dmg", directory / "minio-volume"
+    if close:
+        if os.path.ismount(mount):
+            subprocess.run(
+                ["hdiutil", "detach", str(mount)], check=True, capture_output=True, timeout=90
+            )
+        if os.path.ismount(mount):
+            raise ValueError("Private MinIO backend is still mounted")
+        digest = None
+        if image.exists():
+            with image.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        return {"detached": True, "image": str(image), "sha256": digest}
+    if image.exists() or mount.exists():
+        raise ValueError("Private MinIO backend must be new")
+    mount.mkdir(mode=0o700)
+    subprocess.run(
+        [
+            "hdiutil",
+            "create",
+            "-size",
+            "1g",
+            "-fs",
+            "APFS",
+            "-type",
+            "UDIF",
+            "-volname",
+            "sema-local-minio",
+            "-o",
+            str(image),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=90,
+    )
+    subprocess.run(
+        ["hdiutil", "attach", "-nobrowse", "-mountpoint", str(mount), str(image)],
+        check=True,
+        capture_output=True,
+        timeout=90,
+    )
+    if not os.path.ismount(mount):
+        raise ValueError("Private MinIO backend mount is unverified")
+    backend = mount / "data"
+    backend.mkdir(mode=0o700)
+    return {"backend": str(backend), "image": str(image), "mounted": True}
 
 
 def resources(directory):
@@ -201,18 +254,27 @@ def verify_joins(directory):
 def main():
     """Check collected evidence and settle the rehearsal's disposable registry."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("cleanup", "joins", "space", "registry"))
+    parser.add_argument(
+        "command",
+        choices=("cleanup", "joins", "space", "registry", "storage-create", "storage-close"),
+    )
     parser.add_argument("target")
     parser.add_argument("registry_host", nargs="?", default="")
+    parser.add_argument("--private-minio", action="store_true")
     args = parser.parse_args()
     functions = {"cleanup": check_cleanup, "joins": verify_joins, "space": check_headroom}
     try:
-        value = (
-            clean_registry(args.target, args.registry_host)
-            if args.command == "registry"
-            else functions[args.command](Path(args.target))
-        )
-    except ValueError as error:
+        if args.command.startswith("storage-"):
+            value = private_storage(Path(args.target), close=args.command == "storage-close")
+        elif args.command == "space":
+            value = check_headroom(Path(args.target), private_minio=args.private_minio)
+        else:
+            value = (
+                clean_registry(args.target, args.registry_host)
+                if args.command == "registry"
+                else functions[args.command](Path(args.target))
+            )
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(2, str(error) + "\n")
     print(json.dumps(value))
 

@@ -14,7 +14,7 @@ import httpx
 import llm_fixture
 from ec2_run import ROOT
 from staging_boot import digest
-from staging_pack import go_build
+from staging_pack import build_console, go_build, release_sources
 
 MODELS = json.loads((ROOT / "apps/fixtures/r7-models.json").read_text())
 
@@ -192,7 +192,10 @@ def refresh(base, output, *, gpu_type="L40S", reuse_binaries=False):
         raise ValueError("reuse requires the same pinned model revisions and runtime images")
     if reuse_binaries and (
         not release.get("source_provenance")
-        or any(digest(ROOT / path) != expected for path, expected in release["source_provenance"].items())
+        or any(
+            digest(ROOT / path) != expected
+            for path, expected in release["source_provenance"].items()
+        )
     ):
         raise ValueError("executable reuse requires matching source provenance")
     output.mkdir(mode=0o700)
@@ -212,12 +215,24 @@ def finish_packet(output, release, sources, *, gpu_type, reuse_binaries=False):
     """Build executables last, validate specs, then freeze artifacts and source provenance."""
     host = {**os.environ, "GOOS": "", "GOARCH": "", "CGO_ENABLED": "0"}
     linux = {**host, "GOOS": "linux", "GOARCH": "amd64"}
+    runtime_sources = release_sources()
+    if reuse_binaries:
+        previous = release.get("source_provenance", {})
+        runtime_sources = {
+            path: sha for path, sha in runtime_sources.items() if previous.get(path) == sha
+        }
+    else:
+
+        def run(*args):
+            subprocess.run(args, cwd=ROOT, check=True, timeout=240)
+
+        build_console(run)
     builds = (
         ("sema-cli", "./cmd/sema-app", "", host),
         ("sema-linux", "./cmd/sema-app", "console", linux),
         ("r7-probe", "./apps/fixtures/r7-client", "", host),
     )
-    for filename, package, tags, env in (() if reuse_binaries else builds):
+    for filename, package, tags, env in () if reuse_binaries else builds:
         target = output / filename
         target.unlink(missing_ok=True)
         subprocess.run(go_build(target, package, tags), cwd=ROOT, env=env, check=True, timeout=240)
@@ -248,11 +263,15 @@ def finish_packet(output, release, sources, *, gpu_type, reuse_binaries=False):
         }
         if kind in MODELS:
             release["fixtures"][kind]["model_id"] = MODELS[kind]["model"]
+    if not reuse_binaries and release_sources() != runtime_sources:
+        raise ValueError("Common runtime source changed while packaging the GPU release")
     release["source_provenance"] = {
-        str(p.relative_to(ROOT)): digest(p)
-        for directory in ("cmd/sema-app", "pkg", "apps/fixtures/r7-client")
-        for p in sorted((ROOT / directory).rglob("*.go"))
-        if not p.name.endswith("_test.go")
+        **runtime_sources,
+        **{
+            str(p.relative_to(ROOT)): digest(p)
+            for p in sorted((ROOT / "apps/fixtures/r7-client").rglob("*.go"))
+            if not p.name.endswith("_test.go")
+        },
     }
     release["source_provenance"].update(
         {
@@ -282,7 +301,12 @@ if __name__ == "__main__":
     parser.add_argument("--gpu-type", choices=("L40S", "H100"), default="L40S")
     args = parser.parse_args()
     if args.reuse_models:
-        refresh(args.base.resolve(), args.out.resolve(), gpu_type=args.gpu_type, reuse_binaries=args.reuse_binaries)
+        refresh(
+            args.base.resolve(),
+            args.out.resolve(),
+            gpu_type=args.gpu_type,
+            reuse_binaries=args.reuse_binaries,
+        )
     elif args.reuse_binaries:
         parser.error("--reuse-binaries requires --reuse-models")
     else:

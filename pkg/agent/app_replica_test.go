@@ -252,7 +252,7 @@ case "$1" in
         echo 'pulling child layers' >&2
         printf '%064d\n' 1
         ;;
-    inspect) printf 'sha256:%064d\n' 2 ;;
+    inspect) printf '[{"Image":"sha256:%064d"}]\n' 2 ;;
     *) exit 1 ;;
 esac
 `

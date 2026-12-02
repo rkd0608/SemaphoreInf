@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from plan28_staging import _object, plan_digest
+from retained_inventory import inventory_receipt
 
 
 def native_closeout(plan_raw, result_raw, directory):
@@ -151,7 +152,7 @@ def native_closeout(plan_raw, result_raw, directory):
         "retention": {
             "mode": "verified-empty" if clean else "kept" if retained else "unverified",
             "observers_stopped": clean or observers_stopped,
-            "provider_inventory": "blocked: independent retained inventory required",
+            "provider_inventory": inventory_receipt(plan, result, root),
             "retained_cost_projection": "unavailable: pre-run pricing waived",
         },
         "estimated_cost_reconciliation": "unavailable: cost records not joined",
@@ -165,3 +166,101 @@ def join_closeout(report, plan_raw, result_raw, directory):
     case = next(case for case in report["cases"] if case["id"] == "P28-CLOSE")
     case["native_closeout"] = receipt
     return receipt
+
+
+def verify_window_receipts(plan, result, directory):
+    """Rehash runtime prerequisite and provider transition files before crediting their claims."""
+    from rds_failover_evidence import verify_primary_transition
+    from staging_boot import IDLE_TX_EXPECTED
+
+    root = Path(directory).resolve()
+
+    def receipt(name):
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Campaign receipt escapes its native work directory")
+        return path.read_bytes()
+
+    idle = result.get("idle_tx_default")
+    if idle:
+        raw = receipt("idle-tx-default.json")
+        if (
+            idle.get("status") != "verified"
+            or hashlib.sha256(raw).hexdigest() != idle.get("receipt_sha256")
+            or json.loads(raw) != IDLE_TX_EXPECTED
+            or idle.get("observed") != IDLE_TX_EXPECTED
+        ):
+            raise ValueError("Idle transaction receipt differs from the verified readback")
+    fault = (
+        _object(result.get("workloads"))
+        .get("postgres-restart", {})
+        .get("steps", {})
+        .get("fault", {})
+    )
+    if transition := fault.get("rds_primary_transition"):
+        raw = receipt("postgres-restart/rds-failover.json")
+        if verify_primary_transition(raw, inputs=plan["inputs"], fault=fault) != transition:
+            raise ValueError("RDS transition differs from the verified provider receipt")
+
+
+def join_windows(report, windows):
+    """Join one draft and one runtime release's bounded results, retaining missing windows."""
+    from plan28_dispatch import CAMPAIGN_WINDOWS, CPU_WINDOWS, dispatch_report, validate_dispatch
+
+    receipts, run_ids, placement_assets = {}, set(), {}
+    release = None
+    for plan_raw, result_raw, directory in windows:
+        plan, result = json.loads(plan_raw), json.loads(result_raw)
+        pin = plan.get("plan28_dispatch") or {}
+        window = pin.get("window")
+        if window not in CAMPAIGN_WINDOWS or window in receipts:
+            raise ValueError("Campaign closeout needs distinct bounded windows")
+        if pin.get("campaign_sha256") != report["campaign_sha256"]:
+            raise ValueError("Window belongs to a different campaign draft")
+        files, artifacts = plan.get("files", {}), plan.get("artifacts", {})
+        # GPU fixtures differ from the CPU pack. Join on the common runtime and build inputs.
+        common = {
+            name: artifacts.get(files.get(name))
+            for name in ("agent", "cli", "rds_ca", "clickhouse")
+        }
+        if not all(common.values()):
+            raise ValueError("Campaign window lacks the common runtime artifacts")
+        placement = "cpu" if window in CPU_WINDOWS else "gpu"
+        if placement in placement_assets and artifacts != placement_assets[placement]:
+            raise ValueError("Windows on the same placement must share fixture artifact pins")
+        placement_assets[placement] = artifacts
+        placement_sources = (
+            "apps/fixtures/r7-client/",
+            "apps/fixtures/r7-models.json",
+            "apps/fixtures/gpu-echo/server.py",
+            "infra/worker-ami/gpu/",
+        )
+        current = (
+            {
+                name: sha
+                for name, sha in plan.get("source_provenance", {}).items()
+                if not name.startswith(placement_sources)
+            },
+            {
+                name: sha
+                for name, sha in plan.get("sources", {}).items()
+                if not name.startswith(placement_sources)
+            },
+            common,
+        )
+        if not all(current) or (release is not None and current != release):
+            raise ValueError("Campaign windows must use the same release and source pins")
+        release = current
+        budgets = validate_dispatch(plan)
+        if result.get("workloads_requested") != list(budgets) or result.get("run_id") in run_ids:
+            raise ValueError("Window receipt reused a run ID or changed its workload selection")
+        run_ids.add(result.get("run_id"))
+        verify_window_receipts(plan, result, directory)
+        receipts[window] = {
+            "dispatch": dispatch_report(plan, result),
+            "closeout": native_closeout(plan_raw, result_raw, directory),
+        }
+    report["native_windows"] = {
+        window: receipts.get(window, {"status": "missing"}) for window in CAMPAIGN_WINDOWS
+    }
+    return report["native_windows"]

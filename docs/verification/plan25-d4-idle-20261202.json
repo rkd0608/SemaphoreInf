@@ -1,0 +1,654 @@
+{
+  "d4-e": {
+    "result": {
+      "exit_code": 0,
+      "clean": true,
+      "changed": [],
+      "sources": 191
+    },
+    "raw_sha256": {
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/result.json": "1cba5e0ce73ebecbd665d73b4727acb6cdb1b01cbbbe36e6ca4f2fba059b77c8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/l1-notify.log": "d671b03dcb4454eb0e7010c8c9616c4f1fcecb0bdb66bb0dbdb4a9d8f7750795",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/l1-control.log": "81cf327e001a382c650632e98d45f18a5cae1a665d704ea72ce650331d83f0c3",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/source-before.json": "cbdd293f35781749eecd4fe5d9ca511ca9fe602dd80ec45c5a8975a97e9f8e18",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/postgres-start.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/functionality.log": "e8b842a01d1d1cbe5c38b5a35091d495a9fc77fc4d03f9f3ec988aa6c5c9e4e8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/d4-release-latency.json": "bddaf51a3b29a01725d6f4119ca80a41f5ec3749153466908449057487a38964",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/postgres.log": "52b705e5620e39662750649995fac8c0d8489c033c49b4aaa58b9a28ef350572",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/f5.log": "78379c86abbeca52b19963f2c47f79a0a519665e98892582a71f7f233b44c890",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/f5-waiter-storm.json": "7a8e4b3a0a9076e8dcdb8427771a9ccac3315e90ea506eb50d5e9fdc88192e47",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/postgres-stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/initdb.log": "7234f5ca5281478ed04d8aa1b48ee556eaeb6f4f44f48244a0ff310e5361b255",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/l1-control/l1-admission-load.json": "62f4f456412da28716ab22d44a276d68bc1abfc026fc8bfdb6b3c9d27865f579",
+      "/private/tmp/p28-all-case-prep-20261201/d4-e/l1-notify/l1-admission-load.json": "c1fd3e20d50a0d540518cef3e0d0fed83c0182be289f4c0b25c8f09606809a90"
+    }
+  },
+  "d4-f": {
+    "result": {
+      "exit_code": 0,
+      "clean": true,
+      "changed": [],
+      "sources": 191
+    },
+    "raw_sha256": {
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/result.json": "1cba5e0ce73ebecbd665d73b4727acb6cdb1b01cbbbe36e6ca4f2fba059b77c8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/source-before.json": "39ce2921b38d92d7391273ad7d91c94df7cf55d113412b8523b27bfb42ab868b",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/postgres-start.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/functionality.log": "6afde555262b6a1496458a7f5a9b2b61b7ec74e5a1102b2da2c2f87e2ebb9ee7",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/d4-release-latency.json": "836448f3f2ed24c90a7c5e7c964fd66636f3fe6a053aa6dc6aa00427e513db4d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/postgres.log": "7e0b9afa5245c9d0bd3a55ccab30a9f0c7eea49f94756b982f1dc6ef9ce1b730",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/postgres-stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-f/initdb.log": "69cf6f0b85ec9acc35b5796fa4c37604f8109a8340f3482625d5fa75ed7b617d"
+    }
+  },
+  "d4-g": {
+    "result": {
+      "exit_code": 0,
+      "clean": true,
+      "changed": [],
+      "sources": 191
+    },
+    "raw_sha256": {
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/result.json": "1cba5e0ce73ebecbd665d73b4727acb6cdb1b01cbbbe36e6ca4f2fba059b77c8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/source-before.json": "34c7208fb551f86c991be73b94cbfb9fff9fe2c17b6ab06b0cb7c3b8df8b5e5a",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/postgres-start.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/postgres.log": "d84905570a8ffce2cec1a781e6fe25544643b70a036aff95bef03172e8ba6a08",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/f5.log": "7023239b92b6466e76ab24fc0dda2eebee660e4048333d789471757ed772c67f",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/f5-waiter-storm.json": "d04e06d7d888f7ed4f3b74e35f4b8a9ba7aba2b5773649737177a1e3ea9b01e3",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/postgres-stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-g/initdb.log": "421d6b168e5cdff7f9e13c0eeb7ca31185143003e7b2251d57f8472b7180166b"
+    }
+  },
+  "d4-h": {
+    "result": {
+      "exit_code": 0,
+      "clean": true,
+      "changed": [],
+      "sources": 192
+    },
+    "raw_sha256": {
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/role-migration.log": "53de5f815cdf2b2984d828314f9351a70c2fb68095d6d46089bab1f0f30c751d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/result.json": "4867dedf5586c075e50f091d90c29497a21225fefbcc5003d78eb4d3cbcda7f8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/role-default.log": "9094458a992d002018babe0f364678cc45fac2970bf6604a7e9d5c1594831c0b",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/source-before.json": "cd94966bd27cf280e6ec3bd50886392b4e1d9e25473c5d821e33e0523baf42b2",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/postgres-start.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/functionality.log": "1e260db591ff8cecbd318c7eb9f5efc10cd095c102bb962e05d368f5d1528a12",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/d4-release-latency.json": "7f95ed83e58d41e560c9dabce0bba83cf9ddca8baa0150bfa057bc2d485e8f9f",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/postgres.log": "0beeaae4f50eb73d880beef4b0a724a222a581657bb09f0609c6ecc6cecb9bf8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/c2-concurrency-invariants.json": "fa87398750cf4f9c10c96ae7d58b0db6e4b770d385488fa719a8bddd557d0589",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/postgres-stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-h/initdb.log": "b98350f6b03b1902358ab48bf3a8fefa580d0fa2c151dfba54e77728564fc2ce"
+    }
+  },
+  "l1_comparison": [
+    {
+      "replicas": 2,
+      "clients": 1,
+      "quota_path": false,
+      "control_per_s": 23.599916123538105,
+      "notify_per_s": 25.326715565591236,
+      "ratio": 1.073169727935213,
+      "notify_wait_events": {
+        "Client:ClientRead": 9,
+        "IO:WalWrite": 4
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 4,
+      "quota_path": false,
+      "control_per_s": 111.56392728831,
+      "notify_per_s": 117.805702358631,
+      "ratio": 1.0559479683266315,
+      "notify_wait_events": {
+        "Client:ClientRead": 26,
+        "IO:DataFileExtend": 6,
+        "IO:WalWrite": 6,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 1,
+        "Lock:object": 1,
+        "Lock:transactionid": 4,
+        "Timeout:VacuumDelay": 2
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 16,
+      "quota_path": false,
+      "control_per_s": 353.5386685601648,
+      "notify_per_s": 358.1675462199516,
+      "ratio": 1.013092988324696,
+      "notify_wait_events": {
+        "Client:ClientRead": 65,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 12,
+        "LWLock:BufferContent": 2,
+        "LWLock:LockManager": 1,
+        "Lock:transactionid": 710,
+        "Lock:tuple": 327
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 64,
+      "quota_path": false,
+      "control_per_s": 362.0443244983508,
+      "notify_per_s": 370.5672444632878,
+      "ratio": 1.0235410953527482,
+      "notify_wait_events": {
+        "Client:ClientRead": 82,
+        "IO:DataFileExtend": 5,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 12,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 1,
+        "Lock:transactionid": 724,
+        "Lock:tuple": 297
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 1,
+      "quota_path": true,
+      "control_per_s": 25.028211059129486,
+      "notify_per_s": 24.266850169831415,
+      "ratio": 0.9695798917669607,
+      "notify_wait_events": {
+        "Client:ClientRead": 11,
+        "IO:WalWrite": 2,
+        "LWLock:BufferContent": 1
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 4,
+      "quota_path": true,
+      "control_per_s": 117.74859452099564,
+      "notify_per_s": 116.14303004180289,
+      "ratio": 0.9863644701176755,
+      "notify_wait_events": {
+        "Client:ClientRead": 36,
+        "IO:WalWrite": 9,
+        "Lock:transactionid": 13,
+        "Lock:tuple": 1
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 16,
+      "quota_path": true,
+      "control_per_s": 187.4310234113404,
+      "notify_per_s": 189.11190286957716,
+      "ratio": 1.0089679895443342,
+      "notify_wait_events": {
+        "Client:ClientRead": 46,
+        "IO:DataFileExtend": 1,
+        "IO:SlruWrite": 1,
+        "IO:WalWrite": 6,
+        "Lock:transactionid": 505,
+        "Lock:tuple": 2460
+      }
+    },
+    {
+      "replicas": 2,
+      "clients": 64,
+      "quota_path": true,
+      "control_per_s": 190.192056955407,
+      "notify_per_s": 188.49723130392235,
+      "ratio": 0.9910888725921818,
+      "notify_wait_events": {
+        "Client:ClientRead": 43,
+        "IO:DataFileExtend": 5,
+        "IO:WalWrite": 6,
+        "LWLock:BufferContent": 2,
+        "Lock:transactionid": 515,
+        "Lock:tuple": 2527,
+        "Timeout:VacuumDelay": 7
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 1,
+      "quota_path": false,
+      "control_per_s": 23.880922128334724,
+      "notify_per_s": 24.995862040021894,
+      "ratio": 1.0466874731928502,
+      "notify_wait_events": {
+        "Client:ClientRead": 14,
+        "IO:DataFileExtend": 1,
+        "IO:SlruWrite": 1,
+        "IO:WalWrite": 4
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 4,
+      "quota_path": false,
+      "control_per_s": 117.22388158518284,
+      "notify_per_s": 118.98964477116807,
+      "ratio": 1.015063169399506,
+      "notify_wait_events": {
+        "Client:ClientRead": 59,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 5,
+        "LWLock:WALWrite": 1
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 16,
+      "quota_path": false,
+      "control_per_s": 468.50572289567566,
+      "notify_per_s": 475.62594495195077,
+      "ratio": 1.0151977269610868,
+      "notify_wait_events": {
+        "Client:ClientRead": 164,
+        "IO:DataFileExtend": 16,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 4,
+        "LWLock:BufferContent": 1,
+        "LWLock:LockManager": 1,
+        "LWLock:WALWrite": 2
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 64,
+      "quota_path": false,
+      "control_per_s": 466.89342470645715,
+      "notify_per_s": 472.4842016341738,
+      "ratio": 1.0119744177833125,
+      "notify_wait_events": {
+        "Client:ClientRead": 165,
+        "IO:DataFileExtend": 7,
+        "IO:WalWrite": 18,
+        "LWLock:BufferContent": 6,
+        "LWLock:LockManager": 1,
+        "LWLock:WALWrite": 2,
+        "Lock:object": 2
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 1,
+      "quota_path": true,
+      "control_per_s": 24.86522287765274,
+      "notify_per_s": 24.32620483507494,
+      "ratio": 0.9783224125828273,
+      "notify_wait_events": {
+        "Client:ClientRead": 25,
+        "IO:DataFileExtend": 1,
+        "IO:WalWrite": 3,
+        "Timeout:VacuumDelay": 7
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 4,
+      "quota_path": true,
+      "control_per_s": 120.09894696082216,
+      "notify_per_s": 119.36937696606351,
+      "ratio": 0.9939252590199925,
+      "notify_wait_events": {
+        "Client:ClientRead": 53,
+        "IO:WalWrite": 4,
+        "Lock:transactionid": 5,
+        "Lock:tuple": 1,
+        "Timeout:VacuumDelay": 7
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 16,
+      "quota_path": true,
+      "control_per_s": 188.40053492152933,
+      "notify_per_s": 186.8339253418477,
+      "ratio": 0.9916846861377855,
+      "notify_wait_events": {
+        "Client:ClientRead": 79,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 6,
+        "LWLock:BufferContent": 1,
+        "Lock:transactionid": 499,
+        "Lock:tuple": 2487
+      }
+    },
+    {
+      "replicas": 32,
+      "clients": 64,
+      "quota_path": true,
+      "control_per_s": 183.82716277271066,
+      "notify_per_s": 188.42317030315667,
+      "ratio": 1.0250017867932208,
+      "notify_wait_events": {
+        "Client:ClientRead": 70,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 3,
+        "Lock:transactionid": 508,
+        "Lock:tuple": 2554
+      }
+    }
+  ],
+  "d4-j": {
+    "result": {
+      "exit_code": 0,
+      "clean": true,
+      "changed": [],
+      "sources": 192
+    },
+    "raw_sha256": {
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/result.json": "4867dedf5586c075e50f091d90c29497a21225fefbcc5003d78eb4d3cbcda7f8",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/source-before.json": "cd94966bd27cf280e6ec3bd50886392b4e1d9e25473c5d821e33e0523baf42b2",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/f5-waiter-storm.json": "2794cd922c82b94ff3dfd2d8e81073dd59bb28f0b5ff169f3c5fad2224928444",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/f5.log": "3a29634ad626e9bee59fa2e08a8dba11ccc5cc27f59862d939c008446c7dff1e",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/role-default.log": "9094458a992d002018babe0f364678cc45fac2970bf6604a7e9d5c1594831c0b",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/role-migration.log": "53de5f815cdf2b2984d828314f9351a70c2fb68095d6d46089bab1f0f30c751d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/postgres-start.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/postgres-stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/postgres.log": "9871bcbcf802453bf33c70b10d27ba98d978d1298adb778cf104d1b2964fea9e",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/initdb.log": "8046783c43573de386bf43ccacbcf2b6d71c805e9c1ae4068f430d7e22806e79",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/l1-control.log": "600ed468231cd3c082560c5e57e745e721095eb9c433c767017cde7c90487393",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/l1-notify.log": "629f27286f0f080218f2f87e678dde15c242d144aab157085cea5c8d53995682",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/l1-control/l1-admission-load.json": "a104469102768a2e86a22b3b48f6db03e47faea0a4a873c4f3153a202f85ca1a",
+      "/private/tmp/p28-all-case-prep-20261201/d4-j/l1-notify/l1-admission-load.json": "e487f684966d4eb1b0bc20aefe5196132ce8e1bba1f4dbafc0047daf107c8b31"
+    }
+  },
+  "campaign_runs": {
+    "d4-e": "d4-j",
+    "d4-g": "d4-j",
+    "d4-h": "d4-h"
+  },
+  "campaign_l1_comparison": [
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 1,
+      "quota_path": false,
+      "control_per_s": 23.133529465119693,
+      "notify_per_s": 23.08700499671919,
+      "ratio": 0.9979888728838091,
+      "notify_wait_events": {
+        "Client:ClientRead": 4,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 8
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 4,
+      "quota_path": false,
+      "control_per_s": 113.75655427666759,
+      "notify_per_s": 114.66407486319974,
+      "ratio": 1.0079777432808397,
+      "notify_wait_events": {
+        "Client:ClientRead": 25,
+        "IO:DataFileExtend": 2,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 9,
+        "LWLock:BufferContent": 1,
+        "LWLock:ProcArray": 1,
+        "LWLock:WALWrite": 1,
+        "Lock:transactionid": 3
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 16,
+      "quota_path": false,
+      "control_per_s": 356.68095370658574,
+      "notify_per_s": 355.7445212700802,
+      "ratio": 0.997374593661999,
+      "notify_wait_events": {
+        "Client:ClientRead": 56,
+        "IO:DataFileExtend": 5,
+        "IO:DataFileTruncate": 1,
+        "IO:WalWrite": 15,
+        "LWLock:BufferContent": 3,
+        "LWLock:LockManager": 2,
+        "Lock:transactionid": 733,
+        "Lock:tuple": 262,
+        "Timeout:VacuumDelay": 5,
+        "Timeout:VacuumTruncate": 249
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 64,
+      "quota_path": false,
+      "control_per_s": 355.56084352887143,
+      "notify_per_s": 363.1051415033483,
+      "ratio": 1.0212180224897691,
+      "notify_wait_events": {
+        "Client:ClientRead": 66,
+        "IO:DataFileExtend": 5,
+        "IO:SlruWrite": 1,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 12,
+        "LWLock:WALWrite": 3,
+        "Lock:transactionid": 733,
+        "Lock:tuple": 280
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 1,
+      "quota_path": true,
+      "control_per_s": 23.56383412841161,
+      "notify_per_s": 22.242689947728636,
+      "ratio": 0.9439333949864283,
+      "notify_wait_events": {
+        "Client:ClientRead": 10,
+        "IO:WalWrite": 9
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 4,
+      "quota_path": true,
+      "control_per_s": 114.44790579031377,
+      "notify_per_s": 112.55265943054724,
+      "ratio": 0.9834400957651518,
+      "notify_wait_events": {
+        "Client:ClientRead": 33,
+        "IO:DataFileExtend": 11,
+        "IO:WalWrite": 13,
+        "LWLock:WALWrite": 1,
+        "Lock:transactionid": 21
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 16,
+      "quota_path": true,
+      "control_per_s": 180.0648672523231,
+      "notify_per_s": 171.9965670160109,
+      "ratio": 0.9551922573268768,
+      "notify_wait_events": {
+        "Client:ClientRead": 54,
+        "IO:DataFileExtend": 32,
+        "IO:SlruWrite": 2,
+        "IO:WalInitWrite": 2,
+        "IO:WalWrite": 12,
+        "LWLock:BufferContent": 14,
+        "LWLock:WALWrite": 4,
+        "Lock:transactionid": 505,
+        "Lock:tuple": 2473
+      }
+    },
+    {
+      "replicas": 2,
+      "capacity_each": 32,
+      "clients": 64,
+      "quota_path": true,
+      "control_per_s": 179.75095287458714,
+      "notify_per_s": 175.51620184327876,
+      "ratio": 0.976441009276524,
+      "notify_wait_events": {
+        "Client:ClientRead": 60,
+        "IO:DataFileExtend": 12,
+        "IO:WalInitWrite": 2,
+        "IO:WalWrite": 8,
+        "LWLock:BufferContent": 2,
+        "LWLock:LockManager": 1,
+        "LWLock:MultiXactGen": 1,
+        "LWLock:WALWrite": 1,
+        "Lock:transactionid": 523,
+        "Lock:tuple": 2517
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 1,
+      "quota_path": false,
+      "control_per_s": 23.34036080809268,
+      "notify_per_s": 22.804865608044995,
+      "ratio": 0.9770571155925741,
+      "notify_wait_events": {
+        "Client:ClientRead": 15,
+        "IO:WalWrite": 6,
+        "LWLock:BufferContent": 1,
+        "Timeout:VacuumDelay": 8
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 4,
+      "quota_path": false,
+      "control_per_s": 115.55688609023764,
+      "notify_per_s": 112.39370853784958,
+      "ratio": 0.9726266632875694,
+      "notify_wait_events": {
+        "Client:ClientRead": 52,
+        "IO:DataFileExtend": 3,
+        "IO:WalWrite": 7,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 1
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 16,
+      "quota_path": false,
+      "control_per_s": 464.79206544727543,
+      "notify_per_s": 430.8937226646151,
+      "ratio": 0.927067724897499,
+      "notify_wait_events": {
+        "Client:ClientRead": 141,
+        "IO:DataFileExtend": 23,
+        "IO:WalInitSync": 1,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 10,
+        "LWLock:BufferContent": 10,
+        "LWLock:MultiXactGen": 6,
+        "LWLock:WALInsert": 1,
+        "LWLock:WALWrite": 16,
+        "Lock:extend": 2,
+        "Lock:object": 9
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 64,
+      "quota_path": false,
+      "control_per_s": 451.6704832117326,
+      "notify_per_s": 433.4438244794868,
+      "ratio": 0.9596461150114572,
+      "notify_wait_events": {
+        "Client:ClientRead": 142,
+        "IO:DataFileExtend": 28,
+        "IO:SlruWrite": 1,
+        "IO:WalInitSync": 1,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 18,
+        "LWLock:BufferContent": 12,
+        "LWLock:LockManager": 1,
+        "LWLock:WALInsert": 1,
+        "LWLock:WALWrite": 16,
+        "Lock:extend": 3,
+        "Lock:object": 10,
+        "Lock:transactionid": 2
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 1,
+      "quota_path": true,
+      "control_per_s": 23.187169572170745,
+      "notify_per_s": 22.277985636450982,
+      "ratio": 0.960789352366191,
+      "notify_wait_events": {
+        "Client:ClientRead": 20,
+        "IO:DataFileExtend": 2,
+        "IO:WalWrite": 1
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 4,
+      "quota_path": true,
+      "control_per_s": 114.26618514345854,
+      "notify_per_s": 110.85654194484476,
+      "ratio": 0.9701605230424639,
+      "notify_wait_events": {
+        "Client:ClientRead": 54,
+        "IO:SlruWrite": 1,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 11,
+        "Lock:transactionid": 5,
+        "Lock:tuple": 1
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 16,
+      "quota_path": true,
+      "control_per_s": 174.22289576661439,
+      "notify_per_s": 175.591392678578,
+      "ratio": 1.0078548626226305,
+      "notify_wait_events": {
+        "Client:ClientRead": 67,
+        "IO:DataFileExtend": 3,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 7,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 2,
+        "Lock:transactionid": 499,
+        "Lock:tuple": 2495,
+        "Timeout:VacuumDelay": 8
+      }
+    },
+    {
+      "replicas": 32,
+      "capacity_each": 2,
+      "clients": 64,
+      "quota_path": true,
+      "control_per_s": 181.1087195812321,
+      "notify_per_s": 173.32693753584513,
+      "ratio": 0.9570325378955781,
+      "notify_wait_events": {
+        "Client:ClientRead": 65,
+        "IO:DataFileExtend": 8,
+        "IO:SlruWrite": 1,
+        "IO:WalInitWrite": 1,
+        "IO:WalWrite": 5,
+        "LWLock:BufferContent": 1,
+        "LWLock:WALWrite": 2,
+        "Lock:transactionid": 514,
+        "Lock:tuple": 2556
+      }
+    }
+  ]
+}

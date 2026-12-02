@@ -56,12 +56,20 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 		ice = fmt.Sprintf(" --ice-udp-port %d", p.ICEUDPPort)
 	}
 	serving := ""
+	if p.Private || p.WorkerPath != "" {
+		if err := p.Validate(); err != nil {
+			return "", err
+		}
+	}
 	switch p.ServingCheck {
 	case "":
 	case appdir.ServingCheckDirectory, appdir.ServingCheckLocal:
 		serving = fmt.Sprintf(" --serving-check %s", p.ServingCheck)
 	default:
 		return "", errors.New("invalid serving check")
+	}
+	if p.WorkerPath != "" {
+		serving += " --worker-path " + p.WorkerPath
 	}
 	gpuCheck, gpuArgs := "", ""
 	if p.GPU.Count > 0 {
@@ -135,7 +143,7 @@ func (v *IdentityVerifier) VerifyWorker(ctx context.Context, q appdir.WorkerChal
 	if err != nil {
 		return appdir.WorkerRoute{}, err
 	}
-	return appdir.WorkerRoute{Host: host, IngressPort: v.profile.IngressPort, ICEUDPPort: v.profile.ICEUDPPort, Public: true}, nil
+	return appdir.WorkerRoute{Host: host, IngressPort: v.profile.IngressPort, ICEUDPPort: v.profile.ICEUDPPort, Public: !v.profile.Private}, nil
 }
 
 func (v *IdentityVerifier) check(i *compute.Instance, q appdir.WorkerChallenge) (string, error) {
@@ -159,6 +167,20 @@ func (v *IdentityVerifier) check(i *compute.Instance, q appdir.WorkerChallenge) 
 	statuses := i.GetStatus().GetNetworkInterfaces()
 	if len(statuses) != 1 {
 		return "", errors.New("the worker VM reports no single network interface")
+	}
+	if p.Private {
+		if nics[0].GetPublicIpAddress() != nil || statuses[0].GetPublicIpAddress().GetAddress() != "" {
+			return "", errors.New("private worker unexpectedly has a public address")
+		}
+		host, err := hostOf(statuses[0].GetIpAddress().GetAddress())
+		if err != nil {
+			return "", errors.New("private worker has no usable private address")
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.IsPrivate() {
+			return "", errors.New("private worker address is not private")
+		}
+		return host, nil
 	}
 	host, err := hostOf(statuses[0].GetPublicIpAddress().GetAddress())
 	if err != nil {

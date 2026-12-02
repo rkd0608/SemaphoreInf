@@ -17,8 +17,26 @@ import (
 // orgIDPattern is the form of an organization ID in a reply (org_ and 64 hex digits).
 var orgIDPattern = regexp.MustCompile(`^org_[0-9a-f]{64}$`)
 
+// consoleHost is the console's host for an API host: a separate api.* host has its console at
+// console.* beside it (api.semafore.app → console.semafore.app); any other host serves both.
+func consoleHost(apiHost string) string {
+	if rest, ok := strings.CutPrefix(strings.ToLower(apiHost), "api."); ok && rest != "" {
+		return "console." + rest
+	}
+	return apiHost
+}
+
+// consoleOrigin applies consoleHost to an exact API origin.
+func consoleOrigin(apiOrigin string) string {
+	u, err := url.Parse(apiOrigin)
+	if err != nil || u.Host == "" {
+		return apiOrigin
+	}
+	return u.Scheme + "://" + consoleHost(u.Host)
+}
+
 // consoleLink is the console page for a successful organization command (ADR-099), on the
-// same origin as the API, or "" when there is none. reply is the API's reply, used only to
+// console's host beside the API (consoleHost), or "" when there is none. reply is the API's reply, used only to
 // find a newly created organization's ID.
 func consoleLink(base, command, verb, org, app string, reply []byte) string {
 	origin, err := url.Parse(strings.TrimRight(base, "/"))
@@ -30,7 +48,7 @@ func consoleLink(base, command, verb, org, app string, reply []byte) string {
 		for i, s := range segments {
 			escaped[i] = url.PathEscape(s)
 		}
-		return origin.Scheme + "://" + origin.Host + "/" + strings.Join(escaped, "/")
+		return origin.Scheme + "://" + consoleHost(origin.Host) + "/" + strings.Join(escaped, "/")
 	}
 	switch command + " " + verb {
 	case "org create":

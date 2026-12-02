@@ -173,6 +173,7 @@ class Stack:
         self.project = f"sema-local-{run_id}"
         self.processes, self.launch = {}, {}
         self.origin = f"https://{HOSTNAME}:{PORTS['edge']}"
+        self.console_origin = self.origin
         self.ca_bundle = self.tls / "ca.pem"
         self.api_url = f"http://127.0.0.1:{PORTS['api']}"
         # Throwaway local values, never written to disk.

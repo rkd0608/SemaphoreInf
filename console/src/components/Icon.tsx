@@ -34,7 +34,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
 /** The mark: a semaphore flag, split on the diagonal. */
 export function BrandMark({ className = "brand-mark" }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 32 32" role="img" aria-label="Semaphore">
+    <svg className={className} viewBox="0 0 32 32" role="img" aria-label="Semafore">
       <rect width="32" height="32" rx="8" fill="var(--brand)" />
       <path d="M0 32 32 0v24a8 8 0 0 1-8 8Z" fill="var(--brand-2)" />
     </svg>

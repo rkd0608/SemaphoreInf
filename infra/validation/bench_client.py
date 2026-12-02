@@ -168,6 +168,8 @@ def nebius_cli(*args: str) -> dict:
 def raw_rules(nebius, group: str) -> list[dict]:
     """Every security rule in the raw container's group (one page is all the group has)."""
     answer = nebius("vpc", "security-rule", "list", "--parent-id", group, "--all")
+    if answer.get("next_page_token"):
+        raise RuntimeError("Raw-control security-rule inventory is incomplete")
     return answer.get("items", [])
 
 
@@ -223,9 +225,14 @@ def down(work: Path, *, shell=None, nebius=None) -> list[str]:
         return []
     shell = shell or Shell()
     errors = []
-    if client and client.get("raw_group"):
+    groups = (
+        (client.get("raw_groups") or ([client["raw_group"]] if client.get("raw_group") else []))
+        if client
+        else []
+    )
+    for group in groups:
         try:
-            for rule in raw_rules(nebius or nebius_cli, client["raw_group"]):
+            for rule in raw_rules(nebius or nebius_cli, group):
                 if rule["metadata"].get("name") == RAW_RULE_NAME:
                     (nebius or nebius_cli)(
                         "vpc", "security-rule", "delete", "--id", rule["metadata"]["id"]

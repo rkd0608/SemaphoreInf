@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from rds_failover_evidence import verify_primary_transition
+from rds_failover_evidence import read_database, read_events, verify_primary_transition
 
 INPUTS = {"run_id": "s5-fixture", "region": "us-east-1", "account_id": "012345678901"}
 FAULT = {"requested_at": "2026-11-30T19:00:00Z", "available_at": "2026-11-30T19:01:00Z"}
@@ -51,6 +51,45 @@ def test_rds_failover_identifies_the_standby_that_became_primary(failover):
     assert result["previous_primary_az"] == "us-east-1a"
     assert result["new_primary_az"] == "us-east-1b"
     assert result["completion_events"] == failover["events"]
+
+
+def test_collector_preserves_provider_fields_and_reads_the_exact_event_window(failover):
+    instance = "s5-fixture-db"
+    database = {**failover["before"], "Endpoint": {"Address": "fixture.invalid"}}
+    events = failover["events"]
+
+    def aws(*args, timeout):
+        assert timeout == 10
+        if args[1] == "describe-db-instances":
+            assert args[2:] == ("--db-instance-identifier", instance)
+            return json.dumps({"DBInstances": [database]})
+        assert args[2:] == (
+            "--source-type",
+            "db-instance",
+            "--source-identifier",
+            instance,
+            "--start-time",
+            FAULT["requested_at"],
+            "--end-time",
+            "2026-11-30T19:03:00Z",
+        )
+        return json.dumps({"Events": events})
+
+    assert read_database(aws, instance, timeout=10)["Endpoint"] == database["Endpoint"]
+    failover["events_through"] = "2026-11-30T19:03:00Z"
+    events[0]["Date"] = "2026-11-30T19:02:30Z"
+    assert (
+        read_events(
+            aws, instance, start=FAULT["requested_at"], end=failover["events_through"], timeout=10
+        )
+        == events
+    )
+    assert (
+        verify_primary_transition(json.dumps(failover).encode(), inputs=INPUTS, fault=FAULT)[
+            "completion_events"
+        ]
+        == events
+    )
 
 
 @pytest.mark.parametrize(

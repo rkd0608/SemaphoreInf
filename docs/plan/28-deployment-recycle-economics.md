@@ -271,6 +271,54 @@ Use one release, one campaign manifest and one staged execution window. Reuse th
 freeze, detached-run and kept-stack workflow. The existing benchmark launcher currently permits
 only fixed phase1/phase2 workload sets. Hosted dispatch and adapters remain open.
 
+2026-12-01 ET: a separate native combined binding now dispatches seventeen
+existing scoped workloads with explicit phase windows, in-region client setup,
+separate raw controls, checkpoints and no retries. It is simulated locally;
+unsupported hosted cases and broad assertions remain blocked. Independent
+kept-stack inventory saves provider pages for its declared categories, with
+full retained inventory verification explicitly false. The selected topology
+proposes two platform GPUs plus two dedicated raw-control GPUs; no allocation
+or paid approval follows. A feasible real schedule and fresh release/bake pins
+remain open. [Scope and evidence](../verification/plan28-dispatch-inventory-20261201.md).
+
+### Remaining work for the complete campaign
+
+| Case | Required work beyond the current scoped paths |
+| --- | --- |
+| Preflight and closeout | Freeze the executable inputs, topology, windows, source and asset hashes, quotas and bake identity. Join each case to raw observations, usage and release. Finish declared inventory coverage, including IAM, backup scope and Nebius registry, object and network resources. Pre-run pricing is waived. Cost qualification and invoice reconciliation remain open until the corresponding records exist. |
+| Product and identity | Run the staged developer try-key expiry and revocation checks with two signed-in users. Complete hosted Console Test tab verification, registry ownership and cap, delete/archive, repository cleanup and isolated name reuse. |
+| Security | Run the private hosted worker with the approved identity and destination policy. Verify no public address or ingress, allowed and denied destinations, link discovery and stale epoch rejection. Verify KMS encryption context in CloudTrail and denied foreign-context decrypt. |
+| Delivery and sessions | Prove the staged public import and private upload probes on a hosted CPU worker, including partial upload resume, unchanged redeploy and changed promotion. Retain server offsets and join each useful reply to its serving revision. Run readiness and paired transport measurements, including WebRTC with the selected CPU/TURN placement. |
+| Recycle, capacity, load and soak | Freeze the sample counts, cohorts and real GPU budgets. Preserve release evidence, artifact/secret/profile identity, refusal and waiting outcomes, and useful-output and backlog measurements. Run hosted overload, renewal and rollout assertions in addition to the existing load adapters. |
+| Faults | Retain exact usage and owned release after gateway, worker and controller loss. The combined RDS adapter captures the same instance moving to its standby and a bounded provider completion event. Hosted service and DNS recovery still require observation. |
+| D4 and idle transactions | Bind the local admission evidence with `--admission-index`. Candidate source drift remains visible per run. Hosted D4 load/readback remains separate. Combined bootstrap reads the five-second role setting on a fresh direct connection after migration and before starting the other services. |
+
+The private GPU profile rejects direct worker ICE, and the GPU-only catalog
+cannot supply the CPU WebRTC fixture. The freeze needs explicit CPU/TURN and
+private GPU placements. The cadenced LLM soak alone schedules 3,614 seconds of
+client load before deploy, reuse and release. The sequential model recycle
+cohort schedules 31 sessions with restart time as a separate allowance. A
+2-hour single-window schedule has no demonstrated bound for all cohorts.
+If measured and bounded phases cannot fit together, bind separate CPU/TURN,
+GPU timing/recycle, and GPU soak/fault windows to one release and one campaign
+manifest. Each window needs its own resource cap, ownership and receipts.
+The native binder accepts `cpu-product-load`, `comparison`, `recycle`,
+`capacity`, `soak` and `cpu-fault` as exact window selections. The CPU windows use the EC2
+catalog. The product/load window includes the WebRTC browser fixture and TURN.
+The comparison window
+requires two platform GPUs and both raw controls. The other GPU windows cap
+platform workers at two and declare no raw controls. Offline closeout accepts
+repeatable `--window-result PLAN RESULT WORK` inputs and checks that they
+share a campaign draft, runtime artifacts and source pins. Each placement's
+fixture pins stay consistent across its windows. A missing window stays
+visible. The split has simulated coverage. The exact release and window
+budgets still need to be frozen and checked against observed setup and load times.
+
+Checkpoint engine work, additional model classes and default tuning remain
+outside the accepted campaign. The campaign measurements inform default tuning.
+
+### Existing implementation and evidence
+
 The [2026-11-30 combined draft](28-campaign-draft-20261130.json) records 13 coverage
 rows, including Plan 25 D4 and idle-transaction timeouts. The local dispatcher validates
 their order and keeps a hosted verdict for every case. The product and security fixtures
@@ -293,6 +341,13 @@ promotion and rollback. The staging reporter accepts independent RDS
 primary-transition evidence for the exact database fault window. The live
 RDS receipt and hosted load proof remain open.
 [Admission, rollout and failover evidence](../verification/plan28-admission-rollout-20261130.md).
+
+2026-12-01 ET: the product/security, prepared CPU and admission/load adapters
+passed together in one fixed-source local invocation, with all shared source
+identities matching and owned cleanup verified. This closes the earlier
+separate-snapshot limitation for these three slices. Broader campaign assertions,
+hosted dispatch, retained-provider inventory and capacity integration remain open.
+[Combined local receipt](../verification/plan28-combined-local-20261201.md).
 
 The compiled CPU fault fixture now verifies orderly gateway restart and worker
 SIGKILL in both dial/link modes, fresh-session recovery, exact usage settlement,

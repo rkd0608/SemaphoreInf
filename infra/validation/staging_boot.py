@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import secrets
 import shlex
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 import staging_nebius
 
 ROOT = Path(__file__).resolve().parents[2]
+IDLE_TX_EXPECTED = {"role": "sema", "milliseconds": 5000, "source": "user"}
 
 
 def digest(path: Path) -> str:
@@ -22,11 +24,41 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def save_idle_tx_default(output: str, path: Path) -> None:
+    """Require a database-role setting on a fresh connection before saving the receipt."""
+    prefix = "SEMA_IDLE_TX_DEFAULT="
+    lines = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
+        raise ValueError("The staging API did not report one fresh database role readback")
+    observed = json.loads(lines[0])
+    if observed != IDLE_TX_EXPECTED:
+        raise ValueError(f"Unexpected staging database idle default: {observed!r}")
+    path.write_text(json.dumps(observed, indent=2) + "\n")
+
+
 # The console's ClickHouse (ADR-101) on its own staging host: the user the API and controller
 # use, the database they create, and the HTTP port reachable only from those two roles.
 CLICKHOUSE_USER = "sema"
 CLICKHOUSE_DATABASE = "sema"
 CLICKHOUSE_PORT = 8123
+
+
+def worker_link_addresses(outputs):
+    """Validate the applied stack's deterministic gateway listeners before boot."""
+    block = outputs.get("worker_link_settings") or {}
+    addresses = block.get("addresses")
+    if not isinstance(addresses, list) or not addresses or len(addresses) != len(set(addresses)):
+        raise ValueError("Private workers require distinct applied gateway link addresses")
+    for address in addresses:
+        if not isinstance(address, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9.-]*\.elb\.[a-z]{2}-[a-z]+-[0-9]\.amazonaws\.com:1844[45]", address
+        ):
+            raise ValueError("Invalid applied worker link listener")
+    if len(addresses) != sum(
+        node.get("role") == "gateway" for node in outputs.get("services", {}).values()
+    ):
+        raise ValueError("Worker link listener count differs from gateway count")
+    return addresses
 
 
 def bootstrap_staging(
@@ -64,7 +96,19 @@ def bootstrap_staging(
     bucket = outputs["artifact_bucket"]
     control = outputs["control_settings"]
     relay = outputs["relay_settings"]
+    private_workers = inputs.get("nebius", {}).get("private", False)
+    link_addresses = worker_link_addresses(outputs) if private_workers else []
     run_id, region = inputs["run_id"], inputs["region"]
+    log_groups = outputs.get("service_log_groups", {})
+    if inputs.get("terraform", {}).get("central_service_logs", False):
+        expected = {
+            role: f"/semaphore/staging/{run_id}/{role}"
+            for role in ("api", "controller", "gateway")
+        }
+        if log_groups != expected:
+            raise ValueError("Applied service log groups differ from the frozen staging run")
+    elif log_groups:
+        raise ValueError("Applied service log groups were not enabled in the frozen staging run")
     analytics = outputs["services"]["analytics"]
     # The analytics host stores only the hash; the two clients hold the password itself.
     clickhouse_password = secrets.token_hex(32)
@@ -113,9 +157,16 @@ def bootstrap_staging(
         "SEMA_OIDC_CLIENT_ID": inputs["oidc_client_id"],
         "SEMA_OIDC_CLIENT_SECRET": oidc_secret,
         "SEMA_OIDC_PILOT_SUBJECTS": json.dumps(inputs["oidc_pilot_subjects"]),
-        "SEMA_PUBLIC_ORIGIN": control["api_origin"],
+        # Sign-in and browser pages live on the console origin when it is separate.
+        "SEMA_PUBLIC_ORIGIN": control.get("console_origin", control["api_origin"]),
         **clickhouse_client,
     }
+    if control.get("console_origin", control["api_origin"]) != control["api_origin"]:
+        api["SEMA_API_ORIGIN"] = control["api_origin"]
+    if inputs.get("oidc_connections"):
+        api["SEMA_OIDC_CONNECTIONS"] = json.dumps(inputs["oidc_connections"], sort_keys=True)
+    if getattr(run, "plan", {}).get("plan28_dispatch", {}).get("window") == "cpu-product-load":
+        api["SEMA_PUBLIC_ARTIFACT_HOSTS"] = "huggingface.co"
 
     fleet_files, fleet_settings = {}, {}
     if fleet is not None:
@@ -124,8 +175,11 @@ def bootstrap_staging(
         nebius = next(
             p
             for p in catalog["profiles"]
-            if p["name"] in (
-                staging_nebius.NEBIUS_PROFILE, staging_nebius.L40S_PROFILE, staging_nebius.H100_PROFILE
+            if p["name"]
+            in (
+                staging_nebius.NEBIUS_PROFILE,
+                staging_nebius.L40S_PROFILE,
+                staging_nebius.H100_PROFILE,
             )
         )
         fleet_files = {
@@ -191,6 +245,7 @@ def bootstrap_staging(
                         "environment": api,
                         "clickhouse_url": clickhouse_url,
                         "files": pem(ca, "ca.pem", "ca-key.pem"),
+                        **({"worker_link_gateways": link_addresses} if private_workers else {}),
                         # CORE-02e: new secret versions are sealed through this KMS key; the
                         # organization key then only opens versions sealed before it.
                         **(
@@ -213,6 +268,8 @@ def bootstrap_staging(
                     # Plan 24 A1: only a benchmark stack answers with Server-Timing setup
                     # stages (they expose internal hop timings).
                     **({"server_timing": True} if "benchmark" in inputs else {}),
+                    **({"capacity_wakeups": True} if inputs.get("capacity_wakeups") else {}),
+                    **({"worker_links": True} if private_workers else {}),
                 }
             ),
         )
@@ -269,7 +326,9 @@ def bootstrap_staging(
         command = "\n".join([*assignments, (ROOT / "infra/staging" / script).read_text()])
         started = time.monotonic()
         print(f"staging: booting {role}", file=sys.stderr, flush=True)
-        run.ssm(instance, command)
+        output = run.ssm(instance, command)
+        if env.get("VERIFY_IDLE_TX_DEFAULT") == "1":
+            save_idle_tx_default(output, run.work / "idle-tx-default.json")
         print(
             f"staging: {role} booted in {time.monotonic() - started:.1f}s",
             file=sys.stderr,
@@ -300,6 +359,7 @@ def bootstrap_staging(
 
     def start_service(name):
         host = outputs["services"][name]
+        role = "gateway" if name.startswith("gateway-") else name
         start(
             name,
             host["instance_id"],
@@ -311,6 +371,12 @@ def bootstrap_staging(
                 "DB_SECRET_ARN": control["db_secret_arn"],
                 "NODE_NAME": name,
                 "SERVICE_IP": host["private_ip"],
+                **({"SERVICE_LOG_GROUP": log_groups[role]} if role in log_groups else {}),
+                **(
+                    {"VERIFY_IDLE_TX_DEFAULT": "1"}
+                    if name == "api" and getattr(run, "plan", {}).get("plan28_dispatch")
+                    else {}
+                ),
             },
         )
 

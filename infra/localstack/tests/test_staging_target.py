@@ -288,6 +288,61 @@ def test_faults_reach_the_right_host_unit_instance_and_database(staging):
     assert "--force-failover" in reboot and "s5-test-db" in reboot
 
 
+def test_combined_rds_collector_saves_a_verified_transition(tmp_path, monkeypatch):
+    base = {
+        "DBInstanceIdentifier": "s5-test-db",
+        "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:s5-test-db",
+        "DbiResourceId": "db-FIXTURE",
+        "Engine": "postgres",
+        "MultiAZ": True,
+        "DBInstanceStatus": "available",
+        "AvailabilityZone": "us-east-1a",
+        "SecondaryAvailabilityZone": "us-east-1b",
+    }
+    calls = []
+    after = {**base, "AvailabilityZone": "us-east-1b"}
+
+    def aws(*args, **_):
+        calls.append(args[1])
+        if args[1] == "describe-db-instances":
+            return json.dumps({"DBInstances": [base if len(calls) == 1 else after]})
+        return json.dumps(
+            {
+                "Events": [
+                    {
+                        "SourceIdentifier": "s5-test-db",
+                        "SourceArn": base["DBInstanceArn"],
+                        "SourceType": "db-instance",
+                        "EventCategories": ["failover"],
+                        "Message": "Multi-AZ instance failover completed.",
+                        "Date": fault["requested_at"],
+                    }
+                ]
+            }
+        )
+
+    staging = object.__new__(StagingTarget)
+    staging.run_id = "s5-test"
+    staging.runner = SimpleNamespace(
+        aws=aws,
+        plan={"plan28_dispatch": {"schema_version": 1}},
+        inputs={"run_id": "s5-test", "account_id": "111122223333", "region": "us-east-1"},
+        deadline=time.monotonic() + 30,
+    )
+    before = staging.database_failover_before()
+    now = datetime.now(UTC)
+    before["observed_at"] = (now - timedelta(seconds=3)).isoformat()
+    fault = {
+        "requested_at": (now - timedelta(seconds=2)).isoformat(),
+        "available_at": (now - timedelta(seconds=1)).isoformat(),
+    }
+    path = tmp_path / "rds-failover.json"
+    result = staging.database_failover_after(before, fault, path)
+    assert result["status"] == "verified"
+    assert calls == ["describe-db-instances", "describe-db-instances", "describe-events"]
+    assert json.loads(path.read_bytes())["after"]["AvailabilityZone"] == "us-east-1b"
+
+
 def test_staging_skips_the_faults_aws_runs_for_it(staging, monkeypatch):
     for dependency in ("storage", "registry", "edge"):
         with pytest.raises(target.Unsupported):

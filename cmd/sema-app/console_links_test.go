@@ -12,7 +12,7 @@ import (
 )
 
 func TestConsoleLinkNamesOnePagePerCommand(t *testing.T) {
-	const base = "https://api.example.test"
+	const base = "https://app.example.test"
 	cases := []struct {
 		command, verb, org, app, reply, want string
 	}{
@@ -53,7 +53,7 @@ func TestConsoleLinkNamesOnePagePerCommand(t *testing.T) {
 	if consoleLink("", "app", "list", "org_1", "", nil) != "" || consoleLink("not a url", "app", "list", "org_1", "", nil) != "" {
 		t.Error("a link without a valid origin")
 	}
-	if got := consoleLink("https://api.example.test/", "app", "list", "org_1", "", nil); got != base+"/org_1/apps" {
+	if got := consoleLink("https://app.example.test/", "app", "list", "org_1", "", nil); got != base+"/org_1/apps" {
 		t.Errorf("trailing slash: %q", got)
 	}
 }
@@ -91,11 +91,11 @@ func TestConsoleCommandPrintsAndOpensThePage(t *testing.T) {
 	if err := runConsole([]string{"--org", "org_1", "--app", "echo"}, &stdout, open); err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(stdout.String()) != "https://api.example.test/org_1/apps/echo" || len(opened) != 1 || opened[0] != "https://api.example.test/org_1/apps/echo" {
+	if strings.TrimSpace(stdout.String()) != "https://console.example.test/org_1/apps/echo" || len(opened) != 1 || opened[0] != "https://console.example.test/org_1/apps/echo" {
 		t.Fatalf("stdout %q opened %v", stdout.String(), opened)
 	}
 	stdout.Reset()
-	if err := runConsole([]string{"--print"}, &stdout, open); err != nil || strings.TrimSpace(stdout.String()) != "https://api.example.test/" || len(opened) != 1 {
+	if err := runConsole([]string{"--print"}, &stdout, open); err != nil || strings.TrimSpace(stdout.String()) != "https://console.example.test/" || len(opened) != 1 {
 		t.Fatalf("--print: %q %v %v", stdout.String(), opened, err)
 	}
 	if err := runConsole([]string{"--app", "echo"}, &stdout, open); err == nil {
@@ -150,5 +150,24 @@ func TestOrganizationCommandsLinkTheirConsolePage(t *testing.T) {
 	_, stderr, err = captureOutput(t, func() error { return runClient("session", grant) })
 	if err == nil || strings.Contains(stderr, "View in the console") {
 		t.Fatalf("refused: err=%v stderr=%q", err, stderr)
+	}
+}
+
+func TestConsoleHostSitsBesideASeparateAPIHost(t *testing.T) {
+	tests := map[string]string{
+		"api.semafore.app":         "console.semafore.app",
+		"API.semafore.app:8443":    "console.semafore.app:8443",
+		"app.semafore.app":         "app.semafore.app",
+		"127.0.0.1:8443":           "127.0.0.1:8443",
+		"api.":                     "api.",
+		"staging.api.example.test": "staging.api.example.test",
+	}
+	for in, want := range tests {
+		if got := consoleHost(in); got != want {
+			t.Errorf("consoleHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := consoleLink("https://api.semafore.app", "org", "list", "", "", nil); got != "https://console.semafore.app/" {
+		t.Fatalf("org list link = %q", got)
 	}
 }

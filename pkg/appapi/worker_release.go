@@ -23,7 +23,7 @@ type workerReleaseStore interface {
 func (s *Server) workerReleaseRoutes(mux *http.ServeMux, store workerReleaseStore) {
 	const root = "/v1/operator/allocations/"
 	operator := func(next http.HandlerFunc) http.Handler {
-		return withOrgRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return s.withOrgRequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.adminToken)) != 1 {
 				reply(w, http.StatusUnauthorized, nil, "operator credential required")

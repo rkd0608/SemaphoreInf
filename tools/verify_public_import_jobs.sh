@@ -10,6 +10,7 @@ pgbin=${SEMA_LOCAL_PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}
 prepared=${SEMA_VERIFY_PREPARED_CPU:-0}
 load=${SEMA_VERIFY_LOAD:-0}
 product=${SEMA_VERIFY_PRODUCT:-0}
+private_minio=${SEMA_VERIFY_PRIVATE_MINIO:-0}
 scratch=${SEMA_VERIFY_SCRATCH_ROOT:-/tmp}
 if [[ ! "$scratch" =~ ^/[[:alnum:]_./-]+$ ]] || [ ! -d "$scratch" ] || [ ! -w "$scratch" ]; then
   echo 'SEMA_VERIFY_SCRATCH_ROOT must be an existing writable absolute directory without spaces or URL metacharacters.' >&2
@@ -18,6 +19,7 @@ fi
 case "$prepared" in 0|1) ;; *) echo 'SEMA_VERIFY_PREPARED_CPU must be 0 or 1.' >&2; exit 2 ;; esac
 case "$load" in 0|1) ;; *) echo 'SEMA_VERIFY_LOAD must be 0 or 1.' >&2; exit 2 ;; esac
 case "$product" in 0|1) ;; *) echo 'SEMA_VERIFY_PRODUCT must be 0 or 1.' >&2; exit 2 ;; esac
+case "$private_minio" in 0|1) ;; *) echo 'SEMA_VERIFY_PRIVATE_MINIO must be 0 or 1.' >&2; exit 2 ;; esac
 if (( prepared + load + product > 1 )); then
   echo 'Select one local rehearsal mode.' >&2
   exit 2
@@ -27,7 +29,9 @@ if [ ! -x "$pgbin/initdb" ]; then
   exit 2
 fi
 if [ "$prepared" = 1 ]; then
-  python3 tools/plan28_prepared_cleanup.py space "$scratch"
+  space_args=()
+  if [ "$private_minio" = 1 ]; then space_args=(--private-minio); fi
+  python3 tools/plan28_prepared_cleanup.py space "$scratch" "${space_args[@]}"
   minio=${SEMA_LOCAL_MINIO_BIN:-$root/dist/localstack/bin/minio}
   if [ ! -x "$minio" ]; then echo 'A local MinIO binary is required for the prepared CPU rehearsal.' >&2; exit 2; fi
 fi
@@ -81,6 +85,9 @@ finish() {
     fi
   fi
   if [ -s "$jobdir/pg/postmaster.pid" ]; then cleanup_ok=0; fi
+  if [ "$prepared" = 1 ] && [ "$private_minio" = 1 ]; then
+    if ! python3 tools/plan28_prepared_cleanup.py storage-close "$jobdir" >"$jobdir/storage-cleanup.json" 2>"$jobdir/storage-cleanup.err"; then cleanup_ok=0; fi
+  fi
   if [ "$prepared" = 1 ]; then
     if ! python3 tools/plan28_prepared_cleanup.py cleanup "$jobdir" >"$jobdir/worker-cleanup.json" 2>"$jobdir/worker-cleanup.err"; then cleanup_ok=0; fi
     if ! python3 tools/plan28_prepared_cleanup.py registry "$jobid" "$registry_host" >"$jobdir/registry-cleanup.json" 2>"$jobdir/registry-cleanup.err"; then cleanup_ok=0; fi
@@ -131,6 +138,11 @@ for base in ("pkg","cmd","apps/clients","infra/migrations"):
     files.extend(p for p in pathlib.Path(base).rglob("*") if p.is_file() and p.suffix in (".go",".sql",".mjs",".html",".json"))
 pathlib.Path(sys.argv[1]).write_text(json.dumps({str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},indent=2)+'"'"'\n'"'"')
 ' "$jobdir/source-before.json" "$product"
+minio_backend="$jobdir/minio-data"
+if [ "$prepared" = 1 ] && [ "$private_minio" = 1 ]; then
+  python3 tools/plan28_prepared_cleanup.py storage-create "$jobdir" >"$jobdir/storage-created.json"
+  minio_backend="$jobdir/minio-volume/data"
+fi
 "$pgbin/initdb" -D "$jobdir/pg" -A trust -U sematest --no-locale -E UTF8 >"$jobdir/initdb.log" 2>&1
 if [ "$prepared" = 1 ]; then
   read -r pgport miniport consoleport < <(python3 -c 'import socket; sockets=[socket.socket() for _ in range(3)]; [s.bind(("127.0.0.1",0)) for s in sockets]; print(*(s.getsockname()[1] for s in sockets)); [s.close() for s in sockets]')
@@ -139,8 +151,8 @@ if [ "$prepared" = 1 ]; then
   export MINIO_ROOT_USER="sema-local-test"
   export MINIO_ROOT_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
   export MINIO_UPDATE=off MINIO_BROWSER=off
-  mkdir -m 700 "$jobdir/minio-data" "$jobdir/minio-certs"
-  "$minio" server --address "127.0.0.1:$miniport" --console-address "127.0.0.1:$consoleport" --certs-dir "$jobdir/minio-certs" "$jobdir/minio-data" >"$jobdir/minio.log" 2>&1 &
+  mkdir -p -m 700 "$minio_backend" "$jobdir/minio-certs"
+  "$minio" server --address "127.0.0.1:$miniport" --console-address "127.0.0.1:$consoleport" --certs-dir "$jobdir/minio-certs" "$minio_backend" >"$jobdir/minio.log" 2>&1 &
   minio_pid=$!
   echo "$minio_pid" >"$jobdir/minio.pid"
   python3 -c 'import sys,time,urllib.request
