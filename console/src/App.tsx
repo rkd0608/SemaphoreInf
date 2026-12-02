@@ -27,7 +27,7 @@ import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
 import { Usage } from "./pages/Usage";
-import { CONSOLE_ORIGIN, isMarketingHost } from "./lib/hosts";
+import { CONSOLE_ORIGIN, isLocalHost, isMarketingHost, landingHref } from "./lib/hosts";
 
 function OrgRoutes() {
   const { org: orgId } = useParams();
@@ -41,8 +41,8 @@ function OrgRoutes() {
     );
   }
   if (orgs.isError) {
-    // Signed out: the bare address is the public landing page; any console page asks to sign in.
-    if (orgs.error instanceof ApiError && orgs.error.kind === "unauthorized") return orgId === undefined ? <Landing /> : <RequireSignIn />;
+    // Signed out: every console address, the bare one included, asks to sign in.
+    if (orgs.error instanceof ApiError && orgs.error.kind === "unauthorized") return <RequireSignIn />;
     return <Blocked title="The console could not start" error={orgs.error} retry={() => void orgs.refetch()} />;
   }
   const first = orgs.data[0];
@@ -63,6 +63,14 @@ function ToConsole() {
   return null;
 }
 
+/** The landing page lives on semafore.app; a hosted console sends /welcome there. */
+function ToLanding() {
+  useEffect(() => {
+    window.location.replace(landingHref(window.location.hostname));
+  }, []);
+  return null;
+}
+
 /** semafore.app shows only the landing page; it never calls the API or holds a session. */
 function MarketingSite() {
   return (
@@ -80,7 +88,7 @@ export function App() {
       {/* Account-level: approving a CLI sign-in needs no organization (ADR-098). */}
       <Route path="/cli/authorize" element={<CliAuthorize />} />
       {/* Public pages. Static paths outrank /:org, so these names are never read as organization IDs. */}
-      <Route path="/welcome" element={<Landing />} />
+      <Route path="/welcome" element={isLocalHost(window.location.hostname) ? <Landing /> : <ToLanding />} />
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/:org?" element={<OrgRoutes />}>

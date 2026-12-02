@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consoleHref, isMarketingHost } from "./hosts";
+import { consoleHref, isMarketingHost, landingHref } from "./hosts";
 
 describe("hosts", () => {
   it("recognises only the marketing hosts", () => {
@@ -19,5 +19,12 @@ describe("hosts", () => {
   it("refuses anything but a path", () => {
     expect(() => consoleHref("https://evil.test/", "semafore.app")).toThrow();
     expect(() => consoleHref("//evil.test/", "semafore.app")).toThrow();
+  });
+
+  it("links to the landing page on semafore.app, except on a local console", () => {
+    expect(landingHref("console.semafore.app")).toBe("https://semafore.app/");
+    expect(landingHref("console.staging.example.test")).toBe("https://semafore.app/");
+    expect(landingHref("localhost")).toBe("/welcome");
+    expect(landingHref("127.0.0.1")).toBe("/welcome");
   });
 });

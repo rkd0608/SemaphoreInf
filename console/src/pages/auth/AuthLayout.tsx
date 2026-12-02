@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router";
 import { BrandMark } from "../../components/Icon";
 import { Skyline, type SkylineLayout } from "../../components/marketing/Skyline";
 import { useInterval, useReducedMotion } from "../../lib/motion";
+import { landingHref } from "../../lib/hosts";
 import { BRAND } from "../../lib/marketing";
 import "../../styles/marketing.css";
 import "../../styles/auth.css";
@@ -97,15 +97,15 @@ export function AuthLayout({ topLink, children }: AuthLayoutProps) {
     <div className="au">
       <section className="au-form-col">
         <div className="au-top">
-          <Link className="brand au-brand" to="/welcome">
+          <a className="brand au-brand" href={landingHref(window.location.hostname)}>
             <BrandMark />
             <span className="brand-name">{BRAND}</span>
-          </Link>
+          </a>
           {topLink && <span className="au-top-link">{topLink}</span>}
         </div>
         <div className="au-stage">{children}</div>
         <div className="au-foot">
-          <Link to="/welcome">semafore.app</Link>
+          <a href={landingHref(window.location.hostname)}>semafore.app</a>
           <span>© 2026 {BRAND}</span>
         </div>
       </section>

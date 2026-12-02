@@ -16,3 +16,16 @@ export function consoleHref(path: string, hostname: string): string {
   if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`not a console path: ${path}`);
   return isMarketingHost(hostname) ? CONSOLE_ORIGIN + path : path;
 }
+
+export const MARKETING_ORIGIN = "https://semafore.app";
+const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** A local dev server previews the landing page at /welcome; a hosted console never shows it. */
+export function isLocalHost(hostname: string): boolean {
+  return LOCAL_HOSTS.has(hostname.toLowerCase());
+}
+
+/** Where a console page links to the landing page. */
+export function landingHref(hostname: string): string {
+  return isLocalHost(hostname) ? "/welcome" : `${MARKETING_ORIGIN}/`;
+}
