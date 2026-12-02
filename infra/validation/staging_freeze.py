@@ -32,6 +32,7 @@ def freeze(
     nebius=None,
     nebius_cli=None,
     r7_preflight=None,
+    capacity_experiment=None,
     **capacity_options,
 ) -> dict:
     """Pin the release and choose a supported AWS topology without mutations.
@@ -250,6 +251,10 @@ def freeze(
         "inputs": inputs,
         "sources": {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)},
     }
+    if capacity_experiment is not None:
+        if not suite:
+            raise ValueError("Capacity controls require a suite packet")
+        plan["plan28_capacity"] = capacity_experiment
     plan["plan_sha256"] = plan_digest(plan)
     if capacity.get("nebius_gpu"):
         plan.update(maximum_attempts=1, no_retries=True, budget=r7_budget(20))
@@ -269,6 +274,11 @@ def main():
     parser.add_argument("--worker-hourly-cost-micros", type=int)
     parser.add_argument(
         "--r7-preflight", type=Path, help="real-device receipt from the approved GPU bake"
+    )
+    parser.add_argument(
+        "--capacity-controls",
+        type=Path,
+        help="Credential-free fixture/control template for the Plan 28 paired capacity workload",
     )
     capacity_args(parser)
     parser.add_argument(
@@ -292,6 +302,9 @@ def main():
         suite=args.suite,
         nebius=json.loads(args.nebius.read_text()) if args.nebius else None,
         r7_preflight=json.loads(args.r7_preflight.read_text()) if args.r7_preflight else None,
+        capacity_experiment=json.loads(args.capacity_controls.read_text())
+        if args.capacity_controls
+        else None,
         **{
             key: vars(args)[key]
             for key in (

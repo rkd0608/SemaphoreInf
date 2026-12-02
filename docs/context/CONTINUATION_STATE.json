@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-01 ET: Native closeout joins original exact-plan load records, usage and release while preserving failed/missing workloads and incomplete costs/provider inventory. Waiting comparisons are separate from economic qualification under the user pricing waiver. Explicit two-single-GPU-worker topology and matching provider-cap freeze/validation implemented; defaults and H100 two-hour limit unchanged. Final 545 local/simulated checks passed, one optional CLI parser skip; Ruff/format/diff checks passed. Q-009 approved changes remain verified. No paid launch; all local jobs settled.",
-  "blocker": "Actual capacity-arm execution, independent retained-provider inventory and combined hosted dispatch remain open. Hosted private-worker/RDS qualification and GPU TTFT/recycle/soak remain unproved on this release. Paid readiness requires exact topology/workloads/counts/concurrency and bounded windows, current worker bake/source pins, refreshed exact source delta/freeze, review and fresh explicit approval. Pricing is waived before launch; economic qualification remains incomplete.",
+  "status": "2026-12-01 ET: Native paired capacity execution passed the local CPU rehearsal 20261202-0115-edc1: four arms,16 successful distinct sessions/exact usage rows, both waiting comparisons qualified,zero unknown readiness and verified releases. Floor-grouped order and same-spec revision reuse fit the two-worker selected path. All2333source identities matched; all owned resources cleaned and job settled.571 regression checks pass,1optional CLI skip;Ruff/format/diff clean. No cloud or paid launch.",
+  "blocker": "Combined hosted dispatch, independent retained-provider inventory, hosted private-worker/RDS qualification and GPU TTFT/recycle/soak remain open. Local paired capacity execution passes only a small floor-grouped CPU rehearsal; economics/full warm eligibility remain unqualified. Paid readiness still requires exact schedule/topology/source freeze, current worker bake, review and fresh concrete launch approval. User directs execution on localstack, not a Codex cloud machine; pre-run prices waived.",
   "next_steps": [
-    "0. Implement actual paired capacity-arm execution with one app incarnation, isolated prior fleets, exact spec/workload bytes, sampled clock/readiness evidence and explicit two-worker cap. Then finish combined hosted dispatch and independent retained inventory, freeze exact sources/topology/schedule/bake for review and fresh paid approval. Native model and usage closeout adapters pass locally; no actual GPU qualification claimed.",
+    "0. Continue the remaining local preparation for combined campaign dispatch and retained inventory. Paired capacity execution now passes locally; keep the frozen floor_grouped schedule and exact-spec revision reuse within two workers. Do not start cloud execution: user explicitly requested localstack. Any later paid launch needs exact source/topology/workload freeze, fresh worker bake proposal, review and fresh concrete approval. Hosted/model/economic verdicts stay open.",
     "1. ADR-120 local WebSocket/SSE, gateway/controller/worker SIGKILL, compiled-CLI RS-01 and short synchronous PostgreSQL promotion pass in both modes. Authenticated local worker-kill and PostgreSQL restart pass in dial mode. Hosted private workers and RDS/DNS or lease-expiring faults remain separate.",
     "2. Carry release_residue_mib from the agent into the benchmark, implement Plan 25 D4 LISTEN/NOTIFY, add idle_in_transaction_session_timeout on the service roles, and exercise the console Test tab against a real gateway.",
     "3. CORE-02d hosted path: Q-009 inventory and first approved changes completed (standing public rule and controller tenant editors membership removed). Narrow worker identity and implement egress allowlisting, then separately approved hosted private-worker proof; retain project admin pending a verified narrower attachment permission. Reissue gateway certs (server EKU) before link mode.",
@@ -32,7 +32,8 @@
     "User 2026-11-29: optimize deployment/recycle generally across engines and modalities, support public sources and private/local weights, measure cost versus waiting before default changes. Delivery/caching/cleanup/warm-capacity tuning precede separate checkpoint/reset research. Plan a combined paid campaign for the accumulated changes.",
     "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision.",
     "User 2026-12-01 in Codex chat 01a22f68-c00f-7fe0-8181-e4d363c214b6: \"Approve this and later verified pushes\" in response to pushing 2bb4616 and later commits from this same local qualification work, after their checks pass, to checkpoint/2026-11-08-black-box-platform and main. This authorizes Git publication within that scope; the distinct paid/hosted launch, teardown and Q-009 approval gates still apply.",
-    "User 2026-12-01 in this chat: does not need pre-run pricing. Current price collection and the cost estimate are waived as launch prerequisites. Continue the executable Plan 28 workload and bounded runtime freeze; missing costs keep cost-per-successful-minute qualification open. Fresh concrete paid launch authorization and resource ownership/retention requirements still apply."
+    "User 2026-12-01 in this chat: does not need pre-run pricing. Current price collection and the cost estimate are waived as launch prerequisites. Continue the executable Plan 28 workload and bounded runtime freeze; missing costs keep cost-per-successful-minute qualification open. Fresh concrete paid launch authorization and resource ownership/retention requirements still apply.",
+    "User 2026-12-01: do not run the stack on a cloud machine; continue CPU rehearsals on the user localstack. No cloud runtime was launched."
   ],
   "environment": {
     "engine_source": "/tmp/semaphore-engine-v032-review",
@@ -112,7 +113,17 @@
     "plan28_publication_review": "Automatic review declined pushes of a92d66f to both remote targets from the successor chat, requiring directly trusted authorization. The two push attempts did not run. Direct authorization for that exact commit and both destinations was requested.",
     "plan28_q009": "2026-12-01 read-only scoped AWS/Nebius inventory and separately approved two changes verified. Raw /private/tmp/p28-q009-20261201, hashes and exact targets docs/verification/plan28-q009-inventory-20261201.json. Standing worker rules empty; controller only dedicated project admin group. Worker tenant editors exposure remains. No paid resource creation.",
     "plan28_campaign_adapters": "Local model receipt/recycle collector/cadenced-hour soak and sequential local campaign implemented. Final 461 offline checks passed; log /private/tmp/p28-q009-20261201/tests.log. Real local slice histories and source-snapshot limits docs/verification/plan28-campaign-adapters-20261201.md. Broader hosted dispatch/capacity/closeout remain open.",
-    "plan28_closeout_topology": "545 Python checks passed and one optional CLI-parser skip, final log /private/tmp/p28-q009-20261201/topology-tests.log. Native closeout, price-independent waiting checks and explicit two-worker topology implemented. Evidence docs/verification/plan28-closeout-topology-20261201.md and .json. Original failed Phase 2b receipt replay preserves failed/missing statuses. Actual capacity execution and hosted dispatch remain open."
+    "plan28_closeout_topology": "545 Python checks passed and one optional CLI-parser skip, final log /private/tmp/p28-q009-20261201/topology-tests.log. Native closeout, price-independent waiting checks and explicit two-worker topology implemented. Evidence docs/verification/plan28-closeout-topology-20261201.md and .json. Original failed Phase 2b receipt replay preserves failed/missing statuses. Actual capacity execution and hosted dispatch remain open.",
+    "plan28_capacity_execution": {
+      "evidence": "docs/verification/plan28-capacity-execution-20261201.md",
+      "hash_index": "docs/verification/plan28-capacity-execution-20261201.json",
+      "run": "dist/localstack/runs/20261202-0115-edc1/result.json",
+      "supervisor": "/private/tmp/sema-p28-capacity-native-pg-20261201/run.py",
+      "source_receipts": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0115-edc1",
+      "result": "4arms/16success/exact usage,both waiting pairs qualified,zero unknown readiness,all2333sources matched,cleanup verified and settled;571tests/1optional skip. Small floor-grouped CPU rehearsal only.",
+      "storage": "Private1GiBMinIO image detached and losslessly archived with full restored-hash verification; image-archives.json in supervisor scratch.",
+      "user_constraint": "Localstack only. No cloud machine or paid resources launched."
+    }
   },
   "active_resources": [],
   "safe_to_handoff": true,
@@ -127,7 +138,7 @@
     {
       "path": "docs/context/STATUS.md",
       "claim": "Current snapshot including authenticated local worker kill and PostgreSQL restart, bounded physical standby promotion and open hosted qualification.",
-      "sha256": "4058bf48c0ae42ba6cb0fc4c0da99248ae430ba1c2d97a258d869d92bd07d64f"
+      "sha256": "c116b11109e0d4cdf5dbc34f7cb6386df39df3efc214061631f7c1c48cbfcbb9"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -553,7 +564,7 @@
     {
       "path": "docs/plan/28-campaign-draft-20261130.json",
       "note": "Combined draft with prepared CPU, load rehearsal and staging workload bindings. Launch readiness remains false. Product/security local rehearsal command added; hosted results remain unset.",
-      "sha256": "3c9cf3c29252b41a56df2767a81b28a51897c40b492e7a9e103156d83d872467"
+      "sha256": "a366a5f64de0117b61354f5a82678f608d27178f9b42d589d44d779ec576827a"
     },
     {
       "path": "docs/verification/plan28-phase2b-source-delta-20261130.md",
@@ -674,6 +685,21 @@
       "path": "docs/verification/plan28-closeout-topology-20261201.json",
       "claim": "Native closeout, separate waiting qualification and explicit two-worker topology; 545 local/simulated checks, one optional skip; hosted execution remains open.",
       "sha256": "a52cd12f586374662565d643db75d40e73c4d6c97dc2954025efeea199825a27"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-execution-20261201.md",
+      "claim": "Local four-arm CPU capacity execution passed; exact usage/readiness/release, source pins, cleanup and failed-attempt scope.",
+      "sha256": "fee1e33636ac74e6df026c5675e08ec017917c26e0e15f9000b0f700da803a9a"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-execution-20261201.json",
+      "claim": "Hash index and bounded local capacity receipt; no economic/GPU/hosted qualification.",
+      "sha256": "484558f6f5d5a5a85fc2344ccf837a3d6602f101996467b46c94423eac7c062f"
+    },
+    {
+      "path": "docs/verification/disk-prune-cow-20261201.json",
+      "claim": "41 byte-identical APFS artifact consolidations, zero removals, measured0.92GiB recovery.",
+      "sha256": "c598dcd7e7b4d31d27210d8cbf85d2cf27f7326bb19541fd44bf216364785706"
     }
   ]
 }

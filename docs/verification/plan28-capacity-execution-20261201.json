@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-01 ET",
+  "scope": "Local CPU capacity execution; no hosted/GPU/economic qualification",
+  "regression": {
+    "passed": 571,
+    "skipped": 1
+  },
+  "files": [
+    {
+      "path": "infra/localstack/capacity_execution.py",
+      "sha256": "f596c573ada6b2db9e9908223449f02cad3741f8a6d616c9188981afaab8a07a"
+    },
+    {
+      "path": "infra/localstack/capacity_experiments.py",
+      "sha256": "63ec5cfabf467fd31da7cff6f5e3d7d070c8824580d226ecddb2b2a159b7ceda"
+    },
+    {
+      "path": "infra/localstack/gpu_workers.py",
+      "sha256": "051ec5d4c6e9d217ab0a339f08365ab98e615a06aa097960d324f46301c1ef52"
+    },
+    {
+      "path": "infra/localstack/staging_suite.py",
+      "sha256": "cac9930dc34ea5cb3f7430f93bb78949ef6d89e287603a4c5cd58126cd7ec9e5"
+    },
+    {
+      "path": "infra/validation/staging_freeze.py",
+      "sha256": "f12f8211fa969f77dda37446d26b7c58a8b8509b2b7ad477d792c6b9fbb4750e"
+    },
+    {
+      "path": "infra/validation/staging_w0.py",
+      "sha256": "2105d154ad2576df00649c677d6727913b1cfca81847b0846f31fa9f1fd208f5"
+    },
+    {
+      "path": "infra/localstack/tests/test_capacity_execution.py",
+      "sha256": "15d6346b89c232b97da4c12e4065e07359783de58abc2e4e923764d9380fb1f5"
+    },
+    {
+      "path": "infra/validation/tests/test_staging_w0.py",
+      "sha256": "e306a4bb710afd5afb4e8e20e9bd2395166d1fbc38bbe5d7ca54d6a7a176b5ed"
+    },
+    {
+      "path": "docs/verification/disk-prune-cow-20261201.json",
+      "sha256": "c598dcd7e7b4d31d27210d8cbf85d2cf27f7326bb19541fd44bf216364785706"
+    },
+    {
+      "path": "/private/tmp/p28-q009-20261201/capacity-execution-tests.log",
+      "sha256": "d0535deff8b2b0fa8f4ed080017d7c12d47e0e480696cda1c0280ba29148062a"
+    },
+    {
+      "path": "/private/tmp/p28-q009-20261201/native-capacity-validation-result.json",
+      "sha256": "b7e80396c22bb219deae49a04d5718066fd9254df05b3d71d1f69d18e2aea85f"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2059-cc40/result.json",
+      "sha256": "e898743d72cdaa0dd4c645a2e1087987ef77ac0f9d75ea47a65582ee36c6a1b0"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2113-b2d3/result.json",
+      "sha256": "9b2efb792dbac838a317e39573e9fa35ab42309e0766084f2705b7857c2f73cb"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2113-7bcc/result.json",
+      "sha256": "d13eeaa391a1afd541cedd810872724e24aaa1c181fad19bd9ee89e43db2bb0f"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2115-56c4/result.json",
+      "sha256": "80b069e24f8198156c74be6d74521801c2fa71b8ee61255b535d49326e2036ce"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2119-d207/result.json",
+      "sha256": "5059983c615d723bc3094e982622b3f5c963dec4d175ee20421a1fc356a9b071"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2124-24b5/result.json",
+      "sha256": "ccfd64a9789b13c0779a855378ea03cee54fe4897b76390ca4ea09930ce2f9fb"
+    },
+    {
+      "path": "dist/localstack/runs/20261201-2129-b33e/result.json",
+      "sha256": "ba1efb81eb10d983969d7f385df734171559cf90c80b0112e4a0b762f3671f9e"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0054-9625/result.json",
+      "sha256": "4ae14e2e0c6fb64a43a426a1b0cdb4b722316cd9bbfcd6415629d5d67f1ec4c2"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0059-4df5/result.json",
+      "sha256": "fa28e4aa5d2d2848c4da510c28c50f61ace724450e9fd33eeee92ba4435f5f84"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0101-4728/result.json",
+      "sha256": "a187cf38b2334b31a24dcc91dc9129a6f4c76b43fb70a171f54091d292e8adad"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0108-2f5f/result.json",
+      "sha256": "d9339ba800b30f4bcc14fd29288c3f097692a725835cdd958bdf45a4817b4367"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0110-41fd/result.json",
+      "sha256": "de374b4ead42a6f1abea7a45e2d5ea56beee6498f12ffefacfaf950bdd4b3078"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0110-41fd/source-before.json",
+      "sha256": "07ace2f66e1510cae3b3df885591db9cae75a10f01b725e91a096682d2118afe"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0110-41fd/source-after.json",
+      "sha256": "07ace2f66e1510cae3b3df885591db9cae75a10f01b725e91a096682d2118afe"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0110-41fd/source-match.json",
+      "sha256": "35f159562d9199733144e01c78122789cc743fc44b7f8c37036fe01af8ca3c29"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0110-41fd/settled.json",
+      "sha256": "960e53d19780177337caf9bfd57884b2a4a8ca2895213b4841da598281386b32"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/image-archives.json",
+      "sha256": "5ff2d7be0481c74569f2296eaa3a84a6908fcb92b8a348288a7c2e3d967e4ed7"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0115-edc1/result.json",
+      "sha256": "7fde2f928387272e748293978b4ae95649ddba1b41f426d056a774c9199a3f15"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0115-edc1/bench-capacity/capacity-arms/plan.json",
+      "sha256": "fa28357a31927793303a7df713b2f2156f01031718267082eee68aab26913b6a"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0115-edc1/bench-capacity/capacity-arms/observations.json",
+      "sha256": "b16f50f717a0549a15901505a600cdf9abf9c9011cd53f04f28c6f4e5d871626"
+    },
+    {
+      "path": "dist/localstack/runs/20261202-0115-edc1/bench-capacity/capacity-arms/comparison.json",
+      "sha256": "085fa6d9b3205f3f86a6f571d6b3ce5e64548d4bc2fcf51231e4a8c710d31aae"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0115-edc1/source-before.json",
+      "sha256": "89c5bdf63996bc9680bb21224f3cd42f3a038698e02cb1f7926b567f600535c2"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0115-edc1/source-after.json",
+      "sha256": "89c5bdf63996bc9680bb21224f3cd42f3a038698e02cb1f7926b567f600535c2"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0115-edc1/source-match.json",
+      "sha256": "35f159562d9199733144e01c78122789cc743fc44b7f8c37036fe01af8ca3c29"
+    },
+    {
+      "path": "/private/tmp/sema-p28-capacity-native-pg-20261201/receipt-20261202-0115-edc1/settled.json",
+      "sha256": "b4ca4689c95c89a1a2e45839f0721ef1683801a8a49b62172aec2eafab48dc53"
+    },
+    {
+      "path": "docs/verification/plan28-capacity-execution-20261201.md",
+      "sha256": "fee1e33636ac74e6df026c5675e08ec017917c26e0e15f9000b0f700da803a9a"
+    },
+    {
+      "path": "docs/plan/28-campaign-draft-20261130.json",
+      "sha256": "a366a5f64de0117b61354f5a82678f608d27178f9b42d589d44d779ec576827a"
+    }
+  ],
+  "local_result": {
+    "run_id": "20261202-0115-edc1",
+    "status": "complete",
+    "arms": 4,
+    "successful_sessions": 16,
+    "exact_usage_rows": 16,
+    "readiness_unknown": 0,
+    "waiting_pairs_qualified": 2,
+    "economic_pairs_qualified": 0,
+    "source_files_matched": 2333,
+    "cleanup_verified_empty": true,
+    "scope": "Four sessions per arm, floor-grouped local CPU lifecycle rehearsal; no hosted/GPU performance or full warm eligibility qualification."
+  }
+}

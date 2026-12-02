@@ -136,9 +136,15 @@ def make_plan(controls):
                         "observation_tail_ms": tail,
                     }
                 )
+    order = controls.get("execution_order", "paired")
+    if order not in ("paired", "floor_grouped"):
+        raise ValueError("unsupported capacity execution_order")
+    if order == "floor_grouped":
+        arms.sort(key=lambda arm: arm["extra_warm_floor"])
     return {
         "schema_version": 1,
         "kind": "candidate-controls",
+        "execution_order": order,
         "launch_ready": False,
         "controls_sha256": digest(controls),
         "max_simultaneous_gpus": gpu_cap,
@@ -270,6 +276,8 @@ def _arm_report(arm, observation, plan):
                 },
                 plan["clock_policy"],
             )
+            if readiness["unknown"] or readiness.get("problems"):
+                problems.append("generation readiness or clock evidence is incomplete")
     initial = observation.get("initial_capacity", {})
     if observation.get("capacity_samples") is not None:
         initial = (

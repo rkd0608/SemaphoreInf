@@ -156,6 +156,15 @@ def validate(
     expected_fixtures = set(TRANSPORTS) | (
         {"gpu_echo", "speaches", "http_llm"} if capacity.get("nebius_gpu") else set()
     )
+    if "plan28_capacity" in plan:
+        sys.path.insert(0, str(ROOT / "infra/localstack"))
+        from capacity_execution import validate_template
+
+        cfg = plan["plan28_capacity"]
+        expected_fixture = "gpu_echo" if capacity.get("nebius_gpu") else "websocket"
+        if not suite or not isinstance(cfg, dict) or cfg.get("fixture") != expected_fixture:
+            raise ValueError("Capacity fixture must match the frozen suite placement")
+        validate_template(cfg, inputs, capacity["peak_worker_count"], plan["max_wall_clock_s"])
     if set(plan["fixtures"]) != expected_fixtures:
         raise ValueError("W0 requires both fixtures")
     if not re.fullmatch(r"ami-[a-f0-9]{17}", config["terraform"]["relay_ami"]):

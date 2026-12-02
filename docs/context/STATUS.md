@@ -1,5 +1,17 @@
 # Implementation and evidence snapshot
 
+**Plan 28 paired capacity execution passed locally, 2026-12-01 ET.**
+Run `20261202-0115-edc1` completed steady/burst arms at floors one and two: 16
+successful sessions, exact usage, no unknown readiness joins, both waiting
+comparisons qualified and all releases verified. The frozen floor-grouped order
+and identical-spec revision reuse keep setup within two selected workers. All
+2,333 source identities matched, owned resources were cleaned and the job
+settled. Regression checks passed 571 cases with one optional CLI parser skip.
+This small CPU rehearsal does not qualify GPU performance, full warm eligibility,
+economics or hosted readiness. Combined hosted dispatch and retained inventory
+remain open.
+[Receipts, corrections and limitations](../verification/plan28-capacity-execution-20261201.md).
+
 **Plan 28 native closeout and two-worker topology checked, 2026-12-01 ET.**
 The closeout reporter reconciles raw native load files, attempt identities,
 session usage and release, preserving failed and missing workloads. Waiting

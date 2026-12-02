@@ -41,7 +41,8 @@
     "teardown": "only on explicit user instruction",
     "timing_and_economics_windows": "separate from setup and injected faults",
     "native_closeout_reporter": "infra/localstack/plan28_campaign.py --closeout-result RESULT --closeout-plan PLAN --closeout-work DIR",
-    "model_receipt_reporter": "infra/localstack/plan28_campaign.py --model-result RESULT --model-plan PLAN --model-work DIR"
+    "model_receipt_reporter": "infra/localstack/plan28_campaign.py --model-result RESULT --model-plan PLAN --model-work DIR",
+    "capacity_receipt_reporter": "infra/localstack/capacity_experiments.py report --plan DIR/plan.json --observations DIR/observations.json --out REPORT"
   },
   "workload_freeze": {
     "candidate_session_seconds": [
@@ -205,9 +206,10 @@
       ],
       "local_evidence": [
         "docs/verification/plan28-capacity-controls-20261129.md",
-        "docs/verification/plan28-prepared-capacity-20261130.md"
+        "docs/verification/plan28-prepared-capacity-20261130.md",
+        "docs/verification/plan28-capacity-execution-20261201.md"
       ],
-      "execution_adapter": null,
+      "execution_adapter": "infra/localstack/staging_suite.py --workload bench-capacity --keep with a frozen plan28_capacity template (floor_grouped order); local CPU rehearsal recorded separately",
       "sample_count": null,
       "hosted_result": null
     },

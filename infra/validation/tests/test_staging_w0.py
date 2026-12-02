@@ -45,11 +45,13 @@ def test_retained_apply_uses_original_state_and_refuses_replacement(frozen, monk
     def tf(*args):
         calls.append(args[0])
         if args[0] == "show":
-            return json.dumps({
-                "resource_changes": [
-                    {"address": "aws_iam_role.service", "change": {"actions": actions}}
-                ]
-            })
+            return json.dumps(
+                {
+                    "resource_changes": [
+                        {"address": "aws_iam_role.service", "change": {"actions": actions}}
+                    ]
+                }
+            )
         return "{}"
 
     monkeypatch.setattr(run, "tf", tf)
@@ -925,7 +927,8 @@ def suite_cloud(config, budget):
 # Plan 20 phase 5: the workload suite on staging. Two t2.small workers, two gateways and the
 # ClickHouse analytics host fit the applied 8 vCPU quota; the packet pins the harness that
 # drives them.
-def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(frozen):
+@pytest.mark.parametrize("with_capacity", [False, True])
+def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(frozen, with_capacity):
     plan, assets, _ = frozen
     (assets / "release.json").write_text(
         json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
@@ -940,6 +943,32 @@ def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(froze
         "oidc_client_id": "client",
         "browser_executable": "/browser",
     }
+    capacity_controls = None
+    if with_capacity:
+        controls = json.loads(
+            (ROOT / "infra/localstack/tests/fixtures/plan28-capacity-controls.json").read_text()
+        )
+        # The old mock only declared scaling/GPU fields. Capacity requires the
+        # session bound and full spec that the native CLI validates.
+        complete_spec = {**controls["base_spec"], "name": "websocket"}
+        (assets / "websocket-spec.json").write_text(json.dumps(complete_spec))
+        plan["artifacts"]["websocket-spec.json"] = digest(assets / "websocket-spec.json")
+        (assets / "release.json").write_text(
+            json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
+        )
+        controls["base_spec"] = json.loads((assets / "websocket-spec.json").read_text())
+        controls["base_spec"].update(
+            name="$APP", image="$IMAGE", scaling={"min_warm": 1, "max_replicas": 2}
+        )
+        controls["base_workload"].update(app="$APP", org="$ORG", gateway_url="$GATEWAY")
+        controls["execution_order"] = "floor_grouped"
+        controls["cohorts"] = [{"name": "short", "duration_ms": 1, "sessions": 2, "interval_ms": 1}]
+        controls["clock_policy"] = {
+            "max_drift_ppm": 100,
+            "max_distance_ms": 5000,
+            "max_wall_error_ms": 10,
+        }
+        capacity_controls = {"fixture": "websocket", "controls": controls}
     settled = freeze(
         config,
         assets,
@@ -952,6 +981,7 @@ def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(froze
         relay_type="t2.small",
         worker_type="t2.small",
         worker_count=2,
+        capacity_experiment=capacity_controls,
     )
     capacity = settled["inputs"]["capacity"]
     assert settled["kind"] == "aws-staging-suite"
@@ -999,11 +1029,15 @@ def _worker_evidence_run(frozen, instances):
             return {"items": []}
         if args[:4] == ("compute", "instance", "operation", "list"):
             assert args[4:] == ("--resource-id", "instance-1", "--all")
-            return {"operations": [{
-                "id": "create-1",
-                "description": "Create Instance",
-                "status": {"code": 8, "details": [{"code": "NotEnoughResources"}]},
-            }]}
+            return {
+                "operations": [
+                    {
+                        "id": "create-1",
+                        "description": "Create Instance",
+                        "status": {"code": 8, "details": [{"code": "NotEnoughResources"}]},
+                    }
+                ]
+            }
         if args[:3] == ("compute", "instance", "logs"):
             return "agent boot log: enrolling"
         if args[:3] == ("vpc", "security-group", "get"):
@@ -1035,7 +1069,8 @@ def test_capture_worker_evidence_keeps_provider_state(frozen, monkeypatch):
     evidence = json.loads((run.work / "worker-evidence.json").read_text())
     assert evidence["instances"] == [{"id": "instance-1", "name": "worker", "status": "READY"}]
     assert evidence["instance_operations"]["instance-1"][0]["status"] == {
-        "code": 8, "details": [{"code": "NotEnoughResources"}],
+        "code": 8,
+        "details": [{"code": "NotEnoughResources"}],
     }
     assert evidence["serial_console"]["instance-1"] == "agent boot log: enrolling"
     assert evidence["group"] == {"id": "group-1", "exists": True}
@@ -1062,17 +1097,26 @@ def test_capture_worker_evidence_keeps_logs_when_operations_are_unavailable(froz
 def test_nebius_serial_ndjson_yields_only_safe_boot_events(monkeypatch):
     from subprocess import CompletedProcess
 
-    raw = "\n".join(json.dumps({"line": line}) for line in (
-        "cloud-init[1687]: /var/lib/cloud/instance/scripts/runcmd: 2: /run/semaphore/worker-bootstrap: Permission denied",
-        "semaphore worker bootstrap: started",
-        "worker boot stage stage=runtime-verify status=ok",
-        "worker boot stage stage=enroll status=failed error=private detail",
-        "worker boot stage stage=enroll status=failed another message",
-    ))
-    monkeypatch.setattr(staging_nebius.subprocess, "run", lambda *args, **kwargs: CompletedProcess([], 0, raw, ""))
+    raw = "\n".join(
+        json.dumps({"line": line})
+        for line in (
+            "cloud-init[1687]: /var/lib/cloud/instance/scripts/runcmd: 2: "
+            "/run/semaphore/worker-bootstrap: Permission denied",
+            "semaphore worker bootstrap: started",
+            "worker boot stage stage=runtime-verify status=ok",
+            "worker boot stage stage=enroll status=failed error=private detail",
+            "worker boot stage stage=enroll status=failed another message",
+        )
+    )
+    monkeypatch.setattr(
+        staging_nebius.subprocess, "run", lambda *args, **kwargs: CompletedProcess([], 0, raw, "")
+    )
     records = staging_nebius.nebius_cli("compute", "instance", "logs", "--id", "instance-1")
     assert staging_nebius.worker_boot_events(records) == [
-        "bootstrap-invocation-denied", "bootstrap-started", "runtime-verify-ok", "enroll-failed",
+        "bootstrap-invocation-denied",
+        "bootstrap-started",
+        "runtime-verify-ok",
+        "enroll-failed",
     ]
 
 
@@ -1087,8 +1131,6 @@ def test_capture_worker_evidence_records_cli_errors_without_raising(frozen, monk
     run.capture_worker_evidence()
     evidence = json.loads((run.work / "worker-evidence.json").read_text())
     assert evidence["errors"] and "nebius offline" in evidence["errors"][0]
-
-
 
 
 def test_nebius_cli_timeout_carries_partial_output(monkeypatch):

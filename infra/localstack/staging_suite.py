@@ -140,11 +140,13 @@ def main():
         help="with --attach: run no workload, only the verified teardown",
     )
     parser.add_argument(
-        "--resume-provisioning", action="store_true",
+        "--resume-provisioning",
+        action="store_true",
         help="complete the retained R7 apply interrupted by an IAM DNS failure",
     )
     parser.add_argument(
-        "--resume-uploads", action="store_true",
+        "--resume-uploads",
+        action="store_true",
         help="continue retained R7 cases that stopped before deploy on the upload watchdog",
     )
     parser.add_argument(
@@ -199,6 +201,10 @@ def main():
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}")
+    if "bench-capacity" in names and "plan28_capacity" not in plan:
+        parser.error("bench-capacity requires its exact frozen capacity controls")
+    if "bench-capacity" in names and (args.run or args.attach) and not args.keep:
+        parser.error("Plan 28 capacity runs require --keep at every outcome")
     if plan.get("kind") != "aws-staging-suite":
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
@@ -273,7 +279,8 @@ def main():
     if args.teardown_only:
         state = json.loads((ROOT / "docs/context/CONTINUATION_STATE.json").read_text())
         same_run_grants = {
-            row["id"] for row in state["active_resources"]
+            row["id"]
+            for row in state["active_resources"]
             if row.get("kind") == "nebius-iam"
             and row.get("run_id") == plan["inputs"]["run_id"]
             and row.get("owner") == args.owner
@@ -284,8 +291,10 @@ def main():
     if registered["owner"] != args.owner:
         parser.error("the workspace writer must own the run")
     if others:
-        print(f"staging: other registered jobs (not blocking): {[r['id'] for r in others]}",
-              file=sys.stderr)
+        print(
+            f"staging: other registered jobs (not blocking): {[r['id'] for r in others]}",
+            file=sys.stderr,
+        )
     mine = [r for r in registered["active_resources"] if r["id"] == identity]
     if bool(mine) != args.attach:
         parser.error("--attach resumes exactly the registered run; a new run needs none registered")
@@ -386,7 +395,11 @@ def main():
             args.keep_on_failure and outcome.get("status") not in ("complete", "not run")
         )
         teardown = final_work(
-            staging, runner, names, outcome, keep=keep,
+            staging,
+            runner,
+            names,
+            outcome,
+            keep=keep,
             retain=retain_r7 and not args.teardown_only,
         )
     result = {
@@ -403,8 +416,7 @@ def main():
         result["attached"] = attached
     if retain_r7 and not args.teardown_only:
         result["r7_checks"] = {
-            name: outcome.get("workloads", {}).get(name, {}).get("checks", {})
-            for name in R7
+            name: outcome.get("workloads", {}).get(name, {}).get("checks", {}) for name in R7
         }
     elif r8_lane and not args.attach:
         result["observation"] = summarize_lane(
@@ -426,10 +438,7 @@ def main():
             f" --run --owner {args.owner} --attach --teardown-only",
             file=sys.stderr,
         )
-    ending = (
-        "staging retained" if kept
-        else f"teardown verified {teardown['verified_empty']}"
-    )
+    ending = "staging retained" if kept else f"teardown verified {teardown['verified_empty']}"
     print(f"staging suite {outcome.get('status')}, {ending}")
     print(f"result: {work / name}")
     settled = teardown["verified_empty"] or (
@@ -470,8 +479,7 @@ def retained_apply_claim(work, plan):
             len(previous) == 2
             and previous[-1].get("error") == "KeyError: 'control_settings'"
             and any(
-                row["stage"] == "infrastructure" and row["ok"]
-                for row in previous[-1]["stages"]
+                row["stage"] == "infrastructure" and row["ok"] for row in previous[-1]["stages"]
             )
             and not previous[-1].get("workloads")
             and not (work / "nebius-run.json").exists()

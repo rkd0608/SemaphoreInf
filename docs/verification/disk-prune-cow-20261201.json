@@ -1,0 +1,343 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-01 ET",
+  "authorization": "Continuation of the prior user-authorized byte-identical APFS consolidation; local MinIO StorageFull observed on 2026-12-01",
+  "method": "APFS/native clonefile copy-on-write consolidation; independent-write probe passed",
+  "free_bytes_before": 2866774016,
+  "clones": [
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-20261127-p2/assets/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-h100-assets-20261126/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795719939658726012
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/bench-l40s-assets-20261127/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261122-c/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795398930459645435
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261123-retry5/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795464606843629240
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-fix/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795489920803021534
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-fix2/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-h100-fast/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-h100/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795497068376659082
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-assets-20261124-l40s-fix/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r7-retained-20261125/assets/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/bundles/http_llm/model/model.safetensors",
+      "target": "dist/r8-observation-20261125/assets/gpu/bundles/http_llm/model/model.safetensors",
+      "bytes": 988097824,
+      "sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "mode": 420,
+      "mtime_ns": 1795565901962661708
+    },
+    {
+      "source": "dist/localstack/runs/20261129-0455-12c7/bin/sema-app",
+      "target": "dist/localstack/runs/20261129-0458-11f9/bin/sema-app",
+      "bytes": 61811346,
+      "sha256": "97ef6114d8b52a110e9902321d3014c2ae2cb7146191cc34bd3df8f7aca59ff4",
+      "mode": 493,
+      "mtime_ns": 1795928295371659049
+    },
+    {
+      "source": "dist/bench-20261127-p2/assets/sema-linux",
+      "target": "dist/bench-h100-assets-20261126/sema-linux",
+      "bytes": 61715913,
+      "sha256": "0ee1415c1d0bd5a0864d36a1e78d3e0cb825e67a8873dca3106df3a69100fba2",
+      "mode": 493,
+      "mtime_ns": 1795719936423200273
+    },
+    {
+      "source": "dist/bench-20261127-p2/assets/sema-linux",
+      "target": "dist/bench-l40s-assets-20261127/sema-linux",
+      "bytes": 61715913,
+      "sha256": "0ee1415c1d0bd5a0864d36a1e78d3e0cb825e67a8873dca3106df3a69100fba2",
+      "mode": 493,
+      "mtime_ns": 1795623403777142585
+    },
+    {
+      "source": "dist/bench-20261127-p2/assets/sema-linux",
+      "target": "dist/r7-retained-20261125/image-pull-fix/sema-linux",
+      "bytes": 61715913,
+      "sha256": "0ee1415c1d0bd5a0864d36a1e78d3e0cb825e67a8873dca3106df3a69100fba2",
+      "mode": 493,
+      "mtime_ns": 1795619938524632762
+    },
+    {
+      "source": "dist/bench-20261127-p2/assets/sema-linux",
+      "target": "dist/r8-observation-20261125/assets/cpu/sema-linux",
+      "bytes": 61715913,
+      "sha256": "0ee1415c1d0bd5a0864d36a1e78d3e0cb825e67a8873dca3106df3a69100fba2",
+      "mode": 493,
+      "mtime_ns": 1795623403777142585
+    },
+    {
+      "source": "dist/bench-20261127-p2/assets/sema-linux",
+      "target": "dist/r8-observation-20261125/assets/gpu/sema-linux",
+      "bytes": 61715913,
+      "sha256": "0ee1415c1d0bd5a0864d36a1e78d3e0cb825e67a8873dca3106df3a69100fba2",
+      "mode": 493,
+      "mtime_ns": 1795623403777142585
+    },
+    {
+      "source": "dist/r7-assets-20261124-l40s-fix/sema-linux",
+      "target": "dist/r7-session-20261124-h100-fast/next-controller-candidate/sema-linux",
+      "bytes": 61714455,
+      "sha256": "75cc0eae605b195c3ca2f901e6b01c847ce7cc40c0ef5f82ba49b6b13e4d00d8",
+      "mode": 493,
+      "mtime_ns": 1795540168087080084
+    },
+    {
+      "source": "dist/r7-assets-20261124-fix2/sema-linux",
+      "target": "dist/r7-assets-20261124-h100/sema-linux",
+      "bytes": 61712047,
+      "sha256": "324e1b789a50c835b125c772dbdf527bad30d31607303ab18294fbee4ad61df7",
+      "mode": 493,
+      "mtime_ns": 1795497078554123346
+    },
+    {
+      "source": "dist/localstack/runs/20261123-1431-4082/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-1433-be4e/bin/sema-app",
+      "bytes": 60622034,
+      "sha256": "8e994c7445b015cea283816721208d290cc4bfabad35852f4ab4369a21a68544",
+      "mode": 493,
+      "mtime_ns": 1795444449435988234
+    },
+    {
+      "source": "dist/localstack/runs/20261123-1431-4082/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-1436-676b/bin/sema-app",
+      "bytes": 60622034,
+      "sha256": "8e994c7445b015cea283816721208d290cc4bfabad35852f4ab4369a21a68544",
+      "mode": 493,
+      "mtime_ns": 1795444579480447106
+    },
+    {
+      "source": "dist/localstack/runs/20261123-1354-5688/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-1400-49b8/bin/sema-app",
+      "bytes": 60605522,
+      "sha256": "c404b110627e375a1b014226ea7c9867e524985310557dd945f6a0ac3c463bc4",
+      "mode": 493,
+      "mtime_ns": 1795442444136977408
+    },
+    {
+      "source": "dist/localstack/runs/20261123-1354-5688/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-1406-8f6f/bin/sema-app",
+      "bytes": 60605522,
+      "sha256": "c404b110627e375a1b014226ea7c9867e524985310557dd945f6a0ac3c463bc4",
+      "mode": 493,
+      "mtime_ns": 1795442779389061634
+    },
+    {
+      "source": "dist/localstack/runs/20261123-1354-5688/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-1410-71e4/bin/sema-app",
+      "bytes": 60605522,
+      "sha256": "c404b110627e375a1b014226ea7c9867e524985310557dd945f6a0ac3c463bc4",
+      "mode": 493,
+      "mtime_ns": 1795443029660973995
+    },
+    {
+      "source": "dist/localstack/runs/20261123-0156-89d9/bin/sema-app",
+      "target": "dist/localstack/runs/20261123-0159-02b4/bin/sema-app",
+      "bytes": 60605522,
+      "sha256": "275fc1084de3d0a790528d4ce5f3dea7abdc433872bfc6ff6b177623608b608a",
+      "mode": 493,
+      "mtime_ns": 1795399159402190847
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/bench-20261127-p2/assets/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795565908636201538
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/bench-h100-assets-20261126/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795719937163843239
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/bench-l40s-assets-20261127/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795565908636201538
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261122-c/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795398931574900371
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261123-retry5/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795464608907656016
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261124-fix/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795489923172858650
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261124-fix2/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795497069931579475
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261124-h100-fast/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795497069931579475
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261124-h100/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795497069931579475
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-assets-20261124-l40s-fix/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795565908636201538
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r7-retained-20261125/assets/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795565908636201538
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r8-observation-20261125/assets/cpu/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 384,
+      "mtime_ns": 1795360564233700768
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/r8-observation-20261125/assets/gpu/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795565908636201538
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/staging-release-canary-20261125/assets/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 420,
+      "mtime_ns": 1795613269759906552
+    },
+    {
+      "source": "dist/bench-20261128-p2b/assets/websocket.tar",
+      "target": "dist/w0-assets-20261122-r6e/websocket.tar",
+      "bytes": 45630976,
+      "sha256": "1154106bb2ecc121b57eece81b197cbff52cac5691d599587defc55dc4a2c765",
+      "mode": 384,
+      "mtime_ns": 1795360564233700768
+    }
+  ],
+  "removed_test_data": [],
+  "skipped": [],
+  "preserved": "All artifact paths and bytes; sources, model weights, logs/evidence, Terraform/kept-stack state and the active Go cache",
+  "free_bytes_after": 3851132928,
+  "measured_free_bytes_increase": 984358912,
+  "logical_duplicate_bytes_consolidated": 13399122097
+}

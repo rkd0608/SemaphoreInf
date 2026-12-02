@@ -11,6 +11,8 @@ from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
 
+from capacity_execution import bench_capacity
+
 R7 = ["gpu-echo", "gpu-speaches", "gpu-http-llm"]
 TIMING_ERROR_MS = 25  # ADR-107's accepted client/gateway error bound.
 RECYCLES = 3
@@ -946,6 +948,7 @@ def bench_llm_soak(run):
 
 
 GPU_WORKLOADS = {
+    "bench-capacity": bench_capacity,
     "gpu-echo": echo_lifecycle,
     "gpu-speaches": speech,
     "gpu-http-llm": http_llm,
