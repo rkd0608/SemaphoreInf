@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router";
 import { useApps, useSummary } from "../api/hooks";
 import { Sparkline } from "../components/charts";
+import { FirstRun } from "../components/FirstRun";
 import { FirstReplyKpi, LiveActivity, SessionsChart } from "../components/live-panels";
 import { useOrg } from "../components/Shell";
 import { Badge, Card, Freshness, Kpi, LoadError, Meter, Notice, PageHead } from "../components/ui";
@@ -37,6 +38,8 @@ export function Overview() {
         sub="What is serving now, and what your sessions used."
         actions={<Freshness updatedAt={Math.min(apps.dataUpdatedAt, summary.dataUpdatedAt || apps.dataUpdatedAt)} failing={apps.isError || summary.isError} />}
       />
+
+      {apps.data !== undefined && apps.data.length === 0 && <FirstRun orgId={org.id} />}
 
       <h2 className="section-title">
         Right now <span className="source">live, updates as it happens</span>

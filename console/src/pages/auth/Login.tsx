@@ -6,6 +6,7 @@ import { Glyph } from "../../components/marketing/glyphs";
 import { Skeleton } from "../../components/ui";
 import { BRAND, PROVIDER_LABELS, buttonProviders, loginHref, safeReturn } from "../../lib/marketing";
 import { AuthHead, AuthLayout } from "./AuthLayout";
+import { EmailCode } from "./EmailCode";
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 /** A local API with a dev-server credential. Demo mode shows the hosted pages instead. */
@@ -84,8 +85,18 @@ function EmailForm({ returnPath, signup }: { returnPath: string; signup: boolean
   );
 }
 
-/** One button per Auth0 connection the API offers, then the email-code form. */
-function SignInChoices({ returnPath, signup }: { returnPath: string; signup: boolean }) {
+interface ChoicesProps {
+  readonly returnPath: string;
+  readonly signup: boolean;
+  readonly onStep: (step: "email" | "code") => void;
+  readonly codeStep: boolean;
+}
+
+/**
+ * One button per sign-in provider the API offers, then email. Provider buttons go straight to
+ * Google or GitHub; email codes are entered here when the API offers them.
+ */
+function SignInChoices({ returnPath, signup, onStep, codeStep }: ChoicesProps) {
   const offered = useLoginProviders();
   if (offered.isPending) {
     return (
@@ -98,6 +109,7 @@ function SignInChoices({ returnPath, signup }: { returnPath: string; signup: boo
   const listed = offered.data?.providers ?? [];
   const buttons = buttonProviders(listed);
   const email = listed.includes("email");
+  const ownCode = email && offered.data?.emailCode === true;
   const verb = signup ? "Sign up" : "Continue";
   if (buttons.length === 0 && !email) {
     return (
@@ -111,7 +123,7 @@ function SignInChoices({ returnPath, signup }: { returnPath: string; signup: boo
   }
   return (
     <>
-      {buttons.length > 0 && (
+      {buttons.length > 0 && !codeStep && (
         <div className="au-actions">
           {buttons.map((p) => (
             <a key={p} className="btn" href={loginHref(returnPath, { provider: p, signup })}>
@@ -120,8 +132,9 @@ function SignInChoices({ returnPath, signup }: { returnPath: string; signup: boo
           ))}
         </div>
       )}
-      {buttons.length > 0 && email && <div className="au-divider">or with email</div>}
-      {email && <EmailForm returnPath={returnPath} signup={signup} />}
+      {buttons.length > 0 && email && !codeStep && <div className="au-divider">or with email</div>}
+      {ownCode && <EmailCode returnPath={returnPath} signup={signup} onStep={onStep} />}
+      {email && !ownCode && <EmailForm returnPath={returnPath} signup={signup} />}
     </>
   );
 }
@@ -131,12 +144,14 @@ export function Login() {
   const [params] = useSearchParams();
   const back = safeReturn(params.get("return"));
   const local = isLocalConsole();
+  const [codeStep, setCodeStep] = useState(false);
+  const onStep = (step: "email" | "code") => setCodeStep(step === "code");
   return (
     <AuthLayout topLink={!local && <>No account? <Link to="/signup">Sign up</Link></>}>
       <div className="au-view">
-        <AuthHead eyebrow="Welcome back" title={<>Sign in to <em>{BRAND}</em></>} sub={!local && "Pick up your apps, sessions and keys where you left them."} />
-        {local ? <LocalCredential /> : <SignInChoices returnPath={back} signup={false} />}
-        {!local && (
+        {!codeStep && <AuthHead eyebrow="Welcome back" title={<>Sign in to <em>{BRAND}</em></>} sub={!local && "Pick up your apps, sessions and keys where you left them."} />}
+        {local ? <LocalCredential /> : <SignInChoices returnPath={back} signup={false} onStep={onStep} codeStep={codeStep} />}
+        {!local && !codeStep && (
           <p className="au-switch">
             New to {BRAND}? <Link to="/signup">Create an account</Link>
           </p>
@@ -148,22 +163,30 @@ export function Login() {
 
 /** /signup: Auth0 creates the account; the console then asks for an organization. */
 export function Signup() {
+  const [codeStep, setCodeStep] = useState(false);
   if (isLocalConsole()) return <Navigate to="/login" replace />;
+  const onStep = (step: "email" | "code") => setCodeStep(step === "code");
   return (
     <AuthLayout topLink={<>Have an account? <Link to="/login">Sign in</Link></>}>
       <div className="au-view">
-        <AuthHead
-          eyebrow="Start free"
-          title={<>Ship your first <em>live</em> session today</>}
-          sub="About ten minutes from install to a live endpoint with the CPU echo template. After you sign up, name your organization and you're in."
-        />
-        <SignInChoices returnPath="/" signup />
-        <p className="au-hint" style={{ textAlign: "center" }}>
-          By continuing you agree to the {BRAND} Terms and Privacy Policy.
-        </p>
-        <p className="au-switch">
-          Already have an account? <Link to="/login">Sign in</Link>
-        </p>
+        {!codeStep && (
+          <AuthHead
+            eyebrow="Step 1 of 2 · Account"
+            title={<>Ship your first <em>live</em> session today</>}
+            sub="About ten minutes from install to a live endpoint with the CPU echo template. After you sign up, name your organization and you're in."
+          />
+        )}
+        <SignInChoices returnPath="/" signup onStep={onStep} codeStep={codeStep} />
+        {!codeStep && (
+          <>
+            <p className="au-hint" style={{ textAlign: "center" }}>
+              By continuing you agree to the {BRAND} Terms and Privacy Policy.
+            </p>
+            <p className="au-switch">
+              Already have an account? <Link to="/login">Sign in</Link>
+            </p>
+          </>
+        )}
       </div>
     </AuthLayout>
   );

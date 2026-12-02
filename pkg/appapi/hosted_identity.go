@@ -65,6 +65,7 @@ type hostedIdentity struct {
 	pilotSubjects         []string
 	openSignup            bool
 	connections           map[string]string
+	emailCodes            *emailCodes
 	client                *http.Client
 	oauth                 oauth2.Config
 	verifier              *oidc.IDTokenVerifier
@@ -115,13 +116,19 @@ func (s *Server) enableHostedOrganizations(ctx context.Context, cfg OIDCConfig, 
 			return errors.New("appapi: OIDC endpoints must use HTTPS")
 		}
 	}
+	var codes *emailCodes
+	if connection, ok := cfg.Connections[emailProvider]; ok {
+		if codes, err = newEmailCodes(connection, endpoints.TokenURL); err != nil {
+			return err
+		}
+	}
 	if err := s.enableOrganizationStore(key); err != nil {
 		return err
 	}
 	s.hosted = &hostedIdentity{
 		store: store, issuer: cfg.Issuer, origin: cfg.Origin,
 		scope:         fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Issuer+"\x00"+cfg.ClientID+"\x00"+cfg.Origin))),
-		pilotSubjects: slices.Clone(cfg.PilotSubjects), openSignup: cfg.OpenSignup, connections: maps.Clone(cfg.Connections), client: &client,
+		pilotSubjects: slices.Clone(cfg.PilotSubjects), openSignup: cfg.OpenSignup, connections: maps.Clone(cfg.Connections), emailCodes: codes, client: &client,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 			RedirectURL: cfg.Origin + oidcCallback, Endpoint: endpoints, Scopes: []string{oidc.ScopeOpenID, "email"},
@@ -217,6 +224,7 @@ func (s *Server) hostedIdentityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/providers", func(w http.ResponseWriter, r *http.Request) {
 		s.orgReply(w, http.StatusOK, s.hosted.loginProviders(), nil)
 	})
+	s.emailCodeRoutes(mux)
 	s.cliDeviceRoutes(mux)
 	mux.HandleFunc("GET "+appauth.CLILoginPath, s.startCLILogin)
 	mux.HandleFunc("POST "+appauth.CLIExchangePath, s.exchangeCLICode)
@@ -340,12 +348,18 @@ func (h *hostedIdentity) exchangeIdentity(ctx context.Context, code, verifier, n
 	if !ok {
 		return "", "", "", false
 	}
+	return h.verifyIdentity(ctx, raw, tokens.AccessToken, &nonce)
+}
+
+// verifyIdentity checks an ID token from the provider: signature, issuer, single audience,
+// issue time, the sign-in's nonce when there is one, and a verified email address.
+func (h *hostedIdentity) verifyIdentity(ctx context.Context, raw, accessToken string, nonce *string) (issuer, subject, email string, ok bool) {
 	id, err := h.verifier.Verify(ctx, raw)
 	if err != nil || id.Issuer != h.issuer || !validProviderSubject(id.Subject) ||
 		len(id.Audience) != 1 || id.Audience[0] != h.oauth.ClientID ||
 		id.IssuedAt.IsZero() || id.IssuedAt.After(time.Now().Add(time.Minute)) ||
-		subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 ||
-		(id.AccessTokenHash != "" && id.VerifyAccessToken(tokens.AccessToken) != nil) {
+		(nonce != nil && subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(*nonce)) != 1) ||
+		(id.AccessTokenHash != "" && id.VerifyAccessToken(accessToken) != nil) {
 		return "", "", "", false
 	}
 	var claims struct {

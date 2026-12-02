@@ -886,3 +886,14 @@ dialog.modal[open] {
   margin: 0.5rem 0 1rem;
   width: 100%;
 }
+
+/* A button that reads as an inline link */
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--brand); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.linklike:disabled { color: var(--text-3); cursor: default; }
+
+/* First-run steps on a new organization's Overview */
+.first-run { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.first-run li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; }
+.first-run-n { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+.first-run-body { display: grid; gap: 4px; min-width: 0; }
+.first-run-body .copy { justify-self: start; max-width: 100%; }

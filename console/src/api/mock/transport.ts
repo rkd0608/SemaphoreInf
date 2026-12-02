@@ -25,7 +25,20 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const token = (prefix: string): string =>
   `${prefix}_${Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
+const FRESH_ACCOUNT = "semafore.demo.fresh";
+
+/** Demo only: ?fresh starts this browser tab as a new account with no organization. */
+function freshAccount(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).has("fresh")) window.sessionStorage.setItem(FRESH_ACCOUNT, "1");
+    return window.sessionStorage.getItem(FRESH_ACCOUNT) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function createDemoTransport(state: DemoState = createDemoState()): Transport {
+  if (freshAccount()) state.orgs = [];
   const org = (id: string | undefined) => state.orgs.find((o) => o.id === id) ?? notFound();
   const apps = (orgId: string | undefined): AppStatus[] => state.apps[org(orgId).id] ?? [];
   const app = (orgId: string | undefined, name: string | undefined): AppStatus => apps(orgId).find((a) => a.app === name) ?? notFound();
@@ -209,9 +222,24 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const routes: [string, RegExp, Handler][] = [
     ...consoleRoutes,
     ["GET", /^\/v1\/auth\/session$/, () => state.identity],
-    ["GET", /^\/v1\/auth\/providers$/, () => ({ providers: ["email", "github", "google"], signup: true })],
+    ["GET", /^\/v1\/auth\/providers$/, () => ({ providers: ["email", "github", "google"], signup: true, emailCode: true })],
+    ["POST", /^\/v1\/auth\/email\/start$/, (_m, body) => ({ email: String((body as { email?: string } | undefined)?.email ?? "").trim().toLowerCase() })],
+    ["POST", /^\/v1\/auth\/email\/verify$/, (_m, body) => {
+      // Demo: any six digits sign in.
+      const b = body as { code?: string; return?: string } | undefined;
+      if (!/^\d{6}$/.test(b?.code ?? "")) throw new HttpError(401, "that code is wrong or has expired");
+      return { return: b?.return ?? "/" };
+    }],
     ["POST", /^\/v1\/auth\/logout$/, () => null],
     ["GET", /^\/v1\/orgs$/, () => state.orgs],
+    ["POST", /^\/v1\/orgs$/, (_m, body) => {
+      const name = String((body as { name?: string } | undefined)?.name ?? "").trim();
+      if (!name) throw new HttpError(400, "name is required");
+      const created = { id: token("org").slice(0, 16), name, role: "owner", state: "active" };
+      state.orgs = [...state.orgs, created];
+      state.apps[created.id] = [];
+      return created;
+    }],
     ["PATCH", new RegExp(`^${O}$`), (m, body) => {
       const name = String(body.name ?? "").trim();
       if (name === "" || name.length > 80) throw new HttpError(400, "valid organization name required");

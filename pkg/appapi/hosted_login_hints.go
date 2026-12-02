@@ -88,6 +88,8 @@ func (h *hostedIdentity) loginHints(query map[string][]string) ([]oauth2.AuthCod
 type LoginProviders struct {
 	Providers []string `json:"providers"`
 	Signup    bool     `json:"signup"`
+	// EmailCode: the console collects the address and the code on its own pages.
+	EmailCode bool `json:"emailCode"`
 }
 
 func (h *hostedIdentity) loginProviders() LoginProviders {
@@ -96,5 +98,5 @@ func (h *hostedIdentity) loginProviders() LoginProviders {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
-	return LoginProviders{Providers: keys, Signup: true}
+	return LoginProviders{Providers: keys, Signup: true, EmailCode: h.emailCodes != nil}
 }

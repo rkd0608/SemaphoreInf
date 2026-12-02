@@ -27,15 +27,17 @@ locals {
 
 resource "auth0_client" "console" {
   name                = "Semafore"
-  description         = "Semafore API and web console sign-in (authorization code with PKCE)."
+  description         = "Semafore API and web console sign-in (authorization code with PKCE, email codes)."
   app_type            = "regular_web"
   oidc_conformant     = true
   is_first_party      = true
   callbacks           = [local.callback]
   allowed_logout_urls = [var.public_origin]
   web_origins         = [var.public_origin]
-  grant_types         = ["authorization_code"]
-  initiate_login_uri  = "${var.public_origin}/login"
+  # The passwordless OTP grant lets the API trade an emailed code for an ID token, so email
+  # sign-in happens on the console's own pages and Auth0's login screen is never shown.
+  grant_types        = ["authorization_code", "http://auth0.com/oauth/grant-type/passwordless/otp"]
+  initiate_login_uri = "${var.public_origin}/login"
 
   jwt_configuration {
     alg = "RS256"

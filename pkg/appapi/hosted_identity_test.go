@@ -28,6 +28,8 @@ import (
 
 const appCLIIdle, appCLIAbsolute = appdir.CLIIdle, appdir.CLIAbsolute
 
+const fixtureEmailCode = "246810"
+
 // hashedCredential is how the directory stores a session credential.
 func hashedCredential(credential string) string {
 	sum := sha256.Sum256([]byte(credential))
@@ -503,8 +505,54 @@ func startOIDCProvider(t *testing.T, clientID, clientSecret, redirectURI string)
 		callback := url.Values{"code": {code}, "state": {q.Get("state")}, "iss": {issuer}}
 		http.Redirect(w, r, redirectURI+"?"+callback.Encode(), http.StatusFound)
 	})
+	sign := func(claims map[string]any) (string, error) {
+		payload, _ := json.Marshal(claims)
+		token := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"fixture"}`)) + "." + base64.RawURLEncoding.EncodeToString(payload)
+		digest := sha256.Sum256([]byte(token))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+		return token + "." + base64.RawURLEncoding.EncodeToString(sig), err
+	}
+	// Auth0's passwordless API: every address gets fixtureEmailCode; "unverified@" addresses
+	// come back with email_verified false and "other@" with another address.
+	mux.HandleFunc("POST /passwordless/start", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["client_id"] != clientID || body["client_secret"] != clientSecret ||
+			body["connection"] != "email" || body["send"] != "code" || body["email"] == "" {
+			http.Error(w, "invalid passwordless start", http.StatusBadRequest)
+			return
+		}
+		write(w, map[string]any{"email": body["email"]})
+	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		exchanges.Add(1)
+		if err := r.ParseForm(); err == nil && r.PostForm.Get("grant_type") == passwordlessGrant {
+			f := r.PostForm
+			if f.Get("client_id") != clientID || f.Get("client_secret") != clientSecret || f.Get("realm") != "email" {
+				http.Error(w, "invalid passwordless token request", http.StatusBadRequest)
+				return
+			}
+			if f.Get("otp") != fixtureEmailCode {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "Wrong email or verification code."})
+				return
+			}
+			now, email := time.Now(), f.Get("username")
+			claims := map[string]any{
+				"iss": issuer, "sub": "email|" + email, "aud": clientID, "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+				"email": email, "email_verified": !strings.HasPrefix(email, "unverified@"),
+			}
+			if strings.HasPrefix(email, "other@") {
+				claims["email"] = "someone-else@example.test"
+			}
+			token, err := sign(claims)
+			if err != nil {
+				http.Error(w, "could not sign fixture token", http.StatusInternalServerError)
+				return
+			}
+			write(w, map[string]string{"token_type": "Bearer", "access_token": "fixture-access", "id_token": token})
+			return
+		}
 		id, secret, ok := r.BasicAuth()
 		if err := r.ParseForm(); err != nil || !ok || id != clientID || secret != clientSecret ||
 			r.PostForm.Get("redirect_uri") != redirectURI || r.PostForm.Get("grant_type") != "authorization_code" {
