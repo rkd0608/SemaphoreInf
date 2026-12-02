@@ -291,7 +291,7 @@ func (s *Server) createOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.hosted != nil {
-		org, err := s.hosted.store.CreateHostedOrganization(r.Context(), bearer(r), body.Name, s.hosted.issuer, s.hosted.pilotSubjects)
+		org, err := s.hosted.store.CreateHostedOrganization(r.Context(), bearer(r), body.Name, s.hosted.issuer, s.hosted.pilotSubjects, s.hosted.openSignup)
 		s.orgReply(w, http.StatusCreated, org, err)
 		return
 	}

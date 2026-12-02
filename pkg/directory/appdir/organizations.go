@@ -239,14 +239,16 @@ VALUES ($1,$2,now()+interval '8 hours') RETURNING expires_at`, hashKey(token), s
 }
 
 func (s *Store) CreateOrganization(ctx context.Context, token, name string) (Organization, error) {
-	return s.createOrganization(ctx, token, name, "", nil)
+	return s.createOrganization(ctx, token, name, "", nil, false)
 }
 
-func (s *Store) CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string) (Organization, error) {
-	return s.createOrganization(ctx, token, name, issuer, pilotSubjects)
+// CreateHostedOrganization lets a signed-in human from issuer create an organization: any of
+// them when open, otherwise only the listed pilot subjects.
+func (s *Store) CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string, open bool) (Organization, error) {
+	return s.createOrganization(ctx, token, name, issuer, pilotSubjects, open)
 }
 
-func (s *Store) createOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string) (Organization, error) {
+func (s *Store) createOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string, open bool) (Organization, error) {
 	org := Organization{ID: newOrgID("org_"), Name: name, Role: "owner", State: "active"}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -257,7 +259,7 @@ func (s *Store) createOrganization(ctx context.Context, token, name, issuer stri
 	if err != nil {
 		return Organization{}, err
 	}
-	if actor.kind != "human" || actor.issuer != issuer || (issuer != "" && !slices.Contains(pilotSubjects, actor.providerSubject)) {
+	if actor.kind != "human" || actor.issuer != issuer || (issuer != "" && !open && !slices.Contains(pilotSubjects, actor.providerSubject)) {
 		return Organization{}, ErrForbidden
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO app_tenants (tenant_id) VALUES ($1)", org.ID); err != nil {

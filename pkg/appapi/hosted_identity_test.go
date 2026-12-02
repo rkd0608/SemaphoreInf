@@ -383,6 +383,15 @@ func TestPgHostedOIDCOrganizationSignIn(t *testing.T) {
 		t.Fatal("two provider subjects sharing an email were linked")
 	}
 	request(http.MethodPost, "/v1/orgs", origin, "", member, name, http.StatusForbidden)
+	// Open sign-up: a newcomer who is not a listed pilot creates and owns an organization.
+	s.hosted.openSignup = true
+	newcomer := complete(authorize("newcomer", "newcomer@example.test", ""))
+	_, opened := request(http.MethodPost, "/v1/orgs", origin, "", newcomer, map[string]string{"name": "Newcomer"}, http.StatusCreated)
+	if own, _ := opened.(map[string]any); own["role"] != "owner" {
+		t.Fatalf("open sign-up did not make the newcomer the owner: %v", opened)
+	}
+	s.hosted.openSignup = false
+	request(http.MethodPost, "/v1/orgs", origin, "", member, name, http.StatusForbidden)
 	request(http.MethodGet, root+"/members", "", "", member, nil, http.StatusNotFound)
 	_, result = request(http.MethodPost, root+"/invitations", origin, "", pilot,
 		map[string]string{"email": "pilot@example.test", "role": "viewer"}, http.StatusCreated)

@@ -29,10 +29,12 @@ const (
 )
 
 // OIDCConfig pins one managed provider and the public HTTPS origin of the API.
-// Only the listed provider subjects may create organizations. Other verified users may join by invitation.
+// Only the listed provider subjects may create organizations, unless OpenSignup lets every
+// verified user create one. Other verified users may join by invitation.
 type OIDCConfig struct {
 	Issuer, ClientID, ClientSecret, Origin string
 	PilotSubjects                          []string
+	OpenSignup                             bool
 	// Connections maps console sign-in choices (google, github, email, ...) to the provider's
 	// connection names, sent as Auth0's connection parameter. Empty shows one generic sign-in.
 	Connections map[string]string
@@ -54,13 +56,14 @@ type hostedIdentityStore interface {
 	PendingDeviceLogin(ctx context.Context, scope, credential, userCode string) (appdir.DeviceLogin, error)
 	DecideDeviceLogin(ctx context.Context, scope, credential, userCode string, approve bool) error
 	PollDeviceLogin(ctx context.Context, scope, deviceCode, credential string) (appdir.DevicePoll, error)
-	CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string) (appdir.Organization, error)
+	CreateHostedOrganization(ctx context.Context, token, name, issuer string, pilotSubjects []string, open bool) (appdir.Organization, error)
 }
 
 type hostedIdentity struct {
 	store                 hostedIdentityStore
 	issuer, origin, scope string
 	pilotSubjects         []string
+	openSignup            bool
 	connections           map[string]string
 	client                *http.Client
 	oauth                 oauth2.Config
@@ -118,7 +121,7 @@ func (s *Server) enableHostedOrganizations(ctx context.Context, cfg OIDCConfig, 
 	s.hosted = &hostedIdentity{
 		store: store, issuer: cfg.Issuer, origin: cfg.Origin,
 		scope:         fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Issuer+"\x00"+cfg.ClientID+"\x00"+cfg.Origin))),
-		pilotSubjects: slices.Clone(cfg.PilotSubjects), connections: maps.Clone(cfg.Connections), client: &client,
+		pilotSubjects: slices.Clone(cfg.PilotSubjects), openSignup: cfg.OpenSignup, connections: maps.Clone(cfg.Connections), client: &client,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 			RedirectURL: cfg.Origin + oidcCallback, Endpoint: endpoints, Scopes: []string{oidc.ScopeOpenID, "email"},

@@ -672,6 +672,13 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 				return errors.New("SEMA_OIDC_PILOT_SUBJECTS must be a JSON array of provider subjects")
 			}
 		}
+		switch os.Getenv("SEMA_OIDC_OPEN_SIGNUP") {
+		case "", "false":
+		case "true":
+			cfg.OpenSignup = true
+		default:
+			return errors.New("SEMA_OIDC_OPEN_SIGNUP must be true or false")
+		}
 		if err := server.EnableHostedOrganizations(ctx, cfg, key); err != nil {
 			return err
 		}
