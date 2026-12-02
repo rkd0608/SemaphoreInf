@@ -9,6 +9,6 @@ distribution=$(terraform -chdir="$here" output -raw site_distribution_id)
 npm run build --prefix "$root/console"
 dist="$root/console/dist"
 aws s3 sync "$dist/assets" "s3://$bucket/assets" --delete --cache-control "public, max-age=31536000, immutable"
-aws s3 sync "$dist" "s3://$bucket" --delete --exclude "assets/*" --cache-control "no-cache"
+aws s3 sync "$dist" "s3://$bucket" --delete --exclude "assets/*" --exclude "get/*" --cache-control "no-cache"
 aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/" "/index.html" >/dev/null
 echo "published $dist to s3://$bucket (CloudFront $distribution)"

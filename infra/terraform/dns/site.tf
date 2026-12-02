@@ -2,7 +2,9 @@
 # so it stays up whether or not a console/API stack is running. The files are the console build
 # (which shows only the landing page on this host; publish with deploy-site.sh). www redirects
 # to the bare domain and /v1 goes to the console host, so no API call or session ever happens
-# on semafore.app. CloudFront terminates TLS with an ACM certificate (us-east-1).
+# on semafore.app. get.semafore.app serves the CLI installer and releases from the bucket's
+# get/ prefix (publish with publish-cli.sh). CloudFront terminates TLS with an ACM certificate
+# (us-east-1).
 variable "console_host" {
   description = "Host that serves sign-in, the console and the API's browser routes."
   type        = string
@@ -12,7 +14,8 @@ variable "console_host" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  redirect_hosts = [var.domain, "www.${var.domain}"]
+  get_host       = "get.${var.domain}"
+  redirect_hosts = [var.domain, "www.${var.domain}", local.get_host]
 }
 
 resource "aws_s3_bucket" "site" {
@@ -95,7 +98,7 @@ resource "aws_cloudfront_response_headers_policy" "site" {
 
 resource "aws_acm_certificate" "redirect" {
   domain_name               = var.domain
-  subject_alternative_names = ["www.${var.domain}"]
+  subject_alternative_names = ["www.${var.domain}", local.get_host]
   validation_method         = "DNS"
   lifecycle {
     create_before_destroy = true
@@ -136,6 +139,12 @@ resource "aws_cloudfront_function" "redirect" {
     }
     function handler(event) {
       var r = event.request, host = r.headers.host ? r.headers.host.value : "";
+      // The installer host serves only stored files: /install, /latest and /<version>/...
+      if (host === "${local.get_host}") {
+        if (r.uri === "/") return { statusCode: 302, statusDescription: "Found", headers: { location: { value: "https://${var.domain}/" } } };
+        r.uri = "/get" + r.uri;
+        return r;
+      }
       if (host === "www.${var.domain}") return moved(301, "https://${var.domain}" + r.uri + query(r));
       if (r.uri === "/v1" || r.uri.indexOf("/v1/") === 0) return moved(308, "https://${var.console_host}" + r.uri + query(r));
       // Client routes are the single page; files (with an extension) are served as stored.
