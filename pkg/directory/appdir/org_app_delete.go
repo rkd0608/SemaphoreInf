@@ -198,6 +198,15 @@ func (s *Store) RemoveRetiredRepository(ctx context.Context, ref OrgAppRef, remo
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR UPDATE", ref.Org); err != nil {
+		return err
+	}
+	if _, err := lockBuildTarget(ctx, tx, ref.App); err != nil {
+		return err
+	}
+	if pending, err := registryAccessPending(ctx, tx, ref.App); err != nil || pending {
+		return err
+	}
 	var pending bool
 	err = tx.QueryRow(ctx, `
 SELECT true FROM app_org_revision_state st

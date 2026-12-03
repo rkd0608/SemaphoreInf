@@ -1,5 +1,25 @@
 # Shared project memory
 
+**Plan 29 source registration, 2026-12-03 ET.** The local API records a source manifest before
+revision creation and reserves the app target. Registry access intents now hold retirement through
+credential expiry. Verified local upload uses recorded, expiring grants and private persistent
+source storage. PostgreSQL/race checks cover replay, cancellation, conflicting creation,
+revocation, upload verification and retirement. Build jobs now have fenced operator leases,
+with slot/source retention until stop confirmation. Durable launch admission and adapter
+reconciliation recover a trusted local process after a lost start reply. A verified OCI export now
+passes through registry readback into a digest-pinned revision on the same parent. The guest
+command has produced that export with real local BuildKit over a separate attempt data plane. The
+EC2 lifecycle adapter passes local dispatch and cleanup checks with simulated EC2 responses. Its
+pinned image, private grant delivery, network enforcement and live proof remain open.
+[Remote build decision and local evidence](../adr/0124-remote-build-execution.md).
+
+The compiled guest now fetches, verifies, builds and uploads through `build-worker --transfer-stdin`.
+Its full local flow and scratch cleanup passed with real BuildKit and loopback services.
+
+**Plan 29 closeout, 2026-12-03 ET.** Seven deliverables define completion. The local operator path
+now reuses the exact completed receipt for unchanged artifact preparation. The hosted unchanged
+cohort remains open. [Closeout checklist](../plan/29-managed-deployment-and-agent-runtime-design.md#6-order-measurements-and-completion).
+
 The [master platform blueprint](../plan/18-platform-blueprint.md) is the active build and proof
 checklist. Earlier plans retain their design context and evidence.
 The [Testing 18 plan and session log](../plan/testing-18.md) tracks staging readiness,

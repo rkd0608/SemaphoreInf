@@ -223,20 +223,29 @@ class Suite:
                 self.signed_in_at = self.clock()
             else:
                 self.sign_in()
-            if self.org is None:
-                self.org = self.stack.api("org", "create", "--name", self.stack.run_id)["id"]
+            pilot_name = getattr(self.stack, "pilot_organization_name", None)
+            if pilot_name or self.org is None:
+                self.org = self.stack.api(
+                    "org", "create", "--name", pilot_name or self.stack.run_id
+                )["id"]
         return self.org
 
     def extra_organization(self, label):
         """Create another organization for the signed-in tester (a second tenant)."""
         self.organization()
-        return self.stack.api("org", "create", "--name", f"{self.stack.run_id}-{label}")["id"]
+        prefix = getattr(self.stack, "pilot_organization_name", None) or self.stack.run_id
+        return self.stack.api("org", "create", "--name", f"{prefix}-{label}")["id"]
 
     def publish(self, kind="websocket"):
         """Publish a fixture image once per kind; every workload's app of that kind reuses it."""
         if kind not in self.images:
             self.images[kind] = self.stack.publish_image(kind)
         return self.images[kind]
+
+
+def fixture_spec_path(stack, fixture):
+    """Read the attempt's supplemental spec when one was pinned for this fixture."""
+    return getattr(stack, "fixture_specs", {}).get(fixture, stack.assets / f"{fixture}-spec.json")
 
 
 class Run:
@@ -261,6 +270,9 @@ class Run:
         self.dir.mkdir(exist_ok=True)
         base = re.sub(r"[^a-z0-9]", "", name) or "app"
         self.app = app or (base[:20] if attempt == 1 else f"{base[:18]}r{attempt}")
+        if app is None and getattr(self.stack, "pilot_append", False):
+            identity = hashlib.sha256(self.stack.dir.name.encode()).hexdigest()[:8]
+            self.app = f"{base[:11]}r{identity}"
         if resume and app is None and name not in getattr(self.stack, "resume_uploads", ()):
             self.app = f"{base[:11]}r{resume}"
         self.keys, self._org = {}, org
@@ -309,7 +321,7 @@ class Run:
 
         fixture = self.fixture or self.kind
         _, image = self.suite.publish(fixture)
-        spec = json.loads((self.stack.assets / f"{fixture}-spec.json").read_text())
+        spec = json.loads(fixture_spec_path(self.stack, fixture).read_text())
         spec.update(name=self.app, image=image, recycle=recycle)
         spec["sessions_per_replica"] = sessions_per_replica
         spec["scaling"] = {"min_warm": warm, "max_replicas": max_replicas}
@@ -405,7 +417,16 @@ class Run:
         if uploaded and self.name == "prepared-delivery":
             self.outcome["steps"]["artifact_upload"] = uploaded
         if uploaded:
-            self.stack.prepare(org, self.app, revision)
+            reused = self.stack.prepare(org, self.app, revision)
+            if reused is not None:
+                if (
+                    reused["revision"] != revision
+                    or reused["artifact_sha256"] != uploaded["artifact_id"]
+                ):
+                    raise ValueError(
+                        "Reused preparation does not match the deployed revision and artifact"
+                    )
+                self.outcome["steps"]["deploy"]["preparation"] = reused
         if wait:
             # Await only the warm floor the written spec can run (R6: the clamped spec
             # prohibited the third worker deploy still waited for).
@@ -540,6 +561,10 @@ class Run:
             runner = getattr(self.stack, "runner", None)
             if getattr(runner, "plan", {}).get("plan28_dispatch"):
                 deadline = min(deadline, runner.deadline)
+            if getattr(self.stack, "pilot_append", False):
+                deadline = min(
+                    deadline, time.monotonic() + self.stack.seconds_left() - RELEASE_TIMEOUT_S
+                )
         while True:
             status = self.status()
             runtime = status.get("runtime") or {}
@@ -701,7 +726,7 @@ class Run:
                 "max_gap_ms": 2000,
             }
             fixture = self.fixture or self.kind
-            app_path = json.loads((self.stack.assets / f"{fixture}-spec.json").read_text())["path"]
+            app_path = json.loads(fixture_spec_path(self.stack, fixture).read_text())["path"]
             gateway = f"{self.stack.origin}/v1/apps/{self.app}/stream{app_path}"
         else:
             probe = {
@@ -743,8 +768,11 @@ class Run:
         budget = load_budget_seconds(planned=planned, dial_timeout_s=workload["dial_timeout_s"])
         observation = getattr(self, "observation_only", False)
         combined = getattr(getattr(self.stack, "runner", None), "plan", {}).get("plan28_dispatch")
-        if observation or combined:
+        pilot = getattr(self.stack, "pilot_append", False)
+        if observation or combined or pilot:
             remaining = self.stack.seconds_left()
+            if pilot:
+                remaining -= RELEASE_TIMEOUT_S
             if remaining <= LOAD_STOP_GRACE_S:
                 raise TimeoutError("the workload window has ended before the load phase")
             if math.isfinite(remaining):
@@ -1133,6 +1161,7 @@ def private_prepared_delivery(run):
     if (
         any(steps["deploy"][key] != cold[key] for key in ("artifact_id", "revision"))
         or run.status()["app_id"] != app_id
+        or steps["deploy"].get("preparation", {}).get("reused") is not True
     ):
         raise ValueError("Identical redeploy did not preserve app, revision and artifact")
     steps["unchanged_delivery"] = {
@@ -1318,9 +1347,18 @@ def http_stream(run):
         "all six HTTP sessions received streamed output",
         len(sessions) == 6
         and all(
-            session.get("outcome") == "ok" and session.get("received", 0) >= 2
+            session.get("outcome") == "ok"
+            and session.get("received", 0) >= 2
+            and session.get("healthy_seconds", 0) >= 0.2
             for session in sessions
         ),
+    )
+    usage = report.get("usage") or {}
+    matched, clean = usage.get("matched"), usage.get("clean")
+    j.expect(
+        "all six HTTP sessions have matched settled usage",
+        matched == 6 and clean is True,
+        {"matched": matched, "clean": clean},
     )
     settle_checks(run, j, fault_at=0, expected=6)
 
@@ -1837,6 +1875,10 @@ def team(run):
         lambda: json.loads(stack.cli("whoami", "--output", "json", env=b)),
     )
     run.outcome["second_subject"] = (who or {}).get("subject")
+    if getattr(stack, "pilot_organization_name", None):
+        owner = json.loads(stack.cli("whoami", "--output", "json")).get("subject")
+        if not owner or not run.outcome["second_subject"] or owner == run.outcome["second_subject"]:
+            raise RuntimeError("the team workload requires a distinct authenticated second user")
 
     # Invitation and roles.
     invite = j.check(

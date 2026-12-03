@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+appointments.sqlite3*
+weights/
+dist/
+voice-ui/
+.env
+image-proof.json

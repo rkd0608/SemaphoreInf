@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -14,6 +15,8 @@ import (
 // registryPushStore is the directory's credential gate (deploy:write, audit, rate).
 type registryPushStore interface {
 	AuthorizeRegistryPush(ctx context.Context, token, org, app string) error
+	BeginRegistryPush(context.Context, string, string, string) (appdir.RegistryAccess, error)
+	RecordRegistryPushExpiry(context.Context, string, string, string, time.Time) error
 }
 
 // registryStorageStore supplies the per-organization storage cap and the apps that count
@@ -77,7 +80,7 @@ func (s *Server) EnableRegistryPush(issuer appregistry.Issuer, layout appregistr
 func (s *Server) issueRegistryCredential(w http.ResponseWriter, r *http.Request) {
 	org, app := r.PathValue("org"), r.PathValue("app")
 	gate, _ := s.orgs.(registryPushStore)
-	if err := gate.AuthorizeRegistryPush(r.Context(), bearer(r), org, app); err != nil {
+	if err := s.orgs.AuthorizeArtifactAccess(r.Context(), bearer(r), org, app, true); err != nil {
 		s.orgReply(w, http.StatusOK, nil, err)
 		return
 	}
@@ -86,11 +89,24 @@ func (s *Server) issueRegistryCredential(w http.ResponseWriter, r *http.Request)
 		reply(w, status, nil, message)
 		return
 	}
+	access, err := gate.BeginRegistryPush(r.Context(), bearer(r), org, app)
+	if err != nil {
+		s.orgReply(w, http.StatusOK, nil, err)
+		return
+	}
 	credential, err := s.registry.Issue(r.Context(), org, app)
 	if err != nil {
 		s.log.Error("registry credential issuance failed", "org", org, "app", app, "error", err)
 		w.Header().Set("Cache-Control", "no-store")
 		reply(w, http.StatusBadGateway, nil, "the platform registry could not issue a credential; try again")
+		return
+	}
+	if err := gate.RecordRegistryPushExpiry(r.Context(), org, app, access.ID, credential.ExpiresAt); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if access.ID != "" && (credential.ExpiresAt.After(access.ExpiresAt) || !credential.ExpiresAt.After(time.Now())) {
+		reply(w, http.StatusBadGateway, nil, "registry issuer returned an invalid credential lifetime")
 		return
 	}
 	s.orgReply(w, http.StatusOK, credential, nil)

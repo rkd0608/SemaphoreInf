@@ -279,6 +279,8 @@ def test_private_delivery_resumes_and_reconciles_three_redeploys(
             "revision": active["active_revision_id"],
             "artifact_id": result["artifact_id"],
         }
+        if "prepared_delivery" in steps:
+            steps["deploy"]["preparation"] = {"reused": True}
         steps["artifact_upload"] = result
 
     def load(run, label, _started):

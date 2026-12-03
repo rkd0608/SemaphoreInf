@@ -3,6 +3,45 @@
 Use the [master platform blueprint](docs/plan/18-platform-blueprint.md) for current build order
 and acceptance evidence. This board retains historical task and campaign records.
 
+2026-12-03 planning direction is recorded in
+[Plan 29](docs/plan/29-managed-deployment-and-agent-runtime-design.md). Its
+[seven closeout deliverables](docs/plan/29-managed-deployment-and-agent-runtime-design.md#6-order-measurements-and-completion)
+define the remaining workflow and qualification.
+
+- [x] Exercise the [M1 supplied-digest CPU pathway](docs/plan/29-deployment-operation-contract.md#local-supplied-digest-slice)
+      through the local API, revision authority and WebSocket traffic.
+- [x] Select M2 execution, source, publication and retirement contracts in
+      [ADR-124](docs/adr/0124-remote-build-execution.md).
+- [x] Implement bounded source snapshot capture, CLI preview/archive and verified extraction.
+      [Source contract and local checks](docs/adr/0124-remote-build-execution.md#local-source-verification).
+- [x] Add pre-revision source registration, target reservations and registry access accounting.
+      [Local contract and PostgreSQL checks](docs/adr/0124-remote-build-execution.md#local-source-registration-and-access-accounting).
+- [x] Add verified local source upload, expiring grant accounting and retention cleanup.
+      [Upload contract and HTTP/PostgreSQL checks](docs/adr/0124-remote-build-execution.md#verified-local-source-upload).
+- [x] Add executor jobs and leases, exact retained-source verification, and stop-confirmed
+      capacity/source release. [Local lease authority](docs/adr/0124-remote-build-execution.md#local-executor-lease-authority).
+- [x] Add durable launch intent and adapter inspection/stop reconciliation, verified with a
+      trusted local process and interrupted launch-admission fixtures.
+- [x] Verify, publish and read back local OCI exports under the leased source receipt, then
+      hand off the digest-pinned image on the same parent.
+      [Local publication evidence](docs/adr/0124-remote-build-execution.md#local-oci-publication-and-handoff).
+- [x] Build the verified retained tree with the guest command and publish real BuildKit output
+      through the same local operation. [Guest proof](docs/adr/0124-remote-build-execution.md#build-worker-command).
+- [x] Bind one EC2 VM lifecycle to durable build dispatch and stop authority, covered with simulated
+      EC2 responses. [EC2 proof](docs/adr/0124-remote-build-execution.md#ec2-build-vm-lifecycle).
+- [x] Transfer verified source and one export through separate scoped guest grants, then publish
+      through the trusted path. [Local BuildKit proof](docs/adr/0124-remote-build-execution.md#attempt-scoped-source-and-output-transfer).
+- [x] Run the complete guest fetch, verify, build and upload workflow in the compiled worker with
+      private stdin grants and scratch cleanup. [Guest command](docs/adr/0124-remote-build-execution.md#build-worker-command).
+- [ ] Bind isolated BuildKit execution to the source and output contracts. Hosted storage,
+      M3–M5 and qualification remain open.
+      The [guest image recipe](infra/build-ami/README.md) is prepared and syntax-checked.
+      AMI boot, private grant delivery and external network enforcement remain open.
+- [x] Reuse the exact completed preparation receipt on unchanged deploy in the local operator path.
+      [Implementation and boundary](docs/plan/29-deployment-operation-contract.md#exact-preparation-reuse).
+- [~] Review the [D1–D5 Sema Agent Runtime and SDK draft](docs/plan/29-agent-runtime-contract.md).
+      SDK implementation stays deferred pending a separate implementation decision.
+
 Rule: single-writer per package; cross-package needs get filed here, never edited directly.
 Statuses: [ ] todo · [~] in progress · [x] done (with evidence link)
 

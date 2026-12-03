@@ -14,6 +14,7 @@ import (
 
 type artifactPreparationStore interface {
 	EnrollArtifactPreparation(context.Context, string, string, string) (appdir.ArtifactPreparationJob, error)
+	EnsureArtifactPreparation(context.Context, string, string, string) (appdir.ArtifactPreparationJob, error)
 	ArtifactPreparationInput(context.Context, string, string) (appdir.ArtifactPreparationJob, json.RawMessage, error)
 	MarkArtifactPreparationGrantsIssued(context.Context, string, string) error
 	CompleteArtifactPreparation(context.Context, string, string, appdir.ArtifactPreparationResult) error
@@ -37,14 +38,23 @@ func (s *Server) artifactPreparationRoutes(mux *http.ServeMux, store artifactPre
 			Organization string `json:"organization"`
 			App          string `json:"app"`
 			Revision     string `json:"revision"`
+			Reuse        bool   `json:"reuse_prepared,omitempty"`
 		}
 		if !decodeOrgBody(r, &body) || !opaqueOrgID(body.Organization, "org_") ||
 			!appspec.ValidName(body.App) || !opaqueOrgID(body.Revision, "rev_") {
 			reply(w, http.StatusBadRequest, nil, "valid organization, app and revision required")
 			return
 		}
-		job, err := store.EnrollArtifactPreparation(r.Context(), body.Organization, body.App, body.Revision)
-		s.preparationReply(w, http.StatusCreated, job, err)
+		enroll := store.EnrollArtifactPreparation
+		if body.Reuse {
+			enroll = store.EnsureArtifactPreparation
+		}
+		job, err := enroll(r.Context(), body.Organization, body.App, body.Revision)
+		status := http.StatusCreated
+		if job.PreparedAt != nil {
+			status = http.StatusOK
+		}
+		s.preparationReply(w, status, job, err)
 	})
 	mux.HandleFunc("POST "+route+"/{job}/input", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

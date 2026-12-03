@@ -1,0 +1,3 @@
+{$BOOKING_HOST} {
+    reverse_proxy desk:8092
+}

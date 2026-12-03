@@ -18,6 +18,7 @@ CLICKHOUSE_IMAGE = (
     "0aed39f1983c18b4d20c9f2a19dff772e97bab13bc00b8639570950f2c4bfef3"
 )
 CLICKHOUSE_TAG = "sema-staging/clickhouse:24.8"
+HTTP_STREAM_SOURCE = Path("apps/fixtures/http-stream/server.py")
 
 
 def go_build(target: Path, package: str, tags: str = "") -> list[str]:
@@ -38,10 +39,41 @@ def build_console(run) -> None:
         raise RuntimeError("console build produced no console/dist/index.html")
 
 
+def write_http_stream_fixture(output: Path, echo: dict, websocket: dict) -> dict:
+    """Pack the streaming command on the same pinned Python image as WebSocket echo."""
+    spec = {
+        **{key: value for key, value in echo.items() if key != "artifacts"},
+        "name": "w0-http-stream",
+        "protocol": "http_stream",
+        "path": "/v1/generate",
+        "command": ["python", "-u", "-c", (ROOT / HTTP_STREAM_SOURCE).read_text()],
+    }
+    workload = {
+        "sessions": 1,
+        "concurrency": 1,
+        "session_seconds": 3,
+        "dial_timeout_s": 30,
+        "probe": {
+            "request": {"text": '{"prompt":"w0-echo-tag"}'},
+            "first_media": {"text_contains": "token"},
+            "max_gap_ms": 2000,
+        },
+    }
+    fixture = {
+        **websocket,
+        "spec": "http_stream-spec.json",
+        "workload": "http_stream-workload.json",
+    }
+    for field, data in (("spec", spec), ("workload", workload)):
+        (output / fixture[field]).write_text(json.dumps(data, indent=2) + "\n")
+    return fixture
+
+
 def rebuild(base: Path, output: Path) -> dict:
     """Reuse verified CPU fixture bytes and rebuild both executables from current sources."""
     release = json.loads((base / "release.json").read_text())
-    if set(release["fixtures"]) != {"websocket", "webrtc"}:
+    transports = set(release["fixtures"])
+    if transports - {"http_stream"} != {"websocket", "webrtc"}:
         raise ValueError("CPU release rebuild requires the WebSocket and WebRTC fixtures")
     binaries = [release["files"][name] for name in ("cli", "agent")]
     if (
@@ -74,6 +106,12 @@ def rebuild(base: Path, output: Path) -> dict:
             (output / name).parent.mkdir(parents=True, exist_ok=True)
         run(*go_build(output / binaries[0], "./cmd/sema-app"), env=host)
         run(*go_build(output / binaries[1], "./cmd/sema-app", CONSOLE_TAG), env=linux)
+        websocket = release["fixtures"]["websocket"]
+        echo = json.loads((output / websocket["spec"]).read_text())
+        fixture = write_http_stream_fixture(output, echo, websocket)
+        release["fixtures"]["http_stream"] = fixture
+        for key in ("spec", "workload"):
+            release["artifacts"][fixture[key]] = digest(output / fixture[key])
         for fixture in release["fixtures"].values():
             run(str(output / binaries[0]), "validate", "--spec", str(output / fixture["spec"]))
         if release_sources() != sources:
@@ -114,7 +152,7 @@ def release_sources():
 
 
 def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
-    """Build exact Linux images, both CLIs, and the two workload templates."""
+    """Build exact Linux images, both CLIs, and the CPU workload templates."""
     output.mkdir(mode=0o700, parents=True)
     work = output / "build"
     work.mkdir()
@@ -224,6 +262,14 @@ def pack(output: Path, rds_ca: Path, *, tag_prefix: str) -> dict:
             "workload": workload,
             "artifact_source": "bundle",
         }
+    websocket = fixtures["websocket"]
+    fixtures["http_stream"] = write_http_stream_fixture(output, echo, websocket)
+    run(
+        str(output / "sema-cli"),
+        "validate",
+        "--spec",
+        str(output / fixtures["http_stream"]["spec"]),
+    )
     run("docker", "pull", "--quiet", "--platform", "linux/amd64", CLICKHOUSE_IMAGE)
     run("docker", "tag", CLICKHOUSE_IMAGE, CLICKHOUSE_TAG)
     run("docker", "image", "save", "--output", str(output / "clickhouse.tar"), CLICKHOUSE_TAG)

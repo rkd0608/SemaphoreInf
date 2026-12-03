@@ -452,6 +452,37 @@ def test_operator_script_passes_an_allowed_call_to_the_local_api():
     assert done.returncode not in (0, 2) and "curl" in done.stderr, done.stderr
 
 
+def test_operator_script_reuses_exact_completed_preparation(tmp_path, staging, monkeypatch):
+    curl = tmp_path / "curl"
+    curl.write_text(
+        "#!/bin/sh\n"
+        "cat >/dev/null\n"
+        'case "$*" in *\'"reuse_prepared":true\'*) ;; *) exit 2 ;; esac\n'
+        'printf \'%s\\n\' \'{"data":{"id":"existing","revision":"revision",'
+        '"artifact_sha256":"artifact","prepared_at":"today"}}\'\n'
+    )
+    curl.chmod(0o700)
+    script = ROOT / "infra/staging/operator.sh"
+
+    def operator(*args):
+        return subprocess.check_output(
+            ["sh", str(script), *args],
+            text=True,
+            env={
+                "SEMA_APP_ADMIN_TOKEN": "x" * 32,
+                "PATH": f"{tmp_path}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            },
+        )
+
+    monkeypatch.setattr(staging.runner, "operator", operator)
+    assert staging.prepare("org", "app", "revision") == {
+        "reused": True,
+        "revision": "revision",
+        "artifact_sha256": "artifact",
+        "prepared_at": "today",
+    }
+
+
 def test_a_resumed_run_picks_up_the_workloads_not_yet_complete(tmp_path):
     import staging_suite
 

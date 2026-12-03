@@ -71,12 +71,18 @@ def copy_staging_terraform(destination: Path) -> None:
 
 
 def validate(
-    plan: dict, inputs: Path, *, harness_may_drift: bool = False, teardown_only: bool = False
+    plan: dict,
+    inputs: Path,
+    *,
+    harness_may_drift: bool = False,
+    teardown_only: bool = False,
+    retained_pilot: bool = False,
 ) -> None:
     """Refuse drift before obtaining credentials or creating resources.
 
-    Attach permits changes to the runner. Explicit teardown also permits changes to local
-    build inputs. The frozen binaries, infrastructure sources and artifacts must still match.
+    Attach permits changes to the runner. Teardown and a retained pilot attachment may use
+    the frozen binaries after local build inputs change. A pilot append records the bootstrap
+    source drift and reads back the live binaries. Terraform and artifacts stay pinned.
     """
     if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
         raise ValueError("a frozen W0 or suite packet is required")
@@ -182,7 +188,7 @@ def validate(
             else plan["max_wall_clock_s"]
         )
         validate_template(cfg, inputs, capacity["peak_worker_count"], capacity_window)
-    if set(plan["fixtures"]) != expected_fixtures:
+    if set(plan["fixtures"]) - {"http_stream"} != expected_fixtures:
         raise ValueError("W0 requires both fixtures")
     if not re.fullmatch(r"ami-[a-f0-9]{17}", config["terraform"]["relay_ami"]):
         raise ValueError("a pinned Amazon Linux base AMI is required")
@@ -228,8 +234,9 @@ def validate(
                 raise ValueError(f"W0 source or artifact drift: {name}")
             permitted_source_drift = root is ROOT and (
                 (harness_may_drift and name.startswith(RUNNER_CODE))
+                or (retained_pilot and name == "infra/staging/service-bootstrap.sh")
                 or (
-                    teardown_only
+                    (teardown_only or retained_pilot)
                     and name in plan.get("source_provenance", {})
                     and not name.startswith("infra/")
                 )
@@ -824,13 +831,13 @@ class StagingRun(Run):
                 self.publish(fixture, f"preflight-{kind}")
         return "remote fixture specs and registry image proofs verified by the frozen CLI"
 
-    def publish(self, fixture, tag):
+    def publish(self, fixture, tag, *, proof_directory=None):
         """Push the pinned fixture archive and collect image proof."""
+        proof_path = (proof_directory or self.work) / f"{tag}-proof.json"
         if fixture.get("remote_image"):
             image = fixture["remote_image"]
             if image in self.remote_image_proofs:
                 return self.remote_image_proofs[image]
-            proof_path = self.work / f"{tag}-proof.json"
             published = json.loads(
                 self.client(
                     "image",
@@ -856,7 +863,6 @@ class StagingRun(Run):
             raise ValueError("fixture archive must load exactly its frozen image tag")
         target = f"{repository}:{tag}"
         self.process("docker", "image", "tag", loaded[0], target)
-        proof_path = self.work / f"{tag}-proof.json"
         published = json.loads(
             self.client("image", "publish", "--tag", target, "--proof-out", str(proof_path))
         )

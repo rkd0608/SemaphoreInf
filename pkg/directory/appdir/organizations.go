@@ -482,62 +482,70 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 	}
 	var result OrgApp
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
-		// Retire any remaining settings before checking the new incarnation's secret references.
-		if err := reclaimDeletedName(ctx, tx, org, app); err != nil {
-			return err
-		}
-		if err := authorizeOrgDeployment(ctx, tx, actor, org, app, refs); err != nil {
-			return err
-		}
-		if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
-			if errors.Is(err, ErrRevisionSecretsUnavailable) {
-				return ErrNotFound
-			}
-			return err
-		}
-		current, err := readOrgApp(ctx, tx, org, app)
-		if err == nil {
-			if current.State != "active" || current.SpecSHA256 != digest || !slices.Equal(current.SecretVersions, refs) ||
-				(image != nil && (current.ResolvedImage == nil || *current.ResolvedImage != *image)) {
-				return ErrOrgStageRequired
-			}
-			result = current
-			return nil
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		rec, err := deployAppTx(ctx, tx, org, app, spec, digest, nil)
-		if errors.Is(err, ErrForbidden) {
-			return ErrOrgConflict
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := openIncarnation(ctx, tx, org, app); err != nil {
-			return err
-		}
-		revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-INSERT INTO app_org_revision_state (org_id,app,active_revision_id,desired_revision_id) VALUES ($1,$2,$3,$3)`,
-			org, app, revision.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-INSERT INTO app_org_secret_bindings (org_id,app,version_id)
-SELECT $1,$2,unnest($3::text[])`, org, app, refs); err != nil {
-			return err
-		}
-		result, err = readOrgApp(ctx, tx, org, rec.App)
-		if err != nil {
-			return err
-		}
-		return auditOrg(ctx, tx, org, actor, "app.deploy", app)
+		return deployOrgAppTx(ctx, tx, actor, org, app, spec, digest, refs, image, &result)
 	})
 	return result, err
+}
+
+// deployOrgAppTx applies the existing initial/identical release transaction.
+func deployOrgAppTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, result *OrgApp) error {
+	if err := refuseReservedBuildTarget(ctx, tx, app); err != nil {
+		return err
+	}
+	// Retire any remaining settings before checking the new incarnation's secret references.
+	if err := reclaimDeletedName(ctx, tx, org, app); err != nil {
+		return err
+	}
+	if err := authorizeOrgDeployment(ctx, tx, actor, org, app, refs); err != nil {
+		return err
+	}
+	if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
+		if errors.Is(err, ErrRevisionSecretsUnavailable) {
+			return ErrNotFound
+		}
+		return err
+	}
+	current, err := readOrgApp(ctx, tx, org, app)
+	if err == nil {
+		if current.State != "active" || current.SpecSHA256 != digest || !slices.Equal(current.SecretVersions, refs) ||
+			(image != nil && (current.ResolvedImage == nil || *current.ResolvedImage != *image)) {
+			return ErrOrgStageRequired
+		}
+		*result = current
+		return nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	rec, err := deployAppTx(ctx, tx, org, app, spec, digest, nil)
+	if errors.Is(err, ErrForbidden) {
+		return ErrOrgConflict
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := openIncarnation(ctx, tx, org, app); err != nil {
+		return err
+	}
+	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO app_org_revision_state (org_id,app,active_revision_id,desired_revision_id) VALUES ($1,$2,$3,$3)`,
+		org, app, revision.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO app_org_secret_bindings (org_id,app,version_id)
+SELECT $1,$2,unnest($3::text[])`, org, app, refs); err != nil {
+		return err
+	}
+	*result, err = readOrgApp(ctx, tx, org, rec.App)
+	if err != nil {
+		return err
+	}
+	return auditOrg(ctx, tx, org, actor, "app.deploy", app)
 }
 
 func (s *Store) OrgApp(ctx context.Context, token, org, app string) (OrgApp, error) {

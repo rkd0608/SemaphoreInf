@@ -195,8 +195,8 @@ class Target(Protocol):
     def operator(self, method: str, path: str, body: dict | None = None) -> dict:
         """Call one operator endpoint and return its data."""
 
-    def prepare(self, org: str, app: str, revision: str) -> None:
-        """Prepare a deployed revision's artifacts, as the operator does after each deploy."""
+    def prepare(self, org: str, app: str, revision: str) -> dict | None:
+        """Prepare a deployed revision and return evidence when reusing a completed receipt."""
 
     def integrity(self) -> dict:
         """Open sessions, held slots and doubly owned resources (operator read)."""

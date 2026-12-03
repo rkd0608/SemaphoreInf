@@ -1,0 +1,30 @@
+[Unit]
+Description=Semafore rootless build daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=semabuild
+Group=semabuild
+Environment=HOME=/var/lib/sema-build
+Environment=XDG_RUNTIME_DIR=/run/sema-build
+Environment=PATH=/opt/sema-build/bin:/usr/bin:/bin
+RuntimeDirectory=sema-build
+RuntimeDirectoryMode=0700
+StateDirectory=sema-build
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/sha256sum --check /etc/sema-build/binaries.sha256
+ExecStart=/opt/sema-build/bin/rootlesskit --net=slirp4netns --copy-up=/etc --disable-host-loopback /opt/sema-build/bin/buildkitd --rootless --addr unix:///run/sema-build/buildkit.sock --root /var/lib/sema-build/buildkit --oci-worker-snapshotter=native --oci-worker-binary=/opt/sema-build/bin/runc --containerd-worker=false
+Restart=no
+KillMode=control-group
+TimeoutStopSec=30
+RuntimeMaxSec=1800
+TasksMax=4096
+MemoryMax=7G
+CPUQuota=400%
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target

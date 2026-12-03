@@ -74,12 +74,15 @@ def test_teardown_accepts_changed_build_inputs_but_checks_infrastructure(frozen)
     with pytest.raises(ValueError, match=source):
         staging_w0.validate(plan, assets, harness_may_drift=True)
     staging_w0.validate(plan, assets, harness_may_drift=True, teardown_only=True)
+    staging_w0.validate(plan, assets, harness_may_drift=True, retained_pilot=True)
 
     terraform = "infra/terraform/staging/main.tf"
     plan["sources"][terraform] = "0" * 64
     plan["plan_sha256"] = plan_digest(plan)
     with pytest.raises(ValueError, match=terraform):
         staging_w0.validate(plan, assets, harness_may_drift=True, teardown_only=True)
+    with pytest.raises(ValueError, match=terraform):
+        staging_w0.validate(plan, assets, harness_may_drift=True, retained_pilot=True)
 
 
 def test_image_preflight_uses_frozen_cli_for_every_remote_fixture(frozen, monkeypatch):

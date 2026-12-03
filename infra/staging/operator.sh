@@ -15,8 +15,17 @@ case "$1" in
   prepare)
     safe "$2"; safe "$3"; safe "$4"
     job=$(request -H 'Content-Type: application/json' \
-      -d "{\"organization\":\"$2\",\"app\":\"$3\",\"revision\":\"$4\"}" \
+      -d "{\"organization\":\"$2\",\"app\":\"$3\",\"revision\":\"$4\",\"reuse_prepared\":true}" \
       "$SEMA_API_URL/v1/artifact-preparation/jobs")
+    if printf '%s' "$job" | python3 -c '
+import json, sys
+job = json.load(sys.stdin)["data"]
+if not job.get("prepared_at"):
+    sys.exit(1)
+print(json.dumps({"reused": True, "revision": job["revision"],
+                  "artifact_sha256": job["artifact_sha256"], "prepared_at": job["prepared_at"]}))'; then
+      exit 0
+    fi
     id=$(printf '%s' "$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
     SEMA_ARTIFACT_JOB_TOKEN=$(printf '%s' "$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
     export SEMA_ARTIFACT_JOB_TOKEN

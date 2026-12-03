@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bicycle repair booking</title>
+<style>
+  :root { font-family: system-ui, sans-serif; color: #172a26; background: #f2f5ef; }
+  main { max-width: 39rem; margin: 9vh auto; padding: 0 1.25rem; }
+  h1 { font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.05; margin: .3em 0; }
+  p { line-height: 1.5; }
+  section { background: white; border: 1px solid #c8d6cf; border-radius: 1rem; padding: 1.25rem; margin-top: 1.25rem; }
+  label, select, button { display: block; margin-top: .7rem; }
+  select, button { font: inherit; padding: .6rem; border-radius: .5rem; }
+  button { background: #175445; color: white; border: 0; }
+  button:disabled { opacity: .6; }
+  a { color: #175445; font-weight: 650; }
+  output { display: block; min-height: 1.5em; margin-top: .75rem; }
+</style>
+<main>
+<h1>Bicycle repair booking</h1>
+<p>Talk to the voice receptionist, then confirm your chosen drop-off time here.</p>
+<a href="/?voice=1" target="_blank" rel="noopener">Open voice call</a>
+<section>
+<form id="booking">
+  <label for="slot">Available drop-off times</label>
+  <select id="slot" name="slot" required></select>
+  <button type="submit" disabled>Confirm appointment</button>
+  <output aria-live="polite"></output>
+</form>
+</section>
+<section>
+<form id="cancellation">
+  <label for="code">Cancel using your confirmation code</label>
+  <input id="code" name="confirmation" required maxlength="12" autocomplete="off">
+  <button type="submit">Cancel appointment</button>
+  <output aria-live="polite"></output>
+</form>
+</section>
+</main>
+<script type="module">
+const form = document.querySelector('#booking');
+const slot = form.elements.slot;
+const confirm = form.querySelector('button');
+const status = form.querySelector('output');
+let requestId = crypto.randomUUID();
+slot.addEventListener('change', () => { requestId = crypto.randomUUID(); });
+async function refreshSlots() {
+  const result = await fetch('/api/slots');
+  if (!result.ok) throw new Error('Could not load the available times.');
+  const slots = await result.json();
+  slot.replaceChildren(...slots.map(item => new Option(item.label, item.id)));
+  if (!slots.length) slot.add(new Option('No times available', ''));
+  confirm.disabled = slots.length === 0;
+}
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  confirm.disabled = true;
+  try {
+    const result = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({slot: slot.value, request_id: requestId})
+    });
+    if (!result.ok) {
+      if (result.status === 409) {
+        await refreshSlots();
+        requestId = crypto.randomUUID();
+      }
+      throw new Error(await result.text());
+    }
+    const booked = await result.json();
+    status.textContent = `Confirmed: ${booked.appointment}. Code ${booked.confirmation}.`;
+    requestId = crypto.randomUUID();
+    await refreshSlots();
+  } catch (error) {
+    status.textContent = error.message;
+    confirm.disabled = !slot.value;
+  }
+});
+const cancellation = document.querySelector('#cancellation');
+cancellation.addEventListener('submit', async event => {
+  event.preventDefault();
+  const feedback = cancellation.querySelector('output');
+  try {
+    const response = await fetch('/api/cancellations', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({confirmation: cancellation.elements.confirmation.value})
+    });
+    if (!response.ok) throw new Error(await response.text());
+    feedback.textContent = 'Your appointment was cancelled.';
+    cancellation.reset();
+    await refreshSlots();
+  } catch (error) {
+    feedback.textContent = error.message;
+  }
+});
+refreshSlots().catch(error => { status.textContent = error.message; });
+</script>
+</html>

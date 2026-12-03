@@ -15,14 +15,15 @@ import (
 var ErrArtifactUnprepared = errors.New("appdir: exact revision artifacts have not been prepared")
 
 type ArtifactPreparationJob struct {
-	ID             string    `json:"id"`
-	Token          string    `json:"token,omitempty"`
-	ExpiresAt      time.Time `json:"expires_at"`
-	Organization   string    `json:"organization"`
-	App            string    `json:"app"`
-	Revision       string    `json:"revision"`
-	SpecSHA256     string    `json:"spec_sha256"`
-	ArtifactSHA256 string    `json:"artifact_sha256"`
+	ID             string     `json:"id"`
+	Token          string     `json:"token,omitempty"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
+	Organization   string     `json:"organization"`
+	App            string     `json:"app"`
+	Revision       string     `json:"revision"`
+	SpecSHA256     string     `json:"spec_sha256"`
+	ArtifactSHA256 string     `json:"artifact_sha256"`
 }
 
 type preparedArtifactRevision struct {
@@ -82,6 +83,16 @@ FOR SHARE OF s`, org, app, revision).Scan(&v.Spec, &v.SpecSHA256, &v.Image, &v.S
 // EnrollArtifactPreparation is called only by the trusted operator API. An expired,
 // unfinished job can be replaced. A finished revision keeps its original result.
 func (s *Store) EnrollArtifactPreparation(ctx context.Context, org, app, revision string) (ArtifactPreparationJob, error) {
+	return s.enrollArtifactPreparation(ctx, org, app, revision, false)
+}
+
+// EnsureArtifactPreparation reuses a completed receipt for the exact eligible
+// revision. A live unfinished job still owns its grants and enrollment.
+func (s *Store) EnsureArtifactPreparation(ctx context.Context, org, app, revision string) (ArtifactPreparationJob, error) {
+	return s.enrollArtifactPreparation(ctx, org, app, revision, true)
+}
+
+func (s *Store) enrollArtifactPreparation(ctx context.Context, org, app, revision string, reuse bool) (ArtifactPreparationJob, error) {
 	job := ArtifactPreparationJob{
 		ID: newOrgID("prep_"), Token: newOrgID("apj_"), Organization: org, App: app, Revision: revision,
 	}
@@ -105,6 +116,14 @@ ON CONFLICT (org_id,app,revision_id) DO UPDATE SET
  job_id=EXCLUDED.job_id, token_hash=EXCLUDED.token_hash, expires_at=EXCLUDED.expires_at, grants_issued_at=NULL
 WHERE app_org_artifact_preparation.prepared_at IS NULL AND app_org_artifact_preparation.expires_at<=clock_timestamp()
 RETURNING expires_at`, org, app, revision, job.ID, hashKey(job.Token), job.SpecSHA256, job.ArtifactSHA256).Scan(&job.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) && reuse {
+		job.Token = ""
+		err = tx.QueryRow(ctx, `
+SELECT job_id,expires_at,prepared_at FROM app_org_artifact_preparation
+WHERE org_id=$1 AND app=$2 AND revision_id=$3 AND spec_sha256=$4 AND artifact_sha256=$5
+  AND prepared_at IS NOT NULL`, org, app, revision, job.SpecSHA256, job.ArtifactSHA256).
+			Scan(&job.ID, &job.ExpiresAt, &job.PreparedAt)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ArtifactPreparationJob{}, ErrStateConflict
 	}

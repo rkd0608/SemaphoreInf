@@ -1,0 +1,33 @@
+services:
+  desk:
+    build:
+      context: .
+      dockerfile: Dockerfile.booking
+    environment:
+      BOOKING_PUBLIC_ORIGIN: https://${BOOKING_HOST:?Set BOOKING_HOST}
+      BOOKING_ACCESS_CODE: ${BOOKING_ACCESS_CODE:?Set BOOKING_ACCESS_CODE}
+      BOOKING_MAX_CALLS: ${BOOKING_MAX_CALLS:-2}
+      VOICE_WS: ${VOICE_WS:?Set the Semafore WSS endpoint}
+      SEMA_API_ORIGIN: ${SEMA_API_ORIGIN:?Set the Semafore API origin}
+      SEMA_ORG: ${SEMA_ORG:?Set SEMA_ORG}
+      SEMA_APP: ${SEMA_APP:-appointment-voice}
+      SEMA_API_KEY: ${SEMA_API_KEY:?Set the app-scoped session mint key}
+    volumes:
+      - desk-data:/data
+    restart: unless-stopped
+  https:
+    image: caddy:2.10-alpine
+    environment:
+      BOOKING_HOST: ${BOOKING_HOST:?Set BOOKING_HOST}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+volumes:
+  desk-data:
+  caddy-data:
+  caddy-config:

@@ -301,6 +301,7 @@ class StagingTarget:
     """The hosted staging topology as a target (target.Target)."""
 
     name = "staging"
+    pilot_append = False
     gpu_evidence_environment = "real GPU"
     # EC2 boot, Systems Manager registration and enrollment: minutes, not seconds.
     boot_allowance_s = 360
@@ -324,6 +325,8 @@ class StagingTarget:
         self.console_origin = getattr(runner, "console_origin", runner.origin)
         self.ca_bundle = None  # the API certificate is public (ACM)
         self.assets = runner.artifacts  # the packet's pinned fixture pack
+        self.fixture_specs = {}
+        self.supplemental_fixtures = {}
         self.reuse_session = False
         self.worker_boot_poll_at = 0
         self.worker_boot = {}
@@ -571,6 +574,9 @@ class StagingTarget:
         Past timeout the CLI is stopped (gracefully within stop_grace) and
         target.CommandOverran is raised.
         """
+        if self.pilot_append:
+            self.runner.check_clock()
+            timeout = min(timeout, max(1, int(self.seconds_left())))
         return caps.run_command(
             [self.runner.cli, *args],
             cwd=self.dir,
@@ -680,8 +686,13 @@ class StagingTarget:
 
     def publish_image(self, kind):
         """Push the pinned fixture to the run's ECR repository and publish it."""
-        fixture = self.runner.plan["fixtures"][kind]
-        return self.runner.publish(fixture, f"{self.run_id}-{kind}")
+        fixture = self.supplemental_fixtures.get(kind)
+        if fixture is None:
+            fixture = self.runner.plan["fixtures"][kind]
+        suffix = f"-{self.dir.name}" if self.pilot_append else ""
+        return self.runner.publish(
+            fixture, f"{self.run_id}-{kind}{suffix}", proof_directory=self.dir
+        )
 
     def load_browser(self):
         """Chrome for the WebRTC load driver; the API certificate is public."""
@@ -743,7 +754,8 @@ class StagingTarget:
 
     def prepare(self, org, app, revision):
         """Prepare a revision on the API host, as the operator does."""
-        self.runner.operator("prepare", org, app, revision)
+        result = json.loads(self.runner.operator("prepare", org, app, revision))
+        return result if result.get("reused") is True else None
 
     def integrity(self):
         """Open sessions, held slots and doubly owned resources."""
@@ -968,9 +980,11 @@ class StagingTarget:
     # -- the operator's own connection ----------------------------------------------------
     def seconds_left(self):
         """Run time left before the teardown reserve."""
-        # Combined work already reserves its explicit closeout window.
+        # Combined work and pilot appends reserve their own closeout windows.
         reserve = (
-            0 if getattr(self.runner, "plan", {}).get("plan28_dispatch") else TEARDOWN_RESERVE_S
+            0
+            if self.pilot_append or getattr(self.runner, "plan", {}).get("plan28_dispatch")
+            else TEARDOWN_RESERVE_S
         )
         return self.runner.deadline - time.monotonic() - reserve
 
@@ -1027,6 +1041,8 @@ class StagingTarget:
 
         Terraform owns the rules, so the final destroy still removes them.
         """
+        if self.pilot_append:
+            return None
         if current is None:
             current = f"{ipaddress.IPv4Address(public_address())}/32"
         if current == self.operator_cidr:
@@ -1202,7 +1218,8 @@ class StagingTarget:
 
     def reset_database_statistics(self):
         """Reset RDS statement statistics through the operator API."""
-        caps.statements_reset(self)
+        if not self.pilot_append:
+            caps.statements_reset(self)
 
     def database_top(self):
         """RDS's slowest statements through the operator API."""

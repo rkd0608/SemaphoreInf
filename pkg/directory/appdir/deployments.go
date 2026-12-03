@@ -166,111 +166,116 @@ func (s *Store) StageOrgRollback(ctx context.Context, token, org, app, key, sour
 func (s *Store) stageOrgRevision(ctx context.Context, token, org, app, key, requestHash, source string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage) (OrgDeployment, error) {
 	var op OrgDeployment
 	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
-		current, err := lockOrgApp(ctx, tx, org, app)
-		if err != nil {
-			return err
-		}
-		// No new revision for an app being deleted.
-		if deleting, err := orgAppDeleteRequested(ctx, tx, org, app); err != nil {
-			return err
-		} else if deleting {
-			return ErrOrgConflict
-		}
-		if source != "" {
-			err := tx.QueryRow(ctx, `
+		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, requestHash, source, spec, digest, refs, image, &op)
+	})
+	return op, err
+}
+
+// stageOrgRevisionTx records a candidate using the caller's organization write lock.
+func stageOrgRevisionTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app, key, requestHash, source string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, op *OrgDeployment) error {
+	current, err := lockOrgApp(ctx, tx, org, app)
+	if err != nil {
+		return err
+	}
+	// No new revision for an app being deleted.
+	if deleting, err := orgAppDeleteRequested(ctx, tx, org, app); err != nil {
+		return err
+	} else if deleting {
+		return ErrOrgConflict
+	}
+	if source != "" {
+		err := tx.QueryRow(ctx, `
 SELECT v.spec,v.spec_sha256,v.secret_versions,v.resolved_image FROM app_org_revisions v
 WHERE v.org_id=$1 AND v.app=$2 AND v.revision_id=$3 AND v.created_at>=`+incarnationStart("$1", "$2")+`
 AND (NOT EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id)
      OR EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id AND o.state='promoted'))`,
-				org, app, source).Scan(&spec, &digest, &refs, &image)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
-			if err != nil {
-				return err
-			}
+			org, app, source).Scan(&spec, &digest, &refs, &image)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
 		}
-		if err := authorizeOrgDeployment(ctx, tx, actor, org, app, refs); err != nil {
+		if err != nil {
 			return err
 		}
-		var existingHash string
-		var currentIncarnation bool
-		err = tx.QueryRow(ctx, `
+	}
+	if err := authorizeOrgDeployment(ctx, tx, actor, org, app, refs); err != nil {
+		return err
+	}
+	var existingHash string
+	var currentIncarnation bool
+	err = tx.QueryRow(ctx, `
 SELECT request_hash,`+orgDeploymentColumns+`, app=$3 AND created_at>=`+incarnationStart("$1", "$3")+`
 FROM app_org_deployment_operations WHERE org_id=$1 AND idempotency_key=$2`,
-			org, key, app).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &currentIncarnation)
-		if err == nil {
-			if existingHash != requestHash || !currentIncarnation {
-				return ErrOrgConflict
-			}
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if current.State != "active" || source == current.ActiveRevision {
+		org, key, app).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &currentIncarnation)
+	if err == nil {
+		if existingHash != requestHash || !currentIncarnation {
 			return ErrOrgConflict
 		}
-		// orgTx holds the organization write lock. Superseding an existing
-		// candidate for the same app uses the same staged slot.
-		var full bool
-		if err := tx.QueryRow(ctx, `
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if current.State != "active" || source == current.ActiveRevision {
+		return ErrOrgConflict
+	}
+	// orgTx holds the organization write lock. Superseding an existing
+	// candidate for the same app uses the same staged slot.
+	var full bool
+	if err := tx.QueryRow(ctx, `
 SELECT COALESCE((
     SELECT max_staged_deployments FROM app_org_fleet_limits WHERE org_id=$1 AND app=''
 ) <= count(*) AND NOT COALESCE(bool_or(app=$2),false),false)
 FROM app_org_deployment_operations WHERE org_id=$1 AND state='staged'`, org, app).Scan(&full); err != nil {
-			return err
-		}
-		if full {
-			return ErrStagedDeploymentQuota
-		}
-		if source != "" {
-			parsed, err := ParseOrgSpec(app, spec)
-			if err != nil {
-				return ErrOrgConflict
-			}
-			if computed, err := parsed.Digest(); err != nil || computed != digest {
-				return ErrOrgConflict
-			}
-			if image != nil && image.ValidateFor(parsed.Image) != nil {
-				return ErrOrgImageProof
-			}
-		}
-		if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
-			if source == "" && errors.Is(err, ErrRevisionSecretsUnavailable) {
-				return ErrNotFound
-			}
-			return err
-		}
-		revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
+		return err
+	}
+	if full {
+		return ErrStagedDeploymentQuota
+	}
+	if source != "" {
+		parsed, err := ParseOrgSpec(app, spec)
 		if err != nil {
-			return err
+			return ErrOrgConflict
 		}
-		if _, err := tx.Exec(ctx, `
+		if computed, err := parsed.Digest(); err != nil || computed != digest {
+			return ErrOrgConflict
+		}
+		if image != nil && image.ValidateFor(parsed.Image) != nil {
+			return ErrOrgImageProof
+		}
+	}
+	if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
+		if source == "" && errors.Is(err, ErrRevisionSecretsUnavailable) {
+			return ErrNotFound
+		}
+		return err
+	}
+	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_org_deployment_operations SET state='superseded',updated_at=now()
 WHERE org_id=$1 AND app=$2 AND state='staged'`, org, app); err != nil {
-			return err
-		}
-		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
+		return err
+	}
+	*op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 INSERT INTO app_org_deployment_operations
   (operation_id,org_id,app,revision_id,idempotency_key,request_hash,state,rollback_source_revision_id,created_at,updated_at)
 VALUES ($1,$2,$3,$4,$5,$6,'staged',NULLIF($7,''),$8,$8) RETURNING `+orgDeploymentColumns,
-			newOrgID("dep_"), org, app, revision.ID, key, requestHash, source, revision.CreatedAt))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
+		newOrgID("dep_"), org, app, revision.ID, key, requestHash, source, revision.CreatedAt))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_org_revision_state SET desired_revision_id=$3 WHERE org_id=$1 AND app=$2`,
-			org, app, revision.ID); err != nil {
-			return err
-		}
-		action := "deployment.stage"
-		if source != "" {
-			action = "deployment.rollback"
-		}
-		return auditOrg(ctx, tx, org, actor, action, op.ID)
-	})
-	return op, err
+		org, app, revision.ID); err != nil {
+		return err
+	}
+	action := "deployment.stage"
+	if source != "" {
+		action = "deployment.rollback"
+	}
+	return auditOrg(ctx, tx, org, actor, action, op.ID)
 }
 
 func (s *Store) OrgDeployments(ctx context.Context, token, org, app string) ([]OrgDeployment, error) {
@@ -358,24 +363,28 @@ WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStar
 		if op.State != "staged" {
 			return ErrOrgConflict
 		}
-		tag, err := tx.Exec(ctx, `
-UPDATE app_org_revision_state SET desired_revision_id=active_revision_id
-WHERE org_id=$1 AND app=$2 AND desired_revision_id=$3`, org, app, op.RevisionID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrOrgConflict
-		}
-		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
-UPDATE app_org_deployment_operations SET state='cancelled',updated_at=now()
-WHERE org_id=$1 AND app=$2 AND operation_id=$3 RETURNING `+orgDeploymentColumns, org, app, operation))
-		if err != nil {
-			return err
-		}
-		return auditOrg(ctx, tx, org, actor, "deployment.cancel", op.ID)
+		return cancelStagedOrgDeploymentTx(ctx, tx, actor, org, app, &op)
 	})
 	return op, err
+}
+
+func cancelStagedOrgDeploymentTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app string, op *OrgDeployment) error {
+	tag, err := tx.Exec(ctx, `
+UPDATE app_org_revision_state SET desired_revision_id=active_revision_id
+WHERE org_id=$1 AND app=$2 AND desired_revision_id=$3`, org, app, op.RevisionID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrOrgConflict
+	}
+	*op, err = scanOrgDeployment(tx.QueryRow(ctx, `
+UPDATE app_org_deployment_operations SET state='cancelled',updated_at=now()
+WHERE org_id=$1 AND app=$2 AND operation_id=$3 RETURNING `+orgDeploymentColumns, org, app, op.ID))
+	if err != nil {
+		return err
+	}
+	return auditOrg(ctx, tx, org, actor, "deployment.cancel", op.ID)
 }
 
 func candidateReady(ctx context.Context, tx pgx.Tx, org, app, revision string, lock bool) (bool, error) {
@@ -404,66 +413,71 @@ ORDER BY r.replica_id LIMIT 1`
 func (s *Store) PromoteOrgDeployment(ctx context.Context, token, org, app, operation string) (OrgDeployment, error) {
 	var op OrgDeployment
 	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
-		current, err := lockOrgApp(ctx, tx, org, app)
-		if err != nil {
-			return err
-		}
-		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
+		return promoteOrgDeploymentTx(ctx, tx, actor, org, app, operation, &op)
+	})
+	return op, err
+}
+
+// promoteOrgDeploymentTx moves traffic only to the exact eligible desired revision.
+func promoteOrgDeploymentTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app, operation string, op *OrgDeployment) error {
+	current, err := lockOrgApp(ctx, tx, org, app)
+	if err != nil {
+		return err
+	}
+	*op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 SELECT `+orgDeploymentColumns+` FROM app_org_deployment_operations
 WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStart("$1", "$2"), org, app, operation))
-		if err != nil {
-			return err
-		}
-		if err := authorizeOrgDeployment(ctx, tx, actor, org, app, nil); err != nil {
-			return err
-		}
-		if op.State == "promoted" && op.RevisionID == current.ActiveRevision {
-			return nil
-		}
-		if op.State != "staged" || op.RevisionID != current.DesiredRevision || current.State != "active" || current.AdmissionMode == "suspended" {
-			return ErrOrgConflict
-		}
-		var refs []string
-		if err := tx.QueryRow(ctx, `SELECT secret_versions FROM app_org_revisions WHERE revision_id=$1`, op.RevisionID).Scan(&refs); err != nil {
-			return err
-		}
-		if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
-			return err
-		}
-		ready, err := candidateReady(ctx, tx, org, app, op.RevisionID, true)
-		if err != nil {
-			return err
-		}
-		if !ready {
-			return ErrCandidateUnready
-		}
-		if _, err := tx.Exec(ctx, `
+	if err != nil {
+		return err
+	}
+	if err := authorizeOrgDeployment(ctx, tx, actor, org, app, nil); err != nil {
+		return err
+	}
+	if op.State == "promoted" && op.RevisionID == current.ActiveRevision {
+		return nil
+	}
+	if op.State != "staged" || op.RevisionID != current.DesiredRevision || current.State != "active" || current.AdmissionMode == "suspended" {
+		return ErrOrgConflict
+	}
+	var refs []string
+	if err := tx.QueryRow(ctx, `SELECT secret_versions FROM app_org_revisions WHERE revision_id=$1`, op.RevisionID).Scan(&refs); err != nil {
+		return err
+	}
+	if err := validateRevisionSecrets(ctx, tx, org, app, refs); err != nil {
+		return err
+	}
+	ready, err := candidateReady(ctx, tx, org, app, op.RevisionID, true)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return ErrCandidateUnready
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_registry g SET spec=v.spec,spec_sha256=v.spec_sha256,version=g.version+1,updated_at=now()
 FROM app_org_revisions v
 WHERE g.tenant_id=$1 AND g.app=$2 AND v.org_id=g.tenant_id AND v.app=g.app AND v.revision_id=$3`,
-			org, app, op.RevisionID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM app_org_secret_bindings WHERE org_id=$1 AND app=$2", org, app); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
+		org, app, op.RevisionID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM app_org_secret_bindings WHERE org_id=$1 AND app=$2", org, app); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 INSERT INTO app_org_secret_bindings (org_id,app,version_id)
 SELECT org_id,app,unnest(secret_versions) FROM app_org_revisions WHERE org_id=$1 AND app=$2 AND revision_id=$3`,
-			org, app, op.RevisionID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
+		org, app, op.RevisionID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 UPDATE app_org_revision_state SET active_revision_id=desired_revision_id WHERE org_id=$1 AND app=$2`, org, app); err != nil {
-			return err
-		}
-		op, err = scanOrgDeployment(tx.QueryRow(ctx, `
+		return err
+	}
+	*op, err = scanOrgDeployment(tx.QueryRow(ctx, `
 UPDATE app_org_deployment_operations SET state='promoted',updated_at=now()
 WHERE org_id=$1 AND app=$2 AND operation_id=$3 RETURNING `+orgDeploymentColumns, org, app, operation))
-		if err != nil {
-			return err
-		}
-		return auditOrg(ctx, tx, org, actor, "deployment.promote", op.ID)
-	})
-	return op, err
+	if err != nil {
+		return err
+	}
+	return auditOrg(ctx, tx, org, actor, "deployment.promote", op.ID)
 }

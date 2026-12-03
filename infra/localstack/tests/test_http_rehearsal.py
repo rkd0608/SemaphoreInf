@@ -68,13 +68,27 @@ def test_failed_judgment_cannot_report_workload_complete(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "outcome,received,passed", [("ok", 12, True), ("connect_error", 0, False), ("ok", 1, False)]
+    "outcome,received,healthy,passed",
+    [
+        ("ok", 12, 0.6, True),
+        ("connect_error", 0, 0, False),
+        ("ok", 1, 0, False),
+        ("ok", 12, 0.01, False),
+    ],
 )
 def test_http_rehearsal_requires_successful_streamed_output(
-    tmp_path, monkeypatch, outcome, received, passed
+    tmp_path, monkeypatch, outcome, received, healthy, passed
 ):
     report = tmp_path / "load.json"
-    report.write_text(json.dumps({"sessions": [{"outcome": outcome, "received": received}] * 6}))
+    report.write_text(
+        json.dumps(
+            {
+                "sessions": [{"outcome": outcome, "received": received, "healthy_seconds": healthy}]
+                * 6,
+                "usage": {"matched": 6 if passed else 0, "clean": passed},
+            }
+        )
+    )
     run = SimpleNamespace(
         outcome={"load_reports": [str(report)]},
         deploy=lambda **kw: None,
@@ -85,3 +99,6 @@ def test_http_rehearsal_requires_successful_streamed_output(
     monkeypatch.setattr(workloads, "settle_checks", lambda *a, **kw: None)
     workloads.http_stream(run)
     assert run.outcome["checks"]["all six HTTP sessions received streamed output"]["pass"] is passed
+    assert (
+        run.outcome["checks"]["all six HTTP sessions have matched settled usage"]["pass"] is passed
+    )

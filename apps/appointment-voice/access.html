@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access the booking desk</title>
+<main>
+<h1>Bicycle repair booking</h1>
+<form>
+<label>Booking desk access code <input name="code" type="password" required autocomplete="current-password"></label>
+<button type="submit">Continue</button>
+<output aria-live="polite"></output>
+</form>
+</main>
+<script type="module">
+const form = document.querySelector('form');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const message = form.querySelector('output');
+  try {
+    const res = await fetch('/api/access', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({code: form.elements.code.value})
+    });
+    if (!res.ok) throw Error(res.status === 401 ? 'Incorrect access code.' : 'Access unavailable.');
+    location.reload();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+});
+</script>
+</html>

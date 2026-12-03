@@ -111,6 +111,9 @@ const appColumns = `app, tenant_id, spec, spec_sha256, state, version, updated_a
 
 // deployAppTx guards name ownership even when two tenants race to create a new app.
 func deployAppTx(ctx context.Context, tx pgx.Tx, tenant, app string, spec json.RawMessage, digest string, registryAuth []byte) (AppRecord, error) {
+	if err := refuseReservedBuildTarget(ctx, tx, app); err != nil {
+		return AppRecord{}, err
+	}
 	rec, err := scanApp(tx.QueryRow(ctx, `
 INSERT INTO app_registry (app, tenant_id, spec, spec_sha256, version, state, registry_auth)
 VALUES ($1,$2,$3,$4,1,'active',$5)

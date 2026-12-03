@@ -185,6 +185,20 @@ func (s *Server) RunSweeper(ctx context.Context, every time.Duration) {
 				}
 				s.reconcileOrgAppDeletions(ctx)
 			}
+			if store := s.managedDeployments; store != nil {
+				if err := store.ReconcileManagedDeployments(ctx); err != nil && ctx.Err() == nil {
+					s.log.Warn("managed deployment reconciliation failed", "error", err)
+				}
+			}
+			if s.sourceUploads != nil {
+				if store, ok := s.store.(buildJobStore); ok {
+					if err := store.ReconcileBuildJobs(ctx); err != nil && ctx.Err() == nil {
+						s.log.Warn("build executor reconciliation pending", "error", err)
+					}
+				}
+			}
+			s.cleanupBuildSourceUploads(ctx)
+			s.cleanupBuildTransfers(ctx)
 		}
 	}
 }

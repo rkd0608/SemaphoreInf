@@ -17,6 +17,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -34,6 +35,7 @@ from ec2_run import Shell, plan_digest, register  # noqa: E402
 from gpu_workers import R7, r7_requirement  # noqa: E402
 from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
+from pilot_evidence import append_evidence, read_pilot  # noqa: E402
 from plan28_campaign import DRAFT as PLAN28_DRAFT  # noqa: E402
 from plan28_campaign import compile_draft  # noqa: E402
 from plan28_dispatch import dispatch_report, setup_load_client, validate_dispatch  # noqa: E402
@@ -51,6 +53,7 @@ from resilience import (  # noqa: E402
 from resilience_faults import R5  # noqa: E402
 from retained_inventory import collect_inventory  # noqa: E402
 from staging_boot import digest  # noqa: E402
+from staging_pack import HTTP_STREAM_SOURCE, write_http_stream_fixture  # noqa: E402
 from staging_target import StagingTarget  # noqa: E402
 from staging_w0 import (  # noqa: E402
     RUNNER_CODE,
@@ -86,6 +89,8 @@ def _load_harness():
 
 
 harness = _load_harness()
+PILOT_WINDOW_S = 20 * 60
+FULL_PILOT_WINDOW_S = 150 * 60
 
 
 # tools/with-test-identity.sh fills this from the macOS Keychain, as for staging_w0.py.
@@ -174,7 +179,21 @@ def main():
         action="store_true",
         help="Explicit approval for a frozen combined campaign",
     )
+    parser.add_argument(
+        "--pilot-append",
+        metavar="ATTEMPT",
+        help="record a scoped retained CPU attempt in the original result.json",
+    )
+    parser.add_argument(
+        "--pilot-full",
+        action="store_true",
+        help="rerun the original pilot matrix and its live faults in a fresh 150-minute window",
+    )
     args = parser.parse_args()
+    if args.pilot_full and (not args.pilot_append or args.workload != "staging"):
+        parser.error(
+            "--pilot-full requires --pilot-append and the original staging workload matrix"
+        )
     if args.teardown_only and not args.attach:
         parser.error("--teardown-only resumes a registered run: use it with --attach")
     if args.resume_provisioning and (not args.attach or args.teardown_only):
@@ -225,7 +244,7 @@ def main():
         if args.workload != "staging" and names != pin["workloads"]:
             parser.error("Select the exact workloads pinned by the Plan 28 draft")
         names = pin["workloads"]
-    if args.attach and args.workload == "staging":
+    if args.attach and args.workload == "staging" and not args.pilot_full:
         names = unfinished(args.work)
     if args.teardown_only:
         names = []
@@ -239,7 +258,54 @@ def main():
     if plan.get("kind") != "aws-staging-suite":
         parser.error("a suite packet is required (staging_freeze.py --suite)")
     assets = args.artifacts.resolve()
-    validate(plan, assets, harness_may_drift=args.attach, teardown_only=args.teardown_only)
+    pilot_dir = None
+    if args.pilot_append:
+        allowed = (
+            set(STAGING)
+            if args.pilot_full
+            else ((set(STAGING) - set(FAULTS) - {"turn-outage"}) | {"prepared-delivery"})
+        )
+        if (
+            not args.attach
+            or not args.keep
+            or not args.work
+            or (args.workload == "staging" and not args.pilot_full)
+            or args.teardown_only
+            or args.image_preflight
+            or args.resume_provisioning
+            or args.resume_uploads
+            or combined
+            or draft_slice
+            or plan["inputs"].get("nebius")
+            or len(names) != len(set(names))
+            or not set(names) <= allowed
+        ):
+            parser.error("pilot append needs --attach --keep and explicit CPU non-fault workloads")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", args.pilot_append):
+            parser.error("invalid pilot attempt ID")
+        if args.run and not args.approve_costs:
+            parser.error("a hosted pilot append can provision workers and needs --approve-costs")
+        pilot_dir = args.work.resolve() / "pilot-attempts" / args.pilot_append
+        prior = read_pilot(args.work / "result.json", plan["inputs"]["run_id"], plan_digest(plan))
+        if pilot_dir.exists() or args.pilot_append in prior["pilot_evidence"]["entries"]:
+            parser.error("the pilot attempt ID has already been used")
+        if not prior["teardown"].get("kept"):
+            parser.error("the original pilot did not keep its environment")
+        if args.pilot_full and (
+            names != prior["workloads_requested"] or FULL_PILOT_WINDOW_S > plan["max_wall_clock_s"]
+        ):
+            parser.error(
+                "full pilot selection differs from the original matrix or exceeds its bound"
+            )
+    validate(
+        plan,
+        assets,
+        harness_may_drift=args.attach,
+        teardown_only=args.teardown_only,
+        retained_pilot=bool(pilot_dir),
+    )
+    if "http-stream" in names and "http_stream" not in plan["fixtures"] and not pilot_dir:
+        parser.error("HTTP streaming needs a pinned fixture or a scoped retained pilot append")
     r8_lane = (plan.get("r8_observation") or {}).get("lane")
     retain_r7 = plan.get("r7_retention") == {
         "mode": "operator-teardown",
@@ -326,7 +392,9 @@ def main():
             f"staging: other registered jobs (not blocking): {[r['id'] for r in others]}",
             file=sys.stderr,
         )
-    mine = [r for r in registered["active_resources"] if r["id"] == identity]
+    mine = [r for r in raw_state["active_resources"] if r["id"] == identity]
+    if len(mine) > 1:
+        parser.error("the run has conflicting active registrations")
     if bool(mine) != args.attach:
         parser.error("--attach resumes exactly the registered run; a new run needs none registered")
     cloud = Shell()
@@ -361,6 +429,15 @@ def main():
     # Sign-in goes through the target (one Chrome profile per person), not the runner.
     runner = StagingRun(plan, assets, work, cloud, oidc_secret=oidc, sign_in=lambda _origin: None)
     staging = StagingTarget(runner)
+    pilot_pins = None
+    if pilot_dir:
+        pilot_dir.mkdir(mode=0o700, parents=True)
+        staging.dir = pilot_dir
+        staging.pilot_append = True
+        if args.pilot_full:
+            staging.pilot_organization_name = f"{runner.run_id}-{pilot_dir.name}"
+        staging.metrics.container += f"-{pilot_dir.name}"
+        pilot_pins = pin_pilot_inputs(staging, names)
     if args.keep:
         runner.kept_key_lifetime_s = KEPT_KEY_LIFETIME_S
     attached = {}
@@ -401,9 +478,27 @@ def main():
         else:
             # Inside the try: whatever happens while resuming, the teardown below still runs.
             attached.update(
-                attach(runner, staging, mine[0], plan, fresh_window=args.keep, registry=registry)
+                attach(
+                    runner,
+                    staging,
+                    mine[0],
+                    plan,
+                    fresh_window=args.keep and (not pilot_dir or args.pilot_full),
+                    registry=registry,
+                    preserve_proofs=bool(pilot_dir),
+                    deadline_limit=(
+                        datetime.fromisoformat(started)
+                        + timedelta(
+                            seconds=FULL_PILOT_WINDOW_S if args.pilot_full else PILOT_WINDOW_S
+                        )
+                        if pilot_dir
+                        else None
+                    ),
+                )
             )
-            if names:
+            if pilot_dir:
+                attached["runtime_release"] = pilot_role_releases(runner)
+            elif names:
                 attached["leftovers"] = staging.release_leftovers()
             if args.resume_uploads:
                 if any(attached["leftovers"][key] for key in ("failed", "still_live")):
@@ -423,7 +518,7 @@ def main():
             outcome,
             keep_on_failure=args.keep_on_failure,
             observation_only=bool(r8_lane or retain_r7),
-            retry_connection=not combined and names != ROWS["release-canary"],
+            retry_connection=not combined and not pilot_dir and names != ROWS["release-canary"],
             workload_budgets=combined_budgets,
             checkpoint=(
                 lambda current: (work / "campaign-progress.json").write_text(
@@ -481,9 +576,24 @@ def main():
         result["observation"] = summarize_lane(
             names, outcome.get("workloads", {}), teardown, budget_claim
         )
-    stamp = started[11:19].replace(":", "")
-    name = f"result-resumed-{stamp}.json" if args.attach else "result.json"
-    (work / name).write_text(json.dumps(result, indent=2, default=str))
+    if pilot_dir:
+        name = "result.json"
+        append_evidence(
+            work / name,
+            result["run_id"],
+            result["plan_sha256"],
+            args.pilot_append,
+            {
+                "scope": "hosted retained CPU pilot",
+                "evidence_directory": str(pilot_dir.relative_to(work)),
+                "inputs": pilot_pins,
+                **result,
+            },
+        )
+    else:
+        stamp = started[11:19].replace(":", "")
+        name = f"result-resumed-{stamp}.json" if args.attach else "result.json"
+        (work / name).write_text(json.dumps(result, indent=2, default=str))
     # A --keep stack is kept by request, like a retained one: not a failed teardown.
     kept = teardown.get("retained") or (args.keep and teardown.get("kept"))
     if teardown["verified_empty"]:
@@ -684,7 +794,17 @@ def set_aside_proofs(work):
             proof.rename(aside / proof.name)
 
 
-def attach(runner, staging, registration, plan, *, fresh_window=False, registry=None):
+def attach(
+    runner,
+    staging,
+    registration,
+    plan,
+    *,
+    fresh_window=False,
+    registry=None,
+    preserve_proofs=False,
+    deadline_limit=None,
+):
     """Pick up the run already up: its outputs, its deadline and the operator's address.
 
     The roles booted earlier, so nothing is created except moved operator rules. Terraform
@@ -694,17 +814,22 @@ def attach(runner, staging, registration, plan, *, fresh_window=False, registry=
     """
     if fresh_window:
         registration = extend_registration(
-            registry, registration, datetime.now(UTC) + timedelta(seconds=plan["max_wall_clock_s"])
+            registry,
+            registration,
+            deadline_limit or datetime.now(UTC) + timedelta(seconds=plan["max_wall_clock_s"]),
         )
     # The run is up: from here on, teardown owns everything, even if resuming fails.
     runner.apply_started = True
     staging.started = True
     staging.reuse_session = True
-    set_aside_proofs(runner.work)
-    runner.outputs = {k: v["value"] for k, v in json.loads(runner.tf("output", "-json")).items()}
+    if not preserve_proofs:
+        set_aside_proofs(runner.work)
     deadline = datetime.fromisoformat(registration["deadline"])
+    if deadline_limit:
+        deadline = min(deadline, deadline_limit)
     runner.deadline = time.monotonic() + (deadline - datetime.now(UTC)).total_seconds()
     runner.check_clock()
+    runner.outputs = {k: v["value"] for k, v in json.loads(runner.tf("output", "-json")).items()}
     # Waiting for the network also moves the operator rules to a new public address.
     wait_until_online(
         staging.online, seconds_left=staging.seconds_left, log=suite_log, hint=aws_hint
@@ -717,7 +842,78 @@ def attach(runner, staging, registration, plan, *, fresh_window=False, registry=
         for name, pinned in plan["sources"].items()
         if name.startswith(RUNNER_CODE) and digest(ROOT / name) != pinned
     }
-    return {"deadline": registration["deadline"], "operator_cidr": moved, "runner_code": changed}
+    return {"deadline": deadline.isoformat(), "operator_cidr": moved, "runner_code": changed}
+
+
+def pin_pilot_inputs(staging, names):
+    """Record the local runner and any supplemental bytes separately from the parent freeze."""
+    runner = staging.runner
+    plan = runner.plan
+    pins = {
+        "base_release_manifest_sha256": digest(runner.artifacts / "release.json"),
+        "frozen_service_sha256": plan["inputs"]["agent_sha256"],
+        "frozen_cli_sha256": plan["inputs"]["cli_sha256"],
+        "sources": {
+            name: digest(ROOT / name)
+            for name in sorted(
+                {
+                    *plan["sources"],
+                    "infra/localstack/pilot_evidence.py",
+                    "infra/validation/staging_pack.py",
+                    str(HTTP_STREAM_SOURCE),
+                }
+            )
+            if name.startswith(RUNNER_CODE) or name == str(HTTP_STREAM_SOURCE)
+        },
+        "local_build_source_changes": {
+            name: {"frozen": frozen, "current": observed}
+            for name, frozen in {
+                **plan.get("source_provenance", {}),
+                "infra/staging/service-bootstrap.sh": plan["sources"][
+                    "infra/staging/service-bootstrap.sh"
+                ],
+            }.items()
+            if (observed := digest(ROOT / name)) != frozen
+        },
+    }
+    if "http-stream" in names and "http_stream" not in plan["fixtures"]:
+        websocket = plan["fixtures"]["websocket"]
+        echo = json.loads((runner.artifacts / websocket["spec"]).read_bytes())
+        fixture = write_http_stream_fixture(staging.dir, echo, websocket)
+        staging.supplemental_fixtures["http_stream"] = fixture
+        spec = staging.dir / fixture["spec"]
+        staging.fixture_specs["http_stream"] = spec
+        pins["supplemental_fixture"] = {
+            "protocol": "http_stream",
+            "fixture": fixture,
+            "files": {
+                fixture[key]: digest(staging.dir / fixture[key]) for key in ("spec", "workload")
+            },
+            "base_image_archive_sha256": plan["artifacts"][fixture["image_archive"]],
+        }
+    return pins
+
+
+def pilot_role_releases(runner):
+    """Read the executing API, gateway and controller digests, including live hot swaps."""
+    releases = {}
+    for name, service in runner.outputs["services"].items():
+        if service["role"] not in {"api", "gateway", "controller"}:
+            continue
+        instance = service["instance_id"]
+        observed = runner.ssm(
+            instance,
+            "pid=$(systemctl show -p MainPID --value sema-stage.service) && "
+            'sha256sum "/proc/$pid/exe"',
+            timeout=40,
+            wait_timeout=45,
+        ).split()
+        if not observed or not re.fullmatch(r"[0-9a-f]{64}", observed[0]):
+            raise RuntimeError(f"could not attest the running release on {name}")
+        releases[name] = {"instance_id": instance, "sha256": observed[0]}
+    if not releases:
+        raise RuntimeError("no serving roles returned by the retained stack")
+    return releases
 
 
 def extend_registration(registry, registration, deadline):

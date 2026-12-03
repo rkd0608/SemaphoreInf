@@ -182,6 +182,9 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 		s.orgReply(w, http.StatusOK, data, err)
 	})
 	s.deploymentRoutes(mux)
+	if store := s.managedDeployments; store != nil {
+		s.managedDeploymentRoutes(mux, store)
+	}
 	if s.artifacts != nil || s.objects != nil {
 		s.artifactRoutes(mux)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/appsecret"
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/buildsource"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
@@ -41,10 +42,15 @@ const (
 
 // Server serves the deploy API.
 type Server struct {
-	store  Store
-	agents AgentStore
-	orgs   organizationStore
-	orgKey []byte
+	store              Store
+	agents             AgentStore
+	orgs               organizationStore
+	orgKey             []byte
+	managedDeployments managedDeploymentStore
+	sourceUploads      buildSourceUploadStore
+	sourceRoot         string
+	buildExecutor      appdir.BuildExecutor
+	buildTransfers     buildTransferStore
 	// orgSealer seals and opens organization secret versions: the static orgKey, or KMS
 	// envelope encryption once UseOrgSecretSealer is set (CORE-02e).
 	orgSealer        appsecret.VersionSealer
@@ -121,6 +127,10 @@ func reply(w http.ResponseWriter, code int, data any, msg string) {
 // Handler routes the API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.sourceUploads != nil {
+		s.sourceUploadRoutes(mux)
+		s.buildJobRoutes(mux)
+	}
 	mux.HandleFunc("POST /v1/tenants", s.createTenant)
 	mux.HandleFunc("PUT /v1/apps/{app}", s.tenant(s.deploy))
 	mux.HandleFunc("GET /v1/apps", s.tenant(s.listApps))
@@ -194,6 +204,17 @@ func (s *Server) Handler() http.Handler {
 		if s.artifacts != nil && r.Method == http.MethodPut && len(path) == 9 && path[0] == "v1" &&
 			path[1] == "orgs" && path[3] == "apps" && path[5] == "artifacts" && path[7] == "files" {
 			limit = appartifact.ChunkBytes
+		}
+		if r.Method == http.MethodPost && len(path) >= 6 && path[0] == "v1" && path[1] == "orgs" &&
+			path[3] == "apps" && path[5] == "deploy-operations" {
+			limit = maxOrgDeployBody
+			if len(path) == 7 && path[6] == "source" {
+				limit = 4 << 20
+			}
+		}
+		if s.sourceUploads != nil && r.Method == http.MethodPut && len(path) == 3 &&
+			path[0] == "v1" && path[1] == "build-source-uploads" {
+			limit = buildsource.MaxArchiveBytes + 1
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)

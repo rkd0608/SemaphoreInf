@@ -1,5 +1,6 @@
 """The staging release pack embeds the built web console in the Linux API binary (ADR-096)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -50,3 +51,20 @@ def test_console_build_without_output_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(staging_pack, "ROOT", tmp_path)
     with pytest.raises(RuntimeError, match=r"index.html"):
         staging_pack.build_console(lambda *args, **_: None)
+
+
+def test_streaming_fixture_reuses_the_pinned_python_archive(tmp_path):
+    echo = json.loads((staging_pack.ROOT / "apps/examples/echo.json").read_bytes())
+    echo["artifacts"] = {"files": []}
+    websocket = {"image_archive": "websocket.tar", "local_image": "frozen/python:w0"}
+    fixture = staging_pack.write_http_stream_fixture(tmp_path, echo, websocket)
+    spec = json.loads((tmp_path / fixture["spec"]).read_bytes())
+    workload = json.loads((tmp_path / fixture["workload"]).read_bytes())
+    assert all(fixture[name] == value for name, value in websocket.items())
+    assert (spec["image"], spec["protocol"], spec["path"]) == (
+        echo["image"],
+        "http_stream",
+        "/v1/generate",
+    )
+    assert "artifacts" not in spec and "request" in workload["probe"]
+    compile(spec["command"][3], "streaming fixture", "exec")

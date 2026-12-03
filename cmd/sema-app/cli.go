@@ -28,7 +28,7 @@ var cliCommands = []cliCommand{
 	{name: "deploy", summary: "Build, upload weights, deploy and wait until the project's app is live"},
 	{name: "run", summary: "Build the project and run it on this machine behind a local gateway"},
 	{name: "connect", summary: "Try the deployed app once: send a message or request, print the reply and timings"},
-	{name: "image", summary: "Build and publish exact OCI images", actions: "build publish"},
+	{name: "image", summary: "Preview source snapshots, build and publish exact OCI images", actions: "snapshot build publish"},
 	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status import import-status import-cancel"},
 	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
 	{name: "session", summary: "Manage session access and termination", actions: "grant end"},
@@ -52,6 +52,7 @@ var cliCommands = []cliCommand{
 	{name: "api", summary: "Run the deployment API"},
 	{name: "agent", summary: "Run a replica agent"},
 	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
+	{name: "build-worker", summary: "Run the fixed BuildKit build in a provisioned build worker"},
 	{name: "worker-preflight", summary: "Verify the dedicated worker container runtime"},
 	{name: "worker-relay", summary: "Relay one worker enrollment challenge as the operator"},
 	{name: "ingress-ca", summary: "Manage the worker ingress CA and gateway credentials", actions: "init gateway-cert"},
@@ -131,6 +132,8 @@ func run(args []string) error {
 		err = runImage(options[0], options[1:], os.Stdout)
 	case "artifact":
 		err = runArtifact(options[0], options[1:], os.Stdout)
+	case "build-worker":
+		err = runBuildWorker(options)
 	case "db-idle-default":
 		err = runDatabaseIdleDefault(options, os.Stdout)
 	default:

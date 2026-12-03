@@ -1,5 +1,99 @@
 # Implementation and evidence snapshot
 
+**Remote build executor decision, 2026-12-03 ET.** ADR-124 selects one disposable Linux VM per
+attempt, pinned rootless BuildKit and a trusted publisher that verifies OCI output outside the
+customer VM. Local source capture, CLI preview/archive and verified extraction implement
+the bounded source contract. The local API now registers source before a revision exists and
+reserves its app target. Registry issuance records access before the provider call, with
+retirement waiting for access expiry. PostgreSQL race tests cover restart/replay, conflicting
+creation, cancellation, revocation, quota and repository retirement. Local verified upload now
+uses recorded, expiring grants. Its HTTP/PostgreSQL race check covers corruption, restart,
+grant refusal, cancellation during receipt and retention cleanup. Source race tests cover
+ignore rules, exclusions, unsafe paths, corrupted archives and cleanup. The initial
+remote build profile uses public dependencies and cold execution. Actual build execution,
+provider binding and hosted qualification remain open.
+[ADR-124](../adr/0124-remote-build-execution.md).
+
+**Build executor lease authority, 2026-12-03 ET.** Verified source now queues a durable build
+job. Local operator routes claim and renew fenced leases and confirm an attempt stopped.
+Expiry retains the organization slot and source pin until that confirmation. PostgreSQL/race
+checks cover lease loss, capacity hold, stale fences, operator/grant separation and cancellation.
+Claims verify retained source, including extra ignored files.
+[Lease contract](../adr/0124-remote-build-execution.md#local-executor-lease-authority).
+
+**Build launch reconciliation, 2026-12-03 ET.** Launch intent commits before adapter Start,
+and retries inspect the same attempt. Local PostgreSQL/HTTP/race checks recover one trusted
+child process after a lost start reply, hold ownership through an uncertain stop and confirm
+termination. Another regression stops after launch admission and verifies that recovery never
+calls Start again. The implementation exposes an optional trusted-adapter API binding.
+Actual isolated BuildKit execution and hosted provider binding remain open.
+[Launch contract](../adr/0124-remote-build-execution.md#launch-admission-and-reconciliation).
+
+**Build output publication, 2026-12-03 ET.** The local supervisor verifies an OCI tar before
+reserving registry access and publishing to an attempt tag. PostgreSQL and a loopback registry
+verified exact readback, adoption after API replacement, tag conflict refusal, and initial and staged
+revision handoff on the original parent. A trusted readiness report advanced the initial revision.
+Isolated BuildKit execution, hosted export grants and retention, and the normal CLI path remain open.
+[Publication contract and evidence](../adr/0124-remote-build-execution.md#local-oci-publication-and-handoff).
+
+**Build worker guest proof, 2026-12-03 ET.** The new worker executed the exact uploaded source
+with BuildKit v0.30.0 and produced the OCI image the local publisher attached to the original
+operation. PostgreSQL and loopback registry race checks passed. The daemon ran in the existing
+Docker Desktop environment. The disposable rootless VM binding, isolated network and hosted
+job orchestration remain open. [Guest contract and evidence](../adr/0124-remote-build-execution.md#build-worker-command).
+
+**Unchanged artifact preparation, 2026-12-03 ET.** The operator now requests exact completed
+receipt reuse. PostgreSQL verified that the same receipt remains usable after its job credential
+expires, and that live unfinished jobs and mismatched receipts still conflict. The operator script
+skips re-preparation and the delivery cohort requires reuse evidence. Placement checks passed locally.
+The corrected hosted cohort remains open. [Preparation contract](../plan/29-deployment-operation-contract.md#exact-preparation-reuse).
+
+**EC2 build VM lifecycle, 2026-12-03 ET.** The first provider adapter uses durable dispatch
+permission, exact instance readback and confirmed cleanup. PostgreSQL and simulated EC2 race
+tests cover delayed launch fencing, ambiguous dispatch and pending deletion of tagged scratch.
+An approved live proof still needs the pinned guest and private attempt source/output path.
+[EC2 lifecycle contract](../adr/0124-remote-build-execution.md#ec2-build-vm-lifecycle).
+
+**Attempt-scoped build transfer, 2026-12-03 ET.** The separate guest listener issues no operator
+authority. It serves verified source and receives one bounded export under distinct attempt
+credentials. The local loopback flow downloaded source, built it with real BuildKit and published
+the exact resulting image through the original operation after API replacement. The EC2 guest
+bootstrap, network setup and live provider proof remain open.
+[Transfer contract and evidence](../adr/0124-remote-build-execution.md#attempt-scoped-source-and-output-transfer).
+
+**Guest transfer command, 2026-12-03 ET.** The compiled `build-worker --transfer-stdin` command
+now executes the whole guest workflow from a private grant document. The local test verified
+source, ran real BuildKit, stored output and recovered publication after API replacement. Guest
+scratch was removed and the returned receipt matched the stored export. Redirects and incomplete
+source trailers were refused. EC2 provisioning and network isolation remain unqualified.
+[Worker command](../adr/0124-remote-build-execution.md#build-worker-command).
+
+**Build guest image recipe, 2026-12-03 ET.** The provisioning scripts install verified binaries,
+the rootless daemon service and a one-attempt command. Shell syntax checks passed. Linux boot,
+rootless execution, network policy and AMI publication remain unverified.
+[Image inputs and exit requirements](../../infra/build-ami/README.md).
+
+**Managed deployment and agent runtime design, 2026-12-03 ET.** Plan 29 has a local,
+artifact-free supplied-digest API using the existing revision and rollout transactions. PostgreSQL
+and loopback WebSocket verification covers retry after API replacement, identical/replacement
+readiness, stale operations, cancellation, revocation, and live-session pinning across promotion.
+CLI and remote build integration, the hosted unchanged-preparation conflict, and hosted
+qualification remain open. The D1–D5 agent runtime draft covers duplex and visual perception,
+background reasoning, authorized effects, recovery and proposed browser/Python interfaces.
+SDK implementation stays deferred.
+[Plan 29](../plan/29-managed-deployment-and-agent-runtime-design.md) ·
+[Deployment operation](../plan/29-deployment-operation-contract.md) ·
+[Agent runtime](../plan/29-agent-runtime-contract.md).
+
+**Semafore retained pilot, 2026-12-02 ET.** The HTTP fixture now ships with the staging pack.
+Six hosted CPU streams, six matched usage rows, and app allocation release passed on the kept
+`us-east-1` pilot. The original result retains its observations and contains a separate attempt
+with its supplemental fixture pins and readback of the running roles. A locally rebuilt current
+L40S release matches the historical Phase 2b fixture specs and model bytes. The tenant reports
+`5` images against a limit of `5`, blocking the new bake. Current GPU, private Nebius and formal
+non-burstable RDS qualification remain open.
+[Pilot verification](../verification/semafore-pilot-20261202.md).
+
 **AWS delivery and request audit, 2026-12-02 ET.** Terraform defines manual frontend,
 backend, CLI, and all-component pipelines for each environment, with production approval.
 CodeBuild packages exact source and checksum receipts. The organization API logs its

@@ -865,8 +865,15 @@ class Stack:
         job = self.operator(
             "POST",
             "/v1/artifact-preparation/jobs",
-            {"organization": org, "app": app, "revision": revision},
+            {"organization": org, "app": app, "revision": revision, "reuse_prepared": True},
         )
+        if job.get("prepared_at"):
+            return {
+                "reused": True,
+                "revision": job["revision"],
+                "artifact_sha256": job["artifact_sha256"],
+                "prepared_at": job["prepared_at"],
+            }
         root = self.dir / "prepare" / revision
         root.mkdir(parents=True, mode=0o700)  # as operator.sh's install -d -m 0700
         env = self.service_env(SEMA_API_URL=self.api_url, SEMA_ARTIFACT_JOB_TOKEN=job["token"])

@@ -36,12 +36,14 @@ var (
 
 func runImage(action string, args []string, out io.Writer) error {
 	switch action {
+	case "snapshot":
+		return runImageSnapshot(args, out)
 	case "build":
 		return runImageBuild(args, out)
 	case "publish":
 		return runImagePublish(args, out)
 	default:
-		return usageError("usage: sema-app image build|publish")
+		return usageError("usage: sema-app image snapshot|build|publish")
 	}
 }
 
