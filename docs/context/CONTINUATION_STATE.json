@@ -439,10 +439,25 @@
         "The current CLI registry prints all 43 top-level commands without audience grouping.",
         "Ordinary deploy still builds locally and puts the app through the older endpoint. New managed deployment APIs are locally verified but not wired to that CLI flow.",
         "Top-level run/deploy and app run/deploy expose different abstraction levels. Root run builds before running; app run consumes an existing image/spec.",
-        "Recommended public help emphasizes the developer workflow, with advanced lifecycle and organization commands discoverable separately from service/operator commands. Naming and aliases remain review recommendations."
+        "Recommended public help emphasizes the developer workflow, with advanced lifecycle and organization commands discoverable separately from service/operator commands. Naming and aliases remain review recommendations.",
+        "Reactor review covers the full developer lifecycle, not just help visibility. Its documented project/environment context connects remote builds, deploy, status/logs, history, settings updates, capacity and rollback. Reference behavior has not been live-tested.",
+        "Our app commands already infer app.json and saved organization context and provide logs, diagnostics and usage. Missing coherence is concentrated in remote deploy integration, changed-revision orchestration, named environments, asset inventory and convenient operational actions.",
+        "Reactor exposes image and weight list/show/tag workflows and environment updates without rebuilding. Our current image snapshot/build/publish and artifact upload/status/import facilities are lower-level and lack that complete customer asset workflow.",
+        "Public/operator separation is one recommendation alongside lifecycle completion. No command renaming, aliases, new scope or redesign has been accepted or implemented. Preserve the fixed seven Plan 29 closeout deliverables; additional parity features are follow-up candidates unless needed for an existing exit condition."
       ],
       "reactor_source": "https://docs.reactor.inc/deploy/cli-reference/reactor_deploy.md",
-      "boundary": "Reference docs read directly. No Reactor runtime behavior was tested. Public CLI restructuring remains proposed."
+      "boundary": "Reference docs read directly. No Reactor runtime behavior was tested. Public CLI restructuring remains proposed.",
+      "sources": [
+        "https://docs.reactor.inc/deploy/development/quickstart.md",
+        "https://docs.reactor.inc/deploy/platform/projects.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_deploy.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_environment_update.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_logs.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_scale.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_rollback.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_image.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_weights.md"
+      ]
     }
   },
   "active_resources": [],
