@@ -119,6 +119,48 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
+  sdk-rust:
+    # Semafore Runtime SDK (Plan 30, ADR-125). Toolchain comes from sdk/rust-toolchain.toml.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sdk
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (includes schema drift and conformance transcripts)
+        run: cargo test --workspace
+
+  sdk-py:
+    # Python bindings for the Semafore Runtime: build with maturin, then pytest.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sdk
+      - name: Build and install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install maturin pytest
+          VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop
+      - name: Tests (conformance through the binding, GIL-hold interrupt latency, tools, tasks)
+        run: .venv/bin/python -m pytest -q
+      - name: Conformance CLI
+        run: .venv/bin/semafore conformance ../../protocol/runtime/conformance
+
   console:
     runs-on: ubuntu-latest
     defaults:

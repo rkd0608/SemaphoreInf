@@ -68,6 +68,17 @@ scratch was removed and the returned receipt matched the stored export. Redirect
 source trailers were refused. EC2 provisioning and network isolation remain unqualified.
 [Worker command](../adr/0124-remote-build-execution.md#build-worker-command).
 
+**Semafore Runtime SDK, 2026-12-04 ET.** The user accepted [Plan 30](../plan/30-semafore-runtime-sdk.md)
+and [ADR-125](../adr/0125-rust-core-for-semafore-runtime-sdk.md) (Rust allowed for the open-source SDK
+under `sdk/`; Python first, TypeScript next; package names `semafore`). S1 now has the kernel,
+protocol, OpenAI-compatible and fake model providers, a WebSocket session server and PyO3 Python
+bindings (`sf.Agent`, tools, change handlers, fenced tasks, `semafore dev`). 59 Rust and 8 Python
+tests pass locally, including the five conformance transcripts through the binding and an interrupt
+acknowledged in 22–50 ms while a Python handler holds the GIL for 2 s. The offline kitchen-helper
+demo runs end to end. The starter image and a `sema-app deploy` session remain open (Docker Desktop
+did not respond), as do cargo-deny and loom. Local evidence only, committed on the checkpoint branch; no hosted
+or GPU run.
+
 **Build guest image recipe, 2026-12-03 ET.** The provisioning scripts install verified binaries,
 the rootless daemon service and a one-attempt command. Shell syntax checks passed. Linux boot,
 rootless execution, network policy and AMI publication remain unverified.
@@ -80,7 +91,7 @@ readiness, stale operations, cancellation, revocation, and live-session pinning 
 CLI and remote build integration, the hosted unchanged-preparation conflict, and hosted
 qualification remain open. The D1–D5 agent runtime draft covers duplex and visual perception,
 background reasoning, authorized effects, recovery and proposed browser/Python interfaces.
-SDK implementation stays deferred.
+SDK implementation moved to Plan 30 on 2026-12-04.
 [Plan 29](../plan/29-managed-deployment-and-agent-runtime-design.md) ·
 [Deployment operation](../plan/29-deployment-operation-contract.md) ·
 [Agent runtime](../plan/29-agent-runtime-contract.md).

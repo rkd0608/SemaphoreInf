@@ -1,0 +1,211 @@
+{
+  "$defs": {
+    "InteractionInterrupt": {
+      "properties": {
+        "generation": {
+          "description": "The output generation the client wants to interrupt.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "generation"
+      ],
+      "type": "object"
+    },
+    "ObservationData": {
+      "description": "Observation payload. S1 carries text and structured (synthetic visual) samples.",
+      "oneOf": [
+        {
+          "description": "User text. Starts a new turn.",
+          "properties": {
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Structured sample, such as a synthetic scene description.",
+          "properties": {
+            "kind": {
+              "const": "json",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ObservationSubmit": {
+      "properties": {
+        "captured_at": {
+          "description": "Capture time in the track's ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ObservationData"
+        },
+        "track_id": {
+          "type": "string"
+        },
+        "track_seq": {
+          "description": "Monotonic per track and attachment. Gaps are reported with `observation.gap`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track_id",
+        "track_seq",
+        "captured_at",
+        "data"
+      ],
+      "type": "object"
+    },
+    "RuntimeReplay": {
+      "properties": {
+        "after_server_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "after_server_seq"
+      ],
+      "type": "object"
+    },
+    "TaskCancel": {
+      "properties": {
+        "task_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Frame sent from a client to the runtime after `runtime.welcome`.",
+  "oneOf": [
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ObservationSubmit"
+        },
+        "type": {
+          "const": "observation.submit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/InteractionInterrupt"
+        },
+        "type": {
+          "const": "interaction.interrupt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/TaskCancel"
+        },
+        "type": {
+          "const": "task.cancel",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/RuntimeReplay"
+        },
+        "type": {
+          "const": "runtime.replay",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "attachment_epoch": {
+      "description": "Fences writes from older transport attachments.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "command_id": {
+      "description": "Stable ID for a retryable command. A repeat with the same body returns the original outcome.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "command_window": {
+      "description": "Command window the `command_id` belongs to. Required with `command_id`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_id": {
+      "type": "string"
+    },
+    "v": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "session_id",
+    "attachment_epoch"
+  ],
+  "title": "ClientFrame",
+  "type": "object"
+}

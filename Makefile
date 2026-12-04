@@ -135,3 +135,18 @@ rpc-tools:
 ## Run from protocol so buf's repo-root-relative output paths remain correct.
 generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
+
+## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
+.PHONY: sdk-test sdk-py-test sdk-schemas
+sdk-test: sdk-py-test
+	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+## Build the Python bindings into sdk/python/.venv and run pytest
+sdk-py-test:
+	cd sdk/python && test -x .venv/bin/python || python3 -m venv .venv
+	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest; else .venv/bin/python -m pip install -q maturin pytest; fi
+	cd sdk/python && env -u CONDA_PREFIX VIRTUAL_ENV=$$PWD/.venv .venv/bin/maturin develop -q && .venv/bin/python -m pytest -q
+
+## Regenerate protocol/runtime/v1 after changing semafore-protocol types
+sdk-schemas:
+	cd sdk && SEMAFORE_BLESS=1 cargo test -p semafore-protocol --test wire committed_schemas_match_types

@@ -11,6 +11,10 @@ D1–D5 design review remain open.
 - [ ] Deployment environment qualification complete
 - [ ] SDK and agent runtime design reviewed
 
+2026-12-04 ET update: the user accepted [Plan 30](30-semafore-runtime-sdk.md) and
+[ADR-125](../adr/0125-rust-core-for-semafore-runtime-sdk.md). SDK implementation is no longer deferred.
+Plan 30 S1 implements the D1–D5 kernel, protocol and Python surface; this plan keeps the deployment track.
+
 Design drafts for review
 
 - [M1 managed deployment operation contract](29-deployment-operation-contract.md)
