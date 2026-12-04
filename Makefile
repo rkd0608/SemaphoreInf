@@ -137,9 +137,17 @@ generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
 
 ## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
-.PHONY: sdk-test sdk-py-test sdk-schemas
-sdk-test: sdk-py-test
+.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny
+sdk-test: sdk-py-test sdk-loom
 	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+## Loom model checks of the edge protocol (separate target dir: the cfg rebuilds every crate)
+sdk-loom:
+	cd sdk && RUSTFLAGS="--cfg semafore_loom" CARGO_TARGET_DIR=target/loom cargo test -p semafore-core --test loom_edge --release
+
+## Licenses, advisories, bans and sources (needs `cargo install cargo-deny --locked`)
+sdk-deny:
+	cd sdk && cargo deny check
 
 ## Build the Python bindings into sdk/python/.venv and run pytest
 sdk-py-test:

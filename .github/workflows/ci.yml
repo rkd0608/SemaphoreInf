@@ -136,6 +136,17 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests (includes schema drift and conformance transcripts)
         run: cargo test --workspace
+      - name: Loom model checks of the edge protocol
+        run: RUSTFLAGS="--cfg semafore_loom" CARGO_TARGET_DIR=target/loom cargo test -p semafore-core --test loom_edge --release
+
+  sdk-deny:
+    # Licenses, RustSec advisories, bans and sources for the SDK (sdk/deny.toml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: sdk/Cargo.toml
 
   sdk-py:
     # Python bindings for the Semafore Runtime: build with maturin, then pytest.
