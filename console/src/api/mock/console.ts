@@ -250,10 +250,10 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
         "kv cache at 71% of budget",
       ];
       const line = texts[logTick % texts.length] ?? "";
-      const stream = logTick % 11 === 0 ? "stderr" : "stdout";
+      const stream = logTick % 5 === 0 ? "platform" : logTick % 11 === 0 ? "stderr" : "stdout";
       return {
         replica: `r-${worker}`, incarnation: "c1", dropped: logTick % 17 === 0 ? 120 : undefined,
-        lines: [{ t: iso(Date.now()), stream, text: stream === "stderr" ? "warn: vad threshold clipped 3 frames" : line }],
+        lines: [{ t: iso(Date.now()), stream, text: stream === "platform" ? "worker.ready" : stream === "stderr" ? "warn: vad threshold clipped 3 frames" : line }],
       };
     },
   };

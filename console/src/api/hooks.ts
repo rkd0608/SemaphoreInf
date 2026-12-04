@@ -92,9 +92,6 @@ export const useDiagnostics = (org: string, app: string) =>
     queryFn: ({ signal }) => client.get(`${appBase(org, app)}/diagnostics`, s.diagnostics, signal),
   });
 
-export const useAppOutput = (org: string, app: string) =>
-  useQuery({ queryKey: ["app-output", org, app], queryFn: ({ signal }) => client.get(`${appBase(org, app)}/app-output`, s.appOutput, signal) });
-
 export const useUsage = (org: string, query: UsageQuery): UseQueryResult<s.UsageReport, Error> =>
   useQuery({
     queryKey: ["usage", org, query.from, query.to, query.app ?? ""],
@@ -210,11 +207,6 @@ export const useDeploymentAction = (org: string, app: string) =>
 export const useRollback = (org: string, app: string) =>
   useWrite(org, ["deployments", "apps", "app"], (revision: string) =>
     client.send("POST", `${appBase(org, app)}/revisions/${seg(revision)}/rollback`, s.deployment, { idempotencyKey: newKey() }),
-  );
-
-export const useSetAppOutput = (org: string, app: string) =>
-  useWrite(org, ["app-output", "diagnostics"], (hours: number) =>
-    client.send("PUT", `${appBase(org, app)}/app-output`, s.appOutput, { body: { retention_hours: hours } }),
   );
 
 export const useSetRole = (org: string) =>

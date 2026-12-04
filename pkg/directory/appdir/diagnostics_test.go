@@ -25,10 +25,12 @@ func TestBoundedReplicaLogRedactsBeforeStoring(t *testing.T) {
 	}
 }
 
-// OPS-03: an organization app's output is stored only after an authorized opt-in, only for
-// its retention, redacted, and purged when it expires or is turned off.
-func TestPgAppOutputIsOptInRedactedAndRetained(t *testing.T) {
+// Organization output is stored by default, redacted and pruned at the fixed retention.
+func TestPgAppOutputDefaultsToRedactedAndRetained(t *testing.T) {
 	s := newOrgRolloutTestStore(t)
+	if err := s.Migrate(t.Context(), "../../../infra/migrations/0090_default_app_logs.sql"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	key, _, err := s.IssueLocalIdentity(ctx, "output-owner", "output-owner@example.test")
 	if err != nil {
@@ -67,7 +69,13 @@ func TestPgAppOutputIsOptInRedactedAndRetained(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out
+		var application []ReplicaLog
+		for _, log := range out {
+			if log.State != "platform" {
+				application = append(application, log)
+			}
+		}
+		return application
 	}
 	stored := func() int {
 		t.Helper()
@@ -79,55 +87,20 @@ func TestPgAppOutputIsOptInRedactedAndRetained(t *testing.T) {
 	}
 	secret := "svc_" + strings.Repeat("ef", 32)
 
-	// Not opted in: nothing is stored, whoever writes it.
-	if err := dir.PutLogs(ctx, m, "out", "before opt-in "+secret); err != nil {
-		t.Fatal(err)
-	}
-	if stored() != 0 || len(logs()) != 0 {
-		t.Fatal("output stored before the app opted in")
-	}
-	if setting, err := s.OrgAppOutput(ctx, key, org.ID, spec.Name); err != nil || setting.RetentionHours != 0 {
-		t.Fatalf("default setting %+v %v", setting, err)
-	}
-	for _, hours := range []int{-1, 721} {
-		if _, err := s.SetOrgAppOutput(ctx, key, org.ID, spec.Name, hours); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("retention %d accepted: %v", hours, err)
-		}
-	}
 	reader, err := s.IssueOrgServiceKey(ctx, key, org.ID, "log-reader", []string{OrgReadLogs}, 3600)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := s.SetOrgAppOutput(ctx, reader.Token, org.ID, spec.Name, 24); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("a logs:read key turned output on: %v", err)
-	}
-
-	// Opted in for 24 hours: stored redacted, readable, audited.
-	if setting, err := s.SetOrgAppOutput(ctx, key, org.ID, spec.Name, 24); err != nil || setting.RetentionHours != 24 {
-		t.Fatalf("opt in: %+v %v", setting, err)
 	}
 	if err := dir.PutLogs(ctx, m, "out", "serving with "+secret); err != nil {
 		t.Fatal(err)
 	}
 	got := logs()
 	if len(got) != 1 || strings.Contains(got[0].Tail, secret) || !strings.Contains(got[0].Tail, "serving with svc_"+diagnostics.Redacted) {
-		t.Fatalf("opted-in output: %+v", got)
+		t.Fatalf("default output: %+v", got)
 	}
-	if out, err := s.OrgAppLogs(ctx, reader.Token, org.ID, spec.Name); err != nil || len(out) != 1 {
+	if out, err := s.OrgAppLogs(ctx, reader.Token, org.ID, spec.Name); err != nil || len(out) < 1 {
 		t.Fatalf("logs:read key reads output: %v %v", out, err)
 	}
-	events, err := s.OrgAudit(ctx, key, org.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	audited := false
-	for _, e := range events {
-		audited = audited || e.Action == "app_output.retention"
-	}
-	if !audited {
-		t.Fatalf("opt-in not audited: %+v", events)
-	}
-
 	// Past its retention: hidden at once, deleted by the purge.
 	f := func(sql string) {
 		t.Helper()
@@ -135,7 +108,7 @@ func TestPgAppOutputIsOptInRedactedAndRetained(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f(`UPDATE app_replica_logs SET updated_at=now()-interval '25 hours' WHERE replica_id='out'`)
+	f(`UPDATE app_replica_logs SET updated_at=now()-interval '31 days' WHERE replica_id='out'`)
 	if len(logs()) != 0 {
 		t.Fatal("expired output still readable")
 	}
@@ -143,25 +116,12 @@ func TestPgAppOutputIsOptInRedactedAndRetained(t *testing.T) {
 		t.Fatalf("purge removed %d (%v), %d left", n, err, stored())
 	}
 
-	// Turned off: existing output deleted immediately and nothing more stored.
-	if err := dir.PutLogs(ctx, m, "out", "again"); err != nil || stored() != 1 {
-		t.Fatalf("output after re-shipping: %d %v", stored(), err)
-	}
-	if setting, err := s.SetOrgAppOutput(ctx, key, org.ID, spec.Name, 0); err != nil || setting.RetentionHours != 0 {
-		t.Fatalf("opt out: %+v %v", setting, err)
-	}
-	if stored() != 0 {
-		t.Fatal("output kept after opting out")
-	}
-	if err := dir.PutLogs(ctx, m, "out", "after opt-out"); err != nil || stored() != 0 {
-		t.Fatalf("output stored after opting out: %d %v", stored(), err)
-	}
 }
 
 // The controller purges expired app output on its own schedule.
 func TestPgRunScalerPurgesExpiredAppOutput(t *testing.T) {
 	f := newPreparedFleet(t)
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.key, f.org, fleetApp, 1); err != nil {
+	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0090_default_app_logs.sql"); err != nil {
 		t.Fatal(err)
 	}
 	f.scale(ScaleReport{Allocated: 1})
@@ -171,10 +131,22 @@ func TestPgRunScalerPurgesExpiredAppOutput(t *testing.T) {
 		allocation = ids[0]
 	}
 	m := startReplica(f, allocation, "purged")
-	if err := f.s.PutLogs(f.ctx, m, "purged", "kept for an hour"); err != nil {
+	logs, err := f.s.OrgAppLogs(f.ctx, f.key, f.org, fleetApp)
+	if err != nil {
 		t.Fatal(err)
 	}
-	f.exec(`UPDATE app_replica_logs SET updated_at=now()-interval '2 hours' WHERE replica_id='purged'`)
+	var worker, replica bool
+	for _, line := range logs {
+		worker = worker || (line.State == "platform" && line.ReplicaID == allocation && strings.HasPrefix(line.Tail, "worker."))
+		replica = replica || (line.State == "platform" && line.ReplicaID == "purged" && strings.HasPrefix(line.Tail, "replica."))
+	}
+	if !worker || !replica {
+		t.Fatalf("missing worker or replica lifecycle logs: %+v", logs)
+	}
+	if err := f.s.PutLogs(f.ctx, m, "purged", "temporarily retained"); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE app_replica_logs SET updated_at=now()-interval '31 days' WHERE replica_id='purged'`)
 	cfg := f.cfg
 	cfg.Tick, cfg.OutputPurgeEvery = 20*time.Millisecond, 20*time.Millisecond
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)

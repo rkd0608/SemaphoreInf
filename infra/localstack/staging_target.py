@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import math
 import os
 import re
 import shlex
@@ -32,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import target as caps
@@ -49,6 +51,10 @@ sys.path.insert(0, str(ROOT / "infra/validation"))
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PROMETHEUS_IMAGE = "prom/prometheus:v3.5.0"
+DOCKER_CHECK_TIMEOUT_S = 15
+DOCKER_START_TIMEOUT_S = 180
+METRICS_SCRAPE_INTERVAL_S = 5
+METRICS_MAX_SCRAPE_GAP_S = 8
 SERVICE_UNIT, RELAY_UNIT = "sema-stage.service", "sema-turn.service"
 SERVICE_METRICS_PORT = 9100
 # The services and the relay, by the component names workloads use on every target.
@@ -200,8 +206,44 @@ class Metrics:
         self.staging = staging
         self.forwards: dict[str, tuple[subprocess.Popen, int]] = {}
         self.container = f"sema-staging-prometheus-{staging.run_id}"
+        self.native_binary = os.environ.get("SEMA_STAGING_PROMETHEUS")
+        self.native_process = None
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
+
+    def check_backend(self):
+        """Check the selected metrics backend before creating hosted infrastructure."""
+        if self.native_binary:
+            version = subprocess.run(
+                [self.native_binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=True,
+            )
+            expected = PROMETHEUS_IMAGE.split(":", 1)[1].removeprefix("v")
+            if not re.search(
+                rf"^prometheus, version {re.escape(expected)}\s", version.stdout + version.stderr
+            ):
+                raise RuntimeError(f"staging metrics: native Prometheus must be version {expected}")
+            return
+        self.docker("version", "--format", "{{.Server.Version}}")
+
+    def docker(self, *args, timeout=DOCKER_CHECK_TIMEOUT_S, allow_missing=False):
+        """Bound local observer commands even when the Docker engine stalls."""
+        try:
+            result = subprocess.run(
+                ["docker", *args], capture_output=True, text=True, timeout=timeout
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"staging metrics: Docker {args[0]} timed out after {timeout}s"
+            ) from error
+        if result.returncode and not (allow_missing and "No such container:" in result.stderr):
+            raise RuntimeError(
+                f"staging metrics: Docker {args[0]} failed: {result.stderr.strip()[-400:]}"
+            )
+        return result.stdout
 
     def start(self):
         """Open one forward per service host, then start Prometheus on them."""
@@ -210,6 +252,9 @@ class Metrics:
                 "staging metrics need the AWS Session Manager plugin: "
                 "brew install --cask session-manager-plugin"
             )
+        if not self.native_binary:
+            # Reattachment reuses this name. Check Docker before opening any forwards.
+            self.docker("rm", "-f", self.container, allow_missing=True)
         for name in SERVICES:
             if name not in self.staging.runner.outputs["services"]:
                 continue  # one gateway
@@ -237,38 +282,79 @@ class Metrics:
                 start_new_session=True,
             )
             self.forwards[name] = (process, local)
-        # A kept run reattached later reuses this name: clear any stale container first.
-        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
         config = self.staging.dir / "prometheus.yml"
+        host = "127.0.0.1" if self.native_binary else "host.docker.internal"
         config.write_text(
-            "global:\n  scrape_interval: 5s\n  evaluation_interval: 5s\n"
+            f"global:\n  scrape_interval: {METRICS_SCRAPE_INTERVAL_S}s\n  evaluation_interval: 5s\n"
             "scrape_configs:\n  - job_name: platform\n    static_configs:\n"
             + "".join(
-                f"      - targets: ['host.docker.internal:{local}']\n"
-                f"        labels: {{component: {name}}}\n"
+                f"      - targets: ['{host}:{local}']\n        labels: {{component: {name}}}\n"
                 for name, (_, local) in self.forwards.items()
             )
         )
-        subprocess.run(
-            [
-                "docker",
-                "run",
-                "-d",
-                "--name",
-                self.container,
-                "--label",
-                f"semaphore.staging={self.staging.run_id}",
-                "--add-host",
-                "host.docker.internal:host-gateway",
-                "-p",
-                f"127.0.0.1:{self.port}:9090",
-                "-v",
-                f"{config}:/etc/prometheus/prometheus.yml:ro",
-                PROMETHEUS_IMAGE,
-            ],
-            capture_output=True,
-            check=True,
+        if self.native_binary:
+            self.start_native(config)
+            return
+        self.docker(
+            "run",
+            "-d",
+            "--name",
+            self.container,
+            "--label",
+            f"semaphore.staging={self.staging.run_id}",
+            "--add-host",
+            "host.docker.internal:host-gateway",
+            "-p",
+            f"127.0.0.1:{self.port}:9090",
+            "-v",
+            f"{config}:/etc/prometheus/prometheus.yml:ro",
+            PROMETHEUS_IMAGE,
+            timeout=DOCKER_START_TIMEOUT_S,
         )
+
+    def start_native(self, config):
+        """Start the same Prometheus version on loopback, with a bounded readiness check."""
+        with (self.staging.dir / "prometheus.log").open("ab") as log:
+            self.native_process = subprocess.Popen(
+                [
+                    self.native_binary,
+                    f"--config.file={config}",
+                    f"--web.listen-address=127.0.0.1:{self.port}",
+                    f"--storage.tsdb.path={self.staging.dir / 'prometheus-data'}",
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        deadline = time.monotonic() + 15
+        while self.native_process.poll() is None and time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(f"{self.url}/-/ready", timeout=1):
+                    return
+            except (OSError, urllib.error.URLError):
+                time.sleep(0.25)
+        raise RuntimeError("staging metrics: native Prometheus did not become ready")
+
+    def verify_window(self, start, end):
+        """Require successful scrapes from every platform role across the entire window."""
+        from report import prometheus
+
+        gap = METRICS_MAX_SCRAPE_GAP_S
+        deadline = min(time.time() + 30, end + 4 * gap)
+        expected = set(SERVICES) & self.staging.runner.outputs["services"].keys()
+        while True:
+            at = time.time()
+            self.staging.runner.check_clock()
+            seconds = max(1, math.ceil(at - start + gap))
+            try:
+                rows = prometheus(self.staging, f'up{{job="platform"}}[{seconds}s]', at, timeout=3)
+            except OSError:
+                rows = []
+            evidence = scrape_coverage(rows, expected, start, end, gap)
+            if evidence is not None:
+                return evidence
+            if at >= deadline:
+                raise RuntimeError("staging metrics: incomplete platform scrapes for the window")
+            time.sleep(1)
 
     def stop(self):
         """Close the forwards and remove the Prometheus container."""
@@ -278,23 +364,56 @@ class Metrics:
                     os.killpg(process.pid, 15)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=10)
-        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
+        if self.native_binary:
+            if self.native_process and self.native_process.poll() is None:
+                self.native_process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.native_process.wait(timeout=10)
+        else:
+            with contextlib.suppress(RuntimeError):
+                self.docker("rm", "-f", self.container, allow_missing=True)
 
     def left(self):
         """What is still running: forwards and the container (empty after stop)."""
         alive = [name for name, (process, _) in self.forwards.items() if process.poll() is None]
-        listed = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", f"name={self.container}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.split()
+        if self.native_binary:
+            listed = []
+            if self.native_process and self.native_process.poll() is None:
+                listed = [str(self.native_process.pid)]
+            return {"forwards": alive, "prometheus": listed}
+        try:
+            listed = self.docker("ps", "-aq", "--filter", f"name={self.container}").split()
+        except RuntimeError as error:
+            listed = [f"unverified: {error}"]
         return {"forwards": alive, "prometheus": listed}
 
 
 def now():
     """The current UTC time in ISO form."""
     return datetime.now(UTC).isoformat()
+
+
+def scrape_coverage(rows, expected, start, end, max_gap):
+    """Summarize a window bracketed by healthy, consecutive scrapes for each role."""
+    coverage = {}
+    for row in rows:
+        component = row["metric"].get("component")
+        if component not in expected or component in coverage:
+            return None
+        samples = [(float(at), float(value)) for at, value in row["values"]]
+        before = [sample for sample in samples if sample[0] <= start]
+        after = [sample for sample in samples if sample[0] >= end]
+        if not before or not after:
+            return None
+        first, last = before[-1][0], after[0][0]
+        used = [sample for sample in samples if first <= sample[0] <= last]
+        max_observed = max((right[0] - left[0] for left, right in pairwise(used)), default=0)
+        if start - first > max_gap or last - end > max_gap or max_observed > max_gap:
+            return None
+        if any(value != 1 for _, value in used):
+            return None
+        coverage[component] = {"samples": len(used), "max_gap_s": round(max_observed, 3)}
+    return coverage if expected and coverage.keys() == expected else None
 
 
 class StagingTarget:
@@ -354,6 +473,7 @@ class StagingTarget:
     def up(self, *, resume_provisioning=False, refresh_outputs=False):
         """Apply the topology, bake the worker image, boot the roles, start observing."""
         self.runner.stage("image_preflight", self.runner.preflight_images)
+        self.runner.stage("metrics_preflight", self.metrics.check_backend)
         print("staging: applying infrastructure", file=sys.stderr, flush=True)
         apply = self.runner.infrastructure
         if resume_provisioning:
@@ -1208,6 +1328,45 @@ class StagingTarget:
         ]
 
     # -- observation -----------------------------------------------------------------------
+    def verify_comparison_scrapes(self, window=None):
+        """Check the paired comparison's scrape evidence before load and over its measurement."""
+        if (
+            getattr(self.runner, "plan", {}).get("plan28_dispatch", {}).get("window")
+            != "comparison"
+        ):
+            return None
+        if window is None:
+            # A newly started collector needs to scrape before the check boundary.
+            start = end = time.time() + 2 * METRICS_SCRAPE_INTERVAL_S
+        else:
+            start, end = (
+                datetime.fromisoformat(window[key]).timestamp() for key in ("start", "end")
+            )
+        evidence = self.metrics.verify_window(start, end)
+        if window is None:
+            (self.dir / "metrics-preflight.json").write_text(json.dumps(evidence, indent=2) + "\n")
+            print(
+                f"staging: healthy Prometheus scrapes for {', '.join(sorted(evidence))}", flush=True
+            )
+        return evidence
+
+    def verify_comparison_report(self, outcome):
+        """Require the platform series and all report sources for a measured comparison."""
+        if (
+            getattr(self.runner, "plan", {}).get("plan28_dispatch", {}).get("window")
+            != "comparison"
+        ):
+            return
+        evidence = self.verify_comparison_scrapes(outcome["window"])
+        outcome["scrape_coverage"] = evidence
+        report = json.loads(Path(outcome["report"]["json"]).read_text())
+        if report.get("source_errors") or not report.get("platform"):
+            raise RuntimeError("staging metrics: comparison report has incomplete sources")
+        services = report.get("services") or {}
+        for name in evidence:
+            if not {"avg_cpu_percent", "peak_rss_mib"} <= services.get(name, {}).keys():
+                raise RuntimeError(f"staging metrics: missing process metrics for {name}")
+
     def prometheus_url(self):
         """The local Prometheus that scrapes the staging services."""
         return self.metrics.url

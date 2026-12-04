@@ -27,6 +27,9 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 		migrations+"0035_replica_timeline.sql", migrations+"0039_app_output_opt_in.sql", migrations+"0040_recycle_failure_reports.sql"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Migrate(t.Context(), "../../infra/migrations/0090_default_app_logs.sql"); err != nil {
+		t.Fatal(err)
+	}
 	server, err := New(store, admin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -118,12 +121,6 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 		return dir
 	}
 	dirA, dirB := claim(appA, mA), claim(appB, mB)
-	// App output is opt-in (ADR-067): both apps keep it for a day.
-	for _, opt := range []struct{ owner, org, app string }{{ownerA, orgA, appA}, {ownerB, orgB, appB}} {
-		if _, err := store.SetOrgAppOutput(ctx, opt.owner, opt.org, opt.app, 24); err != nil {
-			t.Fatal(err)
-		}
-	}
 	status := func() map[string]any {
 		t.Helper()
 		data, raw := get(rootA+"/apps/"+appA, reader.Token, http.StatusOK)
@@ -197,7 +194,13 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	}
 	logs, raw := get(rootA+"/apps/alpha/logs", reader.Token, http.StatusOK)
 	items := logs.([]any)
-	if len(items) != 1 || items[0].(map[string]any)["tail"] != "alpha-log-??" || items[0].(map[string]any)["updated_at"] == "" {
+	var output, platform bool
+	for _, rawItem := range items {
+		item := rawItem.(map[string]any)
+		output = output || (item["tail"] == "alpha-log-??" && item["updated_at"] != "")
+		platform = platform || item["state"] == "platform"
+	}
+	if !output || !platform {
 		t.Fatalf("wrong log snapshot: %s", raw)
 	}
 	// A replacement lease for the same agent ID cannot rewrite an earlier epoch's snapshot.
@@ -213,7 +216,7 @@ func TestPgOrganizationOperationsIsolation(t *testing.T) {
 	// Diagnostics (OPS-03): the app's platform events and failures, as JSON or plain text,
 	// with logs:read authority, never another organization's.
 	diag, raw := get(rootA+"/apps/alpha/diagnostics", reader.Token, http.StatusOK)
-	if view := diag.(map[string]any); len(view["events"].([]any)) == 0 || view["output_retention_hours"] != float64(24) ||
+	if view := diag.(map[string]any); len(view["events"].([]any)) == 0 || view["output_retention_hours"] != float64(appdir.AppOutputRetentionHours) ||
 		view["failures"] == nil || strings.Contains(raw, appB) || strings.Contains(raw, "bravo") {
 		t.Fatalf("diagnostics: %s", raw)
 	}

@@ -8,6 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from pilot_evidence import append_campaign
 from plan28_closeout import join_closeout, join_windows
 from plan28_database import database_receipt
 from plan28_delivery import DELIVERY_CHECKS, delivery_receipt, deploy_timing_receipt
@@ -435,7 +436,18 @@ def main():
     parser.add_argument(
         "--rds-failover-receipt", type=Path, help="Independent RDS evidence for the database fault"
     )
+    parser.add_argument("--pilot-result", type=Path, help="Existing original pilot result.json")
+    parser.add_argument("--pilot-attempt", help="Append these verified receipts under this ID")
     args = parser.parse_args()
+    native_paths = args.window_result or []
+    if args.closeout_result is not None:
+        native_paths = [(args.closeout_plan, args.closeout_result, args.closeout_work)]
+    if args.model_result is not None:
+        native_paths = [(args.model_plan, args.model_result, args.model_work)]
+    if (args.pilot_result is None) != (args.pilot_attempt is None):
+        parser.error("--pilot-result and --pilot-attempt must be supplied together")
+    if args.pilot_result is not None and not native_paths:
+        parser.error("Pilot appends require --window-result, --closeout-result, or --model-result")
     if any((args.closeout_result, args.closeout_plan, args.closeout_work)) and not all(
         (args.closeout_result, args.closeout_plan, args.closeout_work)
     ):
@@ -452,28 +464,21 @@ def main():
         parser.error("--model-result, --model-plan and --model-work must be supplied together")
     try:
         report = compile_draft(args.draft.read_bytes())
+        receipts = [
+            (plan, result, work, plan.read_bytes(), result.read_bytes())
+            for plan, result, work in native_paths
+        ]
         if args.closeout_result is not None:
-            join_closeout(
-                report,
-                args.closeout_plan.read_bytes(),
-                args.closeout_result.read_bytes(),
-                args.closeout_work,
-            )
+            _, _, work, plan_raw, result_raw = receipts[0]
+            join_closeout(report, plan_raw, result_raw, work)
         if args.window_result is not None:
             join_windows(
                 report,
-                [
-                    (plan.read_bytes(), result.read_bytes(), work)
-                    for plan, result, work in args.window_result
-                ],
+                [(plan_raw, result_raw, work) for _, _, work, plan_raw, result_raw in receipts],
             )
         if args.model_result is not None:
-            join_model_run(
-                report,
-                args.model_plan.read_bytes(),
-                args.model_result.read_bytes(),
-                args.model_work,
-            )
+            _, _, work, plan_raw, result_raw = receipts[0]
+            join_model_run(report, plan_raw, result_raw, work)
         if args.staging_result is not None:
             join_staging_result(
                 report,
@@ -485,6 +490,8 @@ def main():
             )
         result_dir = args.run_local or args.run_prepared_cpu or args.run_load or args.run_product
         if result_dir is None:
+            if args.pilot_result is not None:
+                append_campaign(args.pilot_result, args.pilot_attempt, report, receipts)
             print(json.dumps(report, indent=2))
             return 0
         directory = result_dir.resolve()

@@ -48,7 +48,6 @@ describe.skipIf(!ready)("live organization API", () => {
     ["deployments", `${appBase}/deployments`, s.deployments],
     ["logs", `${appBase}/logs`, s.replicaLogs],
     ["diagnostics", `${appBase}/diagnostics`, s.diagnostics],
-    ["app output", `${appBase}/app-output`, s.appOutput],
     // Console reads (ADR-102). Series answers 503 when ClickHouse is not configured.
     ["summary", `${base}/summary`, s.consoleSummary],
     ["app summary", `${base}/summary?app=${seg(app)}`, s.consoleSummary],

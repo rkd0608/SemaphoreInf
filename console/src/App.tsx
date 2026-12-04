@@ -14,7 +14,6 @@ import { AppTest } from "./pages/app/AppTest";
 import { AppLayout } from "./pages/app/AppLayout";
 import { AppLogs } from "./pages/app/AppLogs";
 import { AppOverview } from "./pages/app/AppOverview";
-import { AppSettings } from "./pages/app/AppSettings";
 import { Apps } from "./pages/Apps";
 import { Audit } from "./pages/Audit";
 import { CliAuthorize } from "./pages/CliAuthorize";
@@ -104,7 +103,7 @@ export function App() {
           <Route path="logs" element={<AppLogs />} />
           <Route path="diagnostics" element={<AppDiagnostics />} />
           <Route path="test" element={<AppTest />} />
-          <Route path="settings" element={<AppSettings />} />
+          <Route path="settings" element={<Navigate to="../logs" replace />} />
         </Route>
         <Route path="usage" element={<Usage />} />
         <Route path="team" element={<Team />} />

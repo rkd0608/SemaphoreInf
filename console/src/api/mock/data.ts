@@ -40,7 +40,6 @@ export interface DemoState {
   deployments: Record<string, Deployment[]>;
   logs: Record<string, ReplicaLog[]>;
   diagnostics: Record<string, Diagnostics>;
-  outputRetention: Record<string, number>;
   sessions: Record<string, UsageSession[]>;
   unconnected: Record<string, UsageUnconnected[]>;
   members: Record<string, Member[]>;
@@ -190,7 +189,7 @@ function buildOrg(state: DemoState, org: Organization, seeds: readonly AppSeed[]
           : [];
     state.diagnostics[key] = {
       app: s.name,
-      output_retention_hours: s.name === "tutor-duplex" ? 72 : 0,
+      output_retention_hours: 720,
       failures,
       events: [
         ["phase", "spec_validation", 50],
@@ -213,7 +212,6 @@ function buildOrg(state: DemoState, org: Organization, seeds: readonly AppSeed[]
         name: String(name),
       })),
     };
-    state.outputRetention[key] = state.diagnostics[key]?.output_retention_hours ?? 0;
   }
   state.apps[org.id] = apps;
   state.sessions[org.id] = sessions.sort((a, b) => a.ended_at.localeCompare(b.ended_at));
@@ -232,7 +230,6 @@ export function createDemoState(now: number = Date.now()): DemoState {
     deployments: {},
     logs: {},
     diagnostics: {},
-    outputRetention: {},
     sessions: {},
     unconnected: {},
     members: {},

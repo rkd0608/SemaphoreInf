@@ -117,7 +117,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize f
 	h.Set("X-Accel-Buffering", "no")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	if out.send("retry: "+strconv.Itoa(streamRetryMillis)+"\n\n") != nil {
+	if out.send("retry: "+strconv.Itoa(streamRetryMillis)+"\nevent: ready\ndata: {}\n\n") != nil {
 		return
 	}
 	if opening != nil {

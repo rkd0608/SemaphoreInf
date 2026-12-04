@@ -23,7 +23,7 @@ func newLogFixture(t *testing.T) *logFixture {
 	f := &logFixture{webrtcFixture: newWebRTCFixture(t, ctx, "websocket", nil), ctx: ctx}
 	m := "../../../infra/migrations/"
 	// 0062 after 0039, so the purge function covers the batches.
-	if err := f.s.Migrate(ctx, m+"0039_app_output_opt_in.sql", m+"0059_event_outbox.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql", m+"0064_session_measures.sql"); err != nil {
+	if err := f.s.Migrate(ctx, m+"0039_app_output_opt_in.sql", m+"0059_event_outbox.sql", m+"0061_event_stream.sql", m+"0062_app_log_batches.sql", m+"0064_session_measures.sql", m+"0090_default_app_logs.sql"); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -59,23 +59,29 @@ func texts(page StreamPage[LogBatchView]) []string {
 	var out []string
 	for _, r := range page.Rows {
 		for _, l := range r.Row.Lines {
-			out = append(out, l.Text)
+			if l.Stream != "platform" {
+				out = append(out, l.Text)
+			}
 		}
 	}
 	return out
 }
 
-func TestPgLogBatchesAreOptInDeduplicatedAndFollowed(t *testing.T) {
+func TestPgLogBatchesDefaultOnDeduplicatedAndFollowed(t *testing.T) {
 	f := newLogFixture(t)
-	if res := f.put(t, f.batch(1, "before opt-in")); !res.Off {
-		t.Fatal("stored output before the app opted in")
+	scoped, err := f.s.LogStreamScope(f.ctx, f.owner, f.org, f.app)
+	if err != nil || scoped != f.app {
+		t.Fatalf("scope %q %v", scoped, err)
 	}
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 24); err != nil {
-		t.Fatal(err)
+	replay := f.follow(t, StreamCursor{}, time.Hour)
+	var ready bool
+	for _, row := range replay.Rows {
+		for _, line := range row.Row.Lines {
+			ready = ready || (line.Stream == "platform" && strings.HasPrefix(line.Text, "replica.state."))
+		}
 	}
-	scoped, enabled, err := f.s.LogStreamScope(f.ctx, f.owner, f.org, f.app)
-	if err != nil || scoped != f.app || !enabled {
-		t.Fatalf("scope %q %t %v", scoped, enabled, err)
+	if !ready {
+		t.Fatal("no lifecycle history for a replica before its first application log")
 	}
 	start := f.follow(t, StreamCursor{}, 0)
 	for _, b := range []LogBatch{f.batch(1, "one", "two"), f.batch(1, "one", "two"), f.batch(2, "three")} {
@@ -104,9 +110,6 @@ func TestPgLogBatchesAreOptInDeduplicatedAndFollowed(t *testing.T) {
 
 func TestPgLogBatchesAreCleanedBoundedAndFenced(t *testing.T) {
 	f := newLogFixture(t)
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 24); err != nil {
-		t.Fatal(err)
-	}
 	start := f.follow(t, StreamCursor{}, 0)
 	long := strings.Repeat("é", MaxLogLineBytes) // two bytes each: cut on a character boundary
 	f.put(t, f.batch(1, "token: Bearer abcdefghijklmnop", "nul\x00here", "bad\xffutf8", long))
@@ -118,6 +121,8 @@ func TestPgLogBatchesAreCleanedBoundedAndFenced(t *testing.T) {
 	bad := []LogBatch{
 		{ReplicaID: f.replica, Incarnation: "c1", Seq: 0, Lines: []LogLine{{Stream: "stdout", Text: "x"}}},
 		{ReplicaID: f.replica, Incarnation: "", Seq: 1, Lines: []LogLine{{Stream: "stdout", Text: "x"}}},
+		{ReplicaID: f.replica, Incarnation: "platform:replica", Seq: 1, Lines: []LogLine{{Stream: "stdout", Text: "x"}}},
+		{ReplicaID: f.replica, Incarnation: "c1", Seq: 1, Lines: []LogLine{{Stream: "platform", Text: "x"}}},
 		{ReplicaID: f.replica, Incarnation: "c1", Seq: 9},
 		{ReplicaID: f.replica, Incarnation: "c1", Seq: 9, Lines: []LogLine{{Stream: "stdin", Text: "x"}}},
 		{ReplicaID: f.replica, Incarnation: "c1", Seq: 9, Lines: make([]LogLine, MaxLogBatchLines+1)},
@@ -142,9 +147,6 @@ func TestPgLogBatchesAreCleanedBoundedAndFenced(t *testing.T) {
 
 func TestPgLogFloodBecomesALossMarker(t *testing.T) {
 	f := newLogFixture(t)
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 24); err != nil {
-		t.Fatal(err)
-	}
 	start := f.follow(t, StreamCursor{}, 0)
 	line := strings.Repeat("x", MaxLogBatchBytes/4)
 	var seq int64
@@ -173,32 +175,29 @@ func TestPgLogFloodBecomesALossMarker(t *testing.T) {
 
 func TestPgLogsFollowAuthorizationAndRetention(t *testing.T) {
 	f := newLogFixture(t)
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 24); err != nil {
-		t.Fatal(err)
-	}
 	// An app-scoped logs:read key follows its app; one without logs:read cannot.
 	reader, err := f.s.IssueOrgAppReadKey(f.ctx, f.owner, f.org, f.app, "log-follower", []string{OrgReadLogs}, 600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scoped, _, err := f.s.LogStreamScope(f.ctx, reader.Token, f.org, ""); err != nil || scoped != f.app {
+	if scoped, err := f.s.LogStreamScope(f.ctx, reader.Token, f.org, ""); err != nil || scoped != f.app {
 		t.Fatalf("app key %q %v", scoped, err)
 	}
 	usage, err := f.s.IssueOrgAppReadKey(f.ctx, f.owner, f.org, f.app, "usage-only", []string{OrgReadUsage}, 600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.s.LogStreamScope(f.ctx, usage.Token, f.org, f.app); !errors.Is(err, ErrForbidden) {
+	if _, err := f.s.LogStreamScope(f.ctx, usage.Token, f.org, f.app); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("usage key: %v", err)
 	}
-	if _, _, err := f.s.LogStreamScope(f.ctx, f.owner, f.org, "no-such-app"); !errors.Is(err, ErrNotFound) {
+	if _, err := f.s.LogStreamScope(f.ctx, f.owner, f.org, "no-such-app"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown app: %v", err)
 	}
 	start := f.follow(t, StreamCursor{}, 0)
 	f.put(t, f.batch(1, "old line"))
 	page := f.follow(t, start.Cursor, 0)
 	// Retention passes: the purge removes it and a follower behind it hears of the gap.
-	if _, err := f.s.pool.Exec(f.ctx, `UPDATE app_log_batches SET created_at = now() - interval '2 days'`); err != nil {
+	if _, err := f.s.pool.Exec(f.ctx, `UPDATE app_log_batches SET created_at = now() - interval '31 days'`); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.s.PurgeAppOutput(f.ctx); err != nil || n < 1 {
@@ -210,27 +209,13 @@ func TestPgLogsFollowAuthorizationAndRetention(t *testing.T) {
 	if ahead := f.follow(t, page.Cursor, 0); ahead.Gap {
 		t.Fatal("a follower already past the purged rows was told of a gap")
 	}
-	// Turning output off deletes what was kept.
-	f.put(t, f.batch(2, "kept until off"))
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 0); err != nil {
-		t.Fatal(err)
-	}
-	var left int
-	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_log_batches`).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("left after off: %d %v", left, err)
-	}
-	if _, enabled, err := f.s.LogStreamScope(f.ctx, f.owner, f.org, f.app); err != nil || enabled {
-		t.Fatalf("enabled after off: %t %v", enabled, err)
-	}
+
 }
 
 // The agent's follower and the store together: a printed line reaches a follower within two
 // seconds, and in a flood every line is either delivered or counted as dropped.
 func TestPgFollowedOutputArrivesQuicklyAndFloodsAreAccounted(t *testing.T) {
 	f := newLogFixture(t)
-	if _, err := f.s.SetOrgAppOutput(f.ctx, f.owner, f.org, f.app, 24); err != nil {
-		t.Fatal(err)
-	}
 	start := f.follow(t, StreamCursor{}, 0)
 	lines := make(chan LogLine, 1)
 	const flood = 20000

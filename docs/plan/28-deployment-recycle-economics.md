@@ -267,6 +267,8 @@ binaries or applied configuration.
 
 ## 7. One combined paid campaign
 
+2026-12-03 ET: The selected hosted windows feed the existing [Semafore pilot record](../verification/semafore-pilot-20261202.md#plan-28-windows-in-this-pilot). The original workload matrix, historical GPU baselines and new measurements share that record. Each window retains its exact workload, placement, release and proof boundaries.
+
 Use one release, one campaign manifest and one staged execution window. Reuse the harness,
 freeze, detached-run and kept-stack workflow. The existing benchmark launcher currently permits
 only fixed phase1/phase2 workload sets. Hosted dispatch and adapters remain open.

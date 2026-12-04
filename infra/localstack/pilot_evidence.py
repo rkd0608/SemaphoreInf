@@ -3,6 +3,7 @@
 import fcntl
 import hashlib
 import json
+import os
 import re
 
 from report import write_observation
@@ -42,3 +43,50 @@ def append_evidence(path, run_id, plan_sha256, attempt_id, entry):
             raise ValueError(f"pilot attempt already recorded: {attempt_id}")
         entries[attempt_id] = entry
         write_observation(path, document)
+
+
+def append_campaign(path, attempt_id, report, receipts):
+    """Index validated campaign windows under the original pilot's observations."""
+    parent = path.resolve().parent
+    runs = []
+    for plan_path, result_path, work, plan_raw, result_raw in receipts:
+        if path.resolve() == result_path.resolve():
+            raise ValueError("Pilot index cannot also be the imported receipt")
+        plan, result = json.loads(plan_raw), json.loads(result_raw)
+        inputs = plan["inputs"]
+        nebius = inputs.get("nebius") or {}
+        runs.append(
+            {
+                "run_id": result["run_id"],
+                "plan_sha256": result["plan_sha256"],
+                "status": result.get("status"),
+                "workloads_requested": result["workloads_requested"],
+                "window": plan.get("plan28_dispatch", {}).get("window"),
+                "work": os.path.relpath(work.resolve(), parent),
+                "plan": {
+                    "path": os.path.relpath(plan_path.resolve(), parent),
+                    "sha256": hashlib.sha256(plan_raw).hexdigest(),
+                },
+                "result": {
+                    "path": os.path.relpath(result_path.resolve(), parent),
+                    "sha256": hashlib.sha256(result_raw).hexdigest(),
+                },
+                "placement": {
+                    "control_region": inputs.get("region"),
+                    "worker_region": nebius.get("region"),
+                    "gpu": nebius.get("gpu"),
+                    "worker_preset": nebius.get("preset"),
+                    "private_worker": nebius.get("private"),
+                    "capacity": inputs.get("capacity"),
+                    "database": inputs.get("terraform", {}).get("postgres_instance_class"),
+                },
+            }
+        )
+    pilot = json.loads(path.read_bytes())
+    append_evidence(
+        path,
+        pilot["run_id"],
+        pilot["plan_sha256"],
+        attempt_id,
+        {"scope": "native pilot measurements", "runs": runs, "campaign": report},
+    )

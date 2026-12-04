@@ -103,8 +103,13 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 	if *lastID != "" {
 		req.Header.Set("Last-Event-ID", *lastID)
 	}
+	connect := time.AfterFunc(min(10*time.Second, o.idle), func() { cancel(errors.New("no log stream response")) })
 	resp, err := client.Do(req)
+	connect.Stop()
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return false, cause
+		}
 		return false, errAPIUnreachable
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -115,7 +120,7 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 	defer watchdog.Stop()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	var event, data string
+	var event, data, id string
 	for sc.Scan() {
 		watchdog.Reset(o.idle)
 		line := sc.Text()
@@ -124,7 +129,7 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 			value = strings.TrimPrefix(value, " ")
 			switch field {
 			case "id":
-				*lastID = value
+				id = value
 			case "event":
 				event = value
 			case "data":
@@ -135,7 +140,10 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 		if err := o.dispatch(event, data); err != nil {
 			return true, err
 		}
-		event, data = "", ""
+		if id != "" {
+			*lastID = id
+		}
+		event, data, id = "", "", ""
 	}
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return true, cause
@@ -156,7 +164,7 @@ func (o followOptions) dispatch(event, data string) error {
 				_, _ = fmt.Fprintln(o.out, string(row))
 				continue
 			}
-			_, _ = fmt.Fprintf(o.out, "%s %s\n", l.At.UTC().Format("2006-01-02T15:04:05.000Z"), l.Text)
+			_, _ = fmt.Fprintf(o.out, "%s [%s %s] %s\n", l.At.UTC().Format("2006-01-02T15:04:05.000Z"), l.Stream, b.Replica, l.Text)
 		}
 		if b.Dropped > 0 {
 			_, _ = fmt.Fprintf(o.errOut, "[%d lines dropped: the app wrote faster than its output limit]\n", b.Dropped)

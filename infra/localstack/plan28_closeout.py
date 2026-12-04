@@ -5,7 +5,9 @@ import json
 import re
 from pathlib import Path
 
+from benchmark import server_setup_ms
 from plan28_staging import _object, plan_digest
+from report import summarize_client
 from retained_inventory import inventory_receipt
 
 
@@ -67,7 +69,7 @@ def native_closeout(plan_raw, result_raw, directory):
                 hashes[str(relative)] = hashlib.sha256(content).hexdigest()
                 raw[suffix] = json.loads(content)
             load, workload = raw.get(".json"), raw.get("-workload.json")
-            errors, ids = [], []
+            errors, ids, measurements = [], [], None
             if isinstance(load, dict) and isinstance(workload, dict):
                 if (
                     load.get("workload_sha256")
@@ -82,6 +84,11 @@ def native_closeout(plan_raw, result_raw, directory):
                 ):
                     errors.append("missing client session records")
                     sessions = []
+                elif not errors:
+                    measurements = {
+                        **summarize_client(load),
+                        "server_setup_ms": server_setup_ms(sessions),
+                    }
                 attempts = [(s.get("index"), s.get("attempt")) for s in sessions]
                 count = workload.get("sessions")
                 if (
@@ -123,6 +130,7 @@ def native_closeout(plan_raw, result_raw, directory):
                     "sha256": hashes,
                     "sessions": len(ids),
                     "usage_reconciled": not errors,
+                    "measurements": measurements,
                 }
             )
         findings.append(
@@ -132,6 +140,18 @@ def native_closeout(plan_raw, result_raw, directory):
                 "loads": loads,
                 "problems": problems,
                 "usage_reconciled": bool(loads) and not problems,
+                "runner_measurements": {
+                    key: row[key]
+                    for key in (
+                        "benchmark",
+                        "model_soak",
+                        "capacity_comparison",
+                        "steps",
+                        "fault_sessions",
+                        "sessions_by_revision",
+                    )
+                    if key in row
+                },
             }
         )
     retention = _object(result.get("teardown"))

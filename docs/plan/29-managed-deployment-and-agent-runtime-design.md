@@ -14,6 +14,7 @@ D1–D5 design review remain open.
 Design drafts for review
 
 - [M1 managed deployment operation contract](29-deployment-operation-contract.md)
+- [CLI developer experience proposal](29-cli-developer-experience.md)
 - [D1–D5 Sema Agent Runtime and SDK contract](29-agent-runtime-contract.md)
 - [ADR-124 remote build execution](../adr/0124-remote-build-execution.md)
 

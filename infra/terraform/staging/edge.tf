@@ -3,6 +3,10 @@ resource "aws_acm_certificate" "api" {
   # The console host (console.semafore.app) shares the API's balancer and process.
   subject_alternative_names = var.console_hostname == "" ? [] : [var.console_hostname]
   validation_method         = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 locals {

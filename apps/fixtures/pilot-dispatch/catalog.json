@@ -1,0 +1,9 @@
+{
+  "east": 730,
+  "west": 890,
+  "confirm": 1090,
+  "east_selected": 1310,
+  "west_selected": 1510,
+  "east_dispatched": 1730,
+  "west_dispatched": 1970
+}

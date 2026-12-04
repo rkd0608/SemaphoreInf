@@ -458,10 +458,12 @@ class Bake:
                 "cloud-init status --wait && mkdir -p /tmp/r7-build",
                 timeout=300,
             )
-            uploads = [
-                ROOT / p[key] for key in ("artifact_manifest", "agent", "profile", "provision")
-            ]
+            uploads = [ROOT / p[key] for key in ("artifact_manifest", "agent", "provision")]
             self.command("scp", *opts, *map(str, uploads), target + ":/tmp/r7-build/", timeout=600)
+            self.command(
+                "scp", *opts, str(ROOT / p["profile"]),
+                target + ":/tmp/r7-build/gpu-profile.json", timeout=600,
+            )
             agent_sha, profile_sha = p["files"][p["agent"]], p["files"][p["profile"]]
             verification = (
                 f"echo '{agent_sha}  /tmp/r7-build/sema-linux' | sha256sum -c - && "

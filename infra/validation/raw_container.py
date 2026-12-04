@@ -49,6 +49,17 @@ SOURCE_IMAGE = "computeimage-e00xp676xfsp3nnn62"
 # Same GPU as the benchmark's platform worker (fairness rule). User 2026-11-27: back to L40S.
 GPU_TYPE = "L40S"
 PRESET = sn.R7_GPU_PRESETS[GPU_TYPE]
+
+RAW_GPU_PRESETS = {kind: sn.R7_GPU_PRESETS[kind] for kind in ("L40S", "H100")}
+
+
+def raw_gpu_type(plan):
+    placement = plan.get("platform"), plan.get("preset")
+    for kind, preset in RAW_GPU_PRESETS.items():
+        if placement == preset:
+            return kind
+    raise ValueError("raw container requires a supported Stockholm GPU preset")
+
 ECHO_SOURCE = ROOT / "apps/echo/server.py"
 ECHO_PORT = 8765
 RAW_CA_FILE = "raw-ca.pem"
@@ -104,7 +115,6 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
         or plan.get("region") != "eu-north1"
         or plan.get("network") != GPU_NETWORK
         or plan.get("subnet") != GPU_SUBNET
-        or (plan.get("platform"), plan.get("preset")) != PRESET
         or plan.get("gpu_count") != 1
         or plan.get("echo_port") != ECHO_PORT
         or plan.get("max_instances") != 1
@@ -114,7 +124,8 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
         or plan.get("runner") != runner
         or plan.get("mode", MODE_ECHO) not in (MODE_ECHO, MODE_VLLM)
     ):
-        raise ValueError(f"a frozen bounded single-{GPU_TYPE} raw container plan is required")
+        raise ValueError("a frozen bounded single-GPU raw container plan is required")
+    gpu_type = raw_gpu_type(plan)
     if plan.get("mode", MODE_ECHO) == MODE_ECHO:
         if (
             plan.get("source_image") != SOURCE_IMAGE
@@ -122,7 +133,7 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
             or plan.get("disk_gib", ECHO_DISK_GIB) != ECHO_DISK_GIB
             or (not teardown_only and plan.get("echo_sha256") != digest(ECHO_SOURCE))
         ):
-            raise ValueError(f"a frozen single-{GPU_TYPE} raw echo container plan is required")
+            raise ValueError(f"a frozen single-{gpu_type} raw echo container plan is required")
     elif not teardown_only:
         validate_vllm(plan)
     if "operator_cidr" not in plan or "files" not in plan:
@@ -154,6 +165,8 @@ def validate_vllm(plan: dict) -> None:
     raw_vllm.model_files(manifest)
     receipt = json.loads((REPO_ROOT / plan["bake_result"]).read_text())
     raw_vllm.validate_plan(plan, models, receipt)
+    if receipt["preflight"].get("gpu_type", "L40S") != raw_gpu_type(plan):
+        raise ValueError("raw vLLM bake GPU must match the exact raw GPU preset")
 
 
 def authorize(plan: dict) -> None:
@@ -171,7 +184,7 @@ def authorize(plan: dict) -> None:
                 f"--approve-costs on {datetime.now(UTC).isoformat(timespec='seconds')}"
             ),
             "scope": (
-                f"One eu-north1 {GPU_TYPE} raw echo container including verified-empty cleanup."
+                f"One eu-north1 {raw_gpu_type(plan)} raw {plan.get('mode', MODE_ECHO)} container including verified-empty cleanup."
             ),
             "maximum_attempts": 1,
             "envelope_usd": 0,
@@ -213,7 +226,7 @@ class RawContainer:
             "status": "running",
             "resources": {},
             "endpoint": None,
-            "environment": f"real cloud GPU (Nebius eu-north1 {GPU_TYPE}, operator raw container)",
+            "environment": f"real cloud GPU (Nebius eu-north1 {raw_gpu_type(plan)}, operator raw container)",
         }
 
     def save(self) -> None:
@@ -611,7 +624,7 @@ class RawContainer:
         self.save()
 
 
-def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None) -> dict:
+def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None, gpu_type: str = GPU_TYPE) -> dict:
     """Build and pin the raw-container plan offline (only the operator /32 is fetched).
 
     Mode vllm boots from the pre-pull bake's retained image (bake is its work directory) and
@@ -620,6 +633,7 @@ def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None) -> dic
     with urllib.request.urlopen("https://api.ipify.org", timeout=15) as response:
         cidr = f"{ipaddress.IPv4Address(response.read(64).decode().strip())}/32"
     runner = Path(__file__).resolve()
+    platform, preset = RAW_GPU_PRESETS[gpu_type]
     plan = {
         "kind": "bench-raw-container",
         "run_id": f"benchraw-{datetime.now(UTC):%Y%m%d-%H%M%S}",
@@ -629,8 +643,8 @@ def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None) -> dic
         "subnet": GPU_SUBNET,
         "source_image": SOURCE_IMAGE,
         "source_image_resource_version": "1",
-        "platform": PRESET[0],
-        "preset": PRESET[1],
+        "platform": platform,
+        "preset": preset,
         "gpu_count": 1,
         "echo_port": ECHO_PORT,
         "echo_sha256": digest(ECHO_SOURCE),
@@ -692,6 +706,7 @@ def main() -> None:
     )
     parser.add_argument("--keep-hours", type=int, default=6)
     parser.add_argument("--mode", choices=(MODE_ECHO, MODE_VLLM), default=MODE_ECHO)
+    parser.add_argument("--gpu-type", choices=RAW_GPU_PRESETS, default=GPU_TYPE, help="GPU preset for a new freeze")
     parser.add_argument("--bake", type=Path, help="the pre-pull bake work directory (vllm)")
     parser.add_argument(
         "--teardown-only",
@@ -700,7 +715,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.out:
-        plan = freeze(args.out, mode=args.mode, bake=args.bake)
+        plan = freeze(args.out, mode=args.mode, bake=args.bake, gpu_type=args.gpu_type)
         print(json.dumps({"plan_sha256": plan["plan_sha256"], "out": str(args.out)}))
         return
     if args.plan is None:

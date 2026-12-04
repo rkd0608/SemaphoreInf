@@ -187,6 +187,21 @@ def test_raw_container_validates_a_vllm_plan_bound_to_a_pinned_bake():
         }
         plan["plan_sha256"] = plan_digest(plan)
         rc.validate(plan)
+        h100_platform, h100_preset = rc.RAW_GPU_PRESETS["H100"]
+        h100 = {**plan, "platform": h100_platform, "preset": h100_preset}
+        h100["plan_sha256"] = plan_digest(h100)
+        with pytest.raises(ValueError, match="bake GPU"):
+            rc.validate(h100)
+        h100_receipt = json.loads(receipt.read_text())
+        h100_receipt["preflight"]["gpu_type"] = "H100"
+        receipt.write_text(json.dumps(h100_receipt))
+        h100["files"] = {**files, str(receipt.relative_to(rc.REPO_ROOT)): rc.digest(receipt)}
+        h100["plan_sha256"] = plan_digest(h100)
+        rc.validate(h100)
+        receipt_before = {**h100_receipt, "preflight": {"image_id": "computeimage-baked"}}
+        # The drift assertion below exercises the vLLM image binding before pin drift.
+        receipt.write_text(json.dumps(receipt_before))
+        plan["files"][str(receipt.relative_to(rc.REPO_ROOT))] = rc.digest(receipt)
         drifted = {**plan, "source_image": "computeimage-other"}
         drifted["plan_sha256"] = plan_digest(drifted)
         with pytest.raises(ValueError, match="raw vLLM"):

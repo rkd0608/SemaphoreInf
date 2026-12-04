@@ -10,14 +10,8 @@ import (
 
 // logStreamStore follows an app's output (ADR-103, P22-A6).
 type logStreamStore interface {
-	LogStreamScope(ctx context.Context, token, org, app string) (string, bool, error)
+	LogStreamScope(ctx context.Context, token, org, app string) (string, error)
 	StreamLogs(ctx context.Context, org, app string, after appdir.StreamCursor, since time.Duration) (appdir.StreamPage[appdir.LogBatchView], error)
-}
-
-// logStreamNotice tells a follower that the app's output collection is off.
-type logStreamNotice struct {
-	Output string `json:"output"`
-	Hint   string `json:"hint"`
 }
 
 func (s *Server) logStreamRoutes(mux *http.ServeMux, store logStreamStore) {
@@ -31,19 +25,10 @@ func (s *Server) logStreamRoutes(mux *http.ServeMux, store logStreamStore) {
 			return
 		}
 		var scoped string
-		var enabled bool
 		authorize := func(ctx context.Context) error {
 			var err error
-			scoped, enabled, err = store.LogStreamScope(ctx, token, org, app)
+			scoped, err = store.LogStreamScope(ctx, token, org, app)
 			return err
-		}
-		opening := func() []streamFrame {
-			if enabled {
-				return nil
-			}
-			return []streamFrame{{event: "notice", data: logStreamNotice{
-				Output: "off", Hint: "app output collection is off; turn it on with app output --retention-hours",
-			}}}
 		}
 		s.serveStream(w, r, authorize, func(ctx context.Context, c appdir.StreamCursor, since time.Duration) ([]streamFrame, appdir.StreamCursor, bool, error) {
 			page, err := store.StreamLogs(ctx, org, scoped, c, since)
@@ -55,6 +40,6 @@ func (s *Server) logStreamRoutes(mux *http.ServeMux, store logStreamStore) {
 				frames[i] = streamFrame{event: streamLogsKind, data: row.Row, cursor: row.Cursor}
 			}
 			return frames, page.Cursor, page.Gap, nil
-		}, opening)
+		}, nil)
 	})
 }

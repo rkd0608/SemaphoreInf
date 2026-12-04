@@ -82,11 +82,6 @@ export function AppDiagnostics() {
             </div>
           )}
         </Card>
-        <Card title="App output">
-          <p className="muted">
-            {view.output_retention_hours === 0 ? "Off. Failure reports carry the reason and phase but none of your app's own output." : `Kept for ${view.output_retention_hours} hours, then deleted.`} Change this in the app's settings.
-          </p>
-        </Card>
       </div>
     </div>
   );

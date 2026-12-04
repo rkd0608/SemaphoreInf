@@ -26,7 +26,6 @@ func TestConsoleLinkNamesOnePagePerCommand(t *testing.T) {
 		{"app", "list", "org_1", "", "", base + "/org_1/apps"},
 		{"app", "logs", "org_1", "echo", "", base + "/org_1/apps/echo/logs"},
 		{"app", "diagnostics", "org_1", "echo", "", base + "/org_1/apps/echo/diagnostics"},
-		{"app", "output", "org_1", "echo", "", base + "/org_1/apps/echo/settings"},
 		{"app", "usage", "org_1", "", "", base + "/org_1/usage"},
 		{"org", "create", "", "", `{"ok":true,"data":{"id":"org_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","name":"x"}}`, base + "/org_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},
 		{"org", "list", "", "", "", base + "/"},
@@ -37,6 +36,7 @@ func TestConsoleLinkNamesOnePagePerCommand(t *testing.T) {
 		{"org", "audit", "org_1", "", "", base + "/org_1/audit"},
 		{"org-key", "create", "org_1", "", "", base + "/org_1/keys"},
 		// No console page: secrets, legacy tenant commands, an org create reply without an ID.
+		{"app", "output", "org_1", "echo", "", ""},
 		{"org-secret", "create", "org_1", "echo", "", ""},
 		{"tenant", "create", "", "", "", ""},
 		{"app", "status", "", "echo", "", ""},

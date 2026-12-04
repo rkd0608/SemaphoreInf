@@ -157,6 +157,16 @@ def main():
         help="continue retained R7 cases that stopped before deploy on the upload watchdog",
     )
     parser.add_argument(
+        "--resume-observers",
+        action="store_true",
+        help="continue a retained comparison interrupted before its load client started",
+    )
+    parser.add_argument(
+        "--resume-rebound-domain",
+        action="store_true",
+        help="resume observers once after a verified, same-stack staging domain correction",
+    )
+    parser.add_argument(
         "--keep-on-failure",
         action="store_true",
         help="on a failed, interrupted or offline run keep the environment live for "
@@ -202,8 +212,23 @@ def main():
         not args.attach or args.teardown_only or args.resume_provisioning or not args.work
     ):
         parser.error("--resume-uploads requires the attached R7 work directory")
+    if args.resume_observers and (
+        not args.attach
+        or not args.keep
+        or not args.work
+        or args.teardown_only
+        or args.resume_provisioning
+        or args.resume_uploads
+    ):
+        parser.error("--resume-observers requires --attach --keep and the original work directory")
+    if args.resume_rebound_domain and not args.resume_observers:
+        parser.error("--resume-rebound-domain requires --resume-observers")
     plan = json.loads(args.plan.read_text())
     combined = "plan28_dispatch" in plan
+    if args.resume_observers and (
+        not combined or plan["plan28_dispatch"].get("window") != "comparison"
+    ):
+        parser.error("observer continuation requires the frozen comparison window")
     draft_slice = "plan28_staging_slice" in plan
     names = (
         STAGING
@@ -216,7 +241,7 @@ def main():
             combined_budgets = validate_dispatch(plan)
         except ValueError as error:
             parser.error(str(error))
-        if args.attach and not args.teardown_only:
+        if args.attach and not (args.teardown_only or args.resume_observers):
             parser.error(
                 "Combined campaigns are single-attempt; attach permits explicit teardown only"
             )
@@ -244,7 +269,7 @@ def main():
         if args.workload != "staging" and names != pin["workloads"]:
             parser.error("Select the exact workloads pinned by the Plan 28 draft")
         names = pin["workloads"]
-    if args.attach and args.workload == "staging" and not args.pilot_full:
+    if args.attach and not combined and args.workload == "staging" and not args.pilot_full:
         names = unfinished(args.work)
     if args.teardown_only:
         names = []
@@ -303,6 +328,7 @@ def main():
         harness_may_drift=args.attach,
         teardown_only=args.teardown_only,
         retained_pilot=bool(pilot_dir),
+        retained_domain=args.resume_rebound_domain,
     )
     if "http-stream" in names and "http_stream" not in plan["fixtures"] and not pilot_dir:
         parser.error("HTTP streaming needs a pinned fixture or a scoped retained pilot append")
@@ -440,6 +466,9 @@ def main():
         pilot_pins = pin_pilot_inputs(staging, names)
     if args.keep:
         runner.kept_key_lifetime_s = KEPT_KEY_LIFETIME_S
+    if args.resume_observers:
+        staging.metrics.check_backend()
+        claim_observer_resume(work, plan, rebound_domain=args.resume_rebound_domain)
     attached = {}
 
     def interrupt(_number, _frame):
@@ -458,7 +487,26 @@ def main():
                 )
             staging.up()
             if combined and plan["plan28_dispatch"].get("load_client"):
+                staging.verify_comparison_scrapes()
                 setup_load_client(runner)
+            runner.deadline = overall_deadline
+        elif args.resume_observers:
+            pin = plan["plan28_dispatch"]
+            attached.update(
+                attach(
+                    runner,
+                    staging,
+                    mine[0],
+                    plan,
+                    fresh_window=True,
+                    registry=registry,
+                    preserve_proofs=True,
+                    setup_budget_s=pin["setup_budget_s"],
+                    rebound_domain=args.resume_rebound_domain,
+                )
+            )
+            staging.verify_comparison_scrapes()
+            setup_load_client(runner)
             runner.deadline = overall_deadline
         elif args.resume_provisioning:
             runner.apply_started = True
@@ -658,6 +706,97 @@ def retained_apply_claim(work, plan):
     raise ValueError("the retained R7 recovery has already been used")
 
 
+def claim_observer_resume(work, plan, *, rebound_domain=False):
+    """Continue once after role startup and before any load-client or workload side effect."""
+    from bench_client import STATE_FILE, client_dir
+
+    source = work / "result.json"
+    result = json.loads(source.read_text())
+    approval = json.loads((work / "authorization-claim.json").read_text())
+    started_cases = {
+        row["name"] for phase in plan["plan28_dispatch"]["phases"] for row in phase["workloads"]
+    }
+    if (
+        result.get("run_id") != plan["inputs"]["run_id"]
+        or result.get("plan_sha256") != plan["plan_sha256"]
+        or approval.get("plan_sha256") != plan["plan_sha256"]
+        or not approval.get("claim")
+        or result.get("status") not in ("failed", "interrupted")
+        or not result.get("teardown", {}).get("kept")
+        or not any(
+            row.get("stage") == "role_startup" and row.get("ok") for row in result.get("stages", [])
+        )
+        or result.get("workloads")
+        or (work / "campaign-progress.json").exists()
+        or (work / STATE_FILE).exists()
+        or client_dir(work).exists()
+        or any((work / name).exists() for name in started_cases)
+    ):
+        raise ValueError(
+            "observer continuation requires a retained result before load-client startup"
+        )
+    marker_name = "resume-observers.json"
+    if rebound_domain:
+        verify_rebound_domain(work, plan, source)
+        marker_name = "resume-rebound-domain.json"
+    elif any(work.glob("result-resumed-*.json")):
+        raise ValueError(
+            "observer continuation requires a retained result before load-client startup"
+        )
+    with (work / marker_name).open("x") as marker:
+        json.dump(
+            {
+                "plan_sha256": plan["plan_sha256"],
+                "source_sha256": digest(source),
+                "started_at": datetime.now(UTC).isoformat(),
+            },
+            marker,
+        )
+
+
+def verify_rebound_domain(work, plan, source):
+    """Tie the single DNS correction to a completed rebind and a pre-load interruption."""
+    prior = sorted(work.glob("result-resumed-*.json"))
+    if len(prior) != 1:
+        raise ValueError("domain continuation requires one prior observer interruption")
+    previous = json.loads(prior[0].read_bytes())
+    observer = json.loads((work / "resume-observers.json").read_bytes())
+    receipt = json.loads((work / "domain-rebind.json").read_bytes())
+    variables = work / "terraform/staging/w0.tfvars.json"
+    expected = {
+        "status": "verified",
+        "parent_plan_sha256": plan["plan_sha256"],
+        "run_id": plan["inputs"]["run_id"],
+        "interrupted_result_sha256": digest(prior[0]),
+        "api_origin": "https://api.semafore.app",
+        "console_origin": "https://console.semafore.app",
+        "worker_origin": "https://api.semafore.app:8443",
+        "turn_hostname": f"{plan['inputs']['run_id']}.turn.semafore.app",
+        "working_tfvars_sha256": digest(variables),
+    }
+    active_variables = json.loads(variables.read_bytes())
+    frozen_variables = plan["inputs"]["terraform"]
+    migrated = {
+        "api_hostname": "api.semafore.app",
+        "console_hostname": "console.semafore.app",
+        "turn_hostname": "turn.semafore.app",
+        "public_zone_id": "Z06024132R0KMFOQNJFVG",
+    }
+    if (
+        any(receipt.get(k) != v for k, v in expected.items())
+        or active_variables != {**frozen_variables, **migrated}
+        or previous.get("run_id") != expected["run_id"]
+        or previous.get("plan_sha256") != expected["parent_plan_sha256"]
+        or previous.get("status") != "interrupted"
+        or not previous.get("teardown", {}).get("kept")
+        or previous.get("stages")
+        or previous.get("workloads")
+        or observer.get("source_sha256") != digest(source)
+        or observer.get("plan_sha256") != expected["parent_plan_sha256"]
+    ):
+        raise ValueError("domain continuation needs a verified rebind of the same pre-load run")
+
+
 def retained_upload_cases(work, plan):
     """Select only timed-out uploads with no deployment or recorded serving attempt."""
     attempts = sorted(work.glob("result-resumed-*.json"))
@@ -804,6 +943,8 @@ def attach(
     registry=None,
     preserve_proofs=False,
     deadline_limit=None,
+    setup_budget_s=None,
+    rebound_domain=False,
 ):
     """Pick up the run already up: its outputs, its deadline and the operator's address.
 
@@ -828,8 +969,22 @@ def attach(
     if deadline_limit:
         deadline = min(deadline, deadline_limit)
     runner.deadline = time.monotonic() + (deadline - datetime.now(UTC)).total_seconds()
+    if setup_budget_s is not None:
+        runner.deadline = min(runner.deadline, time.monotonic() + setup_budget_s)
     runner.check_clock()
     runner.outputs = {k: v["value"] for k, v in json.loads(runner.tf("output", "-json")).items()}
+    if rebound_domain:
+        receipt = json.loads((runner.work / "domain-rebind.json").read_bytes())
+        control = runner.outputs["control_settings"]
+        if (
+            receipt["api_origin"] != control["api_origin"]
+            or receipt["console_origin"] != control["console_origin"]
+            or receipt["worker_origin"] != control["nebius_worker_origin"]
+            or receipt["turn_hostname"] != runner.outputs["relay_settings"]["hostname"]
+        ):
+            raise ValueError("retained stack outputs differ from the verified domain receipt")
+        runner.origin = staging.origin = control["api_origin"]
+        runner.console_origin = staging.console_origin = control["console_origin"]
     # Waiting for the network also moves the operator rules to a new public address.
     wait_until_online(
         staging.online, seconds_left=staging.seconds_left, log=suite_log, hint=aws_hint

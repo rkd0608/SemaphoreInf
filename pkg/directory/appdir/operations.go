@@ -114,13 +114,31 @@ func (s *Store) OrgAppLogs(ctx context.Context, token, org, app string) ([]Repli
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-SELECT r.replica_id,r.state,l.tail,l.updated_at
-FROM app_replica_logs l JOIN app_replicas r USING (replica_id)
-JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
-JOIN app_org_app_output o ON o.org_id=v.org_id AND o.app=v.app
-WHERE v.org_id=$1 AND r.app=$2 AND v.created_at>=`+incarnationStart("$1", "$2")+`
-  AND l.updated_at >= now() - make_interval(hours => o.retention_hours)
-ORDER BY l.updated_at DESC,r.replica_id LIMIT 20`, org, app)
+WITH tails AS (
+	SELECT r.replica_id, r.state, l.tail, l.updated_at
+	FROM app_replica_logs l JOIN app_replicas r USING (replica_id)
+	JOIN app_org_revisions v ON v.revision_id=r.org_revision_id AND v.app=r.app
+	WHERE v.org_id=$1 AND r.app=$2 AND v.created_at>=`+incarnationStart("$1", "$2")+`
+	  AND l.updated_at >= now() - interval '30 days'
+	ORDER BY l.updated_at DESC, r.replica_id LIMIT 20
+), batches AS (
+	SELECT b.replica_id, b.incarnation, b.lines, b.dropped, b.created_at
+	FROM app_log_batches b JOIN app_org_revisions v ON v.revision_id=b.revision
+	WHERE b.org_id=$1 AND b.app=$2 AND v.org_id=$1 AND v.app=$2
+	  AND v.created_at>=`+incarnationStart("$1", "$2")+`
+	  AND b.created_at >= now() - interval '30 days'
+	  AND (b.incarnation LIKE 'platform:%' OR NOT EXISTS
+	      (SELECT 1 FROM tails t WHERE t.replica_id=b.replica_id AND t.updated_at>=b.created_at))
+	ORDER BY b.created_at DESC, b.batch_id DESC LIMIT 20
+)
+SELECT replica_id, state, tail, updated_at FROM tails
+UNION ALL
+SELECT b.replica_id, CASE WHEN b.incarnation LIKE 'platform:%' THEN 'platform' ELSE 'output' END,
+       COALESCE((SELECT string_agg(line->>'text', E'\n' ORDER BY n)
+           FROM jsonb_array_elements(b.lines) WITH ORDINALITY AS l(line,n)), '') ||
+       CASE WHEN b.dropped > 0 THEN format(E'\n[%s lines dropped]', b.dropped) ELSE '' END, b.created_at
+FROM batches b
+ORDER BY updated_at DESC, replica_id`, org, app)
 		if err != nil {
 			return err
 		}

@@ -19,7 +19,6 @@ const TABS = [
   { to: "logs", label: "Logs" },
   { to: "diagnostics", label: "Diagnostics" },
   { to: "test", label: "Test" },
-  { to: "settings", label: "Settings" },
 ] as const;
 
 export function AppLayout() {

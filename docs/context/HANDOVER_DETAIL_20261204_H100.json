@@ -1,0 +1,696 @@
+{
+  "schema_version": 1,
+  "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
+  "status": "2026-12-03 ET: Plan 29 M1 now has a verified local supplied-digest operation API for artifact-free CPU WebSocket apps. PostgreSQL 17.11 and real loopback gateway traffic verified durable retries after API replacement, concurrent duplicate submission, unchanged busy readiness, cancellation, supersession, service-key revocation, exact-revision promotion and session pinning. The fixture supplies readiness and checks the image pin on the directory claim. ADR-124 now selects M2 remote build execution with one disposable Linux VM per attempt and an external trusted OCI publisher, bounded source/log/storage contracts and access reservations for safe retirement. The source slice is implemented with image snapshot CLI preview/archive and verified extraction. Focused source and command tests passed with the race detector. The local API now registers source before revision creation and reserves its target. Registry issuance persists access before calling the issuer, and retirement waits for expiry. PostgreSQL race tests cover registration/replay, cancellation, conflicting creation, revocation, quota and retirement through unknown issuance. Verified local source upload now uses expiring one-use grants and private persistent storage. Real HTTP and PG race checks verified exact bytes, corrupt/foreign/replayed/expired grant refusal, restart readback, cancellation during receipt and retention cleanup. Verified source now queues an executor job with operator claim/renew/stop routes. Claims verify the exact retained tree; lease loss retains the org slot and source until stop confirmation. Local PG/HTTP/race checks pass. Durable launch intent and an optional trusted-adapter reconciliation route now inspect and stop the same attempt after lost responses. PostgreSQL/HTTP/race checks recover one real trusted fixture process after a lost start reply and verify interruption after launch admission. A trusted local supervisor now verifies single-image OCI exports, records the publication and registry access against the same parent and attempt, recovers exact registry readback and hands the digest-pinned image to the existing initial/staged revision transactions. PostgreSQL 17.11 and loopback registry race checks cover interrupted readback, conflicting tags, publication access expiry after cancellation and exact image handoff. The compiled build-worker guest ran BuildKit v0.30.0 on the exact retained tree and fed its real OCI export through loopback registry publication into the original revision. The local test used the existing Docker Desktop daemon. Nine Plan 29 implementation blocks have local evidence. The first EC2 build VM lifecycle adapter and durable dispatch journal passed simulated EC2 and local PostgreSQL race tests. They prevent an unsent create after stop and keep an ambiguous dispatch or leftover scratch unresolved. The local attempt data plane served the exact source archive, accepted one digest-bound export from the real BuildKit guest fixture and recovered publication on the original parent after API replacement. Cross-purpose, corrupt, replayed and cancelled uploads were refused. The pinned disposable rootless EC2 guest, hosted grant delivery/egress and live destruction remain unqualified. The M3 operator route now reuses the exact completed preparation receipt on unchanged deploy, verified with local PostgreSQL, placement regressions and the staging operator script. Plan 29 has seven closeout deliverables, six deployment tasks and one D1\u2013D5 design review. SDK implementation remains deferred. The original CPU pilot and HTTP/private-delivery follow-ups completed; the 18-workload original-matrix-01 rerun finished with 15 complete and three failed workloads. Analysis is in docs/verification/semafore-pilot-20261202.md and dist/semafore-pilot-20261202/work-2/result.json. The user reported the pilot stack torn down; saved teardown records 147 Terraform resources destroyed on 2026-12-03 01:09Z. Landing and installer hosting remain separate. Both local booking preview jobs are settled. The compiled guest transfer mode now consumes a private stdin grant, fetches and verifies source, builds with real local BuildKit, uploads output and returns a matching receipt. Local race tests verified publication after API replacement, credential absence from guest logs/receipts, redirect and incomplete-trailer refusal and scratch cleanup. A guest image provisioning recipe now installs binary pins, rootless BuildKit service limits and the one-attempt stdin runner. Shell syntax passed. The recipe has not run on Linux or produced a booted AMI. 2026-12-03 ET: The CLI developer experience proposal is saved and linked from Plan 29. It covers the Reactor journey, current behavior, the required CLI integration, compatibility and the existing seven exit conditions. The proposed starter default is staging. Legacy target mapping and the qualified remote-default rollout need review. This was documentation-only. All implementation, hosted work and the separate D1\u2013D5 review remain pending under their existing scope and authorization. 2026-12-03 ET: User prioritized a paid GPU pilot rerun and one realtime video/world model before CLI or Plan 28 development. Verified the six Phase 2b GPU receipts and both frozen plans, and the later pilot candidate pack at 50b373f. Nebius reported low on-demand L40S availability and high H100 availability in Stockholm. User approved deletion of older unneeded images. Two dependency-checked archived R7/R8 L40S images were deleted, and quota readback is 3/5. Two exact H100 bake plans passed offline validation. Matrix-Game 2.0 source and public weight metadata are pinned. The original pilot evidence records these checks and 21 passing local tests. No paid bakes or new GPU benchmarks have run. The user questioned rebuilding Phase 2b and whether H100 is necessary. Reuse the measured Phase 2b L40S baseline and test the later release. The exact current L40S bake validates offline. All eight Stockholm single-L40S presets showed LOW on demand with no available count. No H100 bake was approved or launched. On 2026-12-03 ET the user requested one existing pilot record for Plan 25\u201328 and world-model evidence, then explicitly directed preparation only. Added native receipt import and metrics to existing campaign/closeout code. 93 focused local tests passed, and archived CPU replay preserved failures and reconciled usage/release for 17 of 18 rows. The CPU and L40S packs share runtime bytes at 3990be9, with all 13 and 43 artifact/manifest hashes verified. Its exact L40S bake validates offline. AWS MCP denied read-only quota/orderability checks due to invalid or expired credentials. Automatic approval review did not execute the requested Nebius refresh because its usage limit was reached. No paid or hosted workload ran. 2026-12-03 ET: The existing pilot report now specifies a BYOM voice design-partner test for bounded overflow and first playable output, alongside the matched Matrix-Game test. Customer reports are design signals. The current capacity runner is Echo-only and the existing Speaches fixture measures transcription. Both media workloads still need pinned packages and output-aware clients. No workload ran for this preparation. 2026-12-03 ET: Pilot Dispatch is prepared as a one-slot CPU WebSocket fixture with two stateful PCM turns and a 29-offer overflow replay. The macOS arm64 client, Linux amd64 image build context and loopback/PostgreSQL test binary compiled. PostgreSQL setup hit a sandbox shared-memory denial, and automatic approval review declined runtime retry under the execution hold. Both local jobs settled. No fixture replay, image build or hosted pilot ran for this preparation. 2026-12-03 ET: App logging now defaults on in source, with no per-app setting and fixed 30-day service retention. Revision-bound worker allocation and replica lifecycle codes share the resumable log feed with eligible app output. Console and CLI follow use an hour of replay and the API acknowledges connection immediately. Go package test binaries and the console typecheck passed. Automatic approval review declined the disposable PostgreSQL logging regression under the runtime hold. No logs deployment or pilot ran. 2026-12-03 ET: User authorized local end-to-end pilot testing and paid-run preparation. Pilot Dispatch was built as a verified Linux amd64 OCI image. Direct and managed Docker overflow checks accounted for all 29 offers per arm. Managed served three on distinct generations and settled all three, with one caller cancellation and 25 explicit refusals. The two inter-session Docker recycles completed. Paired local PostgreSQL/loopback concurrency at 1, 2, 4 and 8 served all 30 offers per arm inside budget with no overlapping claims. Default-on log, SSE and CLI regressions passed, and the console built with 137 local tests passing. The new Linux platform binary compiled with its console after a task-owned cache cleanup. Paid trace/spec inputs and source hashes are in the original pilot. AWS MCP still rejects RDS preflight due to invalid or expired credentials. The fresh Stockholm L40S advisor showed three available at low likelihood for the exact historical preset, below the four-GPU full comparison. Local jobs settled; no cloud workload ran. 2026-12-03 ET: User requested the L40S pilot run with two GPUs available and confirmed co-located region in discussion. Prepared the Stockholm two-L40S Phase 2 lane draft, with one raw vLLM worker and one managed worker after a sequential candidate bake. AWS MCP still reports invalid or expired credentials for Stockholm RDS preflight. No resources launched. 2026-12-03 ET: User requests the full comparison. AWS login refreshed the local w0-console profile and STS verified identity; AWS MCP still reports invalid or expired credentials. Nebius Stockholm historical L40S advisory reports available=2 and AVAILABILITY_LEVEL_LOW. The exact Plan 28 comparison requires two managed GPUs and two direct controls. The four-GPU draft is recorded; no paid workload launched. 2026-12-04 ET: User selected H100 for the full Stockholm pilot. Refreshed exact preset advice showed eight advisory H100s at high availability on each returned fabric. Raw Echo/vLLM freeze supports H100 and vLLM checks bake GPU matches; 34 focused local tests passed. A one-H100 bake proposal using release 3990be9 validated offline. AWS MCP still rejects Stockholm RDS checks with expired or invalid credentials. Automatic review declined a third-party operator IP lookup; the previous /32 needs confirmation before the exact bake is approved. No resources allocated. 2026-12-04 ET: User instructed to proceed with the pilot as described. The exact H100 fixture specs for Echo, Speaches and vLLM passed the compiled CLI validator. AWS MCP still rejected Stockholm RDS preflight with expired or invalid credentials. Operator SSH IPv4 /32 is still unconfirmed after automatic review denied the third-party lookup. No paid allocation started. 2026-12-04 ET: User approved verification of the operator SSH address. Current IPv4 matches the frozen H100 bake /32. Local AWS w0-console passed STS while the default credential chain returned InvalidClientTokenId. The AWS MCP SigV4 proxy had no selected profile. Configured only its AWS_PROFILE to w0-console. A fresh instance of that proxy passed Stockholm RDS DescribeOrderableDBInstanceOptions for db.m6i.large and returned six PostgreSQL 17 Multi-AZ versions with no next page. The existing chat connector still rejects credentials until reconnected. No paid resources were created. 2026-12-04 ET: User selected the Codex terminal. Bake launcher claimed the first plan but failed before registration or Nebius calls because Python lacked cryptography. Verified an existing Python can generate the required ephemeral key; created a fresh offline-validated run ID with the same runtime, hardware, duration and operator CIDR. 2026-12-04 ET: Launched the approved single Stockholm H100 worker-image bake from the Codex terminal. The harness registered the active job and the launcher recorded the VM allocation and reached provisioning. The four-GPU benchmark awaits the terminal bake receipt and a reviewed exact hosted freeze. 2026-12-04 ET: H100 provisioning failed because the pinned local h100.json was uploaded with its local filename and the remote installer expected gpu-profile.json. The bake independently verified all scoped cleanup and settled. Fixed the remote upload target, passed 13 local bake tests and validated a fresh one-attempt plan offline. The full H100 benchmark did not start. 2026-12-04 ET: User explicitly approved the corrected one-attempt bake and requested visible macOS Terminal. Opened a native Terminal window and launched the approved freeze in the foreground. The runner consumed its approval, registered the active job and created the run-scoped security group. The retry receipt recorded the H100 builder allocation and the SSH host entry confirmed the launcher reached the guest. 2026-12-04 ET: The macOS Terminal retry passed the real Stockholm H100 bake. The preflight matched host and container GPU UUIDs, the frozen agent and profile digests, and the retained output image computeimage-e00nzn13nf7sve9msd. Temporary resource cleanup passed with no remaining labelled resources and the harness settled. 2026-12-04 ET: User explicitly approved the Stockholm up-to-four-H100 comparison and requested macOS Terminal. The native Terminal launcher passed AWS identity, quota and regional topology, the retained H100 worker image, and three fixture image proofs. It re-used the qualified 3990be9 release and verified 21 original source blobs against that commit to preserve local log changes. The first two launcher calls stopped before any resource allocation (older local AWS CLI path, then Python TLS verification). The corrected launcher passed the same gates and registered the direct Echo control; direct vLLM and managed comparison follow. Both direct H100 controls passed, including pinned vLLM weights and stream smoke. The exact four-H100 comparison freeze validated and consumed its approval. The managed run registered and began applying AWS infrastructure from macOS Terminal. No benchmark results yet. 2026-12-04 ET: User directed to prepare real voice and live world-model workloads and hold execution until after the current H100 comparison. Appointment Voice local booking/access/grant/WebSocket simulation passed again, two synthetic 24-kHz calls were generated and verified, and PersonaPlex model revision and file digests were pinned. Current gated weights authentication returned HTTP 401. Matrix-Game pinned source and public weight metadata were checked, and an original starting image and same-seed action/neutral trace were pinned. The live WebSocket adapter, media clients and direct GPU smoke remain open. No new hosted resources were launched. 2026-12-04 11:41 ET: All AWS service roles booted by 10:51 ET. The foreground staging Python was still alive but had blocked for about 50 minutes in the local Prometheus setup command docker rm -f. A separate bounded Docker engine version probe timed out. The 2,400-second frozen setup budget elapsed; no in-region client or benchmark result exists. The registered AWS stack and both direct control runs are unresolved. This check made no cloud or process changes. 2026-12-04 ET: User explicitly kept Codex ownership to finish the run and requested adding media if feasible. The original Docker stall was interrupted gracefully after targeting the stuck local Docker children. Docker Desktop restart and CLI health probes timed out. Added bounded Docker commands, verified native Prometheus 3.5.0 smoke with four local roles, and required complete measurements. Ninety-three focused tests passed. Both direct H100s passed pinned TLS before the retained restart. The restart was interrupted before client startup after the user corrected the retired staging hostname. Verified current Route 53 semafore.app public zone. Corrected config and Terraform plan review preserve compute, network, and RDS; DNS/certificates and service/worker endpoints still need apply and verification. 2026-12-04 ET: User asked to run the corrected domain and then to transfer to a fresh Codex chat and let it run. Started the Mac Terminal migration behind a live allowlist. The pre-apply check refused unreviewed replacement of module.turn.aws_eip_association.relay on instance_id. Terraform refresh added provider readback drift. No apply-start receipt was written and no endpoint change occurred. Process inspection confirmed no Stockholm runner or Terraform process remains. Existing retained AWS stack and direct Echo/vLLM H100 controls stay registered, marked cleanup-only for manual writer transfer. The Terraform edge source and retained copy now create the new ACM certificate before destroying the old one.",
+  "blocker": "M2 still needs the pinned rootless build AMI, private delivery of attempt grants to the EC2 guest, external network enforcement, immutable hosted publication tags, hosted export retention and replayable logs. The local attempt-scoped transfer and publication contract has real BuildKit/loopback evidence. EC2 lifecycle code and the durable dispatch fence passed offline fixtures. An EC2 allocation or cost action requires fresh exact launch approval. Local source ingestion, executor leases, start/inspect/stop and verified publication/handoff are exercised with trusted fixtures. The guest command produced real BuildKit output through the shared local Docker Desktop daemon; the VM-level isolation, network boundary and hosted orchestration remain open. The default CLI API has no executor binding. M3 exact unchanged preparation is verified locally. The hosted delivery cohort and M4 CLI integration remain open. SDK implementation stays deferred. The first allocated H100 bake failed and was cleaned up. The corrected Stockholm H100 bake passed and its image is retained. The approved four-H100 comparison is running from macOS Terminal. Both direct controls are healthy and managed setup is in progress. The active H100 comparison is stalled in the Mac Docker engine during local Prometheus startup, before the benchmark client. Its setup budget has elapsed. The retained comparison is stopped before load. Its frozen plan used api.staging.tryproxima.xyz. Corrected semafore.app configuration and same-stack plan-only review are available. No DNS/certificate change was applied. Refreshed domain plan unexpectedly replaces the TURN Elastic IP association on instance_id; allowlist correctly stopped before apply.",
+  "next_steps": [
+    "Claim manual packet and reconcile ownership and actual inventory of the three retained registrations. Continue the user-approved live Stockholm comparison on semafore.app in native macOS Terminal. Diagnose module.turn.aws_eip_association.relay instance_id refresh/replacement, compare with existing retained provisioning preserve-relay handling, and verify plan permits only reviewed domain operations. Endpoint rebind includes role OIDC origins, worker catalog control URL, and TURN cert. Preserve credentials, role and GPU identities; one attempt and full Prometheus coverage required. Use the final receipts and do not confuse direct health smokes with measured load.",
+    "Keep PersonaPlex Appointment Voice and Matrix-Game 2.0 on preparation hold while the current comparison runs. Voice needs working gated access, a published digest and an output-aware replay. Matrix-Game needs a live WebSocket runtime/client. Both need a direct GPU smoke before matched validation. Preparation input record: dist/semafore-pilot-20261202/work-2/pilot-attempts/voice-world-prep-20261204/inputs.json.",
+    "Local Pilot Dispatch overflow, matched concurrency and worker logs passed. Use the existing pilot's hashed OCI image, Linux candidate and paid CPU draft with 1/2/4/8 slots. Refresh AWS read access, confirm an exact target topology and image publication route, finish the signed native run inputs, and request fresh exact paid approval. Full GPU windows require a refreshed capacity decision, and Matrix-Game and real-model smoke remain separate. Keep the results in the original pilot.",
+    "The requested plan-only handover is complete. Review docs/plan/29-cli-developer-experience.md with the user when requested. Wait for user direction before any CLI or platform implementation or resuming builder work. Remaining entries retain future sequencing only and grant no cloud launch authorization.",
+    "Build and boot the single Linux amd64 guest recipe in infra/build-ami using an exact pinned base and binary manifest. Prove a rootless RUN under the process sandbox, private delivery of the attempt grant, external egress policy and confirmed EC2 destruction. The guest source/build/upload command already passed locally. Prepare an exact reviewed paid launch proposal and obtain fresh explicit approval before resource creation. Keep the seven Plan 29 closeout deliverables fixed.",
+    "Review docs/plan/29-agent-runtime-contract.md for the D1\u2013D5 workflows, runtime semantics, mock-action proof and TypeScript/Python interface sketches. Preserve the SDK implementation deferral and the appointment app and sema dev exclusions.",
+    "Carry the verified unchanged-preparation correction into the selected hosted image/weight delivery cohort. Record first, resumed, unchanged, one-file-change and fresh-worker copy reuse; qualify one real model bundle. Follow the seven Plan 29 closeout deliverables and admit fixes tied to their selected path or acceptance criteria.",
+    "Preserve the completed CPU evidence in the single original pilot result and report. Original-matrix-01 had 15 complete/3 failed: tenant helper name conflict, team archive helper name conflict despite passed role/key/quota checks, and RDS failover reconciliation with one unattributed zero-minute replica_lost record. CPU replacement readiness was 141.9 seconds; no equivalent full GPU worker-loss measurement was found.",
+    "Keep Phase 2 and both Phase 2b GPU arms as historical evidence, separate from the locally rebuilt current L40S candidate. Any future GPU/private/non-burstable-RDS proof needs a fresh exact source freeze, reviewed diff/delta, topology, bounds and explicit launch approval. Never silently rewrite an old frozen plan or create a second top-level pilot record.",
+    "Preserve all dirty/untracked source and documentation, the root sema-app binary and hook backup. Do not create a worktree, broadly stage/reset, or change hook trust. Old live-stack commands, sign-in endpoints and hot-swap details in earlier packets are historical after teardown."
+  ],
+  "constraints": [
+    "User 2026-12-03: defer SDK implementation. Thoroughly design it as the public interface to the proposed agent runtime, including continuous perception, fast/slow reasoning coordination and authorized actions. Plan remote builds, image/weight management and rollout without appointment application or sema dev scope.",
+    "User 2026-12-02: the product name is Semafore (not Semaphore/SemaphoreInf) and the public domain is semafore.app (never .dev). The console now serves the public landing page (signed-out / and /welcome), /login and /signup (hosted OIDC via /v1/auth/login), and first-run organization creation (POST /v1/orgs). Landing benchmark figures, example per-minute rates, get.semafore.app install host and sales@semafore.app are placeholders to confirm before launch. Design mockups: console/mockups/semafore/.",
+    "Sign-in uses Auth0 (2026-12-02): GET /v1/auth/providers lists SEMA_OIDC_CONNECTIONS keys; /v1/auth/login accepts provider, intent=signup and an email login_hint and sends Auth0 connection, screen_hint and login_hint. Console shows Google, GitHub and email-code options. infra/terraform/auth0 (unapplied, unvalidated against the provider) defines the client and connections; staging takes optional oidc_connections. Org creation stays pilot-gated.",
+    "DNS and hosts (2026-12-02): Route53 zone semafore.app Z06024132R0KMFOQNJFVG (infra/terraform/dns, local state, prevent_destroy), delegated from GoDaddy and verified. User chose three hosts: semafore.app = landing only (CloudFront in infra/terraform/dns/site.tf, content from console host, www 301 to apex, /v1 308 to console; APPLIED 2026-12-02 with user approval: CloudFront E1716G08J2Z37P, ACM cert, alias records); console.semafore.app = sign-in, cookie, OIDC callback, console (SEMA_PUBLIC_ORIGIN); api.semafore.app = CLI/API, tokens only (SEMA_API_ORIGIN; pkg/webconsole SplitHosts 308s console pages and /v1/auth/login|callback to console). One process and balancer serve console+api for the pilot. CLI maps api.* to console.* for links and device approval. turn.semafore.app for TURN. Staging Terraform takes console_hostname (cert SAN, public A record, control_settings.console_origin); freeze/boot/bootstrap/suite carry it. Pilot pack dist/semafore-split-20261202 (11 hashes verified); pilot freeze dist/semafore-pilot-20261202/plan.json packet 84cf3b15\u2026, run s5-20261202-1923-165c. Dev Auth0 client needs callback https://console.semafore.app/v1/auth/callback before sign-in works. Agreed direction: persistent pilot-shaped env, cloud runner and bench clients, 3-customer simulation, soak, published report.",
+    "User 2026-11-27: NEVER tear down automatically. Bench stacks are launched kept-alive (suite --keep at any outcome); iterate with bench_launch.py --rerun --approve-costs on the live stack; tear down (bench_launch.py --teardown, raw_container.py --teardown-only) ONLY when the user says so. Terraform changes are not applied by --rerun (attach does not re-apply).",
+    "Handover 2026-11-26 (operator): the agent stopped iterating and handed the Phase 1 offline blocker to a successor; do not blindly re-run.",
+    "The H100 switch is a user decision (2026-11-26): L40S on-demand stock in eu-north1 is 0/8 (two NotEnoughResources schedule timeouts). Same-GPU on both arms preserves the fairness rule. Do not switch back without checking live capacity advice.",
+    "The envelope/allowance never gate a run (user 2026-11-25/26): claim() no longer caps envelope or allowance; explicit per-run operator approval is the only cost gate.",
+    "Credentials: ~/.sema-bench.env (user-held, mode 600, outside the repo) + the AWS bridge (aws login --profile w0-console). Source into launcher commands only; never print, copy, commit or move them into the repo. An in-repo env file is forbidden.",
+    "Reviewer pass on the exact running diff + an explicit delta list vs the last proven run, BEFORE any paid launch. One attempt per diagnosis. Never edit a pinned source after freezing (archive the plan, re-freeze). Never add manual active_resources entries (the suite registers itself). Chain launch steps with && only.",
+    "The prior R7/R8 evidence index was pruned from this live list for size; the full history is preserved in immutable handovers 0a0a7a8f9a430d04c6bf314f, 36e98f90823994cbf3da7c84 and this session's packets.",
+    "Launch long paid runners (bake, raw container) detached (Python subprocess start_new_session=True + PID file + kill -0 waiter): a session ending killed bake attempt a. macOS has no setsid; nohup does not help (runners trap SIGHUP).",
+    "User 2026-11-27: run each paid/stack step in a Claude Terminal-panel tab so the user can watch it (it also gives the suite its TTY). Keep the Mac awake: the artifact upload runs from the Mac (~22 min per deploy); sleep killed one upload.",
+    "The operator Mac's network once SNI-filtered *.tryproxima.xyz (TLS answered with 0xff bytes); symptom 'API answered in plain text / RECORD_LAYER_FAILURE'. Check with openssl s_client -servername before suspecting AWS.",
+    "Asset pack built-source provenance: hold the pack's pinned sources (dist/bench-phase2-20261127/hold-sources.sh hold) for any freeze/run/rerun, restore after; never edit pins.",
+    "User 2026-11-27: the platform must stay modality-agnostic - realtime voice, interactive world models, later robotics control. No payload reading or modality switches in platform code; benchmarks cover traffic shapes (conversational, generative stream, control loop), not just voice (plan 24 section 7).",
+    "User 2026-11-28: MVP order is Plan 26 section 0 (M1 developer journey first, then M2 reliability, M3 security, M4 time to live endpoint, M5 real model). Make onboarding as simple as Reactor and Modal: one-line install, few commands, sensible defaults, no flags, one deploy that builds, pushes, uploads and waits.",
+    "User 2026-11-28: the user is the stand-in tester for the journey (J7). A stand-in run finds rough edges but is not independent evidence; BASE-04 and REL-06 stay open until someone who did not build the platform runs it (J9).",
+    "User 2026-11-28: ADR-118 (platform-run registry) accepted. Builds go into per-app ECR repositories with short-lived push credentials; the deploy-time cross-organization repository check is a required safety property.",
+    "User 2026-11-29: optimize deployment/recycle generally across engines and modalities, support public sources and private/local weights, measure cost versus waiting before default changes. Delivery/caching/cleanup/warm-capacity tuning precede separate checkpoint/reset research. Plan a combined paid campaign for the accumulated changes.",
+    "User 2026-11-29 superseded the earlier uncommitted preference: commit and push the accumulated source/documentation work and update main to the latest revision.",
+    "User 2026-12-01 in Codex chat 01a22f68-c00f-7fe0-8181-e4d363c214b6: \"Approve this and later verified pushes\" in response to pushing 2bb4616 and later commits from this same local qualification work, after their checks pass, to checkpoint/2026-11-08-black-box-platform and main. This authorizes Git publication within that scope; the distinct paid/hosted launch, teardown and Q-009 approval gates still apply.",
+    "User 2026-12-01 in this chat: does not need pre-run pricing. Current price collection and the cost estimate are waived as launch prerequisites. Continue the executable Plan 28 workload and bounded runtime freeze; missing costs keep cost-per-successful-minute qualification open. Fresh concrete paid launch authorization and resource ownership/retention requirements still apply.",
+    "User 2026-12-01: do not run the stack on a cloud machine; continue CPU rehearsals on the user localstack. No cloud runtime was launched.",
+    "User explicitly requested manual takeover in a new local chat using GPT-6.1 Sol with medium reasoning, 2026-12-01 ET. Continue the next local combined-campaign preparation slice; preserve dirty root binary and hook backup. No Codex cloud execution.",
+    "User 2026-12-01 explicitly selected Implement every remaining case for the paid campaign, including LISTEN/NOTIFY and private-worker hardening. Finish implementation/preparation; paid-only proofs remain unverified until executed. Live IAM changes retain concrete review/approval gate.",
+    "semafore.app (and www, 301 to apex) serves only the landing page from private S3 bucket semafore-site-014498623375 via CloudFront E1716G08J2Z37P (infra/terraform/dns/site.tf, publish with deploy-site.sh); /v1 and every non-landing path go to console.semafore.app. Live and verified 2026-12-02.",
+    "get.semafore.app serves the CLI installer (curl -fsSL https://get.semafore.app/install | bash) and releases from the site bucket's get/ prefix via the same CloudFront distribution; v0.1.0 (download origin get.semafore.app, default API api.semafore.app) published 2026-12-02 with infra/terraform/dns/publish-cli.sh and installed end to end on Linux arm64 and macOS arm64.",
+    "User 2026-12-03 latest instruction: successor plans CLI developer experience only. Keep it as a plan; no CLI or platform implementation during that task."
+  ],
+  "environment": {
+    "validation_python": "infra/validation/.venv/bin/python",
+    "model": "openbmb/MiniCPM-o-4_5",
+    "model_revision": "eb4141de24550a3a1a4082f718be58f46b761728",
+    "app_entry_linux_amd64_binary": "/tmp/sema-app-b5-amd64",
+    "lint_and_toolchain": "Go 1.27.4. Rebuilt golangci-lint 2.15 in /private/tmp/sema-r6-tools/golangci-lint; installed older-built binary panics. Use race tests without coverage; no measured coverage claimed.",
+    "bench_env_file": "~/.sema-bench.env (user-held, mode 600): exports AWS_PROFILE=w0-console, SEMA_LOCAL_AUTH0_SUBJECT (MUST be single-quoted - the auth0| pipe breaks unquoted exports) and SEMA_AUTH0_CLIENT_SECRET. Source it inside launcher commands only; never print, copy or commit it. The suite pops the secret from the env (no prompt).",
+    "plan29_m1_test_attempts": {
+      "a": "Sandbox denied PostgreSQL shared memory allocation; no database started, job settled.",
+      "b": "Four regressions passed; managed fixture reached initial serving and then lacked existing rollback migration during candidate staging. Database and job settled. Fixture migration list corrected before c.",
+      "c": "The focused PostgreSQL/WebSocket test and four regressions passed; database stopped and job settled. Final concurrent-submission and manual-commit readback improvements are being verified with the race detector.",
+      "d": "Race-detector run passed for managed deployment and four regressions. Database stopped and job settled. The final run also verifies rejection of unsupported transports.",
+      "e": "Final PG17.11 race run passed managed WebSocket deployment and four regressions, including transport refusal and concurrent submit readback. Separate package race runs passed without PG opt-in. Database and socket stopped; job settled."
+    },
+    "plan29_m1_verification": {
+      "fixture": "pkg/appapi/managed_deployments_test.go#TestPgManagedDeploymentLifecycle",
+      "focused_log": "/private/tmp/sema-plan29-m1.IfW3Cz/go-test.log",
+      "focused_sha256": "f4f91636b37dc1f101dc6cabcdbb026ad737958687ce4e292498cd295528efbb",
+      "packages_log": "/private/tmp/sema-plan29-m1.IfW3Cz/go-test-packages.log",
+      "packages_sha256": "64f76c988ea774888109c6c84e2e08e7ddbc1cdf7537770097216b6cddd3d734",
+      "boundary": "Controlled readiness and real loopback WebSocket traffic; pinned image identity checked on claim. No OCI or hosted execution qualification."
+    },
+    "plan29_m2_decision": {
+      "path": "docs/adr/0124-remote-build-execution.md",
+      "status": "Agent-selected implementation direction during authorized continuation, not hosted qualification.",
+      "boundary": "Provider-neutral disposable Linux VM and rootless BuildKit with separate OCI publisher. Initial public-dependency, no-secret, cold profile. Implementation pending.",
+      "sources": [
+        "https://github.com/moby/buildkit/blob/master/docs/rootless.md",
+        "https://github.com/moby/buildkit/blob/master/README.md",
+        "https://github.com/opencontainers/image-spec/blob/main/image-layout.md"
+      ]
+    },
+    "plan29_source_snapshot": {
+      "command": "sema-app image snapshot --context . [--file Dockerfile] [--archive /path/to/new.tar]",
+      "log": "/private/tmp/plan29-source-final.log",
+      "log_sha256": "8dbf49680292fbd098da0efd0ad7e3afe592ddc33c70f5a973fb5b53722235ac",
+      "verification": "Focused Go race tests for buildsource, image snapshot, normal command dispatch, ignore and exclusion rules, unsafe paths/links, deterministic capture, corrupt archives and cleanup passed.",
+      "source_hashes": {
+        "cmd/sema-app/cli.go": "623e0e57dc0750a1112d6f1d2d247353382785a41ffae2e8eb03b284ac84ea90",
+        "cmd/sema-app/image.go": "77b9bf6b08c58322aa9f6406a9c00ac16afb3a03798cec72703078f8113d5a37",
+        "cmd/sema-app/image_snapshot.go": "01d80edb580a31806d7e08e61f56734ba9412e04e1b4c6a3cd0426e64d33fa36",
+        "cmd/sema-app/image_snapshot_test.go": "bf5dc4a612d7804ca6ba1e884502bb76879b20a0921fa9591f3895eca6f69664",
+        "go.mod": "09fdb1d0a58e9361cf3c627615b20d0ac6ec4865d4b978e82e72089a7b93c40c",
+        "go.sum": "7f1ed818848ebd5a31d0392d87ef7b41048a4bf2d45e7ee461ebf8eab2a7ad70",
+        "pkg/buildsource/manifest.go": "f4a67f60f13570729eaeebe920810d98a8d5fb28626014f0f5f5f5ae4e0b572f",
+        "pkg/buildsource/open_other.go": "57909db246d4ecce4144d283c91c6d6ed4d4ba2c3ffa8c9ec07c5aa3be35df94",
+        "pkg/buildsource/open_unix.go": "9f3db4c7fd4b06d417ae1f63a5f961cac425c25545b50ee53d1e1639e609121f",
+        "pkg/buildsource/snapshot.go": "efe99f32f7a43dc5e7b05d883b8bd7f229f8add2dcc617b54ffc8317374ad207",
+        "pkg/buildsource/snapshot_test.go": "cb4e9b9b2bfbfcbee5b473df0814cc473ac635cad09262f9ea2c40557cea8754"
+      }
+    },
+    "plan29_source_intents": {
+      "log": "/private/tmp/sema-plan29-source-intent.Rd9Az3/test.log",
+      "log_sha256": "172250edfce6b26fcff759cc42ce6f439095af3b1aeea5cbb9b4e9639b6ef846",
+      "source_hashes": {
+        "infra/migrations/0083_build_source_intents.sql": "430f2f51d89aa38409c4929be1cc664d56929289183339c8932ff006b556743f",
+        "pkg/directory/appdir/build_sources.go": "5450ff0cf8cd5c061ceb473f40ebdf879eeba4db4dbacdd7a49298336e63b359",
+        "pkg/directory/appdir/managed_deployments.go": "b6a9a735f1593b365a51080569e6c713b7ccc5683c41d09dc68e261e4d4b3338",
+        "pkg/directory/appdir/registry_push.go": "7d3d75747b760d9f34cddc57f96203406f9277ca2471a3156bfb18b58e3e21a1",
+        "pkg/directory/appdir/registry.go": "859c25a62e3670a6098de7f934e3cc445097b10862c49d22a31e42889fdc4c93",
+        "pkg/directory/appdir/organizations.go": "4f0dc4b21297f02ac4c4d9805f9469f03f7b7cf1f39e3e608a83b3dc28473ec1",
+        "pkg/directory/appdir/org_app_delete.go": "6f17ea5fbeda3be6bf2a3dd465019d723255a97b7e6e06649003497ab16d83f1",
+        "pkg/appapi/managed_deployments.go": "872d29ef44f48592cc3f48a3619a94d6d340678ae25f9b435d3c188c60bc236e",
+        "pkg/appapi/registry_push.go": "65b3bfaa07a615dec56785066aa94f331f4aa8b3d48562ce8774d3cfeeab3204",
+        "pkg/appapi/build_sources_test.go": "e5e802be27552409b84b3d5ebe49b98efd2ac52cc1e31c110d86228a6a9ab936",
+        "cmd/sema-app/durable.go": "e5464a9c16d373e21bb02101e785b3cebdee3a49a751b1d7f59a364109f432f0"
+      },
+      "result": "Focused source registration, managed deployment, registry, app delete/incarnation and migration tests passed with race detector on local PG17.11. Database stopped and local job settled.",
+      "boundary": "No uploaded source receipt, build executor, provider action or hosted qualification. Unknown registry issuance holds access for 24h under the configured issuer lifetime contract."
+    },
+    "plan29_source_uploads": {
+      "log": "/private/tmp/sema-plan29-upload.ouQdcH/test.log",
+      "log_sha256": "c467160e14cbc29cf3f21d89901a9a44e35bf16fc274ec477f3824023e0b2623",
+      "source_hashes": {
+        "infra/migrations/0084_build_source_uploads.sql": "6e0799e446a1e55de81067222218e414eeca37f9000d215a223779ed28080608",
+        "pkg/directory/appdir/build_source_uploads.go": "922cecb0dccd2d79b3881bc95cf6ad7a4ca444359c358f71b6756eeca13a60d2",
+        "pkg/appapi/build_source_uploads.go": "3688e598a0f06ec3a1f6e30f04830fd0f11889f3ddc1fccfe6a5dae5860a6757",
+        "pkg/appapi/build_source_uploads_test.go": "0780751c29d742a71395d8638225fd73e91eec739c928852ee1bcdad8860e8f4",
+        "pkg/appapi/managed_deployments.go": "cc5edbdf23c9b0b471eb2d37587fff647e2d5da649e620f4c4cca4724c725326",
+        "pkg/appapi/server.go": "73c66577042f7c24ea4ce5e428ca1bfa7649e631b986fc38c6269a14358dd5f5",
+        "pkg/appapi/agent.go": "1fc3f9bbcd3a0e0cfa487c2f4f89614f14088e33822fe30775f0bd374f3a5d34",
+        "cmd/sema-app/durable.go": "4c0b7eb8f7a9a69c916815f74e33cf7f7a08d8f8a29822d32e12b4c9bf68155b"
+      },
+      "result": "PG17.11 and race-detector source upload/registration/deployment/registry/delete/incarnation checks passed, as did source snapshot and CLI/migration checks. Database stopped, socket removed, job settled.",
+      "attempt_a": "Source upload test fixture initially provided a non-private temporary directory. Server correctly refused it. Fixture set to 0700, and later attempts b/c passed. Attempt a cleaned and settled.",
+      "boundary": "Local HTTP upload and persistent source receipt. No executor, OCI publication or hosted source proof."
+    },
+    "plan29_executor_leases": {
+      "log": "/private/tmp/sema-plan29-executor.6UG5pK/test.log",
+      "log_sha256": "b6c479684cb6443bf7ac84ae4ebc331f70469f82a7de68e445efaa6e400c7f4a",
+      "source_hashes": {
+        "infra/migrations/0085_build_executor_leases.sql": "25de8b6ce23d4d505e457e5a1cea4f0e8363257a194716bb0c6bbea292f57d7f",
+        "pkg/directory/appdir/build_jobs.go": "a1f9606d672bca1f09a8eb0b8f1b151d5301479a87ae59a2631b8777d9d4e436",
+        "pkg/directory/appdir/build_jobs_test.go": "9684bdf4e682c776740ab8eeb877d0998b00a75c213c18d27dceecea23136e08",
+        "pkg/directory/appdir/build_source_uploads.go": "c36910a626cf46da85ec799eac2c10fd0a4eb9ee3c91b1f298a7d729a7316a8d",
+        "pkg/directory/appdir/managed_deployments.go": "6ead879f35d445f60057c00e57857d36c1abb5325c76e27721c772986e9dbe1c",
+        "pkg/appapi/build_jobs.go": "2ef2fc372470e36f89b76be903c223a8862f4da7c8e82a832ce6a0353af109be",
+        "pkg/appapi/build_source_uploads_test.go": "80234bd93ff1dc417c9282ac9ec77652c65abb66db299883f50fa7daf1ff3fc9",
+        "pkg/appapi/server.go": "e451e8b79582a015a4200b7d47b3a0dcd0fa1a83f0a9ae7fb20df29efb5e00e9",
+        "pkg/appapi/agent.go": "4d397516ea1297de87a51df22983af32a91497180ed696488acb37a219824dd4",
+        "pkg/buildsource/verify.go": "997f7617a428a0cea670e1f5cc537fdfcb00ad1bcaab57f28b6f703dec4ea74e",
+        "pkg/buildsource/verify_test.go": "4785d69318d24cca53c26b85b8a34ab18170ba0f73d0aa3470a1e3b6d94963f9",
+        "cmd/sema-app/durable.go": "6ecfae8496b280436c215391f15ee9532c61028afc37cf4344a117a8472f1359"
+      },
+      "result": "Local PG17.11, HTTP and race checks passed for job queuing, operator claim/renew/stop, duplicate claims, expiry fences, org slot/source pin, cancellation, exact retained inputs and affected source/registry/lifecycle paths. Test DB and local job settled.",
+      "boundary": "Job/lease authority with no external process/VM launch, actual BuildKit execution, output export or publication."
+    },
+    "plan29_launch_reconciliation": {
+      "log": "/private/tmp/sema-plan29-launch.1lnO97/test.log",
+      "log_sha256": "ce26a29ea95aa8c936d1480ddc544bce919a08d64ebec7778f438065a37eb0f8",
+      "source_hashes": {
+        "infra/migrations/0086_build_launch_intents.sql": "b0f1a4e575b2cffcb01c38c4137cc501cf14e0acc81206026e967f74109bb249",
+        "pkg/directory/appdir/build_execution.go": "d7636e7d5b379b06fe768633dd12a32ea9de773f1afc538265aeb1fef7ba50ba",
+        "pkg/directory/appdir/build_execution_test.go": "f70dd5722b2d990be3a435657fc72e05ad193a99d7f4379e7e714475bfbde06f",
+        "pkg/directory/appdir/build_jobs.go": "71b118b7e97e79f11491d9b3807866af3a3acd2ebce02d67109c51b02e308f4b",
+        "pkg/directory/appdir/build_jobs_test.go": "6ed9a557ed0b74fbae686234ed36a5efcd839f54f237684bedca86f981e2088d",
+        "pkg/appapi/build_jobs.go": "163e05ef3448dadff22684f638d225e5a02015e13ccff26714ef715cf8eafbc5",
+        "pkg/appapi/build_execution_test.go": "ae0cbc21bd8ca0546249defb77e254cd4c3f6a82b08ca7663fd6279c650a1d07",
+        "pkg/appapi/build_source_uploads_test.go": "524884ca69d5be47464ccb13f6ba7ebdaaafbd027450da489ed6ca461fdf1f83",
+        "pkg/appapi/server.go": "004bd2ba520e7b983bfca01948555f9813911ad4e7d929b346834a460a31e8ad",
+        "cmd/sema-app/durable.go": "a13883eceedeaeec9cdc892b2fd084a3a7d43ff74ebddac4c13452af49adf71e"
+      },
+      "result": "PG17.11/HTTP/race checks passed. Start sees a committed intent, a trusted child starts once despite lost reply, API replacement inspects it, uncertain stop retains ownership, and confirmed stop kills/waits the child. Lost admission before Start never relaunches. Database and local job settled.",
+      "boundary": "Trusted local process and simulated provider observations. No customer Dockerfile, VM provider, BuildKit execution, OCI export or publication qualification."
+    },
+    "plan29_oci_publication": {
+      "log": "/private/tmp/sema-plan29-publication.zLHBcq/test.log",
+      "log_sha256": "f9b5abc05b90a268a6f8a70752b4c1c2796f3fbb1124977e0f0d397a718d07ca",
+      "source_hashes": {
+        "infra/migrations/0087_build_publications.sql": "305b9584dacfa5e7bbce8758e83e779d7a04aea6dc905e8d3302d88158fdfe10",
+        "pkg/buildexport/verify.go": "71469af067ae0267d68825d7b9f47efcc8d1db1e9b806b70bd307f9ae008b6f5",
+        "pkg/buildexport/registry.go": "c7eb64a3063d8cdd54d2e5e093417a1408d34d9cfa2cc3ba48ef695305e10ce4",
+        "pkg/directory/appdir/build_publication.go": "a7ac5e73fb0e810ca728afbf819fda3597f62924ef119e575b39691fd17fef3d",
+        "pkg/directory/appdir/build_sources.go": "528be3fdcb44b3afba4b58f4dcb5d08de389cd59d78cd0619029c3429a02cc30",
+        "pkg/directory/appdir/build_jobs.go": "d50ff19cef88ab807e39b8bdfeb2a98c8d43406a9291ab71e4844296da561572",
+        "pkg/directory/appdir/build_execution.go": "dcddc7f81326975f5571b6fe1f861e6bdcb4b74b8cefb9d4aa1dfbffeec5d611",
+        "pkg/directory/appdir/registry_push.go": "64d17ef25086e18ac8aef034953f87943bc03ff687142d67d1b0b713f96011c1",
+        "pkg/directory/appdir/managed_deployments.go": "12aa008f3cc732a51001f970bf4774ec9c86da303c4cc9be48004441443b9845",
+        "pkg/appapi/build_publication.go": "085c2448d3e8e392f281636beeeabc73f9329dc54ac7a379c876551ece3e8446",
+        "pkg/appapi/build_publication_test.go": "7d54dbdd97e45149ba154a75d8b82c02686218e66e60bc7bb032da6525a470b3",
+        "pkg/appapi/build_jobs.go": "e877066eea8f3015b0eb0df3971630985a8c57417fa53af6a753bf842a6dbb9a",
+        "cmd/sema-app/durable.go": "33b334ab4b494d19502c4911a24d9e5b17bd9abef37ab550fd50551f88a75e85"
+      },
+      "result": "Local PG17.11/HTTP/registry/race checks passed exact OCI archive refusal and private scratch cleanup, uncertain readback, replacement API adoption without another image write, conflicting tag refusal, first and staged revision handoff, exact agent claim, candidate cancellation, stop-confirmed cleanup and name hold after an abandoned publication until access expiry. The disposable database and job were settled.",
+      "boundary": "Generated single-layer OCI export, real loopback registry, trusted executor and local readiness fixtures. Actual isolated BuildKit, customer image startup, hosted output transport, immutable hosted tags and VM cleanup remain unqualified."
+    },
+    "plan29_m3_preparation_reuse": {
+      "go_log": "/private/tmp/sema-plan29-preparation.jzKiUy/test.log",
+      "go_log_sha256": "ff2ab35b515fb1dddc46bf1d20bddc391d17c8e010d96b7bee7001c719232df7",
+      "python_log": "/private/tmp/sema-plan29-preparation.jzKiUy/python.log",
+      "python_log_sha256": "e188b16b6bd6efd5518bf76d8988a8ea3cd6e34fdd233e569f67f052cc6f13a6",
+      "source_hashes": {
+        "pkg/directory/appdir/artifact_preparation.go": "e878e9d8539467a19e5ec23a68e96541760cab8f61fb35e07caf5ed63580b691",
+        "pkg/appapi/artifact_preparation.go": "661e3829d27ae37977c92f7b5b4aec424dc18dcd437a98fe0ad833bebd464045",
+        "pkg/appapi/artifact_preparation_test.go": "fac898389ffc03022f90bc5035aa60344db99cce6ee22893bb1fa24f5f779dce",
+        "infra/staging/operator.sh": "74c74d9fb858f0467258fec7357a98c5df03c33497b6f79f31f7839e742030ad",
+        "infra/localstack/stack.py": "549a45e2f89be7016ba5cc5c552fb6b22556bfdac60ba2453e059c475ad9972e",
+        "infra/localstack/staging_target.py": "18e9aeb2265e71798d73a900654084792285f0e1a0b2eb1faa506ea825909f60",
+        "infra/localstack/target.py": "74fe2b2a656a3b99102ecb05c606d28d55a82d2138ee7dc89651c37bb4fca291",
+        "infra/localstack/workloads.py": "a9a6987d8f8d8982af1eb4a8d27d4c697214de1ff7e1141c0a5dbc2168218846",
+        "infra/localstack/tests/test_staging_target.py": "65d95ce4c9c41f5a42176bb7a2c44565e61920bccf0cf6321846d4ba883951b6",
+        "infra/localstack/tests/test_plan28_dispatch.py": "c053ea9e55349f0d797d626330d85256660fa5d3d6b52823d54de5a517880dbd"
+      },
+      "result": "PostgreSQL race checks passed exact receipt reuse after grant expiry and refusal for live unfinished, mismatched receipt or missing revision cases. Placement copy, M1 and M2 regression checks passed. 89 Python operator/workload checks passed, including shell command behavior. Disposable jobs were settled.",
+      "boundary": "The full local upload fixture stopped before preparation when MinIO returned HTTP 507 XMinioStorageFull. The focused preparation fixture recorded grant issuance without object storage. The corrected hosted delivery cohort remains unrun.",
+      "minio_attempt_log": "/private/tmp/sema-plan29-preparation.WzjksU/test.log",
+      "minio_attempt_log_sha256": "6728b485abd935d9f2b8fa0d618dddc45d466cff75e6e500459e53a355e2e063"
+    },
+    "plan29_build_worker": {
+      "log": "/private/tmp/sema-plan29-build-worker.QQV2W6/test-final.log",
+      "log_sha256": "c335d24d3477dc1205d8f49c139b053bef4a3ed402c08758833c6f000b94e2a9",
+      "source_hashes": {
+        "pkg/buildworker/build.go": "6d163a6c0bdc65068ac7f0b23958d616eecbc225e6cef97214e18c3c703fc854",
+        "pkg/buildworker/build_test.go": "810c451c2e80b55801b6ee3d65bcb3ffd46199d572638a6fc2cf58572cebae51",
+        "cmd/sema-app/build_worker.go": "cd41fca2b6571d8f4f5f517d5a30988aa026e75f8493c07aa67e1b61d400eeee",
+        "cmd/sema-app/cli.go": "dd4a8e1a8c85f32a802dedf73b469cab36940f7dea063fde8f57f52377553a10",
+        "pkg/appapi/build_publication_test.go": "72285d472d87b76edcdcc152cec5e7d9602074aeeaac48ec69d0e3d16d87ca03"
+      },
+      "toolchain": "Official BuildKit v0.30.0 darwin-arm64 client and Docker Desktop 29.5.3 linux/arm64 BuildKit v0.30.0; linux/amd64 OCI target.",
+      "client_sha256": "1174e1899b392faee2bed4fd39ffaa665db677afaf8bdc2ebfb446440584b602",
+      "source_sha256": "sha256:cbb96a94400fef7257811102375203f7aeacca3f78c145630675901414aa8143",
+      "manifest_sha256": "sha256:36b36532ba977d363bf328596effcece4e6e871325d9614e4e6df33c9141188a",
+      "result": "Compiled guest solved the exact leased and retained scratch Dockerfile. The trusted API verified and uploaded the emitted OCI archive to a loopback registry, adopted its exact manifest/config after API replacement and created the pinned revision on the original parent. Go race checks passed, including guest source and pin validation, frontend refusals, stream bounds and affected operation routes. The temporary bridge and disposable PostgreSQL were settled.",
+      "boundary": "Existing Docker Desktop daemon with temporary local socket bridge, trusted Dockerfile, and fixture readiness. Dedicated rootless Linux VM, guest networking, hosted storage, durable logs and execution of the published app remain ahead."
+    },
+    "plan29_ec2_build_vm": {
+      "ec2_fixture_log": "/private/tmp/sema-plan29-build-vm.nZs4GG/ec2.log",
+      "ec2_fixture_log_sha256": "160e980e56af37d9aac5fa6104d5d270daea7f786d8f333fc6cbcced3cbf0723",
+      "postgres_log": "/private/tmp/sema-plan29-build-vm.nZs4GG/test.log",
+      "postgres_log_sha256": "21ff0aa56da3453da079ded990f148c2e2a07046b593af66dd084454dd723afd",
+      "source_hashes": {
+        "infra/migrations/0088_build_vm_dispatch.sql": "aa03ab8a68254fb68c002f98f6896e59722f4b20a5e212223c3d5aa39e2abcd6",
+        "cmd/sema-app/durable.go": "b248d41c2f93f4a4fff2cf538e8da07af7b16e6fdd1dc661fc4fcea5f9810b8d",
+        "pkg/provider/ec2prov/build_executor.go": "38c5c3af5ab64c08ebed96f0fc80aa902e5ba20372718acd238d6b5a632b013d",
+        "pkg/provider/ec2prov/build_executor_test.go": "a0ce0e9574314676c323f4a23eef78208ddbd6636c3f06c13b17818a2d68f354",
+        "pkg/directory/appdir/build_vm_dispatch.go": "ac9e9e33ff7ed6f95b72aa1df0bf414fd3ffeb3eff32c29f1776b2a5cf0e149f",
+        "pkg/directory/appdir/build_vm_dispatch_test.go": "89b5670c05a3d2afe771be3ece658aee557e889602088d9ceab888c9cffc9aca",
+        "pkg/directory/appdir/build_jobs.go": "b3e7ce851667d178e659ab8d3227dd91cf20706333f5194779d1fd6fefe9cf82",
+        "pkg/directory/appdir/build_jobs_test.go": "999d76887500635c4590e8ae97fdaa5d9451af874ea36006dd16833c20dde033"
+      },
+      "result": "EC2 simulator and PostgreSQL race tests passed unsent start fencing, definite refusal, lost create reply, paged exact instance recovery, ambiguous stop and tagged scratch cleanup. Managed deployment, source, publication and migration regressions passed. Disposable PostgreSQL was settled.",
+      "boundary": "Signed EC2 Query transport fixture with no real AWS calls, plus PostgreSQL. The selected c7i.xlarge VM, pinned rootless AMI, private source/output path, network policy and provider cleanup remain unqualified."
+    },
+    "plan29_attempt_transfer": {
+      "log": "/private/tmp/sema-plan29-transfer.KpMcoH/test-b.log",
+      "log_sha256": "374642674abb8483d95cb72bab9895254b71f02ac2f14efbe0767fecac2b7be8",
+      "source_package_log": "/private/tmp/sema-plan29-transfer.KpMcoH/source-package.log",
+      "source_package_log_sha256": "fd2dd5329dab29b2c06bb0adc52d75924e7492201db21fedbf10dfa6e33be0dd",
+      "source_sha256": "sha256:cbb96a94400fef7257811102375203f7aeacca3f78c145630675901414aa8143",
+      "manifest_sha256": "sha256:27173532b574265f86412f76cabb7d4ef2603bc52b93e14264ac9a28414c5311",
+      "source_hashes": {
+        "infra/migrations/0089_build_transfers.sql": "a22d0701f9cd4648494e7b0d62ccc179264b4310c89ab1e6310c05ee8c44407d",
+        "cmd/sema-app/durable.go": "994224dc0bde2a311e7be64c476cfe31306bbf3b73db8ec4e1ca77ff2a6cfeb8",
+        "pkg/appapi/build_transfers.go": "8494149a0cccfb15d87325a5c8fbf8c05bd1d8b1f2b84453bda498e9d418968a",
+        "pkg/appapi/build_jobs.go": "b27418bae8b4823bf7050d742cf6e52f2db80f97666b72b7daadf435899d90e3",
+        "pkg/appapi/build_publication.go": "b216109e01ace659e4893f48ae6e52a168835ca167c7c459cb44a70ad7a928d9",
+        "pkg/appapi/build_publication_test.go": "586aaaa6f6b64f5a27f47b1c235bf723c28f085bd7fbc94a3e23c37c1053e55d",
+        "pkg/appapi/server.go": "669669a5120622a19d71c407e26ca7dbdddcdae03e6a4c28a756a06a553596ac",
+        "pkg/appapi/agent.go": "188e0c6add85a6b0b6dd37a54238b6d547b92d704fc41cda06408a22f293b34c",
+        "pkg/buildexport/verify.go": "10b1c4ecce18aa0eee521d34445e82f05b43538c99edbd2d124340c587569dee",
+        "pkg/buildsource/snapshot.go": "385d016a9f50e41db98a11c5ad943b1c3a75096c7b16f7f59987da9c648e1517",
+        "pkg/directory/appdir/build_transfers.go": "a16b0766dd5e96629f40ec6d27347a69b67bc4faa2f110cd1674c116b2e03469",
+        "pkg/directory/appdir/build_jobs.go": "a8d57f853b053e6d45f6897379493cfdbe379e2868bc7bb02d8e24c64d02e6dc",
+        "pkg/directory/appdir/build_publication.go": "458e8f416a891d49b5b166a0ed3a973c4a82ee68f66f92df542423eaee9542ef"
+      },
+      "result": "PostgreSQL, real BuildKit v0.30.0, loopback guest and registry race proof passed. Separate source/read and output/write grants, checksum and readback, corrupt and replay refusal, cancellation while receiving, exact publication on the original operation after API replacement, and affected regression checks passed. Bridge and PostgreSQL settled.",
+      "boundary": "Local Docker Desktop daemon and readiness fixture. The separate HTTP handler was exercised on loopback. EC2 grant delivery, pinned rootless AMI, network enforcement, hosted storage and real provider cleanup remain ahead."
+    },
+    "plan29_guest_transfer_command": {
+      "log": "/private/tmp/sema-plan29-guest.NZYedA/test.log",
+      "log_sha256": "4c358547529984029764f97bf35e79d0829c7444ef4ac2488cf621fe8f0937cf",
+      "source_sha256": "sha256:cbb96a94400fef7257811102375203f7aeacca3f78c145630675901414aa8143",
+      "manifest_sha256": "sha256:4b02679de7c8eaf46b122a5e229dd3b26a859995b34cee9e99f60333deb5f3a8",
+      "source_hashes": {
+        "pkg/buildworker/transfer.go": "185545923d09676d10456edcbcfc175f5fa0231bf39df3dc2dbecccc7340ada3",
+        "pkg/buildworker/transfer_test.go": "8b0cacf6d6f026c420081b53dee02e7ee1cc43f753adad25ba28007e95fe9b57",
+        "cmd/sema-app/build_worker.go": "0acf1ce893de228e9180a41149e20ad561516d53b79b3227ec4ade835cbbb032",
+        "pkg/appapi/build_publication_test.go": "c65a1b0d8938add6bf9f237730018f71cdfb07aa473c640884194b01db70d3b5"
+      },
+      "result": "Compiled guest command consumed stdin grants and fetched exact source over the guest listener. Real local BuildKit emitted the uploaded OCI export. Trusted publication and same-parent revision handoff recovered after API replacement. Race checks passed for redirect refusal, incomplete trailers, credential absence in logs/receipts, scratch cleanup and affected managed deployment and transfer behavior. Temporary bridge and PostgreSQL were settled.",
+      "boundary": "Local Docker Desktop BuildKit and loopback guest/registry with fixture readiness. The pinned rootless EC2 image, private grant delivery, external network policy and live VM cleanup remain unqualified."
+    },
+    "plan29_guest_image_recipe": {
+      "source_hashes": {
+        "infra/build-ami/README.md": "c0b48b559fb44222f61eb45b66f79f78180794041cfa43982897dd06a0a07254",
+        "infra/build-ami/buildkit.service": "0682a9029349a8217edbc78d7db32c0a93cd781e543f4892319b92c6da04a436",
+        "infra/build-ami/provision.sh": "70cd77fbe9cb69102724215df9514b5f59e727df7cc8adceac9a24beb2f4fb58",
+        "infra/build-ami/run-attempt.sh": "70a89459ec810f621b305285e6905107146739ea0c039b0c4cb2b5c51c198461"
+      },
+      "result": "POSIX shell syntax and git diff whitespace checks passed. No recipe execution or Linux boot performed.",
+      "boundary": "Provisioning recipe only. Base AMI/kernel/package pins and six binary input pins must be supplied in the exact image build manifest. Rootless execution, grant bootstrap, external egress and provider cleanup remain unqualified."
+    },
+    "plan29_git_checkpoint": {
+      "logs": {
+        "/private/tmp/sema-checkpoint.9meBtX/go.log": "09cebae3737425424b6f7089a7e9367d0fc3f1681f18fc28410515e4409c3cfc",
+        "/private/tmp/sema-checkpoint.9meBtX/python.log": "5ce9b7fc77cee160f954b072720e116e96188e81c63b28f1b1f66652d7fa9763",
+        "/private/tmp/sema-checkpoint.9meBtX/app.log": "5983c8892b04ba26873324177c607a65033f469f786ab4750d8445e49a2e2beb"
+      },
+      "checks": "Affected Go packages passed full race tests with unconfigured external-service fixtures skipped. Focused Python suites passed 137 with one skip. Booking workload unittest passed. Shell syntax and diff whitespace passed. Earlier local PostgreSQL/BuildKit verification receipts retain their own source pins.",
+      "excluded_local_files": [
+        "sema-app",
+        "console/tsconfig.tsbuildinfo",
+        ".codex/hooks.json.backup-1795377239688920000"
+      ]
+    },
+    "plan29_cli_review": {
+      "request": "User 2026-12-03 requested a commit/push checkpoint followed by a review of CLI commands against their supplied Reactor reference.",
+      "findings": [
+        "The current CLI registry prints all 43 top-level commands without audience grouping.",
+        "Ordinary deploy still builds locally and puts the app through the older endpoint. New managed deployment APIs are locally verified but not wired to that CLI flow.",
+        "Top-level run/deploy and app run/deploy expose different abstraction levels. Root run builds before running; app run consumes an existing image/spec.",
+        "Recommended public help emphasizes the developer workflow, with advanced lifecycle and organization commands discoverable separately from service/operator commands. Naming and aliases remain review recommendations.",
+        "Reactor review covers the full developer lifecycle, not just help visibility. Its documented project/environment context connects remote builds, deploy, status/logs, history, settings updates, capacity and rollback. Reference behavior has not been live-tested.",
+        "Our app commands already infer app.json and saved organization context and provide logs, diagnostics and usage. Missing coherence is concentrated in remote deploy integration, changed-revision orchestration, named environments, asset inventory and convenient operational actions.",
+        "Reactor exposes image and weight list/show/tag workflows and environment updates without rebuilding. Our current image snapshot/build/publish and artifact upload/status/import facilities are lower-level and lack that complete customer asset workflow.",
+        "Public/operator separation is one recommendation alongside lifecycle completion. No command renaming, aliases, new scope or redesign has been accepted or implemented. Preserve the fixed seven Plan 29 closeout deliverables; additional parity features are follow-up candidates unless needed for an existing exit condition."
+      ],
+      "reactor_source": "https://docs.reactor.inc/deploy/cli-reference/reactor_deploy.md",
+      "boundary": "Reference docs read directly. No Reactor runtime behavior was tested. Public CLI restructuring remains proposed.",
+      "sources": [
+        "https://docs.reactor.inc/deploy/development/quickstart.md",
+        "https://docs.reactor.inc/deploy/platform/projects.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_deploy.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_environment_update.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_logs.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_scale.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_rollback.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_image.md",
+        "https://docs.reactor.inc/deploy/cli-reference/reactor_weights.md"
+      ],
+      "handover_request": "Transfer ownership to a new local Codex chat in this same checkout. Successor should produce and retain the CLI developer experience as a plan only, covering the full lifecycle, command purposes/audiences, coherent project/environment defaults, deploy/update/recovery, assets, observations, migration compatibility and bounded acceptance criteria. Implementation requires a later user instruction.",
+      "plan": "docs/plan/29-cli-developer-experience.md",
+      "planning_status": "Proposal written on 2026-12-03 ET. Existing closeout scope and deferred SDK implementation are preserved. No commands or platform behavior changed."
+    },
+    "historical_context_archive": {
+      "path": "docs/context/HANDOVER_DETAIL_20261203_CLI.json",
+      "note": "Complete credential-free curated state before CLI planning handover. Read only when historical context is needed; not a transcript."
+    },
+    "gpu_pilot_followup": {
+      "pilot_record": "dist/semafore-pilot-20261202/work-2/result.json",
+      "evidence_entry": "consolidated-pilot-preparation-20261203",
+      "report": "docs/verification/semafore-pilot-20261202.md#gpu-pilot-follow-up-requested-december-3",
+      "customer_tests": "docs/verification/semafore-pilot-20261202.md#customer-signals-and-the-next-pilot-tests",
+      "pending": "Explicit execution hold. Voice package and reply-aware client, Matrix-Game package and action-aware client, and direct GPU smoke remain open. Exact hosted freezes require restored AWS read access and refreshed GPU capacity, followed by fresh exact authorization.",
+      "archived_h100_bake_plans": {
+        "phase2b": "e9a66f2e217442485e07c7c6d2cdfb59c304c95626ba42bf83505a9231881bb9",
+        "current": "c33fc219dac754489bf01af6f6c5458ea8714aa0cfc93b916c2682371faf144d"
+      },
+      "current_l40s_bake": "a031712834a4f0946b84327891bbeb8aa2b25cec742b5c3e03c5860fb7be55d2",
+      "previous_l40s_bake": "606cd2676e614c1cbc74c0253d944ae64471bff55fae407bad13d0c377f5a992",
+      "release_source": "3990be9caeee3c1455c6e5529217f750cb02498b",
+      "two_l40s_launch_draft": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/two-l40s-run-inputs.json",
+      "full_comparison_draft": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-comparison-run-inputs.json",
+      "full_h100_proposal": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-h100-comparison-proposal.json",
+      "h100_fixture_inputs": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-fixture-inputs/inputs.json",
+      "aws_preflight": {
+        "profile": "w0-console",
+        "default_sts": "InvalidClientTokenId",
+        "fresh_proxy_rds": "eu-north-1 db.m6i.large PostgreSQL 17 Multi-AZ orderability verified",
+        "current_chat_connector": "retains the failed old session; reconnect needed",
+        "operator_ssh_cidr": "confirmed matches bake proposal"
+      }
+    },
+    "pilot_execution_hold": "Local validation is authorized and completed for Pilot Dispatch. Fresh exact authorization is required for paid/hosted workload execution.",
+    "pilot_dispatch": {
+      "fixture": "apps/fixtures/pilot-dispatch",
+      "report": "docs/verification/semafore-pilot-20261202.md#pilot-dispatch-fixture",
+      "preparation": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-prep-20261203/preparation.json",
+      "boundary": "Docker/PG local overflow, paired loopback concurrency and Linux artifacts passed. No hosted deployment, real-model or GPU qualification.",
+      "local_evaluation": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/evaluation.json",
+      "paid_workload_inputs": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/paid-workload-inputs.json"
+    },
+    "stockholm_h100_handoff": {
+      "retained_dir": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison",
+      "fresh_apply_blocker_log": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/terminal-domain-apply.log",
+      "latest_terraform_plan": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-live.tfplan",
+      "terminal_apply_helper": "/private/tmp/sema-dispatch-e2e.AwpCzj/launch-stockholm-domain.sh",
+      "terminal_apply_runner": "/private/tmp/sema-dispatch-e2e.AwpCzj/apply-stockholm-domain.py",
+      "native_prometheus_binary": "/private/tmp/sema-dispatch-e2e.AwpCzj/prometheus-macos-3.5.0/prometheus",
+      "native_prometheus_sha256": "98c310ed859c9137c1fea3d9d341c4154e51561e2c86f72b50bb963a616c48e5",
+      "metrics": "Bounded Docker commands, native Prometheus 3.5.0 verified on four targets, mandatory role scrape and per-workload source coverage. 93 tests passed. Media preparations remain separate and no paid media run started."
+    }
+  },
+  "active_resources": [
+    {
+      "id": "benchraw-20261204-152354",
+      "kind": "benchmark-raw-container",
+      "owner": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "deadline": "2026-12-04T20:16:25.449136+00:00",
+      "cleanup": "Delete run=benchraw-20261204-152354 instance/disk/security-group in project-e00grpdppr00rfn67esey8 and verify all-page listings are empty.",
+      "cleanup_only": true
+    },
+    {
+      "id": "benchraw-20261204-152356",
+      "kind": "benchmark-raw-container",
+      "owner": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "deadline": "2026-12-04T20:16:25.449136+00:00",
+      "cleanup": "Delete run=benchraw-20261204-152356 instance/disk/security-group in project-e00grpdppr00rfn67esey8 and verify all-page listings are empty.",
+      "cleanup_only": true
+    },
+    {
+      "id": "ec2-run-s5-20261204-1522-61c5",
+      "kind": "aws",
+      "owner": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "run_id": "s5-20261204-1522-61c5",
+      "provider_ids": [],
+      "deadline": "2026-12-04T20:11:33.221394+00:00",
+      "cleanup": "terraform destroy; terminate instances and remove images, snapshots and parameters tagged semaphore:run=s5-20261204-1522-61c5 or semaphore:cluster=s5-20261204-1522-61c5; verify tag listings are empty.",
+      "cleanup_only": true
+    }
+  ],
+  "safe_to_handoff": false,
+  "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
+  "automatic_codex_handoff": true,
+  "evidence": [
+    {
+      "path": "docs/context/ARCHITECTURE.md",
+      "note": "Platform end-to-end walkthrough with code paths (2026-11-23).",
+      "sha256": "30c0bdec710ff7fbe698b6d0a0e50119d45901c90e098322edad882693628904"
+    },
+    {
+      "path": "docs/context/STATUS.md",
+      "claim": "Plan 29 includes real local guest transfer command proof, simulated EC2 lifecycle and local M3 reuse. Hosted qualification remains open.",
+      "sha256": "aa434f29a384a40f449a0167c3be7fc561db773f0476e69db6cf5ec6adde2c88"
+    },
+    {
+      "path": "docs/verification/gpu-budget.json",
+      "claim": "Append-only reservation ledger, including consumed R8 claims and the raw-container attempt 1 claim (fc512721). 2026-11-25: allowance set to 1,000,000 by user instruction and claim() no longer gates on envelope/allowance - explicit per-run approval is the only cost gate. [Updated 2026-11-27 by the Phase 2 session.] 2026-11-28: Phase 2b approvals for the bake (3d5e5bbe failed, 1ad7820f), raw vLLM 2195d4dd and campaigns 42bfd4a7 / d16e6c78.",
+      "sha256": "31376c352dd83cdc886824173dad48c07b7e844e124ea6b55fa5e42f5fd0468a"
+    },
+    {
+      "path": "docs/plan/25-production-admission.md",
+      "claim": "2026-11-27 PROPOSED plan 25: production admission targets P1-P8, failure modes from code facts, design D1-D6 (versioned PL/pgSQL function with server-side checks and per-statement snapshots, DB timeouts, liveness pool and shedding, per-app poller, hot-row hygiene, non-burstable DB), proof tests C1-C4/F1-F5/L1-L2, ordered work items.",
+      "sha256": "2cfa8da8f493455d4e69d2237e1f8ced742f5aa133ba57b975eb4479990d99c7",
+      "note": " [Updated 2026-11-29: D2 time limits and D3 circuit breaker built locally.]"
+    },
+    {
+      "path": "docs/plan/27-private-worker-networking.md",
+      "note": "Plan 27 option B accepted. API supplies gateway link addresses on epoch join. Nebius inventory, destination allowlist and hosted private-worker proof remain open.",
+      "sha256": "4813ba10091ac9cf050b021919344599a19ae63d57251a4830085caeb961e584"
+    },
+    {
+      "path": "docs/plan/28-deployment-recycle-economics.md",
+      "claim": "Plan 28 campaign gates with verified local admission/rollout, authenticated local faults, a matched TTFT sample minimum and offline RDS receipt validation.",
+      "sha256": "bfeab27d25932e21af45bb6f6c679e2e79deedd7869528457420c98faf578981"
+    },
+    {
+      "path": "docs/plan/28-campaign-draft-20261130.json",
+      "note": "Combined draft with prepared CPU, load rehearsal and staging workload bindings. Launch readiness remains false. Product/security local rehearsal command added; hosted results remain unset.",
+      "sha256": "188d8768c527484988e0efd31ab59ec94299c86d60f46f74402e375fd0ae449b"
+    },
+    {
+      "path": "docs/verification/plan28-phase2b-source-delta-20261130.md",
+      "note": "Both completed Phase 2b arms matched the historical source inputs, packet artifacts and receipts. Reproduction of the exact tracked diff.",
+      "sha256": "aca0070ef54682843ec1dec914f70f23dc32054eb21891730350b9248e603245"
+    },
+    {
+      "path": "docs/verification/plan28-phase2b-source-delta-20261130.json",
+      "note": "Complete verified input baseline and 278-path exact Git delta through the published c51ef04 snapshot.",
+      "sha256": "29abf813aa692e60f90d3986a62ebf6aeea503ab6f0075e81f7b820fe33f8171"
+    },
+    {
+      "path": "docs/verification/plan28-q009-inventory-20261201.md",
+      "claim": "Scoped inventory and separately approved public-rule/controller-membership removal, live preconditions/readback, retained grant and remaining worker/egress scope.",
+      "sha256": "f71d5cb1ecdba71c0b9a620b2d333e16c7a09afd1cea84a76649367d196fcba8"
+    },
+    {
+      "path": "docs/verification/plan28-q009-inventory-20261201.json",
+      "claim": "Credential-free exact target inventory, raw evidence hashes and verified approved changes.",
+      "sha256": "47eed6a7003b103b8844ee4b9e55899df7038446d47f1a3c9130db50b9c6dc5b"
+    },
+    {
+      "path": "docs/verification/plan28-combined-local-20261201.md",
+      "claim": "Fixed-source three-slice local CPU campaign, bounded private backend, exact source identities and verified owned cleanup; hosted and capacity integration remain open.",
+      "sha256": "036fb503c7819c9fdf13a2c58b4c050d4554c8a63a67530d14d01a2df04bc408"
+    },
+    {
+      "path": "docs/verification/plan28-combined-local-20261201.json",
+      "claim": "Fixed-source three-slice local CPU campaign, bounded private backend, exact source identities and verified owned cleanup; hosted and capacity integration remain open.",
+      "sha256": "f6e17728ece64bb1fae3c5a24be2359ed0418b30c9c70fc8489c44896ad1492d"
+    },
+    {
+      "path": "docs/verification/plan28-dispatch-inventory-20261201.md",
+      "claim": "Native combined dispatch and scoped independent inventory implemented and simulated; no hosted/GPU qualification, full inventory or paid approval.",
+      "sha256": "90f2338554aeedad76c94bfb925659a435c6559eddced7a58db8a872f42fdd98"
+    },
+    {
+      "path": "docs/verification/plan28-dispatch-inventory-20261201.json",
+      "claim": "Native combined dispatch and scoped independent inventory implemented and simulated; no hosted/GPU qualification, full inventory or paid approval.",
+      "sha256": "df09ed70bdd69dd68bb169b59c7b7c5ae2602b4524970b9c03ef9cf88ac3cb56"
+    },
+    {
+      "path": "docs/verification/plan28-private-prep-20261202.md",
+      "claim": "Local private profile, real Docker isolation, bootstrap/policy and offline Terraform checks; hosted proof and paid freeze remain open.",
+      "sha256": "df144b97626fba9812eeaf585d8b1cc12adba697cdda7780cecfc37aa79a556e"
+    },
+    {
+      "path": "docs/verification/plan28-private-prep-20261202.json",
+      "claim": "Local private profile, real Docker isolation, bootstrap/policy and offline Terraform checks; hosted proof and paid freeze remain open.",
+      "sha256": "b16aea0b24d5a526f1d15b34df7d88664c46c8566e29a04c739281a419a99268"
+    },
+    {
+      "path": "docs/verification/plan25-d4-idle-20261202.md",
+      "claim": "Local PostgreSQL17 D4 full120s storm, latency/invariants and role idle timeout proof; exact L1 ratios and limits; no hosted qualification.",
+      "sha256": "c8ff1f6b0cede24fb8c6f12d104119e6cbdd58ade468d5a52d7898f2fa2f1b8b"
+    },
+    {
+      "path": "docs/verification/plan25-d4-idle-20261202.json",
+      "claim": "Local PostgreSQL17 D4 full120s storm, latency/invariants and role idle timeout proof; exact L1 ratios and limits; no hosted qualification.",
+      "sha256": "8cb2a13dd94f1ea089afffcd89e1e5182c99d47d456a5965e31336756eab55cd"
+    },
+    {
+      "path": "docs/verification/plan28-retained-details-20261202.md",
+      "claim": "Local native declared inventory implementation and simulated pagination/error/closeout checks; no live inventory or full coverage.",
+      "sha256": "8ee181031254e30e0e55330e7f0b2589c6c91efd1b1a7248a08b45e903cce608"
+    },
+    {
+      "path": "docs/verification/plan28-retained-details-20261202.json",
+      "claim": "Local native declared inventory implementation and simulated pagination/error/closeout checks; no live inventory or full coverage.",
+      "sha256": "c96788459877bd7327fd50cb0247d624457bb03212b7411d8307a608a9b692de"
+    },
+    {
+      "path": "docs/context/HANDOVER_DETAIL_20261202.json",
+      "claim": "Complete credential-free curated context before handover compaction, including all earlier evidence references and environment history. Not a transcript.",
+      "sha256": "519d9631ccd81c8e49c2e2e07c09d05b32c35db63a5aaca7e195b92d768e387c"
+    },
+    {
+      "path": "docs/verification/plan28-native-candidate-20261202.md",
+      "sha256": "2a5255f9617900da538c19f43861553620c70850e605b22056944d533986602b",
+      "note": "Local release, bounded CPU/GPU windows and closeout, staged RDS/idle/ECR/verified-content delivery adapters, candidate source delta and proposals."
+    },
+    {
+      "path": "docs/verification/live-cli-console-run.md",
+      "sha256": "b99de3caa37c66ee3962e6b739c557bcb52dce0c86740d0d65c59582c033bab7",
+      "note": "Hosted backend and same-app CLI/console acceptance and freeze preparation."
+    },
+    {
+      "path": "infra/terraform/delivery/README.md",
+      "sha256": "78053ba5637198ad5b4816b7a6c54a1b721954294cd69ab90e6a2040c4c64d59",
+      "note": "AWS delivery and local runtime audit implementation and validation."
+    },
+    {
+      "path": "docs/verification/semafore-pilot-20261202.md",
+      "claim": "Local Pilot Dispatch results, approved Stockholm H100 comparison launch, and separate voice and live world-model preparation.",
+      "sha256": "9a9a79348d90cf98f918dbfa95cc37e44fe557787deeecb858712dd07ad6e09c"
+    },
+    {
+      "path": "apps/appointment-voice/README.md",
+      "claim": "PersonaPlex customer workload package and booking desk deployment and competitor test procedure; live GPU qualification remains open.",
+      "sha256": "b02c4d6d3c8307a09f2e13769f0ffceaaf326f84c4efbcd3a17b23becab854dc"
+    },
+    {
+      "path": "docs/plan/29-managed-deployment-and-agent-runtime-design.md",
+      "sha256": "3276bf0a3fa91f76247849784b067b70f734993647013a40f2bc43dd90e5638f",
+      "claim": "Seven closeout deliverables, with the compiled guest transfer workflow locally verified. SDK implementation stays deferred."
+    },
+    {
+      "path": "docs/plan/29-deployment-operation-contract.md",
+      "sha256": "1700f82dc1ebc511b4ed36c10766b999593bbdbc7b829f34148b7c1c0baae27d",
+      "claim": "Managed operation contract and locally verified exact preparation receipt reuse. Hosted delivery rerun remains open."
+    },
+    {
+      "path": "docs/plan/29-agent-runtime-contract.md",
+      "sha256": "d48522d61f8f344ee29d040157c07782257e921b06a308d3751eeaeae4246e6f",
+      "claim": "Proposed D1\u2013D5 runtime and SDK contract with workload sequences, wire/API sketches, recovery, action fencing and conformance acceptance. Design only."
+    },
+    {
+      "path": "docs/adr/0124-remote-build-execution.md",
+      "sha256": "f9fbf4bde5cb1b6f53cdfbfccda05f37b7cdc6646968b64860a9f70a1034af1b",
+      "claim": "ADR-124 includes compiled guest fetch/build/upload and local publication proof, simulated EC2 lifecycle evidence and hosted boundaries."
+    },
+    {
+      "path": "docs/context/HANDOVER_DETAIL_20261203_CLI.json",
+      "sha256": "958ab8e3fa962fc717fbde4f413a6adb31369b17f5fe494eddab53fb388cc01e",
+      "claim": "Complete curated context before CLI planning handover, including older environment/evidence history. Not a transcript."
+    },
+    {
+      "path": "docs/plan/29-cli-developer-experience.md",
+      "sha256": "af263dd67621fa088fdf613e06e33ac3724f04d7cbdd4d70a48b4b4fcedfd789",
+      "claim": "Plan-only CLI developer journey proposal maps the Reactor comparison, integration gaps, compatibility and acceptance to the seven existing Plan 29 closeout deliverables."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/result.json",
+      "sha256": "955dc14fe2013e54fcbc1890a93ef3fb82b91faf745e335335bde741ffe8c9eb",
+      "claim": "GPU pilot follow-up preflight, authorized legacy image removal and two exact offline H100 bake freezes."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-prep-20261203/preparation.json",
+      "claim": "Pilot Dispatch source and pack identities, compiled client and Linux image context, and 29 offered sessions. No runtime evidence.",
+      "sha256": "03ceed9e826b78c01e289225fd458adafa3ae6d70bbfd74f04bd7b3335ddc800"
+    },
+    {
+      "path": "infra/migrations/0090_default_app_logs.sql",
+      "claim": "Default-on scoped app output and worker/replica lifecycle log projection. Compile and typecheck passed. PostgreSQL and hosted verification pending.",
+      "sha256": "858aac915b2b972d344f59ac6bd99dd43406674b362aa7c6a715c3d208851453"
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/evaluation.json",
+      "sha256": "1d93716edde38805f8f8d4bced43a49f80eefedb29832632020249286d15c638",
+      "claim": "Pinned local OCI and Linux candidates, 29-offer Docker arms, matched CPU loopback concurrency, worker logs, and read-only paid-run status."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/two-l40s-run-inputs.json",
+      "sha256": "9bd4d7e3c7b38fbc14af32928d9a2e0200b8589a71bc61984a8fd1a0dbec3fe5",
+      "claim": "Two-L40S same-region launch inputs; AWS authentication blocks native freeze."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-comparison-run-inputs.json",
+      "sha256": "33f79186d15d90f055faff61f1ef90d6ecf8f3c8e3a68d80bccef235ec948db5",
+      "claim": "Full comparison topology and refreshed two-slot L40S advisory; local AWS identity verified, MCP login still unresolved."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-h100-comparison-proposal.json",
+      "sha256": "74cfd21cda0d3e6be84c73217e3087aa78759a78b38b934267c4862cc6f38673",
+      "claim": "Full H100 scope, advisory capacity, and concrete launch blockers."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-proposal.json",
+      "sha256": "98e60f6d63d05c1b03665a4187116a84c444ed137b34539dcd05fd257b41ec51",
+      "claim": "Offline validated exact H100 bake proposal with current runtime pins; no launch."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-fixture-inputs/inputs.json",
+      "sha256": "aa3557efad5d93c84d1a373dbbc6e4cdf3198a8dd45564ad350feb16ff309d58",
+      "claim": "Locally validated H100 Echo, Speaches, and vLLM specs with pinned existing model source and H100 runtime profile."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-retry.json",
+      "sha256": "0052d35ce241dcf7d9e7ea7adf6c73dacfa09d94d2406c465d977bd0f0129e68",
+      "claim": "Exact validated single-use Stockholm H100 input for the Codex-terminal worker-image bake."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-retry-work/result.json",
+      "sha256": "77c5be25da97e8c7555298f51a941b79a7edf1b8b341dcb02cf13c3f5fbe7bd7",
+      "claim": "Failed Stockholm H100 provision and verified cleanup."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix.json",
+      "sha256": "21636df393dbd6045142343cca29b3c1a4c355906a5f4a1da4f094d36069ef6d",
+      "claim": "Valid single-use corrected H100 plan approved and launched in visible macOS Terminal."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix-work/result.json",
+      "sha256": "54e6b6328c95f408e2198815b0847354c810805a721d41b8f098f2e15c4d509e",
+      "claim": "Successful Stockholm H100 bake, verified independent cleanup and retained image."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix-work/preflight.json",
+      "sha256": "10187584f831018e5fb21450e7a1fc401345254bac2950cd1ef18bff644eba76",
+      "claim": "Real H100 host/container device match and frozen agent and runtime profile hashes."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/release-source-readback.json",
+      "sha256": "98ebfb0cc3f1d06358adfafbf69620432556b55f920ffb3046f4c6a5ae3c9ebd",
+      "claim": "Verified baked commit and source snapshot path mapping, independent of local logging changes."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/staging-base.json",
+      "sha256": "22ab1d022bbbd441d951c61a69ee6c21274ae2171fb2e3fc00798bc448b34fad",
+      "claim": "Stockholm exact base with qualified H100 agent and two managed workers; direct endpoints bind afterward."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/comparison-plan.json",
+      "sha256": "87bccda094fe23b5c8594c7cc9c19a2df3aa9a7a52ad5c36ae94ef0b6424a269",
+      "claim": "Final validated Stockholm comparison freeze, with two healthy direct controls, the baked release, managed capacity up to two H100 workers and the AWS load client."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/voice-world-prep-20261204/inputs.json",
+      "sha256": "4329963b8e8d375da454920b3ec4f78229685c84bed7395466d2b4f07fb4ad9d",
+      "claim": "PersonaPlex and Matrix-Game pinned metadata, synthetic voice stimuli, original world seed and action trace, local proof boundary and remaining live gates."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work/result-resumed-181133.json",
+      "sha256": "92bf36d036337de6a075e3fe03fdd7f242257e984a4263ce6f408b96500bfb81",
+      "claim": "Retained comparison interrupted before workload startup after obsolete-domain polling."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/config-semafore-app.json",
+      "sha256": "0f3e6630eb3e422a0a4f9d51508a0a1d6b79fa056a8397b66a2a330e9052ea14",
+      "claim": "Corrected same-region configuration uses canonical semafore.app hosts."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-review-actions.json",
+      "sha256": "4319e6915a756da6157ef80aff260d61a436b5aa2c302e112658964f95d043fa",
+      "claim": "Plan-only Terraform resource actions for changing endpoints on the retained stack."
+    }
+  ]
+}

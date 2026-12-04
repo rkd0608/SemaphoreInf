@@ -2909,6 +2909,12 @@ def run_workload(
                     result["report"] = write_report(stack, result, run.dir, name)
                 except Exception as error:
                     result["report_error"] = f"{type(error).__name__}: {error}"
+            verify_metrics = getattr(stack, "verify_comparison_report", None)
+            if result["status"] == "complete" and verify_metrics:
+                try:
+                    verify_metrics(result)
+                except Exception as error:
+                    result.update(status="failed", error=f"{type(error).__name__}: {error}")
             preserve = (
                 keep_on_failure
                 and name in GPU_WORKLOADS

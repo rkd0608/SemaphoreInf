@@ -94,7 +94,7 @@ func TestFollowPrintsReplaysAndResumesWithTheLastEventID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "2026-11-19T05:00:00.500Z hello\n2026-11-19T05:00:00.500Z world\n2026-11-19T05:00:00.500Z after reconnect\n" {
+	if out != "2026-11-19T05:00:00.500Z [stdout r1] hello\n2026-11-19T05:00:00.500Z [stdout r1] world\n2026-11-19T05:00:00.500Z [stdout r1] after reconnect\n" {
 		t.Fatalf("stdout %q", out)
 	}
 	if !strings.Contains(errOut, "[3 lines dropped") || !strings.Contains(errOut, "removed by its retention") {
@@ -155,12 +155,12 @@ func TestFollowReconnectsAfterASilentConnection(t *testing.T) {
 
 func TestFollowJSONAndNotices(t *testing.T) {
 	script := &sseScript{serve: func(_ int, w http.ResponseWriter, r *http.Request) {
-		sse(w, "event: notice\ndata: {\"output\":\"off\",\"hint\":\"app output collection is off\"}\n\n", logFrame("1.1", "json line", 0))
+		sse(w, "event: notice\ndata: {\"output\":\"off\",\"hint\":\"app output collection is off\"}\n\n", strings.Replace(logFrame("1.1", "json line", 0), `"stream":"stdout"`, `"stream":"platform"`, 1))
 		<-r.Context().Done()
 	}}
 	out, errOut, err := runFollow(t, script, followOptions{json: true}, func(s string) bool { return strings.Contains(s, "json line") })
 	if err != nil || !strings.Contains(errOut, "collection is off") ||
-		!strings.Contains(out, `"replica":"r1"`) || !strings.Contains(out, `"text":"json line"`) {
+		!strings.Contains(out, `"replica":"r1"`) || !strings.Contains(out, `"stream":"platform"`) || !strings.Contains(out, `"text":"json line"`) {
 		t.Fatalf("out %q err %q %v", out, errOut, err)
 	}
 }

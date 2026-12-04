@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,80 +18,10 @@ import (
 // ErrInvalid reports a request with an out-of-range value.
 var ErrInvalid = errors.New("appdir: invalid value")
 
-// MaxAppOutputRetentionHours bounds how long opted-in app output is kept (30 days).
-const MaxAppOutputRetentionHours = 720
+// AppOutputRetentionHours is the fixed retention for organization log output.
+const AppOutputRetentionHours = 720
 
-// AppOutputSetting is an organization app's opt-in for storing its output. Zero means off:
-// no output is stored (ADR-067).
-type AppOutputSetting struct {
-	App            string `json:"app"`
-	RetentionHours int    `json:"retention_hours"`
-}
-
-// OrgAppOutput reads the app's output setting (logs:read).
-func (s *Store) OrgAppOutput(ctx context.Context, token, org, app string) (AppOutputSetting, error) {
-	setting := AppOutputSetting{App: app}
-	err := s.orgTx(ctx, token, org, OrgReadLogs, false, func(tx pgx.Tx, actor orgActor) error {
-		scoped, err := actor.scopedApp(app)
-		if err != nil {
-			return err
-		}
-		if err := requireOrgApp(ctx, tx, org, scoped); err != nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, `SELECT retention_hours FROM app_org_app_output WHERE org_id=$1 AND app=$2`, org, scoped).
-			Scan(&setting.RetentionHours)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	})
-	return setting, err
-}
-
-// SetOrgAppOutput turns output collection on for hours (1-720) or off (0), with deploy:write
-// authority, audited. Turning it off deletes the app's stored output at once.
-func (s *Store) SetOrgAppOutput(ctx context.Context, token, org, app string, hours int) (AppOutputSetting, error) {
-	if hours < 0 || hours > MaxAppOutputRetentionHours {
-		return AppOutputSetting{}, fmt.Errorf("%w: retention_hours must be 0-%d", ErrInvalid, MaxAppOutputRetentionHours)
-	}
-	setting := AppOutputSetting{App: app, RetentionHours: hours}
-	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
-		scoped, err := actor.scopedApp(app)
-		if err != nil {
-			return err
-		}
-		if err := requireOrgApp(ctx, tx, org, scoped); err != nil {
-			return err
-		}
-		if hours == 0 {
-			if _, err := tx.Exec(ctx, `DELETE FROM app_org_app_output WHERE org_id=$1 AND app=$2`, org, scoped); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `
-DELETE FROM app_replica_logs l USING app_replicas r JOIN app_org_revisions v ON v.revision_id = r.org_revision_id
-WHERE l.replica_id = r.replica_id AND v.org_id = $1 AND v.app = $2`, org, scoped); err != nil {
-				return err
-			}
-			// Followed output goes too (ADR-103), leaving a watermark for followers behind it.
-			if _, err := tx.Exec(ctx, `
-WITH gone AS (DELETE FROM app_log_batches WHERE org_id=$1 AND app=$2 RETURNING xid)
-INSERT INTO app_stream_pruned (stream, pruned_xid) SELECT 'logs', max(xid) FROM gone HAVING max(xid) IS NOT NULL
-ON CONFLICT (stream) DO UPDATE SET pruned_xid = GREATEST(app_stream_pruned.pruned_xid, EXCLUDED.pruned_xid)`, org, scoped); err != nil {
-				return err
-			}
-		} else if _, err := tx.Exec(ctx, `
-INSERT INTO app_org_app_output (org_id, app, retention_hours) VALUES ($1, $2, $3)
-ON CONFLICT (org_id, app) DO UPDATE SET retention_hours = EXCLUDED.retention_hours, updated_at = now()`, org, scoped, hours); err != nil {
-			return err
-		}
-		return auditOrg(ctx, tx, org, actor, "app_output.retention", scoped+":"+strconv.Itoa(hours)+"h")
-	})
-	return setting, err
-}
-
-// PurgeAppOutput deletes organization app output past its retention or whose app opted out.
-// A directory without migration 0039 has nothing to purge.
+// PurgeAppOutput deletes expired organization output.
 func (s *Store) PurgeAppOutput(ctx context.Context) (int, error) {
 	var present bool
 	if err := s.pool.QueryRow(ctx, `SELECT to_regproc('app_purge_app_output') IS NOT NULL`).Scan(&present); err != nil || !present {
@@ -217,10 +146,7 @@ func (s *Store) OrgAppDiagnostics(ctx context.Context, token, org, app string) (
 			return err
 		}
 		d.App = scoped
-		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT retention_hours FROM app_org_app_output WHERE org_id=$1 AND app=$2), 0)`,
-			org, scoped).Scan(&d.OutputRetentionHours); err != nil {
-			return err
-		}
+		d.OutputRetentionHours = AppOutputRetentionHours
 		if d.Events, err = diagnosticEvents(ctx, tx, org, scoped); err != nil {
 			return err
 		}

@@ -58,8 +58,7 @@ func runClient(command string, args []string) error {
 	if command == "app" && verb == "delete" {
 		flags.DurationVar(&deleteWait, "wait", 10*time.Minute, "app delete: how long to wait for confirmed retirement (0 returns after the request)")
 	}
-	followSince := flags.Int("since", 120, "app logs --follow: first show the last this many seconds (0-3600)")
-	retentionHours := flags.Int("retention-hours", 0, "app output: keep the app's output this many hours (1-720), or 0 to turn it off")
+	followSince := flags.Int("since", 3600, "app logs --follow: first show the last this many seconds (0-3600)")
 	textView := flags.Bool("text", false, "app diagnostics: plain text instead of JSON")
 	windowFrom := flags.String("from", "", "app usage: settled export window start, RFC 3339 UTC (with --to)")
 	windowTo := flags.String("to", "", "app usage: settled export window end, exclusive, RFC 3339 UTC (with --from)")
@@ -86,11 +85,6 @@ func runClient(command string, args []string) error {
 	}
 	if *jsonOutput && (*textView || *exportCSV) {
 		return usageError("--output json cannot be combined with --text or --csv")
-	}
-	retentionSet := false
-	flags.Visit(func(f *flag.Flag) { retentionSet = retentionSet || f.Name == "retention-hours" })
-	if retentionSet && command+" "+verb != "app output" {
-		return usageError("--retention-hours applies only to app output")
 	}
 	followSet := false
 	flags.Visit(func(f *flag.Flag) { followSet = followSet || f.Name == "since" })
@@ -133,7 +127,7 @@ func runClient(command string, args []string) error {
 	var orgRoot string
 	if *org != "" {
 		switch command + " " + verb {
-		case "app deploy", "app list", "app status", "app logs", "app output", "app diagnostics", "app usage", "app pause", "app resume", "app suspend", "app drain", "app replace", "app delete":
+		case "app deploy", "app list", "app status", "app logs", "app diagnostics", "app usage", "app pause", "app resume", "app suspend", "app drain", "app replace", "app delete":
 			orgRoot = "/v1/orgs/" + url.PathEscape(*org)
 		default:
 			return usageError("--org is unsupported for this command")
@@ -228,18 +222,6 @@ func runClient(command string, args []string) error {
 				return usageError("--name is required for app logs --org")
 			}
 			path = orgRoot + "/apps/" + url.PathEscape(*name) + "/logs"
-		}
-	case "app output":
-		// Opt-in, retained app output (ADR-067): read the setting, or set it with --retention-hours.
-		if orgRoot == "" || *name == "" {
-			return usageError("app output requires --org and --name")
-		}
-		method, path = "GET", orgRoot+"/apps/"+url.PathEscape(*name)+"/app-output"
-		if retentionSet {
-			if *retentionHours < 0 || *retentionHours > 720 {
-				return usageError("--retention-hours must be 0-720")
-			}
-			method, body = "PUT", map[string]int{"retention_hours": *retentionHours}
 		}
 	case "app diagnostics":
 		// Platform events and failure reports (ADR-067); app output in them is marked untrusted.

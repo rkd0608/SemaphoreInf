@@ -272,39 +272,10 @@ func TestOrganizationOperationsClient(t *testing.T) {
 	}
 }
 
-// `app output` reads or sets an organization app's opt-in output retention (ADR-067).
-func TestOrganizationAppOutputClient(t *testing.T) {
-	for _, tc := range []struct {
-		args   []string
-		method string
-		body   string
-	}{
-		{[]string{"output", "--name", "echo"}, http.MethodGet, ""},
-		{[]string{"output", "--name", "echo", "--retention-hours", "24"}, http.MethodPut, `{"retention_hours":24}`},
-		{[]string{"output", "--name", "echo", "--retention-hours", "0"}, http.MethodPut, `{"retention_hours":0}`},
-	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			data, _ := io.ReadAll(r.Body)
-			if r.Method != tc.method || r.URL.RequestURI() != "/v1/orgs/org_fixture/apps/echo/app-output" ||
-				strings.TrimSpace(string(data)) != tc.body || r.Header.Get("Authorization") != "Bearer fixture-key" {
-				t.Errorf("%v: %s %s %q", tc.args, r.Method, r.URL.RequestURI(), data)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			_, _ = w.Write([]byte(`{"ok":true}`))
-		}))
-		t.Setenv("SEMA_API_URL", server.URL)
-		t.Setenv("SEMA_API_KEY", "fixture-key")
-		if err := runClient("app", append(tc.args, "--org", "org_fixture")); err != nil {
-			t.Fatal(err)
-		}
-		server.Close()
-	}
+func TestOrganizationAppOutputSettingRemoved(t *testing.T) {
 	for _, args := range [][]string{
-		{"output", "--name", "echo"},       // needs --org
-		{"output", "--org", "org_fixture"}, // needs --name
-		{"output", "--name", "echo", "--org", "org_fixture", "--retention-hours", "721"}, // out of range
-		{"logs", "--name", "echo", "--org", "org_fixture", "--retention-hours", "1"},     // only for output
+		{"output", "--name", "echo", "--org", "org_fixture"},
+		{"logs", "--name", "echo", "--org", "org_fixture", "--retention-hours", "1"},
 	} {
 		if err := runClient("app", args); err == nil {
 			t.Fatalf("%v accepted", args)

@@ -1644,6 +1644,60 @@
       "purpose": "One eu-north1 L40S raw echo container including verified-empty cleanup.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/bench-20261128-p2b/raw-work"
+    },
+    {
+      "id": "e5f9bce7379f4593b2f9472e5b60f7e1",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "da03e97aff22324bcb5a5bbe72a31a89c348e8ad85c2bfbb64985507ecaa61ff",
+      "purpose": "One Stockholm 1gpu-16vcpu-200gb H100 worker image bake on 3990be9. Maximum one attempt and two hours, with temporary resources reconciled and only the qualified bake output retained.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-work"
+    },
+    {
+      "id": "1eecda67842c41ec8a78732f948ed751",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "3a63c9139f6a50257df0281c08f26aca64077156f34879c6c3f72c96e5ba80e8",
+      "purpose": "One Stockholm 1gpu-16vcpu-200gb H100 worker image bake on 3990be9. Maximum one attempt and two hours, with temporary resources reconciled and only the qualified bake output retained.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-retry-work"
+    },
+    {
+      "id": "00dfa162c49a4aae9d4caeaaa31dc465",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "bc923809b2bdddba31d42d10506cd686477e696acdab93d1b14439c64d085c69",
+      "purpose": "One Stockholm 1gpu-16vcpu-200gb H100 worker-image bake with the corrected profile destination. Two-hour bound, one attempt, with scoped cleanup and only the qualified image retained.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix-work"
+    },
+    {
+      "id": "611c0982221c4ec597c116753ede2e48",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "fd314b45e7dc39ec12896e2f0e242fd00986d8cc6d78439ce61574feb458132f",
+      "purpose": "One direct H100 control for bench-echo in the approved Stockholm comparison.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/bench-echo-raw-work"
+    },
+    {
+      "id": "f3a4d26657e34da3a44403ec110f25e7",
+      "reserved_usd": 0,
+      "gpu": true,
+      "plan_sha256": "ec9085521506d3b83934b50d91f94a1f4ec70a06915b2d2f97b38c75b09290dd",
+      "purpose": "One direct H100 control for bench-llm in the approved Stockholm comparison.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/bench-llm-raw-work"
+    },
+    {
+      "id": "7c55ac5aad7749faa699fa0a7c6a25f9",
+      "reserved_usd": 20,
+      "gpu": true,
+      "plan_sha256": "190289adbd33e5fb9013f4045b9dd5677b811c453af65a97cf876fc84cd227b8",
+      "purpose": "One two-hour Stockholm four-H100 comparison. Two managed H100 workers, direct Echo and vLLM H100 controls, and a Stockholm AWS load client. Retain the owned stack for explicit closeout.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3793,6 +3847,60 @@
       "maximum_attempts": 1,
       "no_retries": true,
       "envelope_usd": 0
+    },
+    "da03e97aff22324bcb5a5bbe72a31a89c348e8ad85c2bfbb64985507ecaa61ff": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "User selected H100 for the Stockholm pilot, approved the operator SSH address, explicitly instructed starting the run and directed this approved launch to the Codex in-app terminal.",
+      "scope": "One Stockholm 1gpu-16vcpu-200gb H100 worker image bake on 3990be9. Maximum one attempt and two hours, with temporary resources reconciled and only the qualified bake output retained.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "approved_at": "2026-12-04T14:48:40.244096+00:00",
+      "claimed_by": "e5f9bce7379f4593b2f9472e5b60f7e1"
+    },
+    "3a63c9139f6a50257df0281c08f26aca64077156f34879c6c3f72c96e5ba80e8": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "User selected H100 for the Stockholm pilot, approved the operator SSH address, explicitly instructed starting the run and directed this approved launch to the Codex in-app terminal.",
+      "scope": "One Stockholm 1gpu-16vcpu-200gb H100 worker image bake on 3990be9. Maximum one attempt and two hours, with temporary resources reconciled and only the qualified bake output retained.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "approved_at": "2026-12-04T14:49:28.108248+00:00",
+      "claimed_by": "1eecda67842c41ec8a78732f948ed751"
+    },
+    "bc923809b2bdddba31d42d10506cd686477e696acdab93d1b14439c64d085c69": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "After the failed paid attempt was cleaned up and the corrected one-attempt plan was presented, the user explicitly approved retrying and requested macOS Terminal.",
+      "scope": "One Stockholm 1gpu-16vcpu-200gb H100 worker-image bake with the corrected profile destination. Two-hour bound, one attempt, with scoped cleanup and only the qualified image retained.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "approved_at": "2026-12-04T14:55:22.377674+00:00",
+      "claimed_by": "00dfa162c49a4aae9d4caeaaa31dc465"
+    },
+    "fd314b45e7dc39ec12896e2f0e242fd00986d8cc6d78439ce61574feb458132f": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "User explicitly authorized the full four-H100 Stockholm comparison and its native macOS Terminal launch after successful image bake.",
+      "scope": "One direct H100 control for bench-echo in the approved Stockholm comparison.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "approved_at": "2026-12-04T15:23:56.336602+00:00",
+      "claimed_by": "611c0982221c4ec597c116753ede2e48"
+    },
+    "ec9085521506d3b83934b50d91f94a1f4ec70a06915b2d2f97b38c75b09290dd": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "User explicitly authorized the full four-H100 Stockholm comparison and its native macOS Terminal launch after successful image bake.",
+      "scope": "One direct H100 control for bench-llm in the approved Stockholm comparison.",
+      "maximum_attempts": 1,
+      "envelope_usd": 0,
+      "approved_at": "2026-12-04T15:25:44.781656+00:00",
+      "claimed_by": "f3a4d26657e34da3a44403ec110f25e7"
+    },
+    "190289adbd33e5fb9013f4045b9dd5677b811c453af65a97cf876fc84cd227b8": {
+      "source_chat": "01a23f31-4b0f-7490-8ad9-a948f5c52aa0",
+      "user_instruction": "User explicitly authorized the full four-H100 Stockholm comparison and its native macOS Terminal launch after successful image bake.",
+      "scope": "One two-hour Stockholm four-H100 comparison. Two managed H100 workers, direct Echo and vLLM H100 controls, and a Stockholm AWS load client. Retain the owned stack for explicit closeout.",
+      "maximum_attempts": 1,
+      "envelope_usd": 20,
+      "approved_at": "2026-12-04T15:33:01.376208+00:00",
+      "claimed_by": "7c55ac5aad7749faa699fa0a7c6a25f9"
     }
   },
   "r8_authorizations": {

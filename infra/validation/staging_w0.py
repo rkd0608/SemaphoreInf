@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -77,6 +78,7 @@ def validate(
     harness_may_drift: bool = False,
     teardown_only: bool = False,
     retained_pilot: bool = False,
+    retained_domain: bool = False,
 ) -> None:
     """Refuse drift before obtaining credentials or creating resources.
 
@@ -241,6 +243,14 @@ def validate(
                     and not name.startswith("infra/")
                 )
             )
+            if retained_domain and root is ROOT and name == "infra/terraform/staging/edge.tf":
+                edge = path.read_bytes()
+                lifecycle = b"\n  lifecycle {\n    create_before_destroy = true\n  }\n"
+                permitted_source_drift = (
+                    harness_may_drift
+                    and edge.count(lifecycle) == 1
+                    and hashlib.sha256(edge.replace(lifecycle, b"", 1)).hexdigest() == expected
+                )
             if not permitted_source_drift and digest(path) != expected:
                 raise ValueError(f"W0 source or artifact drift: {name}")
     names = set()

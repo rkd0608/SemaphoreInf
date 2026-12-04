@@ -3,6 +3,16 @@
 - **Status:** Accepted 2026-11-15. Blueprint item OPS-03, second item of the STAGE build order
   (user: "Yes next steps").
 
+**2026-12-03 amendment.** Organization app output collection is automatic. The per-app
+switch and retention editor are retired. The service uses the existing 30-day maximum as
+its fixed retention. Redaction, rate limits, organization and app scoping, epoch fencing
+and log-driver isolation for containers with runtime secrets still apply. The log feed
+also carries the worker allocation and replica lifecycle codes from their existing
+revision-bound timelines. Those codes are available even before a container emits output.
+Console and CLI followers receive a connection acknowledgement at stream open and can
+replay the last hour. Raw machine journals remain in operator infrastructure. The
+historical opt-in decision below documents the previous behavior.
+
 ## What existed
 
 - Typed phase events: the replica and allocation timelines (migrations 0035, 0036) record fixed

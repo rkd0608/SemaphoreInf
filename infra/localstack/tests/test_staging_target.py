@@ -157,17 +157,24 @@ def test_resume_uploads_only_selects_cases_before_deployment(tmp_path):
     plan = {"inputs": {"run_id": "r7"}, "plan_sha256": "test"}
     blocked = {"status": "blocked", "error": "CommandOverran: sema-app artifact upload timed out"}
     receipt = tmp_path / "result-resumed-140000.json"
-    receipt.write_text(json.dumps({
-        "run_id": "r7",
-        "plan_sha256": "test",
-        "teardown": {"retained": True},
-        "stages": [{"stage": "role_startup", "ok": True}],
-        "workloads": {
-            "gpu-echo": {"status": "observed"},
-            "gpu-speaches": blocked,
-            "gpu-http-llm": {**blocked, "steps": {"deploy": {"revision": "already-deployed"}}},
-        },
-    }))
+    receipt.write_text(
+        json.dumps(
+            {
+                "run_id": "r7",
+                "plan_sha256": "test",
+                "teardown": {"retained": True},
+                "stages": [{"stage": "role_startup", "ok": True}],
+                "workloads": {
+                    "gpu-echo": {"status": "observed"},
+                    "gpu-speaches": blocked,
+                    "gpu-http-llm": {
+                        **blocked,
+                        "steps": {"deploy": {"revision": "already-deployed"}},
+                    },
+                },
+            }
+        )
+    )
     assert staging_suite.retained_upload_cases(tmp_path, plan) == (["gpu-speaches"], receipt)
 
 
@@ -175,7 +182,10 @@ def test_observation_probe_gets_the_remaining_run_window(staging, tmp_path, monk
     staging.runner.plan = {"files": {"r7_probe": "r7-probe"}}
     monkeypatch.setattr(staging, "seconds_left", lambda: 410.8)
     run = SimpleNamespace(
-        dir=tmp_path, org="org", app="app", observation_only=True,
+        dir=tmp_path,
+        org="org",
+        app="app",
+        observation_only=True,
         keys={"sessions:mint": "fixture-key"},
     )
 
@@ -643,6 +653,7 @@ def test_a_failed_apply_is_still_torn_down_by_the_runner(staging):
 
     torn = []
     staging.runner.stage = lambda _name, action: action()
+    staging.metrics.check_backend = lambda: None
     staging.runner.infrastructure = partial_apply
     staging.runner.teardown = lambda: torn.append(True) or {"verified_empty": False}
     with pytest.raises(RuntimeError, match="ExpiredToken"):
@@ -650,6 +661,141 @@ def test_a_failed_apply_is_still_torn_down_by_the_runner(staging):
     result = staging.down()
     assert torn == [True]
     assert result["verified_empty"] is False
+
+
+def test_unresponsive_docker_fails_before_provisioning(staging, monkeypatch):
+    staging.runner.stage = lambda _name, action: action()
+    created = []
+    staging.runner.infrastructure = lambda: created.append(True)
+
+    def hung(args, *, timeout, **_kwargs):
+        assert args[:2] == ["docker", "version"]
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(staging_target.subprocess, "run", hung)
+    with pytest.raises(RuntimeError, match="Docker version timed out"):
+        staging.up()
+    assert not created
+
+
+def test_unresponsive_docker_does_not_report_empty_metrics(staging, monkeypatch):
+    def hung(args, *, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(staging_target.subprocess, "run", hung)
+    staging.metrics.stop()
+    assert (
+        "unverified: staging metrics: Docker ps timed out"
+        in staging.metrics.left()["prometheus"][0]
+    )
+
+
+def test_comparison_scrapes_require_each_role_and_no_gap():
+    def series(role, points):
+        return {"metric": {"component": role}, "values": points}
+
+    good = [(100, "1"), (105, "1"), (110, "1"), (115, "1")]
+    expected = {"api", "controller"}
+    api = series("api", good)
+    cover = staging_target.scrape_coverage
+    assert cover([api, series("controller", good)], expected, 102, 113, 8)["api"]["samples"] == 4
+    assert cover([api], expected, 102, 113, 8) is None
+    assert cover([api, series("controller", good[:1] + good[2:])], expected, 102, 113, 8) is None
+    failed = [(100, "1"), (105, "0"), (110, "1"), (115, "1")]
+    assert cover([api, series("controller", failed)], expected, 102, 113, 8) is None
+
+
+def test_observer_resume_is_once_and_before_client_start(tmp_path):
+    from staging_suite import claim_observer_resume
+
+    pin = "f" * 64
+    plan = {
+        "inputs": {"run_id": "s5-test"},
+        "plan_sha256": pin,
+        "plan28_dispatch": {"phases": [{"workloads": [{"name": "bench-echo"}]}]},
+    }
+    receipt = {
+        "run_id": "s5-test",
+        "plan_sha256": pin,
+        "status": "interrupted",
+        "stages": [{"stage": "role_startup", "ok": True}],
+        "teardown": {"kept": True},
+    }
+    (tmp_path / "result.json").write_text(json.dumps(receipt))
+    (tmp_path / "authorization-claim.json").write_text(
+        json.dumps({"plan_sha256": pin, "claim": "a"})
+    )
+    client = tmp_path / "terraform" / "bench-client"
+    client.mkdir(parents=True)
+    with pytest.raises(ValueError, match="before load-client startup"):
+        claim_observer_resume(tmp_path, plan)
+    client.rmdir()
+    claim_observer_resume(tmp_path, plan)
+    with pytest.raises(FileExistsError):
+        claim_observer_resume(tmp_path, plan)
+
+
+def test_rebound_domain_resumes_only_the_previous_interrupted_run(tmp_path):
+    from staging_boot import digest
+    from staging_suite import claim_observer_resume
+
+    pin = "f" * 64
+    plan = {
+        "inputs": {"run_id": "s5-test", "terraform": {"region": "eu-north-1"}},
+        "plan_sha256": pin,
+        "plan28_dispatch": {"phases": [{"workloads": [{"name": "bench-echo"}]}]},
+    }
+    prior = {
+        "run_id": "s5-test",
+        "plan_sha256": pin,
+        "status": "interrupted",
+        "stages": [],
+        "teardown": {"kept": True},
+    }
+    first = tmp_path / "result.json"
+    first.write_text(json.dumps({**prior, "stages": [{"stage": "role_startup", "ok": True}]}))
+    (tmp_path / "authorization-claim.json").write_text(
+        json.dumps({"plan_sha256": pin, "claim": "a"})
+    )
+    claim_observer_resume(tmp_path, plan)
+    previous = tmp_path / "result-resumed-000000.json"
+    previous.write_text(json.dumps(prior))
+    variables = tmp_path / "terraform/staging/w0.tfvars.json"
+    variables.parent.mkdir(parents=True)
+    variables.write_text(
+        json.dumps(
+            {
+                "api_hostname": "api.semafore.app",
+                "console_hostname": "console.semafore.app",
+                "turn_hostname": "turn.semafore.app",
+                "public_zone_id": "Z06024132R0KMFOQNJFVG",
+                "region": "eu-north-1",
+            }
+        )
+    )
+    proof = {
+        "status": "verified",
+        "parent_plan_sha256": pin,
+        "run_id": "s5-test",
+        "interrupted_result_sha256": digest(previous),
+        "api_origin": "https://api.semafore.app",
+        "console_origin": "https://console.semafore.app",
+        "worker_origin": "https://api.semafore.app:8443",
+        "turn_hostname": "s5-test.turn.semafore.app",
+        "working_tfvars_sha256": digest(variables),
+    }
+    rebound = tmp_path / "domain-rebind.json"
+    rebound.write_text(json.dumps({**proof, "worker_origin": "https://old.example:8443"}))
+    with pytest.raises(ValueError, match="verified rebind"):
+        claim_observer_resume(tmp_path, plan, rebound_domain=True)
+    rebound.write_text(json.dumps(proof))
+    (tmp_path / "campaign-progress.json").touch()
+    with pytest.raises(ValueError, match="before load-client startup"):
+        claim_observer_resume(tmp_path, plan, rebound_domain=True)
+    (tmp_path / "campaign-progress.json").unlink()
+    claim_observer_resume(tmp_path, plan, rebound_domain=True)
+    with pytest.raises(FileExistsError):
+        claim_observer_resume(tmp_path, plan, rebound_domain=True)
 
 
 def test_a_fleet_run_offers_placements_and_reads_each_clusters_ledger(tmp_path):
@@ -822,12 +968,14 @@ def test_requested_r7_hold_preserves_staging_on_any_result(monkeypatch, status):
     left = {"forwards": [], "prometheus": []}
     staging = SimpleNamespace(stop_observing=lambda: calls.append("stop") or left)
     result = staging_suite.final_work(
-        staging, SimpleNamespace(apply_started=True), staging_suite.R7,
-        {"status": status}, retain=True,
+        staging,
+        SimpleNamespace(apply_started=True),
+        staging_suite.R7,
+        {"status": status},
+        retain=True,
     )
     assert result == {"verified_empty": False, "retained": True, "local_left": left}
     assert calls == ["capture", "stop"]
-
 
 
 def _serve_once(reply):
@@ -961,7 +1109,9 @@ def test_pressing_enter_does_not_shorten_the_plain_text_window():
     checks = iter([reason] * 30 + [None])
     # Every pause returns at once as if Enter was pressed: no abort within 30 checks.
     waited = resilience.wait_until_online(
-        lambda: next(checks), seconds_left=lambda: 3600, log=lambda _l: None,
+        lambda: next(checks),
+        seconds_left=lambda: 3600,
+        log=lambda _l: None,
         pause=lambda _s: "",
     )
     assert waited >= 0

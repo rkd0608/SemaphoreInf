@@ -26,6 +26,9 @@ func TestPgOrganizationServiceKeyPermissions(t *testing.T) {
 		migrations+"0039_app_output_opt_in.sql"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Migrate(t.Context(), "../../infra/migrations/0090_default_app_logs.sql"); err != nil {
+		t.Fatal(err)
+	}
 	owner, _, err := store.IssueLocalIdentity(ctx, "scope-owner", "scope-owner@example.test")
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +88,6 @@ VALUES ($1,$2,$3,'original status reader',ARRAY['apps:read'],clock_timestamp()+i
 		}
 		spec["name"] = app
 		request(http.MethodPut, root+"/apps/"+app, owner, map[string]any{"spec": spec}, http.StatusOK)
-		// App output is opt-in (ADR-067): the owner keeps it for a day.
-		if data, _ := request(http.MethodPut, root+"/apps/"+app+"/app-output", owner, map[string]int{"retention_hours": 24}, http.StatusOK); data.(map[string]any)["retention_hours"] != float64(24) {
-			t.Fatalf("%s output opt-in: %v", app, data)
-		}
 		dir := appdir.LocalRolloutDirectory{Store: store, App: app}
 		_, replica, ok, err := dir.ClaimSlot(ctx, agent, appdir.SlotClaim{ReplicaID: app + "-worker", Host: "127.0.0.1", Port: 9876})
 		if err != nil || !ok {
@@ -160,13 +159,7 @@ VALUES ($1,$2,$3,'original status reader',ARRAY['apps:read'],clock_timestamp()+i
 	if _, raw := request(http.MethodGet, root+"/apps/alpha/logs", logToken, nil, http.StatusOK); !strings.Contains(raw, "alpha-scope-log") {
 		t.Fatal("scoped log read did not return its app's logs")
 	}
-	// A logs:read key reads the output setting but cannot change it; values are bounded.
-	if data, _ := request(http.MethodGet, root+"/apps/alpha/app-output", logToken, nil, http.StatusOK); data.(map[string]any)["retention_hours"] != float64(24) {
-		t.Fatalf("output setting: %v", data)
-	}
-	request(http.MethodPut, root+"/apps/alpha/app-output", logToken, map[string]int{"retention_hours": 0}, http.StatusForbidden)
-	request(http.MethodPut, root+"/apps/alpha/app-output", owner, map[string]int{"retention_hours": 721}, http.StatusBadRequest)
-	request(http.MethodPut, root+"/apps/alpha/app-output", owner, map[string]any{}, http.StatusBadRequest)
+	request(http.MethodPut, root+"/apps/alpha/app-output", owner, map[string]int{"retention_hours": 0}, http.StatusNotFound)
 	data, _ := request(http.MethodGet, root+"/usage", usageToken, nil, http.StatusOK)
 	apps := data.(map[string]any)["apps"].([]any)
 	if len(apps) != 1 || apps[0].(map[string]any)["app"] != "alpha" || apps[0].(map[string]any)["sessions"] != float64(1) {

@@ -308,16 +308,7 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
     ["GET", new RegExp(`^${A}/diagnostics$`), (m) => {
       app(m[1], m[2]);
       const view = state.diagnostics[key(m)] ?? notFound();
-      return { ...view, output_retention_hours: state.outputRetention[key(m)] ?? 0 };
-    }],
-    ["GET", new RegExp(`^${A}/app-output$`), (m) => ({ app: app(m[1], m[2]).app, retention_hours: state.outputRetention[key(m)] ?? 0 })],
-    ["PUT", new RegExp(`^${A}/app-output$`), (m, body) => {
-      const hours = body.retention_hours;
-      if (typeof hours !== "number" || !Number.isInteger(hours) || hours < 0 || hours > 720) throw new HttpError(400, "retention_hours (0-720) required");
-      app(m[1], m[2]);
-      state.outputRetention[key(m)] = hours;
-      record(m[1]!, "app_output.set", `app/${m[2]}`);
-      return { app: m[2], retention_hours: hours };
+      return view;
     }],
     ["GET", new RegExp(`^${O}/usage/report$`), (m, _b, url) => {
       const orgId = org(m[1]).id;
@@ -471,11 +462,8 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       const logs = method === "GET" ? url.pathname.match(new RegExp(`^${A}/logs/stream$`)) : null;
       if (logs) {
         const target = app(logs[1], logs[2]);
-        if ((state.outputRetention[key(logs)] ?? 0) === 0) {
-          return stream([frame("notice", { output: "off", hint: "app output collection is off; turn it on in this app's settings" })], () => undefined, 15_000, init?.signal);
-        }
         const replay = Array.from({ length: 12 }, () => frame("log", fixtures.nextLogBatch(target)));
-        return stream(replay, () => frame("log", fixtures.nextLogBatch(target)), 1_200, init?.signal);
+        return stream([frame("ready", {}), ...replay], () => frame("log", fixtures.nextLogBatch(target)), 1_200, init?.signal);
       }
     } catch (error) {
       if (error instanceof HttpError) return reply(error.status, null, error.message);

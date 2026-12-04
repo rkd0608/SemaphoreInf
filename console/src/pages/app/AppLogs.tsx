@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
 import { logStreamPath } from "../../api/hooks";
 import { useLiveStream } from "../../api/live";
 import * as s from "../../api/schemas";
@@ -8,18 +7,19 @@ import { shortId } from "../../lib/format";
 import { useAppContext } from "./AppLayout";
 
 type Mode = "follow" | "pause";
-type Stream = "all" | "stdout" | "stderr";
+type Stream = "all" | "platform" | "stdout" | "stderr";
 const MODES: readonly { id: Mode; label: string }[] = [
   { id: "follow", label: "Follow" },
   { id: "pause", label: "Pause" },
 ];
 const STREAMS: readonly { id: Stream; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "platform", label: "Infrastructure" },
   { id: "stdout", label: "stdout" },
   { id: "stderr", label: "stderr" },
 ];
 const MAX_BATCHES = 600;
-const REPLAY_SECONDS = 120;
+const REPLAY_SECONDS = 3600;
 
 interface Row {
   readonly key: string;
@@ -65,12 +65,13 @@ export function AppLogs() {
     (r) => (stream === "all" || r.stream === stream || r.dropped) && (replica === "all" || r.replica === replica) && (needle === "" || r.text.toLowerCase().includes(needle)),
   );
   const box = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
   useEffect(() => {
     // Follow the newest line unless the reader has scrolled up to read.
     const el = box.current;
-    if (el && mode === "follow" && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
-  }, [shown.length, mode]);
-  const state = mode === "pause" ? "Paused" : live.status === "live" ? "Following" : live.status === "ended" ? "Stopped" : "Connecting…";
+    if (el && mode === "follow" && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [live.items, shown.length, mode]);
+  const state = mode === "pause" ? "Paused" : live.status === "live" ? "Following" : live.status === "ended" ? "Stopped" : live.status === "retrying" ? "Reconnecting…" : "Connecting…";
 
   return (
     <div className="stack">
@@ -92,11 +93,6 @@ export function AppLogs() {
         </span>
         <input className="input" type="search" placeholder="Filter lines" aria-label="Filter lines" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 200 }} />
       </div>
-      {live.notice && (
-        <Notice tone="warn">
-          <strong>Output collection is off for this app.</strong> Turn it on in <Link to="../settings" style={{ textDecoration: "underline" }}>settings</Link> to follow its output here.
-        </Notice>
-      )}
       {live.gap && (
         <Notice tone="warn">
           <strong>Some output was removed by its retention</strong> before it could be shown here.
@@ -105,20 +101,23 @@ export function AppLogs() {
       {live.error ? (
         <LoadError error={live.error} />
       ) : (
-        <Card title="Output" note={`last ${REPLAY_SECONDS / 60} minutes, then live`} flush>
+        <Card title="Logs" note="Last hour, then live" flush>
           {shown.length === 0 ? (
-            <Empty title={rows.length === 0 ? "No output yet" : "No line matches"}>
-              {rows.length === 0 ? "Lines appear here as soon as the app writes them." : undefined}
+            <Empty title={rows.length === 0 ? "No logs in this window" : "No line matches"}>
+              {rows.length === 0 ? "Worker activity and application output appear here as they arrive." : undefined}
             </Empty>
           ) : (
-            <div className="log" ref={box} tabIndex={0} aria-label={`Output from ${app.app}`} style={{ marginTop: 12, maxHeight: 560 }}>
+            <div className="log" ref={box} onScroll={(e) => {
+              const el = e.currentTarget;
+              atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }} tabIndex={0} aria-label={`Logs for ${app.app}`} style={{ marginTop: 12, maxHeight: 560 }}>
               {shown.map((r) => (
                 <div key={r.key} style={{ display: "grid", gridTemplateColumns: "96px 92px minmax(0, 1fr)", gap: 12, color: r.dropped ? "var(--warn)" : r.stream === "stderr" ? "var(--bad)" : undefined }}>
                   <span className="faint">{time(r.at)}</span>
                   <span className="faint" title={r.replica}>
                     {shortId(r.replica)}
                   </span>
-                  <span>{r.text}</span>
+                  <span>{r.stream === "platform" && <span className="faint">[Infrastructure] </span>}{r.text}</span>
                 </div>
               ))}
             </div>

@@ -249,7 +249,11 @@ def count_values(values):
 
 def client_metrics(report_path):
     """Summarize the load generator's per-session report."""
-    report = json.loads(open(report_path).read())
+    return summarize_client(json.loads(Path(report_path).read_bytes()))
+
+
+def summarize_client(report):
+    """Summarize the same client observations from already-read receipt bytes."""
     sessions = report.get("sessions", [])
     outcomes = {}
     for s in sessions:
@@ -277,7 +281,7 @@ def client_metrics(report_path):
         "max_gap_ms": percentiles(s.get("max_gap_ms") for s in served),
         "matched_echo_ms": percentiles(t.get("matched_echo_ms") for t in timing),
         "timing_fields": sorted({k for t in timing for k in t}),
-        "usage_clean": report.get("usage", {}).get("clean"),
+        "usage_clean": (report.get("usage") or {}).get("clean"),
     }
 
 

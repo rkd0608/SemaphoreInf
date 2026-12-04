@@ -67,7 +67,6 @@ export const replicaLog = z.object({ replica_id: z.string(), state: z.string(), 
 export type ReplicaLog = z.infer<typeof replicaLog>;
 export const replicaLogs = list(replicaLog);
 
-export const appOutput = z.object({ app: z.string(), retention_hours: z.number() });
 
 const diagnosticEvent = z.object({
   at: time,

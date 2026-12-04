@@ -142,6 +142,9 @@ func TestStreamSendsFramesHeartbeatsAndResumes(t *testing.T) {
 		t.Fatalf("status %d type %q", resp.StatusCode, ct)
 	}
 	msgs := readSSE(t, resp, func(m []sseMessage) bool { return m[len(m)-1].comment == "heartbeat" })
+	if msgs[0].event != "ready" {
+		t.Fatalf("stream did not immediately report its connection: %+v", msgs[0])
+	}
 	var events, gaps int
 	for _, m := range msgs {
 		switch m.event {

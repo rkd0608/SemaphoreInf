@@ -77,8 +77,6 @@ func consoleLink(base, command, verb, org, app string, reply []byte) string {
 		return withApp(page, org, app, "logs")
 	case "app diagnostics":
 		return withApp(page, org, app, "diagnostics")
-	case "app output":
-		return withApp(page, org, app, "settings")
 	case "app list":
 		return page(org, "apps")
 	case "app usage":
