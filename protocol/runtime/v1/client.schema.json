@@ -1,5 +1,19 @@
 {
   "$defs": {
+    "AudioCodec": {
+      "oneOf": [
+        {
+          "const": "pcm_s16le",
+          "description": "Interleaved signed 16-bit little-endian PCM.",
+          "type": "string"
+        },
+        {
+          "const": "opus",
+          "description": "Opus (RFC 6716), one packet per binary frame. Requires `audio.opus`.",
+          "type": "string"
+        }
+      ]
+    },
     "InteractionInterrupt": {
       "properties": {
         "generation": {
@@ -80,6 +94,36 @@
       ],
       "type": "object"
     },
+    "PlaybackAck": {
+      "description": "Client attestation that output chunks finished playing (ADR-011 range semantics).\n\nRanges are inclusive and must advance the played prefix contiguously: `chunk_start_seq`\nis one past the last acknowledged chunk and `chunk_end_seq` is at most the last chunk sent.",
+      "properties": {
+        "chunk_end_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chunk_start_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_id",
+        "generation",
+        "chunk_start_seq",
+        "chunk_end_seq"
+      ],
+      "type": "object"
+    },
     "RuntimeReplay": {
       "properties": {
         "after_server_seq": {
@@ -101,6 +145,53 @@
       },
       "required": [
         "task_id"
+      ],
+      "type": "object"
+    },
+    "TrackClose": {
+      "properties": {
+        "track_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track_id"
+      ],
+      "type": "object"
+    },
+    "TrackOpen": {
+      "description": "Opens an input media track. Its frames then arrive as binary frames tagged `binary_id`\n(see [`binary`]), with a sequence number starting at 1.",
+      "properties": {
+        "binary_id": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "sample_rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "track_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track_id",
+        "binary_id",
+        "codec",
+        "sample_rate",
+        "channels"
       ],
       "type": "object"
     }
@@ -163,6 +254,54 @@
         },
         "type": {
           "const": "runtime.replay",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/PlaybackAck"
+        },
+        "type": {
+          "const": "playback.ack",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/TrackOpen"
+        },
+        "type": {
+          "const": "track.open",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/TrackClose"
+        },
+        "type": {
+          "const": "track.close",
           "type": "string"
         }
       },

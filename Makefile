@@ -137,9 +137,26 @@ generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
 
 ## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
-.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny
-sdk-test: sdk-py-test sdk-loom
-	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models
+sdk-test: sdk-py-test sdk-loom sdk-models
+	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features
+
+## Test assets, cached in sdk/target/models: the pinned Silero VAD model (MIT, verified by
+## SHA-256) and, on macOS, a short synthesized utterance for the Silero speech tests.
+SILERO_URL := https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k_op15.onnx
+SILERO_SHA256 := 59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b
+SDK_MODELS := sdk/target/models
+sdk-models:
+	mkdir -p $(SDK_MODELS)
+	@if ! echo "$(SILERO_SHA256)  $(SDK_MODELS)/silero_vad_16k_op15.onnx" | shasum -a 256 -c --status 2>/dev/null; then \
+		curl -sSfL -o $(SDK_MODELS)/silero.tmp "$(SILERO_URL)" && \
+		echo "$(SILERO_SHA256)  $(SDK_MODELS)/silero.tmp" | shasum -a 256 -c --status && \
+		mv $(SDK_MODELS)/silero.tmp $(SDK_MODELS)/silero_vad_16k_op15.onnx || { rm -f $(SDK_MODELS)/silero.tmp; echo "Silero model download or checksum failed"; exit 1; }; \
+	fi
+	@if command -v say >/dev/null && [ ! -f $(SDK_MODELS)/speech.wav ]; then \
+		say -o $(SDK_MODELS)/speech.wav --file-format=WAVE --data-format=LEI16@16000 \
+			"Hello, can you hear me? I would like to book a table for two tonight."; \
+	fi
 
 ## Loom model checks of the edge protocol (separate target dir: the cfg rebuilds every crate)
 sdk-loom:

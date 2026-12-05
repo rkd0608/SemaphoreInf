@@ -1,5 +1,52 @@
 {
   "$defs": {
+    "AudioCodec": {
+      "oneOf": [
+        {
+          "const": "pcm_s16le",
+          "description": "Interleaved signed 16-bit little-endian PCM.",
+          "type": "string"
+        },
+        {
+          "const": "opus",
+          "description": "Opus (RFC 6716), one packet per binary frame. Requires `audio.opus`.",
+          "type": "string"
+        }
+      ]
+    },
+    "AudioOutputFormat": {
+      "description": "Format of the runtime's output audio frames.",
+      "properties": {
+        "binary_id": {
+          "description": "`binary_id` in the header of every output audio frame.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "sample_rate": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "binary_id",
+        "codec",
+        "sample_rate",
+        "channels"
+      ],
+      "type": "object"
+    },
     "CommandAck": {
       "properties": {
         "command_id": {
@@ -87,6 +134,16 @@
           "const": "model_failed",
           "description": "The responsive model failed while producing an output.",
           "type": "string"
+        },
+        {
+          "const": "invalid_playback_ack",
+          "description": "A `playback.ack` was not negotiated, skipped chunks, or covered chunks never sent.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_track",
+          "description": "A `track.open` or binary media frame was refused (feature, codec, format or ID).",
+          "type": "string"
         }
       ]
     },
@@ -109,6 +166,37 @@
         }
       ]
     },
+    "InputSpeech": {
+      "description": "Speech detected on an input audio track. Times are microseconds of that track's audio.",
+      "properties": {
+        "end_us": {
+          "description": "End of the last speech frame, on `ended`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/SpeechState"
+        },
+        "track_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track_id",
+        "state",
+        "start_us"
+      ],
+      "type": "object"
+    },
     "InvalidationReason": {
       "oneOf": [
         {
@@ -121,12 +209,24 @@
           "const": "superseded",
           "description": "A new user turn arrived while the previous output was active.",
           "type": "string"
+        },
+        {
+          "const": "barge_in",
+          "description": "The user spoke over live output on an audio track.",
+          "type": "string"
         }
       ]
     },
     "Limits": {
       "description": "Bounds the runtime enforces. Defaults are the Plan 29 D2 prototype CPU limits.",
       "properties": {
+        "max_audio_tracks": {
+          "default": 1,
+          "description": "Input audio tracks open at once (with `audio.input`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "max_background_tasks": {
           "format": "uint32",
           "minimum": 0,
@@ -272,6 +372,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "last_played_chunk_seq": {
+          "description": "Last chunk the client acknowledged as played, when `playback.ack` was negotiated.\nAbsent means playout is unknown. The runtime keeps only this prefix in history.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "last_sent_chunk_seq": {
           "description": "Last chunk of the closed output that was sent, if an output was active.",
           "format": "uint64",
@@ -362,6 +471,17 @@
     },
     "RuntimeWelcome": {
       "properties": {
+        "audio_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioOutputFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Format of spoken output, present when `audio.output` was negotiated."
+        },
         "command_window": {
           "$ref": "#/$defs/CommandWindow"
         },
@@ -392,6 +512,13 @@
         "command_window"
       ],
       "type": "object"
+    },
+    "SpeechState": {
+      "enum": [
+        "started",
+        "ended"
+      ],
+      "type": "string"
     },
     "TaskState": {
       "description": "Task states from Plan 29 D3.",
@@ -585,6 +712,22 @@
         },
         "type": {
           "const": "runtime.error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/InputSpeech"
+        },
+        "type": {
+          "const": "input.speech",
           "type": "string"
         }
       },
