@@ -138,7 +138,7 @@ generate-agent-rpc:
 
 ## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
 .PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models
-sdk-test: sdk-py-test sdk-loom sdk-models
+sdk-test: sdk-py-test sdk-ts-test sdk-loom sdk-models
 	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features
 
 ## Test assets, cached in sdk/target/models: the pinned Silero VAD model (MIT, verified by
@@ -171,6 +171,11 @@ sdk-py-test:
 	cd sdk/python && test -x .venv/bin/python || python3 -m venv .venv
 	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest; else .venv/bin/python -m pip install -q maturin pytest; fi
 	cd sdk/python && env -u CONDA_PREFIX VIRTUAL_ENV=$$PWD/.venv .venv/bin/maturin develop -q && .venv/bin/python -m pytest -q
+
+## @semafore/client (browser client): typecheck and tests, including against the runtime
+## through the Python fixture agent (needs sdk-py-test first)
+sdk-ts-test: sdk-py-test
+	cd sdk/typescript/client && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
 
 ## Regenerate protocol/runtime/v1 after changing semafore-protocol types
 sdk-schemas:

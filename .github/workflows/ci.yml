@@ -171,6 +171,18 @@ jobs:
         run: .venv/bin/python -m pytest -q
       - name: Conformance CLI
         run: .venv/bin/semafore conformance ../../protocol/runtime/conformance
+      # @semafore/client: typecheck, unit tests, then the client against this runtime
+      # (its integration tests serve a fixture agent from the .venv built above).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Browser client (@semafore/client)
+        working-directory: sdk/typescript/client
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
 
   console:
     runs-on: ubuntu-latest
