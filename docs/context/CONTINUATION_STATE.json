@@ -148,7 +148,7 @@
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "Plan 30 S1 progress: kernel, bindings, loom, cargo-deny, name check, Python virtual clock, self-contained starter and local gateway session; sema-app deploy session open.",
-      "sha256": "7b3da10f5d55d1bf4f567671f5ef72a372c6ca5bf4af5a7b62ba66aab20e0b7b"
+      "sha256": "944234fdc5b8012d9db58abf495c05510bec3215bdc125c0f12bee2b9c7e3409"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -317,7 +317,7 @@
     },
     {
       "path": "sdk/python/tests/test_agent.py",
-      "sha256": "8c767fad8f67fe973ac30da54ed83ce2c273e6784011a28bdaa467ee3dc7918a",
+      "sha256": "68942654c12fefe17ef9867eb7d01a2cd36c6f71a90d7f8e4bfef8a7d724d12b",
       "claim": "Python binding tests: conformance through the binding, tool round trip, fenced perception task, negotiation refusal, interrupt under a 2 s GIL-holding handler. S2 adds: playback.ack heard prefix over WebSocket, spoken turn through @agent.transcriber, transcriber registration rules."
     },
     {
@@ -332,7 +332,7 @@
     },
     {
       "path": "sdk/deny.toml",
-      "sha256": "bc78433eea23e0821c3857a4a33735acee0aeaa4ea01994a44ad110b62d97992",
+      "sha256": "59f1256cc415d25ac5998e62e8cffbc95dd28d31233e8f62ee89069c19a209eb",
       "claim": "cargo-deny policy for the SDK; cargo deny check passes advisories, bans, licenses and sources."
     },
     {
@@ -348,22 +348,22 @@
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "S1 progress: deployed-session exit row (local stack deploy, two wss SDK sessions, usage 2 sessions) and the Python client TLS fix.",
-      "sha256": "7b3da10f5d55d1bf4f567671f5ef72a372c6ca5bf4af5a7b62ba66aab20e0b7b"
+      "sha256": "944234fdc5b8012d9db58abf495c05510bec3215bdc125c0f12bee2b9c7e3409"
     },
     {
       "path": "sdk/crates/semafore-py/Cargo.toml",
       "claim": "semafore-py enables tokio-tungstenite rustls-tls-native-roots so the Python client can open wss://.",
-      "sha256": "245d7b4487494ffbf248d28d951493174f442e86aa6a33c1fef6d3d8b34ba79b"
+      "sha256": "3d2cba84cf40b9ec4fd235e77c441442a51c9a2d4a74b90a626c32b60ba01825"
     },
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "Plan 30 S2 progress (uncommitted): playback.ack heard-prefix trimming and history-order fix; semafore-media crate; audio.input wired end to end with transcriber turns and barge-in. Local gate: Rust 84 + 5 loom models, Python 17.",
-      "sha256": "7b3da10f5d55d1bf4f567671f5ef72a372c6ca5bf4af5a7b62ba66aab20e0b7b"
+      "sha256": "944234fdc5b8012d9db58abf495c05510bec3215bdc125c0f12bee2b9c7e3409"
     },
     {
       "path": "sdk/crates/semafore-server/tests/audio.rs",
       "claim": "S2 audio input end to end: 48 kHz stereo over WebSocket with reorder and loss (gap 45..45, speech times, utterance length with pre-roll, transcribed reply); barge-in over a streaming reply.",
-      "sha256": "6876908a99550715a6b00cdc2e119269bf80f9d6c97320fa0efe645550796de1"
+      "sha256": "e766189d9b86bc67c6e5e5442e12e180afe370f4f9dae2fe5a6aaebbbdc3dd43"
     }
   ]
 }
