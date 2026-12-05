@@ -147,7 +147,7 @@
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "Plan 30 S1 progress: kernel, bindings, loom, cargo-deny, name check, Python virtual clock, self-contained starter and local gateway session; sema-app deploy session open.",
-      "sha256": "ea27d2a42db168bd05ff86b6c109b4148eec3467f239066dfe9731f7073017c7"
+      "sha256": "f630c4bc6bafeb121bdfa14b551b57588c5bfe307a8d3fd75de31b788ebff1cc"
     },
     {
       "path": "docs/verification/gpu-budget.json",
