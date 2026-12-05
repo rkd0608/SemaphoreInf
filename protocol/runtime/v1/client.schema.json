@@ -14,6 +14,15 @@
         }
       ]
     },
+    "ImageCodec": {
+      "description": "Still image formats a camera track may carry, one complete image per binary frame.",
+      "enum": [
+        "jpeg",
+        "png",
+        "webp"
+      ],
+      "type": "string"
+    },
     "InteractionInterrupt": {
       "properties": {
         "generation": {
@@ -159,8 +168,19 @@
       ],
       "type": "object"
     },
+    "TrackCodec": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        {
+          "$ref": "#/$defs/ImageCodec"
+        }
+      ],
+      "description": "Codec of an input track: audio or still images."
+    },
     "TrackOpen": {
-      "description": "Opens an input media track. Its frames then arrive as binary frames tagged `binary_id`\n(see [`binary`]), with a sequence number starting at 1.",
+      "description": "Opens an input media track. Its frames then arrive as binary frames tagged `binary_id`\n(see [`binary`]), with a sequence number starting at 1.\n\nAn audio codec opens an audio track (`audio.input`) and needs `sample_rate` and `channels`.\nAn image codec opens a camera track (`video.input`); `sample_rate` and `channels` are then\nomitted or zero.",
       "properties": {
         "binary_id": {
           "format": "uint16",
@@ -169,15 +189,17 @@
           "type": "integer"
         },
         "channels": {
+          "default": 0,
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
         },
         "codec": {
-          "$ref": "#/$defs/AudioCodec"
+          "$ref": "#/$defs/TrackCodec"
         },
         "sample_rate": {
+          "default": 0,
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -189,9 +211,7 @@
       "required": [
         "track_id",
         "binary_id",
-        "codec",
-        "sample_rate",
-        "channels"
+        "codec"
       ],
       "type": "object"
     }

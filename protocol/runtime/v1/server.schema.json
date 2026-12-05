@@ -237,6 +237,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "max_image_bytes": {
+          "default": 262144,
+          "description": "Largest image frame, header included (with `video.input`). Control frames keep\n`max_control_frame_bytes`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_image_tracks": {
+          "default": 1,
+          "description": "Camera tracks open at once (with `video.input`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "max_pending_visual_samples": {
           "format": "uint32",
           "minimum": 0,
