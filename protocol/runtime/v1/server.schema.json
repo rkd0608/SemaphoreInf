@@ -1,5 +1,91 @@
 {
   "$defs": {
+    "ActionProposed": {
+      "description": "An action the model proposed, as written to the durable store. The backend recomputes\n`argument_digest` from `arguments` before signing a decision for it.",
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "argument_digest": {
+          "description": "`sha256:<hex>` of the canonical arguments.",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "Canonical arguments (keys sorted at every level)."
+        },
+        "expires_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "policy": {
+          "description": "`confirm` (waits for a signed decision) or `permit` (authorized by a scoped policy).",
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "proposal_id",
+        "action_id",
+        "name",
+        "schema_version",
+        "arguments",
+        "argument_digest",
+        "policy",
+        "generation",
+        "expires_at_ms"
+      ],
+      "type": "object"
+    },
+    "ActionStatus": {
+      "description": "The state of an action changed. States follow D4: `awaiting_confirmation`, `authorized`,\n`executing`, `succeeded`, `failed`, `unknown`, `cancelled`.",
+      "properties": {
+        "action_id": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was cancelled or failed, or why its outcome is unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "description": "The executor's safe result, on success."
+        },
+        "revoke_requested": {
+          "description": "A revocation arrived after the claim, so the effect may still have happened.",
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action_id",
+        "proposal_id",
+        "state"
+      ],
+      "type": "object"
+    },
     "AudioCodec": {
       "oneOf": [
         {
@@ -144,6 +230,11 @@
           "const": "invalid_track",
           "description": "A `track.open` or binary media frame was refused (feature, codec, format or ID).",
           "type": "string"
+        },
+        {
+          "const": "invalid_decision",
+          "description": "An `action.decide` was not negotiated, or its decision was malformed, unsigned by a\nknown key, expired, or does not bind to a pending proposal.",
+          "type": "string"
         }
       ]
     },
@@ -213,6 +304,11 @@
         {
           "const": "barge_in",
           "description": "The user spoke over live output on an audio track.",
+          "type": "string"
+        },
+        {
+          "const": "detached",
+          "description": "The client's transport was lost (resident detach); nobody was listening.",
           "type": "string"
         }
       ]
@@ -453,6 +549,13 @@
     },
     "RuntimeSnapshot": {
       "properties": {
+        "actions": {
+          "description": "Latest status of each action this session proposed (with `action.proposal`).",
+          "items": {
+            "$ref": "#/$defs/ActionStatus"
+          },
+          "type": "array"
+        },
         "context_version": {
           "format": "uint64",
           "minimum": 0,
@@ -742,6 +845,38 @@
         },
         "type": {
           "const": "input.speech",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ActionProposed"
+        },
+        "type": {
+          "const": "action.proposed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ActionStatus"
+        },
+        "type": {
+          "const": "action.status",
           "type": "string"
         }
       },

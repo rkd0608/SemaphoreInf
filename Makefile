@@ -137,7 +137,7 @@ generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
 
 ## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
-.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models
+.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models sdk-pg-test
 sdk-test: sdk-py-test sdk-ts-test sdk-loom sdk-models
 	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features
 
@@ -162,6 +162,11 @@ sdk-models:
 sdk-loom:
 	cd sdk && RUSTFLAGS="--cfg semafore_loom" CARGO_TARGET_DIR=target/loom cargo test -p semafore-core --test loom_edge --release
 
+## semafore-actions against PostgreSQL 17 with verified TLS, in a throwaway local container
+## (see sdk/scripts/pg_test.sh; CI runs the same script)
+sdk-pg-test:
+	sdk/scripts/pg_test.sh
+
 ## Licenses, advisories, bans and sources (needs `cargo install cargo-deny --locked`)
 sdk-deny:
 	cd sdk && cargo deny check
@@ -169,7 +174,7 @@ sdk-deny:
 ## Build the Python bindings into sdk/python/.venv and run pytest
 sdk-py-test:
 	cd sdk/python && test -x .venv/bin/python || python3 -m venv .venv
-	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest; else .venv/bin/python -m pip install -q maturin pytest; fi
+	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest anthropic httpx; else .venv/bin/python -m pip install -q maturin pytest anthropic httpx; fi
 	cd sdk/python && env -u CONDA_PREFIX VIRTUAL_ENV=$$PWD/.venv .venv/bin/maturin develop -q && .venv/bin/python -m pytest -q
 
 ## @semafore/client (browser client): typecheck and tests, including against the runtime

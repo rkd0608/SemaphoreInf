@@ -1,6 +1,9 @@
 {
   "name": "replay-unavailable",
-  "description": "Plan 29 D2: a runtime without retained events says so explicitly and supplies a snapshot.",
+  "description": "Plan 29 D2: a runtime that retains no events (replay_events 0) says so explicitly and supplies a snapshot.",
+  "session": {
+    "replay_events": 0
+  },
   "steps": [
     {
       "at_ms": 1,

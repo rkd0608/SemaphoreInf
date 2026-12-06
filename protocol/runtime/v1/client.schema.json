@@ -1,5 +1,17 @@
 {
   "$defs": {
+    "ActionDecide": {
+      "description": "Relays a decision the customer backend signed for a proposed action (see\n`semafore_actions::decision` for the token format). The client cannot make or change one.",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
     "AudioCodec": {
       "oneOf": [
         {
@@ -322,6 +334,22 @@
         },
         "type": {
           "const": "track.close",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ActionDecide"
+        },
+        "type": {
+          "const": "action.decide",
           "type": "string"
         }
       },

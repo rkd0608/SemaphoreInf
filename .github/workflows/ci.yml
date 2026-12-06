@@ -132,10 +132,14 @@ jobs:
           workspaces: sdk
       - name: Format
         run: cargo fmt --all --check
+      - name: Silero model (pinned by checksum; libopus builds with the runner's cmake)
+        run: cmake --version && make -C .. sdk-models
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Tests (includes schema drift and conformance transcripts)
-        run: cargo test --workspace
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Tests (includes schema drift, conformance transcripts and Silero)
+        run: cargo test --workspace --all-features
+      - name: D4 action store on PostgreSQL 17 (matrix, property test, connection loss, races, verified TLS)
+        run: scripts/pg_test.sh
       - name: Loom model checks of the edge protocol
         run: RUSTFLAGS="--cfg semafore_loom" CARGO_TARGET_DIR=target/loom cargo test -p semafore-core --test loom_edge --release
 
@@ -165,7 +169,7 @@ jobs:
       - name: Build and install
         run: |
           python -m venv .venv
-          .venv/bin/pip install maturin pytest
+          .venv/bin/pip install maturin pytest anthropic httpx
           VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop
       - name: Tests (conformance through the binding, GIL-hold interrupt latency, tools, tasks)
         run: .venv/bin/python -m pytest -q
