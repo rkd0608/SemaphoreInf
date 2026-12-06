@@ -8,5 +8,12 @@
     "image": "docker.io/vllm/vllm-openai@sha256:df2607b26bdda2875de4832f4d08da0055b4b6e3570347f3a849bcc652771dd6",
     "model": "Qwen/Qwen2.5-0.5B-Instruct",
     "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+  },
+  "haru": {
+    "image": "",
+    "image_build": "apps/fixtures/haru-voice",
+    "model": "higurashi-ai/Haru-4B",
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "max_bytes": 12884901888
   }
 }

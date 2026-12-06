@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "infra/validation"))
 
 from concurrency import R4  # noqa: E402
 from ec2_run import Shell, plan_digest, register  # noqa: E402
-from gpu_workers import R7, r7_requirement  # noqa: E402
+from gpu_workers import M0_GPU, R7, r7_requirement  # noqa: E402
 from multicloud import FLEET_REQUIREMENTS, R6  # noqa: E402
 from mvp_data import R3  # noqa: E402
 from pilot_evidence import append_evidence, read_pilot  # noqa: E402
@@ -108,6 +108,33 @@ def auth0_secret(prompt=getpass.getpass) -> str:
 # Every workload staging allows, steady first as the baseline. Faults staging cannot inject
 # (storage, registry and edge outages; simulated workers) are skipped if named.
 STAGING = ["steady-reuse", *SUITE, "console", "team", *FAULTS, "turn-outage"]
+# Plan 31 M0 on one kept, non-burstable-RDS stack with one H100: the original pilot matrix
+# plus every M0 measurement, nothing shortened. One suite invocation is bounded (an M0 packet:
+# four hours, staging_w0.h100_wall_clock_s), so M0 is a sequence of rows run in this order: the
+# first with --run --keep creates the stack, each later one with --attach --keep reuses it and
+# gets a fresh window. Splitting changes only which invocation runs a workload, never what it
+# runs or for how long. "m0" lists them all for offline validation.
+PILOT_HALF = STAGING.index("console")
+M0_ROWS = {
+    # The original pilot matrix in two halves: the first invocation also creates the stack
+    # (about 26 minutes on 2026-12-02), and the matrix itself took about 81.
+    "m0-pilot-a": STAGING[:PILOT_HALF],
+    "m0-pilot-b": STAGING[PILOT_HALF:],
+    # R4 concurrency (CM-01..09) and Plan 25 L2 (P1, P4-P8 under ramp, burst, failover, kill).
+    "m0-admission": [*R4, "p25-l2"],
+    # R5 workloads the pilot matrix does not already hold, without the platform soak.
+    "m0-resilience": [n for n in R5 if n not in STAGING and n != "pl-12-soak"],
+    # The platform soak at its full two hours.
+    "m0-platform-soak": ["pl-12-soak"],
+    # The model soak: one hour at concurrency 1, then one hour at the declared concurrency.
+    "m0-soak-1": ["bench-llm-soak"],
+    "m0-soak-declared": ["m0-llm-soak-declared"],
+    # Concurrency curves (1/2/4/8) and GPU cold starts by step.
+    "m0-gpu": ["m0-curve-echo", "m0-curve-llm", "m0-gpu-cold-start"],
+    # Voice: only once the Haru image is digest-pinned and smoke-tested (haru-voice README).
+    "m0-voice": ["m0-curve-haru"],
+}
+
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
 ROWS = {
     "release-canary": ["release-canary-first", "release-canary-next"],
@@ -118,6 +145,8 @@ ROWS = {
     "r6": R6,
     "r7": R7,
     **{f"r8-{lane}": workloads for lane, workloads in R8_WORKLOADS.items()},
+    **M0_ROWS,
+    "m0": [name for row in M0_ROWS.values() for name in row],
 }
 
 
@@ -914,7 +943,7 @@ def unservable(inputs, names):
     timed out awaiting the third).
     """
     for name in names:
-        if name in R7 and (reason := r7_requirement(inputs)):
+        if (name in R7 or name in M0_GPU) and (reason := r7_requirement(inputs)):
             return name, reason
         requirement = FLEET_REQUIREMENTS.get(name)
         if requirement and (reason := requirement(inputs)):

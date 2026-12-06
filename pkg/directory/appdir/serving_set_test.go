@@ -2,10 +2,17 @@ package appdir
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
 type servingClock struct {
@@ -132,4 +139,65 @@ func TestServingSetRules(t *testing.T) {
 			t.Fatal("zero staleness accepted")
 		}
 	})
+}
+
+// Rule 5: every way the local set refuses reaches the gateway as today's refusal, so ADR-093
+// suspect marking and reroute are unchanged, and a refused request never reaches the app.
+func TestServingSetRefusalsMatchTheDirectoryCheck(t *testing.T) {
+	reached := 0
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached++
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(app.Close)
+	u, err := url.Parse(app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(replica string, generation int64) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "https://worker/echo", nil)
+		r.TLS = &tls.ConnectionState{}
+		r.Header.Set(ingress.ReplicaHeader, replica)
+		r.Header.Set(ingress.GenerationHeader, strconv.FormatInt(generation, 10))
+		return r
+	}
+	s, clock := newTestServingSet(t)
+	worker, err := ingress.NewWorker(port, s.Serving)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, replica string, generation int64) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		worker.ServeHTTP(rec, request(replica, generation))
+		if rec.Code != http.StatusConflict || rec.Header().Get(ingress.RefusalHeader) != ingress.RefusalNotServing {
+			t.Fatalf("%s: %d %v", what, rec.Code, rec.Header())
+		}
+	}
+
+	refused("empty at start", "r1", 3)
+	s.Replace(s.Begin(), []Replica{{ID: "r1", State: StateReady, Generation: 3}})
+	rec := httptest.NewRecorder()
+	worker.ServeHTTP(rec, request("r1", 3))
+	if rec.Code != http.StatusOK || reached != 1 {
+		t.Fatalf("serving replica: %d, app reached %d times", rec.Code, reached)
+	}
+	refused("old generation", "r1", 2)
+	refused("unknown replica", "r9", 3)
+	s.Withdraw("r1")
+	refused("withdrawn", "r1", 3)
+	s.Readmit("r1")
+	s.Replace(s.Begin(), []Replica{{ID: "r1", State: StateReady, Generation: 3}})
+	clock.add(2 * time.Second)
+	refused("stale set", "r1", 3)
+	s.Replace(s.Begin(), []Replica{{ID: "r1", State: StateReady, Generation: 3}})
+	s.Clear()
+	refused("cleared on fence", "r1", 3)
+	if reached != 1 {
+		t.Fatalf("a refused request reached the app: %d", reached)
+	}
 }

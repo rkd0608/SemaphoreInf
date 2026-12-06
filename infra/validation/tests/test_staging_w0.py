@@ -1166,3 +1166,9 @@ def test_nebius_cli_timeout_carries_partial_output(monkeypatch):
     monkeypatch.setattr(sp, "run", stalled)
     with pytest.raises(RuntimeError, match="timed out after 180s.*waiting for capacity"):
         staging_nebius.nebius_cli("compute", "instance", "create", "--x")
+
+
+def test_only_a_plan31_m0_packet_gets_four_hours_on_an_h100():
+    assert staging_w0.h100_wall_clock_s({}) == 2 * 3600
+    assert staging_w0.h100_wall_clock_s({"plan31_m0": "yes"}) == 2 * 3600
+    assert staging_w0.h100_wall_clock_s({"plan31_m0": True}) == 4 * 3600

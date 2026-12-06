@@ -348,12 +348,22 @@ def test_r7_deploys_wait_long_enough_for_the_first_artifact_copy(tmp_path):
 
     def make():
         return SimpleNamespace(
-            org="org", fixture=None, kind="websocket", app="app", keys={},
-            outcome={"steps": {}}, spec=lambda **kw: spec, suite=SimpleNamespace(publish=publish),
+            org="org",
+            fixture=None,
+            kind="websocket",
+            app="app",
+            keys={},
+            outcome={"steps": {}},
+            spec=lambda **kw: spec,
+            suite=SimpleNamespace(publish=publish),
             effective_scaling=lambda warm, max_replicas: (warm, max_replicas),
             wait_slots=wait_slots,
-            stack=SimpleNamespace(cli=api_stub, prepare=api_stub, assets=None,
-                                  api=lambda *a, **k: {"active_revision_id": "rev", "token": "t"}),
+            stack=SimpleNamespace(
+                cli=api_stub,
+                prepare=api_stub,
+                assets=None,
+                api=lambda *a, **k: {"active_revision_id": "rev", "token": "t"},
+            ),
         )
 
     fake = make()
@@ -363,3 +373,175 @@ def test_r7_deploys_wait_long_enough_for_the_first_artifact_copy(tmp_path):
     # The default stays 600 for every other workload.
     Run.deploy(make(), warm=1, max_replicas=1)
     assert recorded["wait"][1] == 600
+
+
+def _curve_run(tmp_path, reports):
+    """A fake run whose load returns the given report (or raises) per curve step."""
+    import json
+    from types import SimpleNamespace
+
+    calls, deployments = [], []
+
+    def load(label, **kwargs):
+        calls.append((label, kwargs))
+        report = reports[kwargs["concurrency"]]
+        if isinstance(report, Exception):
+            raise report
+        path = tmp_path / f"{label}.json"
+        path.write_text(json.dumps(report))
+        return path
+
+    run = SimpleNamespace(
+        stack=SimpleNamespace(load_client=lambda: {"instance_id": "client"}),
+        dir=tmp_path,
+        outcome={},
+        begin=lambda: None,
+        end=lambda: None,
+        checkpoint=lambda: None,
+        deploy=lambda **kwargs: deployments.append(kwargs),
+        load=load,
+    )
+    return run, calls, deployments
+
+
+def _curve_report(n, *, failed=0, first_ms=40.0):
+    rows = [
+        {"outcome": "ok", "queue_wait_ms": 5.0, "first_media_ms": first_ms, "max_gap_ms": 250.0}
+        for _ in range(n * gpu.CURVE_WAVES - failed)
+    ] + [{"outcome": "disconnected"} for _ in range(failed)]
+    return {"sessions": rows, "generator": {"generator_bound": False}}
+
+
+def test_concurrency_curve_records_every_step_including_the_break(tmp_path):
+    """Plan 31 M0: the step that breaks is evidence; it never stops the later steps."""
+    run, calls, deployments = _curve_run(
+        tmp_path,
+        {
+            1: _curve_report(1),
+            2: _curve_report(2),
+            4: _curve_report(4, failed=3, first_ms=900.0),
+            8: RuntimeError("sema-app load exited 1"),
+        },
+    )
+    gpu.GPU_WORKLOADS["m0-curve-echo"](run)
+    assert deployments[0]["sessions_per_replica"] == gpu.CURVE_DECLARED
+    assert deployments[0]["recycle"] == "reuse"
+    assert [kwargs["concurrency"] for _, kwargs in calls] == [1, 2, 4, 8]
+    assert [kwargs["sessions"] for _, kwargs in calls] == [
+        n * gpu.CURVE_WAVES for n in (1, 2, 4, 8)
+    ]
+    curve = run.outcome["concurrency_curve"]
+    assert curve["highest_clean_step"] == 2
+    steps = {step["concurrency"]: step for step in curve["steps"]}
+    assert steps[4]["success_rate"] == round(21 / 24, 4)
+    assert steps[4]["outcomes"] == {"ok": 21, "disconnected": 3}
+    assert steps[4]["first_media_ms"]["p50"] == 900.0
+    assert "RuntimeError" in steps[8]["error"]
+    assert (tmp_path / "concurrency-curve.json").is_file()
+
+
+def test_concurrency_curve_fails_when_no_step_served_everyone(tmp_path):
+    run, _, _ = _curve_run(tmp_path, {n: _curve_report(n, failed=1) for n in gpu.CURVE_STEPS})
+    with pytest.raises(ValueError, match="no curve step"):
+        gpu.GPU_WORKLOADS["m0-curve-echo"](run)
+    assert len(run.outcome["concurrency_curve"]["steps"]) == 4
+
+
+def test_haru_curve_replays_the_pinned_speech_as_a_duplex_probe(tmp_path):
+    probe = gpu.duplex_speech_probe()
+    assert len(probe["setup"]) == 2 and probe["cadence_ms"] == 80
+    assert probe["first_media"] == {"binary_prefix_hex": "01"}
+    assert len(probe["media"]) * 80 >= gpu.CURVE_VOICE_SESSION_S * 1000
+    run, calls, _ = _curve_run(tmp_path, {n: _curve_report(n) for n in gpu.CURVE_STEPS})
+    run.stack.fixture_specs = {"haru": tmp_path / "haru-spec.json"}
+    run.stack.assets = tmp_path
+    (tmp_path / "haru-spec.json").write_text("{}")
+    gpu.GPU_WORKLOADS["m0-curve-haru"](run)
+    assert calls[0][1]["probe"]["media"] == probe["media"]
+    assert calls[0][1]["session_seconds"] == gpu.CURVE_VOICE_SESSION_S
+    curve = run.outcome["concurrency_curve"]
+    assert curve["fixture"] == "haru" and len(curve["probe_input_sha256"]) == 64
+
+
+def test_haru_curve_refuses_a_pack_without_the_voice_fixture(tmp_path):
+    run, calls, _ = _curve_run(tmp_path, {})
+    run.stack.fixture_specs = {}
+    run.stack.assets = tmp_path
+    with pytest.raises(RuntimeError, match="haru fixture"):
+        gpu.GPU_WORKLOADS["m0-curve-haru"](run)
+    assert calls == []
+
+
+def _launch_status(allocation, steps, admittable=True, replica_steps=()):
+    milestones = [{"name": name, "step_seconds": seconds} for name, seconds in steps]
+    return {
+        "allocation_id": allocation,
+        "launch": {
+            "milestones": milestones,
+            "admittable_seconds": sum(s for _, s in steps) if admittable else None,
+        },
+        "replicas": [
+            {
+                "starts": [
+                    {
+                        "kind": "cold_start",
+                        "steps": [{"name": n, "seconds": s} for n, s in replica_steps],
+                    },
+                    {"kind": "recycle", "steps": [{"name": "recycle", "seconds": 99.0}]},
+                ]
+            }
+        ],
+    }
+
+
+def test_cold_start_breakdown_summarizes_each_step_across_launches():
+    statuses = [
+        _launch_status(
+            "a1",
+            [("provider_running", 60.0), ("agent_joined", 30.0), ("admittable", 10.0)],
+            replica_steps=[("pulling", 40.0), ("starting", 5.0)],
+        ),
+        _launch_status(
+            "a2",
+            [("provider_running", 80.0), ("agent_joined", 20.0), ("admittable", 20.0)],
+            replica_steps=[("pulling", 50.0)],
+        ),
+    ]
+    out = gpu.cold_start_breakdown(statuses)
+    assert out["launches"] == 2 and out["incomplete"] == []
+    assert out["admittable_s"]["n"] == 2 and out["admittable_s"]["max"] == 120.0
+    assert out["launch_steps_s"]["provider_running"]["n"] == 2
+    assert out["launch_steps_s"]["provider_running"]["max"] == 80.0
+    # Only cold starts count; a recycle's steps belong to the recycle lane.
+    assert set(out["replica_cold_start_steps_s"]) == {"pulling", "starting"}
+    assert out["replica_cold_start_steps_s"]["pulling"]["n"] == 2
+
+
+def test_cold_start_breakdown_keeps_a_launch_that_never_became_admittable():
+    out = gpu.cold_start_breakdown(
+        [_launch_status("a3", [("provider_running", 60.0)], admittable=False)]
+    )
+    assert out["admittable_s"] is None
+    assert out["incomplete"] == [{"allocation_id": "a3", "reached": ["provider_running"]}]
+
+
+def test_m0_rows_hold_the_pilot_matrix_and_every_m0_measurement_once():
+    import staging_suite
+    import workloads
+
+    m0 = staging_suite.ROWS["m0"]
+    assert len(m0) == len(set(m0))
+    assert set(m0) <= set(workloads.WORKLOADS)
+    pilot = staging_suite.ROWS["m0-pilot-a"] + staging_suite.ROWS["m0-pilot-b"]
+    assert pilot == staging_suite.STAGING
+    assert {"p25-l2", "pl-12-soak", *gpu.M0_GPU} <= set(m0)
+    assert set(staging_suite.ROWS["r4"]) <= set(m0)
+
+
+def test_m0_gpu_workloads_are_refused_without_a_real_gpu_packet():
+    import staging_suite
+
+    for name in gpu.M0_GPU:
+        refused = staging_suite.unservable({}, [name])
+        assert refused and refused[0] == name and "Nebius" in refused[1]
+    assert staging_suite.unservable({}, ["p25-l2"]) is None

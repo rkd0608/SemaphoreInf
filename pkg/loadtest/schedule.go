@@ -98,6 +98,14 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 	slots := make(chan struct{}, w.Concurrency)
 	var workers sync.WaitGroup
 	openLoop := w.Profile != nil || w.Arrivals != nil
+	var reportMu sync.Mutex
+	report := func(r Result) {
+		if w.OnResult != nil {
+			reportMu.Lock()
+			defer reportMu.Unlock()
+			w.OnResult(r)
+		}
+	}
 	for index, plan := range plans {
 		at := time.Now()
 		if openLoop {
@@ -110,6 +118,7 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 				outcome, reason = OutcomeCancelled, "run cancelled before start"
 			}
 			results[index] = []Result{r.finish(outcome, reason)}
+			report(results[index][0])
 			continue
 		}
 		workers.Add(1)
@@ -126,6 +135,7 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 			}
 			first := run(ctx, r, runLength, plan.behavior)
 			results[index] = append(results[index], first)
+			report(first)
 			if first.Outcome != OutcomePlannedDrop {
 				return
 			}
@@ -141,6 +151,7 @@ func runSchedule(ctx context.Context, w Workload, run attemptRunner) ([]Result, 
 			}
 			replacement.StateLost = replacement.SessionID != "" && replacement.SessionID != first.SessionID
 			results[index] = append(results[index], replacement)
+			report(replacement)
 		}()
 		if !openLoop && w.ArrivalIntervalMS > 0 && index+1 < len(plans) {
 			waitUntil(ctx, time.Now().Add(time.Duration(w.ArrivalIntervalMS)*time.Millisecond))

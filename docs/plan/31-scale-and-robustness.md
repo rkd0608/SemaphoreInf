@@ -116,6 +116,41 @@ No new design. Fold these into the next combined paid campaign (Plan 28 §7), on
 Exit — every §3 row marked "not measured" or "untested" has a hosted number or a recorded
 reason it could not be measured.
 
+**Preparation status (2026-12-06, offline only; nothing hosted has run).** The user chose one
+non-burstable RDS stack, one H100 in Stockholm, Haru-4B for voice (Moshi as fallback) and the
+local serving check. M0 extends the existing pilot suite instead of adding a runner:
+`staging_suite.ROWS["m0"]` is the original 18-workload pilot matrix plus every M0 measurement,
+split into rows run in order on one kept stack: the first with `--run --keep` creates it, each
+later one with `--attach --keep` reuses it with a fresh window. Splitting changes only which
+invocation runs a workload, never what runs or for how long. An M0 packet (`plan31_m0: true`)
+may run four hours per invocation instead of an H100's usual two (user 2026-12-06), so the
+platform soak keeps its full two hours:
+
+| Row | Workloads | M0 item |
+| --- | --- | --- |
+| `m0-pilot-a`, `m0-pilot-b` | the original pilot matrix (`STAGING`), in two halves | regression |
+| `m0-admission` | R4 (CM-01..09) and `p25-l2` | 3 |
+| `m0-resilience` | `rs-05-analytics-outage`, `rs-08-slow-reader` | regression |
+| `m0-platform-soak` | `pl-12-soak`, the full two hours | regression |
+| `m0-soak-1`, `m0-soak-declared` | `bench-llm-soak`, `m0-llm-soak-declared` (8) | 1 |
+| `m0-gpu` | `m0-curve-echo`, `m0-curve-llm`, `m0-gpu-cold-start` | 2, 4 |
+| `m0-voice` | `m0-curve-haru` | 2 |
+
+- Soak evidence: the load client appends each finished session to `report.sessions.jsonl` as it
+  ends; a soak that stops early writes `<observation>-progress.json` from it.
+- `p25-l2`: ramp at C/4, C/2, C, 2C; 10x burst; RDS failover and gateway kill under load.
+  Judged: P1 (capacity checks), P4 (lease counters do not grow), P5 (admission ≤ 2 s),
+  P6 (every burst session served or typed-refused with Retry-After; RDS CPU peak ≤ 2x the
+  capacity step), P7 (served after failover), P8 (admission stage p50 < 5 ms, p99 < 15 ms at C,
+  from the gateway's Server-Timing). P2 and P3 keep their own workloads.
+- `m0-gpu-cold-start`: three starts from zero workers, summarized per launch milestone and per
+  replica cold-start phase from the directory's existing ledger (ADR-109).
+- ADR-117: rule 5 got its refusal test, and `--serving-check` now defaults to `local`.
+- Before any hosted M0 run: a fresh freeze with `plan31_m0: true`, `topology.database_class` (for example
+  `db.m6i.large`) and `inputs.benchmark` (turns on Server-Timing), a current-agent H100 bake
+  receipt (the M0 GPU rows refuse without one), and fresh cost approval. `m0-voice` also needs the
+  Haru image built, digest-pinned and smoke-tested on an H100 (`apps/fixtures/haru-voice/README.md`).
+
 ### M1 — Long-running stability and GPU health
 
 1. **Soak root cause.** Find why attempt 6 stopped. Add whatever evidence capture the M0 soak

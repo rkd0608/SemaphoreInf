@@ -122,6 +122,13 @@ func runLoad(args []string) error {
 		usageURL = api + "/v1/usage/sessions?app=" + url.QueryEscape(w.App)
 	}
 
+	journal, err := openLoadJournal(*out)
+	if err != nil {
+		return err
+	}
+	defer journal.close()
+	w.OnResult = journal.record
+
 	start := time.Now()
 	var results []loadtest.Result
 	var generator loadtest.Generator
@@ -312,5 +319,50 @@ func retryTransient(ctx context.Context, base time.Duration, call func(context.C
 		case <-timer.C:
 		}
 		wait = min(2*wait, 2*time.Second)
+	}
+}
+
+// loadJournal appends each finished session to <out without .json>.sessions.jsonl and syncs it,
+// so a run that is killed or loses its final report keeps its per-session evidence (Plan 31
+// M0: the attempt 6 soak lost its final probe report). The report stays the source of truth.
+type loadJournal struct {
+	file *os.File
+	err  error
+}
+
+func loadJournalPath(out string) string {
+	return strings.TrimSuffix(out, ".json") + ".sessions.jsonl"
+}
+
+func openLoadJournal(out string) (*loadJournal, error) {
+	file, err := os.OpenFile(loadJournalPath(out), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open load journal: %w", err)
+	}
+	return &loadJournal{file: file}, nil
+}
+
+// record is called one result at a time. A write failure is reported once on stderr and the
+// load continues: the journal is extra evidence, never a reason to stop serving sessions.
+func (j *loadJournal) record(r loadtest.Result) {
+	if j.err != nil {
+		return
+	}
+	line, err := json.Marshal(r)
+	if err == nil {
+		_, err = j.file.Write(append(line, '\n'))
+	}
+	if err == nil {
+		err = j.file.Sync()
+	}
+	if err != nil {
+		j.err = err
+		fmt.Fprintf(os.Stderr, "sema-app load: session journal stopped: %v\n", err)
+	}
+}
+
+func (j *loadJournal) close() {
+	if err := j.file.Close(); err != nil && j.err == nil {
+		fmt.Fprintf(os.Stderr, "sema-app load: session journal close: %v\n", err)
 	}
 }

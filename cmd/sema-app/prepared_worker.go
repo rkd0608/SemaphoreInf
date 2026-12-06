@@ -57,7 +57,7 @@ func runPreparedWorker(args []string) error {
 	linkGateways := flags.String("worker-link-gateways", os.Getenv("SEMA_WORKER_LINK_GATEWAYS"), "optional link-mode override for gateway discovery: comma-separated host:port addresses")
 	icePort := flags.Int("ice-udp-port", 0, "UDP port published on --advertise-host for a WebRTC app's ICE (0: WebRTC apps refused)")
 	ttl := flags.Duration("ttl", 10*time.Second, "agent lease, between 1s and 5m")
-	servingCheck := flags.String("serving-check", string(appdir.ServingCheckDirectory), `how the ingress confirms the serving replica: "directory" asks the control plane per request; "local" answers from the agent's own serving set (ADR-117)`)
+	servingCheck := flags.String("serving-check", string(appdir.ServingCheckLocal), `how the ingress confirms the serving replica: "directory" asks the control plane per request; "local" answers from the agent's own serving set (ADR-117)`)
 	enroll := flags.Bool("enroll-stdio", false, "enroll through the operator relay on stdin and stdout (manual recovery)")
 	self := flags.Bool("enroll-self", false, "enroll by claiming a challenge with the provider identity (ADR-091)")
 	enrollTimeout := flags.Duration("enroll-timeout", defaultEnrollTimeout, "how long the worker keeps retrying enrollment before exiting; providers with a longer startup grace pass more (the platform's dead-start bound still governs replacement)")

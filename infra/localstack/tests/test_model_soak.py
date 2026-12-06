@@ -109,3 +109,122 @@ def test_registered_model_soak_runs_the_frozen_schedule_and_a_separate_reuse_pro
     assert calls[1][0] == "reuse" and calls[1][1]["sessions"] == 1
     assert (tmp_path / "model-soak.json").is_file()
     assert run.outcome["model_soak"]["useful_output_span_s"] >= 3600
+
+
+def declared_hour(concurrency):
+    """N streams, each asking every five seconds, interleaved as the scheduler offers them."""
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    step = 5 / concurrency
+    return {
+        "generator": {"generator_bound": False},
+        "sessions": [
+            {
+                "index": i,
+                "attempt": 1,
+                "outcome": "ok",
+                "first_media_at": (start + timedelta(seconds=i * step)).isoformat(),
+                "service_ended_at": (start + timedelta(seconds=i * step + 1)).isoformat(),
+                "timing": {"stream_events": 128, "stream_events_per_s": 128},
+            }
+            for i in range(gpu.LLM_SOAK_SESSIONS * concurrency)
+        ],
+    }
+
+
+def test_declared_concurrency_soak_scales_the_schedule_not_the_hour():
+    observed = gpu.llm_soak_observation(declared_hour(8), concurrency=8)
+    assert observed["concurrency"] == 8
+    assert observed["sessions"] == gpu.LLM_SOAK_SESSIONS * 8
+    assert observed["useful_output_span_s"] >= 3600
+    # The concurrency-1 schedule is not enough sessions for the declared hour.
+    with pytest.raises(ValueError):
+        gpu.llm_soak_observation(declared_hour(1), concurrency=8)
+
+
+def test_registered_declared_soak_deploys_and_loads_at_the_declared_concurrency(
+    tmp_path, monkeypatch
+):
+    import json
+
+    import concurrency
+    import resilience_faults
+
+    monkeypatch.setattr(concurrency, "metric_windows", lambda *args, **kwargs: {"heap": {"api": 1}})
+    monkeypatch.setattr(resilience_faults, "backlog_window", lambda *args, **kwargs: {"pending": 0})
+    n = gpu.M0_LLM_DECLARED_CONCURRENCY
+    calls, deployments = [], []
+    run = SimpleNamespace(
+        stack=SimpleNamespace(load_client=lambda: {"instance_id": "client"}),
+        dir=tmp_path,
+        outcome={},
+        begin=lambda: None,
+        end=lambda: None,
+        checkpoint=lambda: None,
+        deploy=lambda **kwargs: deployments.append(kwargs),
+    )
+
+    def load(label, **kwargs):
+        calls.append((label, kwargs))
+        data = (
+            declared_hour(n)
+            if label == "soak"
+            else {"sessions": [{"outcome": "ok", "timing": {"stream_events": 128}}]}
+        )
+        path = tmp_path / (label + ".json")
+        path.write_text(json.dumps(data))
+        return path
+
+    run.load = load
+    gpu.GPU_WORKLOADS["m0-llm-soak-declared"](run)
+    assert deployments[0]["sessions_per_replica"] == n
+    assert calls[0][1]["concurrency"] == n
+    assert calls[0][1]["sessions"] == gpu.LLM_SOAK_SESSIONS * n
+    assert calls[0][1]["arrival_interval_ms"] == 5000 // n
+    assert (tmp_path / "model-soak-declared.json").is_file()
+    assert run.outcome["model_soak_declared"]["concurrency"] == n
+
+
+def test_a_soak_that_stops_early_keeps_how_far_it_got(tmp_path, monkeypatch):
+    """Plan 31 M0: attempt 6 lost its final report; the journal now says what it delivered."""
+    import json
+
+    import concurrency
+    import resilience_faults
+
+    monkeypatch.setattr(concurrency, "metric_windows", lambda *args, **kwargs: {"heap": {"api": 1}})
+    monkeypatch.setattr(resilience_faults, "backlog_window", lambda *args, **kwargs: {"pending": 0})
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    rows = [
+        {
+            "index": i,
+            "outcome": "ok",
+            "first_media_at": (start + timedelta(seconds=5 * i)).isoformat(),
+        }
+        for i in range(280)
+    ] + [{"index": 280, "outcome": "disconnected", "reason": "stream ended", "session_id": "s-280"}]
+    run = SimpleNamespace(
+        stack=SimpleNamespace(load_client=lambda: {"instance_id": "client"}),
+        dir=tmp_path,
+        outcome={},
+        begin=lambda: None,
+        end=lambda: None,
+        checkpoint=lambda: None,
+        deploy=lambda **kwargs: None,
+    )
+
+    def load(label, **kwargs):
+        # The client was killed: a journal, a half-written last line, and no report.
+        lines = [json.dumps(row) for row in rows] + ['{"index": 281, "outc']
+        (tmp_path / "soak.sessions.jsonl").write_text("\n".join(lines))
+        raise RuntimeError("sema-app load exited 124")
+
+    run.load = load
+    with pytest.raises(RuntimeError, match="124"):
+        gpu.bench_llm_soak(run)
+    progress = run.outcome["model_soak_progress"]
+    assert progress["sessions_finished"] == 281
+    assert progress["outcomes"] == {"ok": 280, "disconnected": 1}
+    assert progress["useful_output_span_s"] == 279 * 5
+    assert progress["first_failures"][0]["session_id"] == "s-280"
+    assert progress["resource_boundaries"]["after"]
+    assert (tmp_path / "model-soak-progress.json").is_file()

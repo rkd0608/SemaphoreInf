@@ -7,10 +7,18 @@ are sent once as setup; audio pages are the media cycle. It is long enough that 
 session never repeats a page. Content is synthetic, not a quality benchmark.
 
     python -m infra.validation.moshi_fixture --seconds 600 --output <fixture.json>
+
+With --speech, the input is the pinned, locally synthesized speech instead (raw mono PCM16 at
+24 kHz, gzip), so a full-duplex voice model such as Haru (Plan 31 M0) hears real words:
+
+    python -m infra.validation.moshi_fixture \
+        --speech infra/validation/fixtures/s5_moshi_speech.pcm.gz \
+        --output infra/validation/fixtures/duplex_speech_60s.json
 """
 
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import subprocess
@@ -36,8 +44,35 @@ def ogg_pages(data):
     return pages
 
 
-def encode(seconds):
-    """Synthetic speech-band input: a slow pitch sweep plus light noise, Ogg-Opus 24 kHz mono."""
+SPEECH_RATE = 24000
+
+
+def speech_seconds(path):
+    """Length of a gzip mono PCM16 24 kHz clip, whole seconds; refuse a ragged sample."""
+    with gzip.open(path, "rb") as stream:
+        size = len(stream.read())
+    if size % 2:
+        raise ValueError("speech clip is not whole PCM16 samples")
+    return size // (2 * SPEECH_RATE)
+
+
+def encode(seconds, speech=None):
+    """Ogg-Opus 24 kHz mono: the synthetic speech-band signal, or the given speech clip."""
+    if speech is None:
+        source = [
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=180:beep_factor=3:duration={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"anoisesrc=duration={seconds}:amplitude=0.02",
+            "-filter_complex",
+            "amix=inputs=2:normalize=0,volume=0.6",
+        ]
+    else:
+        source = ["-f", "s16le", "-ar", str(SPEECH_RATE), "-ac", "1", "-i", "pipe:0"]
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "input.ogg"
         subprocess.run(
@@ -47,16 +82,7 @@ def encode(seconds):
                 "-loglevel",
                 "error",
                 "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                f"sine=frequency=180:beep_factor=3:duration={seconds}",
-                "-f",
-                "lavfi",
-                "-i",
-                f"anoisesrc=duration={seconds}:amplitude=0.02",
-                "-filter_complex",
-                "amix=inputs=2:normalize=0,volume=0.6",
+                *source,
                 "-ar",
                 "24000",
                 "-ac",
@@ -73,11 +99,12 @@ def encode(seconds):
             ],
             check=True,
             timeout=600,
+            input=gzip.decompress(Path(speech).read_bytes()) if speech else None,
         )
         return out.read_bytes()
 
 
-def fixture(data, seconds):
+def fixture(data, seconds, purpose=None):
     """Probe messages plus provenance for an encoded stream."""
     pages = ogg_pages(data)
     if len(pages) < 3 or b"OpusHead" not in pages[0] or b"OpusTags" not in pages[1]:
@@ -87,7 +114,8 @@ def fixture(data, seconds):
         return {"base64": base64.b64encode(AUDIO_KIND + page).decode()}
 
     return {
-        "purpose": "S4.5 Moshi probe input (synthetic speech-band signal; not a quality test)",
+        "purpose": purpose
+        or "S4.5 Moshi probe input (synthetic speech-band signal; not a quality test)",
         "seconds": seconds,
         "stream_sha256": hashlib.sha256(data).hexdigest(),
         "pages": len(pages),
@@ -100,9 +128,18 @@ def main():
     """Encode, split and write the fixture; print its hash."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=600)
+    parser.add_argument("--speech", type=Path, help="gzip mono PCM16 24 kHz speech to encode")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    data = fixture(encode(args.seconds), args.seconds)
+    if args.speech:
+        seconds = speech_seconds(args.speech)
+        purpose = (
+            f"Full-duplex voice probe input: {args.speech.name} (locally synthesized speech, "
+            f"sha256 {hashlib.sha256(args.speech.read_bytes()).hexdigest()})"
+        )
+        data = fixture(encode(seconds, args.speech), seconds, purpose)
+    else:
+        data = fixture(encode(args.seconds), args.seconds)
     body = json.dumps(data, separators=(",", ":")).encode()
     args.output.write_bytes(body)
     print(json.dumps({"fixture_sha256": hashlib.sha256(body).hexdigest(), "pages": data["pages"]}))

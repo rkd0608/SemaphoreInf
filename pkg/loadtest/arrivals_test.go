@@ -128,3 +128,34 @@ func TestExplicitArrivalBrowserReplyRetainsGeneratorEvidence(t *testing.T) {
 		t.Fatal("browser reply lost frozen schedule or generator lateness")
 	}
 }
+
+// Plan 31 M0: every attempt, including ones that never started, is handed to OnResult as it
+// finishes, one at a time, so a run that dies before its report still leaves evidence.
+func TestScheduleReportsEachAttemptAsItFinishes(t *testing.T) {
+	w := explicitWorkload()
+	w.Arrivals[1].OffsetMS = 0
+	var seen []Result
+	inside := 0
+	w.OnResult = func(r Result) {
+		inside++
+		if inside != 1 {
+			t.Error("OnResult ran concurrently")
+		}
+		seen = append(seen, r)
+		inside--
+	}
+	results, _ := runSchedule(t.Context(), w, func(ctx context.Context, r Result, _ time.Duration, _ behavior) Result {
+		waitUntil(ctx, time.Now().Add(20*time.Millisecond))
+		return r.finish(OutcomeOK, "")
+	})
+	if len(seen) != len(results) || len(seen) != 2 {
+		t.Fatalf("reported %d of %d attempts", len(seen), len(results))
+	}
+	outcomes := map[string]int{}
+	for _, r := range seen {
+		outcomes[r.Outcome]++
+	}
+	if outcomes[OutcomeOK] != 1 || outcomes[OutcomeGeneratorLimited] != 1 {
+		t.Fatalf("reported outcomes %v", outcomes)
+	}
+}

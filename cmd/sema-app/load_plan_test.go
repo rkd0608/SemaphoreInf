@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -122,5 +123,37 @@ func TestLoadExplicitPythonPlanMatchesStrictGoControls(t *testing.T) {
 				t.Fatal("offline validation accepted a different app")
 			}
 		}
+	}
+}
+
+// Plan 31 M0: the session journal keeps one synced JSON line per finished attempt next to the
+// report, so a killed load still leaves its evidence.
+func TestLoadJournalKeepsEachFinishedSession(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "soak.json")
+	journal, err := openLoadJournal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal.record(loadtest.Result{Index: 0, Attempt: 1, Outcome: loadtest.OutcomeOK})
+	journal.record(loadtest.Result{Index: 1, Attempt: 1, Outcome: loadtest.OutcomeConnectError})
+	// Read before close: the lines must already be on disk.
+	raw, err := os.ReadFile(loadJournalPath(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal.close()
+	if loadJournalPath(out) != filepath.Join(filepath.Dir(out), "soak.sessions.jsonl") {
+		t.Fatalf("journal path %s", loadJournalPath(out))
+	}
+	var rows []loadtest.Result
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		var r loadtest.Result
+		if err := json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, r)
+	}
+	if len(rows) != 2 || rows[0].Outcome != loadtest.OutcomeOK || rows[1].Index != 1 {
+		t.Fatalf("journal rows %+v", rows)
 	}
 }

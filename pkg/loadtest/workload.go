@@ -92,6 +92,9 @@ type Workload struct {
 	// directArm marks CompareDirectStream's pass: no credential is sent and the answer
 	// carries no platform session header.
 	directArm bool
+	// OnResult, when set, receives each attempt as it finishes, one call at a time, so a
+	// caller can keep evidence from a run that never reaches its final report (Plan 31 M0).
+	OnResult func(Result) `json:"-"`
 }
 
 // Validate refuses incomplete or unbounded workloads.

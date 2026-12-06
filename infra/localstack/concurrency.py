@@ -16,7 +16,9 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import target as caps
 from mvp_data import api, org_key, parse_sse, record, series_total
+from target import require
 
 # CM-09 runs churn for this long (the matrix's 30 minutes; a rehearsal may shorten it), then
 # compares each service's first and last five minutes.
@@ -623,6 +625,258 @@ def cm09_churn(run):
     settle(run, j, sessions)
 
 
+# -- Plan 25 L2 (Plan 31 M0): admission under saturation, a 10x burst and in-load faults -------
+#
+# One app, one measured window, four phases in order: a saturation ramp, a 10x burst, an RDS
+# failover under steady load, and a gateway kill under steady load. P1 is judged over the whole
+# window; P8's admission stage over the ramp step at capacity (it needs the gateway's
+# Server-Timing, on in a benchmark freeze); P6 over the burst; P4 from the lease counters over
+# the ramp and burst (a failover legitimately interrupts renewals); P7 and the gateway kill
+# from their own phase reports. P2 (single-use grants) and P3 (fair line) have their own
+# workloads and tests; here a session settled twice still fails P1's checks.
+L2_PER_REPLICA = 8
+L2_REPLICAS = 2
+L2_RAMP = (0.25, 0.5, 1.0, 2.0)  # offered concurrency as a fraction of capacity
+L2_RAMP_WAVES = 3
+L2_SESSION_S = 6
+L2_BURST_FACTOR = 10
+L2_STEADY = {"sessions": 60, "session_seconds": 6, "dial_timeout_s": 180}
+L2_FAULT_AFTER_S = 10
+L2_ADMISSION_P50_MS = 5.0
+L2_ADMISSION_P99_MS = 15.0
+# P5: no admission waits on a lock past the statement timeout (2 s, Plan 25 D2).
+L2_ADMISSION_CEILING_MS = 2000.0
+L2_LEASE_COUNTERS = (
+    "semaphore_agent_lease_lost_total",
+    "semaphore_agent_lease_renew_failures_total",
+    "semaphore_controller_lease_lost_total",
+)
+# P6: database load in the burst may not exceed this multiple of the at-capacity ramp step.
+L2_DB_LOAD_GROWTH = 2.0
+
+
+def admission_stage(report):
+    """The gateway's admission stage per admitted session (ms), from Server-Timing."""
+    return [
+        row["server_setup_ms"]["admission"]
+        for row in (report.get("sessions") or [])
+        if row.get("outcome") == "ok" and "admission" in (row.get("server_setup_ms") or {})
+    ]
+
+
+def l2_step(report, offered):
+    """One ramp step: outcomes, queue wait and the admission stage's distribution."""
+    stage = admission_stage(report)
+    return {
+        "offered_concurrency": offered,
+        **queue_observation(report),
+        "admission_ms": {
+            "n": len(stage),
+            "p50": percentile(stage, 0.5),
+            "p99": percentile(stage, 0.99),
+            "max": max(stage, default=None),
+        },
+    }
+
+
+def burst_refusals(report):
+    """P6: every session not served was refused with a type and, for 503, a Retry-After."""
+    sessions = report.get("sessions") or []
+    untyped, without_retry = [], 0
+    for row in sessions:
+        if row.get("outcome") == "ok":
+            continue
+        refusals = row.get("capacity_refusals") or []
+        if row.get("outcome") != "refused" and not refusals:
+            untyped.append(f"{row.get('outcome')}: {row.get('reason', '')}"[:120])
+        without_retry += sum(
+            1 for r in refusals if r.get("status") == 503 and not r.get("retry_after_ms")
+        )
+    return {
+        "sessions": len(sessions),
+        "ok": sum(row.get("outcome") == "ok" for row in sessions),
+        "capacity_refusals": sum(len(row.get("capacity_refusals") or []) for row in sessions),
+        "untyped_failures": untyped,
+        "refusals_503_without_retry_after": without_retry,
+    }
+
+
+def counter_growth(before, after):
+    """How much each lease counter grew between two Prometheus readings (absent counts as 0)."""
+    return {name: round(after.get(name, 0) - before.get(name, 0), 3) for name in L2_LEASE_COUNTERS}
+
+
+def rds_cpu(metrics):
+    """Peak one-minute RDS CPU over a CloudWatch window, or None when it had no points.
+
+    CloudWatch pads each window by a minute either side, so the peak, not the average, is
+    what a short burst can move.
+    """
+    value = (metrics or {}).get("rds CPUUtilization (Average)")
+    return value.get("max") if isinstance(value, dict) else None
+
+
+def lease_counters(run):
+    """Summed lease counters now, or {} when the target has no Prometheus."""
+    from report import prometheus
+
+    if run.stack.prometheus_url() is None:
+        return {}
+    out = {}
+    for name in L2_LEASE_COUNTERS:
+        rows = prometheus(run.stack, f"sum({name})", time.time())
+        out[name] = float(rows[0]["value"][1]) if rows else 0.0
+    return out
+
+
+def _window_metrics(run, start, end):
+    """CloudWatch for a phase, when the target reads it; never fails the phase."""
+    reader = getattr(run.stack, "cloud_metrics", None)
+    if reader is None:
+        return None
+    try:
+        return reader(datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(end, UTC))
+    except Exception as error:  # a metrics read is evidence, never a reason to stop
+        return {"error": f"{type(error).__name__}: {error}"[-200:]}
+
+
+def _faulted_phase(run, label, cap, inject):
+    """Steady load at half capacity with a fault after L2_FAULT_AFTER_S; return the phase."""
+    from workloads import Background, classify
+
+    paths = []
+    load = Background(
+        lambda: paths.append(
+            run.load(label, concurrency=max(1, cap // 2), report_unclean=True, **L2_STEADY)
+        )
+    )
+    load.start()
+    time.sleep(L2_FAULT_AFTER_S)
+    fault_at = time.time()
+    fault = inject()
+    load.finish()
+    sessions = report(paths[0]).get("sessions") or []
+    return {
+        "fault": fault,
+        "sessions": classify(sessions, fault_at),
+        "offered": len(sessions),
+        "after_fault_ok": all(key == "ok" for key in classify(sessions, fault_at).get("after", {})),
+    }
+
+
+def p25_l2(run):
+    """Plan 25 L2 on one stack: P1, P4-P8 under saturation, a 10x burst and in-load faults."""
+    from workloads import Journey
+
+    require(run.stack, caps.RESTART_DATABASE, caps.RESTART_GATEWAY)
+    j = Journey(run)
+    run.deploy(warm=L2_REPLICAS, max_replicas=L2_REPLICAS, sessions_per_replica=L2_PER_REPLICA)
+    cap = capacity(run, L2_PER_REPLICA, L2_REPLICAS)
+    describe = getattr(run.stack, "describe", None)
+    l2 = run.outcome["l2"] = {
+        "capacity": cap,
+        "database": (describe() if describe else {}).get("database"),
+    }
+    run.begin()
+    leases_before = lease_counters(run)
+
+    ramp, at_capacity = [], None
+    for fraction in L2_RAMP:
+        offered = max(1, round(cap * fraction))
+        started = time.time()
+        path = run.load(
+            f"ramp-{offered}",
+            sessions=offered * L2_RAMP_WAVES,
+            concurrency=offered,
+            session_seconds=L2_SESSION_S,
+            dial_timeout_s=240,
+            report_unclean=True,
+        )
+        step = l2_step(report(path), offered)
+        step["window"] = [started, time.time()]
+        ramp.append(step)
+        if fraction == 1.0:
+            at_capacity = step
+        run.checkpoint()
+    l2["ramp"] = ramp
+
+    burst_started = time.time()
+    burst = run.load(
+        "burst",
+        sessions=L2_BURST_FACTOR * cap,
+        concurrency=L2_BURST_FACTOR * cap,
+        session_seconds=L2_SESSION_S,
+        dial_timeout_s=30,
+        report_unclean=True,
+        profile={"seed": 25, "arrival": "burst", "burst_size": L2_BURST_FACTOR * cap},
+    )
+    l2["burst"] = burst_refusals(report(burst))
+    l2["burst"]["window"] = [burst_started, time.time()]
+    l2["lease_counter_growth"] = counter_growth(leases_before, lease_counters(run))
+    run.checkpoint()
+
+    l2["rds_failover"] = _faulted_phase(
+        run, "failover", cap, lambda: {"available_after_s": run.stack.restart_database()}
+    )
+    run.checkpoint()
+
+    def kill_gateway():
+        run.stack.kill(caps.GATEWAY)
+        time.sleep(8)
+        run.stack.restart(caps.GATEWAY)
+        return {"gateway_down_s": 8}
+
+    l2["gateway_kill"] = _faulted_phase(run, "gateway-kill", cap, kill_gateway)
+    run.end()
+
+    record(run, j, capacity_checks(run.outcome["usage"], per_replica=L2_PER_REPLICA, capacity=cap))
+    stage = (at_capacity or {}).get("admission_ms") or {}
+    j.expect(
+        f"P8: admission p50 < {L2_ADMISSION_P50_MS} ms and p99 < {L2_ADMISSION_P99_MS} ms"
+        " at capacity",
+        bool(stage.get("n"))
+        and stage["p50"] < L2_ADMISSION_P50_MS
+        and stage["p99"] < L2_ADMISSION_P99_MS,
+        stage or "no admission stage: the gateway's Server-Timing is off",
+    )
+    worst = max((step["admission_ms"]["max"] or 0 for step in ramp), default=0)
+    j.expect(
+        "P5: no admission waits past the statement timeout",
+        worst <= L2_ADMISSION_CEILING_MS,
+        worst,
+    )
+    j.expect(
+        "P6: every burst session is served or refused with a type and Retry-After",
+        not l2["burst"]["untyped_failures"] and not l2["burst"]["refusals_503_without_retry_after"],
+        l2["burst"],
+    )
+    base = rds_cpu(_window_metrics(run, *at_capacity["window"])) if at_capacity else None
+    peak = rds_cpu(_window_metrics(run, *l2["burst"]["window"]))
+    l2["rds_cpu_peak"] = {"at_capacity": base, "burst": peak}
+    j.expect(
+        f"P6: database load in the burst stays within {L2_DB_LOAD_GROWTH}x of the capacity step",
+        base is not None and peak is not None and peak <= L2_DB_LOAD_GROWTH * max(base, 1.0),
+        l2["rds_cpu_peak"],
+    )
+    j.expect(
+        "P4: no lease is lost or fails to renew under admission load",
+        bool(leases_before) and not any(l2["lease_counter_growth"].values()),
+        l2["lease_counter_growth"] if leases_before else "no Prometheus on this target",
+    )
+    j.expect(
+        "P7: sessions requested after the RDS failover are served",
+        l2["rds_failover"]["after_fault_ok"],
+        l2["rds_failover"]["sessions"],
+    )
+    j.expect(
+        "sessions requested after the gateway kill are served",
+        l2["gateway_kill"]["after_fault_ok"],
+        l2["gateway_kill"]["sessions"],
+    )
+
+
+p25_l2.needs = frozenset({caps.RESTART_DATABASE, caps.RESTART_GATEWAY})
+
 CONCURRENCY_WORKLOADS = {
     "cm-01-burst": cm01_burst,
     "cm-02-race": cm02_race,
@@ -633,5 +887,7 @@ CONCURRENCY_WORKLOADS = {
     "cm-07-lifecycle": cm07_lifecycle,
     "cm-08-writers": cm08_writers,
     "cm-09-churn": cm09_churn,
+    "p25-l2": p25_l2,
 }
-R4 = list(CONCURRENCY_WORKLOADS)
+# R4 stays the Plan 28 row; Plan 25 L2 runs in the M0 row (staging_suite.ROWS["m0"]).
+R4 = [name for name in CONCURRENCY_WORKLOADS if name != "p25-l2"]

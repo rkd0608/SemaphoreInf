@@ -71,6 +71,18 @@ def copy_staging_terraform(destination: Path) -> None:
         )
 
 
+# An H100 suite invocation is bounded to two hours. A Plan 31 M0 packet gets the W0 suite's four
+# (user 2026-12-06), so the two-hour platform soak (pl-12-soak) runs at full length; the stack is
+# kept between M0 rows either way, so this bounds one invocation, not the H100's time up.
+H100_WALL_CLOCK_S = 2 * 3600
+M0_H100_WALL_CLOCK_S = 4 * 3600
+
+
+def h100_wall_clock_s(plan):
+    """The longest one H100 suite invocation may run: four hours for an M0 packet, else two."""
+    return M0_H100_WALL_CLOCK_S if plan.get("plan31_m0") is True else H100_WALL_CLOCK_S
+
+
 def validate(
     plan: dict,
     inputs: Path,
@@ -124,8 +136,11 @@ def validate(
         staging_nebius.gpu_runtime(nebius)
         if nebius["cap"] != capacity["peak_worker_count"]:
             raise ValueError("Nebius profile cap must match the explicit GPU worker count")
-        if nebius["gpu"]["type"] == "H100" and plan["max_wall_clock_s"] > 7200:
-            raise ValueError("the R7 H100 suite is bounded to two hours")
+        if nebius["gpu"]["type"] == "H100" and plan["max_wall_clock_s"] > h100_wall_clock_s(plan):
+            raise ValueError(
+                "the R7 H100 suite is bounded to two hours"
+                + (" (four for a Plan 31 M0 packet)" if plan.get("plan31_m0") is True else "")
+            )
         if (
             plan.get("maximum_attempts") != 1
             or plan.get("no_retries") is not True

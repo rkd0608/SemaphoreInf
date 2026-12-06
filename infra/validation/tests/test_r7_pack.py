@@ -42,3 +42,45 @@ def test_remote_gpu_fixture_requires_r7_capacity(frozen):  # noqa: F811
 
     with pytest.raises(ValueError, match="remote GPU fixture"):
         validate(plan, assets)
+
+
+def test_haru_is_packed_only_once_its_image_is_digest_pinned(monkeypatch):
+    """Plan 31 M0: an unbuilt voice image never enters a pack as a placeholder."""
+    import r7_pack
+
+    monkeypatch.setitem(r7_pack.MODELS, "haru", {**r7_pack.MODELS["haru"], "image": ""})
+    assert r7_pack.packed_kinds() == ("gpu_echo", "speaches", "http_llm")
+    pinned = "registry.example/semafore/haru-voice@sha256:" + "b" * 64
+    monkeypatch.setitem(r7_pack.MODELS, "haru", {**r7_pack.MODELS["haru"], "image": pinned})
+    assert r7_pack.packed_kinds()[-1] == "haru"
+
+
+def test_haru_spec_serves_the_wrapper_with_its_weights_and_voice(tmp_path, monkeypatch):
+    import wave
+
+    import r7_pack
+
+    pinned = "registry.example/semafore/haru-voice@sha256:" + "c" * 64
+    monkeypatch.setitem(r7_pack.MODELS, "haru", {**r7_pack.MODELS["haru"], "image": pinned})
+    sources = {}
+    for kind in ("gpu_echo", "speaches", "http_llm", "haru"):
+        sources[kind] = tmp_path / kind
+        sources[kind].mkdir()
+        (sources[kind] / "model.bin").write_bytes(b"pinned")
+    r7_pack.write_voice(sources["haru"] / "voice.wav")
+    with wave.open(str(sources["haru"] / "voice.wav")) as clip:
+        assert (clip.getframerate(), clip.getnchannels()) == (24000, 1)
+        assert clip.getnframes() == r7_pack.HARU_VOICE_SECONDS * 24000
+    spec = fixture_specs(sources, "H100")["haru"]
+    assert spec["image"] == pinned
+    assert spec["protocol"] == "websocket" and spec["path"] == "/session"
+    assert spec["health"]["path"] == "/health"
+    assert spec["gpu"] == {"type": "H100", "count": 1}
+    assert {f["path"] for f in spec["artifacts"]["files"]} == {"model.bin", "voice.wav"}
+
+
+def test_model_downloads_keep_their_pinned_size_bound():
+    import r7_pack
+
+    assert r7_pack.MODELS["haru"]["max_bytes"] == 12 * 1024**3
+    assert "max_bytes" not in r7_pack.MODELS["http_llm"]  # still the 2 GiB default

@@ -133,9 +133,11 @@ func (s *ServingSet) Clear() {
 type ServingCheck string
 
 const (
-	// ServingCheckDirectory asks the control plane on every request (the default until the
-	// bench has compared both on one stack).
+	// ServingCheckDirectory asks the control plane on every request. Kept as an explicit
+	// fallback and for comparison runs.
 	ServingCheckDirectory ServingCheck = "directory"
-	// ServingCheckLocal answers from the agent's ServingSet (ADR-117).
+	// ServingCheckLocal answers from the agent's ServingSet (ADR-117). The prepared worker's
+	// default since 2026-12-06 (Plan 31 M0): all six rules have tests and Phase 2b compared
+	// both checks on one paid stack.
 	ServingCheckLocal ServingCheck = "local"
 )

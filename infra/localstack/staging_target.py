@@ -619,6 +619,9 @@ class StagingTarget:
                 "status=$?",
                 f"[ -f report.json ] && {s3} cp --only-show-errors "
                 f"report.json {source}/report.json",
+                # The per-session journal survives a load that never wrote its report (M0).
+                f"[ -f report.sessions.jsonl ] && {s3} cp --only-show-errors "
+                f"report.sessions.jsonl {source}/sessions.jsonl",
                 'cd / && rm -rf "$d"',
                 'exit "$status"',
             ]
@@ -629,6 +632,14 @@ class StagingTarget:
             with contextlib.suppress(RuntimeError):
                 self.runner.aws(
                     "s3", "cp", "--only-show-errors", f"{source}/report.json", str(report_path)
+                )
+            with contextlib.suppress(RuntimeError):
+                self.runner.aws(
+                    "s3",
+                    "cp",
+                    "--only-show-errors",
+                    f"{source}/sessions.jsonl",
+                    str(report_path.with_suffix(".sessions.jsonl")),
                 )
             # The bucket is versioned: delete every version, so no copy of the keys survives.
             try:

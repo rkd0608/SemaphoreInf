@@ -138,3 +138,10 @@ can only mean "serve nothing until rebuilt", never "serve the wrong replica".
 2. Bench (paid, fresh approval): one stack, the same campaign run once with each mode. Report
    the `ingress_check` stage, TTFT p50/p99 overhead, and whether Phase 1's ~30 ms step
    disappears.
+
+**Default flipped, 2026-12-06 (Plan 31 M0, user decision).** The bench comparison passed in
+Phase 2b, and rule 5 gained its refusal test (`TestServingSetRefusalsMatchTheDirectoryCheck`:
+empty, old generation, unknown, withdrawn, stale and cleared replicas each get 409 with the
+`not_serving` refusal and never reach the app). `--serving-check` now defaults to `local`;
+`directory` remains an explicit fallback. The first hosted run on the new default is the M0
+campaign.

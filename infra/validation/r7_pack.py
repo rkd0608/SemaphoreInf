@@ -17,6 +17,36 @@ from staging_boot import digest
 from staging_pack import build_console, go_build, release_sources
 
 MODELS = json.loads((ROOT / "apps/fixtures/r7-models.json").read_text())
+BASE_KINDS = ("gpu_echo", "speaches", "http_llm")
+PINNED_IMAGE = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}")
+DEFAULT_MODEL_BYTES = 2 * 1024**3
+# Plan 31 M0 voice: the Haru clip is the first seconds of the pinned synthesized speech, as WAV.
+HARU_VOICE_SECONDS = 12
+SPEECH = ROOT / "infra/validation/fixtures/s5_moshi_speech.pcm.gz"
+
+
+def packed_kinds():
+    """The fixtures this pack builds: Haru only once its image is built and digest-pinned."""
+    haru = MODELS.get("haru")
+    if haru and PINNED_IMAGE.fullmatch(haru.get("image") or ""):
+        return (*BASE_KINDS, "haru")
+    return BASE_KINDS
+
+
+def write_voice(target, seconds=HARU_VOICE_SECONDS):
+    """A mono PCM16 24 kHz WAV of the first seconds of the pinned speech (deterministic)."""
+    import gzip
+    import wave
+
+    with gzip.open(SPEECH, "rb") as stream:
+        pcm = stream.read(seconds * 24000 * 2)
+    if len(pcm) != seconds * 24000 * 2:
+        raise ValueError("pinned speech is shorter than the voice clip")
+    with wave.open(str(target), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(24000)
+        out.writeframes(pcm)
 
 
 def manifest(source):
@@ -92,9 +122,26 @@ def fixture_specs(sources, gpu_type="L40S"):
         "env": list(llm_fixture.ENV),
     }
     specs = {"gpu_echo": gpu, "speaches": speech, "http_llm": llm}
+    if "haru" in sources:
+        specs["haru"] = haru_spec(common)
     for key, spec in specs.items():
         spec["artifacts"] = manifest(sources[key])
     return specs
+
+
+def haru_spec(common):
+    """Plan 31 M0 voice: Haru-4B full duplex on vLLM-Omni behind its session wrapper."""
+    return {
+        **common,
+        "name": "m0-haru-voice",
+        "image": MODELS["haru"]["image"],
+        "command": ["/bin/sh", "/app/serve-haru.sh"],
+        "protocol": "websocket",
+        "path": "/session",
+        "port": 8080,
+        "health": {"path": "/health", "startup_timeout_s": 1800},
+        "env": ["HARU_ARTIFACTS=/semaphore/artifacts"],
+    }
 
 
 def download_model(client, source, model):
@@ -108,14 +155,16 @@ def download_model(client, source, model):
     if info["sha"] != revision:
         raise ValueError("model revision changed")
     files = [f for f in info["siblings"] if f["rfilename"] != ".gitattributes"]
-    # The two approved small models total under 2 GiB. Never start unbounded downloads.
+    # Each model has an explicit size bound (2 GiB unless pinned otherwise, as Haru's 12 GiB).
+    # Never start unbounded downloads.
+    bound = model.get("max_bytes", DEFAULT_MODEL_BYTES)
     expected = sum(f.get("size", (f.get("lfs") or {}).get("size", 0)) for f in files)
     if (
         expected <= 0
-        or expected > 2 * 1024**3
+        or expected > bound
         or shutil.disk_usage(source.parent).free < expected + 2 * 1024**3
     ):
-        raise ValueError("model pack exceeds its 2 GiB/file-set storage bound or free space")
+        raise ValueError("model pack exceeds its pinned storage bound or free space")
     observations = []
     for record in files:
         name = record["rfilename"]
@@ -161,13 +210,19 @@ def pack(base, output, *, gpu_type="L40S"):
             raise ValueError("base packet drift")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-    for kind in ("gpu_echo", "speaches", "http_llm"):
+    kinds = packed_kinds()
+    for kind in kinds:
         (output / "bundles" / kind).mkdir(parents=True)
     (output / "bundles/gpu_echo/fixture.txt").write_text("R7 GPU echo artifact copy\n")
-    sources = {kind: output / "bundles" / kind for kind in ("gpu_echo", "speaches", "http_llm")}
+    if "haru" in kinds:
+        write_voice(output / "bundles/haru/voice.wav")
+    sources = {kind: output / "bundles" / kind for kind in kinds}
     weights = {}
     with httpx.Client(timeout=120, follow_redirects=True) as client:
         for kind, model in MODELS.items():
+            if kind not in kinds:
+                print(f"Skipping {kind}: its image is not built and digest-pinned yet", flush=True)
+                continue
             if kind == "speaches":
                 cache = sources[kind] / "hf/hub" / ("models--" + model["model"].replace("/", "--"))
                 snapshot = cache / "snapshots" / model["revision"]
@@ -207,7 +262,11 @@ def refresh(base, output, *, gpu_type="L40S", reuse_binaries=False):
         shutil.copyfile(source, target)
         if reuse_binaries and name in ("sema-cli", "sema-linux", "r7-probe"):
             shutil.copymode(source, target)
-    sources = {kind: output / "bundles" / kind for kind in ("gpu_echo", "speaches", "http_llm")}
+    sources = {
+        kind: output / "bundles" / kind
+        for kind in packed_kinds()
+        if (output / "bundles" / kind).is_dir()
+    }
     return finish_packet(output, release, sources, gpu_type=gpu_type, reuse_binaries=reuse_binaries)
 
 
@@ -281,6 +340,16 @@ def finish_packet(output, release, sources, *, gpu_type, reuse_binaries=False):
                 "go.sum",
                 "apps/fixtures/r7-models.json",
                 "apps/fixtures/gpu-echo/server.py",
+                *(
+                    [
+                        "apps/fixtures/haru-voice/Dockerfile",
+                        "apps/fixtures/haru-voice/serve-haru.sh",
+                        "apps/fixtures/haru-voice/session.py",
+                        "infra/validation/fixtures/duplex_speech_60s.json",
+                    ]
+                    if "haru" in sources
+                    else []
+                ),
                 gpu_profile,
             )
         }

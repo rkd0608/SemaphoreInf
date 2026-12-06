@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -14,6 +15,16 @@ from pathlib import Path
 from capacity_execution import bench_capacity
 
 R7 = ["gpu-echo", "gpu-speaches", "gpu-http-llm"]
+# Plan 31 M0's GPU workloads: like R7 they need a frozen single-GPU Nebius capacity and a
+# real-device bake receipt, so the suite refuses them before creating anything otherwise.
+M0_GPU = [
+    "bench-llm-soak",
+    "m0-llm-soak-declared",
+    "m0-curve-echo",
+    "m0-curve-llm",
+    "m0-curve-haru",
+    "m0-gpu-cold-start",
+]
 TIMING_ERROR_MS = 25  # ADR-107's accepted client/gateway error bound.
 RECYCLES = 3
 GPU_RUNTIME_PROFILES = Path(__file__).resolve().parents[2] / "infra/worker-ami/gpu"
@@ -851,14 +862,19 @@ LLM_SOAK_SESSION_S = 4
 LLM_SOAK_MAX_OUTPUT_GAP_S = 10
 
 
-def llm_soak_observation(report):
-    """Qualify an hour of cadenced model output from native client timestamps."""
+def llm_soak_observation(report, *, concurrency=1):
+    """Qualify an hour of cadenced model output from native client timestamps.
+
+    At concurrency N the schedule offers N times the sessions at N times the rate, so each of
+    the N streams still asks every five seconds and the hour is covered the same way.
+    """
     from benchmark import _instant
 
+    expected = LLM_SOAK_SESSIONS * concurrency
     sessions = report.get("sessions") or []
     if (
-        len(sessions) != LLM_SOAK_SESSIONS
-        or [row.get("index") for row in sessions] != list(range(LLM_SOAK_SESSIONS))
+        len(sessions) != expected
+        or [row.get("index") for row in sessions] != list(range(expected))
         or (report.get("generator") or {}).get("generator_bound")
         or any(row.get("outcome") != "ok" or row.get("attempt", 1) != 1 for row in sessions)
     ):
@@ -878,30 +894,96 @@ def llm_soak_observation(report):
         if _instant(row["service_ended_at"]) <= first:
             raise ValueError("Model soak lacks incremental useful output")
         firsts.append(first)
+    firsts.sort()
     span = (firsts[-1] - firsts[0]).total_seconds()
     gaps = [(right - left).total_seconds() for left, right in pairwise(firsts)]
-    if span < LLM_SOAK_SECONDS or any(gap <= 0 or gap > LLM_SOAK_MAX_OUTPUT_GAP_S for gap in gaps):
+    if span < LLM_SOAK_SECONDS or any(
+        (gap <= 0 and concurrency == 1) or gap > LLM_SOAK_MAX_OUTPUT_GAP_S for gap in gaps
+    ):
         raise ValueError("Model soak does not cover an uninterrupted hour of cadenced output")
     return {
         "sessions": len(sessions),
+        "concurrency": concurrency,
         "useful_output_span_s": span,
         "maximum_request_output_gap_s": max(gaps),
         "tokens_per_completion": LLM_MAX_TOKENS,
-        "scope": "One hour of model service with a useful completion every five seconds",
+        "scope": (
+            f"One hour of model service at concurrency {concurrency}, each stream asking for a "
+            "useful completion every five seconds"
+        ),
     }
 
 
+def soak_progress(journal):
+    """What a soak delivered before it stopped, from the load client's session journal.
+
+    Plan 31 M0: attempt 6 stopped before the hour and lost its final probe report, so nothing
+    said how far it got. The journal is written one synced line per finished session.
+    """
+    from benchmark import _instant
+
+    rows = []
+    if Path(journal).is_file():
+        for line in Path(journal).read_text().splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                break  # A line cut by the kill; everything before it is intact.
+    outcomes = {}
+    for row in rows:
+        outcomes[row.get("outcome") or "unknown"] = (
+            outcomes.get(row.get("outcome") or "unknown", 0) + 1
+        )
+    ok = sorted(
+        _instant(row["first_media_at"])
+        for row in rows
+        if row.get("outcome") == "ok" and row.get("first_media_at")
+    )
+    failed = [row for row in rows if row.get("outcome") != "ok"]
+    return {
+        "journal": str(journal),
+        "sessions_finished": len(rows),
+        "outcomes": outcomes,
+        "useful_output_span_s": (ok[-1] - ok[0]).total_seconds() if len(ok) > 1 else 0,
+        "last_useful_output_at": ok[-1].isoformat() if ok else None,
+        "first_failures": [
+            {key: row.get(key) for key in ("index", "outcome", "reason", "ended_at", "session_id")}
+            for row in failed[:5]
+        ],
+    }
+
+
+# Plan 31 M0: the declared concurrency for the soak's second hour. The vLLM fixture batches
+# requests, so one replica declares this many sessions.
+M0_LLM_DECLARED_CONCURRENCY = 8
+
+
 def bench_llm_soak(run):
-    """Plan 28 useful-output soak, followed by a separate reuse probe."""
+    """Plan 28 useful-output soak at concurrency 1, followed by a separate reuse probe."""
+    _llm_soak(run, "bench-llm-soak", concurrency=1, observation="model_soak")
+
+
+def m0_llm_soak_declared(run):
+    """Plan 31 M0 soak hour two: the same hour at the replica's declared concurrency."""
+    _llm_soak(
+        run,
+        "m0-llm-soak-declared",
+        concurrency=M0_LLM_DECLARED_CONCURRENCY,
+        observation="model_soak_declared",
+    )
+
+
+def _llm_soak(run, name, *, concurrency, observation):
     from concurrency import metric_boundary, metric_windows
     from report import write_observation
     from resilience_faults import backlog_window
 
-    require_client(run, "bench-llm-soak")
+    require_client(run, name)
     run.kind, run.fixture = "http_stream", "http_llm"
     run.deploy(
         warm=1,
         max_replicas=1,
+        sessions_per_replica=concurrency,
         placement=["nebius"],
         startup_timeout_s=LLM_STARTUP_TIMEOUT_S,
         wait_timeout_s=1800,
@@ -918,17 +1000,27 @@ def bench_llm_soak(run):
         )
 
     initial = boundary(before)
-    path = run.load(
-        "soak",
-        sessions=LLM_SOAK_SESSIONS,
-        concurrency=1,
-        session_seconds=LLM_SOAK_SESSION_S,
-        dial_timeout_s=120,
-        arrival_interval_ms=LLM_SOAK_INTERVAL_MS,
-        probe=llm_probe(),
-    )
-    report = json.loads(Path(path).read_text())
-    observed = llm_soak_observation(report)
+    try:
+        path = run.load(
+            "soak",
+            sessions=LLM_SOAK_SESSIONS * concurrency,
+            concurrency=concurrency,
+            session_seconds=LLM_SOAK_SESSION_S,
+            dial_timeout_s=120,
+            arrival_interval_ms=LLM_SOAK_INTERVAL_MS // concurrency,
+            probe=llm_probe(),
+        )
+        report = json.loads(Path(path).read_text())
+        observed = llm_soak_observation(report, concurrency=concurrency)
+    except Exception:
+        # Keep how far the soak got and the state around the stop, then fail as before.
+        progress = soak_progress(run.dir / "soak.sessions.jsonl")
+        with contextlib.suppress(Exception):
+            progress["resource_boundaries"] = {"before": initial, "after": boundary(time.time())}
+        run.outcome[f"{observation}_progress"] = progress
+        write_observation(run.dir / f"{observation.replace('_', '-')}-progress.json", progress)
+        run.checkpoint()
+        raise
     final = time.time()
     observed["resource_boundaries"] = {
         "before": initial,
@@ -951,9 +1043,300 @@ def bench_llm_soak(run):
     ):
         raise ValueError("Model soak service failed its final reuse probe")
     run.end()
-    run.outcome["model_soak"] = observed
-    write_observation(run.dir / "model-soak.json", observed)
+    run.outcome[observation] = observed
+    write_observation(run.dir / f"{observation.replace('_', '-')}.json", observed)
     run.checkpoint()
+
+
+# Plan 31 M0 concurrency curve: one replica declares CURVE_DECLARED sessions; the load offers
+# 1, 2, 4 and 8 at a time, CURVE_WAVES times over, and every step is reported, including the
+# one where success, first output or cadence breaks. A failed step never hides later steps.
+CURVE_STEPS = (1, 2, 4, 8)
+CURVE_DECLARED = 8
+CURVE_WAVES = 6
+CURVE_ECHO_SESSION_S = 20
+CURVE_LLM_SESSION_S = LLM_SESSION_S
+
+
+def curve_step(report, concurrency):
+    """One step of the curve from the load client's report: success, first output, cadence."""
+    from report import percentiles
+
+    rows = report.get("sessions") or []
+    ok = [row for row in rows if row.get("outcome") == "ok"]
+    outcomes = {}
+    for row in rows:
+        outcomes[row.get("outcome") or "unknown"] = (
+            outcomes.get(row.get("outcome") or "unknown", 0) + 1
+        )
+    tokens_per_s = [
+        (row.get("timing") or {}).get("stream_events_per_s")
+        for row in ok
+        if finite((row.get("timing") or {}).get("stream_events_per_s"))
+    ]
+    return {
+        "concurrency": concurrency,
+        "offered": len(rows),
+        "ok": len(ok),
+        "success_rate": round(len(ok) / len(rows), 4) if rows else 0.0,
+        "outcomes": outcomes,
+        "queue_wait_ms": percentiles(row.get("queue_wait_ms") for row in ok),
+        "first_media_ms": percentiles(row.get("first_media_ms") for row in ok),
+        "max_gap_ms": percentiles(row.get("max_gap_ms") for row in ok),
+        **({"stream_events_per_s": percentiles(tokens_per_s)} if tokens_per_s else {}),
+        "generator_bound": bool((report.get("generator") or {}).get("generator_bound")),
+    }
+
+
+def concurrency_curve(
+    run, name, *, fixture, kind, session_s, probe=None, deploy_extra=None, record=None
+):
+    """Run every curve step on one warm replica and record each, then fail if none passed."""
+    from report import write_observation
+
+    require_client(run, name)
+    run.kind, run.fixture = kind, fixture
+    run.deploy(
+        warm=1,
+        max_replicas=1,
+        sessions_per_replica=CURVE_DECLARED,
+        placement=["nebius"],
+        wait_timeout_s=1800,
+        recycle="reuse",
+        **(deploy_extra or {}),
+    )
+    run.begin()
+    steps = []
+    for n in CURVE_STEPS:
+        if n > CURVE_DECLARED:
+            break
+        try:
+            path = run.load(
+                f"curve-{n}",
+                sessions=n * CURVE_WAVES,
+                concurrency=n,
+                session_seconds=session_s,
+                dial_timeout_s=120,
+                report_unclean=True,
+                **({"probe": probe} if probe else {}),
+            )
+            steps.append(curve_step(json.loads(Path(path).read_text()), n))
+        except (RuntimeError, ValueError, OSError) as error:
+            steps.append({"concurrency": n, "error": f"{type(error).__name__}: {error}"[:300]})
+        run.checkpoint()
+    run.end()
+    curve = {
+        "fixture": fixture,
+        "declared_sessions_per_replica": CURVE_DECLARED,
+        "waves_per_step": CURVE_WAVES,
+        "session_s": session_s,
+        **(record or {}),
+        "steps": steps,
+        "highest_clean_step": max(
+            (
+                step["concurrency"]
+                for step in steps
+                if step.get("success_rate") == 1.0 and not step.get("generator_bound")
+            ),
+            default=None,
+        ),
+    }
+    run.outcome["concurrency_curve"] = curve
+    write_observation(run.dir / "concurrency-curve.json", curve)
+    if curve["highest_clean_step"] is None:
+        raise ValueError(f"{name}: no curve step served every offered session")
+
+
+def m0_curve_echo(run):
+    """Plan 31 M0: GPU Echo at 1/2/4/8 sessions on one replica (the platform's own overhead)."""
+    concurrency_curve(
+        run, "m0-curve-echo", fixture="gpu_echo", kind="websocket", session_s=CURVE_ECHO_SESSION_S
+    )
+
+
+def m0_curve_llm(run):
+    """Plan 31 M0: the vLLM fixture at 1/2/4/8 streamed completions on one replica."""
+    concurrency_curve(
+        run,
+        "m0-curve-llm",
+        fixture="http_llm",
+        kind="http_stream",
+        session_s=CURVE_LLM_SESSION_S,
+        probe=llm_probe(),
+        deploy_extra={"startup_timeout_s": LLM_STARTUP_TIMEOUT_S},
+    )
+
+
+# Plan 31 M0 voice: Haru-4B full duplex. The probe replays the pinned synthesized speech as
+# Ogg/Opus pages (80 ms each, header pages once), exactly as a caller's microphone would; Haru
+# answers one 133 ms frame per user frame, so the gap between audio frames shows whether each
+# conversation is still served in real time at that concurrency.
+DUPLEX_SPEECH = Path(__file__).resolve().parents[1] / "validation/fixtures/duplex_speech_60s.json"
+CURVE_VOICE_SESSION_S = 30
+VOICE_PAGE_MS = 80
+VOICE_MAX_GAP_MS = 1000
+
+
+def duplex_speech_probe(path=DUPLEX_SPEECH):
+    """The load client's probe for a Moshi-style full-duplex voice app (kind byte 0x01 audio)."""
+    fixture = json.loads(Path(path).read_text())
+    pages = len(fixture.get("media") or [])
+    if len(fixture.get("setup") or []) != 2 or pages * VOICE_PAGE_MS < CURVE_VOICE_SESSION_S * 1000:
+        raise ValueError("the duplex speech fixture is shorter than one voice session")
+    return {
+        "setup": fixture["setup"],
+        "media": fixture["media"],
+        "cadence_ms": VOICE_PAGE_MS,
+        "first_media": {"binary_prefix_hex": "01"},
+        "max_gap_ms": VOICE_MAX_GAP_MS,
+    }
+
+
+def m0_curve_haru(run):
+    """Plan 31 M0: Haru-4B on vLLM-Omni at 1/2/4/8 full-duplex conversations on one GPU."""
+    from workloads import fixture_spec_path
+
+    if not Path(fixture_spec_path(run.stack, "haru")).is_file():
+        raise RuntimeError(
+            "m0-curve-haru needs the haru fixture in the pack: build and digest-pin "
+            "apps/fixtures/haru-voice, set its image in apps/fixtures/r7-models.json, repack"
+        )
+    concurrency_curve(
+        run,
+        "m0-curve-haru",
+        fixture="haru",
+        kind="websocket",
+        session_s=CURVE_VOICE_SESSION_S,
+        probe=duplex_speech_probe(),
+        record={"probe_input_sha256": digest_file(DUPLEX_SPEECH)},
+    )
+
+
+# Plan 31 M0 item 4: where a GPU cold start's seconds go. Each cycle waits for the app to be
+# back at zero workers, then sends one session, so a fresh Nebius VM is launched, enrolled,
+# given its artifacts and started. The directory already times every step: the allocation's
+# launch milestones (intent -> provider running -> challenge -> credential -> agent joined ->
+# artifact grants -> artifact verified -> replica claimed -> admittable) and the replica's
+# cold_start phases. This workload only triggers real starts and summarizes them per step.
+COLD_STARTS = 3
+COLD_START_DIAL_TIMEOUT_S = 1800
+COLD_START_SCALE_DOWN_S = 1200
+COLD_START_SESSION_S = 10
+
+
+def cold_start_breakdown(statuses):
+    """Per-step distributions of the allocations' first launches and replica cold starts.
+
+    statuses are GET /v1/worker-enrollment/{allocation}/status bodies. A launch that never
+    became admittable is listed under incomplete with how far it got, never dropped.
+    """
+    from benchmark import rounded
+    from report import percentiles
+
+    milestones, admittable, replica_steps, incomplete = {}, [], {}, []
+    for status in statuses:
+        launch = status.get("launch") or {}
+        for milestone in launch.get("milestones") or []:
+            milestones.setdefault(milestone["name"], []).append(milestone["step_seconds"])
+        if launch.get("admittable_seconds") is None:
+            reached = [m["name"] for m in launch.get("milestones") or []]
+            incomplete.append(
+                {"allocation_id": status.get("allocation_id"), "reached": reached[-1:] or None}
+            )
+        else:
+            admittable.append(launch["admittable_seconds"])
+        for replica in status.get("replicas") or []:
+            for start in replica.get("starts") or []:
+                if start.get("kind") != "cold_start":
+                    continue
+                for step in start.get("steps") or []:
+                    if step.get("seconds") is not None:
+                        replica_steps.setdefault(step["name"], []).append(step["seconds"])
+
+    def summarize(values):
+        return {name: rounded(percentiles(v)) for name, v in values.items()}
+
+    distribution = percentiles(admittable)
+    return {
+        "launches": len(statuses),
+        "admittable_s": rounded(distribution) if distribution else None,
+        "launch_steps_s": summarize(milestones),
+        "replica_cold_start_steps_s": summarize(replica_steps),
+        "incomplete": incomplete,
+    }
+
+
+def wait_for_zero_workers(run, timeout_s):
+    """Wait until the app has no worker; return the seconds waited."""
+    started = time.monotonic()
+    while run.allocations():
+        if time.monotonic() - started > timeout_s:
+            raise TimeoutError(f"the app kept a worker for {timeout_s} s after its session")
+        time.sleep(10)
+    return round(time.monotonic() - started, 1)
+
+
+def m0_gpu_cold_start(run):
+    """Plan 31 M0: COLD_STARTS GPU cold starts from zero workers, broken down by step."""
+    from workloads import Journey
+
+    j = Journey(run)
+    run.fixture = "gpu_echo"
+    run.deploy(
+        warm=0,
+        max_replicas=1,
+        placement=["nebius"],
+        startup_timeout_s=COLD_START_DIAL_TIMEOUT_S,
+        wait=False,
+    )
+    run.begin()
+    cycles, seen = [], set()
+    for i in range(COLD_STARTS):
+        cycle = {"scale_down_wait_s": wait_for_zero_workers(run, COLD_START_SCALE_DOWN_S)}
+        cycles.append(cycle)
+        path = run.load(
+            f"cold-{i}",
+            sessions=1,
+            concurrency=1,
+            session_seconds=COLD_START_SESSION_S,
+            dial_timeout_s=COLD_START_DIAL_TIMEOUT_S,
+            report_unclean=True,
+        )
+        sessions = json.loads(Path(path).read_text()).get("sessions") or []
+        cycle["outcome"] = sessions[0].get("outcome") if len(sessions) == 1 else None
+        cycle["client_queue_wait_ms"] = sessions[0].get("queue_wait_ms") if sessions else None
+        fresh = [a["allocation_id"] for a in run.allocations() if a["allocation_id"] not in seen]
+        cycle["allocations"] = fresh
+        seen.update(fresh)
+        cycle["statuses"] = [
+            run.stack.operator("GET", f"/v1/worker-enrollment/{allocation}/status")
+            for allocation in fresh
+        ]
+        run.checkpoint()
+    run.end()
+    statuses = [status for cycle in cycles for status in cycle["statuses"]]
+    breakdown = cold_start_breakdown(statuses)
+    (run.dir / "cold-start-breakdown.json").write_text(
+        json.dumps({"breakdown": breakdown, "cycles": cycles}, indent=2, default=str) + "\n"
+    )
+    run.outcome["cold_start_breakdown"] = breakdown
+    j.expect(
+        f"{COLD_STARTS} sessions each served from a fresh GPU worker",
+        all(c["outcome"] == "ok" and len(c["allocations"]) == 1 for c in cycles),
+        [{k: c[k] for k in ("outcome", "allocations")} for c in cycles],
+    )
+    j.expect(
+        "every launch reached admittable with its steps recorded",
+        not breakdown["incomplete"] and bool(breakdown["launch_steps_s"]),
+        breakdown["incomplete"] or breakdown["launch_steps_s"],
+    )
+
+
+def digest_file(path):
+    """SHA-256 of a file's bytes, so the report names the exact probe input."""
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 GPU_WORKLOADS = {
@@ -966,4 +1349,9 @@ GPU_WORKLOADS = {
     "bench-llm": bench_llm,
     "bench-llm-recycle": bench_llm_recycle,
     "bench-llm-soak": bench_llm_soak,
+    "m0-llm-soak-declared": m0_llm_soak_declared,
+    "m0-curve-echo": m0_curve_echo,
+    "m0-curve-llm": m0_curve_llm,
+    "m0-curve-haru": m0_curve_haru,
+    "m0-gpu-cold-start": m0_gpu_cold_start,
 }

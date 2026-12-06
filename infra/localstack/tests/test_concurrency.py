@@ -193,3 +193,81 @@ def test_workers_reads_the_wrapped_list():
         app = "a"
 
     assert cm.workers(Run(), Client()) == [{"id": "w1"}]
+
+
+# -- Plan 25 L2 (Plan 31 M0) ---------------------------------------------------------------
+
+
+def l2_session(outcome, admission=None, refusals=(), reason=""):
+    row = {"outcome": outcome, "reason": reason, "capacity_refusals": list(refusals)}
+    if admission is not None:
+        row["server_setup_ms"] = {"admission": admission, "total": admission + 20}
+    return row
+
+
+def test_l2_step_reads_the_admission_stage_of_admitted_sessions_only():
+    report = {
+        "sessions": [l2_session("ok", a) for a in (1.0, 2.0, 3.0, 4.0)]
+        + [l2_session("refused", 900.0), l2_session("ok")]
+    }
+    step = cm.l2_step(report, 4)
+    assert step["offered_concurrency"] == 4
+    assert step["admission_ms"]["n"] == 4
+    assert step["admission_ms"]["max"] == 4.0
+    assert step["admission_ms"]["p50"] <= step["admission_ms"]["p99"] <= 4.0
+
+
+def test_l2_step_without_server_timing_has_no_admission_stage():
+    assert cm.l2_step({"sessions": [l2_session("ok")]}, 1)["admission_ms"]["n"] == 0
+
+
+def test_burst_refusals_accept_typed_refusals_with_retry_after():
+    typed = {"status": 503, "retry_after_ms": 1000}
+    report = {
+        "sessions": [
+            l2_session("ok"),
+            l2_session("refused", refusals=[typed]),
+            l2_session("ok", refusals=[{"status": 429, "retry_after_ms": 0}]),
+        ]
+    }
+    out = cm.burst_refusals(report)
+    assert out["ok"] == 2 and out["capacity_refusals"] == 2
+    assert out["untyped_failures"] == [] and out["refusals_503_without_retry_after"] == 0
+
+
+def test_burst_refusals_flag_untyped_failures_and_missing_retry_after():
+    report = {
+        "sessions": [
+            l2_session("error", reason="connection reset"),
+            l2_session("refused", refusals=[{"status": 503}]),
+        ]
+    }
+    out = cm.burst_refusals(report)
+    assert out["untyped_failures"] == ["error: connection reset"]
+    assert out["refusals_503_without_retry_after"] == 1
+
+
+def test_counter_growth_treats_an_absent_counter_as_zero():
+    before = {"semaphore_agent_lease_lost_total": 2.0}
+    after = {
+        "semaphore_agent_lease_lost_total": 2.0,
+        "semaphore_controller_lease_lost_total": 1.0,
+    }
+    growth = cm.counter_growth(before, after)
+    assert growth == {
+        "semaphore_agent_lease_lost_total": 0.0,
+        "semaphore_agent_lease_renew_failures_total": 0,
+        "semaphore_controller_lease_lost_total": 1.0,
+    }
+
+
+def test_rds_cpu_reads_the_peak_or_none():
+    assert cm.rds_cpu({"rds CPUUtilization (Average)": {"avg": 12.5, "max": 30.0}}) == 30.0
+    assert cm.rds_cpu({"rds CPUUtilization (Average)": "no data points in the window"}) is None
+    assert cm.rds_cpu(None) is None
+    assert cm.rds_cpu({"error": "denied"}) is None
+
+
+def test_p25_l2_declares_the_faults_it_needs_and_stays_out_of_r4():
+    assert workloads.WORKLOADS["p25-l2"].needs == {"restart-database", "restart-gateway"}
+    assert "p25-l2" not in cm.R4
