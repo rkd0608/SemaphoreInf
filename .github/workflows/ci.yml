@@ -169,7 +169,7 @@ jobs:
       - name: Build and install
         run: |
           python -m venv .venv
-          .venv/bin/pip install maturin pytest anthropic httpx
+          .venv/bin/pip install maturin pytest anthropic httpx sqlalchemy
           VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop
       - name: Tests (conformance through the binding, GIL-hold interrupt latency, tools, tasks)
         run: .venv/bin/python -m pytest -q

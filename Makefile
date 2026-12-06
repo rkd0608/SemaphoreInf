@@ -174,7 +174,7 @@ sdk-deny:
 ## Build the Python bindings into sdk/python/.venv and run pytest
 sdk-py-test:
 	cd sdk/python && test -x .venv/bin/python || python3 -m venv .venv
-	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest anthropic httpx; else .venv/bin/python -m pip install -q maturin pytest anthropic httpx; fi
+	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest anthropic httpx sqlalchemy; else .venv/bin/python -m pip install -q maturin pytest anthropic httpx sqlalchemy; fi
 	cd sdk/python && env -u CONDA_PREFIX VIRTUAL_ENV=$$PWD/.venv .venv/bin/maturin develop -q && .venv/bin/python -m pytest -q
 
 ## @semafore/client (browser client): typecheck and tests, including against the runtime
