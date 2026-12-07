@@ -4,8 +4,26 @@
     {
       "name": "console-demo",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "console", "run", "demo", "--", "--port", "5179", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "console",
+        "run",
+        "demo",
+        "--",
+        "--port",
+        "5179",
+        "--strictPort"
+      ],
       "port": 5179
+    },
+    {
+      "name": "sdk-browser-demo",
+      "runtimeExecutable": "sdk/python/.venv/bin/python",
+      "runtimeArgs": [
+        "sdk/examples/browser_demo/serve.py",
+        "--webrtc"
+      ],
+      "port": 8770
     }
   ]
 }
