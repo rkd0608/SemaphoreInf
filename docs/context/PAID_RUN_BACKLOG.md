@@ -1,0 +1,50 @@
+# Paid-run backlog
+
+The user decided on 2026-12-06 to keep development local and collect every run that needs
+paid AWS, GPUs or paid API calls here, so they run together in one approved campaign. Nothing
+here is approved: each run still needs a fresh, exact cost approval, a frozen packet and a
+reviewer pass on the running diff (AGENTS.md, CONTINUATION_STATE constraints). Stacks are kept
+until the user says to tear them down.
+
+Most items can share one stack: the Plan 31 M0 topology (Stockholm, non-burstable RDS such as
+`db.m6i.large`, one H100 with a current-agent bake receipt).
+
+## On the M0 stack
+
+| # | Run | Needs | Source |
+|---|---|---|---|
+| 1 | Plan 31 M0 rows in order: `m0-pilot-a` (`--run --keep` creates the stack), `m0-pilot-b`, `m0-admission`, `m0-resilience`, `m0-platform-soak` (full two hours), `m0-soak-1`, `m0-soak-declared`, `m0-gpu` (`--attach --keep`). Nothing shortened; four-hour bound per H100 invocation. | Packet with `plan31_m0: true`, `topology.database_class`, `inputs.benchmark`, H100 bake receipt; user agreement on Plan 31 section 3 targets before gates are judged | docs/plan/31-scale-and-robustness.md |
+| 2 | `m0-voice` (`m0-curve-haru`) | Haru-4B image built and digest-pinned, then an H100 smoke (Moshi is the fallback) | apps/fixtures/haru-voice/README.md |
+| 3 | SDK PostgreSQL ActionStore against RDS: `sdk/scripts/pg_test.sh` pointed at the stack's RDS (D4 matrix, property test, backend kit, TLS checks) | A database and role on the stack's RDS, its CA bundle | Plan 30 S3 |
+| 4 | Hosted WebRTC end to end: the starter deployed with `app.webrtc.json`, a browser on `connectHostedWebRtc` through the real TURN relay, then a network drop and `resumeHostedWebRtc` (resident reattach through ingress mTLS, replay) | The stack with WebRTC and TURN enabled (the local stack has neither); a person with a browser and microphone | Plan 30 S3, ADR-078 |
+| 5 | A real world model behind `WorldModel` on the H100, streamed to the browser demo's world view | A chosen model and its runtime, a pinned image | Plan 30 S3 |
+| 11 | S1 hosted exit: the `agent-starter` deployed with `sema-app deploy` to the hosted stack over WebSocket, an app-scoped session minted, an echo turn and a tool turn through the real gateway, `restart_after_session` recycling the process. S1 exit evidence so far is the local stack only. | The stack; the starter image built for linux/amd64 | Plan 30 S1 ("Left after S1") |
+| 12 | `models.openai_compatible` (Python) and `models.openaiCompatible` (TypeScript, S4) against vLLM served on Semafore on the H100: a streamed reply, a tool round trip, prompt cancellation on interrupt, and a camera still to a vision model if the served model has vision | A pinned vLLM image and model on the H100 | Plan 30 S1, S2, S4 |
+| 13 | vLLM-Omni duplex engine smoke (`VllmOmni`, pinned v0.32.0 contract, `engine_revision` pinned) and `adapters/conformance` against it: three spoken turns, barge-in with truncate at the heard offset | The pinned vLLM-Omni engine on the H100 | Plan 30 S2 ("S2 testing still to do") |
+
+## Paid API calls (no stack)
+
+| # | Run | Needs |
+|---|---|---|
+| 6 | Browser demo `--live` (Claude + Deepgram + OpenAI/ElevenLabs/Cartesia, OpenAI Realtime, Gemini Live), latency file downloaded against the agreed p95 targets | Keys in `~/.sema-bench.env`, sourced only into the approved command; Gemini AI Studio prepaid credit (it was depleted on 2026-12-05) |
+| 14 | Gemini Live smoke rerun (`sdk/examples/realtime_smoke.py gemini`); the 2026-12-05 attempt stopped at "prepayment credits are depleted" | Gemini AI Studio credit |
+| 15 | Camera smokes for the realtime models: OpenAI Realtime (`input_image` on user messages) and Gemini Live (`realtimeInput.video` at 1 frame/s), each answering a question about what the camera shows | `OPENAI_API_KEY`; Gemini credit |
+| 16 | One scripted smoke per Python provider, separate from the person-driven demo: `sf.models.anthropic` chat with a tool call, Deepgram transcription of `sdk/target/models/speech.wav`, and OpenAI, ElevenLabs and Cartesia speech, each checking format, cancellation and that no key appears in errors | Each provider's key in `~/.sema-bench.env` |
+
+## Older paid items still open
+
+| # | Run | Source |
+|---|---|---|
+| 7 | PersonaPlex Appointment Voice and Matrix-Game media workloads: each a direct GPU smoke before matched validation | December 4 preparation receipt |
+| 8 | Pilot Dispatch native run (paid CPU draft with 1/2/4/8 slots) in the original pilot | CONTINUATION_STATE next steps |
+| 9 | infra/build-ami guest recipe: boot, rootless RUN, attempt grant, egress policy, confirmed EC2 destruction | Plan 29 closeout |
+| 10 | Hosted image/weight delivery cohort with one real model bundle | Plan 28/29 |
+
+## Not paid, but needs a person
+
+- The browser demo over WebRTC with a real microphone in Chrome or Safari
+  (`serve.py --webrtc`, then the printed `&transport=webrtc` URL).
+- The offline browser demo with microphone and camera in a real room (first AEC and
+  barge-in figures against the agreed p95 targets), and Opus in Safari and Firefox (S2).
+- Create the `semafore-sdk` repository, reserve the PyPI, crates.io and npm names, and run CI.
+- Teardown of the two Nebius `benchraw` registrations, only on the user's word.

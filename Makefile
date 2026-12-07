@@ -137,8 +137,8 @@ generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
 
 ## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
-.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models sdk-pg-test
-sdk-test: sdk-py-test sdk-ts-test sdk-loom sdk-models
+.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models sdk-pg-test sdk-gateway-webrtc-test sdk-node-test
+sdk-test: sdk-py-test sdk-ts-test sdk-node-test sdk-loom sdk-models
 	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features
 
 ## Test assets, cached in sdk/target/models: the pinned Silero VAD model (MIT, verified by
@@ -181,6 +181,16 @@ sdk-py-test:
 ## through the Python fixture agent (needs sdk-py-test first)
 sdk-ts-test: sdk-py-test
 	cd sdk/typescript/client && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
+
+## @semafore/runtime (TypeScript agents on the kernel): build the napi binding, typecheck,
+## then the conformance transcripts and live sessions through @semafore/client
+sdk-node-test:
+	cd sdk/typescript/runtime && npm ci --ignore-scripts --no-audit --no-fund && npm run build:native && npm run typecheck && npm test
+
+## The real gateway in front of a real SDK runtime over WebRTC (admission, signaling proxy,
+## ICE, protocol on the data channel). Needs sdk-py-test first; localhost only.
+sdk-gateway-webrtc-test:
+	SEMAFORE_SDK_PYTHON=$(CURDIR)/sdk/python/.venv/bin/python go test -race -count=1 -run TestSDKRuntimeBehindGatewayWebRTC ./pkg/gateway/
 
 ## Regenerate protocol/runtime/v1 after changing semafore-protocol types
 sdk-schemas:
