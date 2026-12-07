@@ -238,8 +238,8 @@ Runs alongside M2–M6.
 1. **Billing:** price tables, provider invoice reconciliation, shared-cost allocation (Plan 28 §5).
 2. **SLOs and on-call:** written targets from §3, error budgets, alerts, and a runbook for each
    fault the pilot exercised.
-3. **Customer visibility:** per-session timelines, cold start by step (ADR-109) and replay of a
-   failed session's events in the console.
+3. **Customer visibility:** moved to [Plan 32](32-replay-evals-observability.md) (2026-12-07):
+   per-session timelines with cold start by step (ADR-109), live replay, simulated users and evals.
 4. **Safe platform rollouts:** canary for gateways, agents and the controller with automatic
    rollback on SLO burn.
 
