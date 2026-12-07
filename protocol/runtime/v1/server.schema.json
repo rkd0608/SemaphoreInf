@@ -235,6 +235,11 @@
           "const": "invalid_decision",
           "description": "An `action.decide` was not negotiated, or its decision was malformed, unsigned by a\nknown key, expired, or does not bind to a pending proposal.",
           "type": "string"
+        },
+        {
+          "const": "invalid_world_command",
+          "description": "A `world.action` or `world.control` was not negotiated, not supported by the model,\nor an action did not increase `action_seq`.",
+          "type": "string"
         }
       ]
     },
@@ -620,6 +625,17 @@
         },
         "version": {
           "type": "string"
+        },
+        "world": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorldOutputFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The world stream, present when `world.stream` was negotiated."
         }
       },
       "required": [
@@ -687,6 +703,144 @@
         "state",
         "origin_generation",
         "deps"
+      ],
+      "type": "object"
+    },
+    "WorldCapabilities": {
+      "description": "What the world model accepts, as it declares it.",
+      "properties": {
+        "action_schema": {
+          "default": null,
+          "description": "JSON Schema of `world.action` `value`, as the model documents it (`{}` if none)."
+        },
+        "pause": {
+          "description": "The model can pause generation; otherwise `pause` only stops delivery.",
+          "type": "boolean"
+        },
+        "reset": {
+          "description": "`world.control` `reset` is accepted.",
+          "type": "boolean"
+        },
+        "text_prompt": {
+          "description": "`reset` may carry a text `prompt`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reset",
+        "pause",
+        "text_prompt"
+      ],
+      "type": "object"
+    },
+    "WorldCodec": {
+      "description": "How world frames are encoded.",
+      "oneOf": [
+        {
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "rgb24",
+          "description": "Uncompressed 8-bit RGB, row-major, `width * height * 3` bytes.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorldOutputFormat": {
+      "description": "The world stream of a session, announced in `runtime.welcome`.",
+      "properties": {
+        "binary_id": {
+          "description": "`binary_id` in the header of every world frame.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/WorldCapabilities"
+        },
+        "codec": {
+          "$ref": "#/$defs/WorldCodec"
+        },
+        "fps": {
+          "description": "Frames per second the model aims for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "binary_id",
+        "model",
+        "codec",
+        "width",
+        "height",
+        "fps",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "WorldState": {
+      "description": "State of the world stream.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "paused"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The episode failed; a `reset` may start another.",
+          "type": "string"
+        },
+        {
+          "const": "closed",
+          "description": "The model is gone for the rest of the session.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorldStatus": {
+      "description": "Reports a change of the world stream: an episode started, paused, resumed, failed or the\nmodel closed.",
+      "properties": {
+        "episode": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/WorldState"
+        }
+      },
+      "required": [
+        "episode",
+        "state"
       ],
       "type": "object"
     }
@@ -877,6 +1031,22 @@
         },
         "type": {
           "const": "action.status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/WorldStatus"
+        },
+        "type": {
+          "const": "world.status",
           "type": "string"
         }
       },

@@ -226,6 +226,78 @@
         "codec"
       ],
       "type": "object"
+    },
+    "WorldAction": {
+      "description": "A control input for the world model. `action_seq` must increase with every action on the\nsession; the frames that reflect it carry it in their header, so the client can measure\ninput-to-frame latency.",
+      "properties": {
+        "action_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": true
+      },
+      "required": [
+        "action_seq",
+        "value"
+      ],
+      "type": "object"
+    },
+    "WorldControl": {
+      "description": "Changes the world stream.",
+      "oneOf": [
+        {
+          "description": "Starts a new episode. No frame of an older episode is sent after this is accepted.",
+          "properties": {
+            "op": {
+              "const": "reset",
+              "type": "string"
+            },
+            "prompt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "pause",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "resume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -350,6 +422,38 @@
         },
         "type": {
           "const": "action.decide",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/WorldAction"
+        },
+        "type": {
+          "const": "world.action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/WorldControl"
+        },
+        "type": {
+          "const": "world.control",
           "type": "string"
         }
       },

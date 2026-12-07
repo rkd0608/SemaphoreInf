@@ -17,3 +17,9 @@ Spoken output adds `output_audio` (`output_id`, `generation`, `chunk_seq`, `last
 `session.audio_output` sets the output format, and accepted audio shows up as the `send_media`
 effect. The invariants also reject output audio for a closed or non-current generation, audio
 for a chunk whose text was not yet sent, and gaps in the output frame sequence.
+
+World streams (`world.stream`): `session.world` sets the stream format announced in the welcome.
+The world model reports `world_failed` (`episode`, `reason`) and `world_closed` (`reason`);
+accepted client commands show up as the `world_action`, `world_reset` and `world_pause` effects.
+Frames never pass through the reducer, so no transcript carries them; the server and binding
+tests check frame delivery and episode fencing.
