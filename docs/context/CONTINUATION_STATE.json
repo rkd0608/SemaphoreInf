@@ -139,12 +139,12 @@
     {
       "path": "docs/adr/0125-rust-core-for-semafore-runtime-sdk.md",
       "claim": "ADR-125 Rust core for the SDK, narrowing ADR-005",
-      "sha256": "f5f5cd1bc32dd93e2384c823bffa8dbf1925e490dc5bab3f2f7fb704d2d81e05"
+      "sha256": "a71cf81f9409dcb879fc86f766ee1a6428f044956224f2f64166d3cf7a1b2e28"
     },
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "Plan 30 S1 progress: kernel, bindings, loom, cargo-deny, name check, Python virtual clock, self-contained starter and local gateway session; S3 progress: D4 actions, decisions, replay, resident reattach, WebRTC, world-model shape",
-      "sha256": "d653d1ead64327b2ae35e896547377dadfe412b378486484a127aad3fd032a3d"
+      "sha256": "1ac4c54676da6cfa480959be1534678b3a0fe1d03926e94023430973c1985d70"
     },
     {
       "path": "docs/verification/gpu-budget.json",
@@ -313,7 +313,7 @@
     },
     {
       "path": "sdk/python/tests/test_agent.py",
-      "sha256": "4e3631a6f6cc945e4c90989c2530a470fb20167aee77680901adda29c05ba335",
+      "sha256": "7dbc36e4c25826e46cd72bfd888327b2922496c432dbdb099f5fb8aba9e86b68",
       "claim": "Python binding tests: conformance through the binding, tool round trip, fenced perception task, negotiation refusal, interrupt under a 2 s GIL-holding handler. S2 adds: playback.ack heard prefix over WebSocket, spoken turn through @agent.transcriber, transcriber registration rules."
     },
     {
@@ -344,7 +344,7 @@
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "S1 progress: deployed-session exit row (local stack deploy, two wss SDK sessions, usage 2 sessions) and the Python client TLS fix.; S3 progress: D4 actions, decisions, replay, resident reattach, WebRTC, world-model shape",
-      "sha256": "d653d1ead64327b2ae35e896547377dadfe412b378486484a127aad3fd032a3d"
+      "sha256": "1ac4c54676da6cfa480959be1534678b3a0fe1d03926e94023430973c1985d70"
     },
     {
       "path": "sdk/crates/semafore-py/Cargo.toml",
@@ -354,7 +354,7 @@
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "Plan 30 S2 progress (uncommitted): playback.ack heard-prefix trimming and history-order fix; S3 progress: D4 actions, decisions, replay, resident reattach, WebRTC, world-model shape",
-      "sha256": "d653d1ead64327b2ae35e896547377dadfe412b378486484a127aad3fd032a3d"
+      "sha256": "1ac4c54676da6cfa480959be1534678b3a0fe1d03926e94023430973c1985d70"
     },
     {
       "path": "sdk/crates/semafore-server/tests/audio.rs",
@@ -384,7 +384,7 @@
     {
       "path": "sdk/crates/semafore-actions/src/conformance.rs",
       "claim": "Backend test kit: 14 storage and D4 checks any StoreBackend must pass",
-      "sha256": "6b262a9aa8250b8d83db9cebd877e594d39c2d84f0e4358c4e43ae57531bfb69"
+      "sha256": "fd5eacc2e9f6dd223e287005b31ae169bcf77868337c35c3e7d253d281589686"
     },
     {
       "path": "sdk/python/semafore/stores.py",
@@ -487,19 +487,19 @@
       "sha256": "11d986d27a7701523e40b3adf9a9130f44e6c5f40844b62650cf66934c493b41"
     },
     {
-      "path": "protocol/runtime/conformance/world-stream.json",
+      "path": "sdk/protocol/conformance/world-stream.json",
       "claim": "world.stream conformance transcript",
       "sha256": "712d90b58eb0d6740f38ee323dd3c7f707779c7d4336c297f22c26ebc5f357a1"
     },
     {
-      "path": "protocol/runtime/conformance/world-not-negotiated.json",
+      "path": "sdk/protocol/conformance/world-not-negotiated.json",
       "claim": "world commands refused without the feature",
       "sha256": "f46812250f15ee634941a6e811367f1551a581d7e7dbf52d0b6d157860a9550a"
     },
     {
       "path": "docs/plan/30-semafore-runtime-sdk.md",
       "claim": "S3 progress: world models in sessions (world.stream), gate 2026-12-06 and still-to-do",
-      "sha256": "d653d1ead64327b2ae35e896547377dadfe412b378486484a127aad3fd032a3d"
+      "sha256": "1ac4c54676da6cfa480959be1534678b3a0fe1d03926e94023430973c1985d70"
     }
   ]
 }
