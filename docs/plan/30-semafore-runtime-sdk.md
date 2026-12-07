@@ -265,7 +265,7 @@ building. Not committed.
 
 ## S3 progress
 
-2026-12-05 ET, local evidence only, not committed. The user chose rusqlite (bundled) for the
+2026-12-05 ET, local evidence only (committed through 35c7d59). The user chose rusqlite (bundled) for the
 local action store and Ed25519-signed decisions relayed by the client for confirmation.
 
 | Part | State |
