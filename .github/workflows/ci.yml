@@ -174,13 +174,13 @@ jobs:
       - name: Tests (conformance through the binding, GIL-hold interrupt latency, tools, tasks)
         run: .venv/bin/python -m pytest -q
       - name: Conformance CLI
-        run: .venv/bin/semafore conformance ../../protocol/runtime/conformance
-      # @semafore/client: typecheck, unit tests, then the client against this runtime
+        run: .venv/bin/semafore conformance ../protocol/conformance
+      # @semafore-inc/client: typecheck, unit tests, then the client against this runtime
       # (its integration tests serve a fixture agent from the .venv built above).
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Browser client (@semafore/client)
+      - name: Browser client (@semafore-inc/client)
         working-directory: sdk/typescript/client
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

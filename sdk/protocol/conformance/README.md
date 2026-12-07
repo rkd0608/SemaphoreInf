@@ -1,6 +1,6 @@
 # Runtime conformance transcripts
 
-Language-neutral scripts for the Semafore Runtime reducer ([Plan 30](../../../docs/plan/30-semafore-runtime-sdk.md)).
+Language-neutral scripts for the Semafore Runtime reducer. Every binding (Rust, Python, TypeScript) must pass all of them.
 Each step is a timed reducer event with the ordered wire `type`s it must send (`expect`) and,
 optionally, the non-send effects it must produce (`expect_effects`) and, per sent frame, an object
 its `payload` must contain (`expect_payloads`, `null` skips a frame). `session.features` sets the

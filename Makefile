@@ -136,62 +136,32 @@ rpc-tools:
 generate-agent-rpc:
 	cd protocol && PATH="$(HOME)/go/bin:$$PATH" buf generate
 
-## Semafore Runtime SDK (Plan 30): fmt, clippy, tests, schema drift and conformance
-.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models sdk-pg-test sdk-gateway-webrtc-test sdk-node-test
-sdk-test: sdk-py-test sdk-ts-test sdk-node-test sdk-loom sdk-models
-	cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features
-
-## Test assets, cached in sdk/target/models: the pinned Silero VAD model (MIT, verified by
-## SHA-256) and, on macOS, a short synthesized utterance for the Silero speech tests.
-SILERO_URL := https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k_op15.onnx
-SILERO_SHA256 := 59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b
-SDK_MODELS := sdk/target/models
-sdk-models:
-	mkdir -p $(SDK_MODELS)
-	@if ! echo "$(SILERO_SHA256)  $(SDK_MODELS)/silero_vad_16k_op15.onnx" | shasum -a 256 -c --status 2>/dev/null; then \
-		curl -sSfL -o $(SDK_MODELS)/silero.tmp "$(SILERO_URL)" && \
-		echo "$(SILERO_SHA256)  $(SDK_MODELS)/silero.tmp" | shasum -a 256 -c --status && \
-		mv $(SDK_MODELS)/silero.tmp $(SDK_MODELS)/silero_vad_16k_op15.onnx || { rm -f $(SDK_MODELS)/silero.tmp; echo "Silero model download or checksum failed"; exit 1; }; \
-	fi
-	@if command -v say >/dev/null && [ ! -f $(SDK_MODELS)/speech.wav ]; then \
-		say -o $(SDK_MODELS)/speech.wav --file-format=WAVE --data-format=LEI16@16000 \
-			"Hello, can you hear me? I would like to book a table for two tonight."; \
-	fi
-
-## Loom model checks of the edge protocol (separate target dir: the cfg rebuilds every crate)
-sdk-loom:
-	cd sdk && RUSTFLAGS="--cfg semafore_loom" CARGO_TARGET_DIR=target/loom cargo test -p semafore-core --test loom_edge --release
-
-## semafore-actions against PostgreSQL 17 with verified TLS, in a throwaway local container
-## (see sdk/scripts/pg_test.sh; CI runs the same script)
-sdk-pg-test:
-	sdk/scripts/pg_test.sh
-
-## Licenses, advisories, bans and sources (needs `cargo install cargo-deny --locked`)
-sdk-deny:
-	cd sdk && cargo deny check
-
-## Build the Python bindings into sdk/python/.venv and run pytest
+## Semafore Runtime SDK (Plan 30): its own targets live in sdk/Makefile (the SDK is split into
+## the semafore-sdk repository at release); these delegate there.
+.PHONY: sdk-test sdk-py-test sdk-schemas sdk-loom sdk-deny sdk-models sdk-pg-test sdk-gateway-webrtc-test sdk-node-test sdk-ts-test sdk-package-check
+sdk-test:
+	$(MAKE) -C sdk test
 sdk-py-test:
-	cd sdk/python && test -x .venv/bin/python || python3 -m venv .venv
-	cd sdk/python && if command -v uv >/dev/null; then uv pip install -q --python .venv/bin/python maturin pytest anthropic httpx sqlalchemy; else .venv/bin/python -m pip install -q maturin pytest anthropic httpx sqlalchemy; fi
-	cd sdk/python && env -u CONDA_PREFIX VIRTUAL_ENV=$$PWD/.venv .venv/bin/maturin develop -q && .venv/bin/python -m pytest -q
-
-## @semafore/client (browser client): typecheck and tests, including against the runtime
-## through the Python fixture agent (needs sdk-py-test first)
-sdk-ts-test: sdk-py-test
-	cd sdk/typescript/client && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
-
-## @semafore/runtime (TypeScript agents on the kernel): build the napi binding, typecheck,
-## then the conformance transcripts and live sessions through @semafore/client
+	$(MAKE) -C sdk py-test
+sdk-ts-test:
+	$(MAKE) -C sdk ts-test
 sdk-node-test:
-	cd sdk/typescript/runtime && npm ci --ignore-scripts --no-audit --no-fund && npm run build:native && npm run typecheck && npm test
+	$(MAKE) -C sdk node-test
+sdk-loom:
+	$(MAKE) -C sdk loom
+sdk-models:
+	$(MAKE) -C sdk models
+sdk-pg-test:
+	$(MAKE) -C sdk pg-test
+sdk-deny:
+	$(MAKE) -C sdk deny
+sdk-schemas:
+	$(MAKE) -C sdk schemas
+sdk-package-check:
+	$(MAKE) -C sdk package-check
 
 ## The real gateway in front of a real SDK runtime over WebRTC (admission, signaling proxy,
 ## ICE, protocol on the data channel). Needs sdk-py-test first; localhost only.
 sdk-gateway-webrtc-test:
 	SEMAFORE_SDK_PYTHON=$(CURDIR)/sdk/python/.venv/bin/python go test -race -count=1 -run TestSDKRuntimeBehindGatewayWebRTC ./pkg/gateway/
 
-## Regenerate protocol/runtime/v1 after changing semafore-protocol types
-sdk-schemas:
-	cd sdk && SEMAFORE_BLESS=1 cargo test -p semafore-protocol --test wire committed_schemas_match_types

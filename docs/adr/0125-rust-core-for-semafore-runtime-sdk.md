@@ -46,7 +46,7 @@ Scope limits:
 - The SDK is Apache-2.0, consistent with [ADR-009](0009-oss-scope.md).
 
 The Rust serde types in `semafore-protocol` are the authority for the runtime wire protocol
-(Plan 29 D2). Generated JSON Schemas are committed under `protocol/runtime/v1/`. CI fails if the
+(Plan 29 D2). Generated JSON Schemas are committed under `sdk/protocol/v1/`. CI fails if the
 committed schemas drift from the Rust types or break compatibility. That mirrors the existing buf
 breaking checks for the protobuf session protocol.
 
@@ -66,5 +66,5 @@ Kernel structure:
 - Contributors to the SDK need Rust. Platform contributors do not.
 - The `sdk-py/` placeholder is retired. Its planned client becomes `semafore.client`.
 - Any future Rust beyond `sdk/` still needs its own ADR or an ADR-005 trigger.
-- Package names `semafore`, `semafore-*` crates and `@semafore/*` npm packages were unregistered
+- Package names `semafore`, `semafore-*` crates and `@semafore-inc/*` npm packages were unregistered
   on 2026-12-04. The user reserves them; publishing waits for a release decision.
