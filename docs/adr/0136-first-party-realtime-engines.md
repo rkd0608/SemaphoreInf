@@ -34,7 +34,7 @@ The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and
    - our changes are listed in a patch ledger.
 
    vLLM, SGLang and FlashInfer kernels are used as libraries. Whether to merge changes upstream is decided per change. The first base is `nari-labs/nari-qwen3-tts`.
-5. **Baseline first, per model family.** Each family starts by reproducing the best published method on open engines. A reproduction gate must pass before any engine result is credited.
+5. **Baseline first, per model family.** Each family starts by reproducing the best published method on open engines. A reproduction gate must pass before any engine result is credited. Every engine result is judged through Semafore's core platform (user, 2026-12-08): each compared engine, ours and the open ones, runs as a Semafore app with identical platform settings and is measured through the gateway, so the number is the one a customer gets. A bare-engine run is only a reference.
 6. **Correctness gates every release.** Word error rate is measured on the same test set and must be non-inferior (bootstrap CI), so quantization or scheduling can't quietly make the audio worse. Failures and playback gaps are reported along with latency.
 7. **Platform integration stays generic and opt-in.** Engines may use the following; none of it names the engine:
    - ADR-130 `warmup`, covering graph capture and a warm-up request;
