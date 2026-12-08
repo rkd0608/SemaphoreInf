@@ -114,7 +114,7 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
   - Nari, best of its `ttfa` and `balanced` profiles.
 - Add a statistics module with unit tests and a WER wrapper.
 - Produce a frozen `report.json` with pins (commits, image digests, driver, CUDA) and a Markdown table shaped like Pipeshift's.
-- Run on one RunPod H100 SXM pod: about 105 runs, about 8 GPU-hours.
+- Optional reference run on one RunPod H100 SXM pod: about 105 runs, about 14 hours with a fresh engine per run (about $63). It is not needed for judging, which runs through Semafore.
 - The run passes when the reproduction gate passes and WER calibration is exact.
 
 **E0a is a reference run, not the judge.** It only checks that our setup reproduces Pipeshift's published cells. Every milestone from here is judged through Semafore.
@@ -128,7 +128,8 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
 - Engine knowledge stays in the benchmark repo, never in platform code.
 - Proven locally on 2026-12-08: the local `sema-app gateway` now serves HTTP-stream apps (573d416). A CPU stub app measured with the unmodified `tts_bench` through the real gateway passed all 12 runs. The gateway added about 2.3–2.8 ms p95 over the direct arm at 2 and 8 req/s (CPU, bearer auth; the session-grant path still needs the hosted API).
 - Settled from the code: the route is `{gateway}/v1/apps/{app}/stream/v1/audio/speech`, admitted by a session grant (`POST /v1/orgs/{org}/apps/{app}/session-grants`, valid 60 s). Open until a hosted stack exists: a real run through the gateway.
-- SGLang-Omni has no app yet: it publishes no image at our pin, so it needs a Dockerfile built from the pinned commit.
+- SGLang-Omni's app builds the pinned commit from a Dockerfile, because it publishes no image at our pin (`semafore-engines` f0a8379).
+- Run time through Semafore: apps stay running, so a run is about 2.7 min. The E0 matrix (105 runs) is about 6 hours on one H100 with apps deployed one after another. The earlier direct plan was about 14 hours because it restarted the engine for every run.
 
 ### E1 — Beat the fastest open engine
 
