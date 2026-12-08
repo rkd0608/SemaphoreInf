@@ -10,7 +10,7 @@ Status — direction agreed with the user on 2026-12-08 ET. Every paid or hosted
 Progress, 2026-12-08 ET (all in `semafore-engines`, CPU-tested only, no paid run):
 - **E0a offline is done.** It holds pinned upstreams, the `sema-bench` runner, statistics, the WER wrapper, the frozen report, a CPU smoke test and the prepared RunPod scripts. It waits on H100 SXM stock and the user's approval of the quoted price ($4.39/hr secure, about $63 for the plan; no stock on CUDA 12.8–13.1 when checked).
 - **E0b offline is done** in `sema-bench --mode external` (see E0b below). It waits on a Plan 31 M0 stack.
-- **E1 lever 4 (admission) is built as patch P1.** It is a bounded FIFO admission queue, off by default, listed in the `UPSTREAMS.md` patch ledger. It is not measured yet.
+- **Patch P1, an engine admission queue, was built and then reverted** at the user's request (2026-12-08). The platform already queues sessions at admission: `pkg/appcontrol` `QueueTimeout` and `QueueLimit`, plus org `max_queued`. It also scales on queued demand. The engine folder is back to pristine Nari.
 - **The E0 Nari arm installs from the pristine upstream tree,** so our patches never leak into the comparison.
 
 ADR written with this plan: [ADR-136](../adr/0136-first-party-realtime-engines.md) (first-party realtime engines as product, run as ordinary apps).
@@ -42,6 +42,9 @@ User decisions (2026-12-08):
 - **Benchmark GPU.**
   - Direct arm: a RunPod H100 SXM.
   - Through-Semafore arm: our Nebius stack, once M0 has one.
+- **Engine scope: GPU speed only (user, 2026-12-08).** Engine changes only make each GPU step faster or let one GPU carry more streams.
+  - Serving concerns stay in Semafore and are not rebuilt in the engine: admission and queueing, scaling, warm pools, recycle, cancel routing and metering.
+  - The engine exposes what the platform needs (readiness, warm-up, cancel on disconnect, a capacity limit per replica), and Nari already has those.
 - **Win bar, in stages:** E1 beats Nari, E2 holds under 100 ms p95 at 40 req/s, E3 reaches Pipeshift parity.
 - **Family order:** streaming text-to-speech first, then streaming speech-to-text, then full-duplex speech (Moshi or Haru class), then world models.
 - **Customer weights, not custom engines.** Each first-party engine serves one model architecture and takes the customer's weights as input. Those weights can be a fine-tune, LoRA adapter or cloned voice of that architecture.
@@ -123,8 +126,11 @@ Profile the fork on the E0 harness, then work through these levers in order:
 1. **TTFA-priority scheduling.** The first codec chunk of a new request goes ahead of later chunks of requests already streaming, under a deadline-aware step budget.
 2. **No leading silence at any concurrency.** SGLang-Omni's trim stops past 24 streams.
 3. **Throughput levers.** CUDA graphs across the batch-size ladder, and a tuned codec chunk ramp: a small first chunk, then larger ones.
-4. **Admission.** Graceful queueing up to measured capacity, instead of 429 storms or stalls (Nari's failure at 40 req/s).
-5. **Quantization.** FP8 weights and KV, each gated on WER non-inferiority.
+4. **Quantization. FP8 weights and KV, each gated on WER non-inferiority.
+
+Admission is not a lever. Nari's failure at 40 req/s is a throughput limit of one GPU. Behind Semafore, bursts past a replica's capacity are queued and scaled by the platform. The engine's own job is to raise that capacity.
+
+The speed bars (E1–E3) are judged on the bare engine, so they stay comparable with Pipeshift's published cells. The E0b-style run through Semafore reports what the platform adds and how its queueing handles load past one replica.
 
 Each lever lands as its own change with a targeted rerun. E1 is claimed only after a full ladder rerun.
 
@@ -150,9 +156,7 @@ Each lever lands as its own change with a targeted rerun. E1 is claimed only aft
   - The engine checks that the weights match the architecture at startup and fails readiness with a clear error if they don't.
   - Engine qualification is per architecture and image, not per customer. Customer weights get a smoke check and a WER check on their own prompts, but not a new full qualification.
   - Engine and model names stay in the image and app spec, never in platform code (ADR-056 rule 4).
-- **Admission and the platform scaler.** The engine's admission queue (patch P1) is a backstop and must not hide overload from Semafore.
-  - Semafore's per-replica session limit stays below the engine's `--max-active-requests`.
-  - The engine reports its queue depth, so the scaler adds replicas instead of requests piling up inside one.
+- **Capacity per replica.** The app spec sets Semafore's per-replica limit from the measured capacity, and the engine's `--max-active-requests` is at or above it. The platform does all queueing and scaling, and the engine has no queue of its own.
 - **Cancel on interrupt.** On WebSocket close or a cancel call, generation stops within one step, so barge-in actually cancels audio still being generated. Add a conformance transcript for this.
 - **Later.** Per-session KV kept across turns (ADR-055), and the soak and cold-start lanes of Plan 31 M1 and M3 using this image as a voice workload.
 

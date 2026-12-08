@@ -26,7 +26,7 @@ The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and
 ## Decision
 
 1. **First-party engines are a product.** They are the fast default for popular realtime models and ship like starters: digest-pinned images with app specs that customers pick.
-2. **They run as ordinary apps.** The platform treats them exactly like any customer container. No model, engine or protocol names go into base-tier platform code (ADR-056 rule 4).
+2. **They run as ordinary apps.** The platform treats them exactly like any customer container. No model, engine or protocol names go into base-tier platform code (ADR-056 rule 4). Engine work only makes GPU steps faster (user, 2026-12-08). Serving concerns stay in the platform and are not rebuilt in an engine: admission and queueing, scaling, warm pools, recycle, cancel routing and metering.
 3. **Separate repository.** Engine source lives in the private `semafore-engines` repo, with its own writer. This repo holds only the decision, the plan, the model-neutral benchmark lane and the app specs.
 4. **Extend the best open upstream; don't rewrite.** Forking an Apache-2.0 (or similarly permissive) engine is allowed, under these conditions:
    - the upstream commit is pinned;
