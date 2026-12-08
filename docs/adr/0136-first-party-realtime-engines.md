@@ -41,6 +41,10 @@ The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and
    - ADR-127 snapshot-safe startup;
    - cancel on disconnect or interrupt, so barge-in stops audio that is still being generated;
    - the per-session state contracts (ADR-055).
+8. **Customer weights, not custom engines** (user, 2026-12-08). An engine serves one model architecture and takes customer weights as input: fine-tunes, LoRA adapters, and voice prompts or cloned voices of that architecture.
+   - Qualification is per architecture and image, not per customer.
+   - Other architectures run as the customer's own container.
+   - We don't build engines per customer. Paid custom engine work is an exception that needs the user's decision.
 
 ## Gates
 
@@ -55,4 +59,5 @@ The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and
 - ADR-006's documented-surfaces-only rule still covers adapters for third-party engines. It no longer limits first-party engines.
 - ADR-027's experimental vLLM-Omni patch series stays where it is. It is not the base for first-party engines.
 - GPU performance engineering becomes a standing cost and a hiring question. Plan 33 E1 (beating the fastest open engine) is the go/no-go point for investing further.
+- Engine work scales with the number of architectures we support, not the number of customers. The supported list stays short, a few of the most-used realtime models.
 - Platform order is unchanged: Plan 31 M0, M1, M2 and M3 come first. The engine track runs alongside them.

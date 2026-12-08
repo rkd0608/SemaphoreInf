@@ -38,6 +38,10 @@ User decisions (2026-12-08):
   - Through-Semafore arm: our Nebius stack, once M0 has one.
 - **Win bar, in stages:** E1 beats Nari, E2 holds under 100 ms p95 at 40 req/s, E3 reaches Pipeshift parity.
 - **Family order:** streaming text-to-speech first, then streaming speech-to-text, then full-duplex speech (Moshi or Haru class), then world models.
+- **Customer weights, not custom engines.** Each first-party engine serves one model architecture and takes the customer's weights as input. Those weights can be a fine-tune, LoRA adapter or cloned voice of that architecture.
+  - Customers on a supported architecture get the engine's speed with no engineering per customer.
+  - Every other architecture runs as the customer's own container, like any app.
+  - We don't build engines per customer. Paid custom engine work is an exception that needs the user's decision. It is taken only when the architecture looks likely to become a family we support anyway.
 
 ## 2. What exists
 
@@ -132,6 +136,10 @@ Each lever lands as its own change with a targeted rerun. E1 is claimed only aft
 - **App spec.** A digest-pinned image plus an app spec, a starter-like entry under `apps/engines/qwen3-tts/`.
 - **Readiness.** `/ready` covers graph capture and a warm-up request, which maps to the ADR-130 `warmup`.
 - **Snapshots.** A snapshot-safe startup for ADR-127, tested on the M3 spike.
+- **Customer weights.** The app spec points the engine at the customer's weights for the supported architecture: full fine-tunes, LoRA adapters and voice prompts or cloned voices.
+  - The engine checks that the weights match the architecture at startup and fails readiness with a clear error if they don't.
+  - Engine qualification is per architecture and image, not per customer. Customer weights get a smoke check and a WER check on their own prompts, but not a new full qualification.
+  - Engine and model names stay in the image and app spec, never in platform code (ADR-056 rule 4).
 - **Cancel on interrupt.** On WebSocket close or a cancel call, generation stops within one step, so barge-in actually cancels audio still being generated. Add a conformance transcript for this.
 - **Later.** Per-session KV kept across turns (ADR-055), and the soak and cold-start lanes of Plan 31 M1 and M3 using this image as a voice workload.
 
@@ -160,3 +168,4 @@ Each family starts with its own E0 against the best published method:
 - At E1: whether to fund sustained GPU performance work (hiring or time) for E2 and E3.
 - At E4: whether first-party engine images are listed as starters in `sema-app init`, and under what name.
 - Whether to send changes upstream to Nari Labs, decided per change.
+- Any paid custom engine work for one customer's architecture, decided case by case (customer weights on supported architectures need no decision).
