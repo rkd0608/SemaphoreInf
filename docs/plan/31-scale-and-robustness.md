@@ -107,6 +107,19 @@ ADR-130 and ADR-127 work; the through-Semafore benchmark arm (Plan 33 E0b) runs 
 
 ### M0 — Measure the breaking points
 
+**2026-12-08 local preparation update:** [Plans 24–28 build/proof order](pre-m0-backlog.md).
+The freeze now reads `plan31_m0: true` from its config, carries it into the hashed suite
+packet and gives H100 M0 invocations four hours. M0 bootstrap enables per-session Server-Timing
+automatically; `inputs.benchmark` is no longer necessary just for timings. M0 row selection
+refuses a legacy packet and execution requires `--keep`. Standard JSON/Markdown reports retain
+hop distributions and coverage; L2 P8 refuses incomplete admission timing. Hosted proof is open.
+
+**D6 preparation, 2026-12-08:** M0 also requires an explicit `topology.database` connection
+budget alongside the non-burstable class. Bootstrap and each attached row verify actual
+provider and per-service PostgreSQL settings before load. See the
+[config and local evidence](../verification/plan25-d6-20261208.md). Rebuild and freshly freeze;
+an old packet without this contract is refused for M0.
+
 No new design. Fold these into the next combined paid campaign (Plan 28 §7), one release:
 
 1. **Soak:** a continuous hour of cadenced model output at concurrency 1, then at the declared
@@ -154,7 +167,7 @@ platform soak keeps its full two hours:
   replica cold-start phase from the directory's existing ledger (ADR-109).
 - ADR-117: rule 5 got its refusal test, and `--serving-check` now defaults to `local`.
 - Before any hosted M0 run: a fresh freeze with `plan31_m0: true`, `topology.database_class` (for example
-  `db.m6i.large`) and `inputs.benchmark` (turns on Server-Timing), a current-agent H100 bake
+  `db.m6i.large`), a current-agent H100 bake
   receipt (the M0 GPU rows refuse without one), and fresh cost approval. `m0-voice` also needs the
   Haru image built, digest-pinned and smoke-tested on an H100 (`apps/fixtures/haru-voice/README.md`).
 

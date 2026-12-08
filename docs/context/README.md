@@ -1,5 +1,21 @@
 # Shared project memory
 
+**Plan 28 upload evidence, 2026-12-08 ET.** The private delivery companion measures actual
+CLI PUT payload/acknowledgements, retains failure receipts and rehashes them in closeout.
+Locally verified: Python 1270 passed/7 skipped, CLI race/vet and real PostgreSQL upload report.
+Hosted transfer and fresh-worker placement-copy reuse remain open.
+[Scope and next gate](../verification/plan28-upload-receipts-20261208.md).
+
+**Plan 25 D6, 2026-12-08 ET.** Explicit M0 database budget, diagnostic configuration and
+provider/per-service effective readback are built locally; hosted proof is open.
+[Config and evidence](../verification/plan25-d6-20261208.md). Next is selected Plan 28
+delivery/cache campaign preparation, preserving the unchanged M0 baseline.
+
+**Pre-M0 backlog, 2026-12-08 ET.** [Plans 24–28 build/proof order](../plan/pre-m0-backlog.md)
+prioritizes timing evidence, database freeze/readback, selected delivery/cache probes,
+private-worker hardening and inventory. M0 timing defaults, report coverage and L2 partial-sample
+refusal are built locally; no hosted or paid proof. [Receipt](../verification/pre-m0-timing-20261208.md).
+
 **Plan 29 source registration, 2026-12-03 ET.** The local API records a source manifest before
 revision creation and reserves the app target. Registry access intents now hold retirement through
 credential expiry. Verified local upload uses recorded, expiring grants and private persistent

@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import staging_nebius
+from staging_database import read_provider, save_sql
 
 ROOT = Path(__file__).resolve().parents[2]
 IDLE_TX_EXPECTED = {"role": "sema", "milliseconds": 5000, "source": "user"}
@@ -102,8 +103,7 @@ def bootstrap_staging(
     log_groups = outputs.get("service_log_groups", {})
     if inputs.get("terraform", {}).get("central_service_logs", False):
         expected = {
-            role: f"/semaphore/staging/{run_id}/{role}"
-            for role in ("api", "controller", "gateway")
+            role: f"/semaphore/staging/{run_id}/{role}" for role in ("api", "controller", "gateway")
         }
         if log_groups != expected:
             raise ValueError("Applied service log groups differ from the frozen staging run")
@@ -194,6 +194,8 @@ def bootstrap_staging(
         }
 
     def with_fleet(settings: dict, role: str) -> dict:
+        if inputs.get("database"):
+            settings = {**settings, "database_pool_max_conns": inputs["database"]["pool_max_conns"]}
         if not fleet_settings:
             return settings
         block = dict(fleet_settings)
@@ -267,9 +269,21 @@ def bootstrap_staging(
                     "environment": {},
                     "turn_control_url": relay["control_url"],
                     "files": pem(gateway, "ca.pem", "gateway.pem", "gateway-key.pem"),
-                    # Plan 24 A1: only a benchmark stack answers with Server-Timing setup
+                    **(
+                        {"database_pool_max_conns": inputs["database"]["pool_max_conns"]}
+                        if inputs.get("database")
+                        else {}
+                    ),
+                    # Plan 24 A1: benchmark and M0 stacks answer with Server-Timing setup
                     # stages (they expose internal hop timings).
-                    **({"server_timing": True} if "benchmark" in inputs else {}),
+                    **(
+                        {"server_timing": True}
+                        if (
+                            "benchmark" in inputs
+                            or getattr(run, "plan", {}).get("plan31_m0") is True
+                        )
+                        else {}
+                    ),
                     **({"capacity_wakeups": True} if inputs.get("capacity_wakeups") else {}),
                     **({"worker_links": True} if private_workers else {}),
                 }
@@ -331,6 +345,11 @@ def bootstrap_staging(
         output = run.ssm(instance, command)
         if env.get("VERIFY_IDLE_TX_DEFAULT") == "1":
             save_idle_tx_default(output, run.work / "idle-tx-default.json")
+        if env.get("VERIFY_DATABASE_SETTINGS") == "1":
+            filename = (
+                "database-settings.json" if role == "api" else f"database-settings-{role}.json"
+            )
+            save_sql(output, run.work / filename, inputs["database"])
         print(
             f"staging: {role} booted in {time.monotonic() - started:.1f}s",
             file=sys.stderr,
@@ -343,6 +362,8 @@ def bootstrap_staging(
         "BUCKET": bucket,
         "AGENT_SHA256": inputs["agent_sha256"],
     }
+    if inputs.get("database"):
+        read_provider(run)
     turn_env = {
         **common,
         "TURN_HOSTNAME": relay["hostname"],
@@ -374,6 +395,7 @@ def bootstrap_staging(
                 "NODE_NAME": name,
                 "SERVICE_IP": host["private_ip"],
                 **({"SERVICE_LOG_GROUP": log_groups[role]} if role in log_groups else {}),
+                **({"VERIFY_DATABASE_SETTINGS": "1"} if inputs.get("database") else {}),
                 **(
                     {"VERIFY_IDLE_TX_DEFAULT": "1"}
                     if name == "api" and getattr(run, "plan", {}).get("plan28_dispatch")

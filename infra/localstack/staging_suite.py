@@ -53,6 +53,7 @@ from resilience import (  # noqa: E402
 from resilience_faults import R5  # noqa: E402
 from retained_inventory import collect_inventory  # noqa: E402
 from staging_boot import digest  # noqa: E402
+from staging_database import read_attached  # noqa: E402
 from staging_pack import HTTP_STREAM_SOURCE, write_http_stream_fixture  # noqa: E402
 from staging_target import StagingTarget  # noqa: E402
 from staging_w0 import (  # noqa: E402
@@ -148,6 +149,20 @@ ROWS = {
     **M0_ROWS,
     "m0": [name for row in M0_ROWS.values() for name in row],
 }
+
+
+def validate_measurement_selection(plan, names, *, row, executing, keep):
+    """Refuse an M0 run with missing timing/window controls before any hosted action."""
+    if "plan31_m0" in plan and type(plan["plan31_m0"]) is not bool:
+        raise ValueError("plan31_m0 must be boolean")
+    selected_m0 = row == "m0" or row in M0_ROWS or any(n.startswith("m0-") for n in names)
+    m0 = plan.get("plan31_m0") is True
+    if selected_m0 and not m0:
+        raise ValueError("M0 rows require a freshly frozen plan31_m0: true packet")
+    if (selected_m0 or m0) and executing and not keep:
+        raise ValueError("M0 runs require --keep at every outcome; teardown is explicit")
+    if "p25-l2" in names and not (m0 or "benchmark" in plan.get("inputs", {})):
+        raise ValueError("p25-l2 requires gateway Server-Timing: freeze M0 or inputs.benchmark")
 
 
 def main():
@@ -305,6 +320,17 @@ def main():
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}")
+    if not args.teardown_only:
+        try:
+            validate_measurement_selection(
+                plan,
+                names,
+                row=args.workload,
+                executing=args.run or args.attach or args.image_preflight,
+                keep=args.keep,
+            )
+        except ValueError as error:
+            parser.error(str(error))
     if "bench-capacity" in names and "plan28_capacity" not in plan:
         parser.error("bench-capacity requires its exact frozen capacity controls")
     if "bench-capacity" in names and (args.run or args.attach) and not args.keep:
@@ -587,6 +613,8 @@ def main():
                     json.dump({"source": upload_receipt.name, "workloads": names}, stream)
                 staging.resume_uploads = frozenset(names)
                 attached["continued_uploads"] = upload_receipt.name
+        if args.attach and not args.teardown_only and plan["inputs"].get("database"):
+            read_attached(runner)
         if combined:
             runner.deadline = overall_deadline - plan["plan28_dispatch"]["closeout_budget_s"]
         run_suite(
@@ -636,6 +664,21 @@ def main():
     }
     if args.attach:
         result["attached"] = attached
+    if plan["inputs"].get("database") and not args.teardown_only:
+        result["database_readback"] = {
+            name: {"observed": json.loads(path.read_bytes()), "receipt_sha256": digest(path)}
+            for name in (
+                "database-provider",
+                "database-settings",
+                "database-settings-controller",
+                *(
+                    f"database-settings-{n}"
+                    for n in runner.outputs.get("services", {})
+                    if n.startswith("gateway-")
+                ),
+            )
+            if (path := work / f"{name}.json").is_file()
+        }
     if combined:
         idle_default = work / "idle-tx-default.json"
         if not args.attach and idle_default.is_file():

@@ -84,6 +84,31 @@ variables {
   service_instance_type   = "t3.small"
 }
 
+run "d6_connection_limits_and_diagnostics" {
+  command = plan
+  variables {
+    postgres_diagnostics     = true
+    postgres_instance_class  = "db.m6i.large"
+    postgres_max_connections = 200
+  }
+  assert {
+    condition     = aws_db_instance.staging.performance_insights_enabled && aws_db_instance.staging.performance_insights_retention_period == 7 && aws_db_instance.staging.database_insights_mode == "standard" && aws_db_instance.staging.parameter_group_name == aws_db_parameter_group.staging[0].name
+    error_message = "D6 must bind its parameter group and Standard Database Insights with Performance Insights."
+  }
+  assert {
+    condition     = { for p in aws_db_parameter_group.staging[0].parameter : p.name => p.value } == { max_connections = "200", shared_preload_libraries = "pg_stat_statements", track_activities = "1", track_io_timing = "1" }
+    error_message = "D6 limits and diagnostic settings must be explicit in the parameter group."
+  }
+}
+
+run "d6_refuses_burstable_database" {
+  command = plan
+  variables {
+    postgres_diagnostics = true
+  }
+  expect_failures = [aws_db_instance.staging]
+}
+
 run "public_edge_private_control_and_database" {
   command = apply
 

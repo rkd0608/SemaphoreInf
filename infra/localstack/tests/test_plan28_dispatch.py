@@ -254,6 +254,7 @@ def test_private_delivery_resumes_and_reconciles_three_redeploys(
     steps, usage, bundles = {}, [], {}
     active = {"app_id": "incarnation", "active_revision_id": "initial"}
     current = {}
+    blobs = set()
     path = tmp_path / "spec.json"
 
     def spec(*, artifact_manifest, **_):
@@ -263,12 +264,57 @@ def test_private_delivery_resumes_and_reconciles_three_redeploys(
     def upload(_spec, source):
         manifest = current["manifest"]
         artifact = hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
-        files = [
-            {**row, "offset": row["size"] if (source / row["path"]).exists() else 0}
-            for row in manifest["files"]
-        ]
+        initial = copy.deepcopy(
+            bundles.get(
+                artifact,
+                {
+                    "files": [
+                        {**row, "offset": row["size"] if row["sha256"] in blobs else 0}
+                        for row in manifest["files"]
+                    ],
+                    "complete": False,
+                },
+            )
+        )
+        files = copy.deepcopy(initial["files"])
+        sent, puts = 0, 0
+        for row in files:
+            if row["offset"] == row["size"]:
+                continue
+            if not (source / row["path"]).exists():
+                break
+            sent += row["size"] - row["offset"]
+            puts += 1
+            row["offset"] = row["size"]
+            blobs.add(row["sha256"])
         completed = all(row["offset"] == row["size"] for row in files)
         bundles[artifact] = {"artifact_id": artifact, "files": files, "complete": completed}
+        attempts = steps.setdefault("artifact_upload_attempts", [])
+        name = f"artifact-upload-{len(attempts) + 1:02}.json"
+        receipt = {
+            "schema_version": 1,
+            "attempt_id": f"upload_fixture{len(attempts)}",
+            "org_id": "org",
+            "app": "delivery",
+            "artifact_id": artifact,
+            "restart": False,
+            "initial_complete": initial["complete"],
+            "initial_files": initial["files"],
+            "complete": completed,
+            "outcome": "complete" if completed else "failed",
+            "elapsed_seconds": 1.0,
+            "put_attempts": puts,
+            "accepted_puts": puts,
+            "unconfirmed_puts": 0,
+            "attempted_payload_bytes": sent,
+            "accepted_payload_bytes": sent,
+            "unconfirmed_payload_bytes": 0,
+        }
+        raw = json.dumps(receipt).encode()
+        (tmp_path / name).write_bytes(raw)
+        attempts.append(
+            {"path": name, "sha256": hashlib.sha256(raw).hexdigest(), "receipt": receipt}
+        )
         if not completed:
             raise RuntimeError("upload b-revision.txt: file missing")
         return bundles[artifact]
@@ -327,6 +373,10 @@ def test_private_delivery_resumes_and_reconciles_three_redeploys(
         assert steps["unchanged_pre_upload"]["complete"] is True
         assert steps["changed_pre_upload"]["files"][0]["offset"] > 0
         assert steps["prepared_delivery"]["artifact_id"] != steps["changed_delivery"]["artifact_id"]
+        transfer = steps["delivery_transfer"]["cohorts"]
+        assert transfer["unchanged"]["accepted_payload_bytes"] == 0
+        assert transfer["unchanged"]["accepted_puts"] == 0
+        assert transfer["changed"]["accepted_payload_bytes"] > 0
 
 
 def test_failed_public_import_checks_and_cancels_only_its_known_job(tmp_path):

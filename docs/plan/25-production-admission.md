@@ -6,7 +6,8 @@
 - [ ] Environment Testing Done
 
 Implementation still needs the D1 admission function and remaining database
-maintenance and settings work. Environment testing remains pending for the full local gates and
+maintenance work. D6 freeze/runtime/readback is built locally (2026-12-08), with hosted proof
+open. Environment testing remains pending for the full local gates and
 hosted L2. The bounded local admission proof is recorded in [Plan 28 verification](../verification/plan28-admission-rollout-20261130.md).
 
 Status: **accepted order** (user, 2026-11-27). Item 1 (the harness) is built and has measured
@@ -248,6 +249,12 @@ auth), which is why it is second.
   (`state <> 'ended'`).
 
 ### D6. Production database settings
+
+**Built locally, 2026-12-08; hosted proof open.** M0 requires explicit
+`topology.database_class` and `topology.database` connection limits/headroom. Freeze counts
+main/renewal pools and optional gateway LISTEN connections; bootstrap applies caps, pins
+diagnostics and checks actual RDS and per-service PostgreSQL settings before load. Attached
+rows refresh those receipts. [Contract, config and local evidence](../verification/plan25-d6-20261208.md).
 
 A non-burstable instance class for the bench and production (plan 23 rule 4). A connection
 budget across services is written down: services × (main + liveness pool) ≤ RDS

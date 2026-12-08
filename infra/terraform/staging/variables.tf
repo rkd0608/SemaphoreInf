@@ -62,6 +62,21 @@ variable "postgres_instance_class" {
   type = string
 }
 
+variable "postgres_diagnostics" {
+  description = "Plan 25 D6 explicit connection and diagnostic settings; required by M0."
+  type        = bool
+  default     = false
+}
+
+variable "postgres_max_connections" {
+  type    = number
+  default = 200
+  validation {
+    condition     = var.postgres_max_connections >= 50 && var.postgres_max_connections <= 1000 && floor(var.postgres_max_connections) == var.postgres_max_connections
+    error_message = "Freeze an integer database connection limit from 50 to 1000."
+  }
+}
+
 variable "service_instance_type" {
   type = string
 }

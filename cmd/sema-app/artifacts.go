@@ -29,19 +29,20 @@ import (
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
-func runArtifact(action string, args []string, out io.Writer) error {
+func runArtifact(action string, args []string, out io.Writer) (resultErr error) {
 	if action == "import" || action == "import-status" || action == "import-cancel" {
 		return runArtifactImport(action, args, out)
 	}
 	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
 	jsonOutputFlag(flags)
 	org := flags.String("org", "", "organization ID")
-	var specPath, source, app, id string
+	var specPath, source, app, id, reportPath string
 	var restart bool
 	if action == "upload" {
 		flags.StringVar(&specPath, "spec", "", "app spec containing the exact artifact manifest")
 		flags.StringVar(&source, "source", "", "directory containing the declared files")
 		flags.BoolVar(&restart, "restart", false, "resend all hosted chunks after correcting an integrity failure")
+		flags.StringVar(&reportPath, "report", "", "save upload payload counts and committed starting offsets, including on failure")
 	} else {
 		flags.StringVar(&app, "app", "", "app name")
 		flags.StringVar(&id, "artifact", "", "artifact ID")
@@ -83,6 +84,18 @@ func runArtifact(action string, args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var report *artifactUploadReport
+	if action == "upload" {
+		artifactID, err := spec.Artifacts.Digest()
+		if err != nil {
+			return err
+		}
+		report, err = newArtifactUploadReport(reportPath, *org, app, artifactID, restart)
+		if err != nil {
+			return err
+		}
+		defer func() { resultErr = errors.Join(resultErr, report.finish(resultErr)) }()
+	}
 	client, token, err := organizationAPIClient(ctx, base, os.Getenv("SEMA_API_KEY"), osCLICredentials{})
 	if err != nil {
 		return err
@@ -93,7 +106,7 @@ func runArtifact(action string, args []string, out io.Writer) error {
 	api := artifactClient{client, base + "/v1/orgs/" + url.PathEscape(*org) + "/apps/" + url.PathEscape(app) + "/artifacts", token}
 	var status appartifact.UploadStatus
 	if action == "upload" {
-		status, err = api.upload(ctx, *spec.Artifacts, source, restart)
+		status, err = api.upload(ctx, *spec.Artifacts, source, restart, report)
 	} else {
 		err = api.request(ctx, http.MethodGet, "/"+url.PathEscape(id), nil, -1, &status)
 	}
@@ -173,7 +186,11 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 	return nil
 }
 
-func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactManifest, source string, restart bool) (appartifact.UploadStatus, error) {
+func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactManifest, source string, restart bool, reports ...*artifactUploadReport) (appartifact.UploadStatus, error) {
+	var report *artifactUploadReport
+	if len(reports) > 0 {
+		report = reports[0]
+	}
 	var status appartifact.UploadStatus
 	root, err := os.OpenRoot(source)
 	if err != nil {
@@ -201,7 +218,16 @@ func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactM
 			return status, errors.New("artifact API returned invalid upload progress")
 		}
 	}
+	if report != nil {
+		report.InitialComplete, report.InitialFiles = status.Complete, append([]appartifact.UploadFile{}, status.Files...)
+		if err := report.save(); err != nil {
+			return status, err
+		}
+	}
 	if status.Complete {
+		if report != nil {
+			report.Complete = true
+		}
 		return status, nil
 	}
 	chunkBytes := appartifact.ChunkBytes
@@ -230,7 +256,7 @@ func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactM
 			continue
 		}
 		path := "/" + id + "/files/" + strconv.Itoa(i)
-		if err := api.uploadFile(ctx, root, path, entry, buffer, objectClient); err != nil {
+		if err := api.uploadFile(ctx, root, path, entry, buffer, objectClient, report); err != nil {
 			return status, fmt.Errorf("upload %s: %w", entry.Path, err)
 		}
 	}
@@ -238,10 +264,13 @@ func (api artifactClient) upload(ctx context.Context, manifest appspec.ArtifactM
 	if err == nil && (!status.Complete || status.ID != id) {
 		err = errors.New("artifact API did not confirm the verified bundle")
 	}
+	if report != nil {
+		report.Complete = err == nil && status.Complete
+	}
 	return status, err
 }
 
-func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path string, entry appartifact.UploadFile, buffer []byte, objectClient *http.Client) error {
+func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path string, entry appartifact.UploadFile, buffer []byte, objectClient *http.Client, report *artifactUploadReport) error {
 	for dir := filepath.Dir(entry.Path); dir != "."; dir = filepath.Dir(dir) {
 		if info, err := root.Lstat(dir); err != nil || !info.IsDir() {
 			return errors.New("artifact parent must be a real directory")
@@ -260,14 +289,14 @@ func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path st
 		return err
 	}
 	if entry.Size == 0 {
-		return api.putChunk(ctx, path, nil, 0, objectClient)
+		return api.putChunk(ctx, path, nil, 0, objectClient, report)
 	}
 	for offset := entry.Offset; offset < entry.Size; {
 		chunk := buffer[:min(int64(len(buffer)), entry.Size-offset)]
 		if _, err := io.ReadFull(file, chunk); err != nil {
 			return err
 		}
-		if err := api.putChunk(ctx, path, chunk, offset, objectClient); err != nil {
+		if err := api.putChunk(ctx, path, chunk, offset, objectClient, report); err != nil {
 			return err
 		}
 		offset += int64(len(chunk))
@@ -275,9 +304,9 @@ func (api artifactClient) uploadFile(ctx context.Context, root *os.Root, path st
 	return nil
 }
 
-func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byte, offset int64, objectClient *http.Client) error {
+func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byte, offset int64, objectClient *http.Client, report *artifactUploadReport) error {
 	if objectClient == nil {
-		return api.request(ctx, http.MethodPut, path, chunk, offset, nil)
+		return report.put(len(chunk), func() error { return api.request(ctx, http.MethodPut, path, chunk, offset, nil) })
 	}
 	digest := sha256.Sum256(chunk)
 	checksum := base64.StdEncoding.EncodeToString(digest[:])
@@ -305,18 +334,20 @@ func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byt
 		return errors.New("invalid object upload request")
 	}
 	req.Header = grant.Headers.Clone()
-	resp, err := objectClient.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	return report.put(len(chunk), func() error {
+		resp, err := objectClient.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("object upload failed; rerun upload to resume")
 		}
-		return errors.New("object upload failed; rerun upload to resume")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("object upload returned HTTP %d", resp.StatusCode)
-	}
-	return nil
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("object upload returned HTTP %d", resp.StatusCode)
+		}
+		return nil
+	})
 }
 
 func prepareArtifacts(args []string) error {

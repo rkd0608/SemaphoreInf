@@ -182,6 +182,10 @@ values["SEMA_APP_DSN"] = (
     f"postgresql://{quote(db['username'], safe='')}:{quote(db['password'], safe='')}"
     f"@{hostname}:5432/sema?sslmode=verify-full&sslrootcert=/opt/semaphore/rds-ca.pem"
 )
+pool_max = settings.get("database_pool_max_conns")
+if pool_max is not None:
+    require(type(pool_max) is int and 10 <= pool_max <= 100, "database pool connection limit")
+    values["SEMA_APP_DSN"] += f"&pool_max_conns={pool_max}&application_name=sema-{environ['NODE_NAME']}"
 credentials = {}
 clickhouse = ""
 if role in ("api", "controller"):
@@ -382,6 +386,13 @@ DynamicUser=yes
 NoNewPrivileges=yes
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8080
 UNIT
+fi
+
+if [ "${VERIFY_DATABASE_SETTINGS:-0}" = 1 ]; then
+  database_settings=$(systemd-run --quiet --pipe --wait --collect \
+    --property="EnvironmentFile=$runtime/service.env" \
+    /opt/semaphore/sema-app db-settings)
+  printf 'SEMA_DATABASE_SETTINGS=%s\n' "$database_settings"
 fi
 
 systemctl daemon-reload

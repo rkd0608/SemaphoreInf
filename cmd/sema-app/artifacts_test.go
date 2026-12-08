@@ -149,9 +149,26 @@ func TestPgArtifactCLIResumesAndStagesVerifiedBundle(t *testing.T) {
 	write(weightsPath, weights)
 	write(filepath.Join(source, "zero"), nil)
 	upload := []string{"--org", org.ID, "--spec", specPath, "--source", source}
+	reportPath := filepath.Join(t.TempDir(), "upload-report.json")
+	upload = append(upload, "--report", reportPath)
+	readReport := func() artifactUploadReport {
+		t.Helper()
+		raw, err := os.ReadFile(reportPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report artifactUploadReport
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
 	statusArgs := []string{"--org", org.ID, "--app", spec.Name, "--artifact", id}
 	if err := runArtifact("upload", upload, io.Discard); err == nil || loseFirstReply.Load() {
 		t.Fatalf("expected committed chunk followed by a failed reply, got %v", err)
+	}
+	if report := readReport(); report.Outcome != "failed" || report.AcceptedBytes != 0 || report.UnconfirmedBytes != appartifact.ChunkBytes {
+		t.Fatalf("lost reply evidence: %+v", report)
 	}
 	var output bytes.Buffer
 	if err := runArtifact("status", statusArgs, &output); err != nil {
@@ -192,6 +209,15 @@ func TestPgArtifactCLIResumesAndStagesVerifiedBundle(t *testing.T) {
 	}
 	if err := json.Unmarshal(output.Bytes(), &progress); err != nil || !progress.Complete || progress.ID != id {
 		t.Fatalf("unexpected completed status %s: %v", output.Bytes(), err)
+	}
+	if report := readReport(); report.Outcome != "complete" || !report.Complete || report.AcceptedBytes != int64(len(weights)) {
+		t.Fatalf("completed CLI receipt: %+v", report)
+	}
+	if err := runArtifact("upload", upload, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if report := readReport(); !report.InitialComplete || report.AcceptedBytes != 0 || report.PutAttempts != 0 {
+		t.Fatalf("unchanged CLI receipt: %+v", report)
 	}
 	payload, err := local.Verify(ctx, org.ID, spec)
 	if err != nil {

@@ -85,7 +85,10 @@ type Store struct {
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one
 // spare while a broken connection is replaced.
-const livenessConns = 2
+const livenessConns = RenewalPoolMaxConns
+
+// RenewalPoolMaxConns is the dedicated renewal pool's limit in the D6 connection budget.
+const RenewalPoolMaxConns = 2
 
 // Open connects and pings. It also prepares the small lease-renewal pool, which connects
 // only when a member first renews.

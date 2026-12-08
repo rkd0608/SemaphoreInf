@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from benchmark import server_setup_ms
+from plan28_delivery import upload_cohort_evidence
 from plan28_staging import _object, plan_digest
 from report import summarize_client
 from retained_inventory import inventory_receipt
@@ -133,11 +134,31 @@ def native_closeout(plan_raw, result_raw, directory):
                     "measurements": measurements,
                 }
             )
+        transfer = None
+        if name == "prepared-delivery":
+            steps = _object(row.get("steps"))
+            manifests = _object(steps.get("delivery_manifests"))
+            identity = _object(steps.get("delivery_identity"))
+            try:
+                transfer = upload_cohort_evidence(
+                    root / folder,
+                    steps.get("artifact_upload_attempts", []),
+                    org=identity["organization"],
+                    app=identity["app"],
+                    original=manifests["original"],
+                    replacement=manifests["replacement"],
+                )
+                if transfer != steps.get("delivery_transfer"):
+                    raise ValueError("delivery summary differs from raw upload receipts")
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                transfer = None
+                problems.append(f"delivery transfer evidence unavailable: {type(error).__name__}")
         findings.append(
             {
                 "workload": name,
                 "native_status": row.get("status", "missing"),
                 "loads": loads,
+                **({"delivery_transfer": transfer} if name == "prepared-delivery" else {}),
                 "problems": problems,
                 "usage_reconciled": bool(loads) and not problems,
                 "runner_measurements": {

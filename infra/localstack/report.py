@@ -4,6 +4,7 @@ Every source comes from the target, so local and staging reports have the same s
 """
 
 import json
+import math
 import os
 import statistics
 import tempfile
@@ -252,6 +253,38 @@ def client_metrics(report_path):
     return summarize_client(json.loads(Path(report_path).read_bytes()))
 
 
+SETUP_STAGES = ("admission", "fence", "connect", "tls", "ingress_check", "upstream", "total")
+
+
+def session_setup(sessions):
+    """Keep hop distributions and their denominators; absent stages are never zero.
+
+    Connect/TLS can be absent on reused connections and ingress_check on direct routes.
+    Admission/total coverage lets a qualification detect incomplete instrumentation.
+    Upstream includes ingress_check; total includes the other stages, so do not sum them.
+    """
+    served = [s for s in sessions if s.get("outcome") == "ok"]
+    values = {stage: [] for stage in SETUP_STAGES}
+    for session in served:
+        for stage, value in (session.get("server_setup_ms") or {}).items():
+            if stage in values and type(value) in (int, float) and math.isfinite(value):
+                if 0 <= value <= 3_600_000:
+                    values[stage].append(value)
+    return {
+        "server_setup_ms": {
+            stage: percentiles(samples) for stage, samples in values.items() if samples
+        }
+        or None,
+        "server_setup_coverage": {
+            "served": len(served),
+            "stages": {
+                stage: {"measured": len(samples), "missing": len(served) - len(samples)}
+                for stage, samples in values.items()
+            },
+        },
+    }
+
+
 def summarize_client(report):
     """Summarize the same client observations from already-read receipt bytes."""
     sessions = report.get("sessions", [])
@@ -270,6 +303,7 @@ def summarize_client(report):
         "sessions": len(sessions),
         "outcomes": outcomes,
         "refusal_reasons": refusals,
+        **session_setup(sessions),
         "queue_wait_ms": percentiles(s.get("queue_wait_ms") for s in served),
         "first_useful_ms": percentiles(s.get("first_useful_ms") for s in served),
         # WebRTC: decoded color switches and the ICE path the browser selected.
@@ -433,6 +467,23 @@ def markdown(r):
                 lines.append(
                     f"| {key} | {p['n']} | {p['p50']} | {p['p95']} | {p['p99']} | {p['max']} |"
                 )
+        for stage, p in (c.get("server_setup_ms") or {}).items():
+            lines.append(
+                f"| setup.{stage}_ms | {p['n']} | {p['p50']} | {p['p95']} "
+                f"| {p['p99']} | {p['max']} |"
+            )
+        coverage = c.get("server_setup_coverage")
+        if coverage:
+            counts = ", ".join(
+                f"{stage} {count['measured']}/{coverage['served']}"
+                for stage, count in coverage["stages"].items()
+            )
+            lines += [
+                "",
+                f"Setup timing coverage (measured/served): {counts}.",
+                "Connect/TLS may be absent on reused connections; ingress_check on direct routes. "
+                "Upstream includes ingress_check; total includes other stages. Do not sum stages.",
+            ]
     lines += ["", "## Platform metrics", "", "| Metric | Type | Values |", "| --- | --- | --- |"]
     for name, row in (r["platform"] or {}).items():
         values = ", ".join(f"{k} {v}" for k, v in row.items() if k != "type" and v is not None)

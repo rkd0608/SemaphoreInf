@@ -145,7 +145,20 @@ def test_report_keeps_client_metrics_when_a_live_source_is_unavailable(tmp_path)
         describe=lambda: {},
     )
     load = tmp_path / "load.json"
-    load.write_text('{"sessions":[{"outcome":"ok","queue_wait_ms":17}],"usage":{"clean":true}}')
+    load.write_text(
+        json.dumps(
+            {
+                "sessions": [
+                    {
+                        "outcome": "ok",
+                        "queue_wait_ms": 17,
+                        "server_setup_ms": {"admission": 2, "total": 3},
+                    }
+                ],
+                "usage": {"clean": True},
+            }
+        )
+    )
     paths = report.write_report(
         stub,
         {
@@ -161,3 +174,7 @@ def test_report_keeps_client_metrics_when_a_live_source_is_unavailable(tmp_path)
     assert data["source_errors"] == {"postgres_top": "RuntimeError"}
     assert data["cloud"] == {"test": 1}
     assert "release_s: 1.2" in Path(paths["markdown"]).read_text()
+    assert data["client"]["server_setup_ms"]["admission"]["p95"] == 2
+    text = Path(paths["markdown"]).read_text()
+    assert "| setup.admission_ms | 1 | 2 | 2 | 2 | 2 |" in text
+    assert "admission 1/1" in text and "connect 0/1" in text

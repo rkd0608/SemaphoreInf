@@ -3,6 +3,8 @@
 import hashlib
 import json
 import math
+import re
+from pathlib import Path
 
 from plan28_lifecycle import validate_start
 from plan28_load import go_terminal_actions
@@ -63,6 +65,92 @@ DELIVERY_CHECKS = {
         {"delivery-timing.jsonl": ("TestPgDockerPreparedDeployToFirstUseful",)},
     ),
 }
+
+
+def upload_cohort_evidence(directory, records, *, org, app, original, replacement):
+    """Rehash five upload attempts; offsets alone never prove zero client transfer."""
+    if len(records) != 5 or len(original["files"]) != 2 or len(replacement["files"]) != 2:
+        raise ValueError("Delivery requires five measured upload attempts for its two-file cohorts")
+    root = Path(directory).resolve()
+    shared, first = original["files"]
+    if shared != replacement["files"][0] or any(
+        f["size"] <= 0 for f in (*original["files"], *replacement["files"])
+    ):
+        raise ValueError("Delivery requires nonempty unchanged and changed files")
+    last = replacement["files"][1]
+    expected = (
+        ("interrupted", original, (0, 0), False, False, shared["size"], 1),
+        ("resumed", original, (shared["size"], 0), False, True, first["size"], 1),
+        ("unchanged", original, (shared["size"], first["size"]), True, True, 0, 0),
+        ("changed_interrupted", replacement, (shared["size"], 0), False, False, 0, 0),
+        ("changed", replacement, (shared["size"], 0), False, True, last["size"], 1),
+    )
+    ids, result = set(), {}
+    for index, (record, cohort) in enumerate(zip(records, expected, strict=True), 1):
+        label, manifest, offsets, initially_complete, complete, byte_count, puts = cohort
+        name = f"artifact-upload-{index:02}.json"
+        path = (root / name).resolve()
+        if record.get("path") != name or not path.is_relative_to(root):
+            raise ValueError("Delivery upload receipt path differs from the measured cohort")
+        raw = path.read_bytes()
+        receipt = json.loads(raw)
+        if not isinstance(receipt, dict):
+            raise ValueError("Delivery upload receipt must be an object")
+        artifact = hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
+        files = [
+            {**f, "offset": offset} for f, offset in zip(manifest["files"], offsets, strict=True)
+        ]
+        wanted = {
+            "schema_version": 1,
+            "org_id": org,
+            "app": app,
+            "artifact_id": artifact,
+            "restart": False,
+            "initial_complete": initially_complete,
+            "initial_files": files,
+            "outcome": "complete" if complete else "failed",
+            "complete": complete,
+            "put_attempts": puts,
+            "accepted_puts": puts,
+            "attempted_payload_bytes": byte_count,
+            "accepted_payload_bytes": byte_count,
+            "unconfirmed_puts": 0,
+            "unconfirmed_payload_bytes": 0,
+        }
+        attempt = receipt.get("attempt_id")
+        elapsed = receipt.get("elapsed_seconds")
+        if (
+            record.get("receipt") != receipt
+            or record.get("sha256") != hashlib.sha256(raw).hexdigest()
+            or any(
+                receipt.get(k) != v or type(receipt.get(k)) is not type(v)
+                for k, v in wanted.items()
+            )
+            or not isinstance(attempt, str)
+            or not re.fullmatch(r"upload_[A-Za-z0-9]+", attempt)
+            or attempt in ids
+            or type(elapsed) not in (int, float)
+            or not 0 < elapsed < math.inf
+        ):
+            raise ValueError(f"Delivery {label} lacks matching upload counts and committed offsets")
+        ids.add(attempt)
+        result[label] = {
+            "attempt_id": attempt,
+            "artifact_id": artifact,
+            "accepted_payload_bytes": byte_count,
+            "accepted_puts": puts,
+            "report": name,
+            "sha256": record["sha256"],
+        }
+    return {
+        "schema_version": 1,
+        "cohorts": result,
+        "total_accepted_payload_bytes": sum(
+            row["accepted_payload_bytes"] for row in result.values()
+        ),
+        "scope": "client PUT payload acknowledged by a successful reply; "
+        "not wire bytes or billed transfer",
+    }
 
 
 def delivery_receipt(run, hashes):

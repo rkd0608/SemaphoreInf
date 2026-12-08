@@ -136,6 +136,21 @@ def test_without_a_fleet_the_controller_runs_the_single_ec2_provider(tmp_path):
     assert "nebius" not in unit.lower()
 
 
+def test_d6_pool_limit_reaches_the_runtime_dsn(tmp_path):
+    settings = {**controller_settings(), "database_pool_max_conns": 17}
+    root, result = run_step(tmp_path, "controller", settings)
+    assert result.returncode == 0, result.stderr
+    dsn = env_file(root)["SEMA_APP_DSN"]
+    assert "pool_max_conns=17" in dsn and "application_name=sema-controller" in dsn
+
+
+def test_d6_pool_limit_refuses_a_boolean(tmp_path):
+    _, result = run_step(
+        tmp_path, "controller", {**controller_settings(), "database_pool_max_conns": True}
+    )
+    assert result.returncode != 0 and "database pool connection limit" in result.stderr
+
+
 def test_a_fleet_controller_reads_the_catalog_and_its_nebius_credentials(tmp_path):
     root, result = run_step(tmp_path, "controller", controller_settings(fleet()), fleet_files=True)
     assert result.returncode == 0, result.stderr

@@ -98,6 +98,12 @@ It also records a failed weight transfer, an unchanged deploy and a staged chang
 replacement. Repeated hosted timing remains open.
 [Deploy and redeploy timing evidence](../verification/plan28-delivery-cohorts-20261130.md).
 
+**2026-12-08 local companion preparation.** The existing private delivery workload now retains
+per-invocation CLI upload receipts, including failures, and verifies acknowledged payload counts
+for resumed, unchanged and changed-file cohorts. Native closeout rehashes their raw receipts.
+This closes the offsets-only measurement gap, not hosted transfer or fresh-worker placement-copy
+reuse. [Scope and evidence](../verification/plan28-upload-receipts-20261208.md).
+
 ### D2 — One verified store for both source paths
 
 Local and versioned-object-store preparation cores built 2026-11-29 ET; [ADR-122](../adr/0122-public-artifact-import.md)

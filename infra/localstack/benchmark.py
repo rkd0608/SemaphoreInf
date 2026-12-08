@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from report import percentiles, write_observation
+from report import percentiles, session_setup, write_observation
 
 DEFAULT_MINIMUM_SAMPLES = 100
 
@@ -68,13 +68,8 @@ def server_setup_ms(sessions):
     The gateway reports the stages in a Server-Timing header only when it runs with
     --server-timing; the load client records them as server_setup_ms. None when absent.
     """
-    stages = {}
-    for session in sessions:
-        if session.get("outcome") != "ok":
-            continue
-        for stage, value in (session.get("server_setup_ms") or {}).items():
-            stages.setdefault(stage, []).append(value)
-    return {stage: rounded(percentiles(values)) for stage, values in sorted(stages.items())} or None
+    stages = session_setup(sessions)["server_setup_ms"] or {}
+    return {stage: rounded(values) for stage, values in sorted(stages.items())} or None
 
 
 def _instant(text):

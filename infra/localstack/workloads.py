@@ -458,19 +458,40 @@ class Run:
                 observation_only=self.observation_only,
                 seconds_left=seconds_left() if seconds_left else None,
             )
-        return json.loads(
-            self.stack.cli(
-                "artifact",
-                "upload",
-                "--org",
-                self.org,
-                "--spec",
-                str(spec_path),
-                "--source",
-                str(source),
-                **options,
+        report_args = []
+        receipts = None
+        if self.name == "prepared-delivery":
+            receipts = self.outcome["steps"].setdefault("artifact_upload_attempts", [])
+            report_path = self.dir / f"artifact-upload-{len(receipts) + 1:02}.json"
+            report_args = ["--report", str(report_path)]
+        try:
+            return json.loads(
+                self.stack.cli(
+                    "artifact",
+                    "upload",
+                    "--org",
+                    self.org,
+                    "--spec",
+                    str(spec_path),
+                    "--source",
+                    str(source),
+                    *report_args,
+                    **options,
+                )
             )
-        )
+        finally:
+            if receipts is not None:
+                if report_path.is_file():
+                    raw = report_path.read_bytes()
+                    receipts.append(
+                        {
+                            "path": report_path.name,
+                            "sha256": hashlib.sha256(raw).hexdigest(),
+                            "receipt": json.loads(raw),
+                        }
+                    )
+                else:
+                    receipts.append({"path": report_path.name, "missing": True})
 
     def artifact_status(self, artifact):
         """Read the server's committed offsets for the selected bundle."""
@@ -1139,6 +1160,7 @@ def private_prepared_delivery(run):
 
     steps = run.outcome["steps"]
     original = manifest(initial)
+    steps["delivery_manifests"] = {"original": original}
     (source / first_name).write_bytes(shared)
     failed_spec = run.spec(warm=1, max_replicas=2, artifact_manifest=original)
     interrupted(failed_spec)
@@ -1172,6 +1194,7 @@ def private_prepared_delivery(run):
 
     (source / second_name).unlink()
     replacement = manifest(changed)
+    steps["delivery_manifests"]["replacement"] = replacement
     started = datetime.now(UTC)
     spec = run.spec(
         warm=1,
@@ -1228,6 +1251,17 @@ def private_prepared_delivery(run):
     ):
         raise ValueError("Prepared delivery sessions do not join to the expected serving revisions")
     steps["delivery_app_id"] = app_id
+    steps["delivery_identity"] = {"organization": run.org, "app": run.app, "app_id": app_id}
+    from plan28_delivery import upload_cohort_evidence
+
+    steps["delivery_transfer"] = upload_cohort_evidence(
+        run.dir,
+        steps.get("artifact_upload_attempts", []),
+        org=run.org,
+        app=run.app,
+        original=original,
+        replacement=replacement,
+    )
 
 
 def public_prepared_delivery(run):

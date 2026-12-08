@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Use a fresh direct connection so pgpool's startup default cannot mask a missing role setting.
@@ -25,13 +26,13 @@ func runDatabaseIdleDefault(args []string, out io.Writer) error {
 	if dsn == "" {
 		return errors.New("SEMA_APP_DSN is required in the process environment")
 	}
-	config, err := pgx.ParseConfig(dsn)
+	pool, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return errors.New("invalid service database connection configuration")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	conn, err := pgx.ConnectConfig(ctx, config)
+	conn, err := pgx.ConnectConfig(ctx, pool.ConnConfig)
 	if err != nil {
 		return errors.New("cannot open fresh service database connection")
 	}

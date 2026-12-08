@@ -35,23 +35,61 @@ resource "aws_vpc_security_group_egress_rule" "database" {
   to_port                      = 5432
 }
 
+resource "aws_db_parameter_group" "staging" {
+  count       = var.postgres_diagnostics ? 1 : 0
+  name        = "${var.run_id}-db"
+  family      = "postgres17"
+  description = "Staging D6 connection limits and diagnostics"
+  parameter {
+    name         = "max_connections"
+    value        = tostring(var.postgres_max_connections)
+    apply_method = "pending-reboot"
+  }
+  parameter {
+    name         = "shared_preload_libraries"
+    value        = "pg_stat_statements"
+    apply_method = "pending-reboot"
+  }
+  parameter {
+    name         = "track_activities"
+    value        = "1"
+    apply_method = "immediate"
+  }
+  parameter {
+    name         = "track_io_timing"
+    value        = "1"
+    apply_method = "immediate"
+  }
+}
+
 resource "aws_db_instance" "staging" {
-  identifier                  = "${var.run_id}-db"
-  engine                      = "postgres"
-  engine_version              = var.postgres_version
-  instance_class              = var.postgres_instance_class
-  allocated_storage           = 20
-  storage_type                = "gp3"
-  storage_encrypted           = true
-  db_name                     = "sema"
-  username                    = "sema"
-  manage_master_user_password = true
-  db_subnet_group_name        = aws_db_subnet_group.staging.name
-  vpc_security_group_ids      = [aws_security_group.database.id]
-  publicly_accessible         = false
-  multi_az                    = true
-  backup_retention_period     = 1
-  auto_minor_version_upgrade  = false
-  copy_tags_to_snapshot       = true
-  skip_final_snapshot         = true
+  identifier                            = "${var.run_id}-db"
+  engine                                = "postgres"
+  engine_version                        = var.postgres_version
+  instance_class                        = var.postgres_instance_class
+  parameter_group_name                  = var.postgres_diagnostics ? aws_db_parameter_group.staging[0].name : null
+  database_insights_mode                = "standard"
+  performance_insights_enabled          = var.postgres_diagnostics
+  performance_insights_retention_period = var.postgres_diagnostics ? 7 : null
+  allocated_storage                     = 20
+  storage_type                          = "gp3"
+  storage_encrypted                     = true
+  db_name                               = "sema"
+  username                              = "sema"
+  manage_master_user_password           = true
+  db_subnet_group_name                  = aws_db_subnet_group.staging.name
+  vpc_security_group_ids                = [aws_security_group.database.id]
+  publicly_accessible                   = false
+  multi_az                              = true
+  backup_retention_period               = 1
+  auto_minor_version_upgrade            = false
+  copy_tags_to_snapshot                 = true
+  skip_final_snapshot                   = true
+
+  lifecycle {
+    precondition {
+      condition     = !var.postgres_diagnostics || can(regex("^db\\.[mr][a-z0-9]+\\.[a-z0-9]+$", var.postgres_instance_class))
+      error_message = "D6 requires a non-burstable db.m* or db.r* instance class."
+    }
+  }
 }

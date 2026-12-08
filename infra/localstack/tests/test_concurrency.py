@@ -215,6 +215,27 @@ def test_l2_step_reads_the_admission_stage_of_admitted_sessions_only():
     assert step["admission_ms"]["n"] == 4
     assert step["admission_ms"]["max"] == 4.0
     assert step["admission_ms"]["p50"] <= step["admission_ms"]["p99"] <= 4.0
+    assert step["server_setup_coverage"]["served"] == 5
+    assert not cm.l2_admission_latency_ok(step)
+
+
+@pytest.mark.parametrize("admission", [None, -1, float("nan"), float("inf"), True, "1", 3_600_001])
+def test_l2_cannot_pass_with_a_missing_or_invalid_measurement(admission):
+    rows = [l2_session("ok", 1.0)]
+    rows.append({"outcome": "ok", "server_setup_ms": {"admission": admission}})
+    step = cm.l2_step({"sessions": rows}, 2)
+    assert step["admission_ms"]["n"] == 1
+    assert not cm.l2_admission_latency_ok(step)
+
+
+def test_l2_admission_latency_needs_complete_coverage_and_both_percentiles():
+    def step(values):
+        return cm.l2_step({"sessions": [l2_session("ok", a) for a in values]}, len(values))
+
+    assert cm.l2_admission_latency_ok(step([0.0, 1.0, 2.0]))
+    assert not cm.l2_admission_latency_ok(step([5.0]))
+    assert not cm.l2_admission_latency_ok(step([1.0] * 98 + [15.0] * 2))
+    assert not cm.l2_admission_latency_ok(step([]))
 
 
 def test_l2_step_without_server_timing_has_no_admission_stage():

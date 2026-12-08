@@ -22,6 +22,7 @@ import staging_nebius
 from ec2_run import ROOT, Run, Shell, blocking_resources, plan_digest, register
 from staging_boot import bootstrap_staging, digest
 from staging_capacity import resolve
+from staging_database import validate_database
 from staging_evidence import join_w0_observations
 
 TRANSPORTS = ("websocket", "webrtc")
@@ -101,6 +102,12 @@ def validate(
     if plan.get("kind") not in KINDS or plan.get("plan_sha256") != plan_digest(plan):
         raise ValueError("a frozen W0 or suite packet is required")
     suite = plan["kind"] == "aws-staging-suite"
+    if "plan31_m0" in plan and type(plan["plan31_m0"]) is not bool:
+        raise ValueError("plan31_m0 must be boolean")
+    if plan.get("plan31_m0") is True and not suite:
+        raise ValueError("Plan 31 M0 requires a suite packet")
+    if not teardown_only:
+        validate_database(plan)
     if "plan28_dispatch" in plan:
         sys.path.insert(0, str(ROOT / "infra/localstack"))
         from plan28_dispatch import validate_dispatch
@@ -316,6 +323,8 @@ def validate(
         staging_nebius.validate_inputs(config["nebius"])
         if "infra/validation/staging_nebius.py" not in plan["sources"]:
             raise ValueError("the Nebius runner source must be pinned")
+    if config.get("database") and "infra/validation/staging_database.py" not in plan["sources"]:
+        raise ValueError("the D6 database runner source must be pinned")
 
 
 def cli_utc(moment: datetime) -> str:

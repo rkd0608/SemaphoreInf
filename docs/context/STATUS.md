@@ -1,5 +1,28 @@
 # Implementation and evidence snapshot
 
+**Plan 28 private delivery measurement, 2026-12-08 ET.** CLI upload receipts and harness
+checks now distinguish acknowledged and unconfirmed PUT payloads, check zero transfer on
+unchanged input and changed-file-only transfer, and retain hashes for native closeout.
+Python suites: 1270 passed, 7 skipped; CLI race/vet and a real PostgreSQL upload report
+regression passed. No hosted/GPU/Docker worker run. Fresh-worker verified placement-copy
+reuse is the next bounded gate. [Evidence](../verification/plan28-upload-receipts-20261208.md).
+
+**Plan 25 D6, 2026-12-08 ET.** The database freeze/readback slice is built locally: M0
+requires explicit non-burstable class and connection limits/headroom; caps include main,
+renewal and optional LISTEN connections. Terraform diagnostics and actual provider/per-service
+PostgreSQL readback gate workload startup and attached rows. Python suites: 1258 passed,
+7 skipped; Go race/vet, real private PostgreSQL readback, 10 Terraform mock checks passed.
+No live settings or paid run. [Evidence](../verification/plan25-d6-20261208.md).
+Next: selected Plan 28 delivery/cache companion gaps in the [build/proof order](../plan/pre-m0-backlog.md).
+
+**Pre-M0 timing evidence, 2026-12-08 ET.** M0 freeze config now carries its flag into the
+hashed packet and enables hop timing automatically. Standard workload JSON/Markdown summaries
+retain stage distributions and measured/served counts. L2 refuses P8 on partial timing coverage;
+M0 selection refuses legacy packets and execution requires `--keep`. Locally verified only.
+[Build/proof order](../plan/pre-m0-backlog.md), [receipt](../verification/pre-m0-timing-20261208.md).
+Plan 25 D6 was next at this checkpoint (now locally built, above); Plan 28 public import and partial cache/retention
+work already exist locally. The whole earlier-plan backlog is not complete.
+
 **Remote build executor decision, 2026-12-03 ET.** ADR-124 selects one disposable Linux VM per
 attempt, pinned rootless BuildKit and a trusted publisher that verifies OCI output outside the
 customer VM. Local source capture, CLI preview/archive and verified extraction implement

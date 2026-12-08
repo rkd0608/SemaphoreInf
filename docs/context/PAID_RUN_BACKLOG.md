@@ -9,11 +9,20 @@ until the user says to tear them down.
 Most items can share one stack: the Plan 31 M0 topology (Stockholm, non-burstable RDS such as
 `db.m6i.large`, one H100 with a current-agent bake receipt).
 
+**2026-12-08 preparation:** [Plans 24–28 build/proof order](../plan/pre-m0-backlog.md).
+Hop timing/coverage and the [D6 database freeze/readback contract](../verification/plan25-d6-20261208.md)
+are built locally. Next: selected delivery/cache companion probes, private-worker hardening and inventory.
+The private delivery companion now requires the new CLI's per-upload reports to qualify transfer
+reduction; [local evidence](../verification/plan28-upload-receipts-20261208.md). Hosted transfer,
+fresh-worker placement-copy reuse and the other delivery/cache gates remain open.
+These companion cases keep their own frozen topology/windows; they do not replace M0's baseline.
+Admission rewrites, checkpoint research, capacity fallback and default tuning await their gates.
+
 ## On the M0 stack
 
 | # | Run | Needs | Source |
 |---|---|---|---|
-| 1 | Plan 31 M0 rows in order: `m0-pilot-a` (`--run --keep` creates the stack), `m0-pilot-b`, `m0-admission`, `m0-resilience`, `m0-platform-soak` (full two hours), `m0-soak-1`, `m0-soak-declared`, `m0-gpu` (`--attach --keep`). Nothing shortened; four-hour bound per H100 invocation. | Packet with `plan31_m0: true`, `topology.database_class`, `inputs.benchmark`, H100 bake receipt; user agreement on Plan 31 section 3 targets before gates are judged | docs/plan/31-scale-and-robustness.md |
+| 1 | Plan 31 M0 rows in order: `m0-pilot-a` (`--run --keep` creates the stack), `m0-pilot-b`, `m0-admission`, `m0-resilience`, `m0-platform-soak` (full two hours), `m0-soak-1`, `m0-soak-declared`, `m0-gpu` (`--attach --keep`). Nothing shortened; four-hour bound per H100 invocation. | Config with `plan31_m0: true` carried into the packet (automatically enables Server-Timing), `topology.database_class` and `topology.database` (D6 budget; live provider and per-service SQL readback before load), H100 bake receipt; user agreement on Plan 31 section 3 targets before gates are judged | docs/plan/31-scale-and-robustness.md |
 | 2 | `m0-voice` (`m0-curve-haru`) | Haru-4B image built and digest-pinned, then an H100 smoke (Moshi is the fallback) | apps/fixtures/haru-voice/README.md |
 | 3 | SDK PostgreSQL ActionStore against RDS: `sdk/scripts/pg_test.sh` pointed at the stack's RDS (D4 matrix, property test, backend kit, TLS checks) | A database and role on the stack's RDS, its CA bundle | Plan 30 S3 |
 | 4 | Hosted WebRTC end to end: the starter deployed with `app.webrtc.json`, a browser on `connectHostedWebRtc` through the real TURN relay, then a network drop and `resumeHostedWebRtc` (resident reattach through ingress mTLS, replay) | The stack with WebRTC and TURN enabled (the local stack has neither); a person with a browser and microphone | Plan 30 S3, ADR-078 |

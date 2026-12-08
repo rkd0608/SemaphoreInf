@@ -147,6 +147,10 @@ when isolation cannot be established.
 
 ### Exact preparation reuse
 
+**2026-12-08 measurement addition:** the private delivery cohort also retains actual CLI
+PUT-payload/acknowledgement counts through `artifact upload --report`. An already complete
+offset alone no longer proves zero transfer. [Local receipt scope](../verification/plan28-upload-receipts-20261208.md).
+
 The [hosted pilot](../verification/semafore-pilot-20261202.md#retained-cpu-pilot-follow-up) received HTTP 409
 when it requested enrollment for an already prepared active revision. The preparation POST now accepts
 `reuse_prepared: true`. Under the existing revision lock, the server returns HTTP 200 and the original

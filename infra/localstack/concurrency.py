@@ -18,6 +18,7 @@ from pathlib import Path
 
 import target as caps
 from mvp_data import api, org_key, parse_sse, record, series_total
+from report import session_setup
 from target import require
 
 # CM-09 runs churn for this long (the matrix's 30 minutes; a rehearsal may shorten it), then
@@ -660,7 +661,10 @@ def admission_stage(report):
     return [
         row["server_setup_ms"]["admission"]
         for row in (report.get("sessions") or [])
-        if row.get("outcome") == "ok" and "admission" in (row.get("server_setup_ms") or {})
+        if row.get("outcome") == "ok"
+        and type((row.get("server_setup_ms") or {}).get("admission")) in (int, float)
+        and math.isfinite(row["server_setup_ms"]["admission"])
+        and 0 <= row["server_setup_ms"]["admission"] <= 3_600_000
     ]
 
 
@@ -676,7 +680,20 @@ def l2_step(report, offered):
             "p99": percentile(stage, 0.99),
             "max": max(stage, default=None),
         },
+        **session_setup(report.get("sessions") or []),
     }
+
+
+def l2_admission_latency_ok(step):
+    """P8 needs a measurement for every served session, not a fast sampled subset."""
+    stage = step.get("admission_ms") or {}
+    coverage = step.get("server_setup_coverage") or {}
+    return bool(
+        stage.get("n")
+        and stage["n"] == coverage.get("served")
+        and stage["p50"] < L2_ADMISSION_P50_MS
+        and stage["p99"] < L2_ADMISSION_P99_MS
+    )
 
 
 def burst_refusals(report):
@@ -834,16 +851,19 @@ def p25_l2(run):
     j.expect(
         f"P8: admission p50 < {L2_ADMISSION_P50_MS} ms and p99 < {L2_ADMISSION_P99_MS} ms"
         " at capacity",
-        bool(stage.get("n"))
-        and stage["p50"] < L2_ADMISSION_P50_MS
-        and stage["p99"] < L2_ADMISSION_P99_MS,
-        stage or "no admission stage: the gateway's Server-Timing is off",
+        l2_admission_latency_ok(at_capacity or {}),
+        {"admission_ms": stage, "coverage": (at_capacity or {}).get("server_setup_coverage")},
     )
     worst = max((step["admission_ms"]["max"] or 0 for step in ramp), default=0)
     j.expect(
         "P5: no admission waits past the statement timeout",
-        worst <= L2_ADMISSION_CEILING_MS,
-        worst,
+        all(
+            step["admission_ms"]["n"] > 0
+            and step["admission_ms"]["n"] == step["server_setup_coverage"]["served"]
+            for step in ramp
+        )
+        and worst <= L2_ADMISSION_CEILING_MS,
+        {"worst_ms": worst, "coverage": [s["server_setup_coverage"] for s in ramp]},
     )
     j.expect(
         "P6: every burst session is served or refused with a type and Retry-After",

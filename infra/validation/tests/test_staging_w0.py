@@ -951,12 +951,30 @@ def suite_cloud(config, budget):
 # ClickHouse analytics host fit the applied 8 vCPU quota; the packet pins the harness that
 # drives them.
 @pytest.mark.parametrize("with_capacity", [False, True])
-def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(frozen, with_capacity):
+@pytest.mark.parametrize("m0", [False, True])
+def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(
+    frozen, with_capacity, m0
+):
     plan, assets, _ = frozen
     (assets / "release.json").write_text(
         json.dumps({key: plan[key] for key in ("files", "artifacts", "fixtures")})
     )
     config = {
+        "plan31_m0": m0,
+        **(
+            {
+                "topology": {
+                    "database_class": "db.m6i.large",
+                    "database": {
+                        "pool_max_conns": 10,
+                        "max_connections": 200,
+                        "headroom": 32,
+                    },
+                }
+            }
+            if m0
+            else {}
+        ),
         "account_id": plan["inputs"]["account_id"],
         "region": "us-east-1",
         "api_hostname": "api.example.test",
@@ -1008,6 +1026,7 @@ def test_suite_packet_fits_two_workers_in_eight_vcpus_and_pins_the_harness(froze
     )
     capacity = settled["inputs"]["capacity"]
     assert settled["kind"] == "aws-staging-suite"
+    assert settled.get("plan31_m0", False) is m0
     assert settled["inputs"]["run_id"].startswith("s5-")
     assert capacity["window"] == "w1" and capacity["peak_worker_count"] == 2
     assert capacity["required_standard_vcpus"] == 8 and capacity["gateway_count"] == 2
@@ -1172,3 +1191,26 @@ def test_only_a_plan31_m0_packet_gets_four_hours_on_an_h100():
     assert staging_w0.h100_wall_clock_s({}) == 2 * 3600
     assert staging_w0.h100_wall_clock_s({"plan31_m0": "yes"}) == 2 * 3600
     assert staging_w0.h100_wall_clock_s({"plan31_m0": True}) == 4 * 3600
+
+
+@pytest.mark.parametrize("flag", ["true", 1, None])
+def test_m0_freeze_rejects_a_non_boolean_flag_before_cloud_reads(flag):
+    with pytest.raises(ValueError, match="boolean"):
+        freeze(
+            {"plan31_m0": flag},
+            Path("unused"),
+            subject="test",
+            operator_cidr="unused",
+            cloud=None,
+        )
+
+
+def test_m0_freeze_requires_the_suite_before_cloud_reads():
+    with pytest.raises(ValueError, match="suite packet"):
+        freeze(
+            {"plan31_m0": True},
+            Path("unused"),
+            subject="test",
+            operator_cidr="unused",
+            cloud=None,
+        )

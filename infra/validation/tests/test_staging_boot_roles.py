@@ -58,6 +58,7 @@ def fake_ingress_cli(argv, **_):
 
 class FakeRun:
     def __init__(self, tmp_path):
+        self.plan = {}
         self.binary = tmp_path / "sema-linux"
         self.binary.write_bytes(b"agent")
         self.stored = {}
@@ -134,6 +135,21 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])
     # Plan 24 A1: Server-Timing is opt-in, only for a benchmark plan's gateways.
     assert "server_timing" not in json.loads(run.stored["gateway-runtime"])
+    run.plan = {"plan31_m0": True}
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    assert json.loads(run.stored["gateway-runtime"])["server_timing"] is True
+    run.inputs["database"] = {"pool_max_conns": 17}
+    with pytest.raises(Captured):
+        staging_boot.bootstrap_staging(
+            run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
+        )
+    for role in ("api", "gateway", "controller"):
+        assert json.loads(run.stored[f"{role}-runtime"])["database_pool_max_conns"] == 17
+    del run.inputs["database"]
+    run.plan = {}
     run.inputs["benchmark"] = {"raw_endpoint": "wss://192.0.2.7:8765/echo"}
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(

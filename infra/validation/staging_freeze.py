@@ -14,6 +14,7 @@ from ec2_run import ROOT, Shell, plan_digest
 from r7_authorization import budget as r7_budget
 from staging_boot import digest
 from staging_capacity import capacity_args, resolve
+from staging_database import database_contract
 from staging_w0 import temporary_aws_session, validate
 
 DEFAULT_DATABASE_CLASS = "db.t4g.medium"
@@ -42,12 +43,26 @@ def freeze(
     """
     if not subject or any(c in subject for c in "\r\n\0"):
         raise ValueError("supply the Auth0 test user's exact user_id")
+    if "plan31_m0" in config and type(config["plan31_m0"]) is not bool:
+        raise ValueError("plan31_m0 must be boolean")
+    m0 = config.get("plan31_m0") is True
+    if m0 and not suite:
+        raise ValueError("Plan 31 M0 requires a suite packet")
     network = ipaddress.IPv4Network(operator_cidr)
     region, account = config["region"], config["account_id"]
     if not isinstance(region, str) or not region:
         raise ValueError("supply the staging region in the config")
     gpu_type = ((nebius or {}).get("gpu") or {}).get("type", "L40S")
     capacity = resolve(window="w1" if suite else "w0", nebius_gpu_type=gpu_type, **capacity_options)
+    topology = config.get("topology") or {}
+    database = None
+    if m0 or "database" in topology:
+        database = database_contract(
+            topology.get("database"),
+            topology.get("database_class"),
+            capacity["gateway_count"],
+            config.get("capacity_wakeups", False),
+        )
     if bool(capacity.get("nebius_gpu")) != bool(nebius and nebius.get("gpu")):
         if capacity.get("nebius_gpu") or (nebius and nebius.get("gpu")):
             raise ValueError("R7 GPU capacity and the Nebius GPU profile must be selected together")
@@ -111,7 +126,7 @@ def freeze(
     database_class = (config.get("topology") or {}).get("database_class", DEFAULT_DATABASE_CLASS)
     if not isinstance(database_class, str) or not DATABASE_CLASS.fullmatch(database_class):
         raise ValueError("topology.database_class must be an RDS class such as db.m6i.large")
-    database = aws(
+    database_options = aws(
         "rds",
         "describe-orderable-db-instance-options",
         "--engine",
@@ -120,7 +135,7 @@ def freeze(
         database_class,
     )["OrderableDBInstanceOptions"]
     choices = []
-    for option in database:
+    for option in database_options:
         match = re.fullmatch(r"17\.(\d+)", option["EngineVersion"])
         eligible = sorted(zones & {item["Name"] for item in option["AvailabilityZones"]})
         if (
@@ -171,6 +186,7 @@ def freeze(
             "staging_capacity.py",
             "staging_evidence.py",
             "staging_nebius.py",
+            "staging_database.py",
             "r7_authorization.py",
             "ec2_run.py",
         )
@@ -211,6 +227,11 @@ def freeze(
             )
         },
         "postgres_instance_class": database_class,
+        **(
+            {"postgres_diagnostics": True, "postgres_max_connections": database["max_connections"]}
+            if database
+            else {}
+        ),
         "postgres_version": f"17.{minor}",
         "worker_ice_port": 50000,
         "worker_ingress_port": 18443,
@@ -238,6 +259,7 @@ def freeze(
         "worker_app_port": 18080,
         "worker_instance_type": capacity["worker_instance_type"],
         "capacity": capacity,
+        **({"database": database} if database else {}),
         "applied_standard_vcpu_quota": quota,
         "browser_executable": config["browser_executable"],
         "worker_hourly_cost_micros": worker_hourly_cost_micros,
@@ -278,7 +300,7 @@ def freeze(
             raise ValueError(f"built source drift: {name}")
         paths.add(path)
     hours = 4 if suite else 3
-    if capacity.get("nebius_h100_count"):
+    if capacity.get("nebius_h100_count") and not m0:
         hours = 2
     plan = {
         **release,
@@ -287,6 +309,8 @@ def freeze(
         "inputs": inputs,
         "sources": {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)},
     }
+    if m0:
+        plan["plan31_m0"] = True
     if capacity_experiment is not None:
         if not suite:
             raise ValueError("Capacity controls require a suite packet")
