@@ -45,6 +45,12 @@ The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and
    - Qualification is per architecture and image, not per customer.
    - Other architectures run as the customer's own container.
    - We don't build engines per customer. Paid custom engine work is an exception that needs the user's decision.
+9. **No first-party language-model engine** (user, 2026-12-08). Language models run on tuned vLLM or SGLang images, delivered as starters. This also holds inside a fused realtime pipeline (speech-to-text, LLM and text-to-speech on one GPU): its LLM part runs vLLM or SGLang, as a library or a co-located container, never an engine of ours.
+10. **One engine per family, with a shared core extracted before the second family** (user, 2026-12-08). When work on a second family starts, the parts both engines really use move into one shared core: the request scheduler, the CUDA-graph runner, streaming and cancel handling, and the readiness and capacity contract the platform relies on. Nothing is extracted ahead of a second engine that needs it.
+11. **A family earns an engine only on two conditions** (user, 2026-12-08):
+   - the open engines miss our targets, measured by that family's own baseline run through Semafore (decision 5);
+   - customers are asking for it: at least one named design partner or paying customer wants that family.
+   - Exception, for now: the first family, streaming text-to-speech on the Nari Labs base, goes ahead without the demand condition. It is the wedge. The open-engine condition still holds, and Pipeshift's published numbers already show the open engines missing.
 
 ## Gates
 

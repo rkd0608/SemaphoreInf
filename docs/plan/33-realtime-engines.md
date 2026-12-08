@@ -12,7 +12,7 @@ Progress, 2026-12-08 ET (all in `semafore-engines`, CPU-tested only, no paid run
 - **E0b offline is done** in `sema-bench --mode external` (see E0b below). It waits on a Plan 31 M0 stack.
 - **Patch P1, an engine admission queue, was built and then reverted** at the user's request (2026-12-08). The platform already queues sessions at admission: `pkg/appcontrol` `QueueTimeout` and `QueueLimit`, plus org `max_queued`. It also scales on queued demand. The engine folder is back to pristine Nari.
 - **The E0 Nari arm installs from the pristine upstream tree,** so our patches never leak into the comparison.
-- **All benchmarking and judging runs through Semafore's core platform** (user decision, 2026-12-08). Every engine is deployed as an ordinary Semafore app and measured through the gateway. `semafore-engines/apps/` holds one generated spec per engine with identical platform settings (HTTP stream, one H100, same session limit, scaling and weights); all five pass the platform's `appspec` validator. `sema-bench` reaches each app the way a customer does: a one-use session grant per request, minted ahead from the app session key. The local `sema-app gateway` serves WebSocket apps only, so the HTTP-stream path is tested against the gateway's contract and not yet the real gateway.
+- **All benchmarking and judging runs through Semafore's core platform** (user decision, 2026-12-08). Every engine is deployed as an ordinary Semafore app and measured through the gateway. `semafore-engines/apps/` holds one generated spec per engine with identical platform settings (HTTP stream, one H100, same session limit, scaling and weights); all five pass the platform's `appspec` validator. `sema-bench` reaches each app the way a customer does: a one-use session grant per request, minted ahead from the app session key. The HTTP-stream path is proven through the real gateway locally (see E0b); session grants still need a hosted run.
 
 ADR written with this plan: [ADR-136](../adr/0136-first-party-realtime-engines.md) (first-party realtime engines as product, run as ordinary apps).
 
@@ -47,7 +47,12 @@ User decisions (2026-12-08):
   - Serving concerns stay in Semafore and are not rebuilt in the engine: admission and queueing, scaling, warm pools, recycle, cancel routing and metering.
   - The engine exposes what the platform needs (readiness, warm-up, cancel on disconnect, a capacity limit per replica), and Nari already has those.
 - **Win bar, in stages:** E1 beats Nari, E2 holds under 100 ms p95 at 40 req/s, E3 reaches Pipeshift parity.
-- **Family order:** streaming text-to-speech first, then streaming speech-to-text, then full-duplex speech (Moshi or Haru class), then world models.
+- **Engine rules (user, 2026-12-08; ADR-136 decisions 9–11):**
+  - Language models use tuned vLLM or SGLang images. We build no language-model engine, including for the LLM part of a fused pipeline.
+  - One engine per family. A shared core (scheduler, CUDA-graph runner, streaming and cancel, the platform contract) is extracted when the second family starts, not before.
+  - A family gets its own engine only when the open engines miss our targets on that family's baseline through Semafore, and at least one named design partner or paying customer is asking for it.
+  - Exception for now: text-to-speech on the Nari Labs base goes ahead without the demand condition, as the wedge.
+- **Family order** is a candidate order, not a commitment. Each family after text-to-speech starts only when it meets the rules above: streaming speech-to-text, then full-duplex speech (Moshi or Haru class), then world models.
 - **Customer weights, not custom engines.** Each first-party engine serves one model architecture and takes the customer's weights as input. Those weights can be a fine-tune, LoRA adapter or cloned voice of that architecture.
   - Customers on a supported architecture get the engine's speed with no engineering per customer.
   - Every other architecture runs as the customer's own container, like any app.
@@ -121,6 +126,7 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
 - Report the onset-TTFA overhead the platform adds (`report --compare-against semafore`).
 - The platform's generic HTTP-stream overhead stays covered by the existing `pkg/loadtest` lanes.
 - Engine knowledge stays in the benchmark repo, never in platform code.
+- Proven locally on 2026-12-08: the local `sema-app gateway` now serves HTTP-stream apps (573d416). A CPU stub app measured with the unmodified `tts_bench` through the real gateway passed all 12 runs. The gateway added about 2.3–2.8 ms p95 over the direct arm at 2 and 8 req/s (CPU, bearer auth; the session-grant path still needs the hosted API).
 - Settled from the code: the route is `{gateway}/v1/apps/{app}/stream/v1/audio/speech`, admitted by a session grant (`POST /v1/orgs/{org}/apps/{app}/session-grants`, valid 60 s). Open until a hosted stack exists: a real run through the gateway.
 - SGLang-Omni has no app yet: it publishes no image at our pin, so it needs a Dockerfile built from the pinned commit.
 
@@ -166,10 +172,10 @@ Each lever lands as its own change with a targeted rerun. E1 is claimed only aft
 
 ### E5+ — Next families
 
-Each family starts with its own E0 against the best published method:
+Each family starts only when it meets the engine rules (open engines miss on its baseline, and customers are asking). Its first step is its own E0 against the best published method. Before the second family's engine work, extract the shared core. Candidates:
 1. streaming speech-to-text;
 2. full-duplex speech (Moshi or Haru class);
-3. speech-to-text, LLM and text-to-speech on one GPU with no network hop;
+3. speech-to-text, LLM and text-to-speech on one GPU with no network hop (the LLM part runs tuned vLLM or SGLang, not an engine of ours);
 4. world models.
 
 ## 5. Approvals and boundaries
