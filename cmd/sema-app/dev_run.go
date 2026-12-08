@@ -54,8 +54,8 @@ func runDevApp(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if spec.Protocol != "websocket" {
-		return fmt.Errorf("sema-app run serves WebSocket apps on this machine today; %s uses %s, so try it with sema-app deploy", spec.Name, spec.Protocol)
+	if !localGatewayProtocol(spec.Protocol) {
+		return fmt.Errorf("sema-app run serves WebSocket and HTTP-stream apps on this machine; %s uses %s, so try it with sema-app deploy", spec.Name, spec.Protocol)
 	}
 	runArgs := []string{"--spec", project.path}
 	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err == nil {
@@ -71,7 +71,7 @@ func runDevApp(args []string, out io.Writer) error {
 		return err
 	}
 	runArgs = append(runArgs, listen...)
-	sessionURL := "ws://" + devGatewayAddress(args, listen) + "/v1/apps/" + spec.Name + "/sessions"
+	sessionURL := localSessionURL(appspec.Spec{Name: spec.Name, Protocol: spec.Protocol, Path: spec.Path}, devGatewayAddress(args, listen))
 	cleanup, err := ensureDevTokens(dir, sessionURL)
 	if err != nil {
 		return err
@@ -81,7 +81,12 @@ func runDevApp(args []string, out io.Writer) error {
 		say(out, "%s", note)
 	}
 	say(out, "Running %s at %s", spec.Name, sessionURL)
-	say(out, "When it says ready, test it from another terminal: cd %s && ./client.sh", shellQuote(dir))
+	if spec.Protocol == "http_stream" {
+		say(out, "When it says ready, stream from another terminal: cd %s && curl -N -H \"Authorization: Bearer $(cat %s)\" %s",
+			shellQuote(dir), devSessionFile, sessionURL)
+	} else {
+		say(out, "When it says ready, test it from another terminal: cd %s && ./client.sh", shellQuote(dir))
+	}
 	say(out, "Press Ctrl-C to stop.")
 	return runLocalApp(append(runArgs, args...))
 }
@@ -224,6 +229,7 @@ func ensureDevTokens(dir, sessionURL string) (func(), error) {
 type projectSpecFields struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
+	Path     string `json:"path"`
 }
 
 func parseProjectSpecFields(raw []byte) (projectSpecFields, error) {

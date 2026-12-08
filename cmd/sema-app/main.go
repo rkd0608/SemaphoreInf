@@ -267,8 +267,8 @@ func serveGateway(ctx context.Context, replica appcontrol.ManagedReplica, spec a
 	if tenant == "" || len(controlToken) < 32 || len(sessionToken) < 32 || controlToken == sessionToken {
 		return errors.New("gateway requires a tenant and distinct control/session tokens of at least 32 characters")
 	}
-	if spec.Protocol != "websocket" {
-		return errors.New("this gateway currently implements websocket apps only")
+	if !localGatewayProtocol(spec.Protocol) {
+		return errors.New("this gateway implements websocket and http_stream apps; webrtc apps need the hosted gateway")
 	}
 	for _, address := range []string{controlAddress, sessionAddress} {
 		host, _, err := net.SplitHostPort(address)
@@ -296,7 +296,7 @@ func serveGateway(ctx context.Context, replica appcontrol.ManagedReplica, spec a
 	}
 	var controlReplica replicaControl = replica
 	if len(poolOptions) > 0 {
-		controlReplica = poolControl{controller: controller, endpoint: "ws://" + sessionAddress + "/v1/apps/" + spec.Name + "/sessions"}
+		controlReplica = poolControl{controller: controller, endpoint: localSessionURL(spec, sessionAddress)}
 	}
 	cleanupTimeout := time.Duration(spec.Health.StartupTimeoutS+90) * time.Second
 	proxy, err := gateway.NewAppProxy(gateway.AppProxyConfig{Authority: controller, Policies: []gateway.AppPolicy{{TenantID: tenant, Token: sessionToken, Apps: []string{spec.Name}}}, CleanupTimeout: cleanupTimeout, Logger: slog.Default()})
@@ -352,6 +352,21 @@ func serveGateway(ctx context.Context, replica appcontrol.ManagedReplica, spec a
 		}
 		return err
 	}
+}
+
+// localGatewayProtocol reports whether the local gateway serves an app's transport: WebSocket
+// sessions and streaming HTTP requests. WebRTC needs the hosted signaling and relay path.
+func localGatewayProtocol(protocol string) bool {
+	return protocol == "websocket" || protocol == "http_stream"
+}
+
+// localSessionURL is where a client reaches the app through the local gateway: the WebSocket
+// session route, or the streaming route followed by the app's own path.
+func localSessionURL(spec appspec.Spec, address string) string {
+	if spec.Protocol == "http_stream" {
+		return "http://" + address + "/v1/apps/" + spec.Name + "/stream" + spec.Path
+	}
+	return "ws://" + address + "/v1/apps/" + spec.Name + "/sessions"
 }
 
 type gatewayPoolOptions struct {

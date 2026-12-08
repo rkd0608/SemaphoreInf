@@ -181,7 +181,9 @@ func (c *Controller) Acquire(ctx context.Context, tenant, app string) (Lease, er
 	if app != c.cfg.Spec.Name {
 		return Lease{}, ErrUnknownApp
 	}
-	if c.cfg.Spec.Protocol != "websocket" {
+	// One admitted session per WebSocket connection or per streaming HTTP request; WebRTC
+	// needs the signaling and relay authority this local controller does not provide.
+	if c.cfg.Spec.Protocol != "websocket" && c.cfg.Spec.Protocol != "http_stream" {
 		return Lease{}, ErrUnsupportedProtocol
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.QueueTimeout)
