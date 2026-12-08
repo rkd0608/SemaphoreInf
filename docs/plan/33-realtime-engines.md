@@ -27,8 +27,12 @@ User decisions (2026-12-08):
 - **Engine base.** Fork Nari Labs' engine (`nari-labs/nari-qwen3-tts`, Apache-2.0) and own it. It is the fastest open engine, standalone, with CUDA graphs and TTFA profiles.
   - vLLM, SGLang and FlashInfer kernels are used as libraries.
   - "Extend upstream" means extending the best open upstream, not only plugging into vLLM or SGLang.
-- **Code home.** A separate private repository, `semafore-engines`, with its own writer.
+- **Code home.** A separate private repository, `semafore-engines` (github.com/semafore-inc/semafore-engines).
   - This repository keeps the ADR, this plan, the model-neutral benchmark lane and the app specs.
+  - **No writer role there (user, 2026-12-08).** The single-writer rule and the agent harness apply only to this repository, not to `semafore-engines`.
+    - Agents edit and commit there directly, coordinating through git, with no claim, release or handover packet.
+    - Its `AGENTS.md` and `CLAUDE.md` record this. It supersedes "with its own writer" in ADR-136.
+    - Paid-run approval and the no-credentials rule still apply there.
 - **Benchmark GPU.**
   - Direct arm: a RunPod H100 SXM.
   - Through-Semafore arm: our Nebius stack, once M0 has one.
