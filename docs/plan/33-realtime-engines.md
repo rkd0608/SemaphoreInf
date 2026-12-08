@@ -5,7 +5,13 @@
 - [ ] Implementation Done
 - [ ] Environment Testing Done
 
-Status — direction agreed with the user on 2026-12-08 ET. Nothing in this plan is built yet. Every paid or hosted step keeps the fresh, exact approval rule.
+Status — direction agreed with the user on 2026-12-08 ET. Every paid or hosted step keeps the fresh, exact approval rule.
+
+Progress, 2026-12-08 ET (all in `semafore-engines`, CPU-tested only, no paid run):
+- **E0a offline is done.** It holds pinned upstreams, the `sema-bench` runner, statistics, the WER wrapper, the frozen report, a CPU smoke test and the prepared RunPod scripts. It waits on H100 SXM stock and the user's approval of the quoted price ($4.39/hr secure, about $63 for the plan; no stock on CUDA 12.8–13.1 when checked).
+- **E0b offline is done** in `sema-bench --mode external` (see E0b below). It waits on a Plan 31 M0 stack.
+- **E1 lever 4 (admission) is built as patch P1.** It is a bounded FIFO admission queue, off by default, listed in the `UPSTREAMS.md` patch ledger. It is not measured yet.
+- **The E0 Nari arm installs from the pristine upstream tree,** so our patches never leak into the comparison.
 
 ADR written with this plan: [ADR-136](../adr/0136-first-party-realtime-engines.md) (first-party realtime engines as product, run as ordinary apps).
 
@@ -55,7 +61,7 @@ User decisions (2026-12-08):
 | Interrupt and playback conformance | `sdk/protocol/conformance/` | Cancel-on-interrupt transcript (E4) |
 | Experimental vLLM-Omni patches | `engine/` (ADR-027) | Not the base. Stays for the existing adapters |
 
-Gaps:
+Gaps (2026-12-08: the first is now covered in `semafore-engines`, see E0b):
 - no TTS probe, TTFA onset detector or WER scoring;
 - no SGLang or vLLM-Omni modes in the raw container;
 - the pinned `/tmp` engine checkouts no longer exist.
@@ -103,9 +109,13 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
 - The run passes when the reproduction gate passes and WER calibration is exact.
 
 **E0b, through Semafore.** Deploy the same images as black-box apps behind the gateway and point `tts-bench` at the gateway URL.
-- Add a TTS lane to `infra/localstack/gpu_workers.py` with the raw arm paired through `direct_stream_url`.
-- Report the onset-TTFA overhead the platform adds.
-- Engine knowledge stays in the workload or probe, never in platform code.
+- Reuse the E0 harness instead of adding a TTS lane to `infra/localstack/gpu_workers.py`. A Go lane would have to rebuild `tts_bench`'s method (onset detection, Poisson ladder, Seed-TTS prompts) inside `pkg/loadtest`.
+  - `sema-bench run --mode external` measures two already-running arms with the same unmodified `tts_bench` and statistics: the raw engine container, and the app's route on the gateway.
+  - `tts_bench` cannot send headers, so each arm goes through `sema_bench.forward_proxy`. It is a local streaming proxy that adds `Authorization: Bearer` from an environment variable. Both arms use it, so its cost cancels in the paired difference.
+- Report the onset-TTFA overhead the platform adds (`report --compare-against semafore`).
+- The platform's generic HTTP-stream overhead stays covered by the existing `pkg/loadtest` lanes.
+- Engine knowledge stays in the benchmark repo, never in platform code.
+- Open until an M0 stack exists: the gateway route for an HTTP app, and the readiness path the proxy should poll.
 
 ### E1 — Beat the fastest open engine
 
@@ -140,6 +150,9 @@ Each lever lands as its own change with a targeted rerun. E1 is claimed only aft
   - The engine checks that the weights match the architecture at startup and fails readiness with a clear error if they don't.
   - Engine qualification is per architecture and image, not per customer. Customer weights get a smoke check and a WER check on their own prompts, but not a new full qualification.
   - Engine and model names stay in the image and app spec, never in platform code (ADR-056 rule 4).
+- **Admission and the platform scaler.** The engine's admission queue (patch P1) is a backstop and must not hide overload from Semafore.
+  - Semafore's per-replica session limit stays below the engine's `--max-active-requests`.
+  - The engine reports its queue depth, so the scaler adds replicas instead of requests piling up inside one.
 - **Cancel on interrupt.** On WebSocket close or a cancel call, generation stops within one step, so barge-in actually cancels audio still being generated. Add a conformance transcript for this.
 - **Later.** Per-session KV kept across turns (ADR-055), and the soak and cold-start lanes of Plan 31 M1 and M3 using this image as a voice workload.
 
