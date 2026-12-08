@@ -98,6 +98,13 @@ scheduler for workloads that have not survived an hour at concurrency 1 optimize
 M1, M2 and M7's local parts can run in parallel. M5 starts only after L2 shows where the central
 path breaks; Plan 25's single-function admission still lands first and stays the fallback path.
 
+**Engine track ([Plan 33](33-realtime-engines.md), [ADR-136](../adr/0136-first-party-realtime-engines.md),
+agreed 2026-12-08).** First-party realtime engines run alongside M0–M3, in their own repository,
+and do not change this order. They ship as ordinary black-box apps, so nothing here becomes
+model-specific. Touch points: once Plan 33 E1 passes, the engine image is a voice workload for
+the M1 soak and M3 cold-start lanes; Plan 33 E4 (warm-up, snapshot-safe startup) depends on M3's
+ADR-130 and ADR-127 work; the through-Semafore benchmark arm (Plan 33 E0b) runs on an M0 stack.
+
 ### M0 — Measure the breaking points
 
 No new design. Fold these into the next combined paid campaign (Plan 28 §7), one release:

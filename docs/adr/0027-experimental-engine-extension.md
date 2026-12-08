@@ -7,6 +7,10 @@ Implementation update: [ADR-028](0028-engine-state-foundation.md) adds the first
 and supersedes cleanup-only sufficiency below with independent worker/transfer absence verification.
 Apply the entire patch series; the initial resource-signal patch alone is not a supported candidate.
 
+2026-12-08 update: [ADR-136](0136-first-party-realtime-engines.md) widens engine extension from
+experimental to product for first-party engines, which live in the separate `semafore-engines`
+repository (Plan 33). This vLLM-Omni patch series stays experimental and is not their base.
+
 ## Decision and authority
 
 The user authorized modifying vLLM-Omni to fit SemaphoreInf and asked for a careful scale plan.

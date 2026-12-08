@@ -43,7 +43,10 @@ A loading/streaming success does not qualify the others. **A pp.4–6,10–14.**
 These are responsibility boundaries, not a claim that four complete libraries already exist. Engine
 implementations may legitimately identify models to load their code; shared admission/ownership policy
 must decide from validated capabilities and measurements. A common API must expose unavailable
-operations honestly. The report's `run_until` API is conceptual; it does not establish GPU preemption or
+operations honestly. First-party engines (2026-12-08, [ADR-136](../adr/0136-first-party-realtime-engines.md),
+[Plan 33](../plan/33-realtime-engines.md)) sit outside these boundaries: they are customer-style
+containers built in the separate `semafore-engines` repository, and the platform sees only their app
+spec. The report's `run_until` API is conceptual; it does not establish GPU preemption or
 hard realtime scheduling. **A pp.2–5,10–13.**
 
 ## Candidate workload classes and boundaries

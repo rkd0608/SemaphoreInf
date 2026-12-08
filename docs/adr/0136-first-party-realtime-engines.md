@@ -1,0 +1,58 @@
+# ADR-136 — First-party realtime engines as product, run as ordinary apps
+
+Status — direction accepted by the user, 2026-12-08 ET ([Plan 33](../plan/33-realtime-engines.md)).
+Narrows [ADR-006](0006-vllm-omni-binding.md) and widens [ADR-027](0027-experimental-engine-extension.md)
+from experimental to product. Keeps [ADR-056](0056-black-box-realtime-app-contract.md) as is. Not built.
+
+## Context
+
+For realtime voice, the engine sets the latency. The platform can't make an engine faster.
+
+Pipeshift's published Qwen3-TTS benchmark (2026-10-26) ran on one H100 SXM with the 1.7B CustomVoice model. It uses the open tts-bench client and the Seed-TTS English set, and measures onset time to first audio. p95 at 1 and 20 req/s:
+
+| Engine | 1 req/s | 20 req/s |
+|---|---|---|
+| Pipeshift (proprietary) | 24.6 ms | 28.4 ms |
+| Nari Labs (Apache-2.0) | 28.4 ms | 54.3 ms |
+| SGLang-Omni | 45.7 ms | 121.4 ms |
+| vLLM-Omni, tuned | 154.1 ms | 282.8 ms |
+
+- **At 40 req/s, only Pipeshift held.** It reached 33.7 ms with 0 of 41,337 requests failed; every open engine failed more than 5% of requests.
+- **What makes Pipeshift faster:** scheduling for the first audio chunk, and not sending leading silence (vLLM-Omni sends about 90 ms at p95).
+- **On open engines we are 2–10× behind,** however good the session path is.
+
+The fastest open engine, Nari Labs', is a standalone engine with CUDA graphs and TTFA profiles. It is not a vLLM or SGLang plugin. Plugin work on vLLM-Omni would start from the slowest column.
+
+## Decision
+
+1. **First-party engines are a product.** They are the fast default for popular realtime models and ship like starters: digest-pinned images with app specs that customers pick.
+2. **They run as ordinary apps.** The platform treats them exactly like any customer container. No model, engine or protocol names go into base-tier platform code (ADR-056 rule 4).
+3. **Separate repository.** Engine source lives in the private `semafore-engines` repo, with its own writer. This repo holds only the decision, the plan, the model-neutral benchmark lane and the app specs.
+4. **Extend the best open upstream; don't rewrite.** Forking an Apache-2.0 (or similarly permissive) engine is allowed, under these conditions:
+   - the upstream commit is pinned;
+   - LICENSE and NOTICE are kept;
+   - our changes are listed in a patch ledger.
+
+   vLLM, SGLang and FlashInfer kernels are used as libraries. Whether to merge changes upstream is decided per change. The first base is `nari-labs/nari-qwen3-tts`.
+5. **Baseline first, per model family.** Each family starts by reproducing the best published method on open engines. A reproduction gate must pass before any engine result is credited.
+6. **Correctness gates every release.** Word error rate is measured on the same test set and must be non-inferior (bootstrap CI), so quantization or scheduling can't quietly make the audio worse. Failures and playback gaps are reported along with latency.
+7. **Platform integration stays generic and opt-in.** Engines may use the following; none of it names the engine:
+   - ADR-130 `warmup`, covering graph capture and a warm-up request;
+   - ADR-127 snapshot-safe startup;
+   - cancel on disconnect or interrupt, so barge-in stops audio that is still being generated;
+   - the per-session state contracts (ADR-055).
+
+## Gates
+
+- An engine image ships only after its family's baseline report and its own report show:
+  - a win under the Plan 33 statistics rule (95% CI and all seeds agree);
+  - WER non-inferior;
+  - failures at or below the open engines at every load.
+- Every shipped image records its upstream commit, patch ledger hash, image digest, and the driver and CUDA it was qualified on.
+
+## Consequences
+
+- ADR-006's documented-surfaces-only rule still covers adapters for third-party engines. It no longer limits first-party engines.
+- ADR-027's experimental vLLM-Omni patch series stays where it is. It is not the base for first-party engines.
+- GPU performance engineering becomes a standing cost and a hiring question. Plan 33 E1 (beating the fastest open engine) is the go/no-go point for investing further.
+- Platform order is unchanged: Plan 31 M0, M1, M2 and M3 come first. The engine track runs alongside them.

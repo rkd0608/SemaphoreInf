@@ -81,8 +81,12 @@ tables and claimed achievable densities in research are hypotheses, not offers, 
 
 Own the session protocol and lifecycle, authoritative directory/fencing, admission and placement,
 adapter contract, recovery orchestration, playback/heard ledger, usage accounting and economics tools.
-Reuse model engines, native tensor/cache implementations, GPU supply, databases/object stores and
-media-transport infrastructure. The engine executes tensors; SemaphoreInf owns session authority.
+Reuse native tensor/cache implementations, GPU supply, databases/object stores and media-transport
+infrastructure. The engine executes tensors; SemaphoreInf owns session authority. Customers may bring
+any engine. Since 2026-12-08 we also build first-party realtime engines for popular models, forked from
+the best open engine and shipped as pinned images that run as ordinary apps
+([ADR-136](../adr/0136-first-party-realtime-engines.md), [Plan 33](../plan/33-realtime-engines.md)),
+because in realtime voice the engine sets the latency.
 
 Intended flow: application/SDK -> gateway -> runner/adapter -> engine, with the control plane handling
 identity, leases, placement, fleet and economics, and an agent supervising execution. This is an intended

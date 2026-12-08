@@ -1,0 +1,158 @@
+# Plan 33 — First-party realtime engines, starting with Qwen3-TTS
+
+## Completion status
+
+- [ ] Implementation Done
+- [ ] Environment Testing Done
+
+Status — direction agreed with the user on 2026-12-08 ET. Nothing in this plan is built yet. Every paid or hosted step keeps the fresh, exact approval rule.
+
+ADR written with this plan: [ADR-136](../adr/0136-first-party-realtime-engines.md) (first-party realtime engines as product, run as ordinary apps).
+
+This plan runs alongside [Plan 31](./31-scale-and-robustness.md) M0–M3, which keep platform priority: a faster engine doesn't help if sessions die. Plans 29–31 are built by another session. This track doesn't touch them.
+
+## 1. Why
+
+For realtime voice, the engine sets the latency, and the platform can't make an engine faster. Pipeshift's published Qwen3-TTS benchmark (pipeshift.com, 2026-10-26) shows the gap. It ran on one H100 SXM with the 1.7B CustomVoice model. The numbers are p95 time to first audio, with the median in brackets:
+
+| req/s | Pipeshift | Nari Labs (OSS) | SGLang-Omni | vLLM-Omni tuned | vLLM-Omni stock |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 24.6 (12.7) | 28.4 (18.7) | 45.7 (32.9) | 154.1 (139.5) | 234.2 (202.5) |
+| 20 | 28.4 (15.8) | 54.3 (33.5) | 121.4 (54.4) | 282.8 (215.6) | 646.6 (430.5) |
+| 40 | 33.7 (20.2), 0 failures | failed | failed | failed | failed |
+
+On open engines we are 2–10× slower than Pipeshift, however good the platform is. Our own engines become the fast default for popular realtime models. They are shipped as pinned images that run as ordinary apps (ADR-056 holds).
+
+User decisions (2026-12-08):
+- **Engine base.** Fork Nari Labs' engine (`nari-labs/nari-qwen3-tts`, Apache-2.0) and own it. It is the fastest open engine, standalone, with CUDA graphs and TTFA profiles.
+  - vLLM, SGLang and FlashInfer kernels are used as libraries.
+  - "Extend upstream" means extending the best open upstream, not only plugging into vLLM or SGLang.
+- **Code home.** A separate private repository, `semafore-engines`, with its own writer.
+  - This repository keeps the ADR, this plan, the model-neutral benchmark lane and the app specs.
+- **Benchmark GPU.**
+  - Direct arm: a RunPod H100 SXM.
+  - Through-Semafore arm: our Nebius stack, once M0 has one.
+- **Win bar, in stages:** E1 beats Nari, E2 holds under 100 ms p95 at 40 req/s, E3 reaches Pipeshift parity.
+- **Family order:** streaming text-to-speech first, then streaming speech-to-text, then full-duplex speech (Moshi or Haru class), then world models.
+
+## 2. What exists
+
+| Piece | Where | Reused for |
+| --- | --- | --- |
+| Paired direct-vs-platform load harness | `pkg/loadtest` (`sema-app load`, `direct_stream_url`), `infra/localstack/benchmark.py` | Through-Semafore arm (E0b) |
+| GPU benchmark lanes | `infra/localstack/gpu_workers.py` (`bench_llm` is the template) | TTS lane, model-neutral workload |
+| Raw no-platform baseline | `infra/validation/raw_container.py` (echo and vLLM modes only) | Engine modes for E0b |
+| Benchmark fairness rules | [Plan 23](./23-performance-benchmark.md) §6, [Plan 24](./24-session-path-and-recycle.md) §7 | Model metrics stay in the lane, never in platform code |
+| OpenAI-shaped speech provider | `sdk/crates/semafore-models/src/speech.rs` (`OpenAiSpeech`) | Talks to the engine's `/v1/audio/speech` unchanged |
+| Interrupt and playback conformance | `sdk/protocol/conformance/` | Cancel-on-interrupt transcript (E4) |
+| Experimental vLLM-Omni patches | `engine/` (ADR-027) | Not the base. Stays for the existing adapters |
+
+Gaps:
+- no TTS probe, TTFA onset detector or WER scoring;
+- no SGLang or vLLM-Omni modes in the raw container;
+- the pinned `/tmp` engine checkouts no longer exist.
+
+## 3. Metrics and gates
+
+The method is the one Pipeshift published, so our numbers compare with theirs cell by cell:
+
+| Item | Rule |
+| --- | --- |
+| Client | Nari Labs' `tts-bench` (`nari-labs/benchmarks`, Apache-2.0), unmodified, pinned commit |
+| Prompts | Seed-TTS English test set, 1,088 sentences, one preset voice; HTTP, full text up front, audio streamed back |
+| Load | 1, 4, 8, 12, 20, 30 and 40 req/s, Poisson arrivals; seeds 0, 1 and 2; 30 s warm-up, at least 120 s measured; 120 s timeout |
+| Time to first audio | Request sent → onset: 20 ms frames, 10 ms hop, DC-removed RMS ≥ -45 dBFS for 2 frames. First byte and leading silence also reported |
+| Statistics | Nearest-rank p50 and p95; the reported value is the median of the 3 seeds; hierarchical bootstrap, 10,000 resamples |
+| Failures | Timeout, error, stall or no audible speech counts as infinitely slow. Over 5% failures marks a load failed, with no p95. Capacity requires under 1% failures |
+| Win | 95% interval and all 3 seeds agree on the direction |
+| Fairness | Fresh server per run, one GPU per run, own CPU-core block, engine order rotated per load. Rerun if client p99 dispatch lag is over 50 ms |
+| Correctness | WER via ByteDance Seed-TTS-eval, unmodified: Whisper large-v3, greedy, English, official normalization, mean of per-sentence WER. Calibration must reproduce 2.143% on Seed-TTS ground truth. Ours must be non-inferior |
+
+A **reproduction gate** comes before any engine result counts: our runs of the open engines must land within about ±15% of Pipeshift's published cells at 1 and 20 req/s. If they don't, find the cause (driver, CUDA, CPU pinning) first.
+
+## 4. Order of development
+
+| Milestone | Theme | Depends on |
+| --- | --- | --- |
+| E0 | Baseline: reproduce the method on open engines, then through Semafore | — (E0b needs a Plan 31 M0 stack) |
+| E1 | Our engine beats Nari at every load, WER no worse | E0 |
+| E2 | Under 100 ms p95 at 40 req/s, under 1% failures | E1 |
+| E3 | At or under 33.7 ms p95 at 40 req/s (Pipeshift parity) | E2 |
+| E4 | Platform integration: pinned image, warm-up, snapshot, cancel on interrupt | E1, Plan 31 M3 |
+| E5+ | Next families, each starting with its own E0 | E1 |
+
+### E0 — Baseline
+
+**E0a, direct arm.** Set up `semafore-engines`:
+- Pin Nari's engine (the base), `tts-bench` and Seed-TTS-eval by commit, keeping LICENSE and NOTICE and keeping a ledger.
+- Write a `bench/` runner that drives `tts-bench` across these engines:
+  - vLLM-Omni 0.30.0, stock and tuned (`codec_chunk_frames=32`, `codec_chunk_ramp=[3,3,16,32]`);
+  - SGLang-Omni, pinned;
+  - Nari, best of its `ttfa` and `balanced` profiles.
+- Add a statistics module with unit tests and a WER wrapper.
+- Produce a frozen `report.json` with pins (commits, image digests, driver, CUDA) and a Markdown table shaped like Pipeshift's.
+- Run on one RunPod H100 SXM pod: about 105 runs, about 8 GPU-hours.
+- The run passes when the reproduction gate passes and WER calibration is exact.
+
+**E0b, through Semafore.** Deploy the same images as black-box apps behind the gateway and point `tts-bench` at the gateway URL.
+- Add a TTS lane to `infra/localstack/gpu_workers.py` with the raw arm paired through `direct_stream_url`.
+- Report the onset-TTFA overhead the platform adds.
+- Engine knowledge stays in the workload or probe, never in platform code.
+
+### E1 — Beat the fastest open engine
+
+Profile the fork on the E0 harness, then work through these levers in order:
+1. **TTFA-priority scheduling.** The first codec chunk of a new request goes ahead of later chunks of requests already streaming, under a deadline-aware step budget.
+2. **No leading silence at any concurrency.** SGLang-Omni's trim stops past 24 streams.
+3. **Throughput levers.** CUDA graphs across the batch-size ladder, and a tuned codec chunk ramp: a small first chunk, then larger ones.
+4. **Admission.** Graceful queueing up to measured capacity, instead of 429 storms or stalls (Nari's failure at 40 req/s).
+5. **Quantization.** FP8 weights and KV, each gated on WER non-inferiority.
+
+Each lever lands as its own change with a targeted rerun. E1 is claimed only after a full ladder rerun.
+
+**E1 is the go/no-go point** for investing further in GPU performance engineering, which is a hiring or time question.
+
+### E2 — Hold under 100 ms p95 at 40 req/s
+
+- Batch the codec decoder across streams.
+- Overlap the talker and decoder steps on separate CUDA streams.
+- Use speculative or multi-token prediction where the model allows it.
+
+### E3 — Pipeshift parity
+
+- Kernel fusion and custom kernels where profiles show the gap.
+- Extend the load range past 40 req/s to find our break point.
+
+### E4 — Platform integration, generic and opt-in
+
+- **App spec.** A digest-pinned image plus an app spec, a starter-like entry under `apps/engines/qwen3-tts/`.
+- **Readiness.** `/ready` covers graph capture and a warm-up request, which maps to the ADR-130 `warmup`.
+- **Snapshots.** A snapshot-safe startup for ADR-127, tested on the M3 spike.
+- **Cancel on interrupt.** On WebSocket close or a cancel call, generation stops within one step, so barge-in actually cancels audio still being generated. Add a conformance transcript for this.
+- **Later.** Per-session KV kept across turns (ADR-055), and the soak and cold-start lanes of Plan 31 M1 and M3 using this image as a voice workload.
+
+### E5+ — Next families
+
+Each family starts with its own E0 against the best published method:
+1. streaming speech-to-text;
+2. full-duplex speech (Moshi or Haru class);
+3. speech-to-text, LLM and text-to-speech on one GPU with no network hop;
+4. world models.
+
+## 5. Approvals and boundaries
+
+- **Paid runs.** No paid run without the user's fresh, explicit approval. Each pod gets a quoted shape and hourly price first.
+  - Register it in `active_resources` before it starts.
+  - Run it detached, in a Terminal tab the user can watch.
+  - Tear it down only on the user's word.
+- **Outward-facing steps.** Creating or pushing the private GitHub repository needs the user's word.
+- **Credentials.** None in files. Hugging Face tokens stay in the process environment.
+- **Platform code.** No model or engine names in platform code (ADR-056 rule 4).
+- **Writer roles.** The engine repository has its own writer. This repository's writer rules are unchanged.
+
+## 6. Decisions needed from the user
+
+- Before E0a: approve the RunPod pod (shape and price quoted then).
+- At E1: whether to fund sustained GPU performance work (hiring or time) for E2 and E3.
+- At E4: whether first-party engine images are listed as starters in `sema-app init`, and under what name.
+- Whether to send changes upstream to Nari Labs, decided per change.

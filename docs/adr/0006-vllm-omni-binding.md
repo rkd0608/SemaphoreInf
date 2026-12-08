@@ -6,6 +6,10 @@ Status: Accepted (2026-11-03)
 restriction for user-authorized experimental engine-extension development. Sidecar boundaries,
 immutable pins and conformance requirements remain. No upstream publication or paid GPU run is implied.
 
+2026-12-08 update: [ADR-136](0136-first-party-realtime-engines.md) narrows this ADR. First-party
+engines (Plan 33) may fork a permissive open engine with pinned commits, NOTICE and a patch ledger;
+this ADR's documented-surfaces rule still covers adapters for third-party engines.
+
 ## Context
 Engine API surface moves fast; intemal APIs would pin us to their release cadence.
 
