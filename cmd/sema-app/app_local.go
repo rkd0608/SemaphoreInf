@@ -125,8 +125,8 @@ func runLocalApp(args []string) error {
 	if err != nil {
 		return err
 	}
-	if spec.Protocol != "websocket" {
-		return errors.New("app run currently supports the local WebSocket gateway")
+	if !localGatewayProtocol(spec.Protocol) {
+		return errors.New("app run serves websocket and http_stream apps locally; webrtc apps need sema-app deploy")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
