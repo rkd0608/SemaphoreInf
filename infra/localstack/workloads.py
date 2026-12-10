@@ -25,6 +25,7 @@ from pathlib import Path
 import target as caps
 from concurrency import CONCURRENCY_WORKLOADS
 from delivery_copy import run_copy_reuse
+from remote_build import run_remote_build
 from gpu_workers import GPU_WORKLOADS
 from multicloud import MULTICLOUD_WORKLOADS
 from mvp_data import MVP_WORKLOADS
@@ -2688,6 +2689,7 @@ WORKLOADS = {
     "cold-start": cold_start,
     "prepared-delivery": private_prepared_delivery,
     "delivery-copy-reuse": run_copy_reuse,
+    "remote-build": run_remote_build,
     "public-prepared-delivery": public_prepared_delivery,
     "ramp": ramp,
     "burst": burst,

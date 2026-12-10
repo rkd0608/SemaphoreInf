@@ -32,9 +32,10 @@ func TestSnapshotIgnoreIdentityAndRoundTrip(t *testing.T) {
 		".env":                      "private",
 		"weights/model.safetensors": "private",
 		".git/config":               "private",
-		"src/.aws/config":           "private",
-		"src/model.BIN":             "private",
-		"drop.txt":                  "ignored",
+		".sema/remote-deployments/operation.json": "private operation receipt",
+		"src/.aws/config":                         "private",
+		"src/model.BIN":                           "private",
+		"drop.txt":                                "ignored",
 	} {
 		writeProject(t, root, name, value)
 	}

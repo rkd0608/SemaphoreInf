@@ -1,0 +1,17 @@
+[Unit]
+Description=Semafore single-use private build input channel
+After=network-online.target
+Before=sema-buildkit.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStartPre=/opt/sema-build/bootstrap
+ExecStart=/usr/sbin/sshd -D -e -f /etc/sema-build/sshd_config
+TimeoutStartSec=30
+Restart=no
+RuntimeMaxSec=1800
+ExecStopPost=/usr/bin/systemctl --no-block poweroff
+
+[Install]
+WantedBy=multi-user.target

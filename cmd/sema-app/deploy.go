@@ -448,6 +448,8 @@ func runDeploy(args []string, out io.Writer) error {
 	org := flags.String("org", "", "organization (default: the one chosen at sign-in)")
 	registry := flags.String("registry", os.Getenv("SEMA_REGISTRY"), "your own registry HOST/NAMESPACE to publish to (default: SEMA_REGISTRY, else the platform registry)")
 	noBuild := flags.Bool("no-build", false, "deploy the pinned image in app.json without building the Dockerfile")
+	remoteBuild := flags.Bool("remote-build", false, "upload source and build on a disposable remote CPU worker; Docker is not required here")
+	newBuild := flags.Bool("new-build", false, "with --remote-build, start another build after the saved operation has finished")
 	weights := flags.String("weights", "", "directory holding the files app.json declares (default: ./weights)")
 	timeout := flags.Duration("timeout", defaultDeployTimeout, "how long to wait for the app to go live; the deploy keeps running after it")
 	reportPath := flags.String("report", "", "deployment timing report path (default: .sema/deployments/<attempt>.json)")
@@ -459,6 +461,9 @@ func runDeploy(args []string, out io.Writer) error {
 	}
 	if *noBuild && *registry != "" {
 		return usageError("--no-build and --registry cannot be combined")
+	}
+	if (*remoteBuild && (*noBuild || *registry != "")) || (*newBuild && !*remoteBuild) {
+		return usageError("--remote-build requires the platform registry and cannot use --no-build; --new-build requires --remote-build")
 	}
 	base := apiBase()
 	if base == "" {
@@ -485,6 +490,18 @@ func runDeploy(args []string, out io.Writer) error {
 	plan.gatewayOverride = os.Getenv("SEMA_GATEWAY_URL")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *remoteBuild {
+		err := runRemoteDeploy(ctx, plan, base, *newBuild, out)
+		if err != nil {
+			trace.Outcome = "failed"
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				trace.Outcome = "waiting"
+			}
+		} else {
+			trace.Outcome = "ready"
+		}
+		return err
+	}
 	status, err := runDeployFlow(ctx, plan, cliDeploySteps{base: base, trace: trace}, out)
 	switch {
 	case ctx.Err() != nil:

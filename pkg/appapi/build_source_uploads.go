@@ -22,8 +22,15 @@ type buildSourceUploadStore interface {
 
 // EnableLocalBuildSourceUploads requires private persistent scratch separate from weights.
 func (s *Server) EnableLocalBuildSourceUploads(directory string) error {
+	if s.hosted != nil {
+		return errors.New("use the explicit hosted build configuration")
+	}
+	return s.enableBuildSourceUploads(directory)
+}
+
+func (s *Server) enableBuildSourceUploads(directory string) error {
 	store, ok := s.orgs.(buildSourceUploadStore)
-	if !ok || s.managedDeployments == nil || s.hosted != nil {
+	if !ok || s.managedDeployments == nil {
 		return errors.New("source uploads require the local managed deployment API")
 	}
 	root, err := filepath.Abs(directory)

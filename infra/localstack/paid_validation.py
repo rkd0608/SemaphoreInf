@@ -88,6 +88,30 @@ def build_index():
             "two metered replies",
         ],
     }
+    groups["remote-build"] = {
+        "runner": "infra/localstack/staging_suite.py",
+        "selector": "pre-m0-remote-builds",
+        "workloads": ROWS["pre-m0-remote-builds"],
+        "topology": "existing paid CPU stack plus bounded disposable CPU build pool",
+        "requires": [
+            "plan29_remote_build exact service/AMI/base/probe pins and four-attempt budget",
+            "baked guest AMI and independently restricted build network",
+            "persistent private source storage and configured automatic build service",
+            "bounded trusted weight-preparation scratch and pinned CPU weight fixture",
+            "separate supervisor process credentials and authenticated private transfer listener",
+            "fresh explicit paid approval covering build workers and failure injection",
+            "keep stack; explicit build-pool teardown and all-page cleanup review",
+        ],
+        "evidence": [
+            "Docker-free CLI source/job/image/revision/useful-output/usage joins",
+            "uploaded weight manifest and server-owned verified preparation in the same operation",
+            "disconnect recovery without a duplicate build",
+            "metadata/private egress denial inside the actual build",
+            "failed/cancelled/lost-worker terminal operations and positive cleanup",
+            "scoped paginated provider inventory and raw logs",
+            "independent review of local cross-tenant/corrupt-export refusals",
+        ],
+    }
     for group in groups.values():
         if set(group["workloads"]) - WORKLOADS.keys():
             raise ValueError("Paid validation index contains an unregistered workload")
@@ -116,7 +140,7 @@ def build_index():
             "browser/microphone checks where needed",
         ],
         "release-and-build": [
-            "Plan29 isolated build guest proof",
+            "remote-build native row plus image-bake/network/source-storage prerequisites",
             "pilot developer journey and independent tester gates",
         ],
     }

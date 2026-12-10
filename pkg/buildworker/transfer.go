@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/buildexport"
@@ -33,6 +34,14 @@ type Transfer struct {
 type TransferReceipt struct {
 	ArchiveSHA256 string `json:"archive_sha256"`
 	ArchiveBytes  int64  `json:"archive_bytes"`
+}
+
+// ValidateOrigin applies the same strict private-channel URL policy at startup.
+func ValidateOrigin(origin string) error {
+	grant := Transfer{URL: origin + "/v1/build-transfers/btx_" + strings.Repeat("0", 64),
+		SourceSHA256: "sha256:" + strings.Repeat("0", 64), SourceToken: "bts_" + strings.Repeat("0", 64), OutputToken: "bto_" + strings.Repeat("0", 64), ExpiresAt: time.Now().Add(time.Minute)}
+	_, err := grant.validate()
+	return err
 }
 
 var (

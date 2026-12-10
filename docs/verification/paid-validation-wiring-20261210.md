@@ -26,12 +26,19 @@ It deliberately sets `launch_ready: false` and initializes all qualification as 
 | Plan 27 hardening | Named blocked prerequisite gate | Fresh inventory/sign-in, approved scoped IAM/egress diff, no-public-IP/no-ingress, allow/deny and stale-epoch evidence; not an executable security claim yet |
 | Costs and inventory | Named open prerequisite gate | Scoped full-lifetime resources, successful session-minutes and invoice reconciliation; not inferred from timing |
 | SDK, media, browser and paid API tests | Existing rows 3–16 in the paid-run backlog | Their own runtime/API keys, fixtures, approvals and human checks remain explicit |
-| Managed build and independent developer journey | Named prerequisite gate | Existing isolated guest/pilot and human proof requirements |
+| Managed remote build | Native `pre-m0-remote-builds` selects `remote-build` | Frozen service/AMI/network, Docker-free weighted release, useful output, disconnect/replay, failure/cancel/lost-worker and complete scoped cleanup |
+| Independent developer journey | Named prerequisite gate | Existing pilot and human proof requirements |
 
 Public delivery stays in the existing CPU product bootstrap that enables its source allowlist.
 The fresh-worker CPU copy fixture cannot use the GPU-only M0 catalog. These are separate
 topology-bound windows under the same release/campaign bookkeeping, not one oversized invocation.
 No M0 workload or duration is changed and there is no automatic rerun loop.
+
+Remote builds use the separate bounded CPU build pool and the same suite/receipt index. Its
+new source/guest/network pins and setup requirements are described in the
+[remote-build verification record](plan29-remote-build-20261210.md). The runner refuses another
+live build configuration or extra security-group permissions. No AMI bake, hosted setup or
+paid validation was executed as part of this wiring.
 
 Native receipts can be indexed after the future authorized run:
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -29,8 +30,65 @@ func (s *Server) EnableLocalManagedDeployments() error {
 	return nil
 }
 
+// EnableHostedManagedBuilds opts a hosted API into disposable CPU image builds
+// for existing hosted specs. Storage must be operator-owned persistent private storage
+// shared by all API replicas; it must not be the serving artifact store.
+func (s *Server) EnableHostedManagedBuilds(directory string) error {
+	if s.hosted == nil {
+		return errors.New("hosted build mode requires hosted organization authentication")
+	}
+	store, ok := s.orgs.(managedDeploymentStore)
+	if !ok {
+		return errors.New("managed deployment directory unavailable")
+	}
+	s.managedDeployments = store
+	return s.enableBuildSourceUploads(directory)
+}
+
 func (s *Server) managedDeploymentRoutes(mux *http.ServeMux, store managedDeploymentStore) {
 	const route = "/v1/orgs/{org}/apps/{app}/deploy-operations"
+	if lookup, ok := store.(interface {
+		ManagedDeploymentByKey(context.Context, string, string, string, string) (appdir.OrgManagedDeployment, error)
+	}); ok {
+		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
+			op, err := lookup.ManagedDeploymentByKey(r.Context(), bearer(r), r.PathValue("org"), r.PathValue("app"), r.URL.Query().Get("key"))
+			s.managedDeploymentReply(w, http.StatusOK, op, err)
+		})
+	}
+	if authority, ok := s.store.(interface {
+		AuthorizeBuildService(context.Context, string, string) error
+	}); ok {
+		mux.HandleFunc("GET /v1/orgs/{org}/build-service", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if err := authority.AuthorizeBuildService(r.Context(), bearer(r), r.PathValue("org")); err != nil {
+				s.orgReply(w, http.StatusOK, nil, err)
+				return
+			}
+			if s.buildServiceInfo == nil {
+				reply(w, http.StatusServiceUnavailable, nil, "automatic build service is not configured")
+				return
+			}
+			reply(w, http.StatusOK, s.buildServiceInfo, "")
+		})
+	}
+	if logs, ok := s.store.(interface {
+		ManagedBuildLogs(context.Context, string, string, string, string, int64) ([]appdir.BuildLog, error)
+	}); ok {
+		mux.HandleFunc("GET "+route+"/{op}/logs", func(w http.ResponseWriter, r *http.Request) {
+			after := int64(-1)
+			var err error
+			if v := r.URL.Query().Get("after"); v != "" {
+				after, err = strconv.ParseInt(v, 10, 64)
+			}
+			if err != nil || after < -1 {
+				s.orgReply(w, http.StatusOK, nil, appdir.ErrInvalid)
+				return
+			}
+			result, err := logs.ManagedBuildLogs(r.Context(), bearer(r), r.PathValue("org"), r.PathValue("app"), r.PathValue("op"), after)
+			w.Header().Set("Cache-Control", "no-store")
+			s.orgReply(w, http.StatusOK, result, err)
+		})
+	}
 	if s.sourceUploads != nil {
 		mux.HandleFunc("POST "+route+"/{op}/source-upload", func(w http.ResponseWriter, r *http.Request) {
 			var request appdir.BuildSourceUploadRequest
@@ -57,7 +115,49 @@ func (s *Server) managedDeploymentRoutes(mux *http.ServeMux, store managedDeploy
 			return
 		}
 		org, app := r.PathValue("org"), r.PathValue("app")
-		op, err := store.RegisterBuildSource(r.Context(), bearer(r), org, app, key, request)
+		if s.buildServiceInfo != nil && request.BuildConfigSHA256 != s.buildServiceInfo["config_sha256"] {
+			reply(w, http.StatusConflict, nil, "build configuration changed; refresh the service identity before submitting")
+			return
+		}
+		register := store.RegisterBuildSource
+		if s.hosted != nil {
+			authority, ok := store.(interface {
+				RegisterHostedBuildSource(context.Context, string, string, string, string, appdir.BuildSourceRequest) (appdir.OrgManagedDeployment, error)
+			})
+			if !ok {
+				reply(w, http.StatusServiceUnavailable, nil, "hosted build directory unavailable")
+				return
+			}
+			register = authority.RegisterHostedBuildSource
+		}
+		var fields appspec.Spec
+		if json.Unmarshal(request.Spec, &fields) != nil {
+			reply(w, http.StatusBadRequest, nil, "invalid build deployment spec")
+			return
+		}
+		if fields.Artifacts != nil {
+			if s.objects == nil || s.managedPreparationRoot == "" {
+				reply(w, http.StatusServiceUnavailable, nil, "managed weight preparation is not configured")
+				return
+			}
+			if !s.authorizeArtifact(w, r, true) {
+				return
+			}
+			if !s.managedWeightsFit(fields) {
+				reply(w, http.StatusBadRequest, nil, "weights exceed the configured managed preparation byte limit")
+				return
+			}
+			id, err := fields.Artifacts.Digest()
+			if err != nil || id != request.ArtifactID {
+				reply(w, http.StatusBadRequest, nil, "exact uploaded artifact ID required")
+				return
+			}
+			if err := s.objects.VerifyCompleted(r.Context(), org, fields); err != nil {
+				reply(w, http.StatusConflict, nil, "exact verified artifact bundle is unavailable")
+				return
+			}
+		}
+		op, err := register(r.Context(), bearer(r), org, app, key, request)
 		if err == nil {
 			w.Header().Set("Location", "/v1/orgs/"+url.PathEscape(org)+"/apps/"+url.PathEscape(app)+"/deploy-operations/"+op.ID)
 		}

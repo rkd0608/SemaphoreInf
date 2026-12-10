@@ -576,6 +576,15 @@ rebuilds. Record resolved base/frontend inputs and the build receipt without mak
 
 ## Implementation order and acceptance
 
+2026-12-10 implementation update: the normal CLI remote-build branch, automatic supervisor,
+configuration-bound queue, sequenced logs, hosted spec/weight handoff and trusted weight
+preparation are connected. One operator-keyed AMI exposes a forced-command SSH channel with
+a fresh per-VM console-bound host key; attempt grants never enter user-data or metadata. The
+independent SG recipe and guest firewall restrict private egress separately. The compiled CLI,
+real local BuildKit, PostgreSQL and MinIO workflow has local evidence; the AMI has not been
+baked/qualified and no paid run was started. Source policy 2 adds `.sema` to mandatory exclusions.
+See [the current verification and hosted row](../verification/plan29-remote-build-20261210.md).
+
 1. Implement source capture, canonical manifest, preview and bounded extraction using the same
    policy. Test adversarial archives, link/path changes, case collisions, sensitive-path exclusions
    and unchanged-byte identity. Wire this into the existing deploy entry point when submitting source.

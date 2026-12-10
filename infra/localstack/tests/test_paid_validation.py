@@ -19,6 +19,8 @@ def test_all_m0_rows_and_existing_delivery_dispatch_are_indexed():
     delivery = index["groups"]["p28-cpu-product-load"]
     assert {"prepared-delivery", "public-prepared-delivery"} <= set(delivery["workloads"])
     assert index["groups"]["delivery-copy-reuse"]["selector"] == "pre-m0-copy-reuse"
+    assert index["groups"]["remote-build"]["selector"] == "pre-m0-remote-builds"
+    assert index["groups"]["remote-build"]["execution_status"] == "not_run"
     assert index["gated_validation"]["p27-private-worker"]["status"] == "blocked_on_prerequisites"
     assert all(g["qualification_status"] == "unverified" for g in index["groups"].values())
 

@@ -1,6 +1,7 @@
 [Unit]
 Description=Semafore rootless build daemon
-After=network-online.target
+After=network-online.target sema-build-bootstrap.service
+Requires=sema-build-bootstrap.service
 Wants=network-online.target
 
 [Service]

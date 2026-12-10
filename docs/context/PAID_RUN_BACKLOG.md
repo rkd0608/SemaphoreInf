@@ -58,7 +58,7 @@ Its simulated checks do not close hosted fresh-worker reuse.
 |---|---|---|
 | 7 | PersonaPlex Appointment Voice and Matrix-Game media workloads: each a direct GPU smoke before matched validation | December 4 preparation receipt |
 | 8 | Pilot Dispatch native run (paid CPU draft with 1/2/4/8 slots) in the original pilot | CONTINUATION_STATE next steps |
-| 9 | infra/build-ami guest recipe: boot, rootless RUN, attempt grant, egress policy, confirmed EC2 destruction | Plan 29 closeout |
+| 9 | `pre-m0-remote-builds` / `remote-build`: baked guest boot/rootless RUN, frozen SG/metadata denial, Docker-free weighted useful release, reconnect, failure/cancel/lost-worker and confirmed cleanup; currently unrun | [Plan 29 implementation and prerequisites](../verification/plan29-remote-build-20261210.md) |
 | 10 | Hosted image/weight delivery cohort with one real model bundle | Plan 28/29 |
 
 ## Not paid, but needs a person

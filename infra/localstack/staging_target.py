@@ -1025,6 +1025,146 @@ class StagingTarget:
             raise RuntimeError(f"no running instance for allocation {allocation}")
         self.runner.aws("ec2", "terminate-instances", "--instance-ids", instance)
 
+    def verify_build_probe(self, controls):
+        """A denied probe counts only with a live control-plane destination baseline."""
+        from urllib.parse import urlsplit
+
+        probe = urlsplit(controls["private_probe_url"])
+        port = probe.port or (443 if probe.scheme == "https" else 80)
+        code = (
+            "import socket; "
+            f"socket.create_connection({(probe.hostname, port)!r},timeout=5).close(); "
+            "print('sema-build-probe-reachable')"
+        )
+        self.runner.ssm(self.instance("api"), "python3 -c " + shlex.quote(code), timeout=15)
+        return {"target": controls["private_probe_url"], "reachable_from": "trusted API host"}
+
+    def verify_build_network(self, controls):
+        """Prove the independent SG boundary; a guest firewall alone cannot qualify it."""
+        rules, token, seen = [], "", set()
+        while True:
+            args = [
+                "ec2",
+                "describe-security-group-rules",
+                "--filters",
+                f"Name=group-id,Values={controls['security_group']}",
+                "--no-paginate",
+            ]
+            if token:
+                args += ["--next-token", token]
+            page = self.runner.aws(*args)
+            rules.extend(page.get("SecurityGroupRules") or [])
+            token = page.get("NextToken", "")
+            if not token:
+                break
+            if token in seen:
+                raise ValueError("build security group pagination did not advance")
+            seen.add(token)
+        ingress, egress = [], []
+        for rule in rules:
+            if rule.get("GroupId") != controls["security_group"] or rule.get("IpProtocol") not in (
+                "tcp",
+                "6",
+            ):
+                raise ValueError("unexpected build security group rule scope/protocol")
+            if rule.get("GroupOwnerId") != controls["account"]:
+                raise ValueError("build security group rule belongs to another account")
+            if rule.get("IsEgress") is True:
+                if (
+                    rule.get("FromPort") != 443
+                    or rule.get("ToPort") != 443
+                    or not rule.get("CidrIpv4")
+                ):
+                    raise ValueError("build egress differs from the frozen HTTPS destinations")
+                egress.append(rule["CidrIpv4"])
+            else:
+                if (
+                    rule.get("FromPort") != 22
+                    or rule.get("ToPort") != 22
+                    or rule.get("ReferencedGroupInfo", {}).get("GroupId")
+                    != controls["supervisor_security_group"]
+                    or any(rule.get(k) for k in ("CidrIpv4", "CidrIpv6", "PrefixListId"))
+                ):
+                    raise ValueError("build ingress is not restricted to its private supervisor")
+                ingress.append(rule)
+        expected = [controls["transfer_ipv4"] + "/32", *controls["dependency_ipv4_cidrs"]]
+        if len(ingress) != 1 or sorted(egress) != sorted(expected):
+            raise ValueError("build security group has missing, duplicate or extra permissions")
+        return {"security_group": controls["security_group"], "rules": rules, "verified": True}
+
+    def build_inventory(self, controls, attempt, *, terminate=False):
+        """Read every page for one exact build attempt; fault only its verified VM."""
+        import hashlib
+
+        if not re.fullmatch(r"bld_[0-9a-f]{64}-f[1-9][0-9]*", attempt):
+            raise ValueError("invalid build attempt identity")
+        cluster = "plan29-build-" + controls["namespace"]
+        token = hashlib.sha256(f"{cluster}/{attempt}".encode()).hexdigest()
+        filters = [
+            f"Name=tag:semaphore:cluster,Values={cluster}",
+            f"Name=tag:semaphore:allocation,Values={token}",
+        ]
+
+        def pages(action, key):
+            values, seen, next_token = [], set(), ""
+            while True:
+                args = ["ec2", action, "--filters", *filters, "--no-paginate"]
+                if next_token:
+                    args += ["--next-token", next_token]
+                response = self.runner.aws(*args)
+                values.extend(response.get(key) or [])
+                next_token = response.get("NextToken", "")
+                if not next_token:
+                    return values
+                if next_token in seen:
+                    raise ValueError("provider build inventory pagination repeated a cursor")
+                seen.add(next_token)
+
+        reservations = pages("describe-instances", "Reservations")
+        instances = []
+        for reservation in reservations:
+            if reservation.get("OwnerId") != controls["account"]:
+                raise ValueError("build inventory returned a foreign account")
+            instances.extend(reservation.get("Instances") or [])
+        if len(instances) != 1:
+            raise ValueError("build attempt lacks one positively identified VM")
+        vm = instances[0]
+        tags = {tag["Key"]: tag["Value"] for tag in vm.get("Tags", [])}
+        if (
+            tags.get("semaphore:cluster") != cluster
+            or tags.get("semaphore:allocation") != token
+            or vm.get("ClientToken") != token
+            or vm.get("ImageId") != controls["image"]
+            or vm.get("InstanceType") != "c7i.xlarge"
+            or vm.get("SubnetId") != controls["subnet"]
+            or [g.get("GroupId") for g in vm.get("SecurityGroups", [])]
+            != [controls["security_group"]]
+            or vm.get("IamInstanceProfile")
+            or vm.get("PublicIpAddress")
+            or vm.get("MetadataOptions", {}).get("HttpEndpoint") != "disabled"
+            or any(
+                n.get("Association", {}).get("PublicIp") for n in vm.get("NetworkInterfaces", [])
+            )
+        ):
+            raise ValueError("build VM differs from its isolated credential-free profile")
+        evidence = {"attempt_id": attempt, "instances": instances}
+        if terminate:
+            if vm.get("State", {}).get("Name") != "running":
+                raise ValueError("lost-worker fault requires the exact running build VM")
+            self.runner.aws("ec2", "terminate-instances", "--instance-ids", vm["InstanceId"])
+            evidence["fault"] = "terminate exact running build worker"
+            return evidence
+        children = {
+            "volumes": pages("describe-volumes", "Volumes"),
+            "network_interfaces": pages("describe-network-interfaces", "NetworkInterfaces"),
+            "addresses": pages("describe-addresses", "Addresses"),
+        }
+        evidence["children"] = children
+        if vm.get("State", {}).get("Name") != "terminated" or any(children.values()):
+            raise ValueError("build VM or tagged child cleanup remains unconfirmed")
+        evidence["cleanup_confirmed"] = True
+        return evidence
+
     def restart_database(self):
         """Reboot RDS with a Multi-AZ failover; return the time until it is available."""
         started = time.monotonic()

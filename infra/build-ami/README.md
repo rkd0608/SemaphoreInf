@@ -19,6 +19,11 @@ as root. It verifies every binary before installation, creates the sole `semabui
 and installs the service and one-attempt command. Provisioning refuses an existing account or
 an occupied subordinate-ID range.
 
+Also supply one uncommented Ed25519 `supervisor.pub`, the private HTTPS listener address in
+`transfer-ipv4`, and the private VPC resolver in `dns-ipv4`. These public inputs, the recipe and
+base/kernel/package identities join the image manifest. No private key is baked. The service
+uses the corresponding operator signer through an SSH agent.
+
 The service uses a Unix socket, native snapshotter and the pinned OCI runtime. RootlessKit
 creates the network namespace and disables access to host loopback. Resource limits bound the
 daemon to four CPU cores, 7 GiB RAM, 4,096 tasks and 30 minutes. The guest's 20-minute build limit
@@ -33,8 +38,17 @@ the explicit transfer channel. Namespace creation alone does not establish that 
 Pin the resulting AMI and kernel, prove private grant delivery, and run one source-to-published-image
 attempt plus failure/cancel cleanup under the existing paid-run review and approval procedure.
 
-The source/output service, immutable registry tags, persisted logs and hosted retention still
-need the selected hosted wiring. Live acceptance remains the seven deliverables in Plan 29.
+The source/output service, external publisher, sequenced logs and automatic supervisor are
+now wired. `bootstrap.service` creates a fresh host key and forced-command private SSH endpoint;
+the supervisor reads that public key through the exact instance's console API, verifies its
+private inventory and sends only the attempt grant on stdin. Metadata stays disabled and no
+instance role or user-data is used. The independent network module is
+`infra/terraform/modules/remote-build-network`; the guest firewall is defense in depth.
+
+The actual image build, rootless RUN, private network and grant delivery still need a live proof.
+The opt-in paid row and exact service configuration are documented in
+[the verification record](../../docs/verification/plan29-remote-build-20261210.md).
+Live acceptance remains the seven deliverables in Plan 29.
 
 The daemon flags follow the pinned
 [BuildKit rootless guide](https://github.com/moby/buildkit/blob/v0.30.0/docs/rootless.md) and

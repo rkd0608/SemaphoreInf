@@ -77,10 +77,30 @@ JOIN app_managed_deployments o ON o.operation_id=j.operation_id WHERE j.job_id=$
 }
 
 func (s *Store) ClaimBuildJob(ctx context.Context, id string) (BuildJob, error) {
+	return s.claimBuildJob(ctx, id, nil)
+}
+
+func (s *Store) ClaimBuildJobForConfig(ctx context.Context, id, config string) (BuildJob, error) {
+	return s.claimBuildJob(ctx, id, &config)
+}
+
+func (s *Store) claimBuildJob(ctx context.Context, id string, config *string) (BuildJob, error) {
 	var out BuildJob
 	err := s.buildJobTx(ctx, id, func(tx pgx.Tx, op managedDeployment, job BuildJob, archived bool) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('remote-build-pool',0))"); err != nil {
+			return err
+		}
 		if job.State != "queued" || op.State != "running" || op.expired || archived {
 			return ErrStateConflict
+		}
+		if config != nil {
+			var expected string
+			if err := tx.QueryRow(ctx, "SELECT COALESCE(to_jsonb(app_build_sources)->>'build_config_sha256','') FROM app_build_sources WHERE operation_id=$1", op.ID).Scan(&expected); err != nil {
+				return err
+			}
+			if expected != *config {
+				return ErrStateConflict
+			}
 		}
 		if err := reconcileBuildSource(ctx, tx, job.Organization, archived, op); err != nil {
 			return err
@@ -88,6 +108,7 @@ func (s *Store) ClaimBuildJob(ctx context.Context, id string) (BuildJob, error) 
 		var eligible bool
 		if err := tx.QueryRow(ctx, `SELECT o.state='running' AND j.deadline>clock_timestamp()
 AND NOT EXISTS(SELECT 1 FROM app_build_jobs other WHERE other.org_id=j.org_id AND other.state IN ('leased','lost'))
+AND (SELECT count(*) FROM app_build_jobs WHERE state IN ('leased','lost'))<2
 FROM app_build_jobs j JOIN app_managed_deployments o USING(operation_id) WHERE j.job_id=$1`, id).Scan(&eligible); err != nil {
 			return err
 		}
@@ -174,7 +195,8 @@ func (s *Store) ConfirmBuildJobStopped(ctx context.Context, id string, fence int
 
 func (s *Store) ReconcileBuildJobs(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `SELECT j.job_id FROM app_build_jobs j JOIN app_managed_deployments o USING(operation_id)
-WHERE j.state='leased' AND (j.lease_until<=clock_timestamp() OR j.deadline<=clock_timestamp() OR o.state<>'running' OR o.revision_id<>'')
+WHERE (j.state='leased' AND (j.lease_until<=clock_timestamp() OR j.deadline<=clock_timestamp() OR o.state<>'running' OR o.revision_id<>''))
+OR (j.state='queued' AND (j.deadline<=clock_timestamp() OR o.state<>'running'))
 ORDER BY j.created_at LIMIT 32`)
 	if err != nil {
 		return err
@@ -185,6 +207,17 @@ ORDER BY j.created_at LIMIT 32`)
 	}
 	for _, id := range ids {
 		err := s.buildJobTx(ctx, id, func(tx pgx.Tx, op managedDeployment, job BuildJob, _ bool) error {
+			if job.State == "queued" {
+				tag, err := tx.Exec(ctx, `UPDATE app_build_jobs SET state='stopped',failure_code='queue_closed',updated_at=clock_timestamp()
+WHERE job_id=$1 AND state='queued' AND (deadline<=clock_timestamp() OR $2<>'running')`, id, op.State)
+				if err != nil || tag.RowsAffected() == 0 {
+					return err
+				}
+				if op.State == "running" {
+					_, err = finishManagedDeployment(ctx, tx, op, "failed", "build_queue_deadline", "", false)
+				}
+				return err
+			}
 			// A renewal may have won after the initial candidate read.
 			tag, err := tx.Exec(ctx, `UPDATE app_build_jobs SET state='lost',lease_hash=NULL,updated_at=clock_timestamp()
 WHERE job_id=$1 AND state='leased' AND (lease_until<=clock_timestamp() OR deadline<=clock_timestamp() OR $2<>'running' OR $3<>'')`, id, op.State, op.RevisionID)

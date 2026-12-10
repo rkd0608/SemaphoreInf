@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	PolicyVersion   = 1
+	PolicyVersion   = 2
 	MaxFiles        = 10000
 	MaxFileBytes    = 64 << 20
 	MaxTotalBytes   = 256 << 20
@@ -54,7 +54,7 @@ func excluded(name string) bool {
 	parts := strings.Split(strings.ToLower(name), "/")
 	for i, part := range parts {
 		switch part {
-		case ".git", ".hg", ".svn", ".aws", ".ssh", ".docker", ".kube", ".agent-harness", ".codex", ".claude", "weights":
+		case ".git", ".hg", ".svn", ".aws", ".ssh", ".docker", ".kube", ".agent-harness", ".codex", ".claude", ".sema", "weights":
 			return true
 		}
 		if part == ".env" || strings.HasPrefix(part, ".env.") ||

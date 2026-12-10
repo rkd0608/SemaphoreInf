@@ -23,21 +23,27 @@ var (
 const managedDeployDeadline = 2 * time.Minute
 
 type OrgManagedDeployment struct {
-	ID           string    `json:"id"`
-	App          string    `json:"app"`
-	AppID        string    `json:"app_id"`
-	RevisionID   string    `json:"revision_id"`
-	RolloutID    string    `json:"rollout_id,omitempty"`
-	State        string    `json:"state"`
-	Reason       string    `json:"reason,omitempty"`
-	Committed    bool      `json:"committed"`
-	SessionPath  string    `json:"session_path,omitempty"`
-	SourceSHA256 string    `json:"source_sha256,omitempty"`
-	BuildJobID   string    `json:"build_job_id,omitempty"`
-	Image        string    `json:"published_image,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	Deadline     time.Time `json:"deadline"`
+	ID                    string    `json:"id"`
+	App                   string    `json:"app"`
+	AppID                 string    `json:"app_id"`
+	RevisionID            string    `json:"revision_id"`
+	RolloutID             string    `json:"rollout_id,omitempty"`
+	State                 string    `json:"state"`
+	Reason                string    `json:"reason,omitempty"`
+	Committed             bool      `json:"committed"`
+	SessionPath           string    `json:"session_path,omitempty"`
+	SourceSHA256          string    `json:"source_sha256,omitempty"`
+	BuildJobID            string    `json:"build_job_id,omitempty"`
+	BuildConfigSHA256     string    `json:"build_config_sha256,omitempty"`
+	BuildState            string    `json:"build_state,omitempty"`
+	BuildAttemptID        string    `json:"build_attempt_id,omitempty"`
+	BuildCleanupConfirmed bool      `json:"build_cleanup_confirmed"`
+	Image                 string    `json:"published_image,omitempty"`
+	ArtifactID            string    `json:"artifact_id,omitempty"`
+	ArtifactsPrepared     bool      `json:"artifacts_prepared"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
+	Deadline              time.Time `json:"deadline"`
 }
 
 type managedDeployment struct {
@@ -192,14 +198,38 @@ func (s *Store) ManagedDeployment(ctx context.Context, token, org, app, id strin
 		if err := tx.QueryRow(ctx, "SELECT to_regclass('app_build_sources') IS NOT NULL").Scan(&sourceInstalled); err != nil || !sourceInstalled {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT source_sha256,
+		var sourceSpec json.RawMessage
+		err = tx.QueryRow(ctx, `SELECT source_sha256,spec,COALESCE(to_jsonb(app_build_sources)->>'build_config_sha256',''),
 CASE WHEN verified_upload_id<>'' THEN 'bld_'||substr(operation_id,5) ELSE '' END
-FROM app_build_sources WHERE operation_id=$1`, op.ID).Scan(&op.SourceSHA256, &op.BuildJobID)
+FROM app_build_sources WHERE operation_id=$1`, op.ID).Scan(&op.SourceSHA256, &sourceSpec, &op.BuildConfigSHA256, &op.BuildJobID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // supplied-image operation
 		}
 		if err != nil || op.BuildJobID == "" {
 			return err
+		}
+		var spec appspec.Spec
+		if err := json.Unmarshal(sourceSpec, &spec); err != nil {
+			return err
+		}
+		if spec.Artifacts != nil {
+			op.ArtifactID, err = spec.Artifacts.Digest()
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM app_org_artifact_preparation WHERE org_id=$1 AND app=$2 AND revision_id=$3 AND artifact_sha256=$4 AND prepared_at IS NOT NULL)", org, app, op.RevisionID, op.ArtifactID).Scan(&op.ArtifactsPrepared); err != nil {
+				return err
+			}
+		}
+		var launches bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass('app_build_launches') IS NOT NULL").Scan(&launches); err != nil {
+			return err
+		}
+		if launches {
+			if err := tx.QueryRow(ctx, `SELECT j.state,COALESCE(l.attempt_id,''),j.state='stopped'
+FROM app_build_jobs j LEFT JOIN app_build_launches l ON l.job_id=j.job_id AND l.fence=j.fence WHERE j.job_id=$1`, op.BuildJobID).Scan(&op.BuildState, &op.BuildAttemptID, &op.BuildCleanupConfirmed); err != nil {
+				return err
+			}
 		}
 		var publicationInstalled bool
 		if err := tx.QueryRow(ctx, "SELECT to_regclass('app_build_publications') IS NOT NULL").Scan(&publicationInstalled); err != nil || !publicationInstalled {
@@ -217,6 +247,30 @@ FROM app_build_sources WHERE operation_id=$1`, op.ID).Scan(&op.SourceSHA256, &op
 		return nil
 	})
 	return op.OrgManagedDeployment, err
+}
+
+// ManagedDeploymentByKey recovers an acknowledged or ambiguous submission
+// without needing the customer's original working tree or resubmitting a build.
+func (s *Store) ManagedDeploymentByKey(ctx context.Context, token, org, app, key string) (OrgManagedDeployment, error) {
+	if key == "" || len(key) > 80 {
+		return OrgManagedDeployment{}, ErrInvalid
+	}
+	var id string
+	err := s.orgTx(ctx, token, org, OrgReadApps, false, func(tx pgx.Tx, actor orgActor) error {
+		op, err := scanManagedDeployment(tx.QueryRow(ctx, "SELECT "+managedDeployColumns+" FROM app_managed_deployments WHERE org_id=$1 AND app=$2 AND idempotency_key=$3", org, app, key))
+		if err != nil {
+			return err
+		}
+		if err := scopeManagedDeployment(ctx, tx, org, actor, op); err != nil {
+			return err
+		}
+		id = op.ID
+		return nil
+	})
+	if err != nil {
+		return OrgManagedDeployment{}, err
+	}
+	return s.ManagedDeployment(ctx, token, org, app, id)
 }
 
 func managedChild(ctx context.Context, tx pgx.Tx, org string, op managedDeployment) (OrgDeployment, error) {

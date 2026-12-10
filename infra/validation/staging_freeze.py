@@ -169,6 +169,8 @@ def freeze(
         "infra/terraform/modules/staging-turn",
         "infra/staging",
         "infra/worker-ami",
+        "infra/build-ami",
+        "infra/terraform/modules/remote-build-network",
         "infra/migrations",
     )
     paths = {
@@ -176,7 +178,9 @@ def freeze(
         for area in deployed_sources
         for path in (ROOT / area).iterdir()
         if path.is_file()
-        and (path.suffix in (".tf", ".sql", ".sh") or path.name == ".terraform.lock.hcl")
+        and (
+            path.suffix in (".tf", ".sql", ".sh", ".service") or path.name == ".terraform.lock.hcl"
+        )
     }
     paths.update(
         ROOT / "infra/validation" / name
@@ -315,6 +319,13 @@ def freeze(
         if not suite:
             raise ValueError("copy reuse controls require a suite packet")
         plan["plan28_copy_reuse"] = dict(config["plan28_copy_reuse"])
+    if "plan29_remote_build" in config:
+        if not suite:
+            raise ValueError("remote build controls require a suite packet")
+        from remote_build import validate_controls as validate_build_controls
+
+        plan["plan29_remote_build"] = dict(config["plan29_remote_build"])
+        validate_build_controls(plan)
     if capacity_experiment is not None:
         if not suite:
             raise ValueError("Capacity controls require a suite packet")

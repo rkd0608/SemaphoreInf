@@ -16,9 +16,11 @@ import (
 )
 
 type BuildSourceRequest struct {
-	Source         buildsource.Manifest `json:"source"`
-	Spec           json.RawMessage      `json:"spec"`
-	SecretVersions []string             `json:"secret_versions,omitempty"`
+	Source            buildsource.Manifest `json:"source"`
+	Spec              json.RawMessage      `json:"spec"`
+	SecretVersions    []string             `json:"secret_versions,omitempty"`
+	ArtifactID        string               `json:"artifact_id,omitempty"`
+	BuildConfigSHA256 string               `json:"build_config_sha256,omitempty"`
 }
 
 var ErrBuildSourceQuota = errors.New("pending source registration limit reached")
@@ -74,15 +76,38 @@ SELECT EXISTS(
 // It grants no storage or worker authority. A source receipt will be verified by the
 // upload stage before any executor may start.
 func (s *Store) RegisterBuildSource(ctx context.Context, token, org, app, key string, request BuildSourceRequest) (OrgManagedDeployment, error) {
+	return s.registerBuildSource(ctx, token, org, app, key, request, false)
+}
+
+// RegisterHostedBuildSource admits existing hosted spec classes, including GPU
+// serving and exact uploaded weights. The disposable builder itself remains CPU.
+// The API verifies the completed bundle before calling this directory method.
+func (s *Store) RegisterHostedBuildSource(ctx context.Context, token, org, app, key string, request BuildSourceRequest) (OrgManagedDeployment, error) {
+	return s.registerBuildSource(ctx, token, org, app, key, request, true)
+}
+
+func (s *Store) registerBuildSource(ctx context.Context, token, org, app, key string, request BuildSourceRequest, hosted bool) (OrgManagedDeployment, error) {
 	sourceDigest, err := request.Source.Digest()
 	if err != nil {
 		return OrgManagedDeployment{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	spec, err := ParseLocalOrgSpec(app, request.Spec)
-	if err != nil || spec.Protocol != "websocket" || spec.Artifacts != nil ||
+	parse := ParseLocalOrgSpec
+	if hosted {
+		parse = ParseOrgSpec
+	}
+	spec, err := parse(app, request.Spec)
+	if err != nil || (!hosted && (spec.Protocol != "websocket" || spec.Artifacts != nil)) ||
 		key == "" || len(key) > 80 || strings.TrimSpace(key) != key || strings.IndexFunc(key, unicode.IsControl) >= 0 ||
 		len(request.SecretVersions) > 16 {
-		return OrgManagedDeployment{}, fmt.Errorf("%w: valid source, operation key and artifact-free CPU WebSocket spec required", ErrInvalid)
+		return OrgManagedDeployment{}, fmt.Errorf("%w: source, operation key and supported deployment spec required", ErrInvalid)
+	}
+	if spec.Artifacts != nil {
+		id, err := spec.Artifacts.Digest()
+		if err != nil || id != request.ArtifactID {
+			return OrgManagedDeployment{}, fmt.Errorf("%w: exact artifact ID required", ErrInvalid)
+		}
+	} else if request.ArtifactID != "" {
+		return OrgManagedDeployment{}, ErrInvalid
 	}
 	request.SecretVersions = slices.Clone(request.SecretVersions)
 	slices.Sort(request.SecretVersions)
@@ -95,7 +120,17 @@ func (s *Store) RegisterBuildSource(ctx context.Context, token, org, app, key st
 	if err != nil {
 		return OrgManagedDeployment{}, err
 	}
-	requestHash := hashKey(strings.Join(append([]string{"source-v1", app, sourceDigest, specDigest}, request.SecretVersions...), "\x00"))
+	mode := "source-v1"
+	if hosted {
+		mode = "source-hosted-v1"
+	}
+	if request.BuildConfigSHA256 != "" {
+		if len(request.BuildConfigSHA256) != 71 || !strings.HasPrefix(request.BuildConfigSHA256, "sha256:") {
+			return OrgManagedDeployment{}, ErrInvalid
+		}
+		mode += "\x00" + request.BuildConfigSHA256
+	}
+	requestHash := hashKey(strings.Join(append([]string{mode, app, sourceDigest, specDigest}, request.SecretVersions...), "\x00"))
 	var op managedDeployment
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
 		if _, err := actor.scopedApp(app); err != nil {
@@ -204,6 +239,16 @@ INSERT INTO app_build_sources(operation_id,manifest,source_sha256,spec,secret_ve
 			op.ID, manifest, sourceDigest, request.Spec, request.SecretVersions)
 		if err != nil {
 			return err
+		}
+		if hosted {
+			if _, err := tx.Exec(ctx, "UPDATE app_build_sources SET hosted=true WHERE operation_id=$1", op.ID); err != nil {
+				return err
+			}
+		}
+		if request.BuildConfigSHA256 != "" {
+			if _, err := tx.Exec(ctx, "UPDATE app_build_sources SET build_config_sha256=$2 WHERE operation_id=$1", op.ID, request.BuildConfigSHA256); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO app_build_targets(app,org_id,operation_id,expected_app_id,expected_state,baseline_revision_id)

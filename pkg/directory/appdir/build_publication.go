@@ -167,10 +167,15 @@ func (s *Store) HandoffBuildPublication(ctx context.Context, request BuildPublic
 		}
 		var raw json.RawMessage
 		var refs []string
-		if err := tx.QueryRow(ctx, "SELECT spec,secret_versions FROM app_build_sources WHERE operation_id=$1", op.ID).Scan(&raw, &refs); err != nil {
+		var hosted bool
+		if err := tx.QueryRow(ctx, "SELECT spec,secret_versions,COALESCE((to_jsonb(app_build_sources)->>'hosted')::boolean,false) FROM app_build_sources WHERE operation_id=$1", op.ID).Scan(&raw, &refs, &hosted); err != nil {
 			return err
 		}
-		spec, err := ParseLocalOrgSpec(op.App, raw)
+		parse := ParseLocalOrgSpec
+		if hosted {
+			parse = ParseOrgSpec
+		}
+		spec, err := parse(op.App, raw)
 		if err != nil {
 			return err
 		}
@@ -214,11 +219,15 @@ func (s *Store) HandoffBuildPublication(ctx context.Context, request BuildPublic
 			}
 			revision, rollout = child.RevisionID, child.ID
 		}
+		readiness := 5*time.Minute + time.Duration(spec.Health.StartupTimeoutS)*time.Second
+		if spec.Artifacts != nil {
+			readiness += 20 * time.Minute
+		}
 		_, err = tx.Exec(ctx, `
 UPDATE app_managed_deployments SET app_id=$2,revision_id=$3,rollout_id=$4,committed=$5,
 reason='waiting_for_readiness',updated_at=clock_timestamp(),next_check_at=clock_timestamp(),
-deadline=clock_timestamp()+$6::interval WHERE operation_id=$1`,
-			op.ID, current.AppID, revision, rollout, first, pgInterval(managedDeployDeadline))
+deadline=LEAST(deadline,clock_timestamp()+$6::interval) WHERE operation_id=$1`,
+			op.ID, current.AppID, revision, rollout, first, pgInterval(readiness))
 		pub.RevisionID = revision
 		return err
 	})

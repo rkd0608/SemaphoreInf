@@ -139,6 +139,7 @@ M0_ROWS = {
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
 ROWS = {
     "pre-m0-copy-reuse": ["delivery-copy-reuse"],
+    "pre-m0-remote-builds": ["remote-build"],
     "release-canary": ["release-canary-first", "release-canary-next"],
     "r2": ["tenants", "team", *FAULTS[:3], "console"],
     "r3": R3,
@@ -332,6 +333,28 @@ def main():
             parser.error("copy reuse requires its companion source pinned in the frozen packet")
         if (args.run or args.attach) and not args.keep:
             parser.error("delivery-copy-reuse requires --keep; stack teardown is explicit")
+    if "remote-build" in names:
+        from remote_build import validate_controls as validate_build_controls
+
+        try:
+            validate_build_controls(plan)
+        except ValueError as error:
+            parser.error(str(error))
+        if (
+            not {
+                "infra/localstack/remote_build.py",
+                "infra/build-ami/bootstrap.sh",
+                "infra/build-ami/bootstrap.service",
+                "infra/build-ami/provision.sh",
+                "infra/terraform/modules/remote-build-network/main.tf",
+            }
+            <= plan.get("sources", {}).keys()
+        ):
+            parser.error(
+                "remote builds require the guest/network/workload sources pinned in the packet"
+            )
+        if (args.run or args.attach) and not args.keep:
+            parser.error("remote builds require --keep and explicit build-pool cleanup")
     if not args.teardown_only:
         try:
             validate_measurement_selection(

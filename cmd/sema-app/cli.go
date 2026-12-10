@@ -31,6 +31,7 @@ var cliCommands = []cliCommand{
 	{name: "image", summary: "Preview source snapshots, build and publish exact OCI images", actions: "snapshot build publish"},
 	{name: "artifact", summary: "Upload and inspect verified artifact bundles", actions: "upload status import import-status import-cancel"},
 	{name: "deployment", summary: "Manage deployment revisions", actions: "stage list status cancel promote revision rollback"},
+	{name: "deploy-operation", summary: "Recover a remote deployment and replay build logs", actions: "service find status wait logs cancel"},
 	{name: "session", summary: "Manage session access and termination", actions: "grant end"},
 	{name: "org", summary: "Manage organizations and membership", actions: "create list use members rename member-role member-remove transfer-ownership audit archive archive-status"},
 	{name: "invite", summary: "Manage organization invitations", actions: "create redeem"},
@@ -125,6 +126,8 @@ func run(args []string) error {
 		err = runAppInit(options, os.Stdout)
 	case "deploy":
 		err = runDeploy(options, os.Stdout)
+	case "deploy-operation":
+		err = runDeployOperation(options[0], options[1:], os.Stdout)
 	case "run":
 		err = runDevApp(options, os.Stdout)
 	case "connect":

@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Remote builds, 2026-12-10 ET.** Docker-free `deploy --remote-build` now connects source
+capture/upload, configuration-bound automatic supervision, replayable logs, trusted OCI
+publication, exact image/weight adoption and server-owned weight preparation through the
+managed rollout. Hosted specs preserve existing GPU/transport intent; the builder stays CPU.
+The combined local BuildKit/PostgreSQL/MinIO/compiled-CLI rehearsal passed, with readiness from
+a test agent. No real GPU/customer image execution or booted EC2 guest is claimed. Private
+SSH bootstrap/network preparation and opt-in `pre-m0-remote-builds` hosted fault/useful-output
+validation are wired. AMI bake, exact hosted setup, fresh paid approval and real qualification
+remain open. [Implementation and evidence](../verification/plan29-remote-build-20261210.md).
+
 **Paid validation integration, 2026-12-10 ET.** Existing native rows and dispatch windows
 now feed one offline index with topology/evidence requirements and missing/skipped/failed
 outcomes. `pre-m0-copy-reuse` selects the bounded CPU companion. Public/private delivery stays

@@ -7,6 +7,15 @@ The guest runner has fed real BuildKit output through the local publication work
 The M3 unchanged-preparation fix is implemented locally. The hosted deployment workflow and the
 D1–D5 design review remain open.
 
+2026-12-10 ET update: `deploy --remote-build` now connects immutable source, configuration-bound
+automatic supervision, replayable logs, verified publication, hosted image/weight adoption and
+server-owned weight preparation through the managed rollout. The compiled CLI with Docker
+unavailable passed a local PostgreSQL/MinIO/real-BuildKit rehearsal, with fixture-agent readiness.
+Private SSH guest bootstrap and an independent network recipe are implemented but have not
+produced a qualified AMI. The opt-in `pre-m0-remote-builds` paid row covers weighted useful output,
+disconnect recovery, build failure, cancellation, exact-worker loss and positive cleanup. No paid
+run was started. [Current implementation and proof boundary](../verification/plan29-remote-build-20261210.md).
+
 - [ ] Deployment implementation complete
 - [ ] Deployment environment qualification complete
 - [ ] SDK and agent runtime design reviewed
@@ -22,14 +31,14 @@ Design drafts for review
 - [D1–D5 Sema Agent Runtime and SDK contract](29-agent-runtime-contract.md)
 - [ADR-124 remote build execution](../adr/0124-remote-build-execution.md)
 
-Current milestone coverage, 2026-12-03 ET
+Current milestone coverage, 2026-12-10 ET
 
 | Track | Implemented in this continuation | Remaining |
 | --- | --- | --- |
 | M1 operation ownership | Local supplied-image parent, replay, cancellation, exact readiness/promotion and existing-session pinning | Full remote-stage and hosted fault qualification |
-| M2 remote builds | Source snapshots, registration, verified local upload, registry access, leases, launch reconciliation, verified OCI publication, real local BuildKit with scoped guest transfer and a simulated EC2 lifecycle proof | Pinned disposable rootless VM, hosted guest bootstrap and private network, immutable attempt tags, replayable logs and live qualification |
-| M3 image and weight delivery | Existing registry and weight facilities, plus exact completed-preparation reuse in the operator path | Integrated image/weight delivery and hosted delivery cohorts |
-| M4 ordinary deployment | Local operation APIs use the existing initial and staged rollout authorities | Normal CLI integration through build, preparation, promote and rollback |
+| M2 remote builds | Docker-free CLI, snapshots/uploads, configuration-bound automatic leases, private guest channel, immutable attempt publication, replayable logs; real local BuildKit and simulated EC2 protocol evidence | Bake/boot the pinned rootless AMI and qualify actual private policy, fault recovery and cleanup |
+| M3 image and weight delivery | Remote build binds existing uploads/imports and exact manifests; server-owned byte-verified preparation passed with local versioned MinIO | Hosted CPU delivery and one real model/GPU bundle cohort |
+| M4 ordinary deployment | Remote-build CLI uses the managed initial/candidate release and existing promotion authority; disconnect/key recovery built | Full supplied-image operation parity, hosted active-session/promotion/rollback and independent workflow |
 | M5 environments/connectivity | Existing transport clients remain the integration foundation | Named environments and independent full developer workflow |
 | D1–D5 SDK/runtime | Design contracts, workload sequences, wire/API sketches and conformance plan | Design review and separate implementation decision |
 

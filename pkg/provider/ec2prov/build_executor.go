@@ -18,7 +18,13 @@ import (
 // BuildVMProfile identifies one operator-provisioned build AMI and private
 // network. The AMI must contain the pinned rootless guest and one EBS root disk.
 type BuildVMProfile struct {
-	Account, Region, Image, Subnet, SecurityGroup, RootDevice, Namespace string
+	Account       string `json:"account"`
+	Region        string `json:"region"`
+	Image         string `json:"image"`
+	Subnet        string `json:"subnet"`
+	SecurityGroup string `json:"security_group"`
+	RootDevice    string `json:"root_device"`
+	Namespace     string `json:"namespace"`
 }
 
 const buildVMInstanceType = "c7i.xlarge"

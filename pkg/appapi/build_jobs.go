@@ -25,7 +25,7 @@ type buildExecutionStore interface {
 // EnableLocalBuildExecutor binds a trusted supervisor adapter. Hosted execution
 // requires a separately qualified provider binding.
 func (s *Server) EnableLocalBuildExecutor(executor appdir.BuildExecutor) error {
-	if executor == nil || s.sourceUploads == nil || s.hosted != nil {
+	if executor == nil || s.sourceUploads == nil {
 		return appdir.ErrInvalid
 	}
 	if _, ok := s.store.(buildExecutionStore); !ok {

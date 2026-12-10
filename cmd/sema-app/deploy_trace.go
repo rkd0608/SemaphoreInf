@@ -20,24 +20,28 @@ type deployPhase struct {
 // deployTrace records timings and identities without request payloads or credentials.
 // Ready and useful output have distinct boundaries. A workload probe supplies useful output.
 type deployTrace struct {
-	Version        int           `json:"schema_version"`
-	ID             string        `json:"attempt_id"`
-	StartedAt      time.Time     `json:"started_at"`
-	Org            string        `json:"org_id,omitempty"`
-	App            string        `json:"app,omitempty"`
-	AppID          string        `json:"app_id,omitempty"`
-	Revision       string        `json:"revision_id,omitempty"`
-	ImportJob      string        `json:"artifact_import_job,omitempty"`
-	Artifact       string        `json:"artifact_id,omitempty"`
-	SpecSHA256     string        `json:"spec_sha256,omitempty"`
-	Outcome        string        `json:"outcome"`
-	ElapsedSeconds float64       `json:"elapsed_seconds"`
-	ReadySeconds   *float64      `json:"ready_seconds,omitempty"`
-	Phases         []deployPhase `json:"phases"`
-	path           string
-	began          time.Time
-	diag           io.Writer
-	writeWarned    bool
+	Version         int           `json:"schema_version"`
+	ID              string        `json:"attempt_id"`
+	StartedAt       time.Time     `json:"started_at"`
+	Org             string        `json:"org_id,omitempty"`
+	App             string        `json:"app,omitempty"`
+	AppID           string        `json:"app_id,omitempty"`
+	Revision        string        `json:"revision_id,omitempty"`
+	ImportJob       string        `json:"artifact_import_job,omitempty"`
+	RemoteOperation string        `json:"remote_operation_id,omitempty"`
+	BuildJob        string        `json:"build_job_id,omitempty"`
+	Source          string        `json:"source_sha256,omitempty"`
+	PublishedImage  string        `json:"published_image,omitempty"`
+	Artifact        string        `json:"artifact_id,omitempty"`
+	SpecSHA256      string        `json:"spec_sha256,omitempty"`
+	Outcome         string        `json:"outcome"`
+	ElapsedSeconds  float64       `json:"elapsed_seconds"`
+	ReadySeconds    *float64      `json:"ready_seconds,omitempty"`
+	Phases          []deployPhase `json:"phases"`
+	path            string
+	began           time.Time
+	diag            io.Writer
+	writeWarned     bool
 }
 
 func newDeployTrace(dir, reportPath string, diag io.Writer) *deployTrace {
