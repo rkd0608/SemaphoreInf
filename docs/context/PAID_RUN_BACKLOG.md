@@ -59,7 +59,7 @@ Its simulated checks do not close hosted fresh-worker reuse.
 | 7 | PersonaPlex Appointment Voice and Matrix-Game media workloads: each a direct GPU smoke before matched validation | December 4 preparation receipt |
 | 8 | Pilot Dispatch native run (paid CPU draft with 1/2/4/8 slots) in the original pilot | CONTINUATION_STATE next steps |
 | 9 | `pre-m0-remote-builds` / `remote-build`: baked guest boot/rootless RUN, frozen SG/metadata denial, Docker-free weighted useful release, reconnect, failure/cancel/lost-worker and confirmed cleanup; currently unrun | [Plan 29 implementation and prerequisites](../verification/plan29-remote-build-20261210.md) |
-| 10 | Hosted image/weight delivery cohort with one real model bundle | Plan 28/29 |
+| 10 | `pre-m0-remote-build-gpu` / `remote-build-gpu`: separate Docker-free build/upload/reconnect path, real-device sample, 128 model events, exact usage and release; requires reviewed CPU fault evidence for the same AMI/configuration; unrun | [AMI/GPU preparation](../verification/plan29-bake-gpu-preparation-20261210.md) |
 
 ## Not paid, but needs a person
 

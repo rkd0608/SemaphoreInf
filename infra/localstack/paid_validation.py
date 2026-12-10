@@ -95,6 +95,8 @@ def build_index():
         "topology": "existing paid CPU stack plus bounded disposable CPU build pool",
         "requires": [
             "plan29_remote_build exact service/AMI/base/probe pins and four-attempt budget",
+            "plan29_build_ami_manifest pinned to service and exact local recipe; private "
+            "image/snapshot readback",
             "baked guest AMI and independently restricted build network",
             "persistent private source storage and configured automatic build service",
             "bounded trusted weight-preparation scratch and pinned CPU weight fixture",
@@ -110,6 +112,29 @@ def build_index():
             "failed/cancelled/lost-worker terminal operations and positive cleanup",
             "scoped paginated provider inventory and raw logs",
             "independent review of local cross-tenant/corrupt-export refusals",
+        ],
+    }
+    groups["remote-build-gpu"] = {
+        "runner": "infra/localstack/staging_suite.py",
+        "selector": "pre-m0-remote-build-gpu",
+        "workloads": ROWS["pre-m0-remote-build-gpu"],
+        "topology": "same private CPU build pool plus one frozen real GPU model worker",
+        "requires": [
+            "reviewed passing remote-build CPU fault/cleanup row for the same image and "
+            "configuration",
+            "plan29_remote_build_gpu public base, fixture spec and model manifest hashes",
+            "verified R7 model bundle and existing real-device preflight for exact "
+            "GPU/profile/agent/image",
+            "all remote-build service/AMI/network/storage prerequisites",
+            "fresh explicit approval for one additional build plus GPU boot/load/release "
+            "budget; keep stack",
+        ],
+        "evidence": [
+            "Docker-free source/weight/operation/image/revision joins and disconnect recovery",
+            "real GPU profile/device/catalog sample, 128 generated model events and matched "
+            "session usage",
+            "positive build cleanup and serving-worker release",
+            "raw report, build log and all-page inventory; independent qualification review",
         ],
     }
     for group in groups.values():
@@ -141,6 +166,7 @@ def build_index():
         ],
         "release-and-build": [
             "remote-build native row plus image-bake/network/source-storage prerequisites",
+            "remote-build-gpu native row; CPU execution never qualifies real-model GPU delivery",
             "pilot developer journey and independent tester gates",
         ],
     }
@@ -149,6 +175,21 @@ def build_index():
         "launch_ready": False,
         "paid_run_started": False,
         "scope": "execution index only; prerequisites and raw-evidence review remain mandatory",
+        "held_preparation": {
+            "remote-build-ami": {
+                "runner": "infra/validation/remote_build_prepare.py",
+                "mode": "offline preparation only; no launch command",
+                "execution_status": "not_run",
+                "qualification_status": "unverified",
+                "requires": [
+                    "six pinned Linux amd64 binaries",
+                    "reviewed base AMI/kernel/package pins and public network/key inputs",
+                    "exact paid bake approval, registered owner/deadline and cleanup review "
+                    "before Packer build",
+                ],
+                "followed_by": ["remote-build", "remote-build-gpu"],
+            }
+        },
         "groups": groups,
         "gated_validation": {
             k: {"status": "blocked_on_prerequisites", "requires": v} for k, v in gates.items()

@@ -39,6 +39,79 @@ def frozen():
     }
 
 
+def test_gpu_time_allowance_covers_model_boot_load_and_release():
+    plan = frozen()
+    plan["max_wall_clock_s"] = 4200
+    assert validate_controls(plan, gpu=True)
+    plan["max_wall_clock_s"] -= 1
+    with pytest.raises(ValueError, match="boot/load/release"):
+        validate_controls(plan, gpu=True)
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "owner", "shared", "manifest", "unencrypted", "extra-disk", "snapshot"]
+)
+def test_image_readback_refuses_wrong_or_shared_bake(failure):
+    controls = frozen()["plan29_remote_build"]
+    image = {
+        "ImageId": controls["image"],
+        "OwnerId": controls["account"],
+        "State": "available",
+        "Architecture": "x86_64",
+        "VirtualizationType": "hvm",
+        "RootDeviceType": "ebs",
+        "RootDeviceName": "/dev/sda",
+        "Public": False,
+        "Tags": [{"Key": "semaphore:build-manifest-sha256", "Value": "c" * 64}],
+        "BlockDeviceMappings": [
+            {
+                "DeviceName": "/dev/sda",
+                "Ebs": {
+                    "Encrypted": True,
+                    "VolumeSize": 40,
+                    "DeleteOnTermination": True,
+                    "SnapshotId": "snap-0123456789abcdef0",
+                },
+            }
+        ],
+    }
+    permissions = {"ImageId": controls["image"], "LaunchPermissions": []}
+    snapshot = {
+        "SnapshotId": "snap-0123456789abcdef0",
+        "OwnerId": controls["account"],
+        "State": "completed",
+        "Encrypted": True,
+        "VolumeSize": 40,
+    }
+    if failure == "owner":
+        image["OwnerId"] = "999999999999"
+    elif failure == "shared":
+        permissions["LaunchPermissions"] = [{"UserId": "999999999999"}]
+    elif failure == "manifest":
+        image["Tags"][0]["Value"] = "wrong"
+    elif failure == "unencrypted":
+        image["BlockDeviceMappings"][0]["Ebs"]["Encrypted"] = False
+    elif failure == "extra-disk":
+        image["BlockDeviceMappings"].append({"DeviceName": "/dev/sdb"})
+    elif failure == "snapshot":
+        snapshot["OwnerId"] = "999999999999"
+
+    def aws(*args):
+        return {
+            "describe-images": {"Images": [image]},
+            "describe-image-attribute": permissions,
+            "describe-snapshots": {"Snapshots": [snapshot]},
+        }[args[1]]
+
+    target = object.__new__(StagingTarget)
+    target.runner = SimpleNamespace(aws=aws)
+    if failure:
+        with pytest.raises(ValueError):
+            target.verify_build_image(controls, {"root_device": "/dev/sda"})
+    else:
+        assert target.verify_build_image(controls, {"root_device": "/dev/sda"})["image"] == image
+
+
 @pytest.mark.parametrize(
     "raw,observed",
     [

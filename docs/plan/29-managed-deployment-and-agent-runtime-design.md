@@ -1,5 +1,11 @@
 # Plan 29 — Managed deployment and agent runtime design
 
+2026-12-10 ET bake/GPU preparation: offline immutable input packs and a pinned Packer recipe
+are available; a separate `pre-m0-remote-build-gpu` paid row requires real-device/model output
+and usage. Both rows bind the image ingredient manifest and private AMI/root readback. Actual
+input freeze, bake/boot, hosted setup and CPU/GPU qualification remain held and unproven.
+[Preparation contract](../verification/plan29-bake-gpu-preparation-20261210.md).
+
 Date — 2026-12-03 ET.
 
 Status — local M1 supplied-digest deployment and M2 verified publication are implemented.

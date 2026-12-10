@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Remote-build bake/GPU preparation, 2026-12-10 ET.** A deterministic offline AMI pack generator,
+pinned Packer recipe and base/kernel/package refusal check are built. Hosted rows bind the AMI
+ingredient manifest and read back the private image/encrypted root. Separate opt-in
+`pre-m0-remote-build-gpu` uses the existing real-device/model gates, generated output and usage;
+the CPU fault row stays separate. Python 1,343 passed/7 skipped; real Packer validation passed
+without cloud access. No real bake inputs frozen, AMI baked or hosted/GPU workload executed.
+Exact environment inputs, hosted setup and fresh paid approval remain required.
+[Preparation and proof boundary](../verification/plan29-bake-gpu-preparation-20261210.md).
+
 **Remote builds, 2026-12-10 ET.** Docker-free `deploy --remote-build` now connects source
 capture/upload, configuration-bound automatic supervision, replayable logs, trusted OCI
 publication, exact image/weight adoption and server-owned weight preparation through the

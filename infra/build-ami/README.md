@@ -1,5 +1,10 @@
 # Build guest image inputs
 
+The offline pack generator now pins/copies the six binaries and this recipe into a private,
+hashed Packer input pack. It includes a kernel/package refusal check and never invokes AWS or
+Packer. See [bake and GPU preparation](../../docs/verification/plan29-bake-gpu-preparation-20261210.md)
+for template generation, input provenance, the held bake, and both paid validation selectors.
+
 This directory prepares the Linux amd64 guest selected by ADR-124. The recipe has passed shell
 syntax validation on macOS. It has yet to run in an image builder or produce a qualified AMI.
 

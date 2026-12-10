@@ -1,5 +1,10 @@
 # Shared project memory
 
+**Remote-build AMI/GPU preparation, 2026-12-10 ET.** Offline pinned bake packs and a separate
+real-model GPU paid row are wired. Python 1,343 passed/7 skipped and Packer local validation
+passed; no AMI baked, real input inventory frozen or hosted/GPU row run.
+[Contract and remaining live gates](../verification/plan29-bake-gpu-preparation-20261210.md).
+
 **Paid validation wiring, 2026-12-10 ET.** The offline `paid_validation.py` index joins
 existing M0 rows, Plan 28 windows and the native copy-reuse companion, retaining blocked
 hardening/D4/cost/SDK/human proofs. No paid run. [Mapping](../verification/paid-validation-wiring-20261210.md).

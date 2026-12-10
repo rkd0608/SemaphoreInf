@@ -27,12 +27,18 @@ It deliberately sets `launch_ready: false` and initializes all qualification as 
 | Costs and inventory | Named open prerequisite gate | Scoped full-lifetime resources, successful session-minutes and invoice reconciliation; not inferred from timing |
 | SDK, media, browser and paid API tests | Existing rows 3–16 in the paid-run backlog | Their own runtime/API keys, fixtures, approvals and human checks remain explicit |
 | Managed remote build | Native `pre-m0-remote-builds` selects `remote-build` | Frozen service/AMI/network, Docker-free weighted release, useful output, disconnect/replay, failure/cancel/lost-worker and complete scoped cleanup |
+| Remote-build AMI preparation | Offline `remote_build_prepare.py`; actual bake held | Immutable binaries/recipe/kernel/package pins, private Packer recipe, ingredient manifest and later provider/boot evidence |
+| Remote-build real-model delivery | Native `pre-m0-remote-build-gpu` selects `remote-build-gpu` | Existing real-device/model preflight, separate CPU build, exact weights/image/revision, 128 generated events, usage and release; requires reviewed CPU fault evidence |
 | Independent developer journey | Named prerequisite gate | Existing pilot and human proof requirements |
 
 Public delivery stays in the existing CPU product bootstrap that enables its source allowlist.
 The fresh-worker CPU copy fixture cannot use the GPU-only M0 catalog. These are separate
 topology-bound windows under the same release/campaign bookkeeping, not one oversized invocation.
 No M0 workload or duration is changed and there is no automatic rerun loop.
+
+The [AMI/GPU preparation contract](plan29-bake-gpu-preparation-20261210.md) records the held
+bake and CPU-then-GPU review order. Neither preparation nor a passing CPU row establishes
+real-model GPU qualification. Real bake inputs and hosted service setup remain prerequisites.
 
 Remote builds use the separate bounded CPU build pool and the same suite/receipt index. Its
 new source/guest/network pins and setup requirements are described in the

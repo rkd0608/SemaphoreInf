@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-10 ET remote builds: implementation and paid-row wiring complete locally. Source commit b886cb2ec30c001087399963f700e9f5f4383ca6 was committed and pushed atomically; local main, remote main and checkpoint refs verified at that source commit. This final bookkeeping update records the receipt; Git refs remain authoritative. Docker-free remote deploy/find/wait/logs/cancel, configuration-bound global two-job supervisor, private console-pinned SSH binding and AMI/network recipes, hosted GPU/transport spec preservation, trusted publication and automatic verified weight preparation implemented. Combined real local BuildKit v0.30.0 + compiled CLI with empty PATH + PostgreSQL + versioned MinIO + registry passed; fixture-agent readiness, GPU intent data only. Full affected Go race suites and vet passed; real PG source/build/managed/preparation regressions passed; Python 1307 passed/7 skipped, focused guards29 passed, Terraform mock3 passed, shell syntax/Ruff/diff clean. All owned local validation services stopped and registration settled; historical Nebius cleanup-only records untouched. Hosted native pre-m0-remote-builds is wired but unrun and still requires reviewed AMI bake/network/storage/service inputs and fresh paid approval. No paid resources started or cloud image published. Offline paid index regenerated: remote-build / pre-m0-remote-builds remains not_run/unverified, launch_ready=false and paid_run_started=false. Existing generated root binary and unrelated backup preserved locally and excluded from publication.",
+  "status": "2026-12-10 ET: Remote-build AMI/hosted-GPU preparation implemented and locally verified. Offline immutable Linux input pack generator and pinned Packer 1.14.0/Amazon1.8.4 template; base/kernel/package refusal; canonical ingredient binding plus private AMI/root provider readback; separate pre-m0-remote-build-gpu real-model/128-event/usage/device/release row with explicit time allowance, frozen fixture validation and existing real-device gate. Full Python 1343 passed/7 skipped; actual Packer validate passed with AWS credentials removed/cloud proxy blocked; Ruff, shell syntax and diff checks passed. Local validation commands exited and owned registration settled. No packer build, paid resources, actual bake-input freeze, AMI or hosted/GPU execution. Git publication authorized and pending final source review. Historical cleanup-only records and unrelated root binary/backup preserved.",
   "blocker": "Stockholm AWS scope is resolved. The Nebius controls remain retained under the AWS-only teardown request. The native H100 comparison stopped before measured Echo or vLLM load after Nebius denied the exact load-client ingress rule.",
   "next_steps": [
-    "Keep paid execution held. Prepare reviewed AMI bake, fixed private network/storage/service, exact fixture/dependency pins and fresh exact paid approval for pre-m0-remote-builds.",
-    "Run the real model/GPU delivery and independent developer gates only under their own frozen inputs and approvals; local fixtures do not qualify them.",
-    "Preserve the two historical Nebius cleanup-only records until their exact cleanup is authorized and verified; no new cloud resources were started in this work."
+    "Keep paid execution held. Review real base AMI/owner/kernel/package and Linux binary provenance; use remote_build_prepare.py to freeze a concrete pack. Exact hosted source storage/scratch/TLS/signer/service setup remains required.",
+    "After a separately reviewed/approved owned bake and cleanup inventory, freeze the actual AMI/configuration/manifest. Run/review the four-case CPU row, then separately approve and run the real-model GPU companion with its R7 model/device pins. Neither local fixtures nor CPU results qualify the GPU path.",
+    "Preserve historical Nebius cleanup-only registrations until exact cleanup is authorized and verified. Check Git refs for publication; no cloud resource was started."
   ],
   "constraints": [
     "User 2026-12-03 (superseded 2026-12-04 for the SDK): defer SDK implementation. User 2026-12-04 accepted Plan 30 and ADR-125: build the Semafore Runtime SDK with a Rust core, Python first, TypeScript next, package names `semafore`, monorepo `sdk/` under Apache-2.0, first demo voice + vision assistant. Remote builds/rollout planning and the appointment-app and sema dev exclusions are unchanged.",
@@ -427,7 +427,7 @@
     {
       "path": "infra/localstack/staging_suite.py",
       "claim": "M0 timing/keep guardrails and refreshed D6 readback on attach; receipts in per-invocation results",
-      "sha256": "dc9ad483e9ccf7207746a211309a2b2a71221e0d4d7e90d0e9d5e1b1311ab5f5"
+      "sha256": "57154f97d209287b65ec4de942b7b31cb9c372b8c2851907720b631eae14db56"
     },
     {
       "path": "apps/fixtures/haru-voice/README.md",
@@ -547,7 +547,7 @@
     {
       "path": "infra/validation/staging_freeze.py",
       "claim": "M0 flag, explicit D6 budget and diagnostic Terraform inputs pinned before cloud reads",
-      "sha256": "2507770c58e2d14bc85ce8cc282aa36c1c76c0b2d1fa4dd6e7ece1c05f191c0e"
+      "sha256": "4d39234769e5de219cdca653a44604a1e82d7af94761455cbdb11248a5d62a45"
     },
     {
       "path": "infra/validation/staging_boot.py",
@@ -622,7 +622,7 @@
     {
       "path": "infra/localstack/workloads.py",
       "claim": "Native workloads plus five-invocation private delivery byte evidence joined to existing revision/useful-output/usage checks",
-      "sha256": "6b9df9ec529e492fd5c744eeb1a2bc69e8ad3aed409f870f89b9787822425c20"
+      "sha256": "1a7d8404c5e260994ef7259215adc295394a9faa0a23f0dfcf0d47f443017c45"
     },
     {
       "path": "infra/localstack/plan28_delivery.py",
@@ -652,17 +652,17 @@
     {
       "path": "infra/localstack/paid_validation.py",
       "claim": "Offline index over existing paid validation runners with explicit prerequisites and non-qualifying receipt status",
-      "sha256": "7ca0de2e4e7bffcd82cadfd58f9960167300a1152bc807882247a2d5c7449382"
+      "sha256": "68a911b5d0b7f211c61e9fd84997d2ad25569fe416f80a6eaad962b448530315"
     },
     {
       "path": "docs/verification/paid-validation-wiring-20261210.md",
       "claim": "Unified validation execution mapping, no-launch guarantee, unmet gates and receipt workflow",
-      "sha256": "cb2d2a4b194d5c2d7929456eb465ede2dfbba4741a0793945b30565b73a4d1c6"
+      "sha256": "59adc6f8807599b0f8d3c135f6618515bd150bcf7734039338a1e6cfd2122c99"
     },
     {
       "path": "docs/verification/plan29-remote-build-20261210.md",
       "claim": "Remote source/build/weight implementation, local evidence and held native hosted qualification contract",
-      "sha256": "14c1f97df1b10a0bc4d3675f58e5f7ee7ff1e6e39e4b6011fc184b2f3a4736a3"
+      "sha256": "6091a31afc4600d6eabe58d6c06b096a151d0b0aa49a94ffb2077230650d69a6"
     },
     {
       "path": "cmd/sema-app/remote_deploy.go",
@@ -682,12 +682,27 @@
     {
       "path": "infra/localstack/remote_build.py",
       "claim": "Opt-in frozen hosted weighted/fault/recovery/useful-output row with actual RUN and cleanup guards",
-      "sha256": "d2365bb5fa6ca509081564e61df40a81789164f067099dff177ddc595917706b"
+      "sha256": "1732ec3fc19c23e46f38b9cb4e8ce55539a2073ef85ebde1d7db71cda999fa7f"
     },
     {
       "path": "infra/terraform/modules/remote-build-network/main.tf",
       "claim": "Independent bounded private build-network recipe; mock tested only, never applied",
       "sha256": "d8e9337ae8705aae87c8f1d85b260892332012fb2954dbd9045aa6b7e0d10b39"
+    },
+    {
+      "path": "docs/verification/plan29-bake-gpu-preparation-20261210.md",
+      "claim": "Offline AMI and separate hosted GPU preparation; full Python1343/7 skipped and actual Packer validate only; no paid launch or real bake inputs frozen",
+      "sha256": "0b4f067f748e278d8c48c3cb8d7059cd9ea9386fa6522f33fb55761af8560397"
+    },
+    {
+      "path": "infra/validation/remote_build_prepare.py",
+      "claim": "Deterministic allowlisted offline immutable bake packs, kernel/package pins, held Packer template and drift verification",
+      "sha256": "494397d7071c0d02a0c8ee7a628d5f6e5ba7e109277cba6d41b176e61800ef28"
+    },
+    {
+      "path": "infra/localstack/staging_target.py",
+      "claim": "Hosted target with explicit private image/root-snapshot ingredient readback; real provider evidence remains unrun",
+      "sha256": "730320b41c24749ceed7e4ce7ef58d82423bf3770a685770ce7851b072c489c0"
     }
   ]
 }

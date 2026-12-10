@@ -1039,6 +1039,80 @@ class StagingTarget:
         self.runner.ssm(self.instance("api"), "python3 -c " + shlex.quote(code), timeout=15)
         return {"target": controls["private_probe_url"], "reachable_from": "trusted API host"}
 
+    def verify_build_image(self, controls, manifest):
+        """Read the exact private AMI and every attached snapshot before source admission."""
+        images = (
+            self.runner.aws("ec2", "describe-images", "--image-ids", controls["image"]).get(
+                "Images"
+            )
+            or []
+        )
+        if len(images) != 1:
+            raise ValueError("build image readback lacks one exact image")
+        image = images[0]
+        tags = {t["Key"]: t["Value"] for t in image.get("Tags", [])}
+        expected = {
+            "ImageId": controls["image"],
+            "OwnerId": controls["account"],
+            "State": "available",
+            "Architecture": "x86_64",
+            "VirtualizationType": "hvm",
+            "RootDeviceType": "ebs",
+            "RootDeviceName": manifest["root_device"],
+            "Public": False,
+        }
+        if any(image.get(k) != v for k, v in expected.items()) or tags.get(
+            "semaphore:build-manifest-sha256"
+        ) != controls["ami_manifest_sha256"].removeprefix("sha256:"):
+            raise ValueError("build image identity, ingredients or private runtime shape differs")
+        permissions = self.runner.aws(
+            "ec2",
+            "describe-image-attribute",
+            "--image-id",
+            controls["image"],
+            "--attribute",
+            "launchPermission",
+        )
+        if (
+            permissions.get("ImageId") != controls["image"]
+            or permissions.get("LaunchPermissions") != []
+        ):
+            raise ValueError("build image has missing or externally shared launch permissions")
+        mappings = image.get("BlockDeviceMappings") or []
+        if len(mappings) != 1 or mappings[0].get("DeviceName") != manifest["root_device"]:
+            raise ValueError("build image must have one bounded EBS root mapping")
+        root = mappings[0].get("Ebs") or {}
+        if (
+            root.get("Encrypted") is not True
+            or root.get("VolumeSize") != 40
+            or root.get("DeleteOnTermination") is not True
+            or not re.fullmatch(r"snap-[0-9a-f]{8,17}", root.get("SnapshotId", ""))
+        ):
+            raise ValueError("build image root is not encrypted, disposable and bounded")
+        snapshots = (
+            self.runner.aws("ec2", "describe-snapshots", "--snapshot-ids", root["SnapshotId"]).get(
+                "Snapshots"
+            )
+            or []
+        )
+        if len(snapshots) != 1 or any(
+            snapshots[0].get(k) != v
+            for k, v in {
+                "SnapshotId": root["SnapshotId"],
+                "OwnerId": controls["account"],
+                "State": "completed",
+                "Encrypted": True,
+                "VolumeSize": 40,
+            }.items()
+        ):
+            raise ValueError("build image snapshot identity/encryption readback differs")
+        return {
+            "image": image,
+            "permissions": permissions,
+            "snapshots": snapshots,
+            "qualification": "ingredients checked; actual RUN/boot evidence required",
+        }
+
     def verify_build_network(self, controls):
         """Prove the independent SG boundary; a guest firewall alone cannot qualify it."""
         rules, token, seen = [], "", set()

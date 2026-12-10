@@ -9,11 +9,12 @@ import shlex
 import shutil
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import target as caps
 
 
-def validate_controls(plan):
+def validate_controls(plan, *, gpu=False):
     """Refuse an unfrozen or unbounded build cohort before any hosted operation."""
     controls = plan.get("plan29_remote_build")
     required = {
@@ -101,14 +102,96 @@ def validate_controls(plan):
     timeout = controls["timeout_s"]
     if type(timeout) is not int or not 300 <= timeout <= 1800:
         raise ValueError("remote build timeout must be 300-1800 seconds")
-    if plan.get("max_wall_clock_s", 0) < 4 * timeout + 600:
+    required_time = timeout + 3600 if gpu else 4 * timeout + 600
+    if plan.get("max_wall_clock_s", 0) < required_time:
         raise ValueError(
-            "remote build qualification needs four attempt allowances and cleanup time"
+            "remote GPU delivery needs one build and 3600s boot/load/release allowance"
+            if gpu
+            else "remote build qualification needs four attempt allowances and cleanup time"
         )
     return controls
 
 
-def dockerfile(controls, mode):
+def validate_image_controls(plan, *, gpu=False):
+    """Bind the baked ingredients to the service, and refuse stale local recipes."""
+    from remote_build_prepare import ROOT, encoded, sha, validate_manifest
+
+    controls = validate_controls(plan, gpu=gpu)
+    manifest = validate_manifest(plan.get("plan29_build_ami_manifest"))
+    if "sha256:" + sha(encoded(manifest)) != controls["ami_manifest_sha256"]:
+        raise ValueError("build AMI manifest differs from the frozen service pin")
+    if any(manifest[k] != controls[k] for k in ("account", "region", "transfer_ipv4")):
+        raise ValueError("build AMI ingredients differ from the frozen pool")
+    for name, expected in manifest["recipe"].items():
+        if sha((ROOT / "infra/build-ami" / name).read_bytes()) != expected:
+            raise ValueError("build AMI recipe changed; prepare and bake a new image")
+    return manifest
+
+
+def validate_gpu_controls(plan, assets=None):
+    """Use the existing real-model fixture/device gate, with no CPU fallback."""
+    from gpu_workers import r7_requirement
+    from llm_fixture import COMMAND, ENV
+
+    controls = plan.get("plan29_remote_build_gpu")
+    if not isinstance(controls, dict) or set(controls) != {
+        "base_image",
+        "fixture_spec_sha256",
+        "model_manifest_sha256",
+    }:
+        raise ValueError("remote GPU delivery requires frozen base, fixture and model pins")
+    if not re.fullmatch(
+        r"docker.io/vllm/vllm-openai@sha256:[0-9a-f]{64}", str(controls["base_image"])
+    ):
+        raise ValueError("remote GPU delivery requires the pinned public vLLM fixture base")
+    if any(
+        not re.fullmatch(r"[0-9a-f]{64}", str(controls[k]))
+        for k in ("fixture_spec_sha256", "model_manifest_sha256")
+    ):
+        raise ValueError("remote GPU fixture inputs require exact SHA-256 pins")
+    if reason := r7_requirement(plan.get("inputs", {})):
+        raise ValueError(reason)
+    if assets is not None:
+        fixture = plan.get("fixtures", {}).get("http_llm", {})
+        spec_path = assets / fixture.get("spec", "http_llm-spec.json")
+        model_path = assets / "model-manifest.json"
+        for path, key in (
+            (spec_path, "fixture_spec_sha256"),
+            (model_path, "model_manifest_sha256"),
+        ):
+            if (
+                hashlib.sha256(path.read_bytes()).hexdigest() != controls[key]
+                or plan.get("artifacts", {}).get(str(path.relative_to(assets))) != controls[key]
+            ):
+                raise ValueError("remote GPU fixture differs from frozen artifact pins")
+        models = json.loads(model_path.read_bytes())["models"]
+        spec = json.loads(spec_path.read_bytes())
+        gpu = plan["inputs"]["nebius"]["gpu"]
+        if (
+            models["http_llm"]["image"] != controls["base_image"]
+            or spec.get("gpu") != gpu
+            or spec.get("protocol") != "http_stream"
+            or spec.get("command") != COMMAND
+            or spec.get("env") != ENV
+            or not spec.get("artifacts", {}).get("files")
+        ):
+            raise ValueError("remote GPU fixture base/device/weights/transport differs")
+        source = assets / fixture.get("artifact_source", "bundles/http_llm")
+        for row in spec["artifacts"]["files"]:
+            path = source / row["path"]
+            if (
+                path.is_symlink()
+                or not path.resolve().is_relative_to(source.resolve())
+                or path.stat().st_size != row["size"]
+            ):
+                raise ValueError("remote GPU weights differ from the frozen manifest")
+            with path.open("rb") as stream:
+                if "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() != row["sha256"]:
+                    raise ValueError("remote GPU weights differ from the frozen manifest")
+    return controls
+
+
+def dockerfile(controls, mode, *, python="python"):
     """Run real denial probes inside the untrusted build, then a bounded selected fault."""
     from urllib.parse import urlsplit
 
@@ -137,7 +220,7 @@ def dockerfile(controls, mode):
     }[mode]
     return (
         f"FROM {controls['base_image']}\n"
-        f"RUN python -c {shlex.quote('exec(' + repr(probe) + ')')}\n"
+        f"RUN {python} -c {shlex.quote('exec(' + repr(probe) + ')')}\n"
         f"RUN printf 'sema-build-{mode}\\n'; {action}\n"
     )
 
@@ -149,11 +232,13 @@ def ran_marker(raw, marker):
     )
 
 
-def run_remote_build(run):
+def run_remote_build(run, *, gpu=False):
     """Exercise real build, disconnect, failure, cancellation and worker-loss paths."""
     from workloads import first_prepared_reply, prepared_content_check
 
-    controls = validate_controls(run.stack.runner.plan)
+    controls = validate_controls(run.stack.runner.plan, gpu=gpu)
+    image_manifest = validate_image_controls(run.stack.runner.plan, gpu=gpu)
+    gpu_controls = validate_gpu_controls(run.stack.runner.plan, run.stack.assets) if gpu else None
     if not hasattr(run.stack, "build_inventory"):
         raise caps.Unsupported("target lacks scoped build guest inventory/fault support")
     service = json.loads(run.stack.cli("deploy-operation", "service", "--org", run.org))["data"]
@@ -164,9 +249,16 @@ def run_remote_build(run):
     if any(service.get(k) != value for k, value in expected.items()):
         raise ValueError("live automatic build service differs from the frozen paid inputs")
     evidence = run.outcome["steps"]["remote_build"] = {"service": service, "cases": []}
+    evidence["image"] = run.stack.verify_build_image(controls, image_manifest)
     evidence["network"] = run.stack.verify_build_network(controls)
     timeout = controls["timeout_s"]
-    fixture = json.loads((run.stack.assets / "websocket-spec.json").read_text())
+    if gpu:
+        from workloads import fixture_spec_path
+
+        run.kind, run.fixture = "http_stream", "http_llm"
+        fixture = json.loads(fixture_spec_path(run.stack, "http_llm").read_bytes())
+    else:
+        fixture = json.loads((run.stack.assets / "websocket-spec.json").read_text())
     manifest = fixture.get("artifacts")
     if not manifest or not manifest.get("files"):
         raise ValueError("remote build qualification requires the pinned uploaded-weight fixture")
@@ -174,7 +266,7 @@ def run_remote_build(run):
         f["size"] for f in manifest["files"]
     ):
         raise ValueError("live managed weight preparation cannot admit the frozen fixture")
-    if fixture.get("gpu", {}).get("count", 0) != 0:
+    if not gpu and fixture.get("gpu", {}).get("count", 0) != 0:
         raise ValueError("remote build qualification requires the CPU fixture")
     fixture.update(recycle="reuse", scaling={"min_warm": 1, "max_replicas": 1})
     run.begin()
@@ -244,23 +336,30 @@ def run_remote_build(run):
             if len(page) < 16:
                 return b"".join(chunks)
 
-    for mode in ("success", "failure", "cancel", "worker-loss"):
+    for mode in ("success",) if gpu else ("success", "failure", "cancel", "worker-loss"):
         project = run.dir / mode
         project.mkdir()
         app = run.app if mode == "success" else f"{run.app[:18]}-{mode.replace('-', '')}"
         spec = {**fixture, "name": app}
         if mode == "success":
-            if spec.get("command", [])[:3] != ["python", "-u", "-c"]:
+            if not gpu and spec.get("command", [])[:3] != ["python", "-u", "-c"]:
                 raise ValueError("remote build weight probe requires the frozen Python fixture")
-            spec["command"] = [
-                *spec["command"][:3],
-                prepared_content_check(manifest) + spec["command"][3],
-            ]
-            shutil.copytree(run.stack.assets / "bundle", project / "weights")
+            if not gpu:
+                spec["command"] = [
+                    *spec["command"][:3],
+                    prepared_content_check(manifest) + spec["command"][3],
+                ]
+            source_weights = run.stack.assets / (
+                run.stack.runner.plan["fixtures"]["http_llm"]["artifact_source"]
+                if gpu
+                else "bundle"
+            )
+            shutil.copytree(source_weights, project / "weights")
         else:
             spec.pop("artifacts", None)
         (project / "app.json").write_text(json.dumps(spec))
-        source = dockerfile(controls, mode)
+        build_controls = {**controls, **({"base_image": gpu_controls["base_image"]} if gpu else {})}
+        source = dockerfile(build_controls, mode, python="python3" if gpu else "python")
         (project / "Dockerfile").write_text(source)
         started = datetime.now(UTC)
         case = {"mode": mode, "dockerfile_sha256": hashlib.sha256(source.encode()).hexdigest()}
@@ -386,7 +485,11 @@ def run_remote_build(run):
                     "--scopes",
                     scope,
                 )["token"]
-            case["reply"] = first_prepared_reply(run, "remote-built-useful", started)
+            case["reply"] = (
+                gpu_reply(run, started)
+                if gpu
+                else first_prepared_reply(run, "remote-built-useful", started)
+            )
             # A service key in another organization must not read output or
             # cancel the original operation, even when the human owns both orgs.
             foreign = run.suite.extra_organization("build-foreign")
@@ -432,3 +535,62 @@ def run_remote_build(run):
 
 
 run_remote_build.needs = frozenset({caps.KILL_WORKER})
+
+
+def gpu_reply(run, started):
+    """Join a fresh real-device sample, 128 generated events and exact usage settlement."""
+    from gpu_workers import LLM_MAX_TOKENS, base_evidence, judge, llm_probe, reader_for, snapshot
+
+    reader = reader_for(run)
+    sample = snapshot(run, reader, after=time.time())
+    evidence = base_evidence(run, sample)
+    # The existing GPU-01 predicate checks the profile, physical device and catalog placement.
+    if (
+        evidence.get("environment") != "real GPU"
+        or not judge({**evidence, "reconciled": True})["GPU-01"]["pass"]
+    ):
+        raise ValueError("remote built model lacks a matching real GPU observation")
+    path = Path(
+        run.load(
+            "remote-built-model",
+            sessions=1,
+            concurrency=1,
+            session_seconds=60,
+            dial_timeout_s=120,
+            probe=llm_probe(),
+        )
+    )
+    report = json.loads(path.read_bytes())
+    sessions, usage = report.get("sessions") or [], report.get("usage") or {}
+    if (
+        len(sessions) != 1
+        or sessions[0].get("outcome") != "ok"
+        or sessions[0].get("attempt") != 1
+        or not sessions[0].get("session_id")
+        or (sessions[0].get("timing") or {}).get("stream_events") != LLM_MAX_TOKENS
+        or usage.get("clean") is not True
+        or usage.get("matched") != 1
+    ):
+        raise ValueError("remote built model lacks generated output with exact metered usage")
+    useful = datetime.fromisoformat(sessions[0]["first_media_at"])
+    if useful <= started:
+        raise ValueError("remote built model output predates deployment")
+    after = snapshot(run, reader, after=time.time())
+    if (after["worker"], after["generation"]) != (sample["worker"], sample["generation"]):
+        raise ValueError("remote built model moved workers during its useful-output probe")
+    return {
+        "gpu": evidence,
+        "gpu_after": after,
+        "session": sessions[0],
+        "usage": usage,
+        "report_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "invocation_to_useful_s": (useful - started).total_seconds(),
+    }
+
+
+def run_remote_build_gpu(run):
+    """A separate opt-in real-model delivery row; CPU faults cannot qualify this path."""
+    run_remote_build(run, gpu=True)
+
+
+run_remote_build_gpu.needs = frozenset({caps.KILL_WORKER})

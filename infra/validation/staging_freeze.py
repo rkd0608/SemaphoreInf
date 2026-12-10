@@ -191,6 +191,8 @@ def freeze(
             "staging_evidence.py",
             "staging_nebius.py",
             "staging_database.py",
+            "remote_build_prepare.py",
+            "llm_fixture.py",
             "r7_authorization.py",
             "ec2_run.py",
         )
@@ -322,10 +324,16 @@ def freeze(
     if "plan29_remote_build" in config:
         if not suite:
             raise ValueError("remote build controls require a suite packet")
-        from remote_build import validate_controls as validate_build_controls
+        from remote_build import validate_gpu_controls, validate_image_controls
 
         plan["plan29_remote_build"] = dict(config["plan29_remote_build"])
-        validate_build_controls(plan)
+        plan["plan29_build_ami_manifest"] = config.get("plan29_build_ami_manifest")
+        validate_image_controls(plan, gpu="plan29_remote_build_gpu" in config)
+        if "plan29_remote_build_gpu" in config:
+            plan["plan29_remote_build_gpu"] = dict(config["plan29_remote_build_gpu"])
+            validate_gpu_controls(plan, assets)
+    elif "plan29_remote_build_gpu" in config:
+        raise ValueError("remote GPU delivery requires the frozen build service and AMI")
     if capacity_experiment is not None:
         if not suite:
             raise ValueError("Capacity controls require a suite packet")

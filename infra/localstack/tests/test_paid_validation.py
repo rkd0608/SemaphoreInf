@@ -21,6 +21,10 @@ def test_all_m0_rows_and_existing_delivery_dispatch_are_indexed():
     assert index["groups"]["delivery-copy-reuse"]["selector"] == "pre-m0-copy-reuse"
     assert index["groups"]["remote-build"]["selector"] == "pre-m0-remote-builds"
     assert index["groups"]["remote-build"]["execution_status"] == "not_run"
+    assert index["groups"]["remote-build-gpu"]["workloads"] == ["remote-build-gpu"]
+    bake = index["held_preparation"]["remote-build-ami"]
+    assert bake["execution_status"] == "not_run"
+    assert bake["followed_by"] == ["remote-build", "remote-build-gpu"]
     assert index["gated_validation"]["p27-private-worker"]["status"] == "blocked_on_prerequisites"
     assert all(g["qualification_status"] == "unverified" for g in index["groups"].values())
 

@@ -3,6 +3,10 @@
 2026-12-10 ET. Implementation and local evidence; no paid resource started, AMI baked,
 cloud image published or hosted qualification claimed in this work.
 
+The subsequent [AMI bake and GPU preparation](plan29-bake-gpu-preparation-20261210.md) adds
+offline pinned bake packs, mandatory image-ingredient/readback checks and the separate
+`pre-m0-remote-build-gpu` real-model row. Neither hosted row nor the bake has run.
+
 ## Customer path
 
 `sema-app deploy --remote-build` captures source, uploads the immutable archive, and waits on
