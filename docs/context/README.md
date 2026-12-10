@@ -1,5 +1,19 @@
 # Shared project memory
 
+**Paid validation wiring, 2026-12-10 ET.** The offline `paid_validation.py` index joins
+existing M0 rows, Plan 28 windows and the native copy-reuse companion, retaining blocked
+hardening/D4/cost/SDK/human proofs. No paid run. [Mapping](../verification/paid-validation-wiring-20261210.md).
+
+**Plan 27 hardening preparation, 2026-12-10 ET.** [Proposal and dependency matrix](../verification/plan27-hardening-preparation-20261210.md)
+separate trusted-host metadata/registry dependencies from container isolation. Live inventory
+needs fresh Nebius sign-in; no live changes. Historical permission removals were not reverified.
+
+**Plan 28 copy-reuse companion, 2026-12-10 ET.** `delivery-copy-reuse` is an opt-in bounded
+CPU copy-placement workload using existing suspend/resume and copy-read APIs. It requires
+distinct allocations, confirmed intermediate release, the same exact copy and revision/image,
+and two metered replies. Python 1277 passed/7 skipped; simulated proof only. GPU-only M0 refuses
+this fixture. [Controls and open hosted gate](../verification/plan28-copy-reuse-20261210.md).
+
 **Plan 28 upload evidence, 2026-12-08 ET.** The private delivery companion measures actual
 CLI PUT payload/acknowledgements, retains failure receipts and rehashes them in closeout.
 Locally verified: Python 1270 passed/7 skipped, CLI race/vet and real PostgreSQL upload report.

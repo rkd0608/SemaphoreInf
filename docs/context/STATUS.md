@@ -1,5 +1,25 @@
 # Implementation and evidence snapshot
 
+**Paid validation integration, 2026-12-10 ET.** Existing native rows and dispatch windows
+now feed one offline index with topology/evidence requirements and missing/skipped/failed
+outcomes. `pre-m0-copy-reuse` selects the bounded CPU companion. Public/private delivery stays
+in the CPU product window with its source allowlist. Hardening/D4/cost/SDK/human gates remain
+explicit, and native completion never becomes qualification automatically. No paid launch.
+[Mapping](../verification/paid-validation-wiring-20261210.md).
+
+**Plan 27 preparation, 2026-12-10 ET.** Scoped worker/controller permission proposal and
+host/container dependency matrix prepared. Fresh membership read failed at interactive Nebius
+authentication timeout; no current-state inventory claim or IAM/network change. Historical
+December 1 removals remain historical; worker editor membership and controller project admin
+need fresh reads and exact scoped replacements. Existing policy/profile regression: 25 passed.
+[Preparation and open gates](../verification/plan27-hardening-preparation-20261210.md).
+
+**Plan 28 fresh-worker copy preparation, 2026-12-10 ET.** The opt-in CPU companion is built
+and simulated locally (1277 Python checks passed, 7 skipped). Explicit frozen placement/time
+controls, distinct workers, positive intermediate cleanup, exact retained copy/image and usage
+are required; M0/default schedules are unchanged. No real worker/provider proof yet.
+[Evidence](../verification/plan28-copy-reuse-20261210.md).
+
 **Plan 28 private delivery measurement, 2026-12-08 ET.** CLI upload receipts and harness
 checks now distinguish acknowledged and unconfirmed PUT payloads, check zero transfer on
 unchanged input and changed-file-only transfer, and retain hashes for native closeout.

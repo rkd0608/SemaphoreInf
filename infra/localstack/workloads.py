@@ -24,6 +24,7 @@ from pathlib import Path
 
 import target as caps
 from concurrency import CONCURRENCY_WORKLOADS
+from delivery_copy import run_copy_reuse
 from gpu_workers import GPU_WORKLOADS
 from multicloud import MULTICLOUD_WORKLOADS
 from mvp_data import MVP_WORKLOADS
@@ -2686,6 +2687,7 @@ WORKLOADS = {
     "release-canary-next": release_canary,
     "cold-start": cold_start,
     "prepared-delivery": private_prepared_delivery,
+    "delivery-copy-reuse": run_copy_reuse,
     "public-prepared-delivery": public_prepared_delivery,
     "ramp": ramp,
     "burst": burst,

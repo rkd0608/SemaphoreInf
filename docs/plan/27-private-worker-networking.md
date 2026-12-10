@@ -2,6 +2,11 @@
 
 ## Completion status
 
+**2026-12-10 preparation:** [scoped IAM/egress proposal and dependency matrix](../verification/plan27-hardening-preparation-20261210.md).
+Historical removals are kept separate from unverified current state. Fresh live inventory is
+blocked on Nebius sign-in; no live changes or paid run. The trusted host needs metadata for
+image-pull identity/enrollment while customer containers must remain isolated from it.
+
 - [ ] Implementation Done
 - [ ] Environment Testing Done
 

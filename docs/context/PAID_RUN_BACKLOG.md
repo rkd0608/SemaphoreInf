@@ -1,5 +1,12 @@
 # Paid-run backlog
 
+**Unified wiring, 2026-12-10:** generate the offline index with
+`infra/validation/.venv/bin/python infra/localstack/paid_validation.py --out /tmp/sema-paid-validation-index.json`.
+It uses the existing M0 rows/Plan 28 windows, includes the `pre-m0-copy-reuse` companion,
+and preserves explicit hardening, D4, cost, SDK/media and human prerequisites.
+[Execution mapping and result indexing](../verification/paid-validation-wiring-20261210.md).
+It never launches resources and does not claim every plan is built or every gate is ready.
+
 The user decided on 2026-12-06 to keep development local and collect every run that needs
 paid AWS, GPUs or paid API calls here, so they run together in one approved campaign. Nothing
 here is approved: each run still needs a fresh, exact cost approval, a frozen packet and a
@@ -41,6 +48,11 @@ Admission rewrites, checkpoint research, capacity fallback and default tuning aw
 | 16 | One scripted smoke per Python provider, separate from the person-driven demo: `sf.models.anthropic` chat with a tool call, Deepgram transcription of `sdk/target/models/speech.wav`, and OpenAI, ElevenLabs and Cartesia speech, each checking format, cancellation and that no key appears in errors | Each provider's key in `~/.sema-bench.env` |
 
 ## Older paid items still open
+
+The Plan 28 delivery companion now includes an opt-in `delivery-copy-reuse` workload, requiring
+its own frozen CPU Nebius copy-placement profile and lifecycle allowances. It cannot use the
+GPU-only M0 fixture path. [Configuration and local boundary](../verification/plan28-copy-reuse-20261210.md).
+Its simulated checks do not close hosted fresh-worker reuse.
 
 | # | Run | Source |
 |---|---|---|

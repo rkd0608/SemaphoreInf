@@ -32,6 +32,10 @@ a new master runner or second top-level pilot is unnecessary.
 
 ## Evidence and acceptance
 
+**2026-12-10:** the bounded `delivery-copy-reuse` companion is now implemented and simulated
+locally. Its explicit CPU copy placement is separate from GPU-only M0; no default row changes.
+[Controls, checks and remaining hosted proof](../verification/plan28-copy-reuse-20261210.md).
+
 This table corrects the supplied inventory: Plan 28 D2 and part of D3/retention already have
 local implementations. See [D2 and D3 status](28-deployment-recycle-economics.md#d2--one-verified-store-for-both-source-paths),
 [ADR-122](../adr/0122-public-artifact-import.md),

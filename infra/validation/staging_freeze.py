@@ -311,6 +311,10 @@ def freeze(
     }
     if m0:
         plan["plan31_m0"] = True
+    if "plan28_copy_reuse" in config:
+        if not suite:
+            raise ValueError("copy reuse controls require a suite packet")
+        plan["plan28_copy_reuse"] = dict(config["plan28_copy_reuse"])
     if capacity_experiment is not None:
         if not suite:
             raise ValueError("Capacity controls require a suite packet")

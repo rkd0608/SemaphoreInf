@@ -138,6 +138,7 @@ M0_ROWS = {
 
 # Named run-matrix rows (docs/plan/22-real-environment-run-matrix.md).
 ROWS = {
+    "pre-m0-copy-reuse": ["delivery-copy-reuse"],
     "release-canary": ["release-canary-first", "release-canary-next"],
     "r2": ["tenants", "team", *FAULTS[:3], "console"],
     "r3": R3,
@@ -320,6 +321,17 @@ def main():
     unknown = [n for n in names if n not in WORKLOADS]
     if unknown:
         parser.error(f"unknown workloads {unknown}")
+    if "delivery-copy-reuse" in names:
+        from delivery_copy import validate_controls
+
+        try:
+            validate_controls(plan)
+        except ValueError as error:
+            parser.error(str(error))
+        if "infra/localstack/delivery_copy.py" not in plan.get("sources", {}):
+            parser.error("copy reuse requires its companion source pinned in the frozen packet")
+        if (args.run or args.attach) and not args.keep:
+            parser.error("delivery-copy-reuse requires --keep; stack teardown is explicit")
     if not args.teardown_only:
         try:
             validate_measurement_selection(
