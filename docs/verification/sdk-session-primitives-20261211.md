@@ -85,3 +85,35 @@ SQL server skip, browser43, Node17, version/tag check and full cargo-deny policy
 record comparison confirms only eight workspace package versions and the four Serde/JSON
 records changed. All existing SDK runtime feature/boundary tests remain unchanged and pass.
 No0.1.1 tag or registry result is inferred from these local checks.
+
+## Published and independently installed from PyPI
+
+**Published0.1.1, 2026-12-11 21:01:55 UTC.**
+[PyPI package](https://pypi.org/project/semafore/0.1.1/),
+[GitHub release](https://github.com/semafore-inc/semafore-sdk/releases/tag/v0.1.1),
+[successful release workflow](https://github.com/semafore-inc/semafore-sdk/actions/runs/48870914671).
+Platform source`76f63957af7e002b6a06b59c0dddbfdf1eb333aa`; SDK-only source
+`a12c1189a4e70beb4b0ff3a73acf51cef2294bc5`; SDK tree
+`b37f83e9474a063c4afcd7befda42132fe0137fa`. The tag/source remained immutable.
+
+All required CI, five Python wheel native installation/conformance checks, sdist and five runtime
+kernels passed. One macOS ARM kernel job was cancelled before runner assignment (`runner_id:0`,
+no steps) with GitHub's explicit hosted-runner-capacity annotation; retrying only that job and its
+dependents on the same source succeeded. No source/check/tag change or gate bypass was used.
+The user's explicit approval was applied through the existing `pypi` and `github` reviewer gates
+only after required checks succeeded. PyPI/GitHub jobs completed successfully; npm/crates jobs
+were skipped as selected. All four required-reviewer protections/tag policies remain configured.
+
+A **fresh pip installation from the public PyPI index** (not a local/editable/GitHub wheel) then
+passed20 conformance transcripts and two native loopback sessions with synthetic chat/speech
+providers. Sessions had distinct IDs; chat/speech matched native session/generation/output IDs;
+explicit app events negotiated/delivered. No real model/GPU/hosted inference was exercised.
+The installed macOS ARM wheel's SHA-256 matches the exact GitHub release checksum:
+`df359608a141abcca8776356ec580ba4f6209a102aa4389d0432917c3bceaf64`.
+
+Install the Python distribution with `python -m pip install semafore==0.1.1` and import
+`semafore`. The SDK repository is public; npm/crates were not published. The coordinating
+application chat owns installing/repinning its application and browser assets; no application
+checkout was edited here. Credential-free terminal/pip receipts are in the existing temporary
+candidate directory, including `v0.1.1-final-run.json`, `published-wheel-verification.json`,
+`v0.1.1-github-release.json` and `github-assets/SHA256SUMS`.

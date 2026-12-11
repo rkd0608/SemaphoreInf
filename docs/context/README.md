@@ -1,5 +1,16 @@
 # Shared project memory
 
+**SDK published on PyPI, 2026-12-11 ET.** `semafore==0.1.1` is public, with opt-in bounded app
+events, native provider session/output context and microphone loss/abort cleanup. All release
+CI/platform checks passed; a fresh pip install passed20 conformance transcripts and two native
+synthetic sessions. SDK source`a12c118`, tree`b37f83e`; npm/crates remain unpublished.
+[Release and verification](../verification/sdk-session-primitives-20261211.md).
+
+**GPU launch held for AWS H100 approval, 2026-12-10 ET.** User-authorized Stockholm P-family
+quota increase0→16 submitted and verified `CASE_OPENED`, support case `179695709500678`.
+No paid resources started. Engineering resumed at the user's request; no automatic quota polling.
+[Request and exact resume work](../verification/aws-h100-quota-20261210.md).
+
 **Deployment route blocked, 2026-12-10 ET.** The user authorized the stack, then reported
 Nebius account suspension. AWS access is restored, but P-family quota is 0 in Stockholm and
 three checked US regions. The existing EC2 H100 path also needs a verified worker image.
