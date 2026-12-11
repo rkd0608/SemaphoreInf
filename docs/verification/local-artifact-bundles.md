@@ -1,5 +1,9 @@
 # Revision-bound artifacts on the local Docker worker
 
+Later contract update (2026-12-10 ET): the bundle cap is now 32 GiB. The evidence
+below used the historical 8 GiB cap; it does not prove full-size delivery. See
+[the updated bounds and verification](artifact-limit-20261210.md).
+
 For network upload, status and deployment reuse, see the [local artifact CLI](local-artifact-upload.md).
 
 An organization deployment can declare a bundle in the app spec. For example, this manifest

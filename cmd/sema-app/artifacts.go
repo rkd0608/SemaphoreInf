@@ -154,7 +154,7 @@ func (api artifactClient) request(ctx context.Context, method, path string, body
 	const maxReply = 256 << 10
 	limit := int64(maxReply)
 	if path == "/input" || path == "/artifacts" {
-		limit = 4 << 20
+		limit = appartifact.ArtifactGrantJSONLimit
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var envelope struct {
@@ -531,11 +531,11 @@ func (api artifactClient) materialize(ctx context.Context, store *appartifact.Lo
 }
 
 func readObjectGrants(input io.Reader) ([]appartifact.ObjectGrant, error) {
-	const limit = 2 << 20
+	const limit = appartifact.ArtifactGrantJSONLimit
 	raw, err := io.ReadAll(io.LimitReader(input, limit+1))
 	var grants []appartifact.ObjectGrant
 	if err != nil || len(raw) > limit || json.Unmarshal(raw, &grants) != nil {
-		return nil, errors.New("read an artifact grant array of up to 2 MiB from stdin")
+		return nil, errors.New("read an artifact grant array of up to 32 MiB from stdin")
 	}
 	return grants, nil
 }

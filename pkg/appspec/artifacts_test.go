@@ -1,10 +1,39 @@
 package appspec
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestArtifactManifestByteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sizes []int64
+		valid bool
+	}{
+		{"former-limit-plus-one", []int64{(8 << 30) + 1}, true},
+		{"reality-quest-total", []int64{17_545_914_364}, true},
+		{"single-file-boundary", []int64{32 << 30}, true},
+		{"aggregate-boundary", []int64{16 << 30, 16 << 30, 0}, true},
+		{"single-file-over", []int64{(32 << 30) + 1}, false},
+		{"aggregate-over", []int64{16 << 30, (16 << 30) + 1}, false},
+		{"negative", []int64{-1}, false},
+		{"overflow", []int64{1, math.MaxInt64}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := ArtifactManifest{MountPath: ArtifactMountRoot}
+			for i, size := range tc.sizes {
+				m.Files = append(m.Files, ArtifactFile{Path: strings.Repeat("a", i+1), Size: size, SHA256: "sha256:" + strings.Repeat("0", 64)})
+			}
+			_, err := m.Digest()
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v: %v", tc.valid, err)
+			}
+		})
+	}
+}
 
 func TestArtifactManifestBindsCanonicalSpecAndRejectsUnsafePaths(t *testing.T) {
 	spec, err := Load("../../apps/examples/echo.json")

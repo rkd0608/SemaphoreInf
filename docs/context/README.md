@@ -1,5 +1,23 @@
 # Shared project memory
 
+**Deployment route blocked, 2026-12-10 ET.** The user authorized the stack, then reported
+Nebius account suspension. AWS access is restored, but P-family quota is 0 in Stockholm and
+three checked US regions. The existing EC2 H100 path also needs a verified worker image.
+Paid stack creation is held pending a viable reviewed GPU route; no teardown.
+[Current readback and choices](../verification/reality-quest-hosted-proposal-20261210.md#latest-deployment-authorization-and-provider-blocker-2026-12-10-et).
+
+**Reality Quest hosted proposal, 2026-12-10 ET.** Reuse the AWS Stockholm IaC/runbooks to bootstrap
+a new control plane (none is currently deployed), then deploy the customer app through Semafore onto one Nebius Finland H100.
+API/console DNS lookups fail; AWS inventory is blocked by an expired session and the Nebius
+capacity read returned no receipt. No infrastructure deployed.
+[Topology, source gaps and exact prerequisites](../verification/reality-quest-hosted-proposal-20261210.md).
+
+**Artifact bundle limit, 2026-12-10 ET.** The selected Reality Quest 17,545,914,364-byte manifest
+now validates with the rebuilt CLI. The 32 GiB cap, bounded upload pagination and 64 GiB pending-import
+allowance passed local race tests (75 passed, 2 optional MinIO skips) and vet. Hosted caps, storage
+and transfer deadlines remain explicit; no real full-model delivery or GPU proof.
+[Contract and evidence](../verification/artifact-limit-20261210.md).
+
 **Remote-build AMI/GPU preparation, 2026-12-10 ET.** Offline pinned bake packs and a separate
 real-model GPU paid row are wired. Python 1,343 passed/7 skipped and Packer local validation
 passed; no AMI baked, real input inventory frozen or hosted/GPU row run.

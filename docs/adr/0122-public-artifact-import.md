@@ -101,3 +101,11 @@ A separate maintenance goroutine avoids occupying the preparation slot. It is en
 with public imports, scans one 64-key source-bucket page per hour, prunes bounded job
 batches and has a two-minute context. Both API background loops are joined on shutdown.
 [Implementation and pending rehearsal](../verification/plan28-retention-20261129.md).
+
+## Bundle limit update, 2026-12-10 ET
+
+The observed Reality Quest bundle exceeds both the former 8 GiB manifest limit and
+16 GiB pending-import allowance. The manifest now permits 32 GiB, with 64 GiB of
+outstanding import work per organization (four-job count unchanged). This preserves
+two maximum-size reservations. Exact byte verification, lease/deadline fencing and
+scratch headroom remain required. [Contract and local evidence](../verification/artifact-limit-20261210.md).

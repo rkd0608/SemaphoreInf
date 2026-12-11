@@ -52,7 +52,7 @@ func (s *ObjectStore) ImportPublic(ctx context.Context, org, app string, input a
 	if _, err := s.writeUploadManifest(ctx, org, app, manifest); err != nil {
 		return "", report, err
 	}
-	// Only one file is staged at a time. The manifest bounds it to at most 8 GiB.
+	// Only one file is staged at a time, bounded by appspec.MaxArtifactBytes.
 	// Job-level admission must reserve this scratch capacity before invoking us.
 	scratch, err := os.MkdirTemp("", "sema-public-import-")
 	if err != nil {

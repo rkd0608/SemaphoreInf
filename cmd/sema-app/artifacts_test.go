@@ -248,3 +248,49 @@ func TestPgArtifactCLIResumesAndStagesVerifiedBundle(t *testing.T) {
 		t.Fatalf("staged artifact %q, want %q: %v", got, id, err)
 	}
 }
+
+func TestLargeArtifactGrantsReadFromStdinAndPreparationAPI(t *testing.T) {
+	// The maximum bundle needs 2048 parts for one file. Supported long version
+	// identifiers make its grant metadata exceed both former CLI input limits.
+	grants := []appartifact.ObjectGrant{{Parts: make([]appartifact.ObjectGrant, 2048)}}
+	for i := range grants[0].Parts {
+		grants[0].Parts[i] = appartifact.ObjectGrant{URL: "https://store.example/part?versionId=" + strings.Repeat("v", 1024), Version: strings.Repeat("v", 1024)}
+	}
+	raw, err := json.Marshal(grants)
+	if err != nil || len(raw) <= 4<<20 {
+		t.Fatal("fixture must exceed former grant response cap", err)
+	}
+	got, err := readObjectGrants(bytes.NewReader(raw))
+	if err != nil || len(got[0].Parts) != 2048 {
+		t.Fatal("grant stdin", err)
+	}
+	var oversized atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if oversized.Load() {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": strings.Repeat("x", appartifact.ArtifactGrantJSONLimit)})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": grants})
+	}))
+	defer server.Close()
+	api := artifactClient{http: server.Client(), base: server.URL}
+	for _, path := range []string{"/input", "/artifacts"} {
+		got = nil
+		if err := api.request(t.Context(), http.MethodPost, path, nil, -1, &got); err != nil || len(got[0].Parts) != 2048 {
+			t.Fatal("preparation grants", path, err)
+		}
+	}
+	if _, err := readObjectGrants(strings.NewReader(strings.Repeat(" ", appartifact.ArtifactGrantJSONLimit+1))); err == nil {
+		t.Fatal("accepted oversized grant stdin")
+	}
+	if err := api.request(t.Context(), http.MethodGet, "/status", nil, -1, &got); err == nil {
+		t.Fatal("ordinary response cap widened")
+	}
+	oversized.Store(true)
+	for _, path := range []string{"/input", "/artifacts"} {
+		var data json.RawMessage
+		if err := api.request(t.Context(), http.MethodPost, path, nil, -1, &data); err == nil {
+			t.Fatal("accepted oversized valid JSON grant reply", path)
+		}
+	}
+}

@@ -147,9 +147,17 @@ func TestPgArtifactImportAuthorizationQuotaAndQueuedCancel(t *testing.T) {
 			t.Fatalf("queued cancel %+v %v", cancelled, err)
 		}
 	}
-	// Two 8 GiB manifests consume the full outstanding-byte allowance.
+	// Two maximum-size manifests consume the full outstanding-byte allowance.
 	req := importRequest("large-a")
-	req.Manifest.Files[0].Size = 8 << 30
+	req.Manifest.Files[0].Size = 17_545_914_364
+	selected, err := s.CreateArtifactImport(ctx, owner, org, "echo", req)
+	if err != nil {
+		t.Fatal("selected model exceeds the old queue allowance", err)
+	}
+	if _, err := s.OrgArtifactImport(ctx, owner, org, "echo", selected.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	req.Manifest.Files[0].Size = appspec.MaxArtifactBytes
 	if _, err := s.CreateArtifactImport(ctx, owner, org, "echo", req); err != nil {
 		t.Fatal(err)
 	}

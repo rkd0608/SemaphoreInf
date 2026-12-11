@@ -1,5 +1,9 @@
 # Local resumable artifact upload
 
+Later contract update (2026-12-10 ET): the bundle cap is now 32 GiB. The evidence
+below used the historical 8 GiB cap; it does not prove full-size delivery. See
+[the updated bounds and verification](artifact-limit-20261210.md).
+
 The loopback organization API and local rollout worker can share a private operator-owned
 directory. Start the API with `--local-organizations --artifact-root "$store"` and give the worker
 the same `--artifact-root`. Use the existing loopback organization credentials and an app spec

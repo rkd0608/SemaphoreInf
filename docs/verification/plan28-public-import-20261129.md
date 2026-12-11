@@ -1,5 +1,9 @@
 # Plan 28 public import preparation core — 2026-11-29 ET
 
+Later contract update (2026-12-10 ET): the bundle cap is now 32 GiB. The evidence
+below used the historical 8 GiB cap; it does not prove full-size delivery. See
+[the updated bounds and verification](artifact-limit-20261210.md).
+
 ADR-122 defines the proposed remote-import job API and trust boundary. The new
 `pkg/appartifact/public_import.go` implements a local-store preparation primitive.
 It is not wired to a customer API or hosted object store.

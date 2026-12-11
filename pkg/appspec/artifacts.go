@@ -16,7 +16,8 @@ const ArtifactMountRoot = "/semaphore/artifacts"
 
 const (
 	maxArtifactFiles = 256
-	maxArtifactBytes = 8 << 30
+	// MaxArtifactBytes bounds the total declared bytes in one verified bundle.
+	MaxArtifactBytes int64 = 32 << 30
 )
 
 var artifactPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -54,8 +55,8 @@ func (m ArtifactManifest) Validate() error {
 		if !validArtifactPath(file.Path) || paths[file.Path] || !imageDigest.MatchString(file.SHA256) {
 			return errors.New("artifacts: invalid or duplicate file path or SHA-256")
 		}
-		if file.Size < 0 || file.Size > maxArtifactBytes-size {
-			return errors.New("artifacts: total size must be at most 8 GiB")
+		if file.Size < 0 || file.Size > MaxArtifactBytes-size {
+			return errors.New("artifacts: total size must be at most 32 GiB")
 		}
 		size += file.Size
 		paths[file.Path] = true

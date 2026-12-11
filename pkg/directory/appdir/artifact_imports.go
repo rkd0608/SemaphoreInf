@@ -20,7 +20,9 @@ var ErrImportLimit = errors.New("appdir: artifact import outstanding work limit"
 
 const ImportLease = 30 * time.Second
 const MaxPendingImports = 4
-const MaxPendingImportBytes int64 = 16 << 30
+
+// Allow two maximum-size bundles while retaining the organization work bound.
+const MaxPendingImportBytes int64 = 2 * appspec.MaxArtifactBytes
 
 type ArtifactImportRequest struct {
 	Manifest       appspec.ArtifactManifest `json:"manifest"`

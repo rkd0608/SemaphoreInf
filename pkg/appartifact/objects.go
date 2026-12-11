@@ -23,8 +23,11 @@ import (
 )
 
 const (
-	objectGrantTTL   = 10 * time.Minute
-	maxObjectReceipt = 2 << 20
+	objectGrantTTL = 10 * time.Minute
+	// Up to 2303 part versions, including empty files, with JSON escaping.
+	maxObjectReceipt = 16 << 20
+	// ArtifactGrantJSONLimit also covers the signed URLs and headers for those parts.
+	ArtifactGrantJSONLimit = 32 << 20
 )
 
 // ObjectStore verifies uploaded files in a versioned, private S3-compatible bucket.

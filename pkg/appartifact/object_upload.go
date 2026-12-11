@@ -101,19 +101,39 @@ func (s *ObjectStore) UploadStatus(ctx context.Context, org, app, id string) (Up
 	} else if !errors.Is(err, ErrUploadNotFound) {
 		return UploadStatus{}, err
 	}
-	// The manifest permits at most 767 chunks, including zero-byte files.
-	list, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: aws.String(prefix + "chunks/")})
-	if err != nil {
-		return UploadStatus{}, err
+	// Large bundles span multiple listing pages. Bound the complete scan by the
+	// validated manifest's part count; unrelated keys or broken cursors refuse.
+	maxChunks := 0
+	for _, file := range manifest.Files {
+		maxChunks += objectPartCount(file.Size)
 	}
-	if aws.ToBool(list.IsTruncated) {
-		return UploadStatus{}, errors.New("artifact chunk listing exceeded its bound")
-	}
-	sizes := make(map[string]int64, len(list.Contents))
-	for _, obj := range list.Contents {
-		if obj.Size != nil {
-			sizes[aws.ToString(obj.Key)] = *obj.Size
+	input := &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: aws.String(prefix + "chunks/"), MaxKeys: aws.Int32(1000)}
+	sizes := make(map[string]int64)
+	tokens := make(map[string]bool)
+	listed := 0
+	for page := 0; ; page++ {
+		list, err := s.client.ListObjectsV2(ctx, input)
+		if err != nil {
+			return UploadStatus{}, err
 		}
+		listed += len(list.Contents)
+		if listed > maxChunks || page > maxChunks {
+			return UploadStatus{}, errors.New("artifact chunk listing exceeded its bound")
+		}
+		for _, obj := range list.Contents {
+			if obj.Size != nil {
+				sizes[aws.ToString(obj.Key)] = *obj.Size
+			}
+		}
+		if !aws.ToBool(list.IsTruncated) {
+			break
+		}
+		token := aws.ToString(list.NextContinuationToken)
+		if token == "" || tokens[token] {
+			return UploadStatus{}, errors.New("invalid artifact chunk listing cursor")
+		}
+		tokens[token] = true
+		input.ContinuationToken = &token
 	}
 	for i, file := range manifest.Files {
 		if _, err := s.reuseBlob(ctx, org, file); err == nil {
