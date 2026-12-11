@@ -60,10 +60,12 @@ type LaunchProfile struct {
 	// ControlURL is the HTTPS control-plane API the worker enrolls with.
 	ControlURL string `json:"control_url"`
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the AMI.
-	AgentPath   string `json:"agent_path"`
-	AgentSHA256 string `json:"agent_sha256"`
-	AppPort     int    `json:"app_port"`
-	IngressPort int    `json:"ingress_port"`
+	AgentPath        string `json:"agent_path"`
+	AgentSHA256      string `json:"agent_sha256"`
+	GPUProfilePath   string `json:"gpu_profile_path,omitempty"`
+	GPUProfileSHA256 string `json:"gpu_profile_sha256,omitempty"`
+	AppPort          int    `json:"app_port"`
+	IngressPort      int    `json:"ingress_port"`
 	// ICEUDPPort, when nonzero, is the worker UDP port published for a WebRTC app ICE. The
 	// worker security group admits it only from the media relay.
 	ICEUDPPort int `json:"ice_udp_port,omitempty"`
@@ -79,6 +81,12 @@ func (p LaunchProfile) Validate() error {
 	}
 	if err := p.GPU.Validate(); err != nil {
 		return err
+	}
+	if p.GPU.Count > 0 && (!agentPath.MatchString(p.GPUProfilePath) || strings.Contains(p.GPUProfilePath, "..") || !sha256Hex.MatchString(p.GPUProfileSHA256)) {
+		return errors.New("EC2 GPU launcher requires a pinned GPU runtime profile path and SHA-256")
+	}
+	if p.GPU.Count == 0 && (p.GPUProfilePath != "" || p.GPUProfileSHA256 != "") {
+		return errors.New("EC2 CPU launcher must not declare a GPU runtime profile")
 	}
 	if p.Billing != nil {
 		if err := p.Billing.Validate(); err != nil {
@@ -156,20 +164,28 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 		return "", errors.New("invalid allocation ID")
 	}
 	p := l.profile
+	if err := p.Validate(); err != nil {
+		return "", err
+	}
 	control := strings.TrimRight(p.ControlURL, "/")
+	gpuCheck, gpuArgs := "", ""
+	if p.GPU.Count > 0 {
+		gpuCheck = fmt.Sprintf("echo '%s  %s' | sha256sum -c - >/dev/null\n", p.GPUProfileSHA256, p.GPUProfilePath)
+		gpuArgs = fmt.Sprintf(" --gpu-profile '%s'", p.GPUProfilePath)
+	}
 	return fmt.Sprintf(`#!/bin/sh
 # SemaphoreInf prepared worker bootstrap. Contains no credentials.
 set -eu
 umask 077
 agent='%s'
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
-install -d -m 0700 /var/lib/semaphore/artifacts
+%sinstall -d -m 0700 /var/lib/semaphore/artifacts
 token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
 address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/local-ipv4)
 SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-self --identity ec2 --require-userns-remap \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
-  --advertise-host "$address" --base-port %d --ingress-port %d%s
-`, p.AgentPath, p.AgentSHA256, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort)), nil
+  --advertise-host "$address" --base-port %d --ingress-port %d%s%s
+`, p.AgentPath, p.AgentSHA256, gpuCheck, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort), gpuArgs), nil
 }
 
 func iceFlag(port int) string {

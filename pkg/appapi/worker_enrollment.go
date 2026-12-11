@@ -27,6 +27,30 @@ type WorkerIdentityVerifier interface {
 
 type workerIdentityRegistry map[string]WorkerIdentityVerifier
 
+type workerProfileRegistry map[string]WorkerIdentityVerifier
+
+// NewWorkerProfileRegistry supports several accounts, zones, images and GPU shapes from
+// the same provider. Only the ledger's exact immutable launch identity selects a verifier.
+func NewWorkerProfileRegistry(profiles map[string]WorkerIdentityVerifier) (WorkerIdentityVerifier, error) {
+	if len(profiles) == 0 || len(profiles) > 64 {
+		return nil, errors.New("worker profile registry requires 1-64 profiles")
+	}
+	for profile, verifier := range profiles {
+		provider, digest, ok := strings.Cut(profile, ":")
+		if !ok || provider == "" || digest == "" || len(profile) > 512 || verifier == nil {
+			return nil, errors.New("invalid worker profile registration")
+		}
+	}
+	return workerProfileRegistry(maps.Clone(profiles)), nil
+}
+func (v workerProfileRegistry) VerifyWorker(ctx context.Context, q appdir.WorkerChallenge, proof string) (appdir.WorkerRoute, error) {
+	verifier := v[q.ProfileID]
+	if verifier == nil {
+		return appdir.WorkerRoute{}, errors.New("allocation launch profile has no registered observer")
+	}
+	return verifier.VerifyWorker(ctx, q, proof)
+}
+
 // NewWorkerIdentityRegistry selects evidence verification from the allocation's
 // recorded launch profile. The worker supplies only the proof for that verifier.
 func NewWorkerIdentityRegistry(byProvider map[string]WorkerIdentityVerifier) (WorkerIdentityVerifier, error) {

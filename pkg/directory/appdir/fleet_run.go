@@ -3,7 +3,9 @@ package appdir
 import (
 	"context"
 	"errors"
+	"github.com/semaphoreinf/platform/pkg/provisioning"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -17,6 +19,94 @@ const copyCleanupEvery = 10 * time.Minute
 func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 	if f == nil {
 		return errors.New("appdir fleet: fleet required")
+	}
+	// Observation is off the reconciliation loop: one bounded reader per configured profile.
+	ctx, cancelSupply := context.WithCancel(ctx)
+	var observers sync.WaitGroup
+	defer func() { cancelSupply(); observers.Wait() }()
+	f.mu.Lock()
+	f.inventoryRequired = true
+	f.inventoryOK = map[string]time.Time{}
+	f.mu.Unlock()
+	fenced := make(chan struct{}, 1)
+	inventorySlots := make(chan struct{}, 4)
+	// A slow or denied supplier cannot block another supplier's reconciliation, lease
+	// renewal or starts. Each placement must first complete its own inventory pass, and
+	// loses start eligibility if that inventory becomes stale. Existing workers remain owned.
+	for _, pl := range f.placements {
+		observers.Add(1)
+		go func(pl Placement) {
+			defer observers.Done()
+			for {
+				call, cancel := context.WithTimeout(ctx, 15*time.Second)
+				select {
+				case inventorySlots <- struct{}{}:
+				case <-call.Done():
+					cancel()
+					if ctx.Err() != nil {
+						return
+					}
+					continue
+				}
+				started := time.Now()
+				report, err := pl.Allocator.Reconcile(call)
+				if ctx.Err() == nil {
+					cfg.Metrics.observeReconcile(report, err, time.Since(started))
+				}
+				if err == nil {
+					f.mu.Lock()
+					f.inventoryOK[pl.Name] = time.Now()
+					f.mu.Unlock()
+					_, err = pl.Allocator.ConfirmSuspects(call)
+				}
+				<-inventorySlots
+				cancel()
+				if errors.Is(err, ErrFenced) {
+					select {
+					case fenced <- struct{}{}:
+					default:
+					}
+					return
+				}
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("placement inventory unavailable; new starts require fresh inventory", "placement", pl.Name)
+				}
+				timer := time.NewTimer(5 * time.Second)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}(pl)
+	}
+	for _, pl := range f.placements {
+		if pl.Supply == nil {
+			continue
+		}
+		observers.Add(1)
+		go func(pl Placement) {
+			defer observers.Done()
+			backoff := time.Second
+			for {
+				err := pl.Supply.Run(ctx, func(call context.Context, snapshot provisioning.Snapshot) error {
+					return pl.Allocator.cfg.Store.RecordProviderSupply(call, pl.Allocator.member, snapshot)
+				})
+				if ctx.Err() != nil || errors.Is(err, ErrFenced) {
+					return
+				}
+				slog.Warn("provider supply persistence unavailable; new starts remain gated", "placement", pl.Name)
+				timer := time.NewTimer(backoff)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				backoff = min(30*time.Second, 2*backoff)
+			}
+		}(pl)
 	}
 	if cfg.Tick <= 0 {
 		cfg.Tick = time.Second
@@ -62,20 +152,6 @@ func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 				healthy = false
 				continue
 			}
-			started := time.Now()
-			reconciled, err := a.Reconcile(ctx)
-			if ctx.Err() == nil {
-				cfg.Metrics.observeReconcile(reconciled, err, time.Since(started))
-			}
-			if err != nil && ctx.Err() == nil {
-				cfg.Logger.Warn("allocator reconcile", "placement", pl.Name, "error", err)
-			}
-			if lost, err := a.ConfirmSuspects(ctx); err != nil && ctx.Err() == nil {
-				cfg.Logger.Warn("suspect worker confirmation", "placement", pl.Name, "error", err)
-			} else if lost > 0 {
-				cfg.Metrics.suspectsLost(lost)
-				cfg.Logger.Info("suspect workers confirmed lost", "placement", pl.Name, "workers", lost)
-			}
 		}
 		if healthy {
 			started := time.Now()
@@ -112,6 +188,8 @@ func RunFleet(ctx context.Context, f *Fleet, cfg ScalerConfig) error {
 			}
 		}
 		select {
+		case <-fenced:
+			return ErrFenced
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:

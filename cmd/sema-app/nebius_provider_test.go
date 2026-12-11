@@ -21,7 +21,7 @@ const nebiusCatalogConfig = `{
 
 func TestNebiusIsACatalogEntryNotAFlag(t *testing.T) {
 	adapters := controllerProviderAdapters(dockerprov.Config{}, nil)
-	if adapters["nebius"].legacy != nil {
+	if adapters["nebius"].Legacy != nil {
 		t.Fatal("nebius selectable without a catalog entry")
 	}
 	path := filepath.Join(t.TempDir(), "providers.json")

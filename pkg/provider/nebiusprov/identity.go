@@ -259,3 +259,7 @@ func (w *InstanceIdentity) Prove(ctx context.Context, q appdir.WorkerChallenge) 
 	}
 	return ProveChallenge(credential, q), nil
 }
+
+func (v *IdentityVerifier) LaunchProfile() (string, string) {
+	return v.profile.id(), v.profile.placement()
+}

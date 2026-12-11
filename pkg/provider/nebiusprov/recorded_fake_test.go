@@ -26,7 +26,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"github.com/semaphoreinf/platform/pkg/provider/internal/conformance"
+	"github.com/semaphoreinf/platform/pkg/provider/conformance"
 )
 
 // nebiusFake is Nebius's recorded fake for the conformance kit (ADR-104): an in-process gRPC

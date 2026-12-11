@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/provisioning"
 )
 
 // A fleet is one controller over several placements (ADR-106): each placement is one catalog
@@ -27,6 +28,9 @@ type Placement struct {
 	// its workers read only that store's copy of a revision's bundle.
 	Provider  string
 	Artifacts PlacementStore
+	// Supply is populated for operated providers. A missing or expired observation cannot
+	// authorize new starts, but never prevents reconciliation or retirement.
+	Supply *provisioning.Monitor
 }
 
 // Fleet routes prepared starts across placements.
@@ -47,7 +51,9 @@ type Fleet struct {
 	demandWait map[string]bool // app + revision → demand-wait episode logged
 	// stores serializes copy and cleanup per placement, so cleanup never deletes a blob a copy
 	// running at the same time has just reused.
-	stores map[string]*sync.Mutex
+	stores            map[string]*sync.Mutex
+	inventoryRequired bool
+	inventoryOK       map[string]time.Time
 }
 
 const defaultPlacementCooldown = 2 * time.Minute
@@ -83,6 +89,21 @@ func NewFleet(placements []Placement) (*Fleet, error) {
 		if _, ok := p.Allocator.cfg.Provider.(PreparedRevisionProvider); !ok {
 			return nil, fmt.Errorf("appdir fleet: placement %s does not run prepared revisions", p.Name)
 		}
+		if p.Supply != nil {
+			profiled, ok := p.Allocator.cfg.Provider.(ProfiledProvider)
+			if !ok {
+				return nil, errors.New("operated placement requires launch identity")
+			}
+			profile, location := profiled.LaunchProfile()
+			scope := p.Supply.Scope()
+			if scope.Profile != profile || scope.Placement != location || scope.Epoch != p.Allocator.member.Epoch {
+				return nil, errors.New("supply monitor does not match placement incarnation")
+			}
+			if named, ok := p.Allocator.cfg.Provider.(NamedProvider); ok && scope.Provider != named.ProviderName() {
+				return nil, errors.New("supply monitor belongs to another provider")
+			}
+			p.Allocator.supply = p.Supply
+		}
 	}
 	return &Fleet{
 		placements: slices.Clone(placements), Cooldown: defaultPlacementCooldown, Logger: slog.Default(),
@@ -92,6 +113,13 @@ func NewFleet(placements []Placement) (*Fleet, error) {
 
 // Placements returns the fleet's placements in configuration order.
 func (f *Fleet) Placements() []Placement { return slices.Clone(f.placements) }
+
+func (f *Fleet) inventoryReady(placement string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	age := f.now().Sub(f.inventoryOK[placement])
+	return !f.inventoryRequired || (!f.inventoryOK[placement].IsZero() && age >= 0 && age < time.Minute)
+}
 
 // hourly is one worker's declared price on a placement for the spec.
 func hourly(p Placement, spec appspec.Spec) int64 {
@@ -181,6 +209,16 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 			continue
 		}
 		tried++
+		if !f.inventoryReady(pl.Name) {
+			unavailable++
+			lastBlock = errProviderInventoryPending
+			continue
+		}
+		if pl.Supply != nil && pl.Supply.Reason(f.now()) != "" {
+			unavailable++
+			lastBlock = errProviderSupplyPending
+			continue
+		}
 		if ready, err := f.placementReady(ctx, pl, revision); err != nil {
 			return false, fmt.Errorf("placement %s artifact copy: %w", pl.Name, err)
 		} else if !ready {

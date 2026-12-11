@@ -22,7 +22,7 @@ type PlacementBlock struct {
 // artifact copy still running is a normal startup wait, not a block; only a copy that failed is
 // recorded (see Fleet.placementReady).
 func placementBlocked(err error) bool {
-	if errors.Is(err, errPlacementCopyPending) {
+	if errors.Is(err, errPlacementCopyPending) || errors.Is(err, errProviderSupplyPending) {
 		return false
 	}
 	return errors.Is(err, ErrPlacementUnavailable) || errors.Is(err, ErrRevisionSecretsUnavailable)

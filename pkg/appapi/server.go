@@ -156,6 +156,9 @@ func (s *Server) Handler() http.Handler {
 	if evidence, ok := s.store.(capacityEvidenceStore); ok {
 		s.capacityEvidenceRoute(mux, evidence)
 	}
+	if supply, ok := s.store.(providerSupplyStore); ok {
+		s.providerSupplyRoute(mux, supply)
+	}
 	if releases, ok := s.store.(workerReleaseStore); ok {
 		s.workerReleaseRoutes(mux, releases)
 	}

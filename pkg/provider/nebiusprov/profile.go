@@ -34,6 +34,7 @@ type Profile struct {
 	// ServiceAccountID, when set, is attached to the VM. It plays no part in enrollment.
 	ServiceAccountID string                  `json:"service_account_id,omitempty"`
 	GPU              appspec.GPU             `json:"gpu"`
+	Supply           SupplyConfig            `json:"supply,omitempty"`
 	GPUProfilePath   string                  `json:"gpu_profile_path,omitempty"`
 	GPUProfileSHA256 string                  `json:"gpu_profile_sha256,omitempty"`
 	Billing          *appdir.ProviderBilling `json:"billing,omitempty"`
@@ -62,6 +63,11 @@ var (
 
 // Validate checks offline launch inputs before any credentials are loaded.
 func (p Profile) Validate() error {
+	if p.Supply.Tenant != "" || len(p.Supply.Quotas) > 0 {
+		if err := p.Supply.Validate(); err != nil {
+			return err
+		}
+	}
 	if p.WorkerPath != "" && p.WorkerPath != "dial" && p.WorkerPath != "link" {
 		return errors.New("nebius profile: worker_path must be dial or link")
 	}

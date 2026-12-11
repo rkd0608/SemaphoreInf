@@ -34,6 +34,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provider/nebiusprov"
+	"github.com/semaphoreinf/platform/pkg/provider/workerboot"
 )
 
 // runPreparedWorker is the trusted guest bootstrap for one prepared allocation. It holds only
@@ -289,6 +290,12 @@ type workerProver interface {
 }
 
 var workerProvers = map[string]func(ref, base string) (workerProver, error){
+	"cloud-credential": func(ref, _ string) (workerProver, error) {
+		if ref != "" {
+			return nil, errors.New("cloud worker reference comes from its private launch binding")
+		}
+		return workerboot.NewIdentity(os.Getenv("SEMA_CLOUD_LAUNCH_CREDENTIAL_FILE"), os.Getenv("SEMA_CLOUD_PROVIDER_REF_FILE"))
+	},
 	"ec2": func(ref, _ string) (workerProver, error) {
 		if ref != "" {
 			return nil, errors.New("--provider-ref applies only to the local-test identity")

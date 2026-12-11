@@ -251,3 +251,9 @@ func (v *IdentityVerifier) fetchXML(req *http.Request, out any) error {
 	}
 	return nil
 }
+
+// LaunchProfile identifies the exact profile this read-only verifier observes.
+func (v *IdentityVerifier) LaunchProfile() (string, string) {
+	p := v.profile
+	return profileID(p.Image, p.InstanceType, p.Subnet, p.SecurityGroup, p.InstanceProfile), p.Account + "/" + p.Region + "/" + p.Subnet
+}

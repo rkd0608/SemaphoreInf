@@ -87,7 +87,13 @@ func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 		{"quota refusal", RefuseQuota, appdir.ProviderQuotaExceeded},
 		{"invalid profile refusal", RefuseInvalidProfile, appdir.ProviderInvalidProfile},
 	} {
-		t.Run(c.name, func(t *testing.T) { checkRefusal(t, fresh(t), c.fault, c.want) })
+		t.Run(c.name, func(t *testing.T) {
+			f := fresh(t)
+			if opaque, ok := f.(interface{ OpaqueCreateRefusals() bool }); ok && opaque.OpaqueCreateRefusals() && c.fault != RefuseInvalidProfile {
+				t.Skip("provider has no stable capacity/quota error discriminator; generic refusal is tested separately")
+			}
+			checkRefusal(t, f, c.fault, c.want)
+		})
 	}
 	t.Run("paged listing", func(t *testing.T) {
 		f := fresh(t)

@@ -17,7 +17,7 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
-	"github.com/semaphoreinf/platform/pkg/provider/internal/conformance"
+	"github.com/semaphoreinf/platform/pkg/provider/conformance"
 )
 
 // ec2Fake is EC2's recorded fake for the conformance kit (ADR-104): EC2's Query API request

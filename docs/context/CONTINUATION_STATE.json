@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-11 ET: SDK semafore0.1.1 published to PyPI and GitHub after all CI/native wheel/kernel/reviewer gates. Platform76f6395, SDK split a12c118/treeb37f83e. Fresh public pip installation passed20 conformance transcripts and2 native synthetic sessions with matched provider identities and explicit app events. SDK jobs settled; historical Nebius cleanup-only records preserved. Plan34 provider source remains local/unpublished pending final verification. AWS H100 last CASE_OPENED; no quota polling, paid launch, live IAM/DNS change or teardown.",
+  "status": "2026-12-11: User explicitly requested committing/pushing all remaining source as a WIP checkpoint. Plan34 implementation is not production-qualified. Broad race run reported TestPgNameReuseWaitsForTheDeleteToComplete failure: stale cleanup invoked the remover; unresolved. Earlier focused checks passed. SDK0.1.1 remains published/verified. No cloud changes.",
   "blocker": "Hosted Reality Quest remains blocked by AWS P quota (request3999ee7b67c94d77a5eb1319d4797490ZzMk7zCv last CASE_OPENED), qualified immutable H100 image and exact launch/IAM/DNS/source review. New neocloud accounts, scoped credentials, quota/network/image inputs and real qualification are not provided; no live neocloud operations attempted.",
   "next_steps": [
     "Finish remaining Plan34 operational pagination/hardware eligibility refinements and full affected provider/controller/API regression; rebuild safe named CLI and review exact source. SDK release is complete; coordinator owns pip installation/application repin using published0.1.1 and SDK source a12c118/treeb37f83e.",
@@ -792,7 +792,7 @@
     {
       "path": "docs/plan/34-provider-neutral-gpu-provisioning.md",
       "claim": "User-authorized extensible GPU provisioning plan and finite implementation/acceptance contract; no new runtime proof",
-      "sha256": "a38cdad6030832d482a01803ab5c6e57fa2b6690055bd93ba6b9f54dc4657d93"
+      "sha256": "afbd106479d8d423d06b3b1053d31ce393a57605600f05bbfc4b2f35e60af877"
     },
     {
       "path": "docs/verification/sdk-session-primitives-20261211.md",

@@ -33,6 +33,7 @@ type Launcher struct {
 	instances computesdk.InstanceService
 	disks     computesdk.DiskService
 	launchKey []byte
+	supply    *supplyObserver
 }
 
 var (

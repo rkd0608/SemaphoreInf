@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/semaphoreinf/platform/pkg/provider/internal/conformance"
+	"github.com/semaphoreinf/platform/pkg/provider/conformance"
 )
 
 func TestPreparedEC2MachineConformance(t *testing.T) {

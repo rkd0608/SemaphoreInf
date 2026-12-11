@@ -1,0 +1,89 @@
+package ec2prov
+
+import (
+	"context"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/provisioning"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+type supplyTransport func(*http.Request) (*http.Response, error)
+
+func (f supplyTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSupplyReadsRegionalQuotaUsageImageAndZonalOffering(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		quota  int
+		repeat bool
+		image  string
+		ready  bool
+	}{{"room", 32, false, "ami-0abc", true}, {"one exact headroom", 32, false, "ami-0abc", true}, {"quota zero", 0, false, "ami-0abc", false}, {"quota used", 16, false, "ami-0abc", false}, {"wrong image", 32, false, "ami-other", false}, {"repeated cursor", 32, true, "ami-0abc", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := launchProfile()
+			p.InstanceType = "p5.4xlarge"
+			p.GPU = appspec.GPU{Type: "H100", Count: 1}
+			p.GPUProfilePath = "/etc/semaphore/gpu-profile.json"
+			p.GPUProfileSHA256 = strings.Repeat("b", 64)
+			p.AvailabilityZone = "us-east-1a"
+			pages := 0
+			tr := supplyTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Authorization") == "" {
+					t.Fatal("unsigned supply read")
+				}
+				raw, _ := io.ReadAll(r.Body)
+				form, _ := url.ParseQuery(string(raw))
+				body := ""
+				switch {
+				case strings.HasPrefix(r.URL.Host, "sts."):
+					body = "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>012345678901</Account></GetCallerIdentityResult></GetCallerIdentityResponse>"
+				case strings.HasPrefix(r.URL.Host, "servicequotas."):
+					if !strings.Contains(string(raw), "L-417A185B") {
+						t.Fatal("wrong quota family")
+					}
+					body = `{"Quota":{"Value":` + strconv.Itoa(tc.quota) + `,"QuotaCode":"L-417A185B","ServiceCode":"ec2"}}`
+				case form.Get("Action") == "DescribeImages":
+					body = "<Response><imagesSet><item><imageId>" + tc.image + "</imageId><imageOwnerId>012345678901</imageOwnerId><imageState>available</imageState><isPublic>false</isPublic><architecture>x86_64</architecture></item></imagesSet></Response>"
+				case form.Get("Action") == "DescribeInstanceTypeOfferings":
+					body = "<Response><instanceTypeOfferingSet><item><instanceType>p5.4xlarge</instanceType><location>us-east-1a</location></item></instanceTypeOfferingSet></Response>"
+				case form.Get("Action") == "DescribeInstances":
+					pages++
+					if pages == 1 {
+						body = "<Response><nextToken>page-2</nextToken></Response>"
+					} else if tc.repeat {
+						body = "<Response><nextToken>page-2</nextToken></Response>"
+					} else {
+						body = "<Response><reservationSet><item><instancesSet><item><instanceId>i-other</instanceId><instanceType>p5.4xlarge</instanceType></item><item><instanceId>i-spot</instanceId><instanceType>p5.4xlarge</instanceType><instanceLifecycle>spot</instanceLifecycle></item></instancesSet></item></reservationSet></Response>"
+					}
+				case form.Get("Action") == "DescribeInstanceTypes":
+					body = "<Response><instanceTypeSet><item><instanceType>p5.4xlarge</instanceType><vCpuInfo><defaultVCpus>16</defaultVCpus></vCpuInfo><gpuInfo><gpus><item><name>H100</name><count>1</count></item></gpus></gpuInfo></item></instanceTypeSet></Response>"
+				default:
+					t.Fatalf("unexpected read %s %v", r.URL, form)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			l, err := NewLauncherWithTransport(p, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				return aws.Credentials{AccessKeyID: "fixture", SecretAccessKey: "fixture"}, nil
+			}), tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts, err := l.ObserveSupply(t.Context())
+			now := time.Now()
+			s := provisioning.Snapshot{Version: provisioning.Version, Scope: provisioning.Scope{Provider: "aws", Profile: "profile", Placement: "region", Epoch: 1}, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: facts, Failed: err != nil}
+			if got := s.Reason(s.Scope, now) == ""; got != tc.ready {
+				t.Fatalf("ready=%v facts=%+v err=%v", got, facts, err)
+			}
+			if tc.repeat && err == nil {
+				t.Fatal("repeated cursor accepted")
+			}
+		})
+	}
+}

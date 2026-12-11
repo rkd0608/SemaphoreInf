@@ -134,8 +134,12 @@ resource "aws_iam_role_policy" "controller" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeNetworkInterfaces", "ec2:DescribeAddresses"]
+      Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeNetworkInterfaces", "ec2:DescribeAddresses", "ec2:DescribeImages", "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceTypeOfferings"]
       Resource = "*"
+      }, {
+      Effect   = "Allow"
+      Action   = "servicequotas:GetServiceQuota"
+      Resource = [for quota in ["L-1216C47A", "L-DB2E81BA", "L-417A185B"] : "arn:aws:servicequotas:${var.region}:${var.account_id}:ec2/${quota}"]
       }, {
       Effect    = "Allow"
       Action    = "ec2:RunInstances"

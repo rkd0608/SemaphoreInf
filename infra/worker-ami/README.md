@@ -27,6 +27,17 @@ these steps:
 It writes no credential, token, key or secret. Register the result as the `SEMA_WORKER_EC2_AMI`
 the launch profile pins. Record the AMI ID and the agent digest in the run packet.
 
+GPU builds now accept `WORKER_GPU=l4|a10g|h100`. Supply the frozen Docker static archive as
+`DOCKER_SOURCE`/`DOCKER_SHA256` along with the pinned NVIDIA driver/toolkit sources and runtime
+profile. The installer does not substitute the distro's moving Docker package for the profile's
+exact version. CDI regenerates before Docker at every boot. The physical GPU preflight verifies
+the runtime version and actual device; none of these source changes proves an H100 AMI exists.
+Catalog GPU profiles must include `gpu_profile_path` and `gpu_profile_sha256`; EC2 now verifies
+the file and passes it to the prepared worker before enrollment.
+
+Current EC2 user data uses self-enrollment (`--enroll-self --identity ec2`) over private HTTPS.
+The historical relay recipe below remains available for operator-assisted qualification.
+
 ## Network
 
 The worker runs in a private subnet with no public address. It carries exactly the worker

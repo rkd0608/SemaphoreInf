@@ -1,0 +1,63 @@
+{
+  "profiles": [
+    {
+      "name": "scaleway-h100",
+      "provider": "scaleway",
+      "pricing": {
+        "instance_micros_per_hour": 0,
+        "gpu_micros_per_hour": 0
+      },
+      "max_allocations": 1,
+      "config": {
+        "control_url": "https://api.semafore.app",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "gpu_profile_path": "/etc/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+        "app_port": 18080,
+        "ingress_port": 18443,
+        "organization": "00000000-0000-0000-0000-000000000001",
+        "project": "00000000-0000-0000-0000-000000000002",
+        "zone": "fr-par-2",
+        "image": "00000000-0000-0000-0000-000000000003",
+        "type": "H100-1-80G",
+        "private_network": "00000000-0000-0000-0000-000000000004",
+        "security_group": "00000000-0000-0000-0000-000000000005",
+        "disk_gib": 100,
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        },
+        "quota_name": "replace-reviewed-zonal-quota"
+      }
+    },
+    {
+      "name": "digitalocean-h100",
+      "provider": "digitalocean",
+      "pricing": {
+        "instance_micros_per_hour": 0,
+        "gpu_micros_per_hour": 0
+      },
+      "max_allocations": 1,
+      "config": {
+        "control_url": "https://api.semafore.app",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "gpu_profile_path": "/etc/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+        "app_port": 18080,
+        "ingress_port": 18443,
+        "account": "replace-with-account-or-team-uuid",
+        "region": "nyc2",
+        "size": "gpu-h100x1-80gb",
+        "image": 1,
+        "vpc": "00000000-0000-0000-0000-000000000001",
+        "firewall": "00000000-0000-0000-0000-000000000002",
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        }
+      }
+    }
+  ]
+}

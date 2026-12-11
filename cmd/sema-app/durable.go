@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,6 +35,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
+	"github.com/semaphoreinf/platform/pkg/provisioning"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
 	"github.com/semaphoreinf/platform/pkg/webconsole"
 )
@@ -42,7 +44,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql,infra/migrations/0075_service_key_creator.sql,infra/migrations/0076_org_registry_limit.sql,infra/migrations/0077_app_incarnations.sql,infra/migrations/0078_release_evidence.sql,infra/migrations/0079_public_artifact_imports.sql,infra/migrations/0080_capacity_notifications.sql,infra/migrations/0081_idle_transaction_timeout.sql,infra/migrations/0082_managed_deployments.sql,infra/migrations/0083_build_source_intents.sql,infra/migrations/0084_build_source_uploads.sql,infra/migrations/0085_build_executor_leases.sql,infra/migrations/0086_build_launch_intents.sql,infra/migrations/0087_build_publications.sql,infra/migrations/0088_build_vm_dispatch.sql,infra/migrations/0089_build_transfers.sql,infra/migrations/0090_default_app_logs.sql,infra/migrations/0091_build_logs.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql,infra/migrations/0075_service_key_creator.sql,infra/migrations/0076_org_registry_limit.sql,infra/migrations/0077_app_incarnations.sql,infra/migrations/0078_release_evidence.sql,infra/migrations/0079_public_artifact_imports.sql,infra/migrations/0080_capacity_notifications.sql,infra/migrations/0081_idle_transaction_timeout.sql,infra/migrations/0082_managed_deployments.sql,infra/migrations/0083_build_source_intents.sql,infra/migrations/0084_build_source_uploads.sql,infra/migrations/0085_build_executor_leases.sql,infra/migrations/0086_build_launch_intents.sql,infra/migrations/0087_build_publications.sql,infra/migrations/0088_build_vm_dispatch.sql,infra/migrations/0089_build_transfers.sql,infra/migrations/0090_default_app_logs.sql,infra/migrations/0091_build_logs.sql,infra/migrations/0092_provider_supply.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -202,7 +204,7 @@ func runDurable(command string, args []string) error {
 			return errors.New("controller prices must not be negative")
 		}
 		pricing := appdir.Pricing{InstanceMicrosPerHour: *instanceCost, GPUMicrosPerHour: *gpuCost}
-		factory := adapters[*providerKind].legacy
+		factory := adapters[*providerKind].Legacy
 		if *providerCatalog != "" || *providerProfile != "" {
 			if *providerCatalog == "" || *providerProfile == "" {
 				return errors.New("--provider-catalog and --provider-profile must be set together")
@@ -609,6 +611,17 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 				limit = defaultMax
 			}
 			placement := appdir.Placement{Name: p.name, Allocator: alloc, MaxAllocations: limit}
+			if observer, ok := providers[i].(provisioning.Observer); ok {
+				profiled, ok := providers[i].(appdir.ProfiledProvider)
+				if !ok {
+					return errors.New("operated provider requires launch identity")
+				}
+				profile, location := profiled.LaunchProfile()
+				placement.Supply, err = provisioning.NewMonitor(provisioning.Scope{Provider: providerName(providers[i], p.provider), Profile: profile, Placement: location, Epoch: alloc.Member().Epoch}, observer)
+				if err != nil {
+					return err
+				}
+			}
 			if store, ok := stores[p.name]; ok {
 				placement.Provider, placement.Artifacts = store.Provider, store
 			}
@@ -1194,34 +1207,51 @@ const (
 // prove only their provider reference, so that verifier needs a loopback API and loopback
 // object storage, and is never combined with EC2. Nil means worker enrollment is off.
 func workerVerifiers(listen string, getenv func(string) string) (appapi.WorkerIdentityVerifier, error) {
-	region, local := getenv("SEMA_WORKER_EC2_REGION"), getenv("SEMA_WORKER_LOCAL_IDENTITY")
-	switch {
-	case local != "" && local != "1":
+	local := getenv("SEMA_WORKER_LOCAL_IDENTITY")
+	if local != "" && local != "1" {
 		return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY must be 1 or unset")
-	case local == "1" && (region != "" || getenv("SEMA_WORKER_NEBIUS_PROFILE_FILE") != ""):
-		return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY cannot be combined with hosted workers")
-	case local == "1":
+	}
+	adapters := controllerProviderAdapters(dockerprov.Config{}, nil)
+	if catalog := getenv("SEMA_WORKER_PROVIDER_CATALOG"); catalog != "" {
+		if local != "" {
+			return nil, errors.New("local identity cannot be combined with hosted catalog")
+		}
+		for _, a := range adapters {
+			if a.Verifier != nil && getenv(a.IdentityEnvironment) != "" {
+				return nil, errors.New("select the worker catalog or legacy identity settings, not both")
+			}
+		}
+		return workerProfileCatalog(catalog, getenv, adapters)
+	}
+	names := make([]string, 0, len(adapters))
+	for name := range adapters {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if local == "1" {
+		for _, name := range names {
+			a := adapters[name]
+			if a.Verifier != nil && getenv(a.IdentityEnvironment) != "" {
+				return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY cannot be combined with hosted workers")
+			}
+		}
 		endpoint, err := url.Parse(getenv("SEMA_ARTIFACT_S3_ENDPOINT"))
 		if !isLoopbackListen(listen) || err != nil || endpoint.Scheme != "http" || !net.ParseIP(endpoint.Hostname()).IsLoopback() {
 			return nil, errors.New("SEMA_WORKER_LOCAL_IDENTITY requires a numeric loopback API listen address and object storage")
 		}
 		return appapi.LocalWorkerIdentity{}, nil
 	}
-	// Hosted workers: one verifier per provider, routed by the allocation's recorded profile.
 	byProvider := map[string]appapi.WorkerIdentityVerifier{}
-	if region != "" {
-		verifier, err := ec2WorkerVerifier(region)
+	for _, name := range names {
+		a := adapters[name]
+		if a.Verifier == nil || getenv(a.IdentityEnvironment) == "" {
+			continue
+		}
+		verifier, err := a.Verifier(getenv)
 		if err != nil {
 			return nil, err
 		}
-		byProvider["ec2"] = verifier
-	}
-	if getenv("SEMA_WORKER_NEBIUS_PROFILE_FILE") != "" {
-		verifier, err := nebiusWorkerVerifier(getenv)
-		if err != nil {
-			return nil, err
-		}
-		byProvider["nebius"] = verifier
+		byProvider[a.IdentityPrefix] = verifier
 	}
 	if len(byProvider) > 0 {
 		return appapi.NewWorkerIdentityRegistry(byProvider)

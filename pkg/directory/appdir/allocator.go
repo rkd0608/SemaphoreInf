@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/provisioning"
 )
 
 // KindController is the single fenced member that owns provider allocations (ADR-059).
@@ -297,6 +298,7 @@ type Pricing struct {
 type Allocator struct {
 	cfg    AllocatorConfig
 	member Member
+	supply *provisioning.Monitor
 	// suspectChecked bounds direct provider inspections of suspect workers (ADR-093).
 	suspectMu      sync.Mutex
 	suspectChecked map[string]time.Time
@@ -408,6 +410,11 @@ func (a *Allocator) AllocateCandidateSurge(ctx context.Context, org, app, revisi
 }
 
 func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLimits) (Allocation, error) {
+	if profiled, ok := a.cfg.Provider.(GPUProfiled); ok && profiled.ProfileGPU().Count > 0 {
+		if a.supply == nil || a.supply.Reason(time.Now()) != "" {
+			return Allocation{}, fmt.Errorf("%w: %w", ErrPlacementUnavailable, errProviderSupplyPending)
+		}
+	}
 	revision := limits.revision
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {

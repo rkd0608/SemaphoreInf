@@ -3,7 +3,10 @@
     {
       "name": "aws-a10g",
       "provider": "ec2",
-      "pricing": {"instance_micros_per_hour": 1006000, "gpu_micros_per_hour": 0},
+      "pricing": {
+        "instance_micros_per_hour": 1006000,
+        "gpu_micros_per_hour": 0
+      },
       "max_allocations": 8,
       "config": {
         "region": "us-east-1",
@@ -20,8 +23,16 @@
         "agent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "app_port": 18080,
         "ingress_port": 18443,
-        "gpu": {"type": "A10G", "count": 1},
-        "billing": {"increment_seconds": 1, "minimum_seconds": 60}
+        "gpu": {
+          "type": "A10G",
+          "count": 1
+        },
+        "billing": {
+          "increment_seconds": 1,
+          "minimum_seconds": 60
+        },
+        "gpu_profile_path": "/etc/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "08a5678cd0eabf2de29820dcb6dbd1a53d14b94d6023458406123ad4e443ac39"
       }
     }
   ]
