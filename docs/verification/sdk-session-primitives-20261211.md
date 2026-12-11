@@ -57,3 +57,31 @@ Reality Quest chat will install the resulting published wheel and verify applica
 The tag/CI/registry result must be recorded separately after actual readback; no publication or
 hosted/GPU proof is claimed by this candidate receipt. Plan34 provider work remains a separate,
 unpublished change set and is excluded from the SDK source split.
+
+## First tag refused, bounded release correction
+
+The SDK-only source `c75f245717a805230de3900f6d00917e16c4b2f1` (platform6da6b85,
+SDK tree`da0b53194174afd06490e784a39c08bb0e0d8072`) was tagged `v0.1.0` once.
+[Release run48869311526](https://github.com/semafore-inc/semafore-sdk/actions/runs/48869311526)
+kept publication closed: `ci / deny` failed because the Serde1.0.229 family was yanked and
+serde_json1.0.154 had RUSTSEC-2026-0649/0650/0659. The macOS job had `runner_id:0`, empty steps,
+`conclusion:cancelled` and annotation `The configuration 'macos-14-arm64-us-default' is not supported`.
+No registry publication or human-gate approval occurred. The old tag/source is retained unchanged.
+
+The corrected candidate is0.1.1. Only Serde/JSON dependency floors+lockfile, package versions and
+native supported macOS15 runner labels change. Serde1.0.230 and JSON1.0.157 pass the unchanged
+full cargo-deny policy locally. JSON1.0.157 is the patched floor for
+[0649](https://rustsec.org/advisories/RUSTSEC-2026-0649) and
+[0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), and also covers
+[0659](https://rustsec.org/advisories/RUSTSEC-2026-0659).
+The [current runner matrix](https://github.com/actions/runner-images/blob/main/README.md)
+lists `macos-15` for ARM and `macos-15-intel` for x64. Both native targets now install/test
+wheels and kernels. Release wheel/kernel builds explicitly require the frozen lockfile. No check/audit/reviewer gate is removed or waived. The user supplied explicit
+release approval again after the first blocker was reported; successful exact-source checks
+remain mandatory. Final corrected-source verification/publication receipts follow actual results.
+
+Corrected0.1.1 local rerun `sema-sdk-efcjke2k` passed: Rust253, Python73/1 optional external
+SQL server skip, browser43, Node17, version/tag check and full cargo-deny policy. The lockfile
+record comparison confirms only eight workspace package versions and the four Serde/JSON
+records changed. All existing SDK runtime feature/boundary tests remain unchanged and pass.
+No0.1.1 tag or registry result is inferred from these local checks.

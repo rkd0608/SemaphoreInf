@@ -28,3 +28,8 @@ Semafore. These are reusable SDK primitives; no application/model-specific platf
 Required local proof: reducer negotiation/bounds/sequence/replay/fences; driver-to-Python actual
 session context and explicit publication; backward-compatible providers; real native extension
 tests; TypeScript device-end/explicit-close/abort cleanup. Hosted model/GPU proof remains separate.
+
+The TypeScript runtime exposes equivalent `ctx.publish(topic, data)` and `ctx.requestContext`;
+`TaskContext.publish` supplies its native task fence. Browser `app.event` is typed by the client.
+Runtime `Supported` offers `app.events` automatically; the client must still negotiate it.
+There is no application-specific `Agent(app_events=True)` switch.
