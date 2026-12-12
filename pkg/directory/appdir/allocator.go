@@ -333,6 +333,13 @@ func NewAllocator(ctx context.Context, cfg AllocatorConfig) (*Allocator, error) 
 	if err != nil {
 		return nil, fmt.Errorf("appdir allocator: join: %w", err)
 	}
+	if bound, ok := cfg.Provider.(interface {
+		BindController(context.Context, Member) error
+	}); ok {
+		if err := bound.BindController(ctx, member); err != nil {
+			return nil, err
+		}
+	}
 	return &Allocator{cfg: cfg, member: member}, nil
 }
 

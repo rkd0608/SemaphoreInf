@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -124,6 +125,9 @@ WHERE allocation_id=$1 FOR UPDATE`, id, a.ref, a.profile).Scan(&running)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !running) {
 		return a, ErrNotFound
 	}
+	if err == nil && strings.HasPrefix(a.profile, "hostpool:") {
+		err = sharedParentCurrent(ctx, tx, id)
+	}
 	return a, err
 }
 
@@ -137,6 +141,9 @@ func (s *Store) NewWorkerChallenge(ctx context.Context, id, publicKey string) (W
 	a, err := lockWorkerAllocation(ctx, tx, id)
 	if err != nil {
 		return q, err
+	}
+	if strings.HasPrefix(a.profile, "hostpool:") {
+		return q, ErrUnauthorized
 	}
 	q.ProviderRef = a.ref
 	q.ProfileID = a.profile

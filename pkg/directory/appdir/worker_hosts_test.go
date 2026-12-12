@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,9 @@ type hostAssignProvider struct {
 func (p *hostAssignProvider) CreatePreparedRevision(ctx context.Context, r CreateRequest) (CreateResult, error) {
 	return p.assign(ctx, r)
 }
+func (p *hostAssignProvider) LaunchProfile() (string, string) {
+	return "hostpool:" + strings.Repeat("d", 64), "fixture-pool"
+}
 
 type hostFixture struct {
 	*preparedFleet
@@ -31,10 +35,13 @@ type hostFixture struct {
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
+	return newHostFixtureWith(t, true)
+}
+func newHostFixtureWith(t *testing.T, ready bool) *hostFixture {
 	t.Helper()
 	p := &hostAssignProvider{preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}}
 	f := &hostFixture{preparedFleet: newPreparedFleetWith(t, p)}
-	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0093_worker_hosts.sql"); err != nil {
+	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0093_worker_hosts.sql", "../../../infra/migrations/0094_host_enrollment.sql", "../../../infra/migrations/0095_host_runtime_ports.sql"); err != nil {
 		t.Fatal(err)
 	}
 	spec := f.spec
@@ -53,7 +60,7 @@ func newHostFixture(t *testing.T) *hostFixture {
 		t.Fatal(err)
 	}
 	f.spec = spec
-	f.host = HostSpec{ID: "host-eight", Pool: "fixture", Organization: f.org, Provider: "fixture", Profile: "pinned-profile", Placement: "account/zone/network", GPUType: "H100", GPUs: 8, Resources: HostResources{8000, 8 << 30, 80 << 30}, HourlyCostMicros: 1000}
+	f.host = HostSpec{ID: "host-eight", Pool: "fixture", Organization: f.org, Provider: "fixture", Profile: "fixture:" + strings.Repeat("c", 64), Placement: "account/zone/network", GPUType: "H100", GPUs: 8, Resources: HostResources{8000, 8 << 30, 80 << 30}, HourlyCostMicros: 1000, LaunchConfigSHA256: strings.Repeat("e", 64), AgentSHA256: strings.Repeat("a", 64), RuntimeProfileSHA256: strings.Repeat("b", 64)}
 	h, err := f.s.CreateHostIntent(f.ctx, f.alloc.member, f.host, HostLimits{2, 16, 2000})
 	if err != nil {
 		t.Fatal(err)
@@ -64,20 +71,23 @@ func newHostFixture(t *testing.T) *hostFixture {
 	if err := f.s.ObserveHostCreated(f.ctx, f.alloc.member, f.host.ID, "vm-eight", "operation-one"); err != nil {
 		t.Fatal(err)
 	}
-	f.agent, err = f.s.Join(f.ctx, KindHost, f.host.ID, "private", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	devices := []string{}
-	for i := 0; i < 8; i++ {
-		devices = append(devices, fmt.Sprintf("GPU-%08x-1234-1234-1234-123456789abc", i))
-	}
-	if err := f.s.RecordHostInventory(f.ctx, f.alloc.member, f.agent, f.host.ID, h.Epoch, devices); err != nil {
-		t.Fatal(err)
+	if ready {
+		f.agent, err = f.s.Join(f.ctx, KindHost, f.host.ID, "private", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		devices := []string{}
+		for i := 0; i < 8; i++ {
+			devices = append(devices, fmt.Sprintf("GPU-%08x-1234-1234-1234-123456789abc", i))
+		}
+		if err := f.s.RecordHostInventory(f.ctx, f.alloc.member, f.agent, f.host.ID, h.Epoch, devices); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.port.Store(18000)
 	p.assign = func(ctx context.Context, r CreateRequest) (CreateResult, error) {
-		a, err := f.s.ReserveHostAssignment(ctx, f.alloc.member, HostAssignmentRequest{Host: f.host.ID, HostEpoch: h.Epoch, Allocation: r.AllocationID, Resources: HostResources{1000, 1 << 30, 10 << 30}, Port: int(f.port.Add(1))})
+		port := int(f.port.Add(1))
+		a, err := f.s.ReserveHostAssignment(ctx, f.alloc.member, HostAssignmentRequest{Host: f.host.ID, HostEpoch: h.Epoch, Allocation: r.AllocationID, Resources: HostResources{1000, 1 << 30, 10 << 30}, Port: port, AppPort: port + 2000})
 		if err != nil {
 			return CreateResult{}, err
 		}
@@ -164,11 +174,16 @@ func TestPgSharedHostReleaseRequiresCurrentHostAndActualCleanupConfirmation(t *t
 	if err := f.s.RequestHostAssignmentRelease(f.ctx, f.alloc.member, a); err != nil {
 		t.Fatal(err)
 	}
-	clean := HostCleanupResult{ContainerGone: true, NoGPUProcesses: true, GPUBaseline: true, ContainerName: a.ContainerName, Devices: a.Devices}
+	clean := HostCleanupResult{ContainerGone: true, AncillaryGone: true, NoGPUProcesses: true, GPUBaseline: true, ContainerName: a.ContainerName, Devices: a.Devices}
 	uncertain := clean
 	uncertain.NoGPUProcesses = false
 	if err := f.s.ConfirmHostAssignmentReleased(f.ctx, f.agent, a, uncertain); err == nil {
 		t.Fatal("uncertain GPU release accepted")
+	}
+	uncertain = clean
+	uncertain.AncillaryGone = false
+	if err := f.s.ConfirmHostAssignmentReleased(f.ctx, f.agent, a, uncertain); err == nil {
+		t.Fatal("unconfirmed secret/network/artifact cleanup accepted")
 	}
 	_, held, err := f.s.ReadHostAssignments(f.ctx, f.alloc.member, f.host.ID)
 	if err != nil || len(held) != 1 {
@@ -295,7 +310,7 @@ func TestPgSharedHostEachResourceBudgetRefusesBeforeDispatch(t *testing.T) {
 			}
 			p := f.alloc.cfg.Provider.(*hostAssignProvider)
 			p.assign = func(ctx context.Context, r CreateRequest) (CreateResult, error) {
-				_, err := f.s.ReserveHostAssignment(ctx, f.alloc.member, HostAssignmentRequest{Host: f.host.ID, HostEpoch: 1, Allocation: r.AllocationID, Resources: budget, Port: 18900})
+				_, err := f.s.ReserveHostAssignment(ctx, f.alloc.member, HostAssignmentRequest{Host: f.host.ID, HostEpoch: 1, Allocation: r.AllocationID, Resources: budget, Port: 18900, AppPort: 20900})
 				return CreateResult{}, err
 			}
 			a, err := f.allocate()

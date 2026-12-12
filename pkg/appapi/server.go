@@ -64,6 +64,7 @@ type Server struct {
 	// placementObjects sign grants for workers on placements with their own store (ADR-112).
 	placementObjects   map[string]*appartifact.ObjectStore
 	workerIdentity     WorkerIdentityVerifier
+	hostIdentity       HostIdentityVerifier
 	workerIngress      *ingress.Authority
 	workerLinkGateways []string
 	hosted             *hostedIdentity
@@ -147,8 +148,11 @@ func (s *Server) Handler() http.Handler {
 	if s.objects != nil {
 		s.artifactPreparationRoutes(mux, s.store.(artifactPreparationStore))
 	}
-	if s.workerIdentity != nil {
+	if s.workerIdentity != nil || s.hostIdentity != nil {
 		s.workerEnrollmentRoutes(mux, s.store.(workerEnrollmentStore))
+	}
+	if s.hostIdentity != nil {
+		s.hostEnrollmentRoutes(mux, s.store.(hostManagementStore))
 	}
 	if rs, ok := s.store.(ReportStore); ok {
 		s.reportRoutes(mux, rs)

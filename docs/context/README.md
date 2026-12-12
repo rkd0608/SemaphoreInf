@@ -1,5 +1,12 @@
 # Shared project memory
 
+**Shared-host execution continuation, 2026-12-12 ET.** Authenticated management/child identities,
+warm placement, bounded allocation execution and host-loss fencing now have local source/checks.
+Generic cold acquisition coalesces demand and preserves uncertain creates; Crusoe factory/
+create/enrollment and Linux/H100 production acceptance remain open.
+[Current implementation and proof boundary](../verification/shared-host-runtime-20261212.md).
+
+
 **Reality Quest deployment continuation, 2026-12-11 ET.** Platform writer released and claimed
 by the Reality Quest coordinator. AWS sign-in renewed, but Stockholm P quota remains0 and the
 16-vCPU request remains `CASE_OPENED`. No EC2/RDS/owned AMIs in that selected region. A bounded

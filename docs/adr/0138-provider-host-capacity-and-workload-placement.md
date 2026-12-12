@@ -2,8 +2,9 @@
 
 Status: accepted implementation direction, 2026-12-12 ET, following the user's explicit
 request to continue Crusoe with its eight-H100 VM and design provider integration for varied
-production customers. Extends ADR-082, ADR-131 and ADR-137. Runtime host sharing is not built
-or qualified by this decision. [Implementation and gates](../plan/35-provider-hosts-and-workload-allocations.md).
+production customers. Extends ADR-082, ADR-131 and ADR-137. Runtime host sharing was not built or qualified by this decision; subsequent
+[local runtime source](../verification/shared-host-runtime-20261212.md) does not establish
+Linux/GPU production qualification. [Implementation and gates](../plan/35-provider-hosts-and-workload-allocations.md).
 
 ## Observed requirement
 
@@ -58,3 +59,19 @@ hardware topology without future implementation and qualification.
 Crusoe remains read-only integration source, not an enabled production provider. Quota, stock,
 boot-image provenance and multi-device/shared-host runtime acceptance remain open. No paid
 launch, permission change, automatic teardown or production capability follows from this ADR.
+
+## Implementation refinement, 2026-12-12 ET
+
+A host management identity is separate from every allocation identity. Controller epochs gate
+writes and dispatch; healthy host/data-plane authority does not depend on a controller process
+remaining alive. A newer same-ID controller explicitly adopts healthy durable ownership.
+Host lease loss instead fences residents and quarantines retained resources.
+
+Optional app `resources` binds total per-replica CPU milliunits, memory and disk to the immutable
+revision. Omission preserves existing digests and explicit operator defaults. Unsupported
+providers refuse requests rather than silently ignoring them. Two exclusive route ports,
+per-allocation artifact storage and platform helper overhead are part of each reservation.
+Whole-machine exposure and estimated idle share are reported separately from logical GPU quotas.
+The first execution class retains default-deny networking and refuses unsupported transports,
+filesystem quota backends and capabilities. Generic cold acquisition is implemented; concrete provider binding and proof remain
+open gates; no self-reported hash can enable an unqualified provider.

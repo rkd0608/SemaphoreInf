@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-12 ET: Dedicated platform writer continues. Implemented durable physical-host intents/pool caps, exact GPU/CPU/memory/disk/port assignments, actor/epoch fences, drain, bound cleanup confirmation and restart quarantine; real PostgreSQL tests preserve CPU and1/2/4/8-GPU specs. Whole-host preflight and effective container GPU-request checks implemented. Crusoe VM/template/operation readbacks added. Affected Go race914 passed/47 optional skips; final focused155 passed/14 optional skips, vet and final stripped CLI build passed. No host enrollment/execution manager/scheduler or Crusoe create/delete path enabled. User-authorized cache/test-output cleanup restored9.4GiB free. No cloud operation or GPU execution.",
-  "blocker": "Live Crusoe acceptance still needs provider answers for immutable boot-image proof/private networking plus applied quota/stock (last scoped read0). Local source still needs authenticated host enrollment/command API, concrete execution manager with per-allocation identity/routes/artifacts/secrets and actual disk/egress enforcement, warm-pool integration/physical spend attribution, recovery and complete provider lifecycle/children. Local authority/preflight components do not make this production-ready. Historical Nebius remains suspended/cleanup-only; no automatic teardown.",
+  "status": "2026-12-12 ET: Sole writer01a26260 completed the locally verified generic shared-host execution/capacity-controller slice: host/child enrollment and role separation, warm placement, coalesced cold acquisition with retained uncertainty, bounded allocation runtime/resources/routes/artifacts/secrets, physical exposure accounting, healthy controller adoption and host-loss fencing. Full affected Go race984 passed/47 optional skips; final focused57/1 plus vet. Safe macOS/Linux CLI builds and real15-file vision metadata validation pass. Fresh Crusoe read2026-12-12T15:01:39Z: H100 quota headroom0 slices and stock0 in all3 returned locations; selected-project VM/template/image inventories empty. No paid launch, model download, GPU/runtime qualification, IAM/DNS mutation or teardown.",
+  "blocker": "Crusoe end-to-end deployment remains externally blocked: effective H100 quota headroom0 (two slices/one8-GPU VM), returned regional stock0, and unresolved independently verifiable immutable boot-image/private-creation contracts. Concrete Crusoe create/async/child/enrollment/cold-factory wiring is not enabled or claimed implemented before those facts exist. Actual qualified Linux filesystem/image-cache/node runtime and multi-GPU/sibling/fault acceptance remain open; local fixtures do not establish production readiness. Historical Nebius stays suspended/cleanup-only.",
   "next_steps": [
-    "Continue Plan35 H2 authenticated host identity/enrollment/command API and execution manager. Bind every dispatch/recycle to host/assignment epochs, exact spec/image/artifact/secret versions, explicit per-allocation limits and routes. New internal host inventory/cleanup recording methods must stay behind independent provider verification and authenticated host observations, never public asserted booleans.",
-    "Wire shared-host provider/scheduler warm placement and acquisition into existing revision allocation lifecycle. Preserve logical tenant/app caps and implement separate whole-host physical spend/idle attribution without double counting GPUs; fixed physical pool caps already exist. Implement actual writable-disk/egress isolation before enabling shared execution.",
-    "Finish host expiry/failure/session fencing, re-attestation and recovery. Current controller recovery conservatively quarantines/retains reservations; it does not auto-resume or free them. Full Crusoe create/delete/async ownership/child reconciliation remains to implement once its provider image/private-network contracts are known.",
-    "Use prepared Crusoe setup request for vendor answers; user is obtaining them. Then reviewed immutable image/network/source freeze and actual retained H100 acceptance. No generic approval loop, no suspended Nebius calls, no automatic teardown. Source/runtime components remain generic across applications/providers."
+    "Use the prepared Crusoe support questions for the provider answers the user is obtaining. Implement the concrete HostMachineAdapter, complete ownership/async/children reconciliation, independent HostIdentityVerifier and exact-profile factory only from confirmed boot-image/private-network contracts. Generic HostAcquirer and runtime are built; never replace image identity with a mutable tag, worker hash or operator boolean.",
+    "Prepare a qualified immutable Linux node image/profile including actual writable-quota backend, bounded image-cache/storage/OS headroom, pinned executable/runtime/launch-policy hashes and private outbound links. Obtain applied two-slice quota and actual stock for the selected8-H100 VM. Existing user stack-deployment authorization remains; exact frozen plan/source and live IAM/DNS review gates still apply.",
+    "Run reviewed retained H100 acceptance through ordinary specs: independently enrolled host, per-allocation TLS/device/resource/secret/artifact isolation, useful output, sibling recycle, host loss, lost replies, metering and retained-resource reconciliation. Exercise a second application shape. No automatic teardown, no suspended Nebius calls and no qualification claims from CPU fixtures.",
+    "Deploy the requested full Reality Quest application through the normal Semafore customer path after the provider/runtime gates pass, using verified server-side artifact import instead of downloading full model weights onto the Mac. Hosted API/DNS/auth/app inference and camera/voice/usage acceptance remain unproved."
   ],
   "constraints": [
     "User 2026-12-03 (superseded 2026-12-04 for the SDK): defer SDK implementation. User 2026-12-04 accepted Plan 30 and ADR-125: build the Semafore Runtime SDK with a Rust core, Python first, TypeScript next, package names `semafore`, monorepo `sdk/` under Apache-2.0, first demo voice + vision assistant. Remote builds/rollout planning and the appointment-app and sema dev exclusions are unchanged.",
@@ -750,7 +750,7 @@
     {
       "path": "cmd/sema-app/artifacts.go",
       "claim": "Existing uploader plus optional report instrumentation; stdout upload status contract retained",
-      "sha256": "f6dea32fa07dc9293319f5c0e42aaa1f8e2406ed1f69d3aac15cf5d2d866af75"
+      "sha256": "b5d9c37a79ce1998d4dbc8553b82dc258e2af8ca41f0aad742a9d3fd0a11542c"
     },
     {
       "path": "infra/localstack/workloads.py",
@@ -885,17 +885,17 @@
     {
       "path": "docs/verification/crusoe-integration-20261212.md",
       "claim": "Crusoe read-only signed discovery, two-slice8GPU mapping, zero quota/stock, local race/vet checks and explicit missing runtime/provenance gates",
-      "sha256": "234eff01696086f1a40ac445b85bba40b949688179087562ea7a2d3557a81b28"
+      "sha256": "917aa1fa454abcde6fc03b101f49c3c602d0f0ba6d083aab00df9ef4dff21680"
     },
     {
       "path": "docs/adr/0138-provider-host-capacity-and-workload-placement.md",
       "claim": "User-authorized production provider-host/workload boundary and optional physical-stock gate; host runtime not built",
-      "sha256": "08931d3c1dea0961cfeae0124cfae0428c0f13879be1eb9eb49e7b39c55cde7c"
+      "sha256": "195967960e9438640cc12266636226065161996694059b746baae6eb3c90e89e"
     },
     {
       "path": "docs/plan/35-provider-hosts-and-workload-allocations.md",
       "claim": "Concrete durable assignment, multi-device execution, lifecycle and provider qualification sequence; runtime implementation remains open",
-      "sha256": "a2513a2023ff9af39d180451cc8e18d7614484f7d249fd061f9454390c1d2ef6"
+      "sha256": "272e6f9e059fa84160b94e1d99988d685d3040afd57500c77812f3b9f6c10ea9"
     },
     {
       "path": "docs/verification/crusoe-setup-request-20261212.md",
@@ -905,7 +905,17 @@
     {
       "path": "docs/verification/shared-host-authority-20261212.md",
       "claim": "Local durable host authority, real PostgreSQL/CPU race checks, effective GPU request verification, safe CLI and user-authorized cache cleanup; no enabled shared-host execution or live provider proof",
-      "sha256": "772d38a935e51a2ef70deaa29106a1e4a9bd488ea59706f4a238db9ed2efdbf2"
+      "sha256": "8a90a3ca97a3126f6cba94bd28bf2ed9ded69857175f96340a33fcb531c43f78"
+    },
+    {
+      "path": "docs/verification/shared-host-runtime-20261212.md",
+      "claim": "Local authenticated host execution, warm/coalesced cold capacity, isolation guards, recovery/accounting and final CLI evidence; real Crusoe/H100 gates remain open",
+      "sha256": "ea605fa6da0b06c73cee5fd97c8ac5df5acf16503547d25c698864d09df3147d"
+    },
+    {
+      "path": "docs/verification/shared-host-runtime-20261212.json",
+      "claim": "Credential-free final source hashes, race/vet/build identities, actual manifest validation and fresh read-only Crusoe quota/stock receipt",
+      "sha256": "54385c43c82a7b43c8534c7754e817fd65bdebb98a44144cf9c2ea45d6cd4050"
     }
   ]
 }

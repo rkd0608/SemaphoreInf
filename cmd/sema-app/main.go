@@ -59,6 +59,9 @@ func runCommand(args []string) error {
 	if args[0] == "prepared-worker" {
 		return runPreparedWorker(args[1:])
 	}
+	if args[0] == "shared-worker" {
+		return runSharedWorker(args[1:])
+	}
 	if args[0] == "worker-preflight" {
 		return runWorkerPreflight(args[1:])
 	}

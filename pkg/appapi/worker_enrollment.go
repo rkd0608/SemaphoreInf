@@ -116,7 +116,7 @@ type PreparedWorkerJoin struct {
 // EnableWorkerLinkGateways configures the operator-owned destinations advertised on join.
 // Call it before serving the enrollment API.
 func (s *Server) EnableWorkerLinkGateways(addresses []string) error {
-	if s.workerIdentity == nil || s.workerIngress == nil {
+	if (s.workerIdentity == nil && s.hostIdentity == nil) || s.workerIngress == nil {
 		return errors.New("appapi: gateway link addresses require worker enrollment and ingress")
 	}
 	gateways, err := workerlink.ValidateGateways(addresses)
@@ -154,6 +154,10 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 	claims := rate.NewLimiter(rate.Limit(workerClaimsPerSecond), workerClaimBurst)
 	mux.HandleFunc("POST "+root+"/claim", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if s.workerIdentity == nil {
+			reply(w, http.StatusServiceUnavailable, nil, "individual worker enrollment is disabled")
+			return
+		}
 		var body struct {
 			PublicKey   string `json:"public_key"`
 			ProviderRef string `json:"provider_ref"`
@@ -233,6 +237,10 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 	}
 	mux.HandleFunc("POST "+root+"/redeem", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if s.workerIdentity == nil {
+			reply(w, http.StatusServiceUnavailable, nil, "individual worker enrollment is disabled")
+			return
+		}
 		var body struct {
 			Nonce     string `json:"nonce"`
 			Signature string `json:"signature"`

@@ -3,13 +3,16 @@
 2026-12-12 ET. User-authorized implementation direction, [ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md).
 Refines ADR-131's accepted host separation. Durable host/assignment authority, whole-host GPU
 preflight and stricter container device inspection now have local implementation and tests.
-The operational host scheduler, enrollment and execution manager below are **not yet wired or
-qualified**. [Current source and proof boundary](../verification/shared-host-authority-20261212.md).
+Authenticated host/child enrollment, warm-pool placement, the bounded execution manager,
+resource enforcement and host-loss fencing now have local source and checks. The generic cold-capacity state machine is implemented;
+Crusoe acquisition/launch/enrollment wiring and actual Linux/GPU qualification remain open.
+[Current source and proof boundary](../verification/shared-host-runtime-20261212.md).
 
 ## Deliverable and boundary
 
 A qualified eight-GPU host can serve ordinary one-, two-, four- or eight-GPU allocations for
-one organization, without altering app specs or engine code. Compatibility still includes
+one organization, without changing engine code or inflating their requested GPU count. An optional generic
+per-replica resource request can narrow the operator defaults. Compatibility still includes
 hardware type, memory, transports, placement policy and qualified runtime behavior. Existing
 dedicated allocation paths continue to use their current contract. New host scheduling is
 explicitly configured per qualified profile and disabled by default until its acceptance passes.
@@ -105,4 +108,6 @@ Custom-image/template/storage quotas are also zero in the selected project. The 
 boot-image proof remains unresolved in the published VM/template readback. These block live
 acceptance, not permission to weaken gates. Read-only API/catalog/quota/stock integration is
 implemented; local H1 authority and H2 preflight/device-inspection components are implemented.
-H1 integration/accounting and the remaining H2-H4 runtime/acceptance sequence remain open.
+Warm-host allocation integration, declared physical exposure/idle attribution, authenticated
+per-allocation execution and host-loss fencing are implemented locally. Generic cold acquisition/coalescing is implemented against the qualified-adapter contract.
+Crusoe create/observer/child/factory wiring and real H2-H4 acceptance remain open.

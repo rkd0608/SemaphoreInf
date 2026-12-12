@@ -42,6 +42,8 @@ type PreparedPlacementChecker interface {
 	CheckPreparedPlacement(appspec.Spec) error
 }
 
+type ResourceAwareProvider interface{ CheckResourceRequest(appspec.Resources) error }
+
 var ErrPlacementUnavailable = errors.New("provider profile cannot serve this revision")
 
 // NamedProvider declares the platform's name for an adapter's provider ("aws", "nebius",
@@ -72,6 +74,15 @@ func checkRevisionAllows(provider PreparedRevisionProvider, spec appspec.Spec) e
 // CheckPreparedPlacement checks the exact revision before recording a reservation.
 // An adapter can narrow the shared safety and transport requirements.
 func CheckPreparedPlacement(provider PreparedRevisionProvider, spec appspec.Spec) error {
+	if spec.Resources != nil {
+		p, ok := provider.(ResourceAwareProvider)
+		if !ok {
+			return fmt.Errorf("%w: provider does not support explicit replica resources", ErrPlacementUnavailable)
+		}
+		if err := p.CheckResourceRequest(*spec.Resources); err != nil {
+			return err
+		}
+	}
 	caps := provider.PreparedWorkerCapabilities()
 	switch {
 	case !caps.VMIsolation:

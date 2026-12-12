@@ -451,6 +451,10 @@ func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, i
 		return "", err
 	}
 	defer api.http.CloseIdleConnections()
+	return prepareWorkerArtifactFrom(ctx, store, id, api)
+}
+
+func prepareWorkerArtifactFrom(ctx context.Context, store *appartifact.LocalStore, id string, api artifactClient) (string, error) {
 	var input appapi.WorkerArtifactDelivery
 	if err := api.request(ctx, http.MethodPost, "/artifacts", nil, -1, &input); err != nil {
 		return "", err

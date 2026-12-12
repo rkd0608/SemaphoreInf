@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,8 +25,9 @@ const (
 // PreparedWorker is one joined incarnation of a prepared allocation's trusted agent. The agent
 // credential is valid only for this epoch, while its lease is live and the allocation runs.
 type PreparedWorker struct {
-	Member     Member `json:"member"`
-	AgentToken string `json:"agent_token"`
+	Member         Member          `json:"member"`
+	AgentToken     string          `json:"agent_token"`
+	HostAssignment *HostAssignment `json:"host_assignment,omitempty"`
 }
 
 func validWorkerToken(token, prefix string) bool {
@@ -74,6 +76,13 @@ WHERE allocation_id=$1 AND credential_hash=$2 AND credential_expires_at>clock_ti
 		return PreparedWorker{}, err
 	}
 	worker := PreparedWorker{Member: m, AgentToken: newOrgID(agentTokenPrefix)}
+	if strings.HasPrefix(a.profile, "hostpool:") {
+		assigned, err := readSharedAssignment(ctx, tx, id)
+		if err != nil {
+			return PreparedWorker{}, err
+		}
+		worker.HostAssignment = &assigned
+	}
 	if _, err := tx.Exec(ctx, `
 UPDATE app_worker_enrollment SET agent_epoch=$2,agent_token_hash=$3,artifact_verified_at=NULL,artifact_verified_epoch=NULL
 WHERE allocation_id=$1`, id, m.Epoch, hashKey(worker.AgentToken)); err != nil {
@@ -90,14 +99,18 @@ func (s *Store) PreparedWorkerForToken(ctx context.Context, token string) (Membe
 		return Member{}, ErrUnauthorized
 	}
 	m := Member{Kind: KindAgent}
+	var profile string
 	err := s.pool.QueryRow(ctx, `
-SELECT e.allocation_id,e.agent_epoch FROM app_worker_enrollment e
+SELECT e.allocation_id,e.agent_epoch,a.profile_id FROM app_worker_enrollment e
 JOIN app_allocations a ON a.allocation_id=e.allocation_id AND a.provider_ref=e.provider_ref
 JOIN app_members m ON m.member_id=e.allocation_id AND m.epoch=e.agent_epoch
 WHERE e.agent_token_hash=$1 AND a.state='running' AND NOT a.orphan AND a.org_revision_id IS NOT NULL
-  AND m.kind='agent'`, hashKey(token)).Scan(&m.ID, &m.Epoch)
+  AND m.kind='agent'`, hashKey(token)).Scan(&m.ID, &m.Epoch, &profile)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Member{}, ErrUnauthorized
+	}
+	if err == nil && strings.HasPrefix(profile, "hostpool:") {
+		err = sharedParentCurrent(ctx, s.pool, m.ID)
 	}
 	return m, err
 }
@@ -108,14 +121,18 @@ WHERE e.agent_token_hash=$1 AND a.state='running' AND NOT a.orphan AND a.org_rev
 // It returns ErrUnauthorized for any other epoch or a stopped allocation.
 func (s *Store) PreparedWorkerEpochLive(ctx context.Context, allocation string, epoch int64) error {
 	var live bool
+	var profile string
 	err := s.pool.QueryRow(ctx, `
-SELECT true FROM app_worker_enrollment e
+SELECT true,a.profile_id FROM app_worker_enrollment e
 JOIN app_allocations a ON a.allocation_id=e.allocation_id AND a.provider_ref=e.provider_ref
 JOIN app_members m ON m.member_id=e.allocation_id AND m.epoch=e.agent_epoch
 WHERE e.allocation_id=$1 AND e.agent_epoch=$2 AND a.state='running' AND NOT a.orphan
-  AND a.org_revision_id IS NOT NULL AND m.kind='agent'`, allocation, epoch).Scan(&live)
+  AND a.org_revision_id IS NOT NULL AND m.kind='agent'`, allocation, epoch).Scan(&live, &profile)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUnauthorized
+	}
+	if err == nil && strings.HasPrefix(profile, "hostpool:") {
+		err = sharedParentCurrent(ctx, s.pool, allocation)
 	}
 	return err
 }

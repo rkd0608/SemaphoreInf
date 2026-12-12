@@ -25,7 +25,7 @@ const (
 	egressAppAlias       = "app"
 )
 
-var ownedEgressNetwork = regexp.MustCompile(`^sema-app-[0-9a-f]{32}-net$`)
+var ownedEgressNetwork = regexp.MustCompile(`^(sema-app-[0-9a-f]{32}|sema-a-[0-9a-f]{40})-net$`)
 
 // egressForwarder relays each loopback connection to the app's declared port and nowhere else.
 // With a second argument it also relays UDP datagrams from each worker peer to the app's ICE
@@ -152,6 +152,9 @@ func (r *AppReplica) startEgressForwarder(ctx context.Context) error {
 		"--log-driver", "none", "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, egressForwarderPort),
 		"--label", egressForwarderLabel + "=" + r.name,
 	}
+	if r.opts.SharedHost {
+		args = append(args, sharedHelperArgs()...)
+	}
 	relay := []string{strconv.Itoa(r.spec.Port)}
 	if r.opts.ICE != nil {
 		args = append(args, r.icePublish(egressForwarderUDPPort)...)
@@ -175,6 +178,11 @@ func (r *AppReplica) startEgressForwarder(ctx context.Context) error {
 	}
 	if err := r.verifyEgressPlacement(ctx); err != nil {
 		return err
+	}
+	if r.opts.SharedHost {
+		if err := r.verifySharedHelper(ctx, r.forwarder); err != nil {
+			return err
+		}
 	}
 	if _, err := r.docker(ctx, "start", r.forwarder); err != nil {
 		return fmt.Errorf("app replica: start egress forwarder: %w", err)

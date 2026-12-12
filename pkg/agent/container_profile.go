@@ -19,6 +19,7 @@ type ContainerLimits struct {
 	PIDs      int
 	ShmMB     int
 	ScratchMB int
+	DiskMB    int
 }
 
 // defaultDroppedCapabilities are Docker's default capabilities an app container never
@@ -63,6 +64,9 @@ func containerProfileArgs(spec appspec.Spec, limits ContainerLimits) []string {
 	if limits.ShmMB > 0 {
 		args = append(args, "--shm-size", strconv.Itoa(limits.ShmMB)+"m")
 	}
+	if limits.DiskMB > 0 && !spec.StrictContainer() {
+		args = append(args, "--storage-opt", fmt.Sprintf("size=%dm", limits.DiskMB))
+	}
 	return args
 }
 
@@ -78,8 +82,9 @@ type containerMount struct {
 // containerInspection is the part of `docker inspect` the profile is verified against.
 type containerInspection struct {
 	Config struct {
-		User string
-		Env  []string
+		User   string
+		Env    []string
+		Labels map[string]string
 	}
 	HostConfig struct {
 		Privileged                             bool
@@ -92,6 +97,11 @@ type containerInspection struct {
 		Memory, MemorySwap, NanoCpus, ShmSize  int64
 		PidsLimit                              *int64
 		DeviceRequests                         []containerDeviceRequest
+		StorageOpt                             map[string]string
+		LogConfig                              struct {
+			Type   string
+			Config map[string]string
+		}
 	}
 	Mounts []containerMount
 }

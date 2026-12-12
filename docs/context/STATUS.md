@@ -1,20 +1,21 @@
 # Implementation and evidence snapshot
 
-**Shared-host foundation, 2026-12-12 ET.** Physical host intents and pool caps, transactional
-whole-GPU/CPU/memory/disk/port assignments, epoch fencing, drain and bound cleanup confirmation
-are implemented locally. Whole-host GPU preflight and effective container device checks are
-also implemented. Real PostgreSQL/CPU fixture checks cover authority; no shared-host application
-execution or real H100 qualification is claimed. Operational host enrollment, manager, scheduler,
-accounting and Crusoe create/delete/child integration remain open.
-[Source and verification](../verification/shared-host-authority-20261212.md).
+**Shared-host execution, 2026-12-12 ET.** Local source now includes authenticated host/child
+identities, warm placement, generic coalesced cold acquisition, bounded allocation execution,
+independent routes/artifacts/secrets, physical exposure accounting and host-loss fencing.
+The full affected race run passed 984 results/47 optional skips; final focused guards57/1 and
+vet pass. macOS/Linux CLI builds pass; the real15-file vision manifest still validates.
+These are local/fixture and compile results, not shared Linux/H100 or production proof.
+[Current source, receipt and open gates](../verification/shared-host-runtime-20261212.md).
 
-**Crusoe integration, 2026-12-12 ET.** Signed read-only project/catalog/VM/quota/capacity access
-is implemented and checked, including provider slice-to-VM conversion and a shared optional
-physical-stock refusal. The selected eight-H100 VM consumes two quota slices; current project
-quota and stock in the three returned locations are zero. Immutable boot-image proof is unresolved.
-User authorized a reusable host/allocation boundary, not an application GPU-count workaround;
-the durable scheduler, multi-device runtime and full Crusoe lifecycle/enrollment remain open.
-[Evidence and blockers](../verification/crusoe-integration-20261212.md),
+**Crusoe integration, refreshed 2026-12-12T15:01:39Z.** Signed read-only access works. The
+selected8-H100 type needs two quota slices; effective quota headroom is0 and all three returned
+locations report quantity0. Selected-project VM/template/custom-image lists are empty. Actual
+immutable boot-image proof/private creation still need provider answers, so the concrete
+Crusoe create/observer/child/factory remains disabled/unimplemented. The generic host boundary
+preserves app GPU counts and supports varied ordinary containers; it does not guarantee every
+capability or promote an unqualified provider.
+[Evidence](../verification/crusoe-integration-20261212.md),
 [ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md),
 [Plan35](../plan/35-provider-hosts-and-workload-allocations.md).
 

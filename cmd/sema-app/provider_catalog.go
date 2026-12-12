@@ -20,10 +20,15 @@ type providerFactory = registry.Factory
 
 type controllerProviderAdapter = registry.Adapter
 
-func controllerProviderAdapters(docker dockerprov.Config, command []string) map[string]controllerProviderAdapter {
+func controllerProviderAdapters(docker dockerprov.Config, command []string, stores ...*appdir.Store) map[string]controllerProviderAdapter {
+	var hostStore *appdir.Store
+	if len(stores) == 1 {
+		hostStore = stores[0]
+	}
 	adapters := map[string]controllerProviderAdapter{
-		"docker": {Version: registry.Version, Legacy: func() (appdir.Provider, error) { return dockerprov.New(docker) }},
-		"exec":   {Version: registry.Version, Legacy: func() (appdir.Provider, error) { return execprov.New(command) }},
+		"hostpool": hostPoolAdapter(hostStore),
+		"docker":   {Version: registry.Version, Legacy: func() (appdir.Provider, error) { return dockerprov.New(docker) }},
+		"exec":     {Version: registry.Version, Legacy: func() (appdir.Provider, error) { return execprov.New(command) }},
 		"local": {
 			Version: registry.Version, Legacy: func() (appdir.Provider, error) {
 				binary, err := os.Executable()

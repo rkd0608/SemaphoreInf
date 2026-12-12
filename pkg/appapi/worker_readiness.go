@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -150,6 +151,7 @@ type PreparedWorkerClient struct {
 	mu                       sync.Mutex
 	agent                    *AgentClient
 	member                   appdir.Member
+	expectedHostAssignment   *appdir.HostAssignment
 }
 
 // WorkerIngress is the worker's mutual TLS ingress identity. Each join sends a new key request
@@ -168,7 +170,8 @@ type PreparedWorkerOptions struct {
 	Ingress WorkerIngress
 	// SetLinkGateways applies the join's gateway list after installing its epoch certificate.
 	// It is set by workers in link mode that use control-plane discovery.
-	SetLinkGateways func(identity string, addresses []string) error
+	SetLinkGateways        func(identity string, addresses []string) error
+	ExpectedHostAssignment *appdir.HostAssignment
 }
 
 func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts PreparedWorkerOptions) (*PreparedWorkerClient, error) {
@@ -182,9 +185,15 @@ func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts Prep
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
+	var assigned *appdir.HostAssignment
+	if opts.ExpectedHostAssignment != nil {
+		a := *opts.ExpectedHostAssignment
+		a.Devices = slices.Clone(a.Devices)
+		assigned = &a
+	}
 	return &PreparedWorkerClient{
 		base: strings.TrimRight(base, "/"), allocation: allocation, worker: workerToken,
-		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways,
+		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways, expectedHostAssignment: assigned,
 	}, nil
 }
 
@@ -222,6 +231,9 @@ func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address strin
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil || !env.OK {
 		return appdir.Member{}, fmt.Errorf("prepared worker join: %s", resp.Status)
+	}
+	if (env.Data.HostAssignment == nil) != (c.expectedHostAssignment == nil) || (env.Data.HostAssignment != nil && !env.Data.HostAssignment.SameReservation(*c.expectedHostAssignment)) {
+		return appdir.Member{}, errors.New("prepared worker host assignment differs from delegated reservation")
 	}
 	agent, err := NewAgentClient(c.base, env.Data.AgentToken)
 	if err != nil {

@@ -91,3 +91,26 @@ Shared-host preparation uses a separate explicit whole-host `gpu_count` and
 contract. The durable host reservation and inspection components exist locally, but enrollment,
 execution, disk/egress enforcement and complete provider lifecycle remain gated. See the
 [shared-host authority checkpoint](verification/shared-host-authority-20261212.md).
+
+
+## Shared-host execution continuation (2026-12-12)
+
+The explicit warm-capacity `hostpool` catalog class now uses authenticated host/assignment
+commands and separate child identities. Its config binds `pool`, the underlying `provider`,
+`physical_profile`, `placement`, `gpu_type`, `default_resources` and an exclusive `port_start` /
+`port_end` range. Controller construction supplies its durable store. Selecting this class does
+not acquire a VM or enable an unqualified provider observer. No default catalog selects it.
+
+The private `shared-worker` bootstrap pins the agent, GPU profile and complete launch config,
+then runs independently bounded allocation agents through outbound links. Ordinary app specs
+may declare total per-replica `resources` (`cpu_milli`, `memory_bytes`, `disk_bytes`); old specs
+retain their digests. Helpers, artifacts and bounded logs consume that total, and node OS/
+image-cache headroom remains separate. Unsupported resource requests/backends/capabilities
+refuse. See [runtime evidence and exact open gates](verification/shared-host-runtime-20261212.md).
+
+Crusoe still has no enabled create/enrollment observer: current provider API image and private
+creation facts are unresolved. Do not add a claimed capability, raw operator boolean or a public
+IP workaround to make catalog selection pass. The generic cold-acquisition controller is implemented behind construction-time qualified
+adapter wiring, with coalesced durable demand and no duplicate uncertain creates. Crusoe
+factory/lifecycle/observer wiring and actual Linux/H100 acceptance remain required before it
+becomes an end-to-end production provider.

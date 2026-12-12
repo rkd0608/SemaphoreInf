@@ -74,6 +74,7 @@ type Spec struct {
 	Protocol           string            `json:"protocol"`
 	Health             Health            `json:"health"`
 	GPU                GPU               `json:"gpu"`
+	Resources *Resources `json:"resources,omitempty"`
 	SessionsPerReplica int               `json:"sessions_per_replica"`
 	Session            Session           `json:"session"`
 	Recycle            string            `json:"recycle"`
@@ -225,6 +226,7 @@ func (s Spec) Validate() error {
 	if err := s.GPU.Validate(); err != nil {
 		return err
 	}
+	if s.Resources!=nil{if err:=s.Resources.Validate();err!=nil{return err}}
 	if s.SessionsPerReplica < 1 || s.SessionsPerReplica > 256 {
 		return errors.New("app spec: sessions_per_replica must be 1-256")
 	}

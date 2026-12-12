@@ -37,6 +37,9 @@ type HostSpec struct {
 	GPUs                                                 int
 	Resources                                            HostResources
 	HourlyCostMicros                                     int64
+	AgentSHA256                                          string `json:",omitempty"`
+	RuntimeProfileSHA256                                 string `json:",omitempty"`
+	LaunchConfigSHA256                                   string `json:",omitempty"`
 }
 
 func (p HostSpec) validate() error {
@@ -87,62 +90,72 @@ func hostActor(ctx context.Context, tx pgx.Tx, m Member, kind string) error {
 }
 
 func (s *Store) CreateHostIntent(ctx context.Context, controller Member, spec HostSpec, limits HostLimits) (WorkerHost, error) {
-	if spec.validate() != nil || limits.Machines <= 0 || limits.Machines > 10000 || limits.GPUs < 0 || limits.HourlyCostMicros < 0 {
+	if spec.validate() != nil || !limits.valid() {
 		return WorkerHost{}, ErrInvalid
 	}
 	var result WorkerHost
 	err := s.inTx(ctx, controller, func(tx pgx.Tx) error {
-		if err := hostActor(ctx, tx, controller, KindController); err != nil {
-			return err
-		}
-		var active bool
-		if err := tx.QueryRow(ctx, `SELECT archive_requested_at IS NULL FROM app_organizations WHERE org_id=$1 FOR SHARE`, spec.Organization).Scan(&active); err != nil {
-			return err
-		}
-		if !active {
-			return ErrStateConflict
-		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "host-pool/"+spec.Pool); err != nil {
-			return err
-		}
-		limitJSON, _ := json.Marshal(limits)
-		if _, err := tx.Exec(ctx, `INSERT INTO app_worker_host_pools(pool,limits_sha256,limits) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, spec.Pool, hostDigest(limits), limitJSON); err != nil {
-			return err
-		}
-		var configured string
-		if err := tx.QueryRow(ctx, `SELECT limits_sha256 FROM app_worker_host_pools WHERE pool=$1`, spec.Pool).Scan(&configured); err != nil {
-			return err
-		}
-		if configured != hostDigest(limits) {
-			return ErrStateConflict
-		}
-		var oldDigest string
-		err := tx.QueryRow(ctx, `SELECT intent_sha256 FROM app_worker_hosts WHERE host_id=$1`, spec.ID).Scan(&oldDigest)
-		if err == nil {
-			if oldDigest != hostDigest(spec) {
-				return ErrStateConflict
-			}
-			var e error
-			result, e = lockWorkerHost(ctx, tx, controller, spec.ID)
-			return e
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		var machines, gpus, cost int64
-		if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(sum(gpu_count),0),COALESCE(sum(hourly_cost_micros),0) FROM app_worker_hosts WHERE pool=$1 AND state<>'retired'`, spec.Pool).Scan(&machines, &gpus, &cost); err != nil {
-			return err
-		}
-		if machines >= limits.Machines || int64(spec.GPUs) > limits.GPUs-gpus || (limits.HourlyCostMicros > 0 && spec.HourlyCostMicros > limits.HourlyCostMicros-cost) {
-			return ErrOrgQuota
-		}
-		raw, _ := json.Marshal(spec)
-		_, err = tx.Exec(ctx, `INSERT INTO app_worker_hosts(host_id,pool,org_id,provider,profile,placement,intent_sha256,spec,controller_id,controller_epoch,cpu_milli,memory_bytes,disk_bytes,gpu_count,hourly_cost_micros) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, spec.ID, spec.Pool, spec.Organization, spec.Provider, spec.Profile, spec.Placement, hostDigest(spec), raw, controller.ID, controller.Epoch, spec.Resources.CPUMilli, spec.Resources.MemoryBytes, spec.Resources.DiskBytes, spec.GPUs, spec.HourlyCostMicros)
-		if err == nil {
-			result = WorkerHost{Spec: spec, Epoch: 1, State: "intent"}
-		}
+		var err error
+		result, err = createHostIntentTx(ctx, tx, controller, spec, limits)
 		return err
 	})
+	return result, err
+}
+func (l HostLimits) valid() bool {
+	return l.Machines > 0 && l.Machines <= 10000 && l.GPUs >= 0 && l.HourlyCostMicros >= 0
+}
+func createHostIntentTx(ctx context.Context, tx pgx.Tx, controller Member, spec HostSpec, limits HostLimits) (WorkerHost, error) {
+	var result WorkerHost
+
+	if err := hostActor(ctx, tx, controller, KindController); err != nil {
+		return WorkerHost{}, err
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, `SELECT archive_requested_at IS NULL FROM app_organizations WHERE org_id=$1 FOR SHARE`, spec.Organization).Scan(&active); err != nil {
+		return WorkerHost{}, err
+	}
+	if !active {
+		return WorkerHost{}, ErrStateConflict
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "host-pool/"+spec.Pool); err != nil {
+		return WorkerHost{}, err
+	}
+	limitJSON, _ := json.Marshal(limits)
+	if _, err := tx.Exec(ctx, `INSERT INTO app_worker_host_pools(pool,limits_sha256,limits) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, spec.Pool, hostDigest(limits), limitJSON); err != nil {
+		return WorkerHost{}, err
+	}
+	var configured string
+	if err := tx.QueryRow(ctx, `SELECT limits_sha256 FROM app_worker_host_pools WHERE pool=$1`, spec.Pool).Scan(&configured); err != nil {
+		return WorkerHost{}, err
+	}
+	if configured != hostDigest(limits) {
+		return WorkerHost{}, ErrStateConflict
+	}
+	var oldDigest string
+	err := tx.QueryRow(ctx, `SELECT intent_sha256 FROM app_worker_hosts WHERE host_id=$1`, spec.ID).Scan(&oldDigest)
+	if err == nil {
+		if oldDigest != hostDigest(spec) {
+			return WorkerHost{}, ErrStateConflict
+		}
+		var e error
+		result, e = lockWorkerHost(ctx, tx, controller, spec.ID)
+		return result, e
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return WorkerHost{}, err
+	}
+	var machines, gpus, cost int64
+	if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(sum(gpu_count),0),COALESCE(sum(hourly_cost_micros),0) FROM app_worker_hosts WHERE pool=$1 AND state<>'retired'`, spec.Pool).Scan(&machines, &gpus, &cost); err != nil {
+		return WorkerHost{}, err
+	}
+	if machines >= limits.Machines || int64(spec.GPUs) > limits.GPUs-gpus || (limits.HourlyCostMicros > 0 && spec.HourlyCostMicros > limits.HourlyCostMicros-cost) {
+		return WorkerHost{}, ErrOrgQuota
+	}
+	raw, _ := json.Marshal(spec)
+	_, err = tx.Exec(ctx, `INSERT INTO app_worker_hosts(host_id,pool,org_id,provider,profile,placement,intent_sha256,spec,controller_id,controller_epoch,cpu_milli,memory_bytes,disk_bytes,gpu_count,hourly_cost_micros) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, spec.ID, spec.Pool, spec.Organization, spec.Provider, spec.Profile, spec.Placement, hostDigest(spec), raw, controller.ID, controller.Epoch, spec.Resources.CPUMilli, spec.Resources.MemoryBytes, spec.Resources.DiskBytes, spec.GPUs, spec.HourlyCostMicros)
+	if err == nil {
+		result = WorkerHost{Spec: spec, Epoch: 1, State: "intent"}
+	}
 	return result, err
 }
 
@@ -204,10 +217,13 @@ func (s *Store) ObserveHostCreated(ctx context.Context, c Member, id, ref, opera
 		if h.Ref != "" && h.Ref != ref {
 			return ErrStateConflict
 		}
+		if operation != "" && h.Operation != "" && operation != h.Operation {
+			return ErrStateConflict
+		}
 		if h.State != "unknown" && h.State != "booting" {
 			return ErrStateConflict
 		}
-		_, err = tx.Exec(ctx, `UPDATE app_worker_hosts SET provider_ref=$2,create_operation=$3,state='booting',updated_at=now() WHERE host_id=$1`, id, ref, operation)
+		_, err = tx.Exec(ctx, `UPDATE app_worker_hosts SET provider_ref=$2,create_operation=CASE WHEN $3='' THEN create_operation ELSE $3 END,state='booting',updated_at=now() WHERE host_id=$1`, id, ref, operation)
 		return err
 	})
 }
@@ -266,6 +282,7 @@ type HostAssignmentRequest struct {
 	HostEpoch        int64
 	Resources        HostResources
 	Port             int
+	AppPort          int
 }
 type HostAssignment struct {
 	HostAssignmentRequest
@@ -275,11 +292,39 @@ type HostAssignment struct {
 	ContainerName string
 }
 
+func (a HostAssignment) SameReservation(b HostAssignment) bool {
+	return a.HostAssignmentRequest == b.HostAssignmentRequest && a.Epoch == b.Epoch && a.ContainerName == b.ContainerName && slices.Equal(a.Devices, b.Devices)
+}
+
+// ValidateReservation checks the complete immutable command before the host can
+// touch a runtime. State is intentionally outside the reservation identity.
+func (a HostAssignment) ValidateReservation() error {
+	if !hostID.MatchString(a.Host) || !hostID.MatchString(a.Allocation) || a.HostEpoch < 1 || a.Epoch < 1 || !a.Resources.valid() || a.Resources.MemoryBytes < 1<<20 || a.Resources.DiskBytes < 1<<20 || a.Port < 1024 || a.Port > 65535 || a.AppPort < 1024 || a.AppPort > 65535 || a.AppPort == a.Port || len(a.Devices) > 16 {
+		return ErrInvalid
+	}
+	want := "sema-a-" + hostDigest(struct {
+		Request HostAssignmentRequest
+		Epoch   int64
+	}{a.HostAssignmentRequest, a.Epoch})[:40]
+	if a.ContainerName != want {
+		return ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, id := range a.Devices {
+		key := strings.ToLower(id)
+		if !hostGPUUUID.MatchString(id) || seen[key] {
+			return ErrInvalid
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
 // ReserveHostAssignment attaches an already quota-reserved, immutable organization
 // allocation intent. It does not create app allocations or bypass their admission,
 // image, artifact or secret checks. It is not yet wired to a production provider.
 func (s *Store) ReserveHostAssignment(ctx context.Context, c Member, request HostAssignmentRequest) (HostAssignment, error) {
-	if !hostID.MatchString(request.Host) || !hostID.MatchString(request.Allocation) || request.HostEpoch <= 0 || !request.Resources.valid() || request.Port < 1024 || request.Port > 65535 {
+	if !hostID.MatchString(request.Host) || !hostID.MatchString(request.Allocation) || request.HostEpoch <= 0 || !request.Resources.valid() || request.Port < 1024 || request.Port > 65535 || request.AppPort < 1024 || request.AppPort > 65535 || request.AppPort == request.Port {
 		return HostAssignment{}, ErrInvalid
 	}
 	var result HostAssignment
@@ -304,6 +349,9 @@ func (s *Store) ReserveHostAssignment(ctx context.Context, c Member, request Hos
 		spec, err := appspec.Parse(v.Spec)
 		if err != nil {
 			return err
+		}
+		if spec.Resources != nil && (request.Resources.CPUMilli != spec.Resources.CPUMilli || request.Resources.MemoryBytes != spec.Resources.MemoryBytes || request.Resources.DiskBytes != spec.Resources.DiskBytes) {
+			return ErrPlacementUnavailable
 		}
 		if err := validateRevisionSecrets(ctx, tx, org, app, v.SecretVersions); err != nil {
 			return err
@@ -365,6 +413,12 @@ func (s *Store) ReserveHostAssignment(ctx context.Context, c Member, request Hos
 		if assignments >= 1024 || ports != 0 || request.Resources.CPUMilli > h.Spec.Resources.CPUMilli-used.CPUMilli || request.Resources.MemoryBytes > h.Spec.Resources.MemoryBytes-used.MemoryBytes || request.Resources.DiskBytes > h.Spec.Resources.DiskBytes-used.DiskBytes {
 			return ErrNoCapacity
 		}
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM app_host_ports WHERE host_id=$1 AND port=ANY($2)`, request.Host, []int{request.Port, request.AppPort}).Scan(&ports); err != nil {
+			return err
+		}
+		if ports != 0 {
+			return ErrNoCapacity
+		}
 		rows, err := tx.Query(ctx, `SELECT gpu_uuid FROM app_host_devices WHERE host_id=$1 AND allocation_id IS NULL ORDER BY gpu_uuid LIMIT $2`, request.Host, spec.GPU.Count)
 		if err != nil {
 			return err
@@ -397,6 +451,14 @@ func (s *Store) ReserveHostAssignment(ctx context.Context, c Member, request Hos
 		_, err = tx.Exec(ctx, `INSERT INTO app_host_assignments(allocation_id,host_id,host_epoch,assignment_epoch,request_sha256,state,cpu_milli,memory_bytes,disk_bytes,port,gpu_uuids,container_name) VALUES($1,$2,$3,$4,$5,'pending',$6,$7,$8,$9,$10,$11)`, request.Allocation, request.Host, request.HostEpoch, epoch, hostDigest(request), request.Resources.CPUMilli, request.Resources.MemoryBytes, request.Resources.DiskBytes, request.Port, devices, containerName)
 		if err != nil {
 			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE app_host_assignments SET app_port=$2 WHERE allocation_id=$1`, request.Allocation, request.AppPort); err != nil {
+			return err
+		}
+		for role, port := range map[string]int{"ingress": request.Port, "app": request.AppPort} {
+			if _, err := tx.Exec(ctx, `INSERT INTO app_host_ports(host_id,port,allocation_id,role) VALUES($1,$2,$3,$4)`, request.Host, port, request.Allocation, role); err != nil {
+				return err
+			}
 		}
 		for _, d := range devices {
 			tag, err := tx.Exec(ctx, `UPDATE app_host_devices SET allocation_id=$3 WHERE host_id=$1 AND gpu_uuid=$2 AND allocation_id IS NULL`, request.Host, d, request.Allocation)
@@ -437,6 +499,43 @@ func (s *Store) RecoverHostOwner(ctx context.Context, c Member, id string) error
 	})
 }
 
+// AdoptHealthyHostOwner preserves the host and assignment epochs across a
+// controller restart. Only the same controller ID's newer fenced incarnation may
+// adopt, and the authenticated host incarnation must still be healthy/live.
+// Lost/uncertain hosts use RecoverHostOwner's quarantine path instead.
+func (s *Store) AdoptHealthyHostOwner(ctx context.Context, c Member, id string) error {
+	return s.inTx(ctx, c, func(tx pgx.Tx) error {
+		if err := hostActor(ctx, tx, c, KindController); err != nil {
+			return err
+		}
+		var owner, state string
+		var oldEpoch, agentEpoch int64
+		var raw []byte
+		var digest string
+		if err := tx.QueryRow(ctx, `SELECT controller_id,controller_epoch,COALESCE(agent_epoch,0),state,spec,intent_sha256 FROM app_worker_hosts WHERE host_id=$1 FOR UPDATE`, id).Scan(&owner, &oldEpoch, &agentEpoch, &state, &raw, &digest); err != nil {
+			return err
+		}
+		if owner != c.ID || oldEpoch >= c.Epoch || (state != "ready" && state != "draining") {
+			return ErrFenced
+		}
+		var spec HostSpec
+		if json.Unmarshal(raw, &spec) != nil || spec.validate() != nil || spec.ID != id || hostDigest(spec) != digest {
+			return ErrInvalid
+		}
+		if err := live(ctx, tx, Member{ID: id, Kind: KindHost, Epoch: agentEpoch}); err != nil {
+			return err
+		}
+		if err := hostActor(ctx, tx, Member{ID: id, Kind: KindHost, Epoch: agentEpoch}, KindHost); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE app_allocations SET controller_epoch=$3,updated_at=now() WHERE controller_id=$1 AND controller_epoch=$2 AND allocation_id IN (SELECT allocation_id FROM app_host_assignments WHERE host_id=$4 AND state<>'released')`, c.ID, oldEpoch, c.Epoch, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE app_worker_hosts SET controller_epoch=$2,updated_at=now() WHERE host_id=$1`, id, c.Epoch)
+		return err
+	})
+}
+
 // ReadHostAssignments reconstructs durable reservations after restart. It is an
 // internal controller read, never a tenant inventory or an authorization to run.
 func (s *Store) ReadHostAssignments(ctx context.Context, c Member, id string) (WorkerHost, []HostAssignment, error) {
@@ -451,7 +550,7 @@ func (s *Store) ReadHostAssignments(ctx context.Context, c Member, id string) (W
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT allocation_id,host_epoch,assignment_epoch,cpu_milli,memory_bytes,disk_bytes,port,gpu_uuids,state,container_name FROM app_host_assignments WHERE host_id=$1 AND state<>'released' ORDER BY assignment_epoch LIMIT 1025`, id)
+		rows, err := tx.Query(ctx, `SELECT allocation_id,host_epoch,assignment_epoch,cpu_milli,memory_bytes,disk_bytes,port,gpu_uuids,state,container_name,COALESCE(app_port,0) FROM app_host_assignments WHERE host_id=$1 AND state<>'released' ORDER BY assignment_epoch LIMIT 1025`, id)
 		if err != nil {
 			return err
 		}
@@ -459,7 +558,7 @@ func (s *Store) ReadHostAssignments(ctx context.Context, c Member, id string) (W
 		out = []HostAssignment{}
 		for rows.Next() {
 			a := HostAssignment{HostAssignmentRequest: HostAssignmentRequest{Host: id}}
-			if err := rows.Scan(&a.Allocation, &a.HostEpoch, &a.Epoch, &a.Resources.CPUMilli, &a.Resources.MemoryBytes, &a.Resources.DiskBytes, &a.Port, &a.Devices, &a.State, &a.ContainerName); err != nil {
+			if err := rows.Scan(&a.Allocation, &a.HostEpoch, &a.Epoch, &a.Resources.CPUMilli, &a.Resources.MemoryBytes, &a.Resources.DiskBytes, &a.Port, &a.Devices, &a.State, &a.ContainerName, &a.AppPort); err != nil {
 				return err
 			}
 			out = append(out, a)

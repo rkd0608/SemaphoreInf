@@ -89,3 +89,17 @@ container GPU-device inspection and further Crusoe VM/template/operation readbac
 implemented and checked. See the [shared-host checkpoint](shared-host-authority-20261212.md)
 for exact proof and remaining execution/adapter wiring. Crusoe launch and enrollment remain
 disabled; no provider fact was replaced with a fixture or operator assertion.
+
+
+## Authenticated runtime and generic acquisition continuation
+
+The [subsequent runtime continuation](shared-host-runtime-20261212.md) implements the separate
+host/child identity and execution path, warm placement, generic coalesced cold-host controller,
+resource enforcement, physical exposure accounting and host-loss fencing locally. It supersedes
+the earlier unimplemented-runtime statements here, without promoting their proof scope.
+Crusoe still has no enabled physical create/lifecycle/enrollment factory while actual boot-image
+provenance and private-creation semantics remain unresolved. Public v1/v1alpha5 documentation
+was rechecked; a custom-image create parameter is not proof of what a returned VM actually booted.
+A subsequent read-only refresh at2026-12-12T15:01:39Z again found0 quota headroom slices,
+quantity0 in all three returned H100 locations, and empty selected-project VM/template/image
+inventories. No resource or permission was changed; see the runtime receipt for raw-log identity.

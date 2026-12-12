@@ -59,6 +59,19 @@ func Prove(credential string, q appdir.WorkerChallenge) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// HostCredential is a different authority domain from an allocation launch.
+// The host epoch prevents an old boot credential authorizing a replacement.
+func HostCredential(key []byte, provider, profile, host string, epoch int64) string {
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "sema-host-launch-v1\x00%s\x00%s\x00%s\x00%d", provider, profile, host, epoch)
+	return hex.EncodeToString(m.Sum(nil))
+}
+func ProveHost(credential string, q appdir.HostChallenge) string {
+	m := hmac.New(sha256.New, []byte(credential))
+	m.Write(q.Binding())
+	return hex.EncodeToString(m.Sum(nil))
+}
+
 // Script is host-only. Provider read permission includes this allocation credential, so
 // controller/API keys and provider instance-read permissions must never be given to tenants.
 // Private workers use the existing outbound link transport, not public app/SSH ingress.

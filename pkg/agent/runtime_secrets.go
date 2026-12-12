@@ -29,7 +29,7 @@ const (
 
 var (
 	runtimeSecretName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	ownedSecretVolume = regexp.MustCompile(`^sema-app-[a-f0-9]{32}-secrets$`)
+	ownedSecretVolume = regexp.MustCompile(`^(sema-app-[a-f0-9]{32}|sema-a-[a-f0-9]{40})-secrets$`)
 )
 
 // The isolated helper verifies the actual filesystem before writing. It never prints input.
@@ -140,6 +140,9 @@ func (r *AppReplica) createSecretHelper(ctx context.Context) error {
 	}
 	// Remember the unique name before create in case the daemon reply is lost.
 	r.secretHelper = r.name + "-secret-init"
+	if r.opts.SharedHost {
+		helper = append(helper, sharedHelperArgs()...)
+	}
 	out, err = r.docker(ctx, append(helper, "--label", owner, "python@"+secretHelperManifest,
 		"-I", "-B", "-c", "import time; time.sleep(86400)")...)
 	if err != nil {
@@ -156,6 +159,11 @@ func (r *AppReplica) createSecretHelper(ctx context.Context) error {
 	}
 	if image := strings.TrimSpace(out); image != secretHelperConfig && image != secretHelperManifest {
 		return errors.New("app replica: secret helper image identity mismatch")
+	}
+	if r.opts.SharedHost {
+		if err := r.verifySharedHelper(ctx, r.secretHelper); err != nil {
+			return err
+		}
 	}
 	return r.inspectMount(ctx, r.secretHelper, "volume", r.secretVolume, runtimeSecretPath, false)
 }

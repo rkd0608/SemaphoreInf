@@ -1,5 +1,8 @@
 # Shared-host authority checkpoint, 2026-12-12 ET
 
+Historical f870c09 checkpoint. The [subsequent runtime continuation](shared-host-runtime-20261212.md)
+supersedes its unimplemented-runtime statements; its original proof scope remains unchanged.
+
 The user explicitly requested continued generic shared-host execution and Crusoe integration
 while the account owner obtains provider answers. This checkpoint implements local authority,
 preflight and inspection components of [Plan35](../plan/35-provider-hosts-and-workload-allocations.md).

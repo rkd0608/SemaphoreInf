@@ -22,6 +22,9 @@ func lockHostForAgent(ctx context.Context, tx pgx.Tx, agent Member, id string, e
 		return WorkerHost{}, err
 	}
 	if err := live(ctx, tx, controller); err != nil {
+		if errors.Is(err, ErrFenced) {
+			return WorkerHost{}, ErrUnavailable
+		}
 		return WorkerHost{}, err
 	}
 	if err := hostActor(ctx, tx, controller, KindController); err != nil {
@@ -126,13 +129,13 @@ func (s *Store) RequestHostAssignmentRelease(ctx context.Context, c Member, a Ho
 // stop/process/device checks. There is no public endpoint accepting these booleans.
 // Runtime wiring must supply this result; metadata tests cannot qualify GPU cleanup.
 type HostCleanupResult struct {
-	ContainerGone, NoGPUProcesses, GPUBaseline bool
-	ContainerName                              string
-	Devices                                    []string
+	ContainerGone, AncillaryGone, NoGPUProcesses, GPUBaseline bool
+	ContainerName                                             string
+	Devices                                                   []string
 }
 
 func (s *Store) ConfirmHostAssignmentReleased(ctx context.Context, agent Member, a HostAssignment, clean HostCleanupResult) error {
-	if !clean.ContainerGone || !clean.NoGPUProcesses || !clean.GPUBaseline {
+	if !clean.ContainerGone || !clean.AncillaryGone || !clean.NoGPUProcesses || !clean.GPUBaseline {
 		return ErrStateConflict
 	}
 	return s.inTx(ctx, agent, func(tx pgx.Tx) error {
@@ -150,7 +153,7 @@ func (s *Store) ConfirmHostAssignmentReleased(ctx context.Context, agent Member,
 			return err
 		}
 		if state == "released" {
-			if clean.ContainerName != name {
+			if clean.ContainerName != name || !slices.Equal(clean.Devices, devices) {
 				return ErrStateConflict
 			}
 			return nil
@@ -172,11 +175,43 @@ func (s *Store) ConfirmHostAssignmentReleased(ctx context.Context, agent Member,
 		if !terminating {
 			return ErrStateConflict
 		}
+		// Admission is already retired. Lock the replica rows again before the
+		// independent host cleanup proof can settle their inner stop records.
+		rows, err := tx.Query(ctx, `SELECT held FROM app_replicas WHERE agent_id=$1 ORDER BY replica_id FOR UPDATE`, a.Allocation)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var held int
+			if err := rows.Scan(&held); err != nil {
+				rows.Close()
+				return err
+			}
+			if held != 0 {
+				rows.Close()
+				return ErrStateConflict
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE app_replicas SET state='removed',stop_confirmed=true,updated_at=now() WHERE agent_id=$1`, a.Allocation); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE app_host_devices SET allocation_id=NULL WHERE host_id=$1 AND allocation_id=$2`, a.Host, a.Allocation)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != int64(len(devices)) {
+			return ErrStateConflict
+		}
+		ports, err := tx.Exec(ctx, `DELETE FROM app_host_ports WHERE allocation_id=$1 AND host_id=$2`, a.Allocation, a.Host)
+		if err != nil {
+			return err
+		}
+		if ports.RowsAffected() != 2 {
 			return ErrStateConflict
 		}
 		_, err = tx.Exec(ctx, `UPDATE app_host_assignments SET state='released',updated_at=now() WHERE allocation_id=$1`, a.Allocation)

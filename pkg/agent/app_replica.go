@@ -39,6 +39,9 @@ type AppReplicaOptions struct {
 	LocalImage string
 	// Labels mark container ownership so a restarted agent can reap its own orphans.
 	Labels map[string]string
+	// SharedHost is a trusted outer-manager mode with mandatory explicit bounds.
+	SharedHost    bool
+	ContainerName string
 	// BaselineToleranceMiB is the device memory above the idle baseline still counted as
 	// released. Zero on a GPU replica means DefaultBaselineToleranceMiB.
 	BaselineToleranceMiB int
@@ -94,6 +97,16 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	if len(opts.GPUs) != spec.GPU.Count || (opts.DevCommand && spec.GPU.Count != 0) {
 		return nil, errors.New("app replica: GPU allocation must match spec; development commands are CPU only")
 	}
+	if opts.SharedHost {
+		if contained || opts.DevCommand || opts.LocalImage != "" || !opts.IsolateEgress || opts.ResolvedImage == nil || opts.Limits.CPUs <= 0 || opts.Limits.MemoryMB <= 0 || opts.Limits.PIDs <= 0 || opts.Limits.ShmMB <= 0 || (!spec.StrictContainer() && opts.Limits.DiskMB <= 0) || (spec.StrictContainer() && opts.Limits.ScratchMB <= 0) || !strings.HasPrefix(opts.ContainerName, "sema-a-") || len(opts.ContainerName) != 47 || strings.Trim(strings.TrimPrefix(opts.ContainerName, "sema-a-"), "0123456789abcdef") != "" {
+			return nil, errors.New("shared host replica requires pinned image, identity, isolated egress and complete resource bounds")
+		}
+		for _, id := range opts.GPUs {
+			if !strings.HasPrefix(id, "GPU-") || len(id) != 40 {
+				return nil, errors.New("shared host GPU allocation requires full UUIDs")
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, id := range opts.GPUs {
 		if id == "" || strings.ContainsAny(id, ",=\r\n\x00") || strings.TrimSpace(id) != id || seen[id] {
@@ -118,7 +131,7 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 			opts.Processes = NvidiaSMIComputeProcesses
 		}
 	}
-	if spec.GPU.Count > 0 && opts.BaselineToleranceMiB == 0 {
+	if spec.GPU.Count > 0 && opts.BaselineToleranceMiB == 0 && !opts.SharedHost {
 		opts.BaselineToleranceMiB = DefaultBaselineToleranceMiB
 	}
 	if spec.GPU.Count == 0 {
@@ -173,6 +186,9 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 		return nil, err
 	}
 	r := &AppReplica{spec: spec, opts: opts, name: "sema-app-" + hex.EncodeToString(nonce[:]), contained: contained}
+	if opts.SharedHost {
+		r.name = opts.ContainerName
+	}
 	u := url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.HostPort)), Path: spec.Health.Path}
 	r.supervisor = &EngineSupervisor{Launch: EngineLaunch{Argv: spec.Command, Env: spec.Env, HealthURL: u.String(), GPUs: opts.GPUs, CPUOnly: spec.GPU.Count == 0, StartupTimeoutS: spec.Health.StartupTimeoutS, BaselineToleranceMiB: opts.BaselineToleranceMiB, BaselineWaitS: opts.BaselineWaitS, ReleaseMode: "process_restart"}, Sample: opts.Sample, Processes: opts.Processes, Poll: 50 * time.Millisecond}
 	if !opts.DevCommand && !contained {
@@ -252,7 +268,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		args = append(args, network...)
 	case r.opts.IsolateEgress:
 		// A replacement joins the replica's existing internal network under the same alias.
-		args = append(args, "--network", r.network, "--network-alias", egressAppAlias)
+		args = append(args, "--network", r.network, "--network-alias", egressAppAlias, "--dns", "127.0.0.1")
 	default:
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
 		if r.opts.ICE != nil {
@@ -289,6 +305,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 			}
 		}
 		args = append(args, "--log-driver", "none", "--mount", r.secretMount(true))
+	}
+	if r.opts.SharedHost && r.opts.LoadSecrets == nil {
+		args = append(args, "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2")
 	}
 	for key, value := range r.opts.Labels {
 		args = append(args, "--label", key+"="+value)
@@ -373,6 +392,12 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	if err := verifyContainerGPUAssignment(snapshot.profile, r.opts.GPUs); err != nil {
 		return err
 	}
+	if r.opts.SharedHost {
+		if err := verifySharedContainer(snapshot.profile, r.opts.Limits, r.spec.StrictContainer(), r.opts.LoadSecrets != nil, r.opts.Labels); err != nil {
+			return err
+		}
+	}
+
 	r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}
 	// Env entries belong inside the container, not on the Docker client.
 	r.supervisor.Launch.Env = nil

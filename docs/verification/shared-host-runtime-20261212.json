@@ -1,0 +1,149 @@
+{
+  "date": "2026-12-12",
+  "scope": "local shared-host authority, enrollment, warm/cold capacity controller, allocation execution and failure fencing; not provider/GPU production acceptance",
+  "source_base": "f870c09b41c8e2f38e483eb8bee700ba213a3980",
+  "source_files": {
+    "cmd/sema-app/artifacts.go": "b5d9c37a79ce1998d4dbc8553b82dc258e2af8ca41f0aad742a9d3fd0a11542c",
+    "cmd/sema-app/cli.go": "01718c26eccfec77aa23ad12a9f8d111529b556ea9b7a7fba1300617433358c5",
+    "cmd/sema-app/durable.go": "32aadf05ba25f05b56aac4472438ff0112c4703966bf0228fd9806f8569460ee",
+    "cmd/sema-app/host_pool_provider.go": "b94913d36c48ed68a1960114c79482786e89cec392fba7c189ef3486f5b982ab",
+    "cmd/sema-app/main.go": "3ecbf7ef0aa991912682dd2e484fb44253ed46d7f0910bd038baa0f050d5f7b0",
+    "cmd/sema-app/provider_catalog.go": "0caaf6b41059d38bba53c975afc0dc5b2914a58cb10327daa73fe0f39a7bd290",
+    "cmd/sema-app/shared_worker.go": "6d3efc3a9a12f9843f5e2db3277fb04386d62069b499341827e6a7038d2f5b56",
+    "cmd/sema-app/shared_worker_test.go": "ce74c3e6b7dbc29d2c827a2cb6ffc1f50f3dce85ee10732ee18f701f2f5887c4",
+    "infra/migrations/0094_host_enrollment.sql": "9fba22b580748831ae64a7f5a61ff9091cbfbfc700d9f132c21ebfa909b2bc17",
+    "infra/migrations/0095_host_runtime_ports.sql": "6fa6597e3c1bda39a6bcd4e8796e936afd8f624f1d205ac67b555f4d95101d19",
+    "pkg/agent/app_replica.go": "b11f2e122bd4a5d75771d06a987c59af3659ee565c350ebf78f5bd4e04e1fd6c",
+    "pkg/agent/container_profile.go": "39bc28a3e367d051e80207b7a326b2907b93317044d95a8d86de3b32da76368a",
+    "pkg/agent/egress.go": "07f6b88b69ac2361ec62d212f59d9aefa1cacd6089fb2f60d021afa7f17525f4",
+    "pkg/agent/runtime_secrets.go": "e3e922b0550fb23b0dd3cb0e84e5f811b23b159d916cc8232e9f3fbd9e1b4594",
+    "pkg/agent/shared_host.go": "53d563858e52cc125bb9f0bc9bfa22f1bbb98ebe666f83e6a9f67afdc15f4d6a",
+    "pkg/agent/shared_host_test.go": "6eb37a2326b2e7e83a78f8ec0930e68dd202b13233ef59d1bea88d904a47b276",
+    "pkg/appapi/host_client.go": "27f117822e22a738f710f904b07fcf893750289c82d0c4d607c0808168ea7ea5",
+    "pkg/appapi/host_enrollment.go": "ad167b4f38f579140e65bf10191b620b56935821bc9df91a39f7fd47046a3642",
+    "pkg/appapi/host_enrollment_test.go": "b3ae8c8a18d02e6a6198c803b9a5bf3c013372497352509e1b6ee5514812dbc0",
+    "pkg/appapi/server.go": "6f77051b7cb296dfc81792428ff5a96030a8b2bf841ab294c09a43520c7940ac",
+    "pkg/appapi/worker_enrollment.go": "24f7074efc4d5f42eebdf4cc5a27104a0dd1540f53998eef6302636776a0b82f",
+    "pkg/appapi/worker_readiness.go": "a7cafd3fd4f727a396899eacb5fa2e13d75b9bca621d8b1bfb4f2f7ce8e52984",
+    "pkg/appspec/appspec.go": "775ae48bfa77340becd183bb0ed919207f54f55516ecb2542836e226686a4081",
+    "pkg/appspec/resources.go": "bc59fda80da9760f8ea3290ad174a399ef8c54559c02af8c61fe4479c81dfcf9",
+    "pkg/appspec/resources_test.go": "8388ac3bce115ac3e1783f54687b859fc863c05a66bc1fbf0bd5053f0601053c",
+    "pkg/directory/appdir/allocator.go": "0c7dad3401fd8903d88ba3fd8d192b16013b37270ab3dba0a541a6910c8a0e76",
+    "pkg/directory/appdir/host_accounting.go": "b12c976dd9071e776bb086a8f6ee8d2857b78d5290f5e3dc83213bcc92109152",
+    "pkg/directory/appdir/host_acquisition.go": "a45e4d03e1b79f9635fd4c8328b899fa533b8e3d02cd37fecb6f32e336dcda1a",
+    "pkg/directory/appdir/host_acquisition_test.go": "8fb567a8284c7429d85c4cf77fc6b4b7a9d08a4c74c9419bdfec143c3e6a43b6",
+    "pkg/directory/appdir/host_assignment_lifecycle.go": "8d7dbe4b7e7320c8a71d459fbde47cdfc7cf23740700758b1d0f84a0cf97329c",
+    "pkg/directory/appdir/host_commands.go": "8e4f06c6599e9e232e4f4b96e521fe0c949771e8d30a08399c979353483b1725",
+    "pkg/directory/appdir/host_enrollment.go": "242156a707f42f644da2295bf922c01169641de18cf4924ef26ef0eaadc82d3b",
+    "pkg/directory/appdir/host_enrollment_test.go": "edebb8aa0f969c54b1e0b31cb703a4590484d452224af95f6d36015af41efb72",
+    "pkg/directory/appdir/host_failure.go": "087da5fb4f18507d24b32d72f0a690a82fe444679de98da444acd9daa1b6bd91",
+    "pkg/directory/appdir/host_pool_provider.go": "3e7b2a43ca0d5f2bb7bd50c43c089f03b116b348e284d6cf4953e4bccb739364",
+    "pkg/directory/appdir/host_pool_provider_test.go": "77a550f62d63cc2d682ed9ee0dfdf6a9065b31d8b20b230d8a869b3e16f774c7",
+    "pkg/directory/appdir/host_resources.go": "8241584f44641eaddbf2afd16b83aa4db0bd72bf51c25bf69501dc2e9b32df0b",
+    "pkg/directory/appdir/provider_capabilities.go": "054df2a8a5d8ca22740d52ce4415f413d3246172bbef80d56f9984ba97fec4f2",
+    "pkg/directory/appdir/worker_enrollment.go": "bd05e948de24fe704f33b130208a29aebcf0b46ac746a566b663bf3c04e6393c",
+    "pkg/directory/appdir/worker_hosts.go": "1daa0000d3fa2ac91b4c8d21eb9c833685a14f12fba34efeb41b2b897c274575",
+    "pkg/directory/appdir/worker_hosts_test.go": "f4675c9936dfd18edbaa3e55bba919263a620694308c71d01cf474265d02155e",
+    "pkg/directory/appdir/worker_readiness.go": "214379c905f1540adae39df95fa5e91c962d3881ce269b6e86539ae86aae624b",
+    "pkg/provider/workerboot/boot.go": "1548132e586c58f73aa7f8529899a6bd194bf985e7a7626cbc7c4e6ebe39a1ec",
+    "pkg/sharedhost/manager.go": "125bb7beab4c20680947ab8c361749e2d33c9f9cbcfed8d8670a07e042a68e2b",
+    "pkg/sharedhost/manager_test.go": "ac98a6ea9e3a81a973647a31f6327a69ba35846db7df0d327f9493a7bf2f0cef",
+    "go.mod": "09fdb1d0a58e9361cf3c627615b20d0ac6ec4865d4b978e82e72089a7b93c40c",
+    "go.sum": "7f1ed818848ebd5a31d0392d87ef7b41048a4bf2d45e7ee461ebf8eab2a7ad70"
+  },
+  "go_version": "go version go1.27.4 darwin/arm64",
+  "verification": [
+    {
+      "job": "sema-hosts-pg-zjs4qi9p",
+      "scope": "full affected packages",
+      "results": {
+        "pass": 984,
+        "skip": 47
+      },
+      "race": true,
+      "postgresql": "local17",
+      "database_stopped": true,
+      "log_path": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-hosts-pg-zjs4qi9p/tests.jsonl",
+      "log_sha256": "20e7f9370684eea2df70805540104643104d98d98ec3cb42b86f22ffb88129d6",
+      "vet_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "job": "sema-hosts-pg-pdd_mstk",
+      "scope": "final focused host/CLI/runtime checks",
+      "results": {
+        "pass": 56,
+        "skip": 1
+      },
+      "race": true,
+      "postgresql": "local17",
+      "database_stopped": true,
+      "log_path": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-hosts-pg-pdd_mstk/tests.jsonl",
+      "log_sha256": "6252bd50c1859a5bfced2e9c699306b5914d95e1f7e5158facf3cac97fde33ab",
+      "vet_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "job": "sema-hosts-pg-xm9ndnso",
+      "scope": "final focused host/CLI/runtime checks",
+      "results": {
+        "pass": 57,
+        "skip": 1
+      },
+      "race": true,
+      "postgresql": "local17",
+      "database_stopped": true,
+      "log_path": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-hosts-pg-xm9ndnso/tests.jsonl",
+      "log_sha256": "03e6f6d6e69bf785a770827c7dc96bda2f409af8b518cfbc7c77d9ea32ac6d86",
+      "vet_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "cli": {
+    "job": "sema-shared-cli-final-n0ns9_bw",
+    "identities": {
+      "/tmp/sema-app-shared-runtime-20261212": "641dfc27391c16b7316be2f560cac46e36e69f1ba013c6d592ff7dd41e92721f",
+      "/tmp/sema-app-shared-runtime-linux-amd64-20261212": "fa38b3256a58649151b52ec0474c3a77d9be110c4d9d9c2b6a8aa0520a72bc24"
+    },
+    "native_build_info_sha256": "192f84579da12e8ad4984a9abe648255ea975468e93468e5b087b400aceb6025",
+    "linux_build_info_sha256": "c9b41c3ed81352aeea079a18ffd5492e35e618a176d391c52a69a52e2a9b200d",
+    "offline_dispatch_digest_check": "passed"
+  },
+  "manifest_validation": {
+    "path": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest/deploy/vision/app.json",
+    "file_sha256": "3fb75b037be77d7160752d1e29b6dc1c2eddc49dd3bdf10980f30883acce2f6f",
+    "file_count": 15,
+    "total_bytes": 17545914364,
+    "result": {
+      "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+      "spec_sha256": "18d5341f219399a19dd0fbb888f46f8a86154e83156de2efb38662a7ac7ac02e",
+      "valid": true
+    },
+    "proof": "metadata only; no weight transfer or model execution"
+  },
+  "crusoe_readonly": {
+    "completed_at": "2026-12-12T15:01:39Z",
+    "log_path": "/tmp/sema-crusoe-final-read-20261212.log",
+    "sha256": "6ecb9d5d75e18d036fda8ac00e2861553c5984857ed4bc5cad1e151e11889812",
+    "project": "a5e9b16c-20c0-47ee-b0c6-83a71477af82",
+    "h100_quota_headroom_slices": 0,
+    "slices_per_8gpu_vm": 2,
+    "capacity_quantities": {
+      "eu-iceland1-a": 0,
+      "us-southcentral1-a": 0,
+      "us-east1-a": 0
+    },
+    "selected_project_vms": 0,
+    "selected_project_templates": 0,
+    "selected_project_custom_images": 0,
+    "image_provenance": "unknown",
+    "mutations": false
+  },
+  "not_run": [
+    "actual shared Linux containers",
+    "H100 execution/sibling GPU isolation",
+    "Crusoe create/enrollment/lifecycle",
+    "hosted deployment",
+    "paid allocation",
+    "IAM/DNS changes",
+    "provider teardown"
+  ],
+  "source_normalization": "One trailing blank line removed from migration0094 after checks; SQL statements and compiled Go source are unchanged."
+}
