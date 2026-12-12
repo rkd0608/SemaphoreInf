@@ -38,6 +38,9 @@ type workerGPUProfile struct {
 	ToolkitVersion   string `json:"toolkit_version"`
 	GPUName          string `json:"gpu_name"`
 	MinimumMemoryMiB int    `json:"minimum_memory_mib"`
+	// GPUCount is explicit for shared-host preflight. Omitted profiles preserve
+	// the legacy single-GPU contract and cannot enable a multi-device worker.
+	GPUCount int `json:"gpu_count,omitempty"`
 }
 
 type workerGPU struct {
@@ -52,6 +55,7 @@ var gpuUUID = regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-
 func runWorkerPreflight(args []string) error {
 	flags := flag.NewFlagSet("sema-app worker-preflight", flag.ContinueOnError)
 	profile := flags.String("gpu-profile", "", "pinned single-GPU runtime profile JSON")
+	host := flags.Bool("shared-host", false, "verify every GPU in an explicit whole-host profile (does not start a worker)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -62,7 +66,14 @@ func runWorkerPreflight(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = verifyWorkerRuntime(context.Background(), gpu)
+	if *host {
+		if gpu == nil || gpu.GPUCount < 1 {
+			return errors.New("shared-host preflight requires an explicit GPU count")
+		}
+		_, err = verifyWorkerHostRuntime(context.Background(), gpu)
+	} else {
+		_, err = verifyWorkerRuntime(context.Background(), gpu)
+	}
 	return err
 }
 
@@ -91,7 +102,7 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 			return nil, errors.New("worker preflight: pin exact GPU type, runtime, driver and toolkit versions")
 		}
 	}
-	if p.GPUName == "" || len(p.GPUName) > 120 || strings.ContainsAny(p.GPUName, "\r\n,") || p.MinimumMemoryMiB <= 0 {
+	if p.GPUName == "" || len(p.GPUName) > 120 || strings.ContainsAny(p.GPUName, "\r\n,") || p.MinimumMemoryMiB <= 0 || p.GPUCount < 0 || p.GPUCount > agent.MaxGPUs {
 		return nil, errors.New("worker preflight: pin the GPU model and minimum memory")
 	}
 	return &p, nil
@@ -168,72 +179,156 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) (worker
 }
 
 func verifyWorkerGPU(ctx context.Context, p *workerGPUProfile, probe []string) (workerGPU, error) {
+	if p.GPUCount > 1 {
+		return workerGPU{}, errors.New("single-GPU worker cannot use a multi-device host profile")
+	}
+	devices, err := verifyWorkerGPUInventory(ctx, p, 1, probe)
+	if err != nil {
+		return workerGPU{}, err
+	}
+	return devices[0], nil
+}
+
+// This preflight is separate from prepared-worker's single-device slot layout.
+// Success attests local device/runtime exposure; it does not enroll a host, prove
+// provider boot-image identity, or authorize shared application execution.
+func verifyWorkerHostRuntime(ctx context.Context, p *workerGPUProfile) ([]workerGPU, error) {
+	if p == nil || p.GPUCount < 1 || p.GPUCount > agent.MaxGPUs {
+		return nil, errors.New("host GPU count is missing or unsupported")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	// Reuse the CPU runtime/userns/init checks before any accelerator probe.
+	if _, err := verifyWorkerRuntime(ctx, nil); err != nil {
+		return nil, err
+	}
+	probe := []string{"run", "--rm", "--pull=never", "--network=none", "--init", "--platform", appspec.ExactImagePlatform, "--security-opt=no-new-privileges"}
+	return verifyWorkerGPUInventory(ctx, p, p.GPUCount, probe)
+}
+
+func verifyWorkerGPUInventory(ctx context.Context, p *workerGPUProfile, count int, probe []string) ([]workerGPU, error) {
 	docker, err := workerPreflightCommand(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 	if err != nil || strings.TrimSpace(docker) != p.DockerVersion {
-		return workerGPU{}, errors.New("worker preflight: Docker version differs from the GPU profile")
+		return nil, errors.New("worker preflight: Docker version differs from the GPU profile")
 	}
 	ctk, err := workerPreflightCommand(ctx, "nvidia-ctk", "--version")
 	first, _, _ := strings.Cut(ctk, "\n")
 	if err != nil || strings.TrimSpace(first) != "NVIDIA Container Toolkit CLI version "+p.ToolkitVersion {
-		return workerGPU{}, errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
+		return nil, errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
 	}
 	query := []string{"--query-gpu=uuid,name,memory.total,driver_version", "--format=csv,noheader,nounits"}
 	raw, err := workerPreflightCommand(ctx, "nvidia-smi", query...)
 	if err != nil {
-		return workerGPU{}, errors.New("worker preflight: host GPU inventory unavailable")
+		return nil, errors.New("worker preflight: host GPU inventory unavailable")
 	}
-	host, err := readWorkerGPU(raw)
-	if err != nil || host.Name != p.GPUName || host.MemoryMiB < p.MinimumMemoryMiB || host.Driver != p.DriverVersion {
-		return workerGPU{}, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
-	}
-	// The platform's GPU injection contract is --gpus device=<uuid> (app_replica.go): the legacy
-	// NVIDIA runtime hook runs as host root and is compatible with userns-remapped containers.
-	// CDI --device is not: its createContainer hook cannot read the OCI bundle under a user
-	// namespace (NVIDIA container toolkit issue 648), so the platform never requests CDI devices.
-	args := append(probe, "--gpus", "device="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
-	raw, err = workerPreflightCommand(ctx, "docker", append(args, query...)...)
+	hosts, err := readWorkerGPUs(raw, count)
 	if err != nil {
-		return workerGPU{}, errors.New("worker preflight: Docker could not start the exact GPU device probe")
+		return nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
 	}
-	inside, err := readWorkerGPU(raw)
-	if err != nil || inside != host {
-		return workerGPU{}, errors.New("worker preflight: CDI did not expose the exact host GPU")
+	for _, host := range hosts {
+		if host.Name != p.GPUName || host.MemoryMiB < p.MinimumMemoryMiB || host.Driver != p.DriverVersion {
+			return nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
+		}
+		// The platform's GPU injection contract is --gpus device=<uuid> (app_replica.go): the legacy
+		// NVIDIA runtime hook runs as host root and is compatible with userns-remapped containers.
+		// CDI --device is not: its createContainer hook cannot read the OCI bundle under a user
+		// namespace (NVIDIA container toolkit issue 648), so the platform never requests CDI devices.
+		args := append(append([]string(nil), probe...), "--gpus", "device="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
+		raw, err = workerPreflightCommand(ctx, "docker", append(args, query...)...)
+		if err != nil {
+			return nil, errors.New("worker preflight: Docker could not start the exact GPU device probe")
+		}
+		inside, err := readWorkerGPU(raw)
+		if err != nil || inside != host {
+			return nil, errors.New("worker preflight: container did not expose the exact host GPU")
+		}
 	}
-	return host, nil
+	return hosts, nil
 }
 
 func readWorkerGPU(raw string) (workerGPU, error) {
+	devices, err := readWorkerGPUs(raw, 1)
+	if err != nil {
+		return workerGPU{}, err
+	}
+	return devices[0], nil
+}
+
+func readWorkerGPUs(raw string, expected int) ([]workerGPU, error) {
+	if expected < 1 || expected > agent.MaxGPUs || len(raw) > 16<<10 {
+		return nil, errors.New("invalid GPU inventory bound")
+	}
 	r := csv.NewReader(strings.NewReader(raw))
 	r.FieldsPerRecord = 4
 	r.TrimLeadingSpace = true
-	fields, err := r.Read()
-	if err != nil {
-		return workerGPU{}, errors.New("invalid GPU inventory")
+	devices := []workerGPU{}
+	seen := map[string]bool{}
+	for {
+		fields, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, errors.New("invalid GPU inventory")
+		}
+		name, driver := strings.TrimSpace(fields[1]), strings.TrimSpace(fields[3])
+		memory, err := strconv.Atoi(strings.TrimSpace(fields[2]))
+		key := strings.ToLower(fields[0])
+		if err != nil || memory <= 0 || !gpuUUID.MatchString(fields[0]) || name == "" || driver == "" || seen[key] {
+			return nil, errors.New("invalid or duplicate GPU identity")
+		}
+		seen[key] = true
+		devices = append(devices, workerGPU{fields[0], name, memory, driver})
+		if len(devices) > expected {
+			return nil, errors.New("GPU inventory has extra devices")
+		}
 	}
-	if _, err := r.Read(); !errors.Is(err, io.EOF) {
-		return workerGPU{}, errors.New("GPU inventory must contain exactly one device")
+	if len(devices) != expected {
+		return nil, errors.New("GPU inventory has missing devices")
 	}
-	name, driver := strings.TrimSpace(fields[1]), strings.TrimSpace(fields[3])
-	memory, err := strconv.Atoi(strings.TrimSpace(fields[2]))
-	if err != nil || memory <= 0 || !gpuUUID.MatchString(fields[0]) || name == "" || driver == "" {
-		return workerGPU{}, errors.New("invalid GPU identity")
+	return devices, nil
+}
+
+type preflightOutput struct {
+	buffer   bytes.Buffer
+	overflow bool
+}
+
+func (b *preflightOutput) Len() int       { return b.buffer.Len() }
+func (b *preflightOutput) String() string { return b.buffer.String() }
+func (b *preflightOutput) Bytes() []byte  { return b.buffer.Bytes() }
+
+func (b *preflightOutput) Write(p []byte) (int, error) {
+	const max = 64 << 10
+	if len(p) > max-b.Len() {
+		b.overflow = true
+		remaining := max - b.Len()
+		_, _ = b.buffer.Write(p[:remaining])
+		return remaining, errors.New("preflight command output exceeds bound")
 	}
-	return workerGPU{fields[0], name, memory, driver}, nil
+	return b.buffer.Write(p)
 }
 
 func workerPreflightCommand(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	var out, stderr preflightOutput
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout = &out
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if out.overflow || stderr.overflow {
+		return "", errors.New("worker preflight: command output exceeds bound")
+	}
 	if err != nil {
 		// Surface the command's own stderr: a bare exit code once turned a one-line Docker
 		// error into three burned GPU bakes.
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			detail := exit.Stderr
+		if errors.As(err, &exit) && stderr.Len() > 0 {
+			detail := stderr.Bytes()
 			if len(detail) > 400 {
 				detail = detail[len(detail)-400:]
 			}
-			return string(out), fmt.Errorf("%w: %s", err, bytes.TrimSpace(detail))
+			return out.String(), fmt.Errorf("%w: %s", err, bytes.TrimSpace(detail))
 		}
 	}
-	return string(out), err
+	return out.String(), err
 }

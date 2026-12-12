@@ -79,6 +79,7 @@ type containerMount struct {
 type containerInspection struct {
 	Config struct {
 		User string
+		Env  []string
 	}
 	HostConfig struct {
 		Privileged                             bool
@@ -90,8 +91,74 @@ type containerInspection struct {
 		Tmpfs                                  map[string]string
 		Memory, MemorySwap, NanoCpus, ShmSize  int64
 		PidsLimit                              *int64
+		DeviceRequests                         []containerDeviceRequest
 	}
 	Mounts []containerMount
+}
+
+type containerDeviceRequest struct {
+	Driver       string
+	Count        int
+	DeviceIDs    []string
+	Capabilities [][]string
+	Options      map[string]string
+}
+
+// verifyContainerGPUAssignment checks Docker's effective device request before
+// start. The CPU path cannot inherit image/env settings that expose host GPUs.
+func verifyContainerGPUAssignment(c containerInspection, expected []string) error {
+	requests := c.HostConfig.DeviceRequests
+	if len(expected) == 0 {
+		if len(requests) != 0 {
+			return fmt.Errorf("app replica: CPU container requested GPUs")
+		}
+	} else {
+		if len(requests) != 1 {
+			return fmt.Errorf("app replica: expected one explicit GPU device request")
+		}
+		r := requests[0]
+		if (r.Driver != "" && r.Driver != "nvidia") || r.Count != 0 || len(r.Options) != 0 || len(r.Capabilities) != 1 || !slices.Equal(r.Capabilities[0], []string{"gpu"}) || len(r.DeviceIDs) != len(expected) {
+			return fmt.Errorf("app replica: GPU device request differs from allocation")
+		}
+		want := map[string]bool{}
+		for _, d := range expected {
+			key := strings.ToLower(d)
+			if want[key] {
+				return fmt.Errorf("app replica: duplicate allocated GPU")
+			}
+			want[key] = true
+		}
+		for _, d := range r.DeviceIDs {
+			key := strings.ToLower(d)
+			if !want[key] {
+				return fmt.Errorf("app replica: unassigned GPU in container")
+			}
+			delete(want, key)
+		}
+	}
+	for _, env := range c.Config.Env {
+		value, ok := strings.CutPrefix(env, "NVIDIA_VISIBLE_DEVICES=")
+		if !ok {
+			continue
+		}
+		if len(expected) == 0 {
+			if value != "void" && value != "none" && value != "" {
+				return fmt.Errorf("app replica: CPU container GPU visibility is not disabled")
+			}
+			continue
+		}
+		ids := strings.Split(value, ",")
+		if len(ids) != len(expected) {
+			return fmt.Errorf("app replica: GPU visibility differs from allocation")
+		}
+		want := append([]string(nil), expected...)
+		slices.Sort(want)
+		slices.Sort(ids)
+		if !slices.Equal(want, ids) {
+			return fmt.Errorf("app replica: GPU visibility differs from allocation")
+		}
+	}
+	return nil
 }
 
 func sharesHost(mode string) bool {

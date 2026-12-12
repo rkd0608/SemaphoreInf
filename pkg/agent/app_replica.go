@@ -299,6 +299,13 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	for _, env := range append(append([]string(nil), r.spec.Env...), r.iceEnv()...) {
 		args = append(args, "--env", env)
 	}
+	// Device visibility belongs to the allocation, including when the base image
+	// declares NVIDIA_VISIBLE_DEVICES=all. Append after customer environment values.
+	visible := "void"
+	if len(r.opts.GPUs) > 0 {
+		visible = strings.Join(r.opts.GPUs, ",")
+	}
+	args = append(args, "--env", "NVIDIA_VISIBLE_DEVICES="+visible)
 	args = append(args, containerProfileArgs(r.spec, r.opts.Limits)...)
 	args = append(args, "--entrypoint", r.spec.Command[0], image)
 	args = append(args, r.spec.Command[1:]...)
@@ -361,6 +368,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		allowed[runtimeSecretPath] = true
 	}
 	if err := verifyContainerProfile(snapshot.profile, r.spec, r.opts.Limits, allowed); err != nil {
+		return err
+	}
+	if err := verifyContainerGPUAssignment(snapshot.profile, r.opts.GPUs); err != nil {
 		return err
 	}
 	r.supervisor.Launch.Argv = []string{r.opts.Docker, "start", "--attach", r.container}

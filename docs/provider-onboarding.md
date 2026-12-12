@@ -85,3 +85,9 @@ Crusoe currently has only the read-only client/catalog/quota/capacity foundation
 is separate from workload GPU assignments; no application spec is rewritten to fit the VM.
 See [ADR-138](adr/0138-provider-host-capacity-and-workload-placement.md) and
 [current evidence](verification/crusoe-integration-20261212.md) before treating it as enabled.
+
+Shared-host preparation uses a separate explicit whole-host `gpu_count` and
+`worker-preflight --shared-host`; it does not change prepared-worker's single-GPU execution
+contract. The durable host reservation and inspection components exist locally, but enrollment,
+execution, disk/egress enforcement and complete provider lifecycle remain gated. See the
+[shared-host authority checkpoint](verification/shared-host-authority-20261212.md).

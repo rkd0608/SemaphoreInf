@@ -32,6 +32,8 @@ var (
 const (
 	KindAgent   = "agent"
 	KindGateway = "gateway"
+	// KindHost manages capacity, never an application's replica/session identity.
+	KindHost = "host"
 )
 
 // Member is one process incarnation. Every write is conditional on ID+Epoch being live.
@@ -190,7 +192,7 @@ func secs(d time.Duration) float64 { return d.Seconds() }
 // Join starts a new incarnation. Inside the same transaction it settles everything the previous
 // incarnation still held, so open sessions always belong to the current epoch.
 func (s *Store) Join(ctx context.Context, kind, id, address string, ttl time.Duration) (Member, error) {
-	if (kind != KindAgent && kind != KindGateway && kind != KindController) || id == "" || ttl <= 0 {
+	if (kind != KindAgent && kind != KindGateway && kind != KindController && kind != KindHost) || id == "" || ttl <= 0 {
 		return Member{}, errors.New("appdir: invalid member")
 	}
 	tx, err := s.pool.Begin(ctx)

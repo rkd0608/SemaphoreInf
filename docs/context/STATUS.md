@@ -1,5 +1,13 @@
 # Implementation and evidence snapshot
 
+**Shared-host foundation, 2026-12-12 ET.** Physical host intents and pool caps, transactional
+whole-GPU/CPU/memory/disk/port assignments, epoch fencing, drain and bound cleanup confirmation
+are implemented locally. Whole-host GPU preflight and effective container device checks are
+also implemented. Real PostgreSQL/CPU fixture checks cover authority; no shared-host application
+execution or real H100 qualification is claimed. Operational host enrollment, manager, scheduler,
+accounting and Crusoe create/delete/child integration remain open.
+[Source and verification](../verification/shared-host-authority-20261212.md).
+
 **Crusoe integration, 2026-12-12 ET.** Signed read-only project/catalog/VM/quota/capacity access
 is implemented and checked, including provider slice-to-VM conversion and a shared optional
 physical-stock refusal. The selected eight-H100 VM consumes two quota slices; current project

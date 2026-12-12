@@ -59,3 +59,14 @@ documentation.
   own volume bounds what one tenant can fill.
 - The GPU part of CORE-02c (CDI device exposure, device identity, idle baseline) is separate
   work (plan 18 STAGE, GPU worker pieces).
+
+## GPU assignment inspection, 2026-12-12
+
+The reusable shared-host prerequisite now checks Docker's effective GPU device request before
+starting an application container. Only its allocated IDs are accepted; all-device counts,
+additional requests, unapproved driver/options and broader visibility refuse. The runtime owns
+`NVIDIA_VISIBLE_DEVICES`, setting it to the allocation IDs or `void` for CPU regardless of image
+defaults or a customer environment override. Other image/process/container restrictions remain.
+Local Docker metadata and CPU fixture checks are recorded in the
+[shared-host checkpoint](../verification/shared-host-authority-20261212.md); actual multi-device
+execution, disk/egress isolation and GPU/sandbox qualification remain open.

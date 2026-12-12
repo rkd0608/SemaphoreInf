@@ -80,3 +80,12 @@ Implementation sequence and acceptance are in
 Host sharing remains planned; adapter lifecycle, independent boot-image enrollment and end-to-end
 GPU acceptance remain unimplemented/unqualified. No benchmark-specific or application-specific
 provider behavior was added.
+
+## Shared-host continuation
+
+The user's subsequent instruction authorizes continuing generic shared-host execution while
+provider answers are pending. Local durable host/assignment authority, whole-host preflight,
+container GPU-device inspection and further Crusoe VM/template/operation readback are now
+implemented and checked. See the [shared-host checkpoint](shared-host-authority-20261212.md)
+for exact proof and remaining execution/adapter wiring. Crusoe launch and enrollment remain
+disabled; no provider fact was replaced with a fixture or operator assertion.

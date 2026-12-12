@@ -1,8 +1,10 @@
 # Plan 35: provider hosts and workload allocations
 
 2026-12-12 ET. User-authorized implementation direction, [ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md).
-Refines ADR-131's accepted host separation. This document is a concrete implementation contract;
-the durable host scheduler and multi-device runtime below are **not yet implemented**.
+Refines ADR-131's accepted host separation. Durable host/assignment authority, whole-host GPU
+preflight and stricter container device inspection now have local implementation and tests.
+The operational host scheduler, enrollment and execution manager below are **not yet wired or
+qualified**. [Current source and proof boundary](../verification/shared-host-authority-20261212.md).
 
 ## Deliverable and boundary
 
@@ -102,4 +104,5 @@ Crusoe account reads work. GPU quota remains zero; current returned locations re
 Custom-image/template/storage quotas are also zero in the selected project. The independent
 boot-image proof remains unresolved in the published VM/template readback. These block live
 acceptance, not permission to weaken gates. Read-only API/catalog/quota/stock integration is
-implemented; H1-H4 are the remaining runtime implementation and acceptance sequence.
+implemented; local H1 authority and H2 preflight/device-inspection components are implemented.
+H1 integration/accounting and the remaining H2-H4 runtime/acceptance sequence remain open.

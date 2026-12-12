@@ -1,6 +1,6 @@
 -- ADR-059: provider allocations with a durable ownership ledger. Intent is written before create.
 ALTER TABLE app_members DROP CONSTRAINT IF EXISTS app_members_kind_check;
-ALTER TABLE app_members ADD CONSTRAINT app_members_kind_check CHECK (kind IN ('agent','gateway','controller'));
+ALTER TABLE app_members ADD CONSTRAINT app_members_kind_check CHECK (kind IN ('agent','gateway','controller','host'));
 
 CREATE TABLE IF NOT EXISTS app_allocations (
     allocation_id     TEXT PRIMARY KEY,
