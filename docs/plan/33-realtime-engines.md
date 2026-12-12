@@ -8,7 +8,7 @@
 Status — direction agreed with the user on 2026-12-08 ET. Every paid or hosted step keeps the fresh, exact approval rule.
 
 Progress, 2026-12-08 ET (all in `semafore-engines`, CPU-tested only, no paid run):
-- **E0a offline is done.** It holds pinned upstreams, the `sema-bench` runner, statistics, the WER wrapper, the frozen report, a CPU smoke test and the prepared RunPod scripts. It waits on H100 SXM stock and the user's approval of the quoted price ($4.39/hr secure, about $63 for the plan; no stock on CUDA 12.8–13.1 when checked).
+- **E0a offline is done.** It holds pinned upstreams, the `sema-bench` runner, statistics, the WER wrapper, the frozen report, a CPU smoke test and the prepared RunPod scripts. The scoped reference run ran on 2026-12-11 (see E0a results below).
 - **E0b offline is done** in `sema-bench --mode external` (see E0b below). It waits on a Plan 31 M0 stack.
 - **Patch P1, an engine admission queue, was built and then reverted** at the user's request (2026-12-08). The platform already queues sessions at admission: `pkg/appcontrol` `QueueTimeout` and `QueueLimit`, plus org `max_queued`. It also scales on queued demand. The engine folder is back to pristine Nari.
 - **The E0 Nari arm installs from the pristine upstream tree,** so our patches never leak into the comparison.
@@ -119,6 +119,18 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
 
 **E0a is a reference run, not the judge.** It only checks that our setup reproduces Pipeshift's published cells. Every milestone from here is judged through Semafore.
 
+**E0a results, 2026-12-11 (RunPod H100 SXM, user-approved, scoped run).** The user chose a roughly 4-hour scope instead of the full 105-run matrix: Nari `ttfa` and SGLang-Omni at 1 and 20 req/s with 3 seeds, WER on every run, and an Nsight profile of Nari. Full write-up: `semafore-engines/docs/results/2026-12-11-e0a-h100-gate.md` (commit `a01295a`). All 12 runs were accepted with no failed requests. Audible TTFA p95 (p50) in ms, median of 3 seeds:
+
+| Load | Nari ttfa | Pipeshift's Nari | SGLang-Omni | Pipeshift's SGLang-Omni |
+|---|---|---|---|---|
+| 1 req/s | 28.8 (20.7) | 28.4 (18.7) | 49.3 (37.4) | 45.7 (32.9) |
+| 20 req/s | 43.8 (28.5) | 54.3 (33.5) | 126.5 (55.2) | 121.4 (54.4) |
+
+- **The harness reproduces Pipeshift.** SGLang-Omni passes the ±15% gate at both loads, and Nari at 1 req/s. At 20 req/s Nari is 19% *faster* than published, so the bar our engine must beat there is about 44 ms p95, not 54. The gate stays `incomplete` because vLLM-Omni and Nari `balanced` were not run.
+- **WER** ranged 1.3–3.3% across the 12 runs, against 2.143% on ground truth.
+- **Profile (Nari, under Nsight).** GPU busy 25% at 1 req/s and 68% at 20 req/s, about 170k kernels/s with a mean kernel of 4 µs. At 20 req/s no kernel takes more than 5% of GPU time. fp32 cuDNN convolutions show the codec decoder runs in fp32. The E1 levers this points to, in order: the 32% idle time (scheduling and launch gaps), kernel fusion and larger CUDA graphs, and a bf16 channels-last codec decoder. No single hand-written kernel would help yet.
+- **Open.** Under the profiler, Nari's engine crashed at 30 req/s (0% success) and returned 503 at 40. Whether it crashes without the profiler is not checked. Pipeshift reports Nari failing 45.6% of requests at 30 req/s.
+
 **E0b, through Semafore.** Deploy every engine as a Semafore app (specs in `semafore-engines/apps/`) and point `tts-bench` at the gateway. This is the baseline E1–E3 are judged against.
 - Reuse the E0 harness instead of adding a TTS lane to `infra/localstack/gpu_workers.py`. A Go lane would have to rebuild `tts_bench`'s method (onset detection, Poisson ladder, Seed-TTS prompts) inside `pkg/loadtest`.
   - `sema-bench run --mode external` measures two already-running arms with the same unmodified `tts_bench` and statistics: the raw engine container, and the app's route on the gateway.
@@ -192,7 +204,7 @@ Each family starts only when it meets the engine rules (open engines miss on its
 
 ## 6. Decisions needed from the user
 
-- Before E0a: approve the RunPod pod (shape and price quoted then).
+- ~~Before E0a: approve the RunPod pod~~ (approved and run, 2026-12-11).
 - At E1: whether to fund sustained GPU performance work (hiring or time) for E2 and E3.
 - At E4: whether first-party engine images are listed as starters in `sema-app init`, and under what name.
 - Whether to send changes upstream to Nari Labs, decided per change.

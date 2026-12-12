@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-11: User explicitly requested committing/pushing all remaining source as a WIP checkpoint. Plan34 implementation is not production-qualified. Broad race run reported TestPgNameReuseWaitsForTheDeleteToComplete failure: stale cleanup invoked the remover; unresolved. Earlier focused checks passed. SDK0.1.1 remains published/verified. No cloud changes.",
+  "status": "2026-12-11: User explicitly requested committing/pushing all remaining source as a WIP checkpoint. Plan34 implementation is not production-qualified. Broad race run reported TestPgNameReuseWaitsForTheDeleteToComplete failure: stale cleanup invoked the remover; unresolved. Earlier focused checks passed. SDK0.1.1 remains published/verified. No cloud changes. Separately (Plan 33 track, 2026-12-11): scoped E0a reference run done on a user-approved RunPod H100 SXM; harness reproduces Pipeshift (SGLang-Omni passes 1/20 req/s, Nari passes 1 and beats published at 20: 43.8 ms p95); pod vgwihkurcf3nhv stopped with its /workspace volume retained, no teardown without the user's word.",
   "blocker": "Hosted Reality Quest remains blocked by AWS P quota (request3999ee7b67c94d77a5eb1319d4797490ZzMk7zCv last CASE_OPENED), qualified immutable H100 image and exact launch/IAM/DNS/source review. New neocloud accounts, scoped credentials, quota/network/image inputs and real qualification are not provided; no live neocloud operations attempted.",
   "next_steps": [
     "Finish remaining Plan34 operational pagination/hardware eligibility refinements and full affected provider/controller/API regression; rebuild safe named CLI and review exact source. SDK release is complete; coordinator owns pip installation/application repin using published0.1.1 and SDK source a12c118/treeb37f83e.",
@@ -580,11 +580,6 @@
       "sha256": "996777bb449b586241c9db2a4d00c36f4fb169674946022bbb7d600192086497"
     },
     {
-      "path": "docs/plan/33-realtime-engines.md",
-      "claim": "Plan 33 first-party realtime engines E0-E5",
-      "sha256": "39e01d0e95f8eaf8cb69d55f66fe186b2849a4485251f3c9cb3a8134b7713ee0"
-    },
-    {
       "path": "docs/adr/0136-first-party-realtime-engines.md",
       "claim": "ADR-136 first-party engines as product, run as ordinary apps",
       "sha256": "64401932f0767e672dc7c16c9fd9d4a66e06665b167b34110a0a172b02695cfd"
@@ -803,6 +798,11 @@
       "path": "docs/plan/sdk-app-events-20261211.md",
       "claim": "Reusable opt-in explicit events and native provider session context contract; implemented and released in Python0.1.1",
       "sha256": "a8a707b2b0fd04c9d938bcb7809eb95187592df2c0ca3b28bc4d7e9124c43cb0"
+    },
+    {
+      "path": "docs/plan/33-realtime-engines.md",
+      "claim": "Plan 33 E0a scoped H100 reference run 2026-12-11: gate pass for SGLang-Omni, Nari 1 req/s pass and faster than published at 20, WER 1.3-3.3%, Nsight profile; details in semafore-engines a01295a",
+      "sha256": "aee88f1cb9be9d249b8278c54ddce8c94dd40c6d69e4e5d2a4daa9ee5e5e6980"
     }
   ]
 }
