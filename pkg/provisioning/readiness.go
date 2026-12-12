@@ -26,10 +26,14 @@ const (
 // Facts contain only fixed states and integer counts, never provider error text or credentials.
 // Offered describes the product in this zone, not a guarantee of physical stock.
 type Facts struct {
-	Account           State `json:"account"`
-	Image             State `json:"image"`
-	Quota             State `json:"quota"`
-	Offered           State `json:"offered"`
+	Account State `json:"account"`
+	Image   State `json:"image"`
+	Quota   State `json:"quota"`
+	Offered State `json:"offered"`
+	// Capacity is an optional, fresh physical-stock observation. Empty/unknown
+	// permits a bounded attempt; a definitive denial blocks new creates. Positive
+	// stock is not a reservation and is never counted as exact fleet inventory.
+	Capacity          State `json:"capacity,omitempty"`
 	AvailableMachines int64 `json:"available_machines"`
 }
 
@@ -41,6 +45,9 @@ func (f Facts) Validate() error {
 	}
 	if f.AvailableMachines < 0 {
 		return errors.New("invalid supply count")
+	}
+	if f.Capacity != "" && f.Capacity != Unknown && f.Capacity != Ready && f.Capacity != Denied {
+		return errors.New("invalid capacity state")
 	}
 	return nil
 }
@@ -103,6 +110,9 @@ func (s Snapshot) Reason(scope Scope, now time.Time) string {
 	}
 	if s.Facts.AvailableMachines == 0 {
 		return "quota_exhausted"
+	}
+	if s.Facts.Capacity == Denied {
+		return "capacity_denied"
 	}
 	return ""
 }

@@ -67,3 +67,13 @@ References: [Crusoe API](https://docs.crusoe.ai/api/),
 [DigitalOcean private Droplets](https://docs.digitalocean.com/products/droplets/details/private-droplets/),
 [DigitalOcean resource limits](https://docs.digitalocean.com/platform/resource-limits/),
 [DigitalOcean account schema](https://github.com/digitalocean/openapi/blob/main/specification/resources/account/models/account.yml).
+
+## Update, 2026-12-12 ET
+
+User now explicitly requests Crusoe in addition to the existing providers, including its
+eight-H100 host shape with reusable production placement. The read-only client/catalog/quota/
+capacity foundation exists; full lifecycle and enrollment remain disabled pending independent
+boot-image proof and host-runtime implementation. [ADR-138](0138-provider-host-capacity-and-workload-placement.md)
+records the boundary. The optional physical-capacity state now refuses new starts on a fresh
+explicit denial; unknown stock retains the bounded-attempt rule. No positive stock number is
+treated as a reservation, and required account/image/quota/offering facts still gate starts.

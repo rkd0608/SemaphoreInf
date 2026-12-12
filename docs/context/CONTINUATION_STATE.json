@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-11 ET: Reality Quest coordinator owns platform checkout. AWS session renewed by user; Stockholm P quota remains0/CASE_OPENED and no owned worker AMI. Bounded cleanup-lock fix plus explicit controller-selection tests passed real PG/race617 results/28 skips and vet. Public CLIv0.1.1 source7b01ce5 published, normal installed upgrade/checksum/full vision validation passed; existing site asset pointers updated only. No cloud runtime, model call, IAM/DNS change or teardown.",
-  "blocker": "Stockholm applied P quota0; pending16-vCPU request CASE_OPENED. Need qualified immutable H100 worker AMI, exact source/launch/IAM/DNS review and actual H100 capacity. Three isolated model apps need48P-vCPU;16 covers one qualification worker. Public API remains undeployed, blocking normal email login. CLI cap blocker is resolved.",
+  "status": "2026-12-12 ET: This platform thread owns the checkout after claiming fresh released packet d1d15ab2d99bb38dc11f819d. User explicitly directs proper Crusoe eight-H100 integration for varied production customers. Signed read-only project/type/quota/VM/capacity foundation and shared optional physical-stock refusal implemented; local provider/provisioning race tests/vet and selected allocator regressions passed. Live account/project access works. Eight-GPU VM consumes two quota slices; applied quota0 and quantity0 at all three returned locations. Immutable boot-image proof remains unresolved; durable shared-host/multi-device runtime remains to build. ADR138/Plan35 record reusable production architecture, not a GPU-count workaround. No cloud mutation or paid resource.",
+  "blocker": "Crusoe project H100 quota max/used/available0; stock quantity0 in us-east1-a, us-southcentral1-a and eu-iceland1-a. Need vendor-confirmed immutable VM/template-to-image provenance and private-network semantics before completing safe lifecycle/enrollment. Project image/template/storage allowances must fit the frozen recipe. Generic durable host assignments and multi-device worker execution (Plan35) are unimplemented. AWS fallback still needs applied P quota and immutable qualified AMI; API/console undeployed. No automatic teardown.",
   "next_steps": [
-    "Resume H100 qualification only after applied quota/capacity and exact reviewed image/launch inputs are viable; preserve no teardown and suspended Nebius hold. Prepare exact source/worker-image/IaC freeze, without inventing a qualified AMI.",
-    "Resolve full demo capacity: current three isolated H100 model profiles need48P-vCPU simultaneously; pending16 request is for one worker. Any colocation/hardware/model change needs explicit design decision and real qualification.",
-    "Deploy reviewed Semafore API/console and worker stack; use installed public CLIv0.1.1 normal existing-email login, actual image publication/artifact import, scoped secret versions, CPU/game and three model apps. Then configure Vercel admission/rate limits and verify real camera/voice/output/usage/performance."
+    "Obtain provider answers from prepared docs/verification/crusoe-setup-request-20261212.md: requested8H100=one8GPUVM=twoquota slices, actual regional stock, immutable boot-image proof, private NIC/IB and preparation quota requirements. Do not send messages or expose keys; user-held config remains outside repository.",
+    "Implement Plan35 H1-H3 generic durable host/whole-GPU assignment and multi-device worker runtime with real local PostgreSQL/container checks. Preserve per-org host ownership until cross-org GPU sandbox qualification; app specs and session/identity/artifact contracts remain shared. No relaxed AllowsGPU workaround.",
+    "Once provider provenance is established, complete Crusoe host lifecycle/async reconciliation/children, exact-profile registry and independent enrollment observer; conformance and real frozen H100 acceptance required before enabling launch. Current read-only observer intentionally leaves image unknown.",
+    "Prepare/review exact retained stack/source/image/IaC/network freeze when a viable GPU route exists, then execute within user stack authorization and specific IAM/DNS gates. No teardown or suspended Nebius access. Reality Quest remains an ordinary customer app, not provider policy."
   ],
   "constraints": [
     "User 2026-12-03 (superseded 2026-12-04 for the SDK): defer SDK implementation. User 2026-12-04 accepted Plan 30 and ADR-125: build the Semafore Runtime SDK with a Rust core, Python first, TypeScript next, package names `semafore`, monorepo `sdk/` under Apache-2.0, first demo voice + vision assistant. Remote builds/rollout planning and the appointment-app and sema dev exclusions are unchanged.",
@@ -46,7 +47,8 @@
     "2026-12-10 ET: User selected \"Prepare AWS H100 fallback\" after the concrete 0-to-16 P-family quota/image requirement was explained. Preserve same model/precision/one-H100 contract. User then asked how Modal-like multi-provider provisioning is wired; assess existing EC2/Nebius/fleet implementation and gaps rather than silently building20 providers or bypassing GPU qualification.",
     "2026-12-10 ET latest explicit user instruction: \"Yes, complete the AWS H100 path and the operational multi-provider layer properly. Keep the existing safety checks, no shortcuts, and get Reality Quest deployed through Semafore. request aws h100 if necessary and go to sleep, I will wake you up if it gets approved\". Quota request submitted and verified; PAUSE all further implementation/deployment/monitoring until user wakes this chat. This does not authorize teardown or bypass exact launch/source review.",
     "2026-12-10 ET latest user instruction supersedes the engineering pause: fully integrate/build the Modal-like GPU provisioning path with easy addition of providers. Implement and verify shared provider-neutral operations, preserving all safety checks; do not claim20 implemented providers, bypass paid launch/source review or operate suspended Nebius. Existing Reality Quest/AWS deployment objective remains.",
-    "2026-12-11: User explicitly authorized PyPI release if SDK ready, then approved making only semafore-inc/semafore-sdk public and configuring release reviewer gates. Both are applied/read back; rkd0608 required on all four environments and tag restrictions preserved. Dedicated platform chat owns tag v0.1.0/release trigger; no duplicate trigger from coordinator. Registry selection is PyPI only; no weakening CI/reviewer/OIDC gates."
+    "2026-12-11: User explicitly authorized PyPI release if SDK ready, then approved making only semafore-inc/semafore-sdk public and configuring release reviewer gates. Both are applied/read back; rkd0608 required on all four environments and tag restrictions preserved. Dedicated platform chat owns tag v0.1.0/release trigger; no duplicate trigger from coordinator. Registry selection is PyPI only; no weakening CI/reviewer/OIDC gates.",
+    "2026-12-12 ET latest user instruction: continue proper Crusoe integration with its eight-H100 VM, preserving safety, for varied production customers rather than Reality Quest or M0-specific infrastructure. ADR138 advances necessary whole-host/workload separation ahead of older snapshot ordering. Authorizes implementation/preparation; exact paid launch/source/image/network review, live IAM/DNS gates, vendor provenance and no automatic teardown remain."
   ],
   "environment": {
     "validation_python": "infra/validation/.venv/bin/python",
@@ -181,6 +183,42 @@
       "vision_manifest_validation_verified": true,
       "installed_sha256": "6e397554018070bb1fb582f975524f889e6adcd4e38e3cdc99ae879015b6675e",
       "release_changes": "Existing site bucket CLI assets and installer/latest only; no runtime/DNS/IAM changes"
+    },
+    "reality_quest_coordinator": {
+      "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
+      "app_repo": "semafore-inc/reality-quest",
+      "app_branch": "codex/deployment-packages",
+      "app_pr": "https://github.com/semafore-inc/reality-quest/pull/2",
+      "frontend_preview": "https://reality-quest-o6ovdcqjy-rkd0608s-projects.vercel.app",
+      "cli_observed": "v0.1.1 public latest; normal upgrade installed/checksum matched and full17.5GB vision manifest validates",
+      "api_observed": "Normal installed CLI auth login still cannot reach undeployed api.semafore.app",
+      "authorization": "User asks finish packages/get game running through installed Semafore CLI using existing email account; platform ownership released and claimed."
+    },
+    "crusoe": {
+      "organization_id": "ebd79c37-e598-4b32-b6d0-5d57176afd0f",
+      "project_id": "a5e9b16c-20c0-47ee-b0c6-83a71477af82",
+      "credential_source": "~/.crusoe/config, default profile, process memory only; never copy values into files/context",
+      "requested_gpus": 8,
+      "quota_state": "User reports requested; live project H100 max/used/available0",
+      "returned_h100_type": "h100-80gb-sxm-ib.8x",
+      "gpu_count": 8,
+      "report": "docs/verification/crusoe-integration-20261212.md",
+      "organization": "ebd79c37-e598-4b32-b6d0-5d57176afd0f",
+      "project": "a5e9b16c-20c0-47ee-b0c6-83a71477af82",
+      "gpus_per_vm": 8,
+      "quota_slices_per_vm": 2,
+      "observed_at": "2026-12-12T05:26:18Z",
+      "quota_headroom_slices": 0,
+      "quantity_by_returned_location": {
+        "us-east1-a": 0,
+        "us-southcentral1-a": 0,
+        "eu-iceland1-a": 0
+      },
+      "selected_project_vm_count": 0,
+      "selected_project_custom_image_count": 0,
+      "selected_project_template_count": 0,
+      "setup_request": "docs/verification/crusoe-setup-request-20261212.md",
+      "runtime_implementation": "Plan35 H1-H4 open; read-only foundation only, no enabled launch/enrollment adapter"
     }
   },
   "active_resources": [
@@ -493,7 +531,7 @@
     {
       "path": "docs/adr/0131-shared-worker-hosts-and-isolation.md",
       "claim": "ADR-131 shared hosts and isolation",
-      "sha256": "0324451af4973a8ab93201f1dd9c614041ca0b4a077cba04ca8dfa098e22277b"
+      "sha256": "a33dc55c4b3d850bae90b5e1e579c33e1bca02f0f6e6c577b85538dc5fd57ff9"
     },
     {
       "path": "docs/plan/31-scale-and-robustness.md",
@@ -803,7 +841,7 @@
     {
       "path": "docs/plan/34-provider-neutral-gpu-provisioning.md",
       "claim": "User-authorized extensible GPU provisioning plan and finite implementation/acceptance contract; no new runtime proof",
-      "sha256": "afbd106479d8d423d06b3b1053d31ce393a57605600f05bbfc4b2f35e60af877"
+      "sha256": "c2fcb0e38d99d76e09fa2b1089e32df8e63465880017b0a26e9f9e427c92de8b"
     },
     {
       "path": "docs/verification/sdk-session-primitives-20261211.md",
@@ -824,16 +862,26 @@
       "path": "docs/verification/reality-quest-deployment-20261211.md",
       "claim": "Root platform takeover; fresh AWS quota0/CASE_OPENED, bounded real PG/race fixes, public CLIv0.1.1 release/customer upgrade validated; no hosted/GPU runtime",
       "sha256": "4b474baedd1f0f98c772868f2bd2a5064f68100caff35c4496654498dd5fdd83"
+    },
+    {
+      "path": "docs/verification/crusoe-integration-20261212.md",
+      "claim": "Crusoe read-only signed discovery, two-slice8GPU mapping, zero quota/stock, local race/vet checks and explicit missing runtime/provenance gates",
+      "sha256": "6fc4b4431d13c42759d01d995d9f95dd473c05e2704d5cf8bef0d398c8011470"
+    },
+    {
+      "path": "docs/adr/0138-provider-host-capacity-and-workload-placement.md",
+      "claim": "User-authorized production provider-host/workload boundary and optional physical-stock gate; host runtime not built",
+      "sha256": "08931d3c1dea0961cfeae0124cfae0428c0f13879be1eb9eb49e7b39c55cde7c"
+    },
+    {
+      "path": "docs/plan/35-provider-hosts-and-workload-allocations.md",
+      "claim": "Concrete durable assignment, multi-device execution, lifecycle and provider qualification sequence; runtime implementation remains open",
+      "sha256": "b3c1386298214e29be57ead8fc1b74a5db3516520535dfb29494bdb90b4cd45c"
+    },
+    {
+      "path": "docs/verification/crusoe-setup-request-20261212.md",
+      "claim": "Credential-free prepared external quota/capacity/image-provenance/network questions, not sent",
+      "sha256": "35e6593a1be8f082c671a35025568c05ae390a7f9697e3c25210e6fb30b31995"
     }
-  ],
-  "reality_quest_coordinator": {
-    "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
-    "app_repo": "semafore-inc/reality-quest",
-    "app_branch": "codex/deployment-packages",
-    "app_pr": "https://github.com/semafore-inc/reality-quest/pull/2",
-    "frontend_preview": "https://reality-quest-o6ovdcqjy-rkd0608s-projects.vercel.app",
-    "cli_observed": "v0.1.1 public latest; normal upgrade installed/checksum matched and full17.5GB vision manifest validates",
-    "api_observed": "Normal installed CLI auth login still cannot reach undeployed api.semafore.app",
-    "authorization": "User asks finish packages/get game running through installed Semafore CLI using existing email account; platform ownership released and claimed."
-  }
+  ]
 }

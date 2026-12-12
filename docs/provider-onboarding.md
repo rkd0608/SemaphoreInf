@@ -17,7 +17,11 @@ session ownership, quotas, verified artifacts, image identity and metering remai
    Refuse unsupported GPU counts, transports, caches and unresolved image/artifact bindings.
 3. Observe account status, exact image eligibility, quota headroom and product offering with
    read-only API calls. A product listing is not actual available supply. Unknown required facts
-   refuse starts; failed/expired observations cannot authorize them. No auto quota increases.
+   refuse starts; failed/expired observations cannot authorize them. Optional physical `capacity`
+   can be ready, denied or unknown: a fresh denial refuses new starts; unknown allows only the
+   existing bounded attempt after required facts pass. Stock is not a reservation or exact
+   fleet count. Map provider quota units to whole machines before reporting headroom; never
+   assume that quota units equal application GPUs. No auto quota increases.
 4. Implement enrollment from a signed provider identity or the existing allocation-bound
    credential contract plus independent API readback. The API derives the route from observed
    private NICs and checks the immutable image, shape, account/project and allocation. Workers
@@ -76,3 +80,8 @@ pending. A qualified image must pass enrollment, exact image/artifact verificati
 useful output and lifecycle/retention checks through Semafore before a provider is promoted.
 Review the exact frozen source/IaC plan and live IAM/DNS delta before any paid launch. Historical
 cleanup-only registrations and the user's no-automatic-teardown instruction remain in force.
+
+Crusoe currently has only the read-only client/catalog/quota/capacity foundation. Its VM shape
+is separate from workload GPU assignments; no application spec is rewritten to fit the VM.
+See [ADR-138](adr/0138-provider-host-capacity-and-workload-placement.md) and
+[current evidence](verification/crusoe-integration-20261212.md) before treating it as enabled.

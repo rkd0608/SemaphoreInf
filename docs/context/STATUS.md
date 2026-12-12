@@ -1,5 +1,15 @@
 # Implementation and evidence snapshot
 
+**Crusoe integration, 2026-12-12 ET.** Signed read-only project/catalog/VM/quota/capacity access
+is implemented and checked, including provider slice-to-VM conversion and a shared optional
+physical-stock refusal. The selected eight-H100 VM consumes two quota slices; current project
+quota and stock in the three returned locations are zero. Immutable boot-image proof is unresolved.
+User authorized a reusable host/allocation boundary, not an application GPU-count workaround;
+the durable scheduler, multi-device runtime and full Crusoe lifecycle/enrollment remain open.
+[Evidence and blockers](../verification/crusoe-integration-20261212.md),
+[ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md),
+[Plan35](../plan/35-provider-hosts-and-workload-allocations.md).
+
 **SDK published on PyPI, 2026-12-11 ET.** `semafore==0.1.1` is public, with opt-in bounded app
 events, native provider session/output context and microphone loss/abort cleanup. All release
 CI/platform checks passed; a fresh pip install passed20 conformance transcripts and two native

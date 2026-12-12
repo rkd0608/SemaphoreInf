@@ -4,6 +4,12 @@ Status — direction accepted by the user, 2026-12-05 ET ([Plan 31](../plan/31-s
 M4). Not built. Changes ADR-061's "one allocation is one container with one contained agent" and
 the current one-VM-per-allocation provisioning. Starts after ADR-127's go/no-go.
 
+2026-12-12 update: the user explicitly authorized proper Crusoe eight-H100 integration for
+production customers. [ADR-138](0138-provider-host-capacity-and-workload-placement.md) advances
+the necessary host/whole-GPU assignment boundary ahead of the older snapshot ordering and
+defines the same-organization first path. Shared-host runtime is still not built/qualified;
+cross-organization sandbox and performance gates below remain mandatory before that capability.
+
 ## Context
 
 Every allocation gets its own worker VM. A cold start therefore includes VM boot and enrollment

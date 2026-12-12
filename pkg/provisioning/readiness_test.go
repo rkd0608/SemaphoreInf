@@ -11,7 +11,7 @@ import (
 func TestSnapshotRefusesUnboundStaleAndIncompleteSupply(t *testing.T) {
 	now := time.Now()
 	scope := Scope{Provider: "test", Profile: "immutable", Placement: "zone", Epoch: 2}
-	ready := Snapshot{Version: Version, Scope: scope, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: Facts{Ready, Ready, Ready, Ready, 1}}
+	ready := Snapshot{Version: Version, Scope: scope, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: readyFacts(1)}
 	if reason := ready.Reason(scope, now); reason != "" {
 		t.Fatal(reason)
 	}
@@ -45,7 +45,7 @@ func TestSnapshotRefusesUnboundStaleAndIncompleteSupply(t *testing.T) {
 func TestOperatorQuotaExpiryOverridesPositiveSupplyCache(t *testing.T) {
 	now := time.Now()
 	scope := Scope{"digitalocean", "profile", "region", 1}
-	s := Snapshot{Version: Version, Scope: scope, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: Facts{Ready, Ready, Ready, Ready, 1}, Evidence: Evidence{QuotaSource: "operator_receipt", ReceiptSHA256: strings.Repeat("a", 64), ObservedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Second)}}
+	s := Snapshot{Version: Version, Scope: scope, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: readyFacts(1), Evidence: Evidence{QuotaSource: "operator_receipt", ReceiptSHA256: strings.Repeat("a", 64), ObservedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Second)}}
 	if s.Reason(scope, now) != "" {
 		t.Fatal(s.Reason(scope, now))
 	}
@@ -65,7 +65,7 @@ func TestMonitorBoundsReadSanitizesFailureAndStops(t *testing.T) {
 		if !ok || time.Until(deadline) > 15*time.Second {
 			t.Error("unbounded read")
 		}
-		return Facts{Ready, Ready, Ready, Ready, 20}, errors.New("private-provider-message-and-token")
+		return readyFacts(20), errors.New("private-provider-message-and-token")
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -88,12 +88,42 @@ func TestMonitorBoundsReadSanitizesFailureAndStops(t *testing.T) {
 }
 
 func TestMonitorDoesNotPublishAfterPersistenceFence(t *testing.T) {
-	m, _ := NewMonitor(Scope{"fixture", "profile", "zone", 1}, observerFunc(func(context.Context) (Facts, error) { return Facts{Ready, Ready, Ready, Ready, 1}, nil }))
+	m, _ := NewMonitor(Scope{"fixture", "profile", "zone", 1}, observerFunc(func(context.Context) (Facts, error) { return readyFacts(1), nil }))
 	fenced := errors.New("fenced")
 	if err := m.Run(t.Context(), func(context.Context, Snapshot) error { return fenced }); !errors.Is(err, fenced) {
 		t.Fatal(err)
 	}
 	if m.Reason(time.Now()) == "" {
 		t.Fatal("fenced observer authorized start")
+	}
+}
+
+func readyFacts(machines int64) Facts {
+	return Facts{Account: Ready, Image: Ready, Quota: Ready, Offered: Ready, AvailableMachines: machines}
+}
+
+func TestPhysicalStockIsSeparateFromQuotaAndNotAReservation(t *testing.T) {
+	now := time.Now()
+	scope := Scope{"fixture", "profile", "zone", 1}
+	for _, state := range []State{"", Unknown, Ready, Denied, "invalid"} {
+		f := readyFacts(8)
+		f.Capacity = state
+		s := Snapshot{Version: Version, Scope: scope, ObservedAt: now, ExpiresAt: now.Add(time.Minute), Facts: f}
+		want := ""
+		if state == Denied {
+			want = "capacity_denied"
+		}
+		if state == "invalid" {
+			want = "observation_failed"
+		}
+		if got := s.Reason(scope, now); got != want {
+			t.Fatalf("%q: %q != %q", state, got, want)
+		}
+		if state != "invalid" {
+			s.Facts.AvailableMachines = 0
+			if s.Reason(scope, now) != "quota_exhausted" {
+				t.Fatal("stock overrode exhausted quota")
+			}
+		}
 	}
 }

@@ -79,3 +79,15 @@ includes DigitalOcean multi-page size discovery (currently refuses pagination), 
 shape/GPU eligibility readback and real provider image/network/identity/lifecycle qualification.
 AWS H100 baking and deployment still require approved quota and a reviewed immutable launch.
 The source-only IAM policy changes have not been applied.
+
+## Production host boundary, 2026-12-12 ET
+
+User explicitly requested Crusoe integration with its eight-H100 VM and a provider layer serving
+varied production workloads, rather than application/benchmark-specific exceptions. Crusoe's
+read-only signed catalog/quota/capacity foundation now exists; its launch adapter is not enabled.
+[ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md) and
+[Plan35](35-provider-hosts-and-workload-allocations.md) define the required generic separation of
+provider hosts and workload allocations, plus explicit multi-device/isolation/lifecycle gates.
+This advances that necessary boundary ahead of the older snapshot dependency, without claiming
+snapshot or shared-host readiness. Customer apps retain their resource specs. Actual Crusoe
+quota/stock/image provenance and full adapter/worker runtime acceptance remain open.
