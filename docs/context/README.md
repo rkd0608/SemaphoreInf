@@ -1,5 +1,12 @@
 # Shared project memory
 
+**Reality Quest deployment continuation, 2026-12-11 ET.** Platform writer released and claimed
+by the Reality Quest coordinator. AWS sign-in renewed, but Stockholm P quota remains0 and the
+16-vCPU request remains `CASE_OPENED`. No EC2/RDS/owned AMIs in that selected region. A bounded
+cleanup-lock correction passes affected real PostgreSQL/race checks. Public CLIv0.1.1 is
+published and installed through the customer upgrade path; the full vision manifest validates.
+The release excludes unfinished provider changes. [Current evidence and remaining deployment gates](../verification/reality-quest-deployment-20261211.md).
+
 **SDK published on PyPI, 2026-12-11 ET.** `semafore==0.1.1` is public, with opt-in bounded app
 events, native provider session/output context and microphone loss/abort cleanup. All release
 CI/platform checks passed; a fresh pip install passed20 conformance transcripts and two native

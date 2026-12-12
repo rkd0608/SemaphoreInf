@@ -43,9 +43,22 @@ func TestControllerAcceptsTheRealGPUFleetCatalog(t *testing.T) {
 	}
 }
 
-func TestSingleProfileWithoutPlacementStoreKeepsSingleController(t *testing.T) {
-	if needsFleetController([]catalogPlacement{{name: "aws-cpu"}}) {
-		t.Fatal("single profile without a placement store changed controller path")
+func TestSingleProfileControllerSelection(t *testing.T) {
+	for _, test := range []struct {
+		provider string
+		fleet    bool
+	}{
+		{"local", false},
+		{"ec2", true},
+		{"nebius", true},
+		{"scaleway", true},
+		{"digitalocean", true},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			if got := needsFleetController([]catalogPlacement{{name: "single", provider: test.provider}}); got != test.fleet {
+				t.Fatalf("fleet controller = %v, want %v", got, test.fleet)
+			}
+		})
 	}
 }
 

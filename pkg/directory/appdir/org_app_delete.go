@@ -198,7 +198,14 @@ func (s *Store) RemoveRetiredRepository(ctx context.Context, ref OrgAppRef, remo
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR UPDATE", ref.Org); err != nil {
+	// Skip before taking the build-target lock: waiting here would bypass the
+	// nonblocking cleanup guard below and retry removal if the active call fails.
+	var org string
+	err = tx.QueryRow(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR UPDATE SKIP LOCKED", ref.Org).Scan(&org)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	if _, err := lockBuildTarget(ctx, tx, ref.App); err != nil {

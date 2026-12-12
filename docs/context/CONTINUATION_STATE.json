@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-11: User explicitly requested committing/pushing all remaining source as a WIP checkpoint. Plan34 implementation is not production-qualified. Broad race run reported TestPgNameReuseWaitsForTheDeleteToComplete failure: stale cleanup invoked the remover; unresolved. Earlier focused checks passed. SDK0.1.1 remains published/verified. No cloud changes. Separately (Plan 33 track, 2026-12-11): scoped E0a reference run done on a user-approved RunPod H100 SXM; harness reproduces Pipeshift (SGLang-Omni passes 1/20 req/s, Nari passes 1 and beats published at 20: 43.8 ms p95); pod vgwihkurcf3nhv stopped with its /workspace volume retained, no teardown without the user's word.",
-  "blocker": "Hosted Reality Quest remains blocked by AWS P quota (request3999ee7b67c94d77a5eb1319d4797490ZzMk7zCv last CASE_OPENED), qualified immutable H100 image and exact launch/IAM/DNS/source review. New neocloud accounts, scoped credentials, quota/network/image inputs and real qualification are not provided; no live neocloud operations attempted.",
+  "status": "2026-12-11 ET: Reality Quest coordinator owns platform checkout. AWS session renewed by user; Stockholm P quota remains0/CASE_OPENED and no owned worker AMI. Bounded cleanup-lock fix plus explicit controller-selection tests passed real PG/race617 results/28 skips and vet. Public CLIv0.1.1 source7b01ce5 published, normal installed upgrade/checksum/full vision validation passed; existing site asset pointers updated only. No cloud runtime, model call, IAM/DNS change or teardown.",
+  "blocker": "Stockholm applied P quota0; pending16-vCPU request CASE_OPENED. Need qualified immutable H100 worker AMI, exact source/launch/IAM/DNS review and actual H100 capacity. Three isolated model apps need48P-vCPU;16 covers one qualification worker. Public API remains undeployed, blocking normal email login. CLI cap blocker is resolved.",
   "next_steps": [
-    "Finish remaining Plan34 operational pagination/hardware eligibility refinements and full affected provider/controller/API regression; rebuild safe named CLI and review exact source. SDK release is complete; coordinator owns pip installation/application repin using published0.1.1 and SDK source a12c118/treeb37f83e.",
-    "Publish only exact verified Plan34 files; preserve historical dirty binary/backup and cleanup-only Nebius registrations.",
-    "After actual AWS quota approval and reviewed immutable launch inputs, qualify H100 image and deploy Reality Quest through Semafore. No automatic teardown."
+    "Resume H100 qualification only after applied quota/capacity and exact reviewed image/launch inputs are viable; preserve no teardown and suspended Nebius hold. Prepare exact source/worker-image/IaC freeze, without inventing a qualified AMI.",
+    "Resolve full demo capacity: current three isolated H100 model profiles need48P-vCPU simultaneously; pending16 request is for one worker. Any colocation/hardware/model change needs explicit design decision and real qualification.",
+    "Deploy reviewed Semafore API/console and worker stack; use installed public CLIv0.1.1 normal existing-email login, actual image publication/artifact import, scoped secret versions, CPU/game and three model apps. Then configure Vercel admission/rate limits and verify real camera/voice/output/usage/performance."
   ],
   "constraints": [
     "User 2026-12-03 (superseded 2026-12-04 for the SDK): defer SDK implementation. User 2026-12-04 accepted Plan 30 and ADR-125: build the Semafore Runtime SDK with a Rust core, Python first, TypeScript next, package names `semafore`, monorepo `sdk/` under Apache-2.0, first demo voice + vision assistant. Remote builds/rollout planning and the appointment-app and sema dev exclusions are unchanged.",
@@ -116,11 +116,13 @@
       "case_id": "179695709500678",
       "last_status": "CASE_OPENED",
       "report": "docs/verification/aws-h100-quota-20261210.md",
-      "paused_by_user": true
+      "paused_by_user": false,
+      "last_read_at": "2026-12-12T04:19:58.075733+00:00",
+      "applied_vcpus": 0
     },
     "provider_engineering_local": {
-      "writer": "01a26260-0a57-7482-86df-b4ea3509f36a",
-      "status": "Active source engineering; no paid or Docker build. All earlier local test wrappers settled and their private PostgreSQL instances stopped. More Go/PG verification planned.",
+      "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
+      "status": "Bounded cleanup-lock fix plus Plan34 controller-selection test correction pass affected real PG/race617 results/28 skips and vet; no qualification claim for all adapters. All local jobs settled. Root binary and hook backup preserved.",
       "preserve": [
         "/tmp/sema-artifact32-go-cache",
         "/tmp/sema-app-artifacts32-20261210",
@@ -133,7 +135,11 @@
         "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-supply-pg-r7u8drqw"
       ],
       "cleanup_receipt": "dist/provider-local-cleanup-20261211.json",
-      "cleanup": "Removed only inactive untracked sdk/target/debug/incremental (2.3G); no host cargo/rustc running. Models, venvs, source, extension and current Go cache preserved."
+      "cleanup": "Removed only inactive untracked sdk/target/debug/incremental (2.3G); no host cargo/rustc running. Models, venvs, source, extension and current Go cache preserved.",
+      "latest_reality_quest_logs": [
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/rq-platform-recheck-hl8rkq_j",
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/rq-cli-release-8foe4740"
+      ]
     },
     "sdk_release": {
       "platform_source": "76f63957af7e002b6a06b59c0dddbfdf1eb333aa",
@@ -165,7 +171,17 @@
         "run_id": 48869311526,
         "run_url": "https://github.com/semafore-inc/semafore-sdk/actions/runs/48869311526"
       }
-    ]
+    ],
+    "public_cli_release": {
+      "version": "v0.1.1",
+      "source_commit": "7b01ce5e9c44a85784a7ad1da43e8225330030a4",
+      "source_branch": "codex/cli-release-0.1.1",
+      "origin": "https://get.semafore.app",
+      "installed_customer_upgrade_verified": true,
+      "vision_manifest_validation_verified": true,
+      "installed_sha256": "6e397554018070bb1fb582f975524f889e6adcd4e38e3cdc99ae879015b6675e",
+      "release_changes": "Existing site bucket CLI assets and installer/latest only; no runtime/DNS/IAM changes"
+    }
   },
   "active_resources": [
     {
@@ -803,6 +819,21 @@
       "path": "docs/plan/33-realtime-engines.md",
       "claim": "Plan 33 E0a scoped H100 reference run 2026-12-11: gate pass for SGLang-Omni, Nari 1 req/s pass and faster than published at 20, WER 1.3-3.3%, Nsight profile; details in semafore-engines a01295a",
       "sha256": "aee88f1cb9be9d249b8278c54ddce8c94dd40c6d69e4e5d2a4daa9ee5e5e6980"
+    },
+    {
+      "path": "docs/verification/reality-quest-deployment-20261211.md",
+      "claim": "Root platform takeover; fresh AWS quota0/CASE_OPENED, bounded real PG/race fixes, public CLIv0.1.1 release/customer upgrade validated; no hosted/GPU runtime",
+      "sha256": "4b474baedd1f0f98c772868f2bd2a5064f68100caff35c4496654498dd5fdd83"
     }
-  ]
+  ],
+  "reality_quest_coordinator": {
+    "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
+    "app_repo": "semafore-inc/reality-quest",
+    "app_branch": "codex/deployment-packages",
+    "app_pr": "https://github.com/semafore-inc/reality-quest/pull/2",
+    "frontend_preview": "https://reality-quest-o6ovdcqjy-rkd0608s-projects.vercel.app",
+    "cli_observed": "v0.1.1 public latest; normal upgrade installed/checksum matched and full17.5GB vision manifest validates",
+    "api_observed": "Normal installed CLI auth login still cannot reach undeployed api.semafore.app",
+    "authorization": "User asks finish packages/get game running through installed Semafore CLI using existing email account; platform ownership released and claimed."
+  }
 }

@@ -87,8 +87,8 @@ type catalogPlacement struct {
 	config         json.RawMessage
 }
 
-// A placement with its own artifact store needs the fleet's copy and grant path,
-// even when the catalog selection has only one profile.
+// Cloud placements need the operational supply monitor, even for one profile.
+// A placement with its own artifact store also needs the fleet's copy and grant path.
 func needsFleetController(placements []catalogPlacement) bool {
 	return len(placements) > 1 || (len(placements) == 1 && (placements[0].artifacts != nil || placements[0].provider != "local"))
 }
