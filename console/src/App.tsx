@@ -21,7 +21,10 @@ import { CreateOrg } from "./pages/auth/CreateOrg";
 import { Login, RequireSignIn, Signup } from "./pages/auth/Login";
 import { Blocked } from "./pages/Gate";
 import { Landing } from "./pages/marketing/Landing";
+import { Billing } from "./pages/Billing";
 import { Keys } from "./pages/Keys";
+import { ModelDetail } from "./pages/ModelDetail";
+import { Models } from "./pages/Models";
 import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
@@ -105,7 +108,10 @@ export function App() {
           <Route path="test" element={<AppTest />} />
           <Route path="settings" element={<Navigate to="../logs" replace />} />
         </Route>
+        <Route path="models" element={<Models />} />
+        <Route path="models/:model" element={<ModelDetail />} />
         <Route path="usage" element={<Usage />} />
+        <Route path="billing" element={<Billing />} />
         <Route path="team" element={<Team />} />
         <Route path="keys" element={<Keys />} />
         <Route path="audit" element={<Audit />} />

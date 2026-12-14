@@ -17,15 +17,19 @@ interface NavItem {
   readonly label: string;
   readonly icon: IconName;
   readonly end?: boolean;
+  /** A short tag after the label, such as "New". */
+  readonly tag?: string;
 }
 const WORK: readonly NavItem[] = [
   { to: "", label: "Overview", icon: "overview", end: true },
   { to: "apps", label: "Apps", icon: "apps" },
+  { to: "models", label: "Models", icon: "models", tag: "New" },
   { to: "usage", label: "Usage", icon: "usage" },
 ];
 const MANAGE: readonly NavItem[] = [
   { to: "team", label: "Team", icon: "team" },
   { to: "keys", label: "API keys", icon: "key" },
+  { to: "billing", label: "Billing", icon: "billing" },
   { to: "audit", label: "Audit log", icon: "audit" },
   { to: "settings", label: "Settings", icon: "settings" },
 ];
@@ -96,6 +100,7 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
       <Icon name={item.icon} />
       {item.label}
       {count !== undefined && <span className="nav-count">{count}</span>}
+      {item.tag !== undefined && <span className="nav-tag">{item.tag}</span>}
     </NavLink>
   );
   const who = identity.data?.email ?? (isDemo ? "Demo user" : "Local credential");
@@ -113,7 +118,7 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
           <div className="nav-label">Run</div>
           {WORK.map((item) => link(item, item.to === "apps" ? apps.data?.length : undefined))}
           <div className="nav-label">Manage</div>
-          {MANAGE.filter((item) => item.to === "settings" || can(org.role, "manage")).map((item) => link(item))}
+          {MANAGE.filter((item) => item.to === "settings" || item.to === "billing" || can(org.role, "manage")).map((item) => link(item))}
         </nav>
         <div className="sidebar-foot">
           {isDemo && (

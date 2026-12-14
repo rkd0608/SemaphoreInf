@@ -66,7 +66,7 @@ func (a orgActor) allowed(permission string) bool {
 		return true
 	}
 	return permission == OrgReadApps || permission == OrgReadLogs || permission == OrgReadUsage ||
-		(a.role == "developer" && (permission == OrgWriteDeploy || permission == orgTryApp || permission == orgRevokeTryKey))
+		(a.role == "developer" && (permission == OrgWriteDeploy || permission == OrgInvokeModels || permission == orgTryApp || permission == orgRevokeTryKey))
 }
 
 func (a orgActor) scopedApp(app string) (string, error) {

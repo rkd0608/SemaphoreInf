@@ -19,6 +19,11 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
   out: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4",
+  models: "M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2",
+  billing: "M3 6h18v12H3zM3 10h18M7 15h4",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M20 20l-4-4",
+  play: "M7 5v14l11-7z",
+  stop: "M7 7h10v10H7z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

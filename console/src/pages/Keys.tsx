@@ -16,6 +16,7 @@ const SCOPES = [
   { id: "secrets:bind", help: "Bind secret versions to a revision." },
   { id: "logs:read", help: "Read logs and diagnostics." },
   { id: "usage:read", help: "Read usage and export reports." },
+  { id: "models:invoke", help: "Call Model APIs, charged to your credit." },
 ] as const;
 // A key limited to one app may only read that app's logs and usage (the API refuses other scopes).
 const APP_KEY_SCOPES: readonly string[] = ["logs:read", "usage:read"];

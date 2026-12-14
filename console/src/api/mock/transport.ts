@@ -4,6 +4,7 @@ import type { Transport } from "../client";
 import type { AppStatus, AuditEvent, ConsoleCost, ConsoleWorker, Deployment } from "../schemas";
 import { createConsoleFixtures } from "./console";
 import { createDemoState, type DemoState } from "./data";
+import { createModelDemo, DEMO_MODELS, demoSpeechStream } from "./models";
 
 type Handler = (m: RegExpMatchArray, body: Record<string, unknown>, url: URL) => unknown;
 class HttpError extends Error {
@@ -78,6 +79,8 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const O = "/v1/orgs/([^/]+)";
   const A = `${O}/apps/([^/]+)`;
   const fixtures = createConsoleFixtures();
+  const billing = createModelDemo();
+  const model = (id: string | undefined) => DEMO_MODELS.find((x) => x.id === id) ?? notFound();
   // Drain and replace state for the demo worker pages (P22-C1).
   const drained = new Set<string>();
   const replacements = new Map<string, { replacement_id: string; worker_id: string; app: string; revision_id: string; state: string; requested_at: string; done_at?: string }>();
@@ -219,8 +222,32 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       return costReport(orgId, "30d", name ?? undefined).budget;
     }],
   ];
+  const modelRoutes: [string, RegExp, Handler][] = [
+    ["GET", new RegExp(`^${O}/models$`), (m) => (org(m[1]), DEMO_MODELS)],
+    ["GET", new RegExp(`^${O}/models/([^/]+)$`), (m) => (org(m[1]), model(m[2]))],
+    ["GET", new RegExp(`^${O}/billing$`), (m) => (org(m[1]), billing.account())],
+    ["GET", new RegExp(`^${O}/billing/charges$`), (m) => (org(m[1]), { charges: billing.charges() })],
+    ["PUT", new RegExp(`^${O}/billing/limit$`), (m, body) => {
+      const target = org(m[1]);
+      const limit = body.monthly_limit_micros;
+      if (limit !== null && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0)) throw new HttpError(400, "monthly_limit_micros must be a whole number of micro-USD or null");
+      record(target.id, "billing.limit.set", limit === null ? "no limit" : `$${limit / 1_000_000}`);
+      return billing.setLimit(limit);
+    }],
+    ["POST", new RegExp(`^${O}/billing/checkout$`), (m, body) => {
+      const target = org(m[1]);
+      const amount = body.amount_micros;
+      const { min_topup_micros: min, max_topup_micros: max } = billing.account();
+      if (typeof amount !== "number" || !Number.isInteger(amount) || amount < min || amount > max) throw new HttpError(400, "amount_micros is outside the allowed top-up range");
+      // Demo: the payment "completes" at once and the browser returns to the billing page.
+      billing.grant(amount);
+      record(target.id, "billing.credit.added", `$${amount / 1_000_000}`);
+      return { url: `${window.location.origin}/${encodeURIComponent(target.id)}/billing?topup=success` };
+    }],
+  ];
   const routes: [string, RegExp, Handler][] = [
     ...consoleRoutes,
+    ...modelRoutes,
     ["GET", /^\/v1\/auth\/session$/, () => state.identity],
     ["GET", /^\/v1\/auth\/providers$/, () => ({ providers: ["email", "github", "google"], signup: true, emailCode: true })],
     ["POST", /^\/v1\/auth\/email\/start$/, (_m, body) => ({ email: String((body as { email?: string } | undefined)?.email ?? "").trim().toLowerCase() })],
@@ -458,6 +485,22 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
           const e = fixtures.nextEvent(list);
           return e ? frame("event", e) : undefined;
         }, 3_500, init?.signal);
+      }
+      const speech = method === "POST" ? url.pathname.match(new RegExp(`^${O}/models/([^/]+)/speech$`)) : null;
+      if (speech) {
+        org(speech[1]);
+        const target = model(speech[2]);
+        if (target.status !== "live") throw new HttpError(409, "this model is not available yet");
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { input?: unknown }) : {};
+        const text = typeof body.input === "string" ? body.input.trim() : "";
+        if (text === "") throw new HttpError(400, "input is required");
+        if (text.length > (target.max_input_characters ?? 4096)) throw new HttpError(400, "input is longer than this model accepts");
+        const admitted = billing.admit(target, text.length);
+        if (!admitted.ok) {
+          throw new HttpError(402, admitted.reason === "insufficient_credit" ? "your credit does not cover this request" : "this request would pass your monthly limit");
+        }
+        const audio = demoSpeechStream(text, init?.signal ?? undefined, (delivered, seconds) => billing.record(target, text.length, admitted.cost, seconds, delivered));
+        return new Response(audio, { status: 200, headers: { "Content-Type": "audio/wav" } });
       }
       const logs = method === "GET" ? url.pathname.match(new RegExp(`^${A}/logs/stream$`)) : null;
       if (logs) {

@@ -397,3 +397,72 @@ export const logBatch = z.object({
 });
 export type LogBatch = z.infer<typeof logBatch>;
 export const logNotice = z.object({ output: z.string(), hint: z.string() });
+
+// ── Model APIs (docs/plan/model-apis.md) ─────────────────────────────────────
+// Models we choose, tune on our engines and run, called with an organization API key and paid
+// per use from prepaid credit. Every amount is integer micro-USD, like the cost pages (ADR-108).
+
+export const MODEL_STATUSES = ["live", "preview", "coming_soon"] as const;
+export const MODEL_CATEGORIES = ["speech", "speech_to_speech", "speech_recognition", "world_model"] as const;
+
+const modelPrice = z.object({
+  /** What one unit is, such as "1M characters" or "session minute". */
+  unit: z.string(),
+  micros_per_unit: z.number().int().nonnegative(),
+});
+const modelVoice = z.object({ id: z.string(), name: z.string() });
+
+export const modelEntry = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.enum(MODEL_CATEGORIES),
+  status: z.enum(MODEL_STATUSES),
+  tagline: z.string(),
+  provider: z.string(),
+  price: modelPrice.nullable(),
+  /** First audio p95 at the stated load; absent until measured. */
+  first_audio_p95_ms: z.number().nullish(),
+  latency_note: z.string().optional(),
+  endpoint: z.string().optional(),
+  engine: z.string().optional(),
+  sample_rate_hz: z.number().int().positive().optional(),
+  max_input_characters: z.number().int().positive().optional(),
+  voices: list(modelVoice),
+  languages: list(z.string()),
+});
+export type ModelEntry = z.infer<typeof modelEntry>;
+export const modelCatalog = list(modelEntry);
+
+export const billingAccount = z.object({
+  balance_micros: z.number().int(),
+  /** Credit reserved by requests still in flight; released if they fail. */
+  held_micros: z.number().int().nonnegative(),
+  month_spent_micros: z.number().int().nonnegative(),
+  month_requests: z.number().int().nonnegative(),
+  month_characters: z.number().int().nonnegative(),
+  /** Null means no monthly limit. */
+  monthly_limit_micros: z.number().int().nonnegative().nullable(),
+  checkout_enabled: z.boolean(),
+  min_topup_micros: z.number().int().positive(),
+  max_topup_micros: z.number().int().positive(),
+});
+export type BillingAccount = z.infer<typeof billingAccount>;
+
+export const CHARGE_KINDS = ["charge", "credit", "refused"] as const;
+export const billingCharge = z.object({
+  id: z.string(),
+  at: time,
+  kind: z.enum(CHARGE_KINDS),
+  model: z.string().optional(),
+  key_name: z.string().optional(),
+  characters: z.number().int().nonnegative().optional(),
+  audio_seconds: z.number().nonnegative().optional(),
+  /** Positive for credit added, the charged amount for a charge, zero when not charged. */
+  amount_micros: z.number().int().nonnegative(),
+  /** charged | not_charged | credit_added | insufficient_credit | spend_limit_reached */
+  status: z.string(),
+});
+export type BillingCharge = z.infer<typeof billingCharge>;
+export const billingCharges = z.object({ charges: list(billingCharge) });
+
+export const checkoutSession = z.object({ url: z.string().min(1) });

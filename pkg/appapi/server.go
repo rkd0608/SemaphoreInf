@@ -72,6 +72,7 @@ type Server struct {
 	secretKey          []byte
 	log                *slog.Logger
 	series             SeriesReader
+	models             *modelAPIs
 	streamTiming       streamTiming
 	// registry issues platform-registry push credentials; registryLayout also gates which
 	// platform-registry images an organization may deploy (ADR-118).
@@ -187,6 +188,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		if logs, ok := s.store.(logStreamStore); ok {
 			s.logStreamRoutes(orgMux, logs)
+		}
+		if s.models != nil {
+			s.modelOrgRoutes(orgMux)
+			s.modelPublicRoutes(mux)
 		}
 		organizations := s.withOrgRequestID(s.organizationAuth(orgMux))
 		mux.Handle("/v1/orgs", organizations)

@@ -1,0 +1,260 @@
+package appapi
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5" //nolint:depguard // test fixture adds members to a private schema
+
+	"github.com/semaphoreinf/platform/pkg/modelapi"
+)
+
+const testWebhookSecret = "whsec_model_api_test"
+
+type modelAPIFixture struct {
+	handler   http.Handler
+	org       string
+	owner     string
+	developer string
+	viewer    string
+	failing   atomic.Bool
+}
+
+func newModelAPIFixture(t *testing.T) *modelAPIFixture {
+	t.Helper()
+	store, dsn := pilotTestStoreWithDSN(t)
+	const migrations = "../../infra/migrations/"
+	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql",
+		migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql",
+		migrations+"0075_service_key_creator.sql", migrations+"0096_model_api_credit.sql"); err != nil {
+		t.Fatal(err)
+	}
+	f := &modelAPIFixture{}
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.failing.Load() {
+			http.Error(w, "engine down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(make([]byte, 44+48_000)) // one second at 24 kHz
+	}))
+	t.Cleanup(engine.Close)
+	catalog, err := modelapi.ParseCatalog(strings.NewReader(fmt.Sprintf(`{"models":[
+ {"id":"qwen3-tts","name":"Qwen3 TTS","category":"speech","status":"live","tagline":"t","provider":"Qwen",
+  "price":{"unit":"1M characters","micros_per_unit":15000000},"sample_rate_hz":24000,"max_input_characters":100,
+  "voices":[{"id":"aiden","name":"Aiden"}],"languages":["English"],"upstream":%q},
+ {"id":"world","name":"World","category":"world_model","status":"coming_soon","tagline":"t","provider":"Semafore","price":null}]}`, engine.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"cs_test_a","url":"https://checkout.stripe.com/c/pay/cs_test_a"}`)
+	}))
+	t.Cleanup(stripeAPI.Close)
+	stripe, err := modelapi.NewStripe(modelapi.StripeConfig{SecretKey: "sk_test_x", WebhookSecret: testWebhookSecret,
+		APIBase: stripeAPI.URL, ConsoleOrigin: "https://console.semafore.app"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(store, admin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.EnableLocalOrganizations(bytes.Repeat([]byte{17}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.EnableModelAPIs(ModelAPIs{Catalog: catalog, Stripe: stripe}); err != nil {
+		t.Fatal(err)
+	}
+	f.handler = api.Handler()
+	identity := func(subject string) string {
+		credential, _, err := store.IssueLocalIdentity(t.Context(), subject, subject+"@example.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return credential
+	}
+	f.owner, f.developer, f.viewer = identity("models-owner"), identity("models-developer"), identity("models-viewer")
+	org, err := store.CreateOrganization(t.Context(), f.owner, "Models team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.org = org.ID
+	db, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(t.Context()) }()
+	if _, err := db.Exec(t.Context(), `INSERT INTO app_org_members (org_id, subject, role) VALUES ($1,'models-developer','developer'),($1,'models-viewer','viewer')`, f.org); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *modelAPIFixture) do(t *testing.T, method, path, credential string, body any, want int) envelope {
+	t.Helper()
+	code, data, raw := call(t, f.handler, method, path, credential, body)
+	if code != want {
+		t.Fatalf("%s %s returned %d, want %d: %s", method, path, code, want, raw)
+	}
+	return data
+}
+
+func (f *modelAPIFixture) webhook(t *testing.T, payload string, at time.Time) int {
+	t.Helper()
+	ts := fmt.Sprint(at.Unix())
+	mac := hmac.New(sha256.New, []byte(testWebhookSecret))
+	mac.Write([]byte(ts + "." + payload))
+	req := httptest.NewRequest(http.MethodPost, "/v1/billing/stripe/webhook", strings.NewReader(payload))
+	req.Header.Set("Stripe-Signature", "t="+ts+",v1="+hex.EncodeToString(mac.Sum(nil)))
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func (f *modelAPIFixture) speak(t *testing.T, path, credential, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+credential)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *modelAPIFixture) balance(t *testing.T) map[string]any {
+	t.Helper()
+	return f.do(t, http.MethodGet, "/v1/orgs/"+f.org+"/billing", f.owner, nil, http.StatusOK).Data.(map[string]any)
+}
+
+func TestPgModelAPIsCatalogAndBilling(t *testing.T) {
+	f := newModelAPIFixture(t)
+	root := "/v1/orgs/" + f.org
+	models := f.do(t, http.MethodGet, root+"/models", f.viewer, nil, http.StatusOK).Data.([]any)
+	if len(models) != 2 || strings.Contains(fmt.Sprint(models), "upstream") || strings.Contains(fmt.Sprint(models), "127.0.0.1") {
+		t.Fatalf("catalog leaks or is wrong: %v", models)
+	}
+	f.do(t, http.MethodGet, root+"/models/qwen3-tts", f.viewer, nil, http.StatusOK)
+	f.do(t, http.MethodGet, root+"/models/nope", f.viewer, nil, http.StatusNotFound)
+	f.do(t, http.MethodGet, root+"/models", "", nil, http.StatusUnauthorized)
+	if code, _, _ := call(t, f.handler, http.MethodGet, "/v1/models", "", nil); code != http.StatusOK {
+		t.Fatalf("public catalog %d", code)
+	}
+
+	b := f.balance(t)
+	if b["balance_micros"].(float64) != 0 || b["checkout_enabled"] != true || b["min_topup_micros"].(float64) != 5_000_000 || b["monthly_limit_micros"] != nil {
+		t.Fatalf("billing %v", b)
+	}
+	checkout := f.do(t, http.MethodPost, root+"/billing/checkout", f.owner, map[string]int64{"amount_micros": 25_000_000}, http.StatusOK)
+	if checkout.Data.(map[string]any)["url"] != "https://checkout.stripe.com/c/pay/cs_test_a" {
+		t.Fatalf("checkout %v", checkout.Data)
+	}
+	f.do(t, http.MethodPost, root+"/billing/checkout", f.developer, map[string]int64{"amount_micros": 25_000_000}, http.StatusForbidden)
+	f.do(t, http.MethodPost, root+"/billing/checkout", f.owner, map[string]int64{"amount_micros": 1_000_000}, http.StatusBadRequest)
+
+	paid := fmt.Sprintf(`{"type":"checkout.session.completed","data":{"object":{"id":"cs_test_a","payment_status":"paid","amount_total":2500,"currency":"usd","metadata":{"org":%q}}}}`, f.org)
+	for range 2 {
+		if code := f.webhook(t, paid, time.Now()); code != http.StatusOK {
+			t.Fatalf("webhook %d", code)
+		}
+	}
+	if code := f.webhook(t, paid, time.Now().Add(-time.Hour)); code != http.StatusBadRequest {
+		t.Fatalf("stale webhook %d", code)
+	}
+	unknown := `{"type":"checkout.session.completed","data":{"object":{"id":"cs_x","payment_status":"paid","amount_total":2500,"currency":"usd","metadata":{"org":"org_gone"}}}}`
+	if code := f.webhook(t, unknown, time.Now()); code != http.StatusOK {
+		t.Fatalf("unknown org webhook %d", code)
+	}
+	if b := f.balance(t); b["balance_micros"].(float64) != 25_000_000 {
+		t.Fatalf("after duplicate webhook %v", b)
+	}
+
+	f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{"monthly_limit_micros": 10_000_000}, http.StatusOK)
+	f.do(t, http.MethodPut, root+"/billing/limit", f.developer, map[string]any{"monthly_limit_micros": nil}, http.StatusForbidden)
+	f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{}, http.StatusBadRequest)
+	f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{"monthly_limit_micros": -5}, http.StatusBadRequest)
+	cleared := f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{"monthly_limit_micros": nil}, http.StatusOK)
+	if cleared.Data.(map[string]any)["monthly_limit_micros"] != nil {
+		t.Fatalf("limit not cleared %v", cleared.Data)
+	}
+	charges := f.do(t, http.MethodGet, root+"/billing/charges", f.viewer, nil, http.StatusOK).Data.(map[string]any)["charges"].([]any)
+	if len(charges) != 1 || charges[0].(map[string]any)["status"] != "credit_added" {
+		t.Fatalf("charges %v", charges)
+	}
+}
+
+func TestPgModelAPIsSpeechChargesOnlyDelivery(t *testing.T) {
+	f := newModelAPIFixture(t)
+	root := "/v1/orgs/" + f.org
+	console := root + "/models/qwen3-tts/speech"
+
+	// No credit yet: refused before the engine runs.
+	if rec := f.speak(t, console, f.developer, `{"input":"hello"}`); rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("no credit %d %s", rec.Code, rec.Body)
+	}
+	paid := fmt.Sprintf(`{"type":"checkout.session.completed","data":{"object":{"id":"cs_seed","payment_status":"paid","amount_total":500,"currency":"usd","metadata":{"org":%q}}}}`, f.org)
+	if code := f.webhook(t, paid, time.Now()); code != http.StatusOK {
+		t.Fatal(code)
+	}
+
+	rec := f.speak(t, console, f.developer, `{"input":"hello world"}`) // 11 chars at $15/1M = 165 micro-USD
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "audio/wav" || rec.Body.Len() != 48_044 {
+		t.Fatalf("speech %d %v %d", rec.Code, rec.Header(), rec.Body.Len())
+	}
+	if rec := f.speak(t, console, f.viewer, `{"input":"hello"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer %d", rec.Code)
+	}
+	if rec := f.speak(t, root+"/models/world/speech", f.developer, `{"input":"hello"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("coming soon model %d", rec.Code)
+	}
+	if rec := f.speak(t, console, f.developer, `{"input":""}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty input %d", rec.Code)
+	}
+
+	// The public API: an organization key with models:invoke names the model in the body.
+	key := f.do(t, http.MethodPost, root+"/keys", f.owner, map[string]any{"name": "production", "scopes": []string{"models:invoke"}, "ttl_seconds": 3600}, http.StatusCreated).
+		Data.(map[string]any)["token"].(string)
+	if rec := f.speak(t, "/v1/audio/speech", key, `{"model":"qwen3-tts","input":"hi"}`); rec.Code != http.StatusOK {
+		t.Fatalf("public speech %d %s", rec.Code, rec.Body)
+	}
+	reader := f.do(t, http.MethodPost, root+"/keys", f.owner, map[string]any{"name": "reader", "scopes": []string{"apps:read"}, "ttl_seconds": 3600}, http.StatusCreated).
+		Data.(map[string]any)["token"].(string)
+	if rec := f.speak(t, "/v1/audio/speech", reader, `{"model":"qwen3-tts","input":"hi"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("key without models:invoke %d", rec.Code)
+	}
+	if rec := f.speak(t, "/v1/audio/speech", f.owner, `{"model":"qwen3-tts","input":"hi"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("human session on the public route %d", rec.Code)
+	}
+
+	// The engine fails: 502 and nothing charged.
+	f.failing.Store(true)
+	if rec := f.speak(t, console, f.developer, `{"input":"hello again"}`); rec.Code != http.StatusBadGateway {
+		t.Fatalf("engine down %d %s", rec.Code, rec.Body)
+	}
+	b := f.balance(t)
+	if b["balance_micros"].(float64) != 5_000_000-165-30 || b["held_micros"].(float64) != 0 || b["month_requests"].(float64) != 2 {
+		t.Fatalf("billing after requests %v", b)
+	}
+	charges := f.do(t, http.MethodGet, root+"/billing/charges", f.owner, nil, http.StatusOK).Data.(map[string]any)["charges"].([]any)
+	first, second := charges[0].(map[string]any), charges[1].(map[string]any)
+	if first["status"] != "not_charged" || first["amount_micros"].(float64) != 0 ||
+		second["status"] != "charged" || second["key_name"] != "production" || second["audio_seconds"].(float64) != 1 {
+		t.Fatalf("charges %v", charges)
+	}
+
+	// A limit below this month's spend plus the next request refuses it with 402.
+	f.failing.Store(false)
+	f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{"monthly_limit_micros": 200}, http.StatusOK)
+	if rec := f.speak(t, console, f.developer, `{"input":"hello"}`); rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "monthly") {
+		t.Fatalf("limit %d %s", rec.Code, rec.Body)
+	}
+}

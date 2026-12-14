@@ -216,6 +216,12 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid), errors.Is(err, appdir.ErrWindowInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
+	case errors.Is(err, appdir.ErrInsufficientCredit):
+		reply(w, http.StatusPaymentRequired, nil, "your credit does not cover this request; add credit")
+	case errors.Is(err, appdir.ErrSpendLimitReached):
+		reply(w, http.StatusPaymentRequired, nil, "this request would pass your monthly spending limit")
+	case errors.Is(err, appdir.ErrCreditInvalid):
+		reply(w, http.StatusBadRequest, nil, "invalid credit amount")
 	case errors.Is(err, appdir.ErrOrgArchiving):
 		reply(w, http.StatusConflict, nil, "organization archive has started")
 	case errors.Is(err, appdir.ErrOrgStageRequired):
@@ -398,7 +404,7 @@ func (s *Server) redeemOrgInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueOrgKey(w http.ResponseWriter, r *http.Request) {
-	allowed := []string{appdir.OrgReadApps, appdir.OrgWriteDeploy, appdir.OrgBindSecrets, appdir.OrgReadLogs, appdir.OrgReadUsage}
+	allowed := []string{appdir.OrgReadApps, appdir.OrgWriteDeploy, appdir.OrgBindSecrets, appdir.OrgReadLogs, appdir.OrgReadUsage, appdir.OrgInvokeModels}
 	var body struct {
 		Name       string   `json:"name"`
 		App        string   `json:"app"`

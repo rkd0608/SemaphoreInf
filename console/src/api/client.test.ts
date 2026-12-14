@@ -136,3 +136,21 @@ describe("fetchUsageReport", () => {
     expect(transport.mock.calls.length).toBe(3);
   });
 });
+
+describe("sendForStream", () => {
+  it("posts JSON and hands back the open response", async () => {
+    const transport = vi.fn<Transport>(async () => new Response("pcm-bytes", { status: 200, headers: { "Content-Type": "audio/pcm" } }));
+    const response = await createClient(transport).sendForStream("/v1/orgs/o/models/m/speech", { input: "hi" });
+    await expect(response.text()).resolves.toBe("pcm-bytes");
+    const [url, init] = transport.mock.calls[0] ?? [];
+    expect(url).toBe("/v1/orgs/o/models/m/speech");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ input: "hi" }));
+    expect(new Headers(init?.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("maps a refusal with no credit to payment_required", async () => {
+    const client = createClient(async () => json(402, { ok: false, data: null, error: "your credit does not cover this request" }));
+    await expect(client.sendForStream("/p", {})).rejects.toMatchObject({ kind: "payment_required", status: 402, message: "your credit does not cover this request" });
+  });
+});

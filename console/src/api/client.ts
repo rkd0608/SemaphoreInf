@@ -8,6 +8,7 @@ export type ErrorKind =
   | "forbidden"
   | "not_found"
   | "conflict"
+  | "payment_required"
   | "invalid"
   | "too_large"
   | "server"
@@ -17,6 +18,7 @@ export type ErrorKind =
 const KIND_BY_STATUS: Readonly<Record<number, ErrorKind>> = {
   400: "invalid",
   401: "unauthorized",
+  402: "payment_required",
   403: "forbidden",
   404: "not_found",
   409: "conflict",
@@ -28,6 +30,7 @@ const FALLBACK: Readonly<Record<ErrorKind, string>> = {
   forbidden: "Your role does not allow this action.",
   not_found: "That resource was not found.",
   conflict: "The request conflicts with the current state.",
+  payment_required: "Your credit or monthly limit does not cover this request.",
   invalid: "The request was not valid.",
   too_large: "The request covers too much data.",
   server: "The API could not complete the request.",
@@ -65,6 +68,11 @@ export interface Client {
   sendWithKey<S extends z.ZodType>(key: string, method: "POST", path: string, schema: S, options?: SendOptions): Promise<z.output<S>>;
   /** Fetches a non-JSON download such as the usage CSV. */
   download(path: string): Promise<Blob>;
+  /**
+   * POSTs a JSON body and returns the open response for the caller to read as a stream, such as
+   * generated audio. A refusal before the body starts throws ApiError, like any request.
+   */
+  sendForStream(path: string, body: unknown, signal?: AbortSignal): Promise<Response>;
   /**
    * Reads a server-sent event stream until it closes or the signal aborts. A refusal before the
    * stream opens throws ApiError, like any read.
@@ -160,6 +168,16 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       } finally {
         reader.releaseLock();
       }
+    },
+    sendForStream: async (path, body, signal) => {
+      const headers = new Headers({ "Content-Type": "application/json" });
+      const response = await call(path, { method: "POST", headers, body: JSON.stringify(body), signal });
+      if (!response.ok) {
+        const envelope = await readEnvelope(response);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+      }
+      if (response.body === null) throw new ApiError("invalid_response", response.status);
+      return response;
     },
     download: async (path) => {
       const response = await call(path, { method: "GET" });
