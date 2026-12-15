@@ -1,0 +1,259 @@
+{
+  "date": "2026-12-15",
+  "scope": "First generic readiness deliverable toward the user-requested Modal/Reactor cold-start target; local CPU only, no GPU/production latency claim.",
+  "source_sha256": {
+    "pkg/appspec/appspec.go": "d0ebf4df90beef3fd8c6c2b07dd8bdcbc84c6fc68f785b43d1d61099a543ebc3",
+    "pkg/appspec/warmup_test.go": "1838d574c1657076c6d8acaf86ed4d75ac2456de4a49324af8cbb9882ab21154",
+    "pkg/agent/app_replica.go": "be597acfa05e12c2622052a90470349ef33f26284a175cd9f3a0b965a6976cfb",
+    "pkg/agent/app_warmup.go": "fd411a4d84b23d4c4b63e9f9cbefd47845115ee307f85a5306c5ef759e3fbd87",
+    "pkg/agent/app_warmup_test.go": "44360628b56e89ae9930100c04439518345ac6ae5c5620fbee8aad49d61a963b",
+    "pkg/appcontrol/startup.go": "1da18eebef5c365cfd0e0bb87c207feaf430f93db984f020752c627300e3ae84",
+    "pkg/directory/appdir/agent_metrics.go": "7261d53846e9296ba79cc031463b865b712074fd0bfc9119a6ff94c6b8556500",
+    "pkg/directory/appdir/agent_metrics_test.go": "e2475c80ba6a3f387c3003ea9b1eeba3d1480d668c8e7b014e7d45b02fdb7676",
+    "pkg/directory/appdir/start_timings.go": "2da9ec9a06a1e044415ee22fb6a90423bd078d0919cf2f3395e2a4d5dc7f0779",
+    "pkg/directory/appdir/start_timings_test.go": "c5817c778e8c78dc88c19a2115f9ec83fc5d7d21fabc747085c7205c26d2a62c",
+    "pkg/directory/appdir/worker_lifecycle.go": "1c0d84db70cc70fca1b3e9a565f9f6744e3733a19ca3fcbcc28b3b9796db709f",
+    "cmd/sema-app/shared_worker_linux_test.go": "a07a98d51826908586081203bacab628e9cf7c930d41129c19da737dc5953d5a"
+  },
+  "checks": {
+    "runtime": {
+      "counts": {
+        "pass": 200,
+        "skip": 16
+      },
+      "log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-coldstart-warmup-7b5yof77/runtime.jsonl",
+        "sha256": "a949e69ce29fbc80d09c23eb6ac4306a258208332895199884cccaffa6300929",
+        "bytes": 211994
+      }
+    },
+    "startup-function": {
+      "counts": {
+        "pass": 19
+      },
+      "log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-coldstart-warmup-7b5yof77/startup-function.jsonl",
+        "sha256": "83a34f1f102223a7a20cb550e733cd27733681c35a2e336b26ea0cc10dac0d61",
+        "bytes": 19261
+      }
+    },
+    "startup-go": {
+      "counts": {
+        "pass": 19
+      },
+      "log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-coldstart-warmup-7b5yof77/startup-go.jsonl",
+        "sha256": "988b08416e92586d186655cf09f332300d0c658cbb93aa250bc1ea5821102bd1",
+        "bytes": 19267
+      }
+    }
+  },
+  "vet": {
+    "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-coldstart-warmup-7b5yof77/vet.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  "linux": {
+    "report": {
+      "allocations": [
+        {
+          "Host": "local-host",
+          "Allocation": "warm-d67f44c138f86c2c",
+          "HostEpoch": 1,
+          "Resources": {
+            "cpu_milli": 1000,
+            "memory_bytes": 1073741824,
+            "disk_bytes": 1073741824
+          },
+          "Port": 24000,
+          "AppPort": 24001,
+          "Epoch": 1,
+          "Devices": [],
+          "State": "running",
+          "ContainerName": "sema-a-49e9becf2fac3ff040289d0ecfd52bfa676ee19c"
+        },
+        {
+          "Host": "local-host",
+          "Allocation": "warm-82826db533cbe8ae",
+          "HostEpoch": 1,
+          "Resources": {
+            "cpu_milli": 1000,
+            "memory_bytes": 1073741824,
+            "disk_bytes": 1073741824
+          },
+          "Port": 24000,
+          "AppPort": 24001,
+          "Epoch": 2,
+          "Devices": [],
+          "State": "running",
+          "ContainerName": "sema-a-54158c151e854caeb613a6e6499b5d6f7f410723"
+        }
+      ],
+      "app_warmup_per_fresh_process": true,
+      "cleanup_confirmed": true,
+      "daemon": "e34bfa62-ed28-45b7-8549-88dada2eccc0",
+      "effective_containers": [
+        {
+          "allocation": "warm-d67f44c138f86c2c",
+          "cgroup_and_uid_map": "75000 100000\n805306368\n4096\n         0     165536      65536",
+          "host_config": {
+            "NanoCpus": 750000000,
+            "Memory": 805306368,
+            "MemorySwap": 805306368,
+            "PidsLimit": 4096,
+            "ShmSize": 201326592,
+            "ReadonlyRootfs": true,
+            "Tmpfs": {
+              "/tmp": "rw,nosuid,nodev,size=192m"
+            },
+            "DeviceRequests": null
+          },
+          "networks": {
+            "sema-a-49e9becf2fac3ff040289d0ecfd52bfa676ee19c-net": {
+              "IPAMConfig": null,
+              "Links": null,
+              "Aliases": [
+                "app"
+              ],
+              "DriverOpts": null,
+              "GwPriority": 0,
+              "NetworkID": "ff8557829e9e3dd3512dd099045319e3d4501655eb2dc8a3fa905d0ac56f2015",
+              "EndpointID": "6bbc1897febcc1560bb4dedf97dc4980df8e28be0568faf2197684be3290f1bb",
+              "Gateway": "",
+              "IPAddress": "172.17.0.3",
+              "MacAddress": "36:c4:ac:2e:b3:96",
+              "IPPrefixLen": 16,
+              "IPv6Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "DNSNames": [
+                "sema-a-49e9becf2fac3ff040289d0ecfd52bfa676ee19c",
+                "app",
+                "413ecfada623"
+              ]
+            }
+          }
+        },
+        {
+          "allocation": "warm-82826db533cbe8ae",
+          "cgroup_and_uid_map": "75000 100000\n805306368\n4096\n         0     165536      65536",
+          "host_config": {
+            "NanoCpus": 750000000,
+            "Memory": 805306368,
+            "MemorySwap": 805306368,
+            "PidsLimit": 4096,
+            "ShmSize": 201326592,
+            "ReadonlyRootfs": true,
+            "Tmpfs": {
+              "/tmp": "rw,nosuid,nodev,size=192m"
+            },
+            "DeviceRequests": null
+          },
+          "networks": {
+            "sema-a-54158c151e854caeb613a6e6499b5d6f7f410723-net": {
+              "IPAMConfig": null,
+              "Links": null,
+              "Aliases": [
+                "app"
+              ],
+              "DriverOpts": null,
+              "GwPriority": 0,
+              "NetworkID": "6dfa7b495add90f548d886a06f7a1924920743ea4ca1afeeb29bf39fe4bf3324",
+              "EndpointID": "9ec4853085dd39b97ce045db7935f3d00e7c3b77f5bce6e738fe2432844fc00c",
+              "Gateway": "",
+              "IPAddress": "172.17.0.3",
+              "MacAddress": "7a:18:24:26:b6:07",
+              "IPPrefixLen": 16,
+              "IPv6Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "DNSNames": [
+                "sema-a-54158c151e854caeb613a6e6499b5d6f7f410723",
+                "app",
+                "29fa7bba95e7"
+              ]
+            }
+          }
+        }
+      ],
+      "fresh_processes": 2,
+      "host": "local-host",
+      "host_agent_epoch": 1,
+      "host_epoch": 1,
+      "host_reenrollments": 0,
+      "scope": "local Linux CPU; fixture host identity; no provider or GPU qualification"
+    },
+    "log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-mrgult_2/runner.log",
+      "sha256": "f027195ed3652b03f91d7a4b53beb47221c6cb77d9f7d737c53f474983a7857f",
+      "bytes": 14907
+    },
+    "binary": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-mrgult_2/rehearsal.test",
+      "sha256": "64d037225d6574fa62d175a2a2ae240eb3e4d606e6f5cec2b14a2974072563cf",
+      "bytes": 65446665
+    },
+    "raw_report": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-mrgult_2/warm-host-rehearsal.json",
+      "sha256": "a566340feead1ab264dcda3244892368672f7e7911f0cea0dd94ca6a1725ad5f",
+      "bytes": 3833
+    },
+    "cleanup": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-mrgult_2/cleanup-readback.json",
+      "sha256": "f2e41cb17d5568c9a4c3a3b6c463341298e27a8752a19c2d420846bf09467871",
+      "bytes": 189
+    },
+    "elapsed_test_s": 22.27,
+    "limits": "ARM64 supervisor and emulated pinned amd64 CPU fixture, isolated nested remapped Docker, fixture provider identity, no real GPU/artifact/secret/snapshot payload."
+  },
+  "native_cli": {
+    "binary": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-publish-warmupcli-qrxgh2dc/sema-app",
+      "sha256": "f8eb7d85381946dc427cb780b98ce8059025c78ea865a09013ddf6ed2b7a12e2",
+      "bytes": 65630050
+    },
+    "build_log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-publish-warmupcli-qrxgh2dc/0.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "validation": {
+      "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+      "spec_sha256": "18d5341f219399a19dd0fbb888f46f8a86154e83156de2efb38662a7ac7ac02e",
+      "valid": true
+    },
+    "validation_log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-publish-warmupcli-qrxgh2dc/1.log",
+      "sha256": "5fe0cb6c536ce01c4c6f2528b5a0740707fdf56d0388a51719b186e813e7fc05",
+      "bytes": 205
+    }
+  },
+  "initial_check": {
+    "result": "200pass/16skip runtime and19pass per PG mode before adding final phase-persistence assertions; no failures",
+    "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-coldstart-warmup-s2nux1jn"
+  },
+  "primary_sources": [
+    {
+      "url": "https://modal.com/docs/guide/cold-start",
+      "read": "2026-12-15",
+      "claim": "About1s container boot, app initialization separate."
+    },
+    {
+      "url": "https://modal.com/blog/gpu-mem-snapshots",
+      "read": "2026-12-15",
+      "claim": "Model-dependent P0 examples; not a p95 arbitrary-model SLA."
+    },
+    {
+      "url": "https://modal.com/docs/guide/memory-snapshots",
+      "read": "2026-12-15",
+      "claim": "GPU snapshot compatibility and weight-I/O limits remain."
+    },
+    {
+      "url": "https://docs.reactor.inc/resources/faq",
+      "read": "2026-12-15",
+      "claim": "GPU assignment usually a few seconds; capacity may extend wait."
+    }
+  ],
+  "remaining": "Production retained-host bootstrap/profile/independent identity-image-network observer; verified bounded image/weight reuse; actual GPU release/sibling/restart proof; ADR127 feasibility and qualified restore; matched useful-output/cost results.",
+  "cleanup": "All local children/private PostgreSQL clusters and owned nested daemon/data volume settled; no cloud operations or paid authorization."
+}

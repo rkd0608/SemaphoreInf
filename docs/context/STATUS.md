@@ -1,5 +1,14 @@
 # Implementation and evidence snapshot
 
+**Cold-start product target, 2026-12-15 ET.** The user explicitly requested building toward
+Modal/Reactor-level startup performance. Plan31 M3's retained-host/cache/restore path is active.
+Generic optional app warm-up now gates readiness for every fresh process, with bounded local
+HTTP and a separate startup/recycle phase. Runtime race and paired real PostgreSQL checks pass;
+the retained-host Linux CPU two-allocation rehearsal passes with actual per-process warm-up.
+Real provider enrollment, GPU/payload/restart qualification, cache reuse and snapshot restore
+remain open. Proposed latency targets are not customer promises; no paid work was launched.
+[Implementation, current proof and next bounded step](../verification/coldstart-readiness-20261215.md).
+
 **Source checkpoint, 2026-12-15 ET.** User requested all three repositories committed/pushed
 and main synchronized. Engine/RQ main now include the latest reviewed commits; the platform
 checkpoint includes the accumulated post-M0 fixes and local qualification. Publication review

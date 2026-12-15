@@ -1,7 +1,8 @@
 # ADR-130 — Ready means streamable: app-declared warm-up for hot slots
 
 Status — direction accepted by the user, 2026-12-05 ET ([Plan 31](../plan/31-scale-and-robustness.md)
-M3). Not built.
+M3). The HTTP-path form is locally implemented December15; real-model/hosted qualification
+remains open. A command-form hook is not implemented.
 
 ## Context
 
@@ -42,3 +43,21 @@ SIP is not a supported transport (WebSocket, WebRTC, HTTP streaming are).
 
 - Apps that declare nothing behave as today.
 - Assignment latency targets move to ADR-126 (worker-local claim, target <5 ms).
+
+## HTTP hook contract, December15 implementation
+
+`warmup: {"path":"/warmup", "timeout_s":30}` is optional and revision-bound. Omission
+preserves existing canonical specs. The trusted agent sends one empty POST to the app's own
+loopback port after health, before readiness; only synchronous200/204 is success. It follows
+no redirects or proxies and never publishes the response body. The timeout must fit the health
+startup budget and caller deadline. Initial health and warm-up share that startup budget;
+recycle retains its existing combined startup plus90s stop/release deadline. Startup and restart run it once per fresh process;
+`reuse` does not repeat it for each session. The existing recycle stop/release allowance remains.
+
+The hook must complete its app-owned compilation/dummy generation and leave clean pre-session
+state before returning. A hook that merely returns success does not establish model readiness:
+the hosted first-useful-output gate above still judges the actual workload. A rejected, timed-out
+or cancelled warm-up keeps the replica unready and stops/verifies the process. Failure or uncertain
+cleanup never releases capacity. The existing ledger records `application_warmup` separately
+from process startup, for cold starts and restart/recycle. HTTP readiness is rechecked afterward.
+No snapshot support or performance guarantee is implied by this implementation.

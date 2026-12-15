@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-14 ET: M0 completed and torn down on the user's word; hosted failures retained in docs/verification/m0-campaign-20261214.md. Post-M0 artifact disk scratch, paged usage, central opt-in SQL admission, attempt timing and bounded recovery have local evidence; Go remains default and hosted promotion is open. Real Linux CPU warm-host rehearsal passes two successive allocations with actual cgroups, mTLS echo, fresh processes, stable host epochs and authenticated cleanup. It fixed a missing shared-agent factory callback through an explicit unpinned-image refusal. No provider/GPU/payload/sibling/restart/A-B qualification. User now accepted focus on a measured realtime economics/customer win without overengineering and explicitly included Reality Quest. Bounded execution is docs/plan/customer-win-20261214.md: selected final admission checks; safe Model API engine refusals and explicit streaming; matched through-Semafore TTS component benchmark; actual Reality Quest game acceptance and complete footprint/cost review. Newer engine R2 evidence remains a20req/s qualified capacity/tie, with failures above it; not a credited platform win. The user supplied Reality Quest checkout; clean149a5c43 packages, manifests and existing contexts verified, fresh native candidate CLI accepts vision. No paid launch authorized. Paired qualification is complete:459 passes/26skips per profile, C2 clean and L1 improved locally but high-load tails remain. Approved Docker recovery completed. LinuxF4 exposed33 untyped TCP timeouts; narrow classification correction, focused race4per mode and unchanged isolated F4 now pass. Fault tails remain slow; no hosted/default promotion. All local resources settled in this session. Earlier detailed status is preserved in docs/context/HANDOVER_DETAIL_20261214_PLATFORM.json. User requested three-repository source publication/main synchronization on2026-12-15; reviewed checkpoint and check limits are docs/verification/source-publication-20261215.md. Engine main6fe48824 and Reality Quest main149a5c43 are synchronized; platform checkpoint contains the full reviewed local delta, excluding generated binary/hook backup.",
-  "blocker": "Local selected admission/Model API preparation complete. Remaining: exact ASR/TTS/game images, reviewed component/game run inputs and warm/idle policy, current platform/worker source-image review, hosted delivery/readiness/capacity, complete cost and fresh paid approval. No measured through-platform economics win yet.",
+  "status": "2026-12-15 ET: M0 hosted campaign completed and torn down; failed/invalid rows remain historical. Post-M0 source and local qualification were published to platform main5c7b5d6, engines6fe4882 and Reality Quest149a5c43. User now explicitly requests building toward Modal/Reactor-level cold starts. The bounded Plan31 M3 retained-host/cache/qualified-snapshot path is active; it supersedes earlier deferral pending economics alone. First generic deliverable: optional synchronous HTTP app warm-up gates each fresh process before readiness, with typed failure cleanup and separate startup/recycle phase. Runtime race200pass/16skip, paired PG startup19each and vet pass; actual isolated Linux retained-host two-allocation CPU test passes with warm-up per fresh process, stable host epochs and cleanup. Native CLI preserves existing Reality Quest vision digest. No real provider/GPU/cache/snapshot performance proof or customer promise; proposed1s container/5s selected-speech startup goals remain unqualified. All local jobs settled. TTS component comparison and Reality Quest acceptance still require real image/config/source review and complete cost; fresh paid approval remains mandatory.",
+  "blocker": "Next cold-start implementation is one actual retained GPU host bootstrap/profile and independent identity/image/network enrollment observer wired into API startup. Current host proof is local fixture/CPU only. GPU/payload/restart qualification, persistent verified image/weight cache, snapshot feasibility, real TTS/RQ images and matched latency/cost proof remain open; no paid authorization.",
   "next_steps": [
-    "Prepare existing Plan33 E0b through-Semafore TTS comparison and separately scoped Reality Quest warm game smoke using verified current packages/pins. Freeze immutable wrapper images, exact settings and explicit warm/idle policy before launch review; do not silently upgrade the older TTS pin or co-locate its three H100 services.",
-    "Reuse Plan28 economics and existing engine benchmark; report useful output, latency/cadence/quality, all failures and complete idle/startup/serving cost. Select one measured bottleneck and one change before rerunning.",
-    "Prepare reviewed exact release/config/image/cost freeze before asking for paid hosted approval. Preserve M0 failures, no default admission promotion, and retain launched resources until user requests teardown.",
-    "Deferred existing work: qualified physical host bootstrap/independent identity-image-network observer, GPU/CDI/baseline, artifact/secret/sibling/restart acceptance and matched warm-host A/B; resume only if this selected experiment needs or measures that bottleneck.",
-    "Retain controller epoch/team separate-identity hosted reruns and tenant-local namespace migration as open. Source-publication checkpoint and check limits are docs/verification/source-publication-20261215.md; preserve local root binary/hook backup and external model assets."
+    "Implement one real retained-host bootstrap/profile and independent provider identity/image/network observer, wired into API startup. Reuse current host boundary; a reviewed pre-provisioned host is sufficient. Do not substitute operator assertions or enable unqualified profiles.",
+    "Qualify the selected GPU/CDI/baseline, payload/secret/sibling/network and host/agent-restart path. Then prove bounded authorized image/weight reuse without retaining private per-allocation writable state.",
+    "Prepare the existing ADR127 snapshot go/no-go on one exact compatible GPU/engine after measuring cached-process startup. No custom runtime/filesystem or broad cross-org rollout is needed for the first path.",
+    "Freeze matched startup cohorts and exact source/image/configuration/costs for review and fresh paid approval. Count all offered demand, failures, misses, idle/startup cost and useful output; retain Go admission default and failed M0 hosted gates.",
+    "Use the existing through-Semafore TTS comparison and actual Reality Quest model pins for application acceptance. Its full-game profile uses three separate H100 services; do not silently co-locate or upgrade its older TTS engine pin.",
+    "Retain hosted M0 P8/failover/gateway/voice, team separate-identity and controller epoch reruns and tenant namespace migration as open. Preserve root binary/hook backup, source/model assets and historical evidence."
   ],
   "constraints": [
     "User 2026-12-13: Nebius is not suspended anymore; Plan 31 M0 is the next run. Fresh exact cost approval still required for the H100 bake and each M0 window.",
@@ -296,6 +297,15 @@
         "Unfiltered engine collection needs Triton on this Mac. Both CPU runs exclude tests/model_optimization/test_cuda_graph_sampling.py.",
         "TTS CPU1076passed/17CUDA skips; Omni CPU1075passed/17CUDA skips and1 documented preexisting TTS codec-loader test fails because qwen_tts is excluded from that dependency profile."
       ]
+    },
+    "coldstart_target_20261215": {
+      "request": "User wants to build toward Modal/Reactor cold-start metrics and eventually promise qualified startup latency.",
+      "plan": "docs/plan/31-scale-and-robustness.md#m3--cold-start",
+      "report": "docs/verification/coldstart-readiness-20261215.md",
+      "receipt": "docs/verification/coldstart-readiness-20261215.json",
+      "stage": "Generic warm-up readiness locally implemented; actual retained-host GPU/bootstrap/cache/snapshot path next.",
+      "engineering_targets": "Proposed only: p95<=1s container boot and p95<=5s first useful output for selected speech on compatible retained GPU with verified assets; hot service and snapshot cohorts measured separately.",
+      "paid_authorization": false
     }
   },
   "active_resources": [],
@@ -376,7 +386,7 @@
     {
       "path": "docs/adr/0130-ready-means-streamable.md",
       "claim": "ADR-130 app-declared warm-up",
-      "sha256": "64e98884562f40918298e3cc5a543d7ffea339190aab7d533f3195a5f9211635"
+      "sha256": "843ff316ed543625ddcb5ee5f566f5805743ee8298ac3cb3347f6862a0f6ff15"
     },
     {
       "path": "docs/adr/0117-worker-local-serving-check.md",
@@ -596,7 +606,7 @@
     {
       "path": "docs/plan/31-scale-and-robustness.md",
       "claim": "User-accepted early same-org warm-host A/B comparison before snapshot verdict, controls/prerequisites/proof boundary; no runtime or paid qualification",
-      "sha256": "349d1da9fc6caccb1c084a66853234613bdb57baf864b58ca63c8929a4e23f11"
+      "sha256": "65ef7737185e191efd864d6a0d73006c40c55329aac8768fc763ea1af24c4cca"
     },
     {
       "path": "docs/adr/0131-shared-worker-hosts-and-isolation.md",
@@ -621,7 +631,7 @@
     {
       "path": "docs/plan/customer-win-20261214.md",
       "claim": "Accepted bounded economics and useful-output focus with TTS component comparison and Reality Quest application acceptance; no new architecture or paid approval.",
-      "sha256": "a1aaf0378172b1f1d7c5f6626a66b400bc5a15b96aedcd242de948df4a453b79"
+      "sha256": "854637da0d775b233f8634a4696a5f697b219f8dcf5eb76da3ed7f6ce11b7f27"
     },
     {
       "path": "docs/verification/customer-win-preparation-20261215.md",
@@ -642,6 +652,16 @@
       "path": "docs/verification/source-publication-20261215.json",
       "claim": "Current selected source identities, local check receipts and exact engine/RQ main revisions; no deployment.",
       "sha256": "660fba051b7a52bf868092f4ca2f6e322c981f2c0623b1ff139b3177c4331fc1"
+    },
+    {
+      "path": "docs/verification/coldstart-readiness-20261215.md",
+      "claim": "User-requested cold-start direction and generic app-owned warm-up implementation; local runtime/PG/Linux proof and exact next host/GPU gates.",
+      "sha256": "9cf576020e2d8a119868ed1548ac8172a11b129289cfa669004aa3df426e4f74"
+    },
+    {
+      "path": "docs/verification/coldstart-readiness-20261215.json",
+      "claim": "Current source/log/binary identities, raw warm-up retained-host CPU result, clean resource readback and dated primary-source research.",
+      "sha256": "e3dbb176e6e894815d1f135ce1e2fb2b7b1576e317e679745711731893452dd0"
     }
   ]
 }

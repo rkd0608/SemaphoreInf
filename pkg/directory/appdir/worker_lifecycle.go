@@ -21,7 +21,7 @@ func validStartupReport(phase appcontrol.StartupPhase, reason string) bool {
 	switch phase {
 	case "", appcontrol.StartupSpec, appcontrol.StartupPull, appcontrol.StartupConfigure,
 		appcontrol.StartupArtifacts, appcontrol.StartupSecrets, appcontrol.StartupCreate,
-		appcontrol.StartupImage, appcontrol.StartupMount, appcontrol.StartupApplication:
+		appcontrol.StartupImage, appcontrol.StartupMount, appcontrol.StartupApplication, appcontrol.StartupWarmup:
 	default:
 		return false
 	}

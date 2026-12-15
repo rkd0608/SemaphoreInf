@@ -180,6 +180,10 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	// Copy mutable slices so an external caller cannot change a validated launch.
 	spec.Command = append([]string(nil), spec.Command...)
 	spec.Env = append([]string(nil), spec.Env...)
+	if spec.Warmup != nil {
+		warmup := *spec.Warmup
+		spec.Warmup = &warmup
+	}
 	opts.GPUs = append([]string(nil), opts.GPUs...)
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -213,6 +217,12 @@ func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.Start
 	if observe == nil {
 		observe = func(context.Context, appcontrol.StartupPhase) error { return nil }
 	}
+	if r.spec.Warmup != nil {
+		// Health and warm-up share one startup budget, including direct/local starts.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(r.spec.Health.StartupTimeoutS)*time.Second)
+		defer cancel()
+	}
 	if r.dockerManaged() {
 		if err := r.createContainer(ctx, observe, true); err != nil {
 			return err
@@ -235,6 +245,9 @@ func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.Start
 		return err
 	}
 	if err := r.supervisor.Start(ctx); err != nil {
+		return err
+	}
+	if err := r.warmup(ctx, observe); err != nil {
 		return err
 	}
 	if err := r.stopSecretHelper(ctx); err != nil {
@@ -513,7 +526,13 @@ func (r *AppReplica) recycle(ctx context.Context, restart bool, observe appcontr
 	}
 	var err error
 	if restart {
-		err = r.supervisor.restart(ctx, r.prepareRestart, observe)
+		// Includes the existing 90s stop/device-release allowance.
+		startup, cancel := context.WithTimeout(ctx, time.Duration(r.spec.Health.StartupTimeoutS+90)*time.Second)
+		defer cancel()
+		err = r.supervisor.restart(startup, r.prepareRestart, observe)
+		if err == nil {
+			err = r.warmup(startup, func(ctx context.Context, phase appcontrol.StartupPhase) error { observe(ctx, phase); return nil })
+		}
 		if err == nil {
 			err = r.stopSecretHelper(ctx)
 		}

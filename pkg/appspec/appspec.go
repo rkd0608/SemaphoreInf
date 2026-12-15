@@ -40,6 +40,13 @@ type Health struct {
 	StartupTimeoutS int    `json:"startup_timeout_s"`
 }
 
+// Warmup is an optional, synchronous app-owned POST after health succeeds and
+// before readiness. TimeoutS cannot exceed the health startup budget.
+type Warmup struct {
+	Path     string `json:"path"`
+	TimeoutS int    `json:"timeout_s"`
+}
+
 type GPU struct {
 	Type  string `json:"type"`
 	Count int    `json:"count"`
@@ -73,8 +80,9 @@ type Spec struct {
 	Path               string            `json:"path"`
 	Protocol           string            `json:"protocol"`
 	Health             Health            `json:"health"`
+	Warmup             *Warmup           `json:"warmup,omitempty"`
 	GPU                GPU               `json:"gpu"`
-	Resources *Resources `json:"resources,omitempty"`
+	Resources          *Resources        `json:"resources,omitempty"`
 	SessionsPerReplica int               `json:"sessions_per_replica"`
 	Session            Session           `json:"session"`
 	Recycle            string            `json:"recycle"`
@@ -223,10 +231,20 @@ func (s Spec) Validate() error {
 	if !validPath(s.Health.Path) || s.Health.StartupTimeoutS < 1 || s.Health.StartupTimeoutS > 3600 {
 		return errors.New("app spec: health requires an absolute path and startup_timeout_s of 1-3600")
 	}
+	if s.Warmup != nil {
+		u, err := url.ParseRequestURI(s.Warmup.Path)
+		if err != nil || !validPath(s.Warmup.Path) || u.Path == ResidentControlPath || strings.HasPrefix(u.Path, ResidentControlPath+"/") || s.Warmup.TimeoutS < 1 || s.Warmup.TimeoutS > s.Health.StartupTimeoutS {
+			return errors.New("app spec: warmup requires an absolute non-lifecycle path and timeout_s within the health startup budget")
+		}
+	}
 	if err := s.GPU.Validate(); err != nil {
 		return err
 	}
-	if s.Resources!=nil{if err:=s.Resources.Validate();err!=nil{return err}}
+	if s.Resources != nil {
+		if err := s.Resources.Validate(); err != nil {
+			return err
+		}
+	}
 	if s.SessionsPerReplica < 1 || s.SessionsPerReplica > 256 {
 		return errors.New("app spec: sessions_per_replica must be 1-256")
 	}

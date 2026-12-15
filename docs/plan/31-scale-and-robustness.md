@@ -250,6 +250,43 @@ Exit — 10× burst in L2 shape: admitted sessions keep cadence, refusals carry 
 
 ### M3 — Cold start
 
+**Product target, December15.** The user explicitly requested building toward Modal/Reactor-level
+cold-start performance. This reopens the necessary M3 retained-host/cache/restore work as the
+selected product path; it is no longer conditional on the TTS economics experiment alone.
+Reality Quest remains the application acceptance case, and full idle/startup cost still counts.
+No universal latency guarantee or new paid authorization is established.
+
+Current primary-source readback (December15): [Modal's guide](https://modal.com/docs/guide/cold-start)
+says containers boot in about one second, with application initialization still required;
+[its GPU snapshot examples](https://modal.com/blog/gpu-mem-snapshots) report model-dependent
+best cases such as Parakeet20→2s and Qwen2.5-0.5B45→5s, labelled P0, not p95 promises.
+[Reactor's FAQ](https://docs.reactor.inc/resources/faq) describes GPU assignment as usually a
+few seconds, with longer waits under saturation. These are different boundaries; neither
+source establishes an unconditional sub-second arbitrary-model service promise.
+
+Initial engineering targets below are **proposed**, not qualified customer SLOs:
+
+| Start cohort | Build target and boundary |
+|---|---|
+| Already-loaded model on available capacity | Existing admission P8 <5ms p50/<15ms p99; first useful output compared with the matched direct engine. Label this warm service. |
+| Fresh process, retained compatible GPU host, verified local image/weights | Aim for container boot p95≤1s and client request-to-first-useful-output p95≤5s on the first qualified single-GPU speech profile. Record model/bytes/quality/load and every failed/missed attempt. |
+| Compatible pre-session CPU/GPU snapshot, cached locally | After ADR127's go/no-go, work toward sub-second added startup on profiles whose measured restore cost permits it. Keep the existing recycle qualification gate and report actual model-specific results. |
+| Host/image/weight capacity miss | Retain provider provisioning/download/queue delay in the complete result. Report miss and refusal rates; do not relabel misses or count only successful cache hits. |
+
+Build order remains bounded: (1) app-owned warm-up before admission, with a separate ledger
+phase; (2) one production host bootstrap and independently verified enrollment profile to remove
+the observed94s boot/enrollment interval on warm hits; (3) bounded, org-scoped verified image/weight
+reuse on that host, preserving private allocation cleanup; (4) the existing snapshot feasibility
+spike on one pinned engine/GPU; (5) matched useful-output comparison and Reality Quest acceptance.
+A custom filesystem/runtime, cross-org packing and broad predictive scheduling are outside this
+first path. The base tier still accepts ordinary containers; fast restore is a qualified capability.
+
+Declare cache/process/snapshot state independently, bind exact image/model/GPU/runtime/secret
+versions and measure client latency on one client clock. Reuse the existing startup ledger,
+load records and Plan28 physical-cost reconciliation. Include idle GPU, load, restore, eviction,
+failures and bursts; a fast conditional cache-hit percentile alone is insufficient for a public
+promise. The retained minimum30 starts per A/B cohort is an initial comparison, not an SLA.
+
 Start with the bounded warm-host comparison below, ahead of the snapshot go/no-go. Its purpose
 is to isolate the largest measured M0 delay before choosing the next cold-start optimization.
 

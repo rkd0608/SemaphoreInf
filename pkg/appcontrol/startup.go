@@ -19,6 +19,7 @@ const (
 	StartupImage       StartupPhase = "image_verification"
 	StartupMount       StartupPhase = "mount_verification"
 	StartupApplication StartupPhase = "application_startup"
+	StartupWarmup      StartupPhase = "application_warmup"
 
 	// Recycle steps. A recycle also reports StartupArtifacts and StartupApplication.
 	RecycleStop     StartupPhase = "app_stop"
@@ -40,4 +41,5 @@ type StartupObserver func(context.Context, StartupPhase) error
 var (
 	ErrStartupProcessExited = errors.New("engine supervisor: engine exited during startup")
 	ErrStartupHealthTimeout = errors.New("engine supervisor: engine not healthy before startup deadline")
+	ErrStartupWarmupFailed  = errors.New("app replica: warmup did not complete successfully")
 )

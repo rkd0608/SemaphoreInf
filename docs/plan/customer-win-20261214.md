@@ -103,3 +103,12 @@ Warm-host provider wiring, snapshots, broad sharing, multi-provider scheduling a
 capacity stay deferred unless this selected experiment needs them or measures them as the
 limiting cost/latency. Their existing safety contracts are retained. Basic hosted delivery,
 authorization and correctness failures must be resolved before collecting a winning-metric claim.
+
+
+## Cold-start priority update, December15
+
+The user's explicit request to build Modal/Reactor-level cold starts makes the bounded Plan31
+M3 retained-host/cache/snapshot path active. This supersedes the earlier deferral of that path
+pending the economics experiment alone. Existing qualification, safety, exact paid approval and
+complete cost rules remain. TTS and Reality Quest are still the selected useful-output workloads;
+no silent model pin upgrade or broader shared-host rollout is authorized by this priority change.

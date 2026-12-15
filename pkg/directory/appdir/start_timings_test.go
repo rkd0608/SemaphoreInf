@@ -150,7 +150,7 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 	if _, _, ok, err := dir.ClaimSlot(ctx, m, SlotClaim{ReplicaID: "timed", Host: "127.0.0.1", Port: 9876}); err != nil || !ok {
 		t.Fatalf("claim: %t, %v", ok, err)
 	}
-	for _, phase := range []appcontrol.StartupPhase{appcontrol.StartupPull, appcontrol.StartupPull, appcontrol.StartupApplication} {
+	for _, phase := range []appcontrol.StartupPhase{appcontrol.StartupPull, appcontrol.StartupPull, appcontrol.StartupApplication, appcontrol.StartupWarmup} {
 		if err := dir.RecordStartupPhase(ctx, m, "timed", phase); err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 	if err := dir.RecordReleaseEvidence(ctx, m, "timed", 2, evidence); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("future generation release: %v", err)
 	}
-	for _, phase := range []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleReplace, appcontrol.StartupApplication} {
+	for _, phase := range []appcontrol.StartupPhase{appcontrol.RecycleStop, appcontrol.RecycleReplace, appcontrol.StartupApplication, appcontrol.StartupWarmup} {
 		if err := dir.RecordRecyclePhase(ctx, m, "timed", phase); err != nil {
 			t.Fatal(err)
 		}
@@ -228,9 +228,9 @@ func TestPgReplicaTimelineRecordsStartRecycleAndFailure(t *testing.T) {
 		got = append(got, e.Kind+":"+e.Name)
 	}
 	want := []string{
-		"state:starting", "phase:spec_validation", "phase:image_pull", "phase:application_startup",
+		"state:starting", "phase:spec_validation", "phase:image_pull", "phase:application_startup", "phase:application_warmup",
 		"state:ready", "gateway_path:healthy", "session:held", "state:draining", "state:recycling",
-		"release:device_release", "phase:app_stop", "phase:container_replacement", "phase:application_startup", "state:ready",
+		"release:device_release", "phase:app_stop", "phase:container_replacement", "phase:application_startup", "phase:application_warmup", "state:ready",
 	}
 	startsWithRelease := startTimings(timelines["timed"])
 	if len(startsWithRelease) != 2 || startsWithRelease[0].ReleaseEvidence != nil || startsWithRelease[1].ReleaseEvidence == nil ||
@@ -378,4 +378,19 @@ func TestStartTimingsRecycleSplitsTheDeviceRelease(t *testing.T) {
 	requireStep(t, recycle, 1, string(appcontrol.RecycleBaseline), 3)
 	requireStep(t, recycle, 2, string(appcontrol.RecycleProcesses), 2)
 	requireStep(t, recycle, 3, string(appcontrol.StartupApplication), 5)
+}
+
+func TestStartTimingsSeparateModelWarmup(t *testing.T) {
+	base := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	starts := startTimings(timelineAt(base,
+		1, timelineState, StateStarting, 0,
+		1, timelinePhase, string(appcontrol.StartupApplication), 0,
+		1, timelinePhase, string(appcontrol.StartupWarmup), 3,
+		1, timelineState, StateReady, 8,
+	))
+	if len(starts) != 1 {
+		t.Fatalf("unexpected starts: %+v", starts)
+	}
+	requireStep(t, starts[0], 0, string(appcontrol.StartupApplication), 3)
+	requireStep(t, starts[0], 1, string(appcontrol.StartupWarmup), 5)
 }

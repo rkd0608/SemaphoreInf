@@ -28,17 +28,18 @@ func TestAgentMetricsCountStartsAndRecyclesWithFixedLabels(t *testing.T) {
 	m.startFinished(nil, nil, appcontrol.StartupApplication, false)
 	m.startFinished(errors.New("pull failed for tenant-7"), nil, appcontrol.StartupPull, false)
 	m.startFinished(appcontrol.ErrStartupHealthTimeout, nil, appcontrol.StartupApplication, false)
+	m.startFinished(appcontrol.ErrStartupWarmupFailed, nil, appcontrol.StartupWarmup, false)
 	m.startFinished(errors.New("x"), nil, appcontrol.StartupPhase("tenant-7 phase"), true)
 	m.startFinished(nil, errors.New("directory refused"), appcontrol.StartupApplication, false)
 	m.recycleFinished(nil)
 	m.recycleFinished(errors.New("baseline not reached"))
-	for outcome, want := range map[string]float64{"ready": 1, "failed": 3, "transition_failed": 1} {
+	for outcome, want := range map[string]float64{"ready": 1, "failed": 4, "transition_failed": 1} {
 		if got := testutil.ToFloat64(m.starts.WithLabelValues(outcome)); got != want {
 			t.Fatalf("starts %s = %v, want %v", outcome, got, want)
 		}
 	}
 	for _, c := range []struct{ phase, reason string }{
-		{"image_pull", "phase_failed"}, {"application_startup", "startup_timeout"}, {"other", "checkpoint_failed"},
+		{"image_pull", "phase_failed"}, {"application_startup", "startup_timeout"}, {"other", "checkpoint_failed"}, {"application_warmup", "phase_failed"},
 	} {
 		if got := testutil.ToFloat64(m.startFailures.WithLabelValues(c.phase, c.reason)); got != 1 {
 			t.Fatalf("failure %s/%s = %v", c.phase, c.reason, got)

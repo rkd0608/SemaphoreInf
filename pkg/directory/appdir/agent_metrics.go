@@ -22,7 +22,7 @@ type AgentMetrics struct {
 var startupPhases = map[appcontrol.StartupPhase]bool{
 	appcontrol.StartupSpec: true, appcontrol.StartupPull: true, appcontrol.StartupConfigure: true,
 	appcontrol.StartupArtifacts: true, appcontrol.StartupSecrets: true, appcontrol.StartupCreate: true,
-	appcontrol.StartupImage: true, appcontrol.StartupMount: true, appcontrol.StartupApplication: true,
+	appcontrol.StartupImage: true, appcontrol.StartupMount: true, appcontrol.StartupApplication: true, appcontrol.StartupWarmup: true,
 }
 
 func startupPhaseLabel(phase appcontrol.StartupPhase) string {

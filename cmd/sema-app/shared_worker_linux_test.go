@@ -155,6 +155,18 @@ func TestLinuxSharedHostSuccessiveAllocations(t *testing.T) {
 	}
 	spec.Image = fmt.Sprintf("python@sha256:%x", sha256.Sum256(proof.Root))
 	spec.Name = "warm-echo"
+	// Health is immediately available, but serving requires an app-owned warm-up
+	// in each fresh process. Keep this fixture override out of production apps.
+	spec.Warmup = &appspec.Warmup{Path: "/warmup", TimeoutS: 5}
+	spec.Command[3] = strings.Replace(spec.Command[3], `self.send_header("X-Echo-Instance", INSTANCE)`, `self.send_header("X-Echo-Instance", INSTANCE)
+        self.send_header("X-Echo-Warmed", str(getattr(Echo, "warmed", False)))`, 1)
+	spec.Command[3] = strings.Replace(spec.Command[3], "    def do_POST(self):\n", `    def do_POST(self):
+        if self.path == "/warmup":
+            Echo.warmed = True
+            return self.reply(204, b"")
+        if not getattr(Echo, "warmed", False):
+            return self.reply(503, b"not warmed")
+`, 1)
 	spec.Process = &appspec.Process{Strict: true}
 	spec.Resources = &appspec.Resources{CPUMilli: 1000, MemoryBytes: 1 << 30, DiskBytes: 1 << 30}
 	raw, err = json.Marshal(spec)
@@ -437,6 +449,9 @@ func TestLinuxSharedHostSuccessiveAllocations(t *testing.T) {
 			if string(body) != "useful-echo-"+allocation.ID {
 				t.Fatal("echo payload mismatch")
 			}
+			if response.Header.Get("X-Echo-Warmed") != "True" {
+				t.Fatal("allocation served before app warmup")
+			}
 			instance := response.Header.Get("X-Echo-Instance")
 			if instance == "" {
 				t.Fatal("missing process identity")
@@ -481,7 +496,7 @@ func TestLinuxSharedHostSuccessiveAllocations(t *testing.T) {
 	if assignments[0].Allocation == assignments[1].Allocation || assignments[0].ContainerName == assignments[1].ContainerName {
 		t.Fatal("allocation identity reused")
 	}
-	report := map[string]any{"scope": "local Linux CPU; fixture host identity; no provider or GPU qualification", "daemon": ref, "host": hostSpec.ID, "host_epoch": original.HostEpoch, "host_agent_epoch": original.Member.Epoch, "allocations": assignments, "fresh_processes": len(instances), "effective_containers": effective, "host_reenrollments": 0, "cleanup_confirmed": true}
+	report := map[string]any{"scope": "local Linux CPU; fixture host identity; no provider or GPU qualification", "daemon": ref, "host": hostSpec.ID, "host_epoch": original.HostEpoch, "host_agent_epoch": original.Member.Epoch, "allocations": assignments, "fresh_processes": len(instances), "effective_containers": effective, "host_reenrollments": 0, "cleanup_confirmed": true, "app_warmup_per_fresh_process": true}
 	evidence, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		t.Fatal(err)

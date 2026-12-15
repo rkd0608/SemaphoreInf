@@ -3,6 +3,13 @@
 Use the [master platform blueprint](docs/plan/18-platform-blueprint.md) for current build order
 and acceptance evidence. This board retains historical task and campaign records.
 
+2026-12-15: [Cold-start product target and first implementation](docs/verification/coldstart-readiness-20261215.md).
+
+- [x] Implement generic optional app warm-up before readiness, with failure cleanup and independent timing; CPU/runtime/real PostgreSQL and retained-host Linux checks pass.
+- [ ] Wire one production retained-host bootstrap and independent enrollment observer; qualify its selected GPU/payload/restart path.
+- [ ] Prove bounded, authorized local image/weight reuse; prepare the existing snapshot feasibility spike.
+- [ ] Measure matched useful-output startup and full physical cost before making a profile-specific customer promise.
+
 2026-12-14: [Measured customer win, with Reality Quest](docs/plan/customer-win-20261214.md).
 
 - [x] Bound the next work to a matched through-Semafore TTS comparison and Reality Quest application acceptance, with complete useful-output/cost metrics.

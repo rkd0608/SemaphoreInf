@@ -1,3 +1,10 @@
+**Latest cold-start direction, December15:** user explicitly requested building Modal/Reactor-level
+startup performance. The bounded Plan31 M3 retained-host/cache/snapshot path is now active;
+[generic warm-up/readiness](../verification/coldstart-readiness-20261215.md) is locally implemented
+and passes the actual Linux CPU retained-host path. Provider/GPU/cache/restore qualification and
+customer latency/economics promises remain open. This supersedes the earlier deferral of that
+selected path; Reality Quest remains application acceptance.
+
 **Customer-win focus, December14:** the user accepted [one measured economics/performance slice](../plan/customer-win-20261214.md)
 and explicitly included Reality Quest. The controlled component comparison reuses Plan33 E0b;
 Reality Quest needs its actual model-service footprint and useful application response verified.
