@@ -1,0 +1,97 @@
+{
+  "date": "2026-12-14",
+  "scope": "Post-M0 first remediation batch; local only; includes retained M0 harness changes in source identities",
+  "base_head": "a3986c70fb6e93a148828ef439569d446c720af4",
+  "source_sha256": {
+    "cmd/sema-app/artifacts.go": "4ffc9786a3f2b2a841e56640aa6abfa86feabae8807f198c0451f071592c20b6",
+    "cmd/sema-app/durable.go": "62003a7bfe78334d7e58e4d6f1bb51dc2645a084f152dcb75cb3586bfcc8f3b0",
+    "cmd/sema-app/load.go": "0c7e4be8a0e9b65ad0f90fa4c902c961f80ddf7a9a610a32233d8f943af17449",
+    "cmd/sema-app/load_retry_test.go": "7f221bbc20772bc198d739755c180ecca27d66009772cf6942c6e689b33a7ee7",
+    "cmd/sema-app/preparation_scratch_test.go": "8c37a56850c3500a99396a309b83841c36b18650497416dad4793e84c4ba4c2f",
+    "console/src/api/client.test.ts": "c3889fdc9b41bc335979b9b4f5994a8b2c1f059f72dfc2ec4a4b180e6b517555",
+    "console/src/api/schemas.ts": "b8deb46ba044c6f21f9053015ff40a202ef3ff592e9a56433b8b42b64db37c93",
+    "console/src/api/usage.ts": "e2314c08f82b1cf334244de9b66390c10a7a241c5efe7ec4942406eb905bae59",
+    "docs/adr/0068-usage-export.md": "aebed37314a7c5ad2077ead8943b510ffce575fd465b5050f50d7706cfbf1850",
+    "docs/context/README.md": "caf6e5964e64877100d3331896a4be97e601082b72826329ea3b1448eaad62a3",
+    "docs/context/STATUS.md": "ba7ec3144824c7261dc8d95168796c043c1d4cdfc596c5a6a09977e24d7bb27c",
+    "docs/plan/31-scale-and-robustness.md": "b7b68063ba8bb283c8b0fd861d83d1f145f855a19063e606976cec9a9e8ce9cb",
+    "docs/verification/post-m0-remediation-20261214.md": "c3b8172f82c392eea421aacd2f1dc9f246f295fac05a36f6cc80d340e62cd94b",
+    "infra/localstack/concurrency.py": "d2f1c554f5aec0b732d6625517aba57332143e1d8d856e3e53b7be283e89cc05",
+    "infra/localstack/gpu_workers.py": "72fb972461e02482a8bdfccbacb52362d8dd9c7dbeff2c772728ebaf2222823c",
+    "infra/localstack/staging_suite.py": "664a8c8a2b9281e1877ec96d00e56db46686ea0d881778117aea0af6575133c0",
+    "infra/localstack/tests/test_concurrency.py": "760db047eca240cb9caf15663886f518fdb3da7f67036330f23105b261ec25e3",
+    "infra/localstack/tests/test_model_soak.py": "dac6dac730fb98c9d8fedd82489ec90d8374cca6e4ebfedb9362ae581d1fd7f6",
+    "infra/localstack/workloads.py": "9b645114ec0bce1a4f5433ee49b69f0be70f36f14e6dd45e3a7e0ca2d1eea9a1",
+    "infra/staging/operator.sh": "f8fc8d19f9d36f3613097e0362cd3d36e1d08f3fc1087b84f326edd20a9d9687",
+    "infra/staging/service-bootstrap.sh": "703ae3ae878369ae293d4fa1f821b3ec757e7b45415bd0b09d62083358b29281",
+    "infra/terraform/staging/services.tf": "55d2badb6a6a7e7c14be7ea41caa86eaa3d1b3e216120789cfa06f5f28f4c815",
+    "infra/terraform/staging/tests/offline.tftest.hcl": "f1a7247f398f8b291c1d25c9b1d176ab6e9de8fb28e0783cab886d2150a44974",
+    "infra/validation/ec2_run.py": "b819336686eb16ffc970ded0c304d2c5ca6a9ee14a5a34fcf4fa1e164ae84ff3",
+    "infra/validation/staging_database.py": "5991934ce2ed6d3800228ce627bf13cfeab4f049833452ca224107b3e4fb3c6b",
+    "infra/validation/staging_nebius.py": "e60326f616d43e55f095953ba0dc4533ca628db7147d18070e4064af41150605",
+    "infra/validation/staging_w0.py": "ffeef430da01b2e6b053dbcb82ab83078cf77f8337e6f619c2313342b2bbc7eb",
+    "infra/validation/testdata/staging-fleet-catalog-gpu.json": "16e4eef6a4fafed64c6283f705abc83da261f8f9dbfb4451818ca000d1738446",
+    "infra/validation/tests/test_ec2_run.py": "20a38b84ea0e5cd7ab48352482ac5da72f4b6df5580dfe14335d149f357eb50a",
+    "infra/validation/tests/test_r7_capacity.py": "834036dddc67628a928b7453d89a694f3e9f9080a4dfbca1cd28e86b84e3d315",
+    "infra/validation/tests/test_staging_bootstrap_fleet.py": "480542b70450c286f59e68e2bc7b705c2b27bae73d7b0d5e684f99ec0433966f",
+    "infra/validation/tests/test_staging_database.py": "40ff43d252ad6bd7134cf268d1701a6e9494c85d8699cf918769dc9478ecc975",
+    "infra/validation/tests/test_staging_gpu_catalog.py": "d0ee0b980df0f09b2bb0bea05e31c984cf548a1ef22ec76f514c9ea53ff3e54e",
+    "infra/validation/tests/test_staging_w0.py": "86fa30c58b77f6519d73ab10073b6f821d34d00d04b06497f364bb8ec51605de",
+    "pkg/appapi/managed_build_preparation.go": "bec3be70cb18a2f5d3c7a6bca1f69bdda89b9815f219209496a0b4670d6ab5fa",
+    "pkg/appapi/organizations.go": "a13dd3ccfe24f2c0e505f0d161cc53603189d7dee9a7b1201152b6cfdfacdbed",
+    "pkg/appapi/usage_paging_test.go": "72569f6c96bfc4292c878dbab79f27e59905656eeed7fad1dd5650c6b9e5e3f3",
+    "pkg/appapi/usage_report.go": "97c943305e4586409f4e3077d2ed7e0a7256052c08a83787116091296a9f3d7c",
+    "pkg/appartifact/preparation_scratch.go": "594c7087e9bdb74554dff8d438113be923bc83f3de4b789e212a9b75dde18777",
+    "pkg/appartifact/preparation_scratch_test.go": "e93892e6a528ecd6ba23c6e38103606596ea88d6026e6d3e6caba37a295834df",
+    "pkg/directory/appdir/usage_report.go": "0868791b49cc4385f83f13d1d4415b139f302bf9beef549bb920276f379f320e",
+    "pkg/directory/appdir/usage_report_test.go": "e0fc959145d91e7d330c8d820484ad4d5bb548b49b706375fc4c641cfe0ab9c5",
+    "pkg/loadtest/run.go": "cc77be8aa3d4b058ea254f2456e13af0a9de881cd7ec96be9f11b324642c6b18",
+    "pkg/loadtest/stream_test.go": "f2342395aa838ec578714420be8cd7efc06e915f329b8b86ea5cb3c06716fe6f",
+    "infra/validation/haru_supplement.py": "3ccd6714a1a816191d73b0f53e02b6047be018dcd3ccab7467a062505dcf1209",
+    "infra/validation/tests/test_haru_supplement.py": "ff32908a756d78767912c6bbc518ce8f6d1bae40b729cc7d435334feef366032",
+    "infra/localstack/tests/test_tenant_names.py": "0888447a84e5c499e012d3ed13d122530d0af8e85d3315fcb531059db7a9ae8f"
+  },
+  "checks": {
+    "go_race_postgres": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-r04qz9ix/test.log",
+      "sha256": "6bab84bc6615d097baeb63231c772386ee9a7de5f56a05a6dd377f8b6cb9eb08",
+      "exit_code": 0
+    },
+    "console": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-h4531591/test.log",
+      "sha256": "8f010ea5855ec29ecaef05fe87e702ad1682235c926d0b6ca0fdc1136c4ef4fc",
+      "exit_code": 0
+    },
+    "typescript": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-0mosiqyc/test.log",
+      "sha256": "fe36235ce556dc1253ac104b03228b6b427bb62c734e12c7c6f890e653a14047",
+      "exit_code": 0
+    },
+    "python": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-mls45uha/test.log",
+      "sha256": "0a8c4c160180bb2b7d8a7383d9d8381b85492e47f9a800ce59c2bd601746a4b1",
+      "exit_code": 0
+    },
+    "terraform_mock": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-4w7hxzoq/test.log",
+      "sha256": "5ee997a15629d123873bfb752550ecbe8b27c08dad9628e0279e6d6d25472510",
+      "exit_code": 0
+    },
+    "linux_amd64_build": {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-_dyeixex/test.log",
+      "sha256": "e871b77f02386af2af60c556bf7dcb9b88f02e5e1fdee9075ad43093203278c6",
+      "exit_code": 0
+    }
+  },
+  "not_proved": [
+    "Haru deployment/useful output",
+    "P8 admission latency",
+    "hosted P7 and gateway-kill recovery",
+    "tenant-local app names",
+    "team/controller-restart hosted reruns"
+  ],
+  "linux_binary": {
+    "path": "/tmp/sema-post-m0-linux-amd64",
+    "sha256": "42d3fc43325aa7fdb46c87050824bcb8400e2199c14dbda60f5e705f8feb54ff"
+  }
+}

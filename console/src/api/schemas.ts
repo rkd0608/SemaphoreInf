@@ -113,6 +113,7 @@ export type UsageSession = z.infer<typeof usageSession>;
 const usageUnconnected = usageSession.omit({ started_at: true }).extend({ admitted_at: time });
 export type UsageUnconnected = z.infer<typeof usageUnconnected>;
 export const usageReport = z.object({
+  next_cursor: z.string().optional(),
   from: time,
   to: time,
   app: z.string().optional(),

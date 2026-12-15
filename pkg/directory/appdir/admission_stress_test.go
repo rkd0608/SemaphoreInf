@@ -14,17 +14,21 @@ import (
 
 // stressPhase is one stretch of the C2 run under one quota setting.
 type stressPhase struct {
-	Name          string            `json:"name"`
-	OrgQuota      int               `json:"org_quota"` // 0: no quota, replica capacity binds
-	Seconds       float64           `json:"seconds"`
-	Snapshots     int               `json:"snapshots"`
-	MaxLive       int               `json:"max_live_sessions"`
-	Violations    int               `json:"violating_snapshots"`
-	FirstViolated *invariants       `json:"first_violation,omitempty"`
-	Outcomes      map[string]int    `json:"outcomes"`
-	Errors        map[string]string `json:"error_examples,omitempty"`
-	Admission     summary           `json:"admission_latency"`
-	AdmittedPerS  float64           `json:"admitted_per_s"`
+	Name              string            `json:"name"`
+	OrgQuota          int               `json:"org_quota"` // 0: no quota, replica capacity binds
+	AppQuota          int               `json:"app_quota"`
+	Seconds           float64           `json:"seconds"`
+	Snapshots         int               `json:"snapshots"`
+	SnapshotErrors    int               `json:"snapshot_errors"`
+	MaxLive           int               `json:"max_live_sessions"`
+	Violations        int               `json:"violating_snapshots"`
+	FirstViolated     *invariants       `json:"first_violation,omitempty"`
+	Outcomes          map[string]int    `json:"outcomes"`
+	Errors            map[string]string `json:"error_examples,omitempty"`
+	Admission         summary           `json:"admission_latency"`
+	SetupAttempts     summary           `json:"all_setup_attempts"`
+	AdmissionOutcomes map[string]int    `json:"admission_outcomes"`
+	AdmittedPerS      float64           `json:"admitted_per_s"`
 	// WaitingWhileFree counts snapshots with clients in line while a ready replica had a free
 	// slot (and, under a quota, the quota had room): capacity sat idle while sessions waited.
 	WaitingWhileFree int      `json:"waiting_while_free_snapshots"`
@@ -40,8 +44,8 @@ func TestPgHarnessConcurrencyInvariants(t *testing.T) {
 	ctx := t.Context()
 	const replicas, capacity, gateways = 2, 3, 4
 	f := newHarnessFixture(t, ctx, replicas, capacity)
-	clients := scaledN(200)
-	phaseLength := scaled(30 * time.Second)
+	clients := gateways * scaledN(200)
+	phaseLength := scaled(20 * time.Second)
 
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -52,13 +56,18 @@ func TestPgHarnessConcurrencyInvariants(t *testing.T) {
 	}
 
 	var phases []stressPhase
-	for _, quota := range []int{4, 0} {
-		if err := f.admin.SetOrgSessionLimit(ctx, f.org, "", quota); err != nil {
+	for _, quota := range []struct{ org, app int }{{4, 5}, {5, 4}, {0, 0}} {
+		if err := f.admin.SetOrgSessionLimit(ctx, f.org, "", quota.org); err != nil {
 			t.Fatal(err)
 		}
-		phase := stressPhase{Name: "capacity binds", OrgQuota: quota}
-		if quota > 0 {
+		if err := f.admin.SetOrgSessionLimit(ctx, f.org, f.app, quota.app); err != nil {
+			t.Fatal(err)
+		}
+		phase := stressPhase{Name: "capacity binds", OrgQuota: quota.org, AppQuota: quota.app}
+		if quota.org > 0 && quota.org < quota.app {
 			phase.Name = "org quota binds"
+		} else if quota.app > 0 {
+			phase.Name = "app quota binds"
 		}
 		runStressPhase(t, ctx, f, gws, clients, phaseLength, &phase)
 		phases = append(phases, phase)
@@ -87,6 +96,9 @@ func TestPgHarnessConcurrencyInvariants(t *testing.T) {
 		"phases": phases, "final": final, "final_held": held,
 	})
 	for _, p := range phases {
+		if p.SnapshotErrors > 0 {
+			t.Errorf("%s: observer missed %d snapshots", p.Name, p.SnapshotErrors)
+		}
 		if p.Violations > 0 {
 			t.Errorf("%s: %d snapshots violated an invariant; first: %+v", p.Name, p.Violations, *p.FirstViolated)
 		}
@@ -100,11 +112,17 @@ func TestPgHarnessConcurrencyInvariants(t *testing.T) {
 }
 
 func runStressPhase(t *testing.T, ctx context.Context, f *harnessFixture, gws []*Gateway, clients int, length time.Duration, phase *stressPhase) {
+	runStressPhaseWithTimeout(t, ctx, f, gws, clients, length, 2*time.Second, phase)
+}
+
+func runStressPhaseWithTimeout(t *testing.T, ctx context.Context, f *harnessFixture, gws []*Gateway, clients int, length, callTimeout time.Duration, phase *stressPhase) {
 	t.Helper()
 	phaseCtx, end := context.WithTimeout(ctx, length)
 	defer end()
 	outcomes := newCounter()
+	admissionOutcomes := newCounter()
 	var admission latencies
+	var setupAttempts latencies
 	var admitted atomic.Int64
 
 	var checker sync.WaitGroup
@@ -121,16 +139,17 @@ func runStressPhase(t *testing.T, ctx context.Context, f *harnessFixture, gws []
 			}
 			v, err := f.snapshot(ctx)
 			if err != nil {
+				phase.SnapshotErrors++
 				continue
 			}
 			phase.Snapshots++
 			phase.MaxLive = max(phase.MaxLive, v.LiveSessions)
-			quotaRoom := phase.OrgQuota == 0 || v.LiveSessions < phase.OrgQuota
+			quotaRoom := (phase.OrgQuota == 0 || v.LiveSessions < phase.OrgQuota) && (phase.AppQuota == 0 || v.LiveSessions < phase.AppQuota)
 			if v.LiveWaiters > 0 && v.FreeSlots > 0 && quotaRoom {
 				phase.WaitingWhileFree++
 			}
 			bad := v.OverCapacity > 0 || v.HeldMismatch > 0 || v.GrantsReused > 0 || v.GrantlessLive > 0 || v.OrphanedGrants > 0 ||
-				(phase.OrgQuota > 0 && v.LiveSessions > phase.OrgQuota)
+				(phase.OrgQuota > 0 && v.LiveSessions > phase.OrgQuota) || (phase.AppQuota > 0 && v.LiveSessions > phase.AppQuota)
 			if bad {
 				phase.Violations++
 				if phase.FirstViolated == nil {
@@ -153,10 +172,12 @@ func runStressPhase(t *testing.T, ctx context.Context, f *harnessFixture, gws []
 					outcomes.add(err)
 					continue
 				}
-				call, cancel := context.WithTimeout(appcontrol.WithMaxWait(ctx, time.Second), 2*time.Second)
+				call, cancel := context.WithTimeout(appcontrol.WithMaxWait(ctx, time.Second), callTimeout)
 				began := time.Now()
 				lease, err := g.AcquireGrant(call, token, f.app)
 				cancel()
+				setupAttempts.add(time.Since(began))
+				admissionOutcomes.add(err)
 				outcomes.add(err)
 				if err != nil {
 					continue
@@ -173,6 +194,8 @@ func runStressPhase(t *testing.T, ctx context.Context, f *harnessFixture, gws []
 		}(gws[i%len(gws)])
 	}
 	wg.Wait()
+	phase.SetupAttempts = setupAttempts.summary()
+	phase.AdmissionOutcomes, _ = admissionOutcomes.snapshot()
 	checker.Wait()
 	elapsed := time.Since(started)
 	phase.Seconds = elapsed.Seconds()

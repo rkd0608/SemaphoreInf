@@ -751,7 +751,7 @@ def stream_samples(sessions, field):
     values = []
     for session in measured(sessions).values():
         timing = session.get("timing") or {}
-        if timing.get("stream_events") != LLM_MAX_TOKENS:
+        if not stream_is_complete(timing.get("stream_events")):
             raise ValueError(
                 f"session {session.get('index')} streamed {timing.get('stream_events')} "
                 f"events, not {LLM_MAX_TOKENS} tokens; the comparison needs equal answers"
@@ -862,6 +862,20 @@ LLM_SOAK_SESSION_S = 4
 LLM_SOAK_MAX_OUTPUT_GAP_S = 10
 
 
+# vLLM sometimes sends two tokens in one streamed delta (M0 soak: 1 of 723 streams carried
+# 128 tokens in 127 events), so a complete answer is at most LLM_MAX_TOKENS events and at least
+# this share of them; a stream cut short loses far more.
+LLM_MIN_EVENT_SHARE = 0.95
+
+
+def stream_is_complete(events):
+    """True when a streamed answer's event count fits a full LLM_MAX_TOKENS answer."""
+    return (
+        isinstance(events, int)
+        and LLM_MIN_EVENT_SHARE * LLM_MAX_TOKENS <= events <= LLM_MAX_TOKENS
+    )
+
+
 def llm_soak_observation(report, *, concurrency=1):
     """Qualify an hour of cadenced model output from native client timestamps.
 
@@ -883,7 +897,7 @@ def llm_soak_observation(report, *, concurrency=1):
     for row in sessions:
         timing = row.get("timing") or {}
         if (
-            timing.get("stream_events") != LLM_MAX_TOKENS
+            not stream_is_complete(timing.get("stream_events"))
             or not row.get("first_media_at")
             or not row.get("service_ended_at")
             or not finite(timing.get("stream_events_per_s"))
@@ -1039,7 +1053,7 @@ def _llm_soak(run, name, *, concurrency, observation):
     if (
         len(again) != 1
         or again[0].get("outcome") != "ok"
-        or (again[0].get("timing") or {}).get("stream_events") != LLM_MAX_TOKENS
+        or not stream_is_complete((again[0].get("timing") or {}).get("stream_events"))
     ):
         raise ValueError("Model soak service failed its final reuse probe")
     run.end()

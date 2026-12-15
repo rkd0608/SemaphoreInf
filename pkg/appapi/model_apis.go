@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -183,7 +184,22 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request, org, pathModel s
 		"audio_ms", result.Audio.Milliseconds(), "outcome", outcome, "amount_micros", hold.AmountMicros)
 	if errors.Is(err, modelapi.ErrUpstream) {
 		s.log.WarnContext(r.Context(), "model engine unavailable", "model", model.ID, "error", err)
-		reply(w, http.StatusBadGateway, nil, "the model is not reachable right now; you were not charged")
+		status, message := http.StatusBadGateway, "the model is not reachable right now; you were not charged"
+		var refused *modelapi.UpstreamError
+		if errors.As(err, &refused) {
+			switch refused.Status {
+			case http.StatusTooManyRequests:
+				status, message = http.StatusTooManyRequests, "the model is busy; retry shortly; you were not charged"
+			case http.StatusServiceUnavailable:
+				status, message = http.StatusServiceUnavailable, "the model is temporarily unavailable; retry shortly; you were not charged"
+			case http.StatusUnprocessableEntity:
+				status, message = http.StatusBadRequest, "the model rejected the request; check input, voice and language; you were not charged"
+			}
+			if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", strconv.Itoa(refused.RetryAfter))
+			}
+		}
+		reply(w, status, nil, message)
 	}
 }
 

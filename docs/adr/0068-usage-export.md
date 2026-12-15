@@ -35,3 +35,13 @@
 | Reconnect within the grace period | Not yet possible: a dropped client ends its session. CORE-04 keeps one record including the grace |
 
 OPS-01 is checked only after CORE-04 lands and the pilot confirms this table.
+
+## December 14 update: bounded pages and completed CSV downloads
+
+The post-M0 remediation authorizes explicit JSON `page=1` / `cursor` reads. Page totals are
+summed only on complete traversal; the console follows all pages. CSV uses the same bounded
+reads and spools a complete private temporary file before responding, with a one-minute and
+128 MiB bound. Each page reauthorizes the caller. Keyset traversal is a live view; concurrent
+late settlements behind the cursor require refresh, rather than implying a frozen cross-request
+snapshot. Legacy unpaged JSON retains its 1,000-row limit.
+[Implementation, local evidence and limits](../verification/post-m0-remediation-20261214.md).

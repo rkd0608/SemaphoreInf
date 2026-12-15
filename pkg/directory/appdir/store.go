@@ -82,7 +82,8 @@ type Store struct {
 	// P4). Nil uses pool.
 	liveness *pgxpool.Pool
 	// admission holds the per-transaction admission time limits (plan 25 D2).
-	admission AdmissionTimeouts
+	admission         AdmissionTimeouts
+	functionAdmission bool
 }
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one

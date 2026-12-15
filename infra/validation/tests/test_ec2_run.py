@@ -262,3 +262,29 @@ def test_teardown_queries_include_fleet_cluster_suffixes(plan):
     assert child_reads and all(expected in call for call in child_reads)
     assert any("describe-instances" in call and expected in call for call in cloud.calls)
     assert report["teardown"]["verified_empty"] and cloud.children == {}
+
+
+def test_a_long_ssm_command_gets_its_full_execution_timeout(monkeypatch):
+    """M0 pl-12-soak: AWS-RunShellScript stops the shell at 3600 s unless executionTimeout says otherwise."""
+    import ec2_run
+
+    sent = {}
+
+    class Runner:
+        poll_s = 0
+        deadline = float("inf")
+        check_clock = ec2_run.Ec2Run.check_clock if hasattr(ec2_run, "Ec2Run") else (lambda self: None)
+
+        def aws(self, *args, timeout=None):
+            if "send-command" in args:
+                sent["parameters"] = json.loads(args[args.index("--parameters") + 1])
+                return json.dumps({"Command": {"CommandId": "c-1"}})
+            return json.dumps({"Status": "Success", "StandardOutputContent": "ok"})
+
+    runner = Runner()
+    runner.check_clock = lambda: None
+    owner = next(v for v in vars(ec2_run).values() if isinstance(v, type) and "ssm" in vars(v))
+    assert owner.ssm(runner, "i-1", "true", timeout=7500) == "ok"
+    assert sent["parameters"]["executionTimeout"] == ["7500"]
+    owner.ssm(runner, "i-1", "true", timeout=60)
+    assert sent["parameters"]["executionTimeout"] == ["3600"]

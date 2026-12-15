@@ -359,11 +359,28 @@ func prepareArtifacts(args []string) error {
 	job := flags.String("job", "", "enrolled CPU artifact preparation job ID")
 	allocation := flags.String("allocation", "", "enrolled worker allocation ID")
 	root := flags.String("artifact-root", "", "existing private operator store")
+	scratch := flags.String("preparation-scratch", "", "existing private scratch root; --job only, serialized and removed after verification")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if *scratch != "" && (*job == "" || *allocation != "" || *root != "" || *path != "" || *org != "" || *source != "" || *grantsStdin) {
+		return errors.New("--preparation-scratch requires --job and replaces --artifact-root")
+	}
+	if *scratch != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var digest string
+		err := appartifact.WithPreparationScratch(ctx, *scratch, func(store *appartifact.LocalStore) (err error) {
+			digest, err = prepareArtifactJob(ctx, store, *job)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"artifact_manifest_sha256": digest})
 	}
 	if *job != "" || *allocation != "" {
 		if *path != "" || *org != "" || *source != "" || *grantsStdin {
@@ -437,6 +454,13 @@ func prepareArtifactJob(ctx context.Context, store *appartifact.LocalStore, id s
 	}
 	if input.Job.ID != id {
 		return "", errors.New("invalid artifact preparation input")
+	}
+	spec, err := appspec.Parse(input.Spec)
+	if err != nil || spec.Artifacts == nil {
+		return "", errors.New("invalid artifact preparation manifest")
+	}
+	if err := store.CheckPreparationSpace(*spec.Artifacts); err != nil {
+		return "", err
 	}
 	expected := appdir.ArtifactPreparationResult{SpecSHA256: input.Job.SpecSHA256, ArtifactSHA256: input.Job.ArtifactSHA256}
 	return api.materialize(ctx, store, input.Job.Organization, input.Job.App, input.Spec, input.Grants, expected, input.Job.ExpiresAt, "/complete")

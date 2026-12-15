@@ -284,6 +284,10 @@ def freeze(
         if type(config["oidc_open_signup"]) is not bool:
             raise ValueError("oidc_open_signup must be true or false")
         inputs["oidc_open_signup"] = config["oidc_open_signup"]
+    if "admission_mode" in config:
+        if config["admission_mode"] not in ("go", "function"):
+            raise ValueError("admission_mode must be go or function")
+        inputs["admission_mode"] = config["admission_mode"]
     if "capacity_wakeups" in config:
         if type(config["capacity_wakeups"]) is not bool:
             raise ValueError("capacity_wakeups must be boolean")

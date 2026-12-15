@@ -1,4 +1,4 @@
-import { ApiError, seg, type Client } from "./client";
+import { seg, type Client } from "./client";
 import { usageReport, type UsageReport } from "./schemas";
 import { toApiTime } from "../lib/time";
 
@@ -8,39 +8,31 @@ export interface UsageQuery {
   readonly app?: string;
 }
 
-// The API refuses a window with more than 1000 sessions. Halving twice covers a window four
-// times that size in at most seven requests; beyond that the user narrows by app.
-const MAX_SPLIT_DEPTH = 2;
-
 export function usageReportPath(org: string, q: UsageQuery, csv = false): string {
   const params = new URLSearchParams({ from: toApiTime(q.from), to: toApiTime(q.to) });
   if (q.app) params.set("app", q.app);
+  if (!csv) params.set("page", "1");
   return `/v1/orgs/${seg(org)}/usage/report${csv ? ".csv" : ""}?${params.toString()}`;
 }
 
-function merge(a: UsageReport, b: UsageReport): UsageReport {
-  return {
-    from: a.from,
-    to: b.to,
-    app: a.app,
-    session_count: a.session_count + b.session_count,
-    session_minutes: a.session_minutes + b.session_minutes,
-    sessions: [...a.sessions, ...b.sessions],
-    unconnected_count: a.unconnected_count + b.unconnected_count,
-    unconnected: [...a.unconnected, ...b.unconnected],
-  };
-}
-
-export async function fetchUsageReport(client: Client, org: string, q: UsageQuery, signal?: AbortSignal, depth = 0): Promise<UsageReport> {
-  try {
-    const report = await client.get(usageReportPath(org, q), usageReport, signal);
-    return depth === 0 ? report : { ...report, from: toApiTime(q.from), to: toApiTime(q.to) };
-  } catch (error) {
-    const splittable = error instanceof ApiError && error.kind === "too_large" && depth < MAX_SPLIT_DEPTH && q.to - q.from >= 2;
-    if (!splittable) throw error;
-    const mid = q.from + Math.floor((q.to - q.from) / 2);
-    const first = await fetchUsageReport(client, org, { ...q, to: mid }, signal, depth + 1);
-    const second = await fetchUsageReport(client, org, { ...q, from: mid }, signal, depth + 1);
-    return merge(first, second);
-  }
+export async function fetchUsageReport(client: Client, org: string, q: UsageQuery, signal?: AbortSignal): Promise<UsageReport> {
+  const path = usageReportPath(org, q);
+  let cursor = "";
+  let merged: UsageReport | undefined;
+  const seen = new Set<string>();
+  do {
+    const page = await client.get(path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""), usageReport, signal);
+    if (!merged) merged = { ...page, sessions: [...page.sessions], unconnected: [...page.unconnected] };
+    else {
+      merged.session_count += page.session_count;
+      merged.session_minutes += page.session_minutes;
+      merged.unconnected_count += page.unconnected_count;
+      merged.sessions.push(...page.sessions);
+      merged.unconnected.push(...page.unconnected);
+    }
+    cursor = page.next_cursor ?? "";
+    if (cursor && seen.has(cursor)) throw new Error("Usage pagination did not advance");
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return { ...merged!, next_cursor: undefined };
 }

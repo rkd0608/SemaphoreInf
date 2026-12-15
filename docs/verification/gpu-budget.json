@@ -1698,6 +1698,24 @@
       "purpose": "One two-hour Stockholm four-H100 comparison. Two managed H100 workers, direct Echo and vLLM H100 controls, and a Stockholm AWS load client. Retain the owned stack for explicit closeout.",
       "no_retries": true,
       "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work"
+    },
+    {
+      "id": "f80a430780284a0e9a82215cdd4a6f4c",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "f6f1dfaae70aa719cd25a3385e6a3f081bc0a367d4e04b359cb47ea5e2ab9173",
+      "purpose": "One H100 real-device preflight image bake for the Plan 31 M0 release (agent b2a2e4a6).",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/m0-h100-bake-20261213"
+    },
+    {
+      "id": "893176c050144a6eb0e6c9463992b38b",
+      "reserved_usd": 10,
+      "gpu": true,
+      "plan_sha256": "a1f07eec2508199ee692eed859dc5bc9479ca99e9b89fea596e7b635e24a07c8",
+      "purpose": "One H100 real-device preflight image bake for the Plan 31 M0 release (agent b2a2e4a6), replacement for the pre-cloud failure of f6f1dfaa.",
+      "no_retries": true,
+      "work": "/Users/rakshitdwivedi/SemaphoreInf/dist/m0-h100-bake-20261213-b"
     }
   ],
   "approved_compute_allowance_usd": 1000000.0,
@@ -3901,6 +3919,40 @@
       "envelope_usd": 20,
       "approved_at": "2026-12-04T15:33:01.376208+00:00",
       "claimed_by": "7c55ac5aad7749faa699fa0a7c6a25f9"
+    },
+    "f6f1dfaae70aa719cd25a3385e6a3f081bc0a367d4e04b359cb47ea5e2ab9173": {
+      "source_chat": "claude-plan31-m0-20261213",
+      "user_instruction": "User 2026-12-13 replied 'Approve bake' to the one-attempt H100 bake plan f6f1dfaa (at most about $10: one 1gpu-16vcpu-200gb H100 in Nebius eu-north1, 120 GiB disk, 2 h ceiling, retained image, temporary resources reconciled).",
+      "scope": "One H100 real-device preflight image bake for the Plan 31 M0 release (agent b2a2e4a6).",
+      "maximum_attempts": 1,
+      "envelope_usd": 10,
+      "approved_at": "2026-12-14T02:24:40.239848+00:00",
+      "claimed_by": "f80a430780284a0e9a82215cdd4a6f4c"
+    },
+    "a1f07eec2508199ee692eed859dc5bc9479ca99e9b89fea596e7b635e24a07c8": {
+      "source_chat": "claude-plan31-m0-20261213",
+      "user_instruction": "User 2026-12-13 replied 'Approve bake b' to the replacement one-attempt H100 bake plan a1f07eec (at most about $10; differs from f6f1dfaa only in run_id and prior_reserved).",
+      "scope": "One H100 real-device preflight image bake for the Plan 31 M0 release (agent b2a2e4a6), replacement for the pre-cloud failure of f6f1dfaa.",
+      "maximum_attempts": 1,
+      "envelope_usd": 10,
+      "approved_at": "2026-12-14T02:29:02.879925+00:00",
+      "claimed_by": "893176c050144a6eb0e6c9463992b38b"
+    },
+    "7037223c58b5205d149183fbc9255d85754cdb31a8753e88473d623339594d33": {
+      "source_chat": "claude-plan31-m0-20261213",
+      "user_instruction": "User 2026-12-13 replied 'Approve M0 rows 1-8' to running Plan 31 M0 rows m0-pilot-a, m0-pilot-b, m0-admission, m0-resilience, m0-platform-soak, m0-soak-1, m0-soak-declared, m0-gpu on packet 7037223c, one kept eu-north-1 stack plus one Nebius H100 (~$6.25/h; ~$75 expected, ~$200 worst case at 8 x 4 h). m0-voice excluded. Stack kept until the user says teardown.",
+      "scope": "Plan 31 M0 rows 1-8 on one kept stack (packet 7037223c).",
+      "maximum_attempts": 1,
+      "envelope_usd": 20,
+      "approved_at": "2026-12-14T02:51:23.737760+00:00"
+    },
+    "cc1a70325e5536a9b41423d435651a1abce857a8bdbc1de46365618c274c2d43": {
+      "source_chat": "claude-plan31-m0-20261213",
+      "user_instruction": "User 2026-12-14 replied 'Yes, all three' to: tear down s5-20261214-0249-227b, refreeze with the D6 pending-restart fix, and relaunch Plan 31 M0 rows 1-8 under the same cost terms (~$75 expected, ~$200 worst case). Packet cc1a7032 differs from approved 7037223c only in run_id and infra/validation/staging_database.py.",
+      "scope": "Plan 31 M0 rows 1-8 on one kept stack (packet cc1a7032), replacing 7037223c.",
+      "maximum_attempts": 1,
+      "envelope_usd": 20,
+      "approved_at": "2026-12-14T03:17:52.550552+00:00"
     }
   },
   "r8_authorizations": {

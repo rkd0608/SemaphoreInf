@@ -344,7 +344,7 @@ def campaign_report(packet):
             "claim": (result.get("observation") or {}).get("audit", {}).get("claim"),
             "status": result["status"],
             "path": str(result_path.relative_to(ROOT)),
-            "teardown_verified": teardown.get("verified_empty"),
+            "teardown_verified": teardown.get("verified_cleanup", teardown.get("verified_empty")),
             "kept_live": bool(teardown.get("kept") or teardown.get("retained")),
             "workloads": {name: row["status"] for name, row in result.get("workloads", {}).items()},
             "benchmark": str(benchmark_path.relative_to(ROOT)) if benchmark_path else None,

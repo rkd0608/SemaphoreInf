@@ -128,6 +128,10 @@ func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparat
 	if err != nil {
 		return
 	}
+	if err := local.CheckPreparationSpace(*spec.Artifacts); err != nil {
+		s.log.Warn("managed weight preparation has insufficient scratch capacity", "operation", w.OperationID, "error", err)
+		return
+	}
 	digest, err := local.PrepareFromObjects(ctx, w.Organization, spec, grants)
 	if err != nil || digest != input.ArtifactSHA256 {
 		return

@@ -5,10 +5,36 @@
 - [ ] Implementation Done
 - [ ] Environment Testing Done
 
-Status — direction agreed with the user on 2026-12-05 ET ("put all those in to Plan 31 and ADRs";
-the order of development was left to the agent). Nothing in this plan is built yet. Every paid or
-hosted step keeps the fresh, exact approval rule. Targets marked *proposed* are agreed with the
-user before the gate that uses them is judged.
+Status — M0 measurement campaign completed December 14, with failures and blocked/invalid rows
+retained in the [campaign log](../verification/m0-campaign-20261214.md). The first
+[post-M0 remediation batch](../verification/post-m0-remediation-20261214.md) implements disk-backed
+artifact verification, paged console usage and retained client/bootstrap corrections locally.
+M1–M8 are not qualified by these results. Shared-host work has separate
+[local evidence](../verification/shared-host-runtime-20261212.md), with hosted acceptance open.
+
+**Customer-win focus, December14:** the user accepted the [bounded measured-win slice](customer-win-20261214.md)
+and explicitly included Reality Quest. Finish the already identified admission/recovery checks,
+then use the existing through-Semafore TTS method for the controlled component comparison and
+Reality Quest for application acceptance. Further warm-host/provider wiring or architectural
+work needs a selected-path requirement or a measured bottleneck. Existing safety and paid-review
+gates remain; this does not turn local tests or raw engine results into a customer performance win.
+
+**Ordering decision, December14:** the user brought the bounded **warm-host comparison**
+forward into M3, before the GPU snapshot verdict. Compare a fresh VM per allocation with a
+new allocation on an already enrolled same-organization host, using the existing runtime.
+This advances measurement and its necessary wiring; broad M4 rollout, cross-organization
+sharing and snapshot restore retain their separate gates. See
+[M3's comparison contract](#early-warm-host-comparison-user-decision-december14).
+
+**Next local slice, December 14.** The opt-in ordinary-grant SQL path now measures one warm
+directory round trip, with mixed-mode quota/fairness, rollback, timeout and lost-commit reply
+checks. P5 has separate attempt timing; gateway retries cover an8s local outage and controller
+restart parses fleet epochs. [Evidence and explicit limits](../verification/post-m0-admission-20261214.md).
+Go remains the default; hosted P8/recovery and full promotion gates remain open.
+
+Direction agreed December 5 ("put all those in to Plan 31 and ADRs"); remediation work authorized
+December 14. Every paid/hosted step retains fresh exact approval. Targets marked *proposed*
+need agreement before the corresponding gate is judged.
 
 ADRs written with this plan: [ADR-126](../adr/0126-worker-owned-slots-and-regional-cells.md)
 (worker-owned slots and cells), [ADR-127](../adr/0127-gpu-snapshot-restore.md) (GPU snapshot
@@ -32,6 +58,19 @@ This plan makes that wedge robust at scale. It does not chase general batch comp
 request-response functions, matching Modal's GPU supply, or a container runtime of our own.
 
 ## 2. What the evidence says today
+
+**December 14 M0 update.** Echo and LLM concurrency curves passed at 1/2/4/8. One hour of
+cadenced LLM service passed at c=1 (723 completions) and c=8 (5,784); the two-hour CPU platform
+soak passed 7,200 sessions with flat resources. These are repeated short streams, not a
+continuous one-hour voice session. Three GPU cold starts reached admittable in 106.6 s median,
+with 93.9 s median before the agent challenge. In final L2 at capacity 16, burst/P6 passed;
+admission P8 failed (26.7/153.5 ms p50/p99), post-failover grant issuance failed 8/52 and
+post-gateway-kill admission failed 1/52. P5's 6.3 s includes capacity queueing and needs a
+separate attempt-level measure. Haru was blocked by artifact preparation ENOSPC, the team
+journey used the wrong identity, and controller restart lacked a completed harness rerun.
+[Primary campaign evidence](../verification/m0-campaign-20261214.md).
+
+The table below retains the earlier baseline for comparison; it does not supersede those results.
 
 | Area | Measured | Source |
 |---|---|---|
@@ -63,15 +102,15 @@ measurement at the concurrency it claims, with sample counts and failed attempts
 | **North star:** useful session-minutes per GPU-hour | not measured | reported per app and capacity setting | Plan 28 |
 | Warm waste: idle GPU-hours / all GPU-hours | not measured | reported; chosen per app from cost-vs-wait curves | Plan 28 R3 |
 | Warm TTFT overhead p99 | 10.2 ms at c=1 | ≤15 ms at target load | proposed |
-| Admission stage, in-region | ~17 ms p50 | p50 <5 ms, p99 <15 ms | Plan 25 P8 |
+| Admission stage, in-region | M0 26.7/153.5 ms p50/p99 at capacity 16 | p50 <5 ms, p99 <15 ms | Plan 25 P8 |
 | Admission with PostgreSQL down (warm capacity) | fails | keeps admitting within leases | proposed (M5) |
 | GPU release check (`device_baseline`) | 4.46 s | ≤0.5 s | proposed |
 | vLLM-class recycle, hang-up → admittable | 65.4 s p50 | ≤10 s p50 if the snapshot spike passes | proposed |
 | Cold start on a warm host | not measured | p95 ≤30 s for a 7–8B voice model | proposed |
 | First weight delivery | ~22 min from a laptop | no laptop path; regional cache | Plan 28 D2/D3 |
-| Continuous output | failed at ~23 min | 1 h, then 8 h, at declared concurrency | proposed |
-| Concurrency | c=1 only | per app, the highest concurrency meeting its response targets | proposed |
-| Burst | untested | 10× burst: admitted sessions keep cadence; new ones refused with reasons | Plan 25 P6 |
+| Continuous output | M0: 1 h cadenced LLM service at c=1/8; continuous voice open | 1 h, then 8 h, at declared concurrency | proposed |
+| Concurrency | M0 echo/LLM through c=8; voice blocked | per app, the highest concurrency meeting its response targets | proposed |
+| Burst | M0 160/160 served at tested L2 shape; P6 pass | 10× burst: admitted sessions keep cadence; new ones refused with reasons | Plan 25 P6 |
 | Gateway restart | 2/40 dropped | 0 dropped with drain | proposed |
 | Controller restart | admission p50 30.7 s | no admission impact for warm capacity | proposed |
 | Bad GPU | not detected | out of service before a second bad session | proposed |
@@ -88,8 +127,8 @@ scheduler for workloads that have not survived an hour at concurrency 1 optimize
 | M0 | Measure the breaking points | — |
 | M1 | Long-running stability and GPU health | M0 soak |
 | M2 | Overload policy and graceful platform restarts | M0 L2 |
-| M3 | Cold start: ready-means-streamable, weights, snapshot spike | M1 |
-| M4 | Shared hosts, warm host pool and isolation | M3 snapshot verdict |
+| M3 | Cold start: early warm-host comparison, ready-means-streamable, weights, snapshot spike | Selected-path M1 safety; comparison does not wait for snapshot verdict |
+| M4 | Shared hosts, warm host pool and isolation | M3 qualification; early comparison is carved out below, broader rollout retains its gates |
 | M5 | Decentralized admission: worker-owned slots, quota leases, cells | M0 L2, M2 |
 | M6 | Capacity supply and the edge | M4, M5 |
 | M7 | Business-grade operation: billing, SLOs, customer visibility, safe rollouts | runs alongside from M2 |
@@ -97,6 +136,9 @@ scheduler for workloads that have not survived an hour at concurrency 1 optimize
 
 M1, M2 and M7's local parts can run in parallel. M5 starts only after L2 shows where the central
 path breaks; Plan 25's single-function admission still lands first and stays the fallback path.
+The early M3 warm-host comparison runs alongside that reliability work once its selected
+execution path is safe. It does not wait for or implement snapshot restore, a custom
+filesystem or a replacement runtime. ADR138/Plan35 supply the existing host boundary.
 
 **Engine track ([Plan 33](33-realtime-engines.md), [ADR-136](../adr/0136-first-party-realtime-engines.md),
 agreed 2026-12-08).** First-party realtime engines run alongside M0–M3, in their own repository,
@@ -106,6 +148,13 @@ the M1 soak and M3 cold-start lanes; Plan 33 E4 (warm-up, snapshot-safe startup)
 ADR-130 and ADR-127 work; the through-Semafore benchmark arm (Plan 33 E0b) runs on an M0 stack.
 
 ### M0 — Measure the breaking points
+
+**Campaign complete December 14; acceptance gaps remain.** See the result above and the
+[post-M0 work/evidence contract](../verification/post-m0-remediation-20261214.md). The preparation
+notes below are dated historical setup, not a claim that the campaign is still waiting to run.
+Useful session-minutes/GPU-hour, warm waste and provider-invoice economics are still unqualified.
+The immediate sequence is artifact delivery, central admission/recovery and customer visibility,
+then hosted voice/longer-soak proof. This does not enable M5 by default.
 
 **2026-12-08 local preparation update:** [Plans 24–28 build/proof order](pre-m0-backlog.md).
 The freeze now reads `plan31_m0: true` from its config, carries it into the hashed suite
@@ -201,6 +250,9 @@ Exit — 10× burst in L2 shape: admitted sessions keep cadence, refusals carry 
 
 ### M3 — Cold start
 
+Start with the bounded warm-host comparison below, ahead of the snapshot go/no-go. Its purpose
+is to isolate the largest measured M0 delay before choosing the next cold-start optimization.
+
 1. **Ready means streamable** ([ADR-130](../adr/0130-ready-means-streamable.md)): an optional
    app-declared warm-up that must pass before a replica takes sessions, so a hot slot is
    genuinely hot.
@@ -213,6 +265,89 @@ Exit — 10× burst in L2 shape: admitted sessions keep cadence, refusals carry 
 
 Exit — snapshot go/no-go recorded with measured restore time, snapshot size and correctness on
 vLLM plus one voice model; if go, vLLM recycle ≤10 s p50 in a hosted run.
+
+#### Early warm-host comparison (user decision, December14)
+
+**Trigger.** M0's three GPU-echo starts reached admittable at106.626s median; the median
+provider-returned-to-enrollment-challenge interval was93.876s. That interval includes
+boot/bootstrap/preflight, not instrumented pure OS boot. Container creation was54ms median.
+Application startup was10.137s, bundling idle GPU sampling, Docker start, application/CUDA
+initialization and health waiting. This small echo cohort is not a real-model cold-start
+distribution. Preserve the [raw breakdown](../../dist/m0-run-20261213-c/m0-gpu-cold-start/cold-start-breakdown.json)
+and [M0 failures](../verification/m0-campaign-20261214.md).
+
+**Arms.** One organization, one qualified provider/placement and whole-GPU hardware profile,
+using the existing ordinary container/spec path. Start with GPU echo to isolate platform
+stages, then a fixed real-model fixture with useful-output checks. Both arms pin the same
+provider/preset, GPU, image/model revision, driver/runtime, allocation resources, concurrency
+and readiness policy:
+
+- A: fresh provider VM and enrollment per allocation, as in the dedicated path.
+- B: fresh allocation/model process on one retained, independently enrolled host. Prove the
+  preceding allocation cleaned up before replacement; no provider create or host reenrollment
+  may occur on a valid warm hit.
+
+Do not compare a single-GPU Nebius VM with an eight-GPU Crusoe host and attribute the difference
+to reuse. A selected profile needs its own independent observer, immutable boot-image proof
+and launch/bootstrap qualification. Dedicated-provider enrollment is not automatically host
+enrollment. The December12 Crusoe quota/stock/provenance record is dated, not a new capacity read.
+
+**Existing implementation.** Reuse migrations0093–0095, `HostPoolProvider`, host/child
+identities and API/client contracts, `shared-worker`/`pkg/sharedhost`, whole-UUID/resource
+reservations, bounded starts, independent routes/artifacts/secrets, confirmed release,
+host-loss fencing and physical exposure reporting from
+[Plan35](35-provider-hosts-and-workload-allocations.md) and its
+[implementation receipt](../verification/shared-host-runtime-20261212.md). These have local
+PostgreSQL/race and fixture/compile evidence. Actual shared Linux containers/H100 execution
+are unqualified. Common CLI/API files changed since that receipt; refresh exact-source checks
+before enabling the candidate. Test counts are not completion.
+
+**Remaining prerequisites, in order:**
+
+1. A runnable local Linux two-allocation rehearsal through API/client/manager/runtime: actual
+   container inspection, independent identities/routes/resources, cleanup and retained host
+   authority. Add only prerequisites tied to this selected path's failures or safety contract.
+   December14: the [weights-free CPU rehearsal](../verification/warm-host-linux-20261214.md)
+   passes this first path on actual local Linux, including effective cgroups and authenticated
+   release. Fixture host identity, empty artifact roots and no secret/GPU payloads retain their
+   proof limits; provider/GPU qualification below remains open.
+2. One real host bootstrap and independent identity/image/network observer wired into API
+   startup. `EnableHostEnrollment` exists but production startup does not wire it. The CLI
+   catalog constructs a warm-only provider. A reviewed, pre-provisioned enrolled host is
+   sufficient for this first comparison; automatic cold-acquisition wiring is not a prerequisite.
+   Provider verification cannot be replaced with an operator assertion.
+3. Selected Linux filesystem/storage-quota, GPU/CDI, default-deny route, helper-limit, actual
+   GPU process/memory release and host/agent restart qualification. Unsupported capabilities
+   continue to refuse. Cross-org packing and MIG stay outside this comparison.
+4. Reproducible A/B capture: request-to-useful-output and critical-path milestones, verified
+   cache state, physical identities, host/allocation epochs, failures, bytes read, cleanup
+   receipts and whole-host idle cost. Keep readiness/probing identical between arms. Split
+   pre-enrollment and application-start intervals enough to explain the result; the50ms health
+   retry is not a fixed ten-second startup wait.
+5. Exact source/binaries, both bootstraps, configuration and costs frozen for review, then
+   fresh exact approval before a paid bake or GPU/hosted comparison. Retain launched resources
+   until the user requests teardown.
+
+**Cache controls.** A warm host, cached bytes and a loaded model are separate states. The
+shared runtime currently uses a private per-allocation artifact root and deletes it after
+confirmed cleanup. Retaining the host alone does not prove weight reuse. Match/declare cache
+conditions between arms to isolate boot removal; report baked-image differences if they cannot
+be matched. Warm-byte reuse is a separate cohort, requiring a verified cache that survives
+allocation retirement with authorization, active-use pins, disk bounds and eviction. Regional
+import/cache remains Plan28 D2/D3 work. Never retain tenant writable state or disable cleanup
+to manufacture a cache hit.
+
+**Exit.** Keep all exploratory samples/failures and collect at least30 starts per selected
+arm/cache cohort before treating a tail comparison as more than diagnostic. Show B's stable
+host identity, fresh fenced allocations, confirmed release and correct useful output. Exercise
+host-loss/stale-command faults with no premature reuse or hidden provider launch. Report
+p50/p95/max, counts, observed saving, cache state and idle GPU cost. Faster health without
+faster useful output is not a win; failure blocks promotion.
+
+GPU echo or a smaller model cannot pass the7–8B voice p95≤30s target. This comparison does not
+complete snapshots, broad M4 isolation/scheduling, dynamic pool sizing or regional warm supply.
+Its result informs those choices and the snapshot spike. It is an accepted ordering change,
+not paid-compute authorization.
 
 ### M4 — Shared hosts, warm host pool and isolation
 

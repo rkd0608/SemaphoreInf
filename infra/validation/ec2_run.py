@@ -294,7 +294,9 @@ class Run:
                 "--instance-ids",
                 instance,
                 "--parameters",
-                json.dumps({"commands": [command]}),
+                # executionTimeout bounds the shell itself (AWS-RunShellScript defaults to
+                # 3600 s); --timeout-seconds only bounds delivery. M0's 2 h soak died at 60 min.
+                json.dumps({"commands": [command], "executionTimeout": [str(max(timeout, 3600))]}),
                 "--timeout-seconds",
                 str(timeout),
             )

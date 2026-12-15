@@ -104,36 +104,34 @@ describe("fetchUsageReport", () => {
   const from = Date.parse("2026-11-01T00:00:00Z");
   const to = Date.parse("2026-11-03T00:00:00Z");
 
-  it("requests the UTC window and optional app filter", async () => {
+  it("requests the UTC window and optional app filter with bounded pages", async () => {
     const transport = vi.fn<Transport>(async () => json(200, { ok: true, data: report("a", "b", []) }));
     await fetchUsageReport(createClient(transport), "org_1", { from, to, app: "voice" });
     expect(transport.mock.calls[0]?.[0]).toBe(
-      "/v1/orgs/org_1/usage/report?from=2026-11-01T00%3A00%3A00.000Z&to=2026-11-03T00%3A00%3A00.000Z&app=voice",
+      "/v1/orgs/org_1/usage/report?from=2026-11-01T00%3A00%3A00.000Z&to=2026-11-03T00%3A00%3A00.000Z&app=voice&page=1",
     );
   });
 
-  it("splits a window the API refuses as too large and merges the halves", async () => {
+  it("follows cursors past the old 4000-session limit without splitting equal timestamps", async () => {
     const transport = vi.fn<Transport>(async (url) => {
-      const q = new URL(url, "http://x").searchParams;
-      const f = q.get("from") ?? "";
-      const t = q.get("to") ?? "";
-      if (Date.parse(t) - Date.parse(f) > 86_400_000) return json(422, { ok: false, data: null, error: "too many" });
-      return json(200, { ok: true, data: report(f, t, [session(f, f)]) });
+      const cursor = new URL(url, "http://x").searchParams.get("cursor");
+      const n = cursor ? Number(cursor) : 0;
+      return json(200, { ok: true, data: { ...report(new Date(from).toISOString(), new Date(to).toISOString(), Array.from({ length: 1000 }, (_, i) => session(`${n}-${i}`, "2026-11-02T00:00:00Z"))), next_cursor: n < 5 ? String(n + 1) : undefined } });
     });
     const merged = await fetchUsageReport(createClient(transport), "org_1", { from, to });
-    expect(transport).toHaveBeenCalledTimes(3);
-    expect(merged.session_count).toBe(2);
-    expect(merged.session_minutes).toBe(4);
-    expect(merged.unconnected_count).toBe(2);
-    expect(merged.sessions.map((s) => s.session_id)).toEqual(["2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z"]);
-    expect(merged.from).toBe("2026-11-01T00:00:00.000Z");
-    expect(merged.to).toBe("2026-11-03T00:00:00.000Z");
+    expect(transport).toHaveBeenCalledTimes(6);
+    expect(merged.session_count).toBe(6000);
+    expect(merged.session_minutes).toBe(12000);
+    expect(new Set(merged.sessions.map((s) => s.session_id)).size).toBe(6000);
+    expect(merged.next_cursor).toBeUndefined();
   });
 
-  it("stops splitting at the depth limit", async () => {
-    const transport = vi.fn<Transport>(async () => json(422, { ok: false, data: null, error: "too many" }));
-    await expect(fetchUsageReport(createClient(transport), "org_1", { from, to })).rejects.toMatchObject({ kind: "too_large" });
-    expect(transport.mock.calls.length).toBe(3);
+  it("refuses a repeated cursor and never returns partial totals on a failed page", async () => {
+    const transport = vi.fn<Transport>(async () => json(200, { ok: true, data: { ...report("a", "b", []), next_cursor: "repeat" } }));
+    await expect(fetchUsageReport(createClient(transport), "org_1", { from, to })).rejects.toThrow("did not advance");
+    let calls = 0;
+    const failing = vi.fn<Transport>(async () => ++calls === 1 ? json(200, { ok: true, data: { ...report("a", "b", []), next_cursor: "next" } }) : json(503, { ok: false, error: "unavailable" }));
+    await expect(fetchUsageReport(createClient(failing), "org_1", { from, to })).rejects.toThrow();
   });
 });
 

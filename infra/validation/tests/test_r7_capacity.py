@@ -21,6 +21,8 @@ def l40s():
         "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
         "gpu_profile_sha256": "b" * 64,
         "cap": 1,
+        # A GPU placement's supply check needs its tenant (provider supply gate, aab8146).
+        "tenant": "tenant-e00m5gz4brmqv4maec",
     }
 
 

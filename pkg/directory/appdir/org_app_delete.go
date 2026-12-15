@@ -151,7 +151,14 @@ func (s *Store) ReconcileOrgAppDeletions(ctx context.Context) ([]OrgAppRef, erro
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, `
+WITH locked_orgs AS MATERIALIZED (
+  SELECT o.org_id FROM app_organizations o
+  WHERE EXISTS (SELECT 1 FROM app_org_revision_state st WHERE st.org_id=o.org_id
+    AND st.delete_requested_at IS NOT NULL AND st.deleted_at IS NULL)
+  ORDER BY o.org_id LIMIT 32 FOR SHARE OF o SKIP LOCKED
+)
 SELECT st.org_id,st.app FROM app_org_revision_state st
+JOIN locked_orgs o ON o.org_id=st.org_id
 JOIN app_registry g ON g.tenant_id=st.org_id AND g.app=st.app `+orgAppDeleteResources+`
 WHERE st.delete_requested_at IS NOT NULL AND st.deleted_at IS NULL
   AND resources.sessions=0 AND resources.replicas=0 AND resources.allocations=0

@@ -72,6 +72,63 @@ SELECT session_id,tenant_id,app,replica_id,started_at,ended_at,1,end_reason FROM
 	if !errors.Is(err, ErrUsageReportTooLarge) || report.SessionCount != 0 || len(report.Sessions) != 0 {
 		t.Fatalf("oversized window returned a partial report: count=%d err=%v", report.SessionCount, err)
 	}
+	// More than the console's old split-depth capacity, all at one timestamp.
+	seed(maxOrgUsageRows+2, 6001)
+	_, err = s.pool.Exec(ctx, `
+INSERT INTO app_sessions (session_id,tenant_id,app,replica_id,generation,gateway_id,gateway_epoch,state,admitted_at,ended_at,end_reason)
+SELECT 'diagnostic-'||lpad(n::text,4,'0'),$1,'echo','reporting-replica',1,'reporting-gateway',1,'ended',
+ $2::timestamptz-interval '1 minute',$2,'handshake_failed' FROM generate_series(1,2001) n`, org.ID, ended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnosticSeen := map[string]bool{}
+	diagnostics := 0
+	seen := map[string]bool{}
+	cursor := ""
+	count := 0
+	minutes := 0.0
+	for {
+		page, err := s.OrgUsageWindowPage(ctx, key, org.ID, "echo", ended, ended.Add(time.Hour), cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Sessions) > maxOrgUsageRows {
+			t.Fatal("unbounded page")
+		}
+		for _, row := range page.Sessions {
+			if seen[row.SessionID] {
+				t.Fatal("duplicate at timestamp boundary", row.SessionID)
+			}
+			seen[row.SessionID] = true
+		}
+		for _, row := range page.Unconnected {
+			if diagnosticSeen[row.SessionID] || row.SessionMinutes != 0 {
+				t.Fatal("duplicate or billed diagnostic", row)
+			}
+			diagnosticSeen[row.SessionID] = true
+		}
+		diagnostics += page.UnconnectedCount
+		count += page.SessionCount
+		minutes += page.SessionMinutes
+		if page.NextCursor == "" {
+			break
+		}
+		if cursor == page.NextCursor {
+			t.Fatal("nonadvancing cursor")
+		}
+		if _, err := s.OrgUsageWindowPage(ctx, key, org.ID, "", ended, ended.Add(time.Hour), page.NextCursor); !errors.Is(err, ErrUsageWindowInvalid) {
+			t.Fatal("cursor escaped app scope", err)
+		}
+		cursor = page.NextCursor
+	}
+	if count != 6001 || len(seen) != 6001 || minutes != 6001 {
+		t.Fatal("lost rows", count, len(seen), minutes)
+	}
+
+	if diagnostics != 2001 || len(diagnosticSeen) != 2001 {
+		t.Fatal("lost diagnostics", diagnostics, len(diagnosticSeen))
+	}
+
 }
 
 // OPS-01: every settled record carries its organization and revision; sessions that never

@@ -140,9 +140,11 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 		defer stop()
 	}
 	requested := p.cfg.Metrics.startAdmission()
+	waiting, admissionTrace := p.admissionTrace(waiting)
 	lease, err := p.admitStream(waiting, route, handshake)
 	setup := newSessionSetup(requested)
 	setup.record(setupAdmission, time.Since(requested))
+	setup.recordAdmissionTrace(admissionTrace)
 	p.cfg.Metrics.admitted(transport, err, requested)
 	// One deadline covers the upstream request (upload included) and the response headers,
 	// as the WebSocket handshake deadline covers its dial and connected receipt.

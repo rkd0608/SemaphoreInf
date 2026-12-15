@@ -32,11 +32,17 @@ func (s *Store) admit(ctx context.Context, m Member, tenant, app, specSHA256 str
 	if m.Kind != KindGateway || tenant == "" || app == "" || specSHA256 == "" {
 		return Admission{}, errors.New("appdir: invalid admission")
 	}
+	if finish := appcontrol.BeginAdmissionAttempt(ctx); finish != nil {
+		defer finish()
+	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return Admission{}, err
 	}
 	a := Admission{SessionID: hex.EncodeToString(id[:]), TenantID: tenant, App: app}
+	if s.functionAdmission && claim != nil && claim.attach == nil && !claim.resident && strings.HasPrefix(tenant, "org_") {
+		return s.admitFunction(ctx, m, tenant, app, specSHA256, claim, a)
+	}
 	var waiting, quotaWait, wroteClaim bool
 	limits := s.admissionTimeouts()
 	err := s.admitTx(ctx, func(tx pgx.Tx) error {

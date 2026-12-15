@@ -216,6 +216,25 @@ def test_teardown_can_be_left_for_later_and_stays_unverified():
     assert staging.downs == 0
 
 
+def test_teardown_accepts_verified_cleanup_and_preserves_pending_key_receipt():
+    receipt = {
+        "verified_empty": False,
+        "verified_cleanup": True,
+        "pending_key_deletions": [
+            {"arn": "key", "state": "PendingDeletion", "deletion_date": "later"}
+        ],
+        "errors": [],
+    }
+    staging = FakeStaging(problems=[None], results=[receipt])
+    result = staging_suite.teardown_until_verified(
+        staging, pause=lambda _: pytest.fail("unexpected retry"), log=lambda _: None
+    )
+    assert result["verified_empty"] is False
+    assert result["verified_cleanup"] is True
+    assert result["pending_key_deletions"] == receipt["pending_key_deletions"]
+    assert staging.downs == 1
+
+
 def test_teardown_stops_after_repeated_non_network_failures():
     failure = {"verified_empty": False, "errors": ["DependencyViolation: sg in use"]}
     staging = FakeStaging(problems=[], results=[dict(failure) for _ in range(5)])
@@ -381,7 +400,6 @@ def test_arrival_order_treats_near_simultaneous_requests_as_ties():
     assert workloads.served_in_arrival_order(
         [row("33.000000", "34.000000"), row("35.000000", "36.000000")]
     )
-
 
 
 def test_a_non_tls_answer_on_the_api_port_is_not_an_outage():

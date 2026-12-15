@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
@@ -252,4 +253,17 @@ func TestWithoutPlatformServerTimingRespectsQuotedCommas(t *testing.T) {
 	if len(got) != 1 || got[0] != `db;desc="x, \"sema-y\"";dur=3` {
 		t.Fatalf("got %q", got)
 	}
+}
+
+func TestAdmissionAttemptStagesRequireAuthorityMeasurements(t *testing.T) {
+	setup := newSessionSetup(time.Now())
+	setup.recordAdmissionTrace(nil)
+	if value := setup.serverTiming(); value != "" {
+		t.Fatal("invented attempt measurement", value)
+	}
+	ctx, trace := appcontrol.WithAdmissionTrace(t.Context())
+	stop := appcontrol.BeginAdmissionAttempt(ctx)
+	stop()
+	setup.recordAdmissionTrace(trace)
+	requireStages(t, serverTimingStages(t, setup.serverTiming()), "admission_db", "admission_attempt_max")
 }

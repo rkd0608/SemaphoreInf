@@ -387,7 +387,11 @@ class Run:
         if public_source is not None:
             uploaded = self.import_public_artifact(spec_path, public_source)
         elif json.loads(spec_path.read_text()).get("artifacts"):
-            if artifact_source is None:
+            supplement = getattr(self.stack, "supplemental_fixtures", {}).get(fixture) or {}
+            if artifact_source is None and supplement.get("artifact_dir"):
+                # A fixture pinned after the freeze (Plan 31 M0 Haru) carries its own bundle.
+                artifact_source = Path(supplement["artifact_dir"])
+            elif artifact_source is None:
                 artifact_source = self.stack.assets / (
                     self.stack.runner.plan["fixtures"][fixture]["artifact_source"]
                     if self.fixture
@@ -1518,13 +1522,39 @@ def rollout(run):
     run.outcome["sessions_by_revision"] = sessions_by_revision(run.outcome.get("usage"))
 
 
+def companion_app(run, name):
+    """A workload's second app name, unique per attempt as run.app is.
+
+    App names are unique platform-wide (app_registry), so a fixed name such as cm05b or
+    toarchive collides with the same workload's earlier attempt on a kept stack. A first
+    attempt keeps the plain name; any other attempt adds a digest of its own app name.
+    """
+    base = re.sub(r"[^a-z0-9]", "", run.name) or "app"
+    if run.app == base[:20]:
+        return name[:20]
+    return f"{name[:11]}r{hashlib.sha256(run.app.encode()).hexdigest()[:8]}"
+
+
+def tenant_b_app(app_a):
+    """Tenant B's app name: A's name with its tenant letter swapped, keeping A's attempt suffix."""
+    return ("tenantb" + app_a[len("tenants") :] if app_a.startswith("tenants") else "tenantb")[:20]
+
+
 def tenants(run):
     """Measure tenant B's sessions alone, then while tenant A bursts on the same cluster."""
     from stack import log
 
     second = {"steps": {}}
     run.outcome["tenant_b"] = second
-    b = Run(run.suite, run.name, second, org=run.suite.extra_organization("b"), app="tenantb")
+    # App names are unique platform-wide (app_registry), so B's name follows A's per-attempt
+    # suffix: a rerun on a kept stack must not collide with an earlier attempt's tenantb.
+    b = Run(
+        run.suite,
+        run.name,
+        second,
+        org=run.suite.extra_organization("b"),
+        app=tenant_b_app(run.app),
+    )
     try:
         # Both apps' caps fit the target together: 4 and 2 locally, 2 and 1 on three workers.
         cap_a = max(1, min(4, run.stack.max_workers - 1))
@@ -2083,7 +2113,9 @@ def team(run):
 
     # Archive a separate organization with a live worker.
     third = run.suite.extra_organization("archive")
-    archived = Run(run.suite, run.name, {"steps": {}}, org=third, app="toarchive")
+    archived = Run(
+        run.suite, run.name, {"steps": {}}, org=third, app=companion_app(run, "toarchive")
+    )
     archived.deploy(warm=1, max_replicas=1)
     started = time.monotonic()
     j.check("owner archives an organization", lambda: stack.api("org", "archive", "--org", third))
@@ -2371,6 +2403,48 @@ def gateway_restart(run):
     j.expect("the restarted gateway is running", run.stack.running(caps.GATEWAY))
 
 
+def controller_join_epochs(lines):
+    """Read either one controller epoch or a complete fleet's cluster/epoch mapping."""
+    epochs = []
+    for line in lines:
+        try:
+            event = json.loads(line[line.index("{") :])
+        except (ValueError, TypeError):
+            event = {}
+        if not isinstance(event, dict):
+            continue
+        fleet = event.get("epochs")
+        clusters = event.get("clusters")
+        if (
+            isinstance(fleet, list)
+            and fleet
+            and isinstance(clusters, list)
+            and len(fleet) == len(clusters)
+            and all(isinstance(c, str) for c in clusters)
+            and len(set(clusters)) == len(clusters)
+            and all(type(e) is int and e > 0 for e in fleet)
+        ):
+            epochs.append(tuple(sorted(zip(clusters, fleet, strict=True))))
+        elif type(event.get("epoch")) is int and event["epoch"] > 0:
+            epochs.append(event["epoch"])
+        elif not event and "{" not in line and (match := re.search(r"epoch\W{1,3}(\d+)", line)):
+            epochs.append(int(match.group(1)))
+    return epochs
+
+
+def controller_has_new_epoch(epochs):
+    """Require the same placements and an increased epoch for every controller member."""
+    if len(epochs) < 2:
+        return False
+    before, after = epochs[0], epochs[-1]
+    if type(before) is int and type(after) is int:
+        return after > before
+    if isinstance(before, tuple) and isinstance(after, tuple):
+        old, new = dict(before), dict(after)
+        return old.keys() == new.keys() and all(new[name] > old[name] for name in old)
+    return False
+
+
 @needs(caps.RESTART_CONTROLLER)
 def controller_restart(run):
     """Kill the controller two seconds into a burst and restart it five seconds later."""
@@ -2409,10 +2483,10 @@ def controller_restart(run):
     # Only the join lines, found where the log lives: a tail through Systems Manager is capped
     # at 24 KB and cut off the restart's line on staging.
     joins = run.stack.log_matches(caps.CONTROLLER, "controller joined")
-    epochs = [m.group(1) for line in joins if (m := re.search(r"epoch\W{1,3}(\d+)", line))]
+    epochs = controller_join_epochs(joins)
     j.expect(
         "the restarted controller joins a new epoch",
-        len(epochs) >= 2 and epochs[-1] != epochs[0],
+        controller_has_new_epoch(epochs),
         epochs,
     )
     # RS-03: the restarted controller restores the app's warm floor (one ready replica).

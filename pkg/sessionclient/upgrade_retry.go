@@ -24,17 +24,18 @@ func TransientRefusal(err error) bool {
 
 // UpgradeRetry is the client's quick retry of transient refusals: Tries retries within Budget
 // of the first refusal, at Base, 3×Base, 9×Base…, each jittered between half and one and a
-// half times.
+// half times. MaxDelay caps the jittered delay before honoring Retry-After.
 type UpgradeRetry struct {
-	Tries  int
-	Budget time.Duration
-	Base   time.Duration
-	rand   func() float64
+	Tries    int
+	Budget   time.Duration
+	Base     time.Duration
+	MaxDelay time.Duration
+	rand     func() float64
 }
 
-// DefaultUpgradeRetry is about 3 tries in 5 s (ADR-095).
+// DefaultUpgradeRetry covers the edge health-detection window with capped backoff (ADR-095).
 func DefaultUpgradeRetry() UpgradeRetry {
-	return UpgradeRetry{Tries: 3, Budget: 5 * time.Second, Base: 300 * time.Millisecond}
+	return UpgradeRetry{Tries: 10, Budget: 15 * time.Second, Base: 300 * time.Millisecond, MaxDelay: 2 * time.Second}
 }
 
 // Next returns the wait before retry number done+1, given the time spent since the first
@@ -53,6 +54,9 @@ func (p UpgradeRetry) Next(done int, spent, retryAfter, left time.Duration) (tim
 		base *= 3
 	}
 	wait := time.Duration(float64(base) * (0.5 + random()))
+	if p.MaxDelay > 0 {
+		wait = min(wait, p.MaxDelay)
+	}
 	wait = max(wait, retryAfter)
 	if spent+wait > p.Budget || (left > 0 && wait >= left) {
 		return 0, false
@@ -64,8 +68,8 @@ func (p UpgradeRetry) Next(done int, spent, retryAfter, left time.Duration) (tim
 type GrantSource func(context.Context) (string, error)
 
 // DialWebSocketRetrying is DialWebSocket with the ADR-095 retry: an upgrade refused before any
-// session existed is tried again with a fresh grant, about 3 times in 5 s. It returns how many
-// retries it made. Any other refusal or error is returned at once.
+// session existed is retried with a fresh grant on the bounded 15 s schedule. Individual
+// requests retain the caller's deadline. It returns the retry count; other errors are final.
 func DialWebSocketRetrying(ctx context.Context, endpoint string, grant GrantSource, protocols ...string) (*websocket.Conn, string, int, error) {
 	policy := DefaultUpgradeRetry()
 	var first time.Time

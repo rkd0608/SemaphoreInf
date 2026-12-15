@@ -62,6 +62,13 @@ RUNNER_CODE = ("infra/localstack/", "infra/validation/")
 HARNESS_SOURCES = {"infra/localstack/target.py", "infra/localstack/staging_target.py"}
 
 
+def worker_cluster_of_run(instance: dict, run_id: str) -> bool:
+    """True when the instance's semaphore:cluster tag is the run or one of its placements."""
+    tags = {t.get("Key"): t.get("Value") for t in instance.get("Tags") or []}
+    cluster = tags.get("semaphore:cluster") or ""
+    return cluster == run_id or cluster.startswith(run_id + "-")
+
+
 def copy_staging_terraform(destination: Path) -> None:
     """Copy the pinned staging configuration without any prior state or provider installation."""
     for source in ("staging", "modules/staging-turn"):
@@ -124,6 +131,8 @@ def validate(
     ):
         raise ValueError("Terraform identity and window must match the packet")
     tf = config["terraform"]
+    if config.get("admission_mode", "go") not in ("go", "function"):
+        raise ValueError("admission_mode must be go or function")
     if "capacity_wakeups" in config and type(config["capacity_wakeups"]) is not bool:
         raise ValueError("capacity_wakeups must be boolean")
     private_workers = (config.get("nebius") or {}).get("private", False)
@@ -385,6 +394,38 @@ def turn_association_drift(changes, disallowed):
         and eip.get("replace_paths") == [["instance_id"]]
         and eip["before"].get("instance_id") == before["id"]
     )
+
+
+# Systems Manager returns at most 24,000 characters of a command's output inline. An operator
+# reply such as a kept stack's allocation ledger outgrows that after a day of rows, and the cut
+# JSON failed M0's controller-restart. The host compresses the reply; JSON compresses about ten
+# times, and a reply still past the cap is refused by name instead of parsed half.
+SSM_INLINE_OUTPUT_CAP = 24_000
+
+
+def packed_command(command):
+    """Wrap one host command so its stdout comes back gzip-compressed in one base64 line."""
+    return shlex.join(
+        ["bash", "-o", "pipefail", "-c", f"{command} | gzip -9 | base64 | tr -d '\\n'"]
+    )
+
+
+def decode_packed(output):
+    """Undo packed_command; refuse output the inline cap may have cut."""
+    import base64
+    import binascii
+    import gzip
+
+    text = output.strip()
+    if len(output) >= SSM_INLINE_OUTPUT_CAP:
+        raise RuntimeError(
+            f"operator reply reached the {SSM_INLINE_OUTPUT_CAP}-character SSM output cap "
+            "even compressed; narrow the request"
+        )
+    try:
+        return gzip.decompress(base64.b64decode(text, validate=True)).decode()
+    except (binascii.Error, OSError, EOFError) as error:
+        raise RuntimeError(f"operator reply is not a complete packed payload: {error}") from error
 
 
 class StagingRun(Run):
@@ -763,7 +804,9 @@ class StagingRun(Run):
                 *args,
             ]
         )
-        return self.ssm(self.outputs["services"]["api"]["instance_id"], command)
+        return decode_packed(
+            self.ssm(self.outputs["services"]["api"]["instance_id"], packed_command(command))
+        )
 
     def relay_status(self, session):
         """Read the closed relay receipt without exporting its control token."""
@@ -903,19 +946,26 @@ class StagingRun(Run):
         return proof_path, published["image"]
 
     def worker_instance(self, allocation):
-        """Resolve the allocation to its unique running instance."""
+        """Resolve the allocation to its unique running instance.
+
+        A fleet names each placement's cluster "<run>-<placement>" (aws-cpu, ...), so the
+        cluster is matched as this run or one of its placements, never an exact run id alone
+        (M0 run s5-20261214-0317-8d36: worker-kill found nothing).
+        """
         found = json.loads(
             self.aws(
                 "ec2",
                 "describe-instances",
                 "--filters",
-                f"Name=tag:semaphore:cluster,Values={self.run_id}",
                 f"Name=tag:semaphore:allocation,Values={allocation}",
                 "Name=instance-state-name,Values=running",
             )
         )["Reservations"]
         instances = [
-            node["InstanceId"] for reservation in found for node in reservation["Instances"]
+            node["InstanceId"]
+            for reservation in found
+            for node in reservation["Instances"]
+            if worker_cluster_of_run(node, self.run_id)
         ]
         if len(instances) > 1:
             raise RuntimeError("more than one instance owns the fixture allocation")
@@ -1196,13 +1246,44 @@ class StagingRun(Run):
             if result["listings"]["tagged"]:
                 self.verify_tagged_ec2(result["listings"])
                 self.verify_tagged_backups(result["listings"])
+                result["pending_key_deletions"] = self.verify_pending_key_deletions(
+                    result["listings"]
+                )
         except Exception:
             result["errors"].append("staging parameter or Terraform state verification failed")
         if self.inputs.get("nebius"):
             # After the AWS side is gone, so no controller can start another Nebius VM.
             self.teardown_nebius(result)
         result["verified_empty"] = not result["errors"] and not any(result["listings"].values())
+        # Scheduled keys still exist until AWS deletes them. Preserve that distinction
+        # without reporting a confirmed pending deletion as an active cleanup leak.
+        result["verified_cleanup"] = result["verified_empty"]
+        result["verified_empty"] = result["verified_empty"] and not result.get(
+            "pending_key_deletions"
+        )
         return result
+
+    def verify_pending_key_deletions(self, listings):
+        """Classify scheduled keys only from owning-service state, retaining the receipt."""
+        pending, remaining = [], []
+        for entry in listings["tagged"]:
+            arn = entry["ResourceARN"]
+            if ":kms:" in arn and ":key/" in arn:
+                metadata = json.loads(self.aws("kms", "describe-key", "--key-id", arn))[
+                    "KeyMetadata"
+                ]
+                if metadata.get("KeyState") == "PendingDeletion" and metadata.get("DeletionDate"):
+                    pending.append(
+                        {
+                            "arn": arn,
+                            "state": metadata["KeyState"],
+                            "deletion_date": metadata["DeletionDate"],
+                        }
+                    )
+                    continue
+            remaining.append(entry)
+        listings["tagged"] = remaining
+        return pending
 
     def verify_tagged_backups(self, listings):
         """Discard snapshot index records only after checking their owning APIs."""
@@ -1334,7 +1415,9 @@ class StagingRun(Run):
                 },
             },
             "started_at": self.start.isoformat(),
-            "status": "fail" if failure or not teardown["verified_empty"] else "pass",
+            "status": "fail"
+            if failure or not teardown.get("verified_cleanup", teardown["verified_empty"])
+            else "pass",
             "failure": failure,
             "stages": self.stages,
             "teardown": teardown,
@@ -1402,7 +1485,7 @@ def main():
     signal.signal(signal.SIGHUP, interrupt)
     report = runner.execute()
     (work / "result.json").write_text(json.dumps(report, indent=2))
-    if report["teardown"]["verified_empty"]:
+    if report["teardown"].get("verified_cleanup", report["teardown"]["verified_empty"]):
         register(registry, plan, args.owner, resolved=True)
     print(f"W0 {report['status']}. Evidence: {work}")
     raise SystemExit(0 if report["status"] == "pass" else 1)

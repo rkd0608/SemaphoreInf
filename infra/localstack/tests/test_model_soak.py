@@ -228,3 +228,12 @@ def test_a_soak_that_stops_early_keeps_how_far_it_got(tmp_path, monkeypatch):
     assert progress["first_failures"][0]["session_id"] == "s-280"
     assert progress["resource_boundaries"]["after"]
     assert (tmp_path / "model-soak-progress.json").is_file()
+
+
+def test_model_soak_accepts_a_stream_with_two_tokens_in_one_delta(hour):
+    """M0: vLLM merged two tokens into one delta once in 723 streams (127 events, 128 tokens)."""
+    hour["sessions"][208]["timing"]["stream_events"] = 127
+    gpu.llm_soak_observation(hour)
+    hour["sessions"][208]["timing"]["stream_events"] = 129
+    with pytest.raises(ValueError, match="fixture-qualified"):
+        gpu.llm_soak_observation(hour)

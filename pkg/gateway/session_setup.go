@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/tls"
 	"net/http"
 	"net/http/httptrace"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 )
 
@@ -36,7 +38,7 @@ const (
 
 // setupStageOrder fixes the order stages are reported in.
 var setupStageOrder = []string{
-	setupAdmission, setupFence, setupConnect, setupTLS, setupIngressCheck, setupUpstream, setupTotal,
+	setupAdmission, "admission_db", "admission_attempt_max", "admission_prefix", "admission_pick", "admission_writes", setupFence, setupConnect, setupTLS, setupIngressCheck, setupUpstream, setupTotal,
 }
 
 // setupBuckets resolve single milliseconds at the low end: the stages are a few ms each.
@@ -70,6 +72,24 @@ func (s *sessionSetup) record(stage string, d time.Duration) {
 	s.mu.Lock()
 	s.stages[stage] = d
 	s.mu.Unlock()
+}
+
+// admissionTrace keeps absent instrumentation distinct from a zero-duration attempt.
+func (p *AppProxy) admissionTrace(ctx context.Context) (context.Context, *appcontrol.AdmissionTrace) {
+	if !p.cfg.ServerTiming {
+		return ctx, nil
+	}
+	return appcontrol.WithAdmissionTrace(ctx)
+}
+func (s *sessionSetup) recordAdmissionTrace(trace *appcontrol.AdmissionTrace) {
+	for stage, d := range trace.FunctionStages() {
+		s.record(stage, d)
+	}
+	attempts, total, maximum := trace.Snapshot()
+	if attempts > 0 {
+		s.record("admission_db", total)
+		s.record("admission_attempt_max", maximum)
+	}
 }
 
 // resetAttempt forgets the previous upstream attempt's per-connection stages, so a reroute

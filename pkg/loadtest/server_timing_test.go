@@ -42,3 +42,10 @@ func TestSummarizeTimingReportsEachSetupStage(t *testing.T) {
 		t.Fatal("no samples must summarize to nil")
 	}
 }
+
+func TestParseAdmissionAttemptTimings(t *testing.T) {
+	got := parseServerSetup(http.Header{"Server-Timing": {"sema-admission;dur=6300, sema-admission_db;dur=30, sema-admission_attempt_max;dur=12"}})
+	if got["admission"] != 6300 || got["admission_db"] != 30 || got["admission_attempt_max"] != 12 {
+		t.Fatal(got)
+	}
+}

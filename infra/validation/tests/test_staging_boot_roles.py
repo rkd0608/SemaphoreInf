@@ -135,12 +135,16 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
     assert "clickhouse_url" not in json.loads(run.stored["gateway-runtime"])
     # Plan 24 A1: Server-Timing is opt-in, only for a benchmark plan's gateways.
     assert "server_timing" not in json.loads(run.stored["gateway-runtime"])
+    assert json.loads(run.stored["gateway-runtime"])["admission_mode"] == "go"
+    run.inputs["admission_mode"] = "function"
     run.plan = {"plan31_m0": True}
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(
             run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
         )
     assert json.loads(run.stored["gateway-runtime"])["server_timing"] is True
+    assert json.loads(run.stored["gateway-runtime"])["admission_mode"] == "function"
+    del run.inputs["admission_mode"]
     run.inputs["database"] = {"pool_max_conns": 17}
     with pytest.raises(Captured):
         staging_boot.bootstrap_staging(

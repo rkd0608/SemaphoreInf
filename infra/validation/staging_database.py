@@ -4,6 +4,11 @@ import json
 import re
 import tempfile
 
+# The parameters infra/terraform/staging/data.tf sets in the run's parameter group.
+CONTRACT_PARAMETERS = frozenset(
+    {"max_connections", "shared_preload_libraries", "track_activities", "track_io_timing"}
+)
+
 
 def database_contract(settings, database_class, gateway_count, wakeups=False):
     """Count all appdir pools and optional dedicated LISTEN connections."""
@@ -88,12 +93,19 @@ def validate_sql(observed, contract):
         "track_activities": True,
         "track_io_timing": True,
         "statements_usable": True,
-        "pending_restart": [],
     }
     if any(
         observed.get(k) != v or type(observed.get(k)) is not type(v) for k, v in required.items()
     ):
         raise ValueError("D6 effective PostgreSQL settings differ from the frozen contract")
+    pending = observed.get("pending_restart")
+    if type(pending) is not list or any(type(name) is not str for name in pending):
+        raise ValueError("D6 requires the pending-restart parameter list")
+    # Only a parameter this contract sets must already be in effect. RDS may report its own
+    # parameters as pending (17.12: unix_socket_permissions on a fresh instance); those stay
+    # in the receipt but are not judged.
+    if waiting := sorted(CONTRACT_PARAMETERS.intersection(pending)):
+        raise ValueError(f"D6 contract parameters await a database restart: {waiting}")
     if "pg_stat_statements" not in observed.get("shared_preload_libraries", []):
         raise ValueError("D6 pg_stat_statements is not preloaded")
     reserved = observed.get("reserved_connections")

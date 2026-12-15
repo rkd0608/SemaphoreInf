@@ -131,6 +131,15 @@ A **reproduction gate** comes before any engine result counts: our runs of the o
 - **Profile (Nari, under Nsight).** GPU busy 25% at 1 req/s and 68% at 20 req/s, about 170k kernels/s with a mean kernel of 4 µs. At 20 req/s no kernel takes more than 5% of GPU time. fp32 cuDNN convolutions show the codec decoder runs in fp32. The E1 levers this points to, in order: the 32% idle time (scheduling and launch gaps), kernel fusion and larger CUDA graphs, and a bf16 channels-last codec decoder. No single hand-written kernel would help yet.
 - **Open.** Under the profiler, Nari's engine crashed at 30 req/s (0% success) and returned 503 at 40. Whether it crashes without the profiler is not checked. Pipeshift reports Nari failing 45.6% of requests at 30 req/s.
 
+**Newer reference evidence, reviewed December14:** the engine repository's
+`docs/results/2026-12-13-r2-h100.md` supersedes E0a as the latest TTS comparison read here.
+At20req/s ours46.0ms p95 vs Nari44.9ms is a statistical tie. At30/40req/s ours fails14.4%/35.2%
+vs Nari100% in those scoped single-seed runs; both retain a qualified capacity of20 under the
+1%-failure rule. That is improved overload survival, not an E1/capacity or through-platform win.
+Later length/streaming and Omni/H200 work has its own engine records and proof limits.
+The next credited baseline follows the [customer-win slice](customer-win-20261214.md), including
+Reality Quest as application acceptance. No new paid run or architecture is authorized here.
+
 **E0b, through Semafore.** Deploy every engine as a Semafore app (specs in `semafore-engines/apps/`) and point `tts-bench` at the gateway. This is the baseline E1–E3 are judged against.
 - Reuse the E0 harness instead of adding a TTS lane to `infra/localstack/gpu_workers.py`. A Go lane would have to rebuild `tts_bench`'s method (onset detection, Poisson ladder, Seed-TTS prompts) inside `pkg/loadtest`.
   - `sema-bench run --mode external` measures two already-running arms with the same unmodified `tts_bench` and statistics: the raw engine container, and the app's route on the gateway.

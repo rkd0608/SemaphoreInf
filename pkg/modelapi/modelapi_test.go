@@ -135,8 +135,36 @@ func TestProxyStreamsAndMeasuresAudio(t *testing.T) {
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/wav" || !rec.Flushed {
 		t.Fatalf("response %d %v flushed=%v", rec.Code, rec.Header(), rec.Flushed)
 	}
-	if _, has := got["model"]; has || got["input"] != "hello" || got["voice"] != "aiden" {
+	if _, has := got["model"]; has || got["input"] != "hello" || got["voice"] != "aiden" || got["stream"] != true || got["response_format"] != "wav" {
 		t.Fatalf("engine got %v", got)
+	}
+}
+
+func TestProxyPreservesRefusalWithoutWritingAudio(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		retry  string
+		delay  int
+	}{
+		{429, "7", 7}, {503, "", 1}, {422, "", 1}, {500, "", 1}, {429, "99999", 60}, {503, "invalid internal detail", 1}, {429, "-1", 1},
+	} {
+		t.Run(fmt.Sprintf("%d/%s", tc.status, tc.retry), func(t *testing.T) {
+			engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", tc.retry)
+				http.Error(w, "private engine detail", tc.status)
+			}))
+			defer engine.Close()
+			m, _ := testCatalog(t, engine.URL).Model("qwen3-tts")
+			rec := httptest.NewRecorder()
+			result, err := (Proxy{}).Speech(t.Context(), rec, m, SpeechRequest{Input: "hello"})
+			var refused *UpstreamError
+			if !errors.Is(err, ErrUpstream) || !errors.As(err, &refused) || refused.Status != tc.status || refused.RetryAfter != tc.delay || result.Delivered || result.Bytes != 0 {
+				t.Fatalf("refusal: %+v %v", result, err)
+			}
+			if rec.Body.Len() != 0 || len(rec.Header()) != 0 || strings.Contains(err.Error(), "private engine detail") {
+				t.Fatal("engine refusal leaked to audio response")
+			}
+		})
 	}
 }
 

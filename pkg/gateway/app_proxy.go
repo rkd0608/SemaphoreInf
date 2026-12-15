@@ -311,9 +311,11 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 	}
 	requested := p.cfg.Metrics.startAdmission()
+	waiting, admissionTrace := p.admissionTrace(waiting)
 	lease, err := p.admitSession(waiting, route, handshake)
 	setup := newSessionSetup(requested)
 	setup.record(setupAdmission, time.Since(requested))
+	setup.recordAdmissionTrace(admissionTrace)
 	p.cfg.Metrics.admitted(transport, err, requested)
 	// One deadline covers the upstream dial and the connected receipt after admission.
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)

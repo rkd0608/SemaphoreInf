@@ -1,5 +1,67 @@
 # Implementation and evidence snapshot
 
+**Source checkpoint, 2026-12-15 ET.** User requested all three repositories committed/pushed
+and main synchronized. Engine/RQ main now include the latest reviewed commits; the platform
+checkpoint includes the accumulated post-M0 fixes and local qualification. Publication review
+restored the controller workload's capability annotation and prevented speech benchmark cache
+reuse across different audio formats. Generated binary/hook backup remain local. Existing
+hosted/GPU gates and paid approval requirements are unchanged.
+[Checks, source identities and environment limits](../verification/source-publication-20261215.md).
+
+**Customer-win preparation, 2026-12-15 ET.** The accepted focus is useful realtime output per
+dollar at matched quality/latency, with Reality Quest as application acceptance. Model API speech
+now requests streaming WAV, preserves safe429/503/422 refusals and settles refusals without charge.
+Both affected local Go/function profiles, paired C2 invariants and L1 matrices pass; the function's
+high-load tails still preclude a hosted latency claim. The isolated Linux database reply fault
+exposed untyped TCP timeouts; a narrow correction and unchanged fault assertion now pass, with
+zero invariant errors or leaked holds. Approved Docker restart and all owned test cleanup are
+complete. Reality Quest's clean149a5c43 packages and23,687,799,224-byte model footprint are verified;
+its current full-game profile uses three separate H100 services. ASR/TTS/game final images,
+reviewed warm/idle policy, actual hosted/model/game proof and fresh paid approval remain open.
+Reuse existing metrics; further warm-host architecture is deferred to a measured requirement.
+[Evidence, limits and retained failures](../verification/customer-win-preparation-20261215.md).
+
+**Warm-host Linux continuation, 2026-12-14 ET.** The weights-free strict CPU echo path now
+passes two successive allocations through real PostgreSQL/API/host-client/manager/runtime,
+with actual cgroup limits, distinct mTLS routes/processes, unchanged host authority, stale-command
+refusal and confirmed container/network/volume/private-root cleanup. The rehearsal exposed a
+missing `NewReplica` callback; shared execution now supplies an explicit unpinned-image refusal
+while preserving its exact-image factory. Focused race/vet and runner checks pass. Host/provider
+identity is a fixture; actual GPU release, payload/sibling/restart qualification and A/B timing/idle
+cost remain open. All local jobs settled; no paid or cloud work.
+[Evidence and retained failures](../verification/warm-host-linux-20261214.md).
+
+**Warm-host comparison brought forward, 2026-12-14 ET.** The user moved the bounded same-org
+comparison into [Plan31 M3](../plan/31-scale-and-robustness.md#early-warm-host-comparison-user-decision-december14)
+ahead of the snapshot verdict. Source inspection and the retained December12 receipts confirm
+local host/assignment authority, warm placement, host/child identities, bounded execution,
+resource/route separation, confirmed release, host-loss fencing and exposure reporting. The
+catalog is warm-only; production API startup does not wire `EnableHostEnrollment` to a real
+qualified observer. Actual shared Linux containers/H100 execution and the A/B harness remain
+open. Per-allocation artifact roots are deleted at cleanup, so weight-cache reuse is a separate
+missing capability. Existing receipts remain historical; common CLI/API sources changed since
+their run. No broad M4, provider enablement, hosted result or paid approval is implied.
+
+**Central admission and recovery slice, 2026-12-14 ET.** A local opt-in ordinary-grant SQL
+path measures one warm directory round trip versus six on Go. Mixed-mode quota/fairness,
+revocation, fencing, timeout, rollback, lost implicit-commit reply and useful echo tests pass.
+The Go default/WebRTC/resident paths remain. P5 now records separate directory attempts; the
+reference retry schedule covers an8s local outage, and fleet epoch parsing is built. These
+are local proofs, with complete promotion/hosted gates open.
+[Current evidence](../verification/post-m0-admission-20261214.md),
+[proposed function contract](../adr/0139-versioned-grant-admission-function.md).
+
+**M0 and first remediation batch, 2026-12-14 ET.** Hosted M0 passed the tested echo/LLM
+curves through concurrency 8, one-hour cadenced LLM service at c=1/8 and a flat two-hour
+platform soak. P8 latency, post-failover grant issuance and one post-kill gateway refusal
+failed; voice delivery hit ENOSPC; team identity and the controller-restart harness need
+valid reruns. Both M0 stacks were torn down on the user's instruction. Local remediation
+now adds disk-backed, serialized, cleaned artifact scratch, an explicit 80 GiB staging API disk,
+paged console usage/CSV and retained retry/timing/bootstrap corrections. These have local
+PostgreSQL/race, frontend, Python and mock-IaC evidence; Haru deployment, P8 and hosted recovery
+remain open. [Campaign](../verification/m0-campaign-20261214.md),
+[changes and gates](../verification/post-m0-remediation-20261214.md).
+
 **Shared-host execution, 2026-12-12 ET.** Local source now includes authenticated host/child
 identities, warm placement, generic coalesced cold acquisition, bounded allocation execution,
 independent routes/artifacts/secrets, physical exposure accounting and host-loss fencing.

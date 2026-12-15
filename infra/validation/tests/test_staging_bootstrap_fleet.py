@@ -257,6 +257,8 @@ def test_the_gpu_fleets_catalog_is_admitted(tmp_path):
     unit = (root / "sema-stage.service").read_text()
     assert "--provider-profile nebius-l40s" in unit
     assert "SEMA_WORKER_EC2_AMI" not in env_file(root)
+    # The image mirror needs the region to authenticate to ECR (M0 401 on every copy).
+    assert env_file(root)["SEMA_WORKER_EC2_REGION"]
 
 
 def test_only_a_benchmark_gateway_reports_server_timing(tmp_path):
@@ -420,3 +422,24 @@ def test_the_api_takes_a_separate_api_origin_beside_the_console(tmp_path):
             node="api",
         )
         assert result.returncode != 0 and "API origin" in result.stderr, bad
+
+
+def test_function_admission_is_an_explicit_validated_gateway_choice(tmp_path):
+    for mode in (None, "go", "function", "invented", True):
+        directory = tmp_path / str(mode)
+        directory.mkdir()
+        settings = {
+            "environment": {},
+            "turn_control_url": "http://10.0.0.5:8099",
+            "files": {"ca.pem": "p", "gateway.pem": "p", "gateway-key.pem": "p"},
+        }
+        if mode is not None:
+            settings["admission_mode"] = mode
+        root, result = run_step(directory, "gateway", settings, node="gateway-a")
+        if mode in (None, "go", "function"):
+            assert result.returncode == 0, result.stderr
+            assert ("--admission function" in (root / "sema-stage.service").read_text()) == (
+                mode == "function"
+            )
+        else:
+            assert result.returncode != 0 and "admission mode" in result.stderr

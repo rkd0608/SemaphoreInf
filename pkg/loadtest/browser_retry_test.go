@@ -63,7 +63,7 @@ func TestBrowserEdgeRefusalIsRetriedQuickly(t *testing.T) {
 		}
 	}
 	issue := func(context.Context) (string, error) { return "grant", nil }
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	if got := retryBrowserAttempt(ctx, Result{}, issue, refuse(502, "HTTP 502", "")); got.Outcome != OutcomeOK || got.EdgeRetries != 2 || got.CapacityRetries != 0 {
 		t.Fatalf("balancer 502: %+v", got)
@@ -79,13 +79,13 @@ func TestBrowserEdgeRefusalIsRetriedQuickly(t *testing.T) {
 	if got := retryBrowserAttempt(ctx, Result{}, issue, refuse(503, "HTTP 503 capacity_busy", "")); got.Outcome != OutcomeRefused || got.EdgeRetries != 0 {
 		t.Fatalf("capacity refusal: %+v", got)
 	}
-	// Refused every time: at most 3 quick retries, within about 5 s.
+	// Refused every time: at most 10 bounded retries, within 15 s.
 	always := func(_ context.Context, _ string, r Result) Result {
 		r.Outcome, r.Reason, r.AdmissionStatus = OutcomeRefused, "HTTP 502", 502
 		return r
 	}
 	started := time.Now()
-	if got := retryBrowserAttempt(ctx, Result{}, issue, always); got.Outcome != OutcomeRefused || got.EdgeRetries < 1 || got.EdgeRetries > 3 || time.Since(started) > 6*time.Second {
+	if got := retryBrowserAttempt(ctx, Result{}, issue, always); got.Outcome != OutcomeRefused || got.EdgeRetries < 1 || got.EdgeRetries > 10 || time.Since(started) > 16*time.Second {
 		t.Fatalf("always refused: %+v after %v", got, time.Since(started))
 	}
 }

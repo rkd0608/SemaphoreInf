@@ -222,3 +222,28 @@ func TestStreamingRefusalsRetryLikeWebSocketSessions(t *testing.T) {
 		t.Fatalf("%d sessions retried, want 1", retried)
 	}
 }
+
+// Plan 31 M0 curves: vLLM sends its response headers together with the first token, so first
+// media timed from the headers read ~0.02 ms. It is timed from the request's send instead.
+func TestStreamFirstMediaCountsFromTheRequestSend(t *testing.T) {
+	const think = 60 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(think) // the model works before the first token and the headers leave together
+		w.Header().Set("X-Semaphore-Session-ID", fmt.Sprintf("%032x", 1))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"token":"hi"}`))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+	w := streamWorkload(srv.URL)
+	w.Sessions, w.Concurrency = 1, 1
+	rs, _ := ExecuteStream(context.Background(), w, "key", nil)
+	if len(rs) != 1 || rs[0].Outcome != OutcomeOK {
+		t.Fatalf("result %+v", rs)
+	}
+	if got := rs[0].FirstMediaMS; got < float64(think.Milliseconds())*0.9 {
+		t.Fatalf("first media %.3f ms, want at least the %v before the first token", got, think)
+	}
+}

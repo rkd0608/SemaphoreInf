@@ -166,7 +166,7 @@ func (f *harnessFixture) processStore(t *testing.T, ctx context.Context, maxConn
 		t.Fatal(err)
 	}
 	t.Cleanup(liveness.Close)
-	return &Store{pool: pool, liveness: liveness}
+	return &Store{pool: pool, liveness: liveness, functionAdmission: f.admin.functionAdmission}
 }
 
 func (f *harnessFixture) gateway(t *testing.T, ctx context.Context, store *Store, id string, ttl time.Duration) *Gateway {

@@ -3,6 +3,23 @@
 Use the [master platform blueprint](docs/plan/18-platform-blueprint.md) for current build order
 and acceptance evidence. This board retains historical task and campaign records.
 
+2026-12-14: [Measured customer win, with Reality Quest](docs/plan/customer-win-20261214.md).
+
+- [x] Bound the next work to a matched through-Semafore TTS comparison and Reality Quest application acceptance, with complete useful-output/cost metrics.
+- [x] Close the selected local admission checks (Go/function profiles, C2/L1, isolated Linux F4 plus observed timeout correction); hosted gates remain open.
+- [x] Verify safe engine refusal mapping, explicit Model API streaming, and zero-charge settlement on refusal.
+- [x] Verify current Reality Quest package pins, manifests, request contracts and full three-service model footprint.
+- [ ] Prepare exact component/game images and run inputs for source, configuration and full cost review.
+- [ ] Run only after fresh exact paid approval; claim an advantage only at matched quality, latency, failures and total cost.
+
+2026-12-14: [Plan31 M3 warm-host comparison](docs/plan/31-scale-and-robustness.md#early-warm-host-comparison-user-decision-december14)
+is brought forward before the snapshot verdict, using the existing Plan35 host boundary.
+
+- [x] Record the user's ordering decision, comparison controls and existing local proof limits.
+- [x] Run the selected local Linux API/client/manager/runtime two-allocation rehearsal with actual cleanup evidence ([CPU result and limits](docs/verification/warm-host-linux-20261214.md)); GPU/provider/payload isolation gates remain open.
+- [ ] Wire one qualified provider host bootstrap/independent enrollment observer into API startup; keep unsupported profiles disabled.
+- [ ] Prepare and qualify the same-hardware fresh-VM/warm-host comparison with useful output, cache-state and idle-cost receipts. Paid execution requires fresh exact approval.
+
 2026-12-03 planning direction is recorded in
 [Plan 29](docs/plan/29-managed-deployment-and-agent-runtime-design.md). Its
 [seven closeout deliverables](docs/plan/29-managed-deployment-and-agent-runtime-design.md#6-order-measurements-and-completion)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	mathrand "math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -183,6 +184,18 @@ func (g *Gateway) Acquire(ctx context.Context, tenant, app string) (appcontrol.L
 func (g *Gateway) AcquireGrant(ctx context.Context, token, app string) (appcontrol.Lease, error) {
 	if !g.cfg.SessionGrants {
 		return appcontrol.Lease{}, appcontrol.ErrSessionGrant
+	}
+	// A warm ordinary app supplies only a candidate tenant/spec. The function verifies the
+	// grant and that candidate together before any hold; the cache is never authorization.
+	if g.cfg.Store.functionAdmission && validSessionGrantToken(token) {
+		if rec, spec, ok := g.serving.get(app); ok && rec.State == "active" && strings.HasPrefix(rec.TenantID, "org_") && spec.Protocol != "webrtc" && !spec.Session.ResidentReconnect {
+			var raw [16]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				return appcontrol.Lease{}, err
+			}
+			claim := &grantClaim{tenant: rec.TenantID, hash: hashKey(token), requestID: "w_" + hex.EncodeToString(raw[:])}
+			return g.acquire(ctx, claim.tenant, app, claim)
+		}
 	}
 	claim, err := g.grantClaim(ctx, token, app)
 	if err != nil {

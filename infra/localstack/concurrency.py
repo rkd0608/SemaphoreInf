@@ -344,12 +344,18 @@ def cm05_orgs(run):
 
     Each stays within its cap, and B is served while A floods its own app.
     """
-    from workloads import Background, Journey, Run
+    from workloads import Background, Journey, Run, companion_app
 
     j = Journey(run)
     other = {"steps": {}}
     run.outcome["org_b"] = other
-    b = Run(run.suite, run.name, other, org=run.suite.extra_organization("cm05b"), app="cm05b")
+    b = Run(
+        run.suite,
+        run.name,
+        other,
+        org=run.suite.extra_organization("cm05b"),
+        app=companion_app(run, "cm05b"),
+    )
     try:
         run.deploy(warm=1, max_replicas=1)
         b.deploy(warm=1, max_replicas=1)
@@ -645,7 +651,7 @@ L2_STEADY = {"sessions": 60, "session_seconds": 6, "dial_timeout_s": 180}
 L2_FAULT_AFTER_S = 10
 L2_ADMISSION_P50_MS = 5.0
 L2_ADMISSION_P99_MS = 15.0
-# P5: no admission waits on a lock past the statement timeout (2 s, Plan 25 D2).
+# Conservative directory-attempt bound; capacity sleeps are excluded and F1 tests locks.
 L2_ADMISSION_CEILING_MS = 2000.0
 L2_LEASE_COUNTERS = (
     "semaphore_agent_lease_lost_total",
@@ -693,6 +699,22 @@ def l2_admission_latency_ok(step):
         and stage["n"] == coverage.get("served")
         and stage["p50"] < L2_ADMISSION_P50_MS
         and stage["p99"] < L2_ADMISSION_P99_MS
+    )
+
+
+def l2_attempts_bounded(step):
+    """A conservative upper bound on each directory attempt, excluding capacity sleeps.
+
+    This is not a direct SQL lock measurement; the independent F1 lock-stall test remains.
+    Old reports lacking attempt coverage cannot pass by substituting total queue time.
+    """
+    stage = (step.get("server_setup_ms") or {}).get("admission_attempt_max") or {}
+    coverage = (step.get("server_setup_coverage") or {}).get("served", 0)
+    return bool(
+        coverage
+        and stage.get("n") == coverage
+        and stage.get("max") is not None
+        and stage["max"] <= L2_ADMISSION_CEILING_MS
     )
 
 
@@ -825,6 +847,8 @@ def p25_l2(run):
         session_seconds=L2_SESSION_S,
         dial_timeout_s=30,
         report_unclean=True,
+        # Burst arrivals need a positive interval (pkg/loadtest/profile.go); M0 refused it.
+        arrival_interval_ms=1000,
         profile={"seed": 25, "arrival": "burst", "burst_size": L2_BURST_FACTOR * cap},
     )
     l2["burst"] = burst_refusals(report(burst))
@@ -854,16 +878,24 @@ def p25_l2(run):
         l2_admission_latency_ok(at_capacity or {}),
         {"admission_ms": stage, "coverage": (at_capacity or {}).get("server_setup_coverage")},
     )
-    worst = max((step["admission_ms"]["max"] or 0 for step in ramp), default=0)
-    j.expect(
-        "P5: no admission waits past the statement timeout",
-        all(
-            step["admission_ms"]["n"] > 0
-            and step["admission_ms"]["n"] == step["server_setup_coverage"]["served"]
+    worst = max(
+        (
+            (step.get("server_setup_ms") or {}).get("admission_attempt_max", {}).get("max") or 0
             for step in ramp
-        )
-        and worst <= L2_ADMISSION_CEILING_MS,
-        {"worst_ms": worst, "coverage": [s["server_setup_coverage"] for s in ramp]},
+        ),
+        default=0,
+    )
+    j.expect(
+        "P5: each directory admission attempt stays within the conservative 2 s bound",
+        bool(ramp) and all(l2_attempts_bounded(step) for step in ramp),
+        {
+            "worst_attempt_ms": worst,
+            "coverage": [s["server_setup_coverage"] for s in ramp],
+            "scope": (
+                "attempt includes pool/transaction/commit recovery; excludes capacity sleeps; "
+                "F1 separately checks lock_timeout"
+            ),
+        },
     )
     j.expect(
         "P6: every burst session is served or refused with a type and Retry-After",

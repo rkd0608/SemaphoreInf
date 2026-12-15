@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -103,6 +104,26 @@ func containsFold(list []string, v string) bool {
 // ErrUpstream means the engine refused or could not be reached before any audio was sent.
 var ErrUpstream = errors.New("modelapi: the model's engine did not answer")
 
+// UpstreamError preserves a pre-audio refusal without exposing the engine's
+// response body or internal address. RetryAfter is a bounded delay in seconds.
+type UpstreamError struct {
+	Status     int
+	RetryAfter int
+}
+
+func (e *UpstreamError) Error() string { return fmt.Sprintf("modelapi: engine status %d", e.Status) }
+func (e *UpstreamError) Unwrap() error { return ErrUpstream }
+
+func retryDelay(raw string) int {
+	if seconds, err := strconv.Atoi(raw); err == nil {
+		return max(1, min(seconds, 60))
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		return max(1, min(int(time.Until(when).Seconds())+1, 60))
+	}
+	return 1
+}
+
 // Result describes what reached the client.
 type Result struct {
 	Delivered bool
@@ -119,10 +140,12 @@ type Proxy struct {
 // ErrUpstream when the engine fails before answering 200, so the caller can still refuse cleanly.
 func (p Proxy) Speech(ctx context.Context, w http.ResponseWriter, model Model, req SpeechRequest) (Result, error) {
 	body, err := json.Marshal(struct {
-		Input    string `json:"input"`
-		Voice    string `json:"voice,omitempty"`
-		Language string `json:"language,omitempty"`
-	}{req.Input, req.Voice, req.Language})
+		Input          string `json:"input"`
+		Voice          string `json:"voice,omitempty"`
+		Language       string `json:"language,omitempty"`
+		Stream         bool   `json:"stream"`
+		ResponseFormat string `json:"response_format"`
+	}{req.Input, req.Voice, req.Language, true, "wav"})
 	if err != nil {
 		return Result{}, err
 	}
@@ -142,7 +165,7 @@ func (p Proxy) Speech(ctx context.Context, w http.ResponseWriter, model Model, r
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return Result{}, fmt.Errorf("%w: status %d", ErrUpstream, resp.StatusCode)
+		return Result{}, &UpstreamError{Status: resp.StatusCode, RetryAfter: retryDelay(resp.Header.Get("Retry-After"))}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {

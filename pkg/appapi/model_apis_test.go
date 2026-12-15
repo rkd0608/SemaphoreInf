@@ -28,6 +28,7 @@ type modelAPIFixture struct {
 	developer string
 	viewer    string
 	failing   atomic.Bool
+	refused   atomic.Int32
 }
 
 func newModelAPIFixture(t *testing.T) *modelAPIFixture {
@@ -43,6 +44,11 @@ func newModelAPIFixture(t *testing.T) *modelAPIFixture {
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.failing.Load() {
 			http.Error(w, "engine down", http.StatusServiceUnavailable)
+			return
+		}
+		if status := f.refused.Load(); status != 0 {
+			w.Header().Set("Retry-After", "7")
+			http.Error(w, "private engine detail", int(status))
 			return
 		}
 		w.Header().Set("Content-Type", "audio/wav")
@@ -235,9 +241,9 @@ func TestPgModelAPIsSpeechChargesOnlyDelivery(t *testing.T) {
 		t.Fatalf("human session on the public route %d", rec.Code)
 	}
 
-	// The engine fails: 502 and nothing charged.
+	// An unavailable engine returns 503 and nothing is charged.
 	f.failing.Store(true)
-	if rec := f.speak(t, console, f.developer, `{"input":"hello again"}`); rec.Code != http.StatusBadGateway {
+	if rec := f.speak(t, console, f.developer, `{"input":"hello again"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("engine down %d %s", rec.Code, rec.Body)
 	}
 	b := f.balance(t)
@@ -256,5 +262,49 @@ func TestPgModelAPIsSpeechChargesOnlyDelivery(t *testing.T) {
 	f.do(t, http.MethodPut, root+"/billing/limit", f.owner, map[string]any{"monthly_limit_micros": 200}, http.StatusOK)
 	if rec := f.speak(t, console, f.developer, `{"input":"hello"}`); rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "monthly") {
 		t.Fatalf("limit %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPgModelAPIsRefusalsReleaseCredit(t *testing.T) {
+	f := newModelAPIFixture(t)
+	paid := fmt.Sprintf(`{"type":"checkout.session.completed","data":{"object":{"id":"cs_refusals","payment_status":"paid","amount_total":500,"currency":"usd","metadata":{"org":%q}}}}`, f.org)
+	if code := f.webhook(t, paid, time.Now()); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	root := "/v1/orgs/" + f.org
+	key := f.do(t, http.MethodPost, root+"/keys", f.owner, map[string]any{"name": "application", "scopes": []string{"models:invoke"}, "ttl_seconds": 3600}, http.StatusCreated).Data.(map[string]any)["token"].(string)
+	for _, tc := range []struct {
+		engine, want int
+		retry        string
+	}{{429, 429, "7"}, {503, 503, "7"}, {422, 400, ""}, {500, 502, ""}} {
+		f.refused.Store(int32(tc.engine))
+		for _, route := range []struct{ path, token, body string }{
+			{root + "/models/qwen3-tts/speech", f.developer, `{"input":"hello"}`},
+			{"/v1/audio/speech", key, `{"model":"qwen3-tts","input":"hello"}`},
+		} {
+			rec := f.speak(t, route.path, route.token, route.body)
+			if rec.Code != tc.want || rec.Header().Get("Retry-After") != tc.retry || !strings.Contains(rec.Body.String(), "not charged") || strings.Contains(rec.Body.String(), "private engine detail") {
+				t.Fatalf("engine %d: status %d headers %v body %s", tc.engine, rec.Code, rec.Header(), rec.Body)
+			}
+			b := f.balance(t)
+			if b["balance_micros"].(float64) != 5_000_000 || b["held_micros"].(float64) != 0 || b["month_requests"].(float64) != 0 {
+				t.Fatalf("refusal changed credit: %v", b)
+			}
+		}
+	}
+	charges := f.do(t, http.MethodGet, root+"/billing/charges", f.owner, nil, http.StatusOK).Data.(map[string]any)["charges"].([]any)
+	refusals := 0
+	for _, raw := range charges {
+		c := raw.(map[string]any)
+		if c["status"] == "credit_added" {
+			continue
+		}
+		refusals++
+		if c["status"] != "not_charged" || c["amount_micros"].(float64) != 0 {
+			t.Fatalf("refusal charge: %v", c)
+		}
+	}
+	if refusals != 8 {
+		t.Fatalf("refusal receipts: %d", refusals)
 	}
 }

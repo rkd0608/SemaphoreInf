@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-14",
+  "scope": "Remaining local qualification continuation; not hosted-ready or default-promotion proof",
+  "checks": [
+    {
+      "kind": "SQL-profile directory/API full race suite before new lifecycle/deletion additions",
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-12rmphb_/test.log",
+      "result": "424 test results passed,25 optional skips; package passes excluded from test count"
+    },
+    {
+      "kind": "clean SQL C2/F5 race after storage cleanup",
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-39fpqfqo/test.log",
+      "artifacts": "/private/tmp/sema-post-m0-qualification-clean",
+      "result": "pass; C2 four gateways800 clients,org quota/app quota/capacity phases,zero violating snapshots,finalheld0; F5 each0/500/2000/5000 waiters120s,zero renew failures/fences,p995000=57.837ms,load5000/500=1.4275",
+      "limits": "Extra snapshot-error and attempt-output instrumentation added to stress helper afterward; final-source C2 rerun still open. D4 disabled."
+    },
+    {
+      "kind": "registry30s hold, backend/process kills, Go/function six lifecycle writers, org-first deletion reconciliation",
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-wlnsn0l8/test.log",
+      "result": "targeted realPG/race pass,18 pass events including subtests/package"
+    },
+    {
+      "kind": "cleanup verifiers,loopback staging and kept-stack guards",
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-kzicvu_w/test.log",
+      "result": "176 passed,1 optional skip"
+    }
+  ],
+  "retained_failures": [
+    {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-zwox04wk",
+      "result": "interrupted after SQLSTATE53100 No space left on device;2000-waiter renew failures/fences;not qualification"
+    },
+    {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-28y94dcz/test.log",
+      "result": "Go full-profile run failed new30s stall injector because its own5s idle-tx guard killed its connection; injector corrected and targeted rerun passed; complete final suites still due"
+    },
+    {
+      "log": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-post-m0-cckrh0rv/test.log",
+      "result": "Linux image build hit Docker storage I/O before container creation. Engine recovered29.5.3;no fault qualification container remains. Linux F4 unrun."
+    }
+  ],
+  "cleanup": "All registered local jobs settled. User authorized removing stopped private test databases and obsolete regenerable Go cache;8.4GiB free immediately after cleanup. Source/model assets/evidence retained. Docker recovered without factory reset.",
+  "open": [
+    "fresh exact release build/source review/official hosted freeze/current-agent bake and paid approval",
+    "hosted P8/recovery and remaining M0 invalid/failed qualification; no admission default promotion"
+  ],
+  "cold_start_discussion": "User requested research and brainstorming first; premature formal Plan36 moved to scratchpad/cold-start-discussion-draft-20261214.md, explicitly unadopted. No new architecture chosen.",
+  "source_sha256": {
+    "pkg/directory/appdir/admission_process_fault_test.go": "5abc0589a5ace0298c5a8cc82b6262f3daacd67e5854a344d0fa1516617bc034",
+    "pkg/directory/appdir/admission_writers_test.go": "28807a51aa7c35d8517e94c2ad20953b7b2bd1330cd61bd6d2398395174dd3bb",
+    "pkg/directory/appdir/admission_blackhole_linux_test.go": "1dc1c6733ecb2b2042effe7de787b197e4f4cf8182124929bddd6752171aa14d",
+    "pkg/directory/appdir/admission_stress_test.go": "f8da40d42ace01b447761e97af663060076de4c052f254dbc5dcc9b05eb63fa7",
+    "pkg/directory/appdir/org_app_delete.go": "7236e49c8ab3433ad5127c31a258185a49be5dcf2ab57385aed1c5a7a3cdd486",
+    "infra/validation/staging_nebius.py": "bcc5bd12e82a5cbf62637d8cd69056dc128ae2b803b4cbf91c7be8ca66bd5d68",
+    "infra/validation/staging_w0.py": "54b19d26615591cdb49480853e7f6e2f397b8f0cc9cd26830ade7eee232379a5",
+    "infra/localstack/staging_suite.py": "f144df7730aacd7f7af7c9b5315fb62334d44482f31822c06a43d9491a57e4c8",
+    "infra/localstack/qualification/admission.Dockerfile": "4f5f2240c2b6c74604aef031b5d78dffdb198a8d1c7d71f9fbd196d7099ce35d",
+    "infra/localstack/qualification/admission.sh": "c571724477e24542046323f81ac141805cc1392b74caec6c82979c9495aa8e5f"
+  },
+  "followup_20261215": {
+    "report": "docs/verification/customer-win-preparation-20261215.md",
+    "receipt": {
+      "path": "docs/verification/customer-win-preparation-20261215.json",
+      "sha256": "4d3008e8c2f5cd2db005d12f3ab503f3f1ff92a0fa7b7de5a015319457ef2346",
+      "bytes": 80731
+    },
+    "result": "Paired459pass/26skip profiles, C2/L1 pass; LinuxF4 found33 untyped TCP timeouts then passes after bounded classifier correction; focused race4each and vet pass. Historical failures retained. All owned jobs settled. No hosted promotion."
+  }
+}

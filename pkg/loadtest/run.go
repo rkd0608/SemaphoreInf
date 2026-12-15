@@ -576,8 +576,10 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 		r.ServiceEndedAt = time.Now()
 		return r.finish(OutcomeAbandoned, "client closed before reading the stream")
 	}
-	// The request is the session's one input; the answer's chunks are its media.
-	r.FirstInputAt = r.UpgradedAt
+	// The request is the session's one input, sent at sentAt; the answer's chunks are its
+	// media. An HTTP server may send its headers with the first chunk (vLLM does), so timing
+	// from the headers read ~0.02 ms first media (Plan 31 M0 curves): time from the send.
+	r.FirstInputAt = sentAt
 	r.Sent = 1
 	prefix, _ := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex)
 	contains := w.Probe.FirstMedia.TextContains
@@ -628,7 +630,7 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
 						}
 						r.FirstMediaAt = now
 						r.FirstUsefulMS = max(0, ms(now.Sub(r.FirstInputAt)))
-						r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
+						r.FirstMediaMS = ms(now.Sub(sentAt))
 					} else {
 						gap := now.Sub(lastUseful)
 						r.MaxGapMS = max(r.MaxGapMS, ms(gap))

@@ -272,10 +272,16 @@ func loadOrgUsage(ctx context.Context, client *http.Client, endpoint, key, app s
 }
 
 func loadJSON(ctx context.Context, client *http.Client, method, target, token string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	call, cancel := context.WithTimeout(ctx, loadRequestTimeout)
 	defer cancel()
-	data, err := requestCLIAPI(ctx, client, method, target, token, body, "", true)
+	data, err := requestCLIAPI(call, client, method, target, token, body, "", true)
 	if err != nil {
+		// One request outliving its own bound is unreachable, not final, while the caller's
+		// deadline still has room (Plan 31 M0: grants during an RDS failover hung 15 s and the
+		// sessions gave up with 165 s of their dial deadline left).
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return errAPIUnreachable
+		}
 		return err
 	}
 	var env struct {
@@ -287,6 +293,9 @@ func loadJSON(ctx context.Context, client *http.Client, method, target, token st
 	}
 	return nil
 }
+
+// loadRequestTimeout bounds one load API request; retryTransient bounds the whole attempt.
+var loadRequestTimeout = 15 * time.Second
 
 // loadRetryBase is the first wait before a transient API failure is retried; it doubles to 2 s.
 const loadRetryBase = 250 * time.Millisecond

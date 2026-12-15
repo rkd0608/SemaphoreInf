@@ -13,7 +13,7 @@ const serverTimingPrefix = "sema-"
 // serverSetupStages are the gateway setup stages a load report keeps (plan 24 A1). Anything
 // else in a Server-Timing header, including an app's own entries, is ignored.
 var serverSetupStages = map[string]bool{
-	"admission": true, "fence": true, "connect": true, "tls": true,
+	"admission_prefix": true, "admission_pick": true, "admission_writes": true, "admission_db": true, "admission_attempt_max": true, "admission": true, "fence": true, "connect": true, "tls": true,
 	"ingress_check": true, "upstream": true, "total": true,
 }
 

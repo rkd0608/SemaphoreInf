@@ -1,0 +1,148 @@
+diff --git a/cmd/sema-app/load.go b/cmd/sema-app/load.go
+index 83eec1e..0068deb 100644
+--- a/cmd/sema-app/load.go
++++ b/cmd/sema-app/load.go
+@@ -272,10 +272,16 @@ func loadOrgUsage(ctx context.Context, client *http.Client, endpoint, key, app s
+ }
+ 
+ func loadJSON(ctx context.Context, client *http.Client, method, target, token string, body, out any) error {
+-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
++	call, cancel := context.WithTimeout(ctx, loadRequestTimeout)
+ 	defer cancel()
+-	data, err := requestCLIAPI(ctx, client, method, target, token, body, "", true)
++	data, err := requestCLIAPI(call, client, method, target, token, body, "", true)
+ 	if err != nil {
++		// One request outliving its own bound is unreachable, not final, while the caller's
++		// deadline still has room (Plan 31 M0: grants during an RDS failover hung 15 s and the
++		// sessions gave up with 165 s of their dial deadline left).
++		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
++			return errAPIUnreachable
++		}
+ 		return err
+ 	}
+ 	var env struct {
+@@ -288,6 +294,9 @@ func loadJSON(ctx context.Context, client *http.Client, method, target, token st
+ 	return nil
+ }
+ 
++// loadRequestTimeout bounds one load API request; retryTransient bounds the whole attempt.
++var loadRequestTimeout = 15 * time.Second
++
+ // loadRetryBase is the first wait before a transient API failure is retried; it doubles to 2 s.
+ const loadRetryBase = 250 * time.Millisecond
+ 
+diff --git a/cmd/sema-app/load_retry_test.go b/cmd/sema-app/load_retry_test.go
+index dd1de71..e1b79e6 100644
+--- a/cmd/sema-app/load_retry_test.go
++++ b/cmd/sema-app/load_retry_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"net/http"
++	"net/http/httptest"
+ 	"testing"
+ 	"time"
+ )
+@@ -47,3 +48,43 @@ func TestLoadRetriesOnlyTransientAPIFailures(t *testing.T) {
+ 		t.Fatalf("retry past the deadline returned %v, want the last failure", err)
+ 	}
+ }
++
++// Plan 31 M0 p25-l2: during an RDS failover the API held grant requests past their own 15 s
++// bound, and the client treated that as final with most of its dial deadline left. A request
++// that outlives its bound is retried while the caller's deadline has room.
++func TestLoadGrantRequestThatHangsPastItsBoundIsRetried(t *testing.T) {
++	previous := loadRequestTimeout
++	loadRequestTimeout = 30 * time.Millisecond
++	t.Cleanup(func() { loadRequestTimeout = previous })
++	calls := 0
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		calls++
++		if calls == 1 {
++			// The first request hangs past the client's bound, as the API did mid-failover.
++			select {
++			case <-r.Context().Done():
++			case <-time.After(300 * time.Millisecond):
++			}
++			return
++		}
++		w.Header().Set("Content-Type", "application/json")
++		_, _ = w.Write([]byte(`{"ok":true,"data":{"token":"sg_test"}}`))
++	}))
++	defer server.Close()
++	var grant struct {
++		Token string `json:"token"`
++	}
++	err := retryTransient(t.Context(), time.Millisecond, func(ctx context.Context) error {
++		return loadJSON(ctx, server.Client(), http.MethodPost, server.URL+"/grants", "k", struct{}{}, &grant)
++	})
++	if err != nil || grant.Token != "sg_test" || calls != 2 {
++		t.Fatalf("err %v token %q calls %d", err, grant.Token, calls)
++	}
++	// The caller's own deadline still ends the attempt.
++	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
++	defer cancel()
++	calls = 0
++	if err := loadJSON(ctx, server.Client(), http.MethodPost, server.URL+"/grants", "k", struct{}{}, &grant); errors.Is(err, errAPIUnreachable) {
++		t.Fatalf("an expired caller deadline must stay final, got %v", err)
++	}
++}
+diff --git a/pkg/loadtest/run.go b/pkg/loadtest/run.go
+index 0761a40..6311ff5 100644
+--- a/pkg/loadtest/run.go
++++ b/pkg/loadtest/run.go
+@@ -576,8 +576,10 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
+ 		r.ServiceEndedAt = time.Now()
+ 		return r.finish(OutcomeAbandoned, "client closed before reading the stream")
+ 	}
+-	// The request is the session's one input; the answer's chunks are its media.
+-	r.FirstInputAt = r.UpgradedAt
++	// The request is the session's one input, sent at sentAt; the answer's chunks are its
++	// media. An HTTP server may send its headers with the first chunk (vLLM does), so timing
++	// from the headers read ~0.02 ms first media (Plan 31 M0 curves): time from the send.
++	r.FirstInputAt = sentAt
+ 	r.Sent = 1
+ 	prefix, _ := hex.DecodeString(w.Probe.FirstMedia.BinaryPrefixHex)
+ 	contains := w.Probe.FirstMedia.TextContains
+@@ -628,7 +630,7 @@ func httpStreamAttempt(ctx context.Context, w Workload, key string, issue GrantI
+ 						}
+ 						r.FirstMediaAt = now
+ 						r.FirstUsefulMS = max(0, ms(now.Sub(r.FirstInputAt)))
+-						r.FirstMediaMS = ms(now.Sub(r.UpgradedAt))
++						r.FirstMediaMS = ms(now.Sub(sentAt))
+ 					} else {
+ 						gap := now.Sub(lastUseful)
+ 						r.MaxGapMS = max(r.MaxGapMS, ms(gap))
+diff --git a/pkg/loadtest/stream_test.go b/pkg/loadtest/stream_test.go
+index 5c8e955..5f14b09 100644
+--- a/pkg/loadtest/stream_test.go
++++ b/pkg/loadtest/stream_test.go
+@@ -222,3 +222,28 @@ func TestStreamingRefusalsRetryLikeWebSocketSessions(t *testing.T) {
+ 		t.Fatalf("%d sessions retried, want 1", retried)
+ 	}
+ }
++
++// Plan 31 M0 curves: vLLM sends its response headers together with the first token, so first
++// media timed from the headers read ~0.02 ms. It is timed from the request's send instead.
++func TestStreamFirstMediaCountsFromTheRequestSend(t *testing.T) {
++	const think = 60 * time.Millisecond
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		time.Sleep(think) // the model works before the first token and the headers leave together
++		w.Header().Set("X-Semaphore-Session-ID", fmt.Sprintf("%032x", 1))
++		w.WriteHeader(http.StatusOK)
++		_, _ = w.Write([]byte(`{"token":"hi"}`))
++		if flusher, ok := w.(http.Flusher); ok {
++			flusher.Flush()
++		}
++	}))
++	defer srv.Close()
++	w := streamWorkload(srv.URL)
++	w.Sessions, w.Concurrency = 1, 1
++	rs, _ := ExecuteStream(context.Background(), w, "key", nil)
++	if len(rs) != 1 || rs[0].Outcome != OutcomeOK {
++		t.Fatalf("result %+v", rs)
++	}
++	if got := rs[0].FirstMediaMS; got < float64(think.Milliseconds())*0.9 {
++		t.Fatalf("first media %.3f ms, want at least the %v before the first token", got, think)
++	}
++}

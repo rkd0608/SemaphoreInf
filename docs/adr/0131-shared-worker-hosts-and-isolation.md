@@ -10,6 +10,12 @@ the necessary host/whole-GPU assignment boundary ahead of the older snapshot ord
 defines the same-organization first path. Shared-host runtime is still not built/qualified;
 cross-organization sandbox and performance gates below remain mandatory before that capability.
 
+2026-12-14 ordering update: the user explicitly brought the bounded same-organization warm-host
+comparison forward into [Plan31 M3](../plan/31-scale-and-robustness.md#early-warm-host-comparison-user-decision-december14),
+without waiting for ADR127's snapshot verdict. It uses the existing runtime and Plan35 host
+boundary. Broader warm-pool rollout, cross-organization isolation and snapshot restore retain
+their own gates; no provider/GPU qualification or paid launch follows from this decision.
+
 ## Context
 
 Every allocation gets its own worker VM. A cold start therefore includes VM boot and enrollment

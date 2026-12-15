@@ -66,7 +66,7 @@ func TestUpgradeRetryScheduleIsJitteredAndBounded(t *testing.T) {
 	if d, ok := p.Next(0, 0, 2*time.Second, time.Minute); !ok || d != 2*time.Second {
 		t.Fatalf("Retry-After 2s: %v %v", d, ok)
 	}
-	if _, ok := p.Next(0, 0, 10*time.Second, time.Minute); ok {
+	if _, ok := p.Next(0, 0, 20*time.Second, time.Minute); ok {
 		t.Fatal("Retry-After beyond the budget retried")
 	}
 }
@@ -154,10 +154,70 @@ func TestDialWebSocketRetryingGivesUpWithinItsBudget(t *testing.T) {
 	defer server.Close()
 	started := time.Now()
 	_, _, retries, err := DialWebSocketRetrying(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/apps/echo/sessions", grants())
-	if !TransientRefusal(err) || retries < 1 || retries > 3 {
+	if !TransientRefusal(err) || retries < 1 || retries > 10 {
 		t.Fatalf("retries %d err %v", retries, err)
 	}
-	if elapsed := time.Since(started); elapsed > 6*time.Second {
+	if elapsed := time.Since(started); elapsed > 16*time.Second {
 		t.Fatalf("gave up after %v", elapsed)
+	}
+}
+
+// M0 held a gateway down for 8s. Every jitter extreme must still schedule a probe
+// after that window, while a Retry-After and the caller's shorter deadline remain binding.
+func TestDefaultUpgradeRetrySurvivesEightSecondEdgeOutage(t *testing.T) {
+	for _, jitter := range []float64{0, 0.5, 0.999} {
+		p := DefaultUpgradeRetry()
+		p.rand = func() float64 { return jitter }
+		spent := time.Duration(0)
+		attempts := 0
+		for ; spent < 8*time.Second; attempts++ {
+			wait, ok := p.Next(attempts, spent, 0, 30*time.Second-spent)
+			if !ok {
+				t.Fatalf("jitter %v gave up after %v, %d tries", jitter, spent, attempts)
+			}
+			if wait > 2*time.Second {
+				t.Fatal("uncapped backoff", wait)
+			}
+			spent += wait
+		}
+		if spent > p.Budget || attempts > p.Tries {
+			t.Fatal("unbounded retry", spent, attempts)
+		}
+	}
+}
+
+func TestDialWebSocketRetryingRecoversAfterEightSecondOutage(t *testing.T) {
+	started := time.Now()
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	duplicate := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		token := r.Header.Get("Authorization")
+		duplicate = duplicate || seen[token]
+		seen[token] = true
+		mu.Unlock()
+		if time.Since(started) < 8*time.Second {
+			http.Error(w, "temporarily no healthy target", 502)
+			return
+		}
+		w.Header().Set("X-Semaphore-Session-ID", strings.Repeat("e", 32))
+		c, err := websocket.Accept(w, r, nil)
+		if err == nil {
+			_ = c.CloseNow()
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Second)
+	defer cancel()
+	c, id, retries, err := DialWebSocketRetrying(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/apps/echo/sessions", grants())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.CloseNow()
+	mu.Lock()
+	defer mu.Unlock()
+	if id != strings.Repeat("e", 32) || retries < 1 || duplicate {
+		t.Fatal("unsafe recovery", id, retries, duplicate)
 	}
 }

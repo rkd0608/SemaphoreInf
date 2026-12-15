@@ -292,3 +292,39 @@ def test_rds_cpu_reads_the_peak_or_none():
 def test_p25_l2_declares_the_faults_it_needs_and_stays_out_of_r4():
     assert workloads.WORKLOADS["p25-l2"].needs == {"restart-database", "restart-gateway"}
     assert "p25-l2" not in cm.R4
+
+
+def test_every_burst_load_carries_a_positive_arrival_interval():
+    """M0 p25-l2: the load generator refuses burst arrivals without arrival_interval_ms."""
+    import ast
+    import pathlib
+
+    for name in ("concurrency.py", "workloads.py"):
+        tree = ast.parse((pathlib.Path(__file__).resolve().parents[1] / name).read_text())
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call):
+                continue
+            keywords = {k.arg: k.value for k in call.keywords}
+            profile = keywords.get("profile")
+            if not isinstance(profile, ast.Dict):
+                continue
+            arrival = dict(
+                zip([ast.literal_eval(k) for k in profile.keys], profile.values, strict=True)
+            )
+            if (
+                isinstance(arrival.get("arrival"), ast.Constant)
+                and arrival["arrival"].value == "burst"
+            ):
+                assert "arrival_interval_ms" in keywords, f"{name}:{call.lineno}"
+
+
+def test_p5_uses_attempt_maximum_not_capacity_queue_time():
+    rows = [l2_session("ok", 6300.0)]
+    rows[0]["server_setup_ms"]["admission_attempt_max"] = 12.0
+    step = cm.l2_step({"sessions": rows}, 1)
+    assert cm.l2_attempts_bounded(step)
+    rows[0]["server_setup_ms"]["admission_attempt_max"] = 2001.0
+    assert not cm.l2_attempts_bounded(cm.l2_step({"sessions": rows}, 1))
+    del rows[0]["server_setup_ms"]["admission_attempt_max"]
+    assert not cm.l2_attempts_bounded(cm.l2_step({"sessions": rows}, 1))
+    assert not cm.l2_attempts_bounded(cm.l2_step({"sessions": []}, 0))

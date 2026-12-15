@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import secrets
 import socket
@@ -61,10 +62,16 @@ def nebius_cli(*args, timeout=180):
     except subprocess.TimeoutExpired as expired:
         if args[:3] == ("compute", "instance", "logs"):
             raise RuntimeError("Nebius serial log query timed out") from None
+
         # A create can queue on provider capacity far longer than the wait; say what the
         # CLI managed to print, so a stall is diagnosable instead of a bare timeout (R7
         # 2026-11-23: two creates stalled silently at 180s).
-        partial = (expired.stdout or "") + (expired.stderr or "")
+        def decoded(value):
+            return (
+                value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+            )
+
+        partial = decoded(expired.stdout) + decoded(expired.stderr)
         raise RuntimeError(
             f"nebius {' '.join(args[:3])} timed out after {timeout}s; partial output: "
             f"{partial.strip()[-600:]!r}"
@@ -232,6 +239,25 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         # ADR-117 rollout: only an explicit input sets it, so existing plans render unchanged.
         **({"serving_check": nebius["serving_check"]} if "serving_check" in nebius else {}),
         **({"private": True, "worker_path": "link"} if nebius.get("private") else {}),
+        **gpu_supply(nebius),
+    }
+
+
+def gpu_supply(nebius):
+    """The supply block a GPU placement's controller needs before it starts any worker.
+
+    Since the provider-supply gate (pkg/directory/appdir allocator), a GPU profile without it
+    never leaves "provider supply not ready" (M0 run s5-20261214-0317-8d36). The quota is the
+    tenant's regional GPU allowance; one worker uses gpu.count units.
+    """
+    gpu = nebius.get("gpu") or {}
+    if not gpu.get("type"):
+        return {}
+    if not re.fullmatch(TENANT_PATTERN, nebius.get("tenant") or ""):
+        raise ValueError("a GPU placement requires its Nebius tenant for the supply check")
+    quota = f"compute.instance.gpu.{gpu['type'].lower()}"
+    return {
+        "supply": {"tenant": nebius["tenant"], "quotas": [{"name": quota, "units": gpu["count"]}]}
     }
 
 
@@ -806,6 +832,9 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
 
 # -- freeze -----------------------------------------------------------------------------------
 
+TENANT_PATTERN = r"tenant-[a-z0-9]{12,40}"
+MIXED_FLEET_ENV = "SEMA_STAGING_MIXED_FLEET"
+
 INPUT_PATTERNS = {
     "project": r"project-[a-z0-9]{12,40}",
     "region": r"[a-z]+-[a-z]+[0-9]",
@@ -856,10 +885,13 @@ def validate_inputs(nebius):
             "private",
             "worker_path",
             "egress_allowlist",
+            "tenant",
         }
         != expected
     ):
         raise ValueError(f"Nebius inputs must be exactly {sorted(expected)} (and refusing, store)")
+    if "tenant" in nebius and not re.fullmatch(TENANT_PATTERN, str(nebius["tenant"])):
+        raise ValueError("Nebius tenant must be a tenant ID")
     if "private" in nebius and type(nebius["private"]) is not bool:
         raise ValueError("Nebius private must be boolean")
     if nebius.get("private"):
@@ -1008,7 +1040,13 @@ def placement_table(inputs):
     }
     if nebius.get("gpu"):
         gpu_runtime(nebius)
-        return {placement_name(nebius): table[NEBIUS_PROFILE]}
+        gpu = {placement_name(nebius): table[NEBIUS_PROFILE]}
+        # A GPU fleet that also runs the AWS CPU placement (M0 on s5-20261214-0317-8d36 added
+        # it live) must count it, or every app is clamped to the GPU cap and CM-07's
+        # replacement never has room.
+        if os.environ.get(MIXED_FLEET_ENV) == "1":
+            gpu[AWS_PROFILE] = table[AWS_PROFILE]
+        return gpu
     if nebius.get("refusing"):
         table[REFUSING_PROFILE] = {
             "provider": "nebius",

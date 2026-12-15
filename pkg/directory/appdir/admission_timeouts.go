@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -67,6 +68,13 @@ func classifyAdmissionError(ctx context.Context, err error) error {
 		case "57014": // query_canceled by statement_timeout
 			return fmt.Errorf("%w: %w: %w", appcontrol.ErrOverloaded, errAdmissionTimedOut, errAdmissionSlowDatabase)
 		}
+	}
+	// TCP_USER_TIMEOUT and connection/read deadlines can fire before the request
+	// context expires. Treat that missing database reply like a statement timeout,
+	// so the caller gets the same retryable refusal and the breaker counts it.
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("%w: %w: %w: %w", appcontrol.ErrOverloaded, errAdmissionTimedOut, errAdmissionSlowDatabase, err)
 	}
 	return err
 }

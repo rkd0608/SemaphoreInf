@@ -248,6 +248,10 @@ elif role == "gateway":
     require(type(server_timing) is bool, "server timing setting")
     if server_timing:
         command += " --server-timing"
+    admission_mode = settings.get("admission_mode", "go")
+    require(admission_mode in ("go", "function"), "admission mode")
+    if admission_mode == "function":
+        command += " --admission function"
     capacity_wakeups = settings.get("capacity_wakeups", False)
     require(type(capacity_wakeups) is bool, "capacity wakeup setting")
     if capacity_wakeups:
@@ -271,6 +275,10 @@ else:
         "SEMA_ARTIFACT_S3_CREDENTIALS": "instance-role",
         "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
     })
+    # The image mirror authenticates to ECR only with a region (cmd/sema-app/registry_auth.go);
+    # a GPU-only fleet has no EC2 worker settings, so without this every copy got 401 (M0
+    # run s5-20261214-0317-8d36).
+    values.setdefault("SEMA_WORKER_EC2_REGION", environ["REGION"])
     if fleet is None:
         command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
                    f" --max-allocations 2 --instance-hourly-cost-micros {price}")

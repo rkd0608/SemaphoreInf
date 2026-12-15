@@ -1,0 +1,560 @@
+{
+  "date": "2026-12-14",
+  "scope": "D1 locked-table writer inventory, ordinary organization admission; source review plus six real lifecycle-writer concurrency cases, not universal concurrency proof",
+  "writers": [
+    {
+      "path": "pkg/directory/appdir/app_incarnations.go",
+      "function": "openIncarnation",
+      "line": 44,
+      "writes": [
+        "app_registry"
+      ],
+      "lock_order": "caller organization/registry -> issuer keys -> quotas and retirement rows; no later gateway/agent lock",
+      "source_sha256": "a756e6d5800c0569524df28436af3267dee81c49fca92447b88ffc725aa112ce"
+    },
+    {
+      "path": "pkg/directory/appdir/app_incarnations.go",
+      "function": "retireOrgApp",
+      "line": 86,
+      "writes": [
+        "app_org_service_keys",
+        "app_org_session_limits"
+      ],
+      "lock_order": "caller organization/registry -> issuer keys -> quotas and retirement rows; no later gateway/agent lock",
+      "source_sha256": "a756e6d5800c0569524df28436af3267dee81c49fca92447b88ffc725aa112ce"
+    },
+    {
+      "path": "pkg/directory/appdir/deployments.go",
+      "function": "promoteOrgDeploymentTx",
+      "line": 422,
+      "writes": [
+        "app_registry"
+      ],
+      "lock_order": "orgTx organization UPDATE -> registry UPDATE -> revision/candidate replicas -> registry write",
+      "source_sha256": "ba458b39602a205a28f7ce112acbe5c5896ec6bd44d01680045b02e6483199ea"
+    },
+    {
+      "path": "pkg/directory/appdir/diagnostics.go",
+      "function": "recordRecycleFailure",
+      "line": 69,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "caller inTx agent KEY SHARE -> owned replica UPDATE -> diagnostics",
+      "source_sha256": "37431b0bca86412b79e1a96493b3f80d50c7fac58f92527acfbbcf0580aafc5d"
+    },
+    {
+      "path": "pkg/directory/appdir/gateway_probe.go",
+      "function": "recordGatewayPath",
+      "line": 211,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "inTx gateway KEY SHARE -> replica UPDATE",
+      "source_sha256": "1a4d8fab9b29bfbd2298e640a28f796b85c9ad8f869af5c68219eacb587e2ee9"
+    },
+    {
+      "path": "pkg/directory/appdir/host_assignment_lifecycle.go",
+      "function": "RequestHostAssignmentRelease",
+      "line": 74,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "controller/host member -> host row -> assignment/allocation -> replicas; release confirmation settles sessions then replicas",
+      "source_sha256": "8d7dbe4b7e7320c8a71d459fbde47cdfc7cf23740700758b1d0f84a0cf97329c"
+    },
+    {
+      "path": "pkg/directory/appdir/host_assignment_lifecycle.go",
+      "function": "ConfirmHostAssignmentReleased",
+      "line": 137,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "controller/host member -> host row -> assignment/allocation -> replicas; release confirmation settles sessions then replicas",
+      "source_sha256": "8d7dbe4b7e7320c8a71d459fbde47cdfc7cf23740700758b1d0f84a0cf97329c"
+    },
+    {
+      "path": "pkg/directory/appdir/host_commands.go",
+      "function": "RenewHost",
+      "line": 176,
+      "writes": [
+        "app_members"
+      ],
+      "lock_order": "host member KEY SHARE -> host SHARE -> same member non-key lease UPDATE",
+      "source_sha256": "8e4f06c6599e9e232e4f4b96e521fe0c949771e8d30a08399c979353483b1725"
+    },
+    {
+      "path": "pkg/directory/appdir/local_rollouts.go",
+      "function": "ClaimSlot",
+      "line": 53,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> registry UPDATE/SHARE for claim/retirement -> replica; stop settles sessions then replica; reaped updates replica only",
+      "source_sha256": "bd552d03eb60a002c26657cd7a3cd3cfdddfaa88920cdc510dd66a19df1782a4"
+    },
+    {
+      "path": "pkg/directory/appdir/local_rollouts.go",
+      "function": "BeginRetirement",
+      "line": 154,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> registry UPDATE/SHARE for claim/retirement -> replica; stop settles sessions then replica; reaped updates replica only",
+      "source_sha256": "bd552d03eb60a002c26657cd7a3cd3cfdddfaa88920cdc510dd66a19df1782a4"
+    },
+    {
+      "path": "pkg/directory/appdir/local_rollouts.go",
+      "function": "ConfirmStopped",
+      "line": 176,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> registry UPDATE/SHARE for claim/retirement -> replica; stop settles sessions then replica; reaped updates replica only",
+      "source_sha256": "bd552d03eb60a002c26657cd7a3cd3cfdddfaa88920cdc510dd66a19df1782a4"
+    },
+    {
+      "path": "pkg/directory/appdir/local_rollouts.go",
+      "function": "ConfirmReaped",
+      "line": 191,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> registry UPDATE/SHARE for claim/retirement -> replica; stop settles sessions then replica; reaped updates replica only",
+      "source_sha256": "bd552d03eb60a002c26657cd7a3cd3cfdddfaa88920cdc510dd66a19df1782a4"
+    },
+    {
+      "path": "pkg/directory/appdir/org_app_delete.go",
+      "function": "finalizeOrgAppDelete",
+      "line": 132,
+      "writes": [
+        "app_registry"
+      ],
+      "lock_order": "organization SHARE (materialized locked_orgs in reconciler; orgTx for API) -> registry UPDATE -> issuer/quotas -> audit FK",
+      "source_sha256": "7236e49c8ab3433ad5127c31a258185a49be5dcf2ab57385aed1c5a7a3cdd486"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_archive.go",
+      "function": "ArchiveOrganization",
+      "line": 68,
+      "writes": [
+        "app_organizations"
+      ],
+      "lock_order": "organization UPDATE -> ordered registry UPDATE -> issuer/quotas -> organization/audit; reconciler locks organization first",
+      "source_sha256": "245dc75203c50d362c0c43944b59d03fe2a6e29dd596470b755a65074df52a04"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_archive.go",
+      "function": "finalizeOrgArchive",
+      "line": 114,
+      "writes": [
+        "app_organizations",
+        "app_registry"
+      ],
+      "lock_order": "organization UPDATE -> ordered registry UPDATE -> issuer/quotas -> organization/audit; reconciler locks organization first",
+      "source_sha256": "245dc75203c50d362c0c43944b59d03fe2a6e29dd596470b755a65074df52a04"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_keys.go",
+      "function": "insertOrgServiceKey",
+      "line": 60,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "caller orgTx organization UPDATE -> service keys UPDATE/INSERT -> audit; no later replica/member locks",
+      "source_sha256": "b85fa1039ff17f83bdb102f826f3bad34a14592906cfbc0544cb3b1c51117fbb"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_keys.go",
+      "function": "RotateOrgServiceKey",
+      "line": 136,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "caller orgTx organization UPDATE -> service keys UPDATE/INSERT -> audit; no later replica/member locks",
+      "source_sha256": "b85fa1039ff17f83bdb102f826f3bad34a14592906cfbc0544cb3b1c51117fbb"
+    },
+    {
+      "path": "pkg/directory/appdir/organization_keys.go",
+      "function": "revokeOrgServiceKey",
+      "line": 197,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "caller orgTx organization UPDATE -> service keys UPDATE/INSERT -> audit; no later replica/member locks",
+      "source_sha256": "b85fa1039ff17f83bdb102f826f3bad34a14592906cfbc0544cb3b1c51117fbb"
+    },
+    {
+      "path": "pkg/directory/appdir/organizations.go",
+      "function": "orgTx",
+      "line": 132,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "identity lookup -> organization SHARE/UPDATE -> operation -> service-key usage write; creation inserts new org",
+      "source_sha256": "ae5810b819b8fb86b89b3d79e73a1d620b4d63dcd7fb8d2859957bdffb9164f2"
+    },
+    {
+      "path": "pkg/directory/appdir/organizations.go",
+      "function": "createOrganization",
+      "line": 251,
+      "writes": [
+        "app_organizations"
+      ],
+      "lock_order": "identity lookup -> organization SHARE/UPDATE -> operation -> service-key usage write; creation inserts new org",
+      "source_sha256": "ae5810b819b8fb86b89b3d79e73a1d620b4d63dcd7fb8d2859957bdffb9164f2"
+    },
+    {
+      "path": "pkg/directory/appdir/organizations.go",
+      "function": "RenameOrganization",
+      "line": 320,
+      "writes": [
+        "app_organizations"
+      ],
+      "lock_order": "identity lookup -> organization SHARE/UPDATE -> operation -> service-key usage write; creation inserts new org",
+      "source_sha256": "ae5810b819b8fb86b89b3d79e73a1d620b4d63dcd7fb8d2859957bdffb9164f2"
+    },
+    {
+      "path": "pkg/directory/appdir/registry.go",
+      "function": "deployAppTx",
+      "line": 113,
+      "writes": [
+        "app_registry"
+      ],
+      "lock_order": "legacy registry INSERT/UPDATE or standalone DELETE-state UPDATE; no later organization/member row lock",
+      "source_sha256": "859c25a62e3670a6098de7f934e3cc445097b10862c49d22a31e42889fdc4c93"
+    },
+    {
+      "path": "pkg/directory/appdir/registry.go",
+      "function": "DeleteApp",
+      "line": 165,
+      "writes": [
+        "app_registry"
+      ],
+      "lock_order": "legacy registry INSERT/UPDATE or standalone DELETE-state UPDATE; no later organization/member row lock",
+      "source_sha256": "859c25a62e3670a6098de7f934e3cc445097b10862c49d22a31e42889fdc4c93"
+    },
+    {
+      "path": "pkg/directory/appdir/replicas.go",
+      "function": "AddReplica",
+      "line": 23,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> optional registry UPDATE SKIP LOCKED for legacy claim -> replica INSERT/UPDATE",
+      "source_sha256": "e706d0c9d087f474a864858a2e072be6dd457f4d024bf122224b7fae47ff879e"
+    },
+    {
+      "path": "pkg/directory/appdir/replicas.go",
+      "function": "Transition",
+      "line": 39,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> optional registry UPDATE SKIP LOCKED for legacy claim -> replica INSERT/UPDATE",
+      "source_sha256": "e706d0c9d087f474a864858a2e072be6dd457f4d024bf122224b7fae47ff879e"
+    },
+    {
+      "path": "pkg/directory/appdir/replicas.go",
+      "function": "ClaimReplica",
+      "line": 116,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> optional registry UPDATE SKIP LOCKED for legacy claim -> replica INSERT/UPDATE",
+      "source_sha256": "e706d0c9d087f474a864858a2e072be6dd457f4d024bf122224b7fae47ff879e"
+    },
+    {
+      "path": "pkg/directory/appdir/reroute.go",
+      "function": "markReplicaSuspect",
+      "line": 73,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "gateway KEY SHARE -> session UPDATE for reroute -> replica UPDATE and agent SHARE SKIP LOCKED; suspect only replica UPDATE",
+      "source_sha256": "b12df6a8a40870472e41c46863e2c4544002ec80c1d9a606c14da4f01979e29d"
+    },
+    {
+      "path": "pkg/directory/appdir/reroute.go",
+      "function": "reroute",
+      "line": 94,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "gateway KEY SHARE -> session UPDATE for reroute -> replica UPDATE and agent SHARE SKIP LOCKED; suspect only replica UPDATE",
+      "source_sha256": "b12df6a8a40870472e41c46863e2c4544002ec80c1d9a606c14da4f01979e29d"
+    },
+    {
+      "path": "pkg/directory/appdir/running_image.go",
+      "function": "RecordRunningImage",
+      "line": 27,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> owned replica UPDATE",
+      "source_sha256": "52cf2a221d9ca05fce4ee1162c77f79a2e8b5f1bad4a0518a25fa4b3dafebc49"
+    },
+    {
+      "path": "pkg/directory/appdir/scaler.go",
+      "function": "retireAgentIfEmpty",
+      "line": 415,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "controller KEY SHARE -> replicas UPDATE (idle pick SKIP LOCKED); no later org/grant/agent lock",
+      "source_sha256": "d338e59aee72ec7b4c0e10f6f8684ad0b38cb29afe8ae516dbc7933127082c9d"
+    },
+    {
+      "path": "pkg/directory/appdir/scaler.go",
+      "function": "retireIdle",
+      "line": 454,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "controller KEY SHARE -> replicas UPDATE (idle pick SKIP LOCKED); no later org/grant/agent lock",
+      "source_sha256": "d338e59aee72ec7b4c0e10f6f8684ad0b38cb29afe8ae516dbc7933127082c9d"
+    },
+    {
+      "path": "pkg/directory/appdir/scaler_prepared.go",
+      "function": "retireIdleRevision",
+      "line": 284,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "controller KEY SHARE -> eligible idle replica UPDATE SKIP LOCKED",
+      "source_sha256": "666a3a5cfe7ab7c311509ea5d003c6d48dd4c2192f54273aed6f1ba1574dab67"
+    },
+    {
+      "path": "pkg/directory/appdir/session_grants.go",
+      "function": "UpdateOrgAdmissionLimits",
+      "line": 40,
+      "writes": [
+        "app_org_session_limits"
+      ],
+      "lock_order": "policy: organization UPDATE -> org/app limits UPDATE; mint: orgTx organization SHARE -> grant INSERT -> service-key usage write",
+      "source_sha256": "f79a032592a727d39da61ac02b8c40a481db48b818584081c2b450d487acd814"
+    },
+    {
+      "path": "pkg/directory/appdir/session_grants.go",
+      "function": "IssueSessionGrant",
+      "line": 110,
+      "writes": [
+        "app_session_grants"
+      ],
+      "lock_order": "policy: organization UPDATE -> org/app limits UPDATE; mint: orgTx organization SHARE -> grant INSERT -> service-key usage write",
+      "source_sha256": "f79a032592a727d39da61ac02b8c40a481db48b818584081c2b450d487acd814"
+    },
+    {
+      "path": "pkg/directory/appdir/sessions.go",
+      "function": "releaseAttachment",
+      "line": 206,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "gateway KEY SHARE -> existing session UPDATE -> replica UPDATE; new admission uses pipeline/function separately",
+      "source_sha256": "9ccb0f366784e18a068fae62d82d9385bd40ecf64877c203d506adb9cc037f2e"
+    },
+    {
+      "path": "pkg/directory/appdir/settle.go",
+      "function": "settleGatewaySessions",
+      "line": 14,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "join/leave caller member UPDATE -> sessions UPDATE -> replicas UPDATE; sweep has no initial member lock and only settles expired/old epochs",
+      "source_sha256": "d658395334cd236771ceeedc1623d46d2567c8ce489a82aed88c8ac512f0b010"
+    },
+    {
+      "path": "pkg/directory/appdir/settle.go",
+      "function": "settleAgentReplicas",
+      "line": 57,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "join/leave caller member UPDATE -> sessions UPDATE -> replicas UPDATE; sweep has no initial member lock and only settles expired/old epochs",
+      "source_sha256": "d658395334cd236771ceeedc1623d46d2567c8ce489a82aed88c8ac512f0b010"
+    },
+    {
+      "path": "pkg/directory/appdir/start_timings.go",
+      "function": "recordRecyclePhase",
+      "line": 245,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "caller agent KEY SHARE -> owned replica UPDATE -> timeline trigger",
+      "source_sha256": "81bb61f9518ffb3b0838419333eb379ea741a27413694d1fea0464cbc727dcb8"
+    },
+    {
+      "path": "pkg/directory/appdir/startup_reports.go",
+      "function": "RecordStartupPhase",
+      "line": 36,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> owned replica UPDATE -> report/timeline",
+      "source_sha256": "d57425328bf22efad70f9b1721efa2673eb84ed2bac646b46c5c7a74f9544b25"
+    },
+    {
+      "path": "pkg/directory/appdir/startup_reports.go",
+      "function": "RecordStartupFailure",
+      "line": 48,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "agent KEY SHARE -> owned replica UPDATE -> report/timeline",
+      "source_sha256": "d57425328bf22efad70f9b1721efa2673eb84ed2bac646b46c5c7a74f9544b25"
+    },
+    {
+      "path": "pkg/directory/appdir/store.go",
+      "function": "joinTx",
+      "line": 215,
+      "writes": [
+        "app_members"
+      ],
+      "lock_order": "join/leave member UPDATE -> sessions/replicas settlement -> member write; Renew single non-key member UPDATE compatible with KEY SHARE",
+      "source_sha256": "8581451d0019d61ce011dcbd5f85257e032e5e14158ed35d6b5e7a7fc4722056"
+    },
+    {
+      "path": "pkg/directory/appdir/store.go",
+      "function": "Renew",
+      "line": 250,
+      "writes": [
+        "app_members"
+      ],
+      "lock_order": "join/leave member UPDATE -> sessions/replicas settlement -> member write; Renew single non-key member UPDATE compatible with KEY SHARE",
+      "source_sha256": "8581451d0019d61ce011dcbd5f85257e032e5e14158ed35d6b5e7a7fc4722056"
+    },
+    {
+      "path": "pkg/directory/appdir/store.go",
+      "function": "Leave",
+      "line": 294,
+      "writes": [
+        "app_members"
+      ],
+      "lock_order": "join/leave member UPDATE -> sessions/replicas settlement -> member write; Renew single non-key member UPDATE compatible with KEY SHARE",
+      "source_sha256": "8581451d0019d61ce011dcbd5f85257e032e5e14158ed35d6b5e7a7fc4722056"
+    },
+    {
+      "path": "pkg/directory/appdir/try_app_keys.go",
+      "function": "issueTryAppKey",
+      "line": 25,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "orgTx organization UPDATE -> service key INSERT/UPDATE -> audit",
+      "source_sha256": "40568a8d21ca61c32403bac824a619f42188480c36651c5a8d4bd9ce59a0bf8f"
+    },
+    {
+      "path": "pkg/directory/appdir/try_app_keys.go",
+      "function": "revokeOwnTryKey",
+      "line": 51,
+      "writes": [
+        "app_org_service_keys"
+      ],
+      "lock_order": "orgTx organization UPDATE -> service key INSERT/UPDATE -> audit",
+      "source_sha256": "40568a8d21ca61c32403bac824a619f42188480c36651c5a8d4bd9ce59a0bf8f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "function": "RecordStartupPhase",
+      "line": 35,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "promoted Store.inTx agent KEY SHARE -> owned replica UPDATE; stop settles sessions then replica; no later org/grant/member lock",
+      "source_sha256": "76f5adb4912959b0af62da0339a25d6a268bccf13aabfbe761e6475c3a46cf7f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "function": "RecordStartupFailure",
+      "line": 50,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "promoted Store.inTx agent KEY SHARE -> owned replica UPDATE; stop settles sessions then replica; no later org/grant/member lock",
+      "source_sha256": "76f5adb4912959b0af62da0339a25d6a268bccf13aabfbe761e6475c3a46cf7f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "function": "BeginRetirement",
+      "line": 81,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "promoted Store.inTx agent KEY SHARE -> owned replica UPDATE; stop settles sessions then replica; no later org/grant/member lock",
+      "source_sha256": "76f5adb4912959b0af62da0339a25d6a268bccf13aabfbe761e6475c3a46cf7f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "function": "ConfirmStopped",
+      "line": 103,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "promoted Store.inTx agent KEY SHARE -> owned replica UPDATE; stop settles sessions then replica; no later org/grant/member lock",
+      "source_sha256": "76f5adb4912959b0af62da0339a25d6a268bccf13aabfbe761e6475c3a46cf7f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_lifecycle.go",
+      "function": "ConfirmReaped",
+      "line": 118,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "promoted Store.inTx agent KEY SHARE -> owned replica UPDATE; stop settles sessions then replica; no later org/grant/member lock",
+      "source_sha256": "76f5adb4912959b0af62da0339a25d6a268bccf13aabfbe761e6475c3a46cf7f"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_readiness.go",
+      "function": "ClaimSlot",
+      "line": 158,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "allocationTx organization SHARE -> allocation -> agent KEY SHARE -> enrollment SHARE -> replica INSERT",
+      "source_sha256": "214379c905f1540adae39df95fa5e91c962d3881ce269b6e86539ae86aae624b"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_release.go",
+      "function": "RequestPreparedWorkerRelease",
+      "line": 19,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "organization SHARE -> allocation UPDATE -> replicas UPDATE -> audit FK",
+      "source_sha256": "c4eb45b8d709febfb050ea54bf5ac2ec7814f83eefe7416dea217f8009dfa2cf"
+    },
+    {
+      "path": "pkg/directory/appdir/worker_replace.go",
+      "function": "drainWorker",
+      "line": 49,
+      "writes": [
+        "app_replicas"
+      ],
+      "lock_order": "caller orgTx organization UPDATE -> allocation UPDATE -> replicas UPDATE -> audit FK",
+      "source_sha256": "5d7d0c50caf9e7d4f5a5903a3e7138705097a55734ce526d787da1fa83519f53"
+    }
+  ],
+  "additional_sql": [
+    {
+      "path": "pkg/directory/appdir/admit_pipeline.go",
+      "order": "gateway KEY SHARE -> organization SHARE -> registry SHARE -> grant UPDATE/issuer SHARE -> org/app quota UPDATE in lexical app order -> replica UPDATE / agent SHARE SKIP LOCKED -> session/grant writes"
+    },
+    {
+      "path": "infra/migrations/0097_function_admission.sql",
+      "order": "same as Go pipeline; VOLATILE quota locks/counts split; nonblocking agent fences; rollback scope for postwrite failures"
+    }
+  ],
+  "finding": "Deletion reconciliation previously took registry before implicit organization audit FK. Changed to materialized organization SHARE SKIP LOCKED before registry UPDATE; added real PG locked-organization regression.",
+  "reasoning": [
+    "Control policy/revoke/promotion take organization first, so they serialize before the grant/replica portion of admission.",
+    "Admission agent fence locks are SKIP LOCKED, so an agent rejoin holding its member cannot wait behind a blocking reverse agent acquisition.",
+    "Existing-session release/settlement locks a session before its replica; fresh admission only inserts its own new session, not a row being released.",
+    "Sweeps settle only expired or superseded authorities. Admission rechecks member/agent lease after speculative writes and rolls back a stale fence.",
+    "Replica-only reporting/retirement writers do not acquire organization/grant/member locks afterward. Auxiliary host/allocation rows are outside the selected ordinary function lock set."
+  ],
+  "limits": [
+    "Not proof that arbitrary future SQL follows this order.",
+    "D4 notifications, timeline/outbox triggers and FK writes remain in the same transaction; full suite regression and failover/storm gates still required."
+  ]
+}

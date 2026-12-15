@@ -3,11 +3,31 @@ package appdir
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
+
+func TestAdmissionNetworkTimeoutIsRetryable(t *testing.T) {
+	timeout := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ETIMEDOUT}
+	err := classifyAdmissionError(context.Background(), fmt.Errorf("database reply: %w", timeout))
+	if !errors.Is(err, appcontrol.ErrOverloaded) || !errors.Is(err, errAdmissionTimedOut) || !errors.Is(err, errAdmissionSlowDatabase) || !errors.Is(err, timeout) || !databaseFailure(err) {
+		t.Fatalf("network timeout lost retry/breaker/cause classification: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := classifyAdmissionError(ctx, timeout); got != timeout {
+		t.Fatalf("cancelled request reclassified: %v", got)
+	}
+	other := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+	if got := classifyAdmissionError(context.Background(), other); got != other {
+		t.Fatalf("non-timeout reclassified: %v", got)
+	}
+}
 
 // Plan 25 F1 on the Go path (D2): another transaction holds a row every admission reads. The
 // admission must come back fast with the typed retryable refusal, not wait behind the lock, and

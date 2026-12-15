@@ -30,8 +30,13 @@ print(json.dumps({"reused": True, "revision": job["revision"],
     SEMA_ARTIFACT_JOB_TOKEN=$(printf '%s' "$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')
     export SEMA_ARTIFACT_JOB_TOKEN
     unset job
-    install -d -m 0700 /run/semaphore-service/prepare
-    exec /opt/semaphore/sema-app prepare-artifacts --job "$id" --artifact-root /run/semaphore-service/prepare
+    # Weights are disk scratch, not credentials: /run is a small RAM-backed filesystem.
+    # The CLI serializes, reaps abandoned scratch and removes this job on every outcome.
+    install -d -m 0700 /var/lib/semaphore/preparation
+    case "$(findmnt -n -o FSTYPE -T /var/lib/semaphore/preparation)" in
+      tmpfs|ramfs|'') echo 'artifact preparation requires disk-backed scratch' >&2; exit 2 ;;
+    esac
+    exec /opt/semaphore/sema-app prepare-artifacts --job "$id" --preparation-scratch /var/lib/semaphore/preparation
     ;;
   enroll)
     safe "$2"; safe "$3"

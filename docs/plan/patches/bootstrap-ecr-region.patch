@@ -1,0 +1,28 @@
+diff --git a/infra/staging/service-bootstrap.sh b/infra/staging/service-bootstrap.sh
+index 143979f..9304302 100644
+--- a/infra/staging/service-bootstrap.sh
++++ b/infra/staging/service-bootstrap.sh
+@@ -271,6 +271,10 @@ else:
+         "SEMA_ARTIFACT_S3_CREDENTIALS": "instance-role",
+         "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
+     })
++    # The image mirror authenticates to ECR only with a region (cmd/sema-app/registry_auth.go);
++    # a GPU-only fleet has no EC2 worker settings, so without this every copy got 401 (M0
++    # run s5-20261214-0317-8d36).
++    values.setdefault("SEMA_WORKER_EC2_REGION", environ["REGION"])
+     if fleet is None:
+         command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
+                    f" --max-allocations 2 --instance-hourly-cost-micros {price}")
+diff --git a/infra/validation/tests/test_staging_bootstrap_fleet.py b/infra/validation/tests/test_staging_bootstrap_fleet.py
+index f5bfb47..2d4e762 100644
+--- a/infra/validation/tests/test_staging_bootstrap_fleet.py
++++ b/infra/validation/tests/test_staging_bootstrap_fleet.py
+@@ -257,6 +257,8 @@ def test_the_gpu_fleets_catalog_is_admitted(tmp_path):
+     unit = (root / "sema-stage.service").read_text()
+     assert "--provider-profile nebius-l40s" in unit
+     assert "SEMA_WORKER_EC2_AMI" not in env_file(root)
++    # The image mirror needs the region to authenticate to ECR (M0 401 on every copy).
++    assert env_file(root)["SEMA_WORKER_EC2_REGION"]
+ 
+ 
+ def test_only_a_benchmark_gateway_reports_server_timing(tmp_path):

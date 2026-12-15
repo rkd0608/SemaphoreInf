@@ -113,6 +113,10 @@ run "public_edge_private_control_and_database" {
   command = apply
 
   assert {
+    condition     = one(aws_instance.service["api"].root_block_device).volume_size == 80 && one(aws_instance.service["api"].root_block_device).encrypted && one(aws_instance.service["api"].root_block_device).delete_on_termination
+    error_message = "Artifact verification needs disk capacity for a maximum bundle and private, disposable encrypted storage."
+  }
+  assert {
     condition     = !aws_lb.api["public"].internal && aws_lb.api["internal"].internal && aws_route53_record.api["public"].zone_id == var.public_zone_id && aws_route53_record.api["internal"].zone_id == aws_route53_zone.api_private.zone_id
     error_message = "The API hostname uses split DNS and distinct public and private load balancers."
   }
@@ -277,8 +281,8 @@ run "fleet_worker_lifecycle_is_scoped_to_run_clusters" {
 
   assert {
     condition = alltrue([
-      jsondecode(aws_iam_role_policy.controller.policy).Statement[1].Condition.StringLike["aws:RequestTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"],
-      jsondecode(aws_iam_role_policy.controller.policy).Statement[4].Condition.StringLike["ec2:ResourceTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"],
+      one([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : try(statement.Condition.StringLike["aws:RequestTag/semaphore:cluster"], null) if statement.Action == "ec2:RunInstances" && can(statement.Condition.StringLike["aws:RequestTag/semaphore:cluster"])]) == [var.run_id, "${var.run_id}-*"],
+      one([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : try(statement.Condition.StringLike["ec2:ResourceTag/semaphore:cluster"], null) if contains(try(tolist(statement.Action), [statement.Action]), "ec2:TerminateInstances") && can(statement.Condition.StringLike["ec2:ResourceTag/semaphore:cluster"])]) == [var.run_id, "${var.run_id}-*"],
       jsondecode(aws_iam_role_policy.api.policy).Statement[3].Condition.StringLike["ssm:resourceTag/semaphore:cluster"] == [var.run_id, "${var.run_id}-*"]
     ])
     error_message = "Launch, cleanup and SSM enrollment must cover only this run and its placement clusters."

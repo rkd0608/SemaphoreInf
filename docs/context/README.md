@@ -1,4 +1,31 @@
+**Customer-win focus, December14:** the user accepted [one measured economics/performance slice](../plan/customer-win-20261214.md)
+and explicitly included Reality Quest. The controlled component comparison reuses Plan33 E0b;
+Reality Quest needs its actual model-service footprint and useful application response verified.
+Finish selected existing admission checks; defer further architecture until a measured bottleneck
+or selected-path requirement justifies it. Newer engine R2 overload survival remains a20req/s
+qualified capacity/tie, with no credited through-Semafore win or new paid authorization.
+
+**Warm-host Linux path, December14:** the [two-allocation CPU rehearsal](../verification/warm-host-linux-20261214.md)
+passes the real API/client/manager/runtime path with effective cgroups, mTLS echo, stable host
+authority and confirmed cleanup. It found and fixed the missing shared-agent factory callback.
+Host identity remains a fixture; provider/GPU, payload isolation and A/B economics remain open.
+
 # Shared project memory
+
+**Cold-start ordering, December14:** the user brought the bounded same-org warm-host comparison
+forward into [Plan31 M3](../plan/31-scale-and-robustness.md#early-warm-host-comparison-user-decision-december14),
+before the snapshot verdict. Host/assignment/manager foundations have local proof; provider
+host-enrollment wiring and real Linux/GPU acceptance remain open. The comparison separates
+host reuse from weight-cache reuse and does not enable broad M4 sharing or authorize paid work.
+
+**Latest admission continuation, December 14:** [opt-in central SQL admission, attempt timing
+and bounded gateway recovery](../verification/post-m0-admission-20261214.md). The measured local
+path uses one warm directory round trip; Go remains default and hosted promotion is open.
+
+**Latest December 14 evidence:** [Plan31 M0 campaign](../verification/m0-campaign-20261214.md)
+and [post-M0 local remediation](../verification/post-m0-remediation-20261214.md) supersede older
+unmeasured/blocked summaries for the tested paths. M0 stacks are torn down; voice deployment,
+central admission latency and hosted recovery qualification remain open.
 
 **Shared-host execution continuation, 2026-12-12 ET.** Authenticated management/child identities,
 warm placement, bounded allocation execution and host-loss fencing now have local source/checks.

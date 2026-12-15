@@ -1,0 +1,19 @@
+diff --git a/cmd/sema-app/durable.go b/cmd/sema-app/durable.go
+index d59591c..2dea34f 100644
+--- a/cmd/sema-app/durable.go
++++ b/cmd/sema-app/durable.go
+@@ -632,7 +632,13 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
+ 			fleet, err = appdir.NewFleet(placements)
+ 		}
+ 		if err == nil {
+-			slog.Info("fleet controller joined", "placements", len(placements), "clusters", clusters)
++			// Each placement's allocator is its own directory member; its epoch proves a restart
++			// rejoined rather than resumed (the single-cluster join line already carries it).
++			epochs := make([]int64, len(placements))
++			for i, pl := range placements {
++				epochs[i] = int64(pl.Allocator.Member().Epoch)
++			}
++			slog.Info("fleet controller joined", "placements", len(placements), "clusters", clusters, "epochs", epochs)
+ 			err = appdir.RunFleet(ctx, fleet, appdir.ScalerConfig{
+ 				Tick: time.Second, IdleAfter: timing.idleAfter, RetireCooldown: timing.retireCooldown,
+ 				ProvisionGrace: workerProvisionGrace(providers[0], timing.provisionGrace), Metrics: metrics,

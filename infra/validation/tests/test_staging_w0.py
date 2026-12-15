@@ -603,6 +603,83 @@ def test_w0_keeps_a_snapshot_that_rds_still_reports(frozen):
     assert runner.snapshot_checks == staging_w0.SNAPSHOT_CHECKS
 
 
+@pytest.mark.parametrize(
+    "state,date,classified",
+    [
+        ("PendingDeletion", "2026-12-21T00:00:00Z", True),
+        ("PendingDeletion", None, False),
+        ("Enabled", None, False),
+        ("PendingReplicaDeletion", None, False),
+    ],
+)
+def test_scheduled_key_classification_requires_owning_state(
+    frozen, monkeypatch, state, date, classified
+):
+    runner = SimulatedRun(*frozen)
+    arn = "arn:aws:kms:eu-north-1:123456789012:key/test-key"
+    entries = [{"ResourceARN": arn}, {"ResourceARN": "arn:aws:s3:::still-present"}]
+    listings = {"tagged": list(entries)}
+    calls = []
+
+    def describe(*args):
+        calls.append(args)
+        return json.dumps({"KeyMetadata": {"KeyState": state, "DeletionDate": date}})
+
+    monkeypatch.setattr(runner, "aws", describe)
+    pending = runner.verify_pending_key_deletions(listings)
+    assert calls == [("kms", "describe-key", "--key-id", arn)]
+    assert bool(pending) is classified
+    assert listings["tagged"] == (entries[1:] if classified else entries)
+    if classified:
+        assert pending == [{"arn": arn, "state": state, "deletion_date": date}]
+
+
+def test_scheduled_key_readback_failure_stays_uncertain(frozen, monkeypatch):
+    runner = SimulatedRun(*frozen)
+    entries = [{"ResourceARN": "arn:aws:kms:eu-north-1:123456789012:key/test-key"}]
+    listings = {"tagged": entries.copy()}
+
+    def denied(*args):
+        raise RuntimeError("AccessDenied")
+
+    monkeypatch.setattr(runner, "aws", denied)
+    with pytest.raises(RuntimeError, match="AccessDenied"):
+        runner.verify_pending_key_deletions(listings)
+    assert listings["tagged"] == entries
+
+
+def test_scheduled_key_cleanup_is_verified_without_claiming_empty(frozen, monkeypatch):
+    runner = SimulatedRun(*frozen)
+    original = runner.aws
+    arn = "arn:aws:kms:eu-north-1:123456789012:key/test-key"
+
+    def aws(*args, **kwargs):
+        if args[:2] == ("kms", "describe-key"):
+            return json.dumps(
+                {
+                    "KeyMetadata": {
+                        "KeyState": "PendingDeletion",
+                        "DeletionDate": "2026-12-21T00:00:00Z",
+                    }
+                }
+            )
+        result = original(*args, **kwargs)
+        if args[:2] == ("resourcegroupstaggingapi", "get-resources"):
+            value = json.loads(result)
+            value["ResourceTagMappingList"].append({"ResourceARN": arn})
+            return json.dumps(value)
+        return result
+
+    monkeypatch.setattr(runner, "aws", aws)
+    report = runner.execute()
+    assert report["status"] == "pass", report
+    assert report["teardown"]["verified_cleanup"] is True
+    assert report["teardown"]["verified_empty"] is False
+    assert report["teardown"]["pending_key_deletions"] == [
+        {"arn": arn, "state": "PendingDeletion", "deletion_date": "2026-12-21T00:00:00Z"}
+    ]
+
+
 def test_w0_waits_for_rds_to_finish_deleting_its_automatic_snapshot(frozen):
     # AWS removes a deleted database's automatic snapshot minutes later (2026-11-21 runs).
     runner = SimulatedRun(*frozen, fail="snapshot-being-deleted")
@@ -709,6 +786,26 @@ def test_w0_freezes_only_read_resolved_correct_account_inputs(frozen, budget, se
     assert settled["inputs"]["terraform"]["builder_instance_type"] == "t3.small"
     assert "budget" not in settled and settled["plan_sha256"] == plan_digest(settled)
     assert "console_hostname" not in settled["inputs"]["terraform"]
+    function_plan = freeze(
+        {**config, "admission_mode": "function"},
+        assets,
+        subject="auth0|fixture",
+        operator_cidr="192.0.2.1/32",
+        cloud=ReadOnly(),
+        standard_vcpus=budget,
+    )
+    assert function_plan["inputs"]["admission_mode"] == "function"
+    assert function_plan["plan_sha256"] != settled["plan_sha256"]
+    with pytest.raises(ValueError, match="admission_mode"):
+        freeze(
+            {**config, "admission_mode": True},
+            assets,
+            subject="auth0|fixture",
+            operator_cidr="192.0.2.1/32",
+            cloud=ReadOnly(),
+            standard_vcpus=budget,
+        )
+
     split = freeze(
         {**config, "console_hostname": "console.example.test"},
         assets,
@@ -1214,3 +1311,65 @@ def test_m0_freeze_requires_the_suite_before_cloud_reads():
             operator_cidr="unused",
             cloud=None,
         )
+
+
+def test_a_fleet_placement_cluster_belongs_to_its_run():
+    """M0 worker-kill: fleet workers are tagged "<run>-<placement>", not the bare run id."""
+    from staging_w0 import worker_cluster_of_run
+
+    def node(cluster):
+        return {"Tags": [{"Key": "semaphore:cluster", "Value": cluster}]}
+
+    run = "s5-20261214-0317-8d36"
+    assert worker_cluster_of_run(node(run), run)
+    assert worker_cluster_of_run(node(run + "-aws-cpu"), run)
+    assert worker_cluster_of_run(node(run + "-nebius-h100"), run)
+    assert not worker_cluster_of_run(node("s5-20261214-0317-8d3"), run)
+    assert not worker_cluster_of_run(node(run + "x-aws-cpu"), run)
+    assert not worker_cluster_of_run({"Tags": []}, run)
+
+
+def test_an_operator_reply_past_the_ssm_cap_comes_back_whole():
+    """M0 controller-restart: a kept stack's ledger outgrew SSM's 24,000-character inline cap."""
+    import base64
+    import gzip
+    import shlex
+    import subprocess as sp
+
+    from staging_w0 import SSM_INLINE_OUTPUT_CAP, decode_packed, packed_command
+
+    ledger = json.dumps({"data": [{"id": f"alloc-{i}", "state": "released"} for i in range(2000)]})
+    assert len(ledger) > SSM_INLINE_OUTPUT_CAP
+    host = sp.run(
+        packed_command(f"printf %s {shlex.quote(ledger)}"),
+        shell=True,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert len(host) < SSM_INLINE_OUTPUT_CAP
+    assert json.loads(decode_packed(host)) == json.loads(ledger)
+    assert decode_packed(base64.b64encode(gzip.compress(b"")).decode()) == ""
+
+
+def test_a_cut_or_failed_operator_reply_is_refused_by_name():
+    import base64
+    import gzip
+
+    import pytest
+    from staging_w0 import SSM_INLINE_OUTPUT_CAP, decode_packed
+
+    whole = base64.b64encode(gzip.compress(b'{"data":[1,2,3]}' * 50)).decode()
+    with pytest.raises(RuntimeError, match="complete packed payload"):
+        decode_packed(whole[: len(whole) // 2])
+    with pytest.raises(RuntimeError, match="SSM output cap"):
+        decode_packed("A" * SSM_INLINE_OUTPUT_CAP)
+
+
+def test_a_failing_operator_command_fails_its_packed_pipeline():
+    import subprocess as sp
+
+    from staging_w0 import packed_command
+
+    command = packed_command("false")
+    assert sp.run(command, shell=True, capture_output=True).returncode != 0

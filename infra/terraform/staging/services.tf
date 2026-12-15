@@ -85,6 +85,9 @@ resource "aws_instance" "service" {
     encrypted             = true
     delete_on_termination = true
     volume_type           = "gp3"
+    # One serialized maximum-size (32 GiB) artifact verification plus OS/log headroom.
+    # Scratch is deleted after verification; serving copies live on the workers.
+    volume_size = each.key == "api" ? 80 : null
   }
   tags = { "semaphore:role" = each.key }
   volume_tags = {

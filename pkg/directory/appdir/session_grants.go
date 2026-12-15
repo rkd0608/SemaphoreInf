@@ -152,15 +152,21 @@ type grantClaim struct {
 	attach *attachTerms
 }
 
+func validSessionGrantToken(token string) bool {
+	if len(token) != len(appcontrol.SessionGrantPrefix)+64 || !strings.HasPrefix(token, appcontrol.SessionGrantPrefix) {
+		return false
+	}
+	_, err := hex.DecodeString(token[len(appcontrol.SessionGrantPrefix):])
+	return err == nil
+}
+
 // resolveGrant checks a presented grant and returns its organization, hash and the directory
 // time it was presented.
 func (s *Store) resolveGrant(ctx context.Context, token, app string) (tenant, hash string, presented time.Time, err error) {
-	if len(token) != len(appcontrol.SessionGrantPrefix)+64 || !strings.HasPrefix(token, appcontrol.SessionGrantPrefix) {
+	if !validSessionGrantToken(token) {
 		return "", "", time.Time{}, appcontrol.ErrSessionGrant
 	}
-	if _, err := hex.DecodeString(token[len(appcontrol.SessionGrantPrefix):]); err != nil {
-		return "", "", time.Time{}, appcontrol.ErrSessionGrant
-	}
+
 	hash = hashKey(token)
 	err = s.pool.QueryRow(ctx, `
 SELECT g.org_id, clock_timestamp() FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id

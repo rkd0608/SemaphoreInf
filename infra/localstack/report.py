@@ -253,7 +253,20 @@ def client_metrics(report_path):
     return summarize_client(json.loads(Path(report_path).read_bytes()))
 
 
-SETUP_STAGES = ("admission", "fence", "connect", "tls", "ingress_check", "upstream", "total")
+SETUP_STAGES = (
+    "admission",
+    "admission_db",
+    "admission_attempt_max",
+    "admission_prefix",
+    "admission_pick",
+    "admission_writes",
+    "fence",
+    "connect",
+    "tls",
+    "ingress_check",
+    "upstream",
+    "total",
+)
 
 
 def session_setup(sessions):

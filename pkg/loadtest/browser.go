@@ -323,7 +323,7 @@ func applyBrowserReply(r Result, reply browserReply) Result {
 }
 
 // retryBrowserAttempt runs one browser session attempt with a fresh one-use grant. A refusal
-// before any session existed is retried at once, about 3 times in 5 s (ADR-095); a capacity
+// before any session existed uses the bounded ADR-095 recovery schedule; a capacity
 // refusal is retried after its Retry-After while ctx's deadline allows (ADR-090). The queue
 // wait covers every attempt.
 func retryBrowserAttempt(ctx context.Context, r Result, issue GrantIssuer, attempt func(context.Context, string, Result) Result) Result {

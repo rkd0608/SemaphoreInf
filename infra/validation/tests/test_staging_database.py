@@ -143,6 +143,24 @@ def test_effective_settings_must_match_the_contract(key, value):
         validate_sql(observed, contract())
 
 
+@pytest.mark.parametrize(
+    "pending",
+    [["shared_preload_libraries"], ["track_io_timing", "unix_socket_permissions"]],
+)
+def test_pending_restart_of_a_contract_parameter_still_fails(pending):
+    observed = {**sql_settings(), "pending_restart": pending}
+    with pytest.raises(ValueError, match="restart"):
+        validate_sql(observed, contract())
+
+
+def test_provider_managed_pending_restart_is_recorded_not_fatal():
+    # RDS PostgreSQL 17.12 reports its own unix_socket_permissions as pending a restart on a
+    # fresh instance (M0 2026-12-14); the contract never sets it, so its value is not judged.
+    observed = {**sql_settings(), "pending_restart": ["unix_socket_permissions"]}
+    receipt = validate_sql(observed, contract())
+    assert receipt["pending_restart"] == ["unix_socket_permissions"]
+
+
 def test_missing_or_duplicate_marker_never_writes_a_receipt(tmp_path):
     path = tmp_path / "receipt.json"
     marker = "SEMA_DATABASE_SETTINGS=" + json.dumps(sql_settings())

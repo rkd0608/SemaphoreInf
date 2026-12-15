@@ -1,0 +1,2323 @@
+{
+  "date": "2026-12-15 ET",
+  "scope": "Local source/real-PostgreSQL qualification and read-only Reality Quest package review; no hosted, GPU, quality/economics win or admission default-promotion claim",
+  "git_base": "a3986c70fb6e93a148828ef439569d446c720af4",
+  "changes": [
+    "Preserve pre-audio Model API engine429/503 with bounded Retry-After; map422 to safe400; transport/internal errors remain502. Raw engine error bodies are not exposed.",
+    "Explicit upstream stream=true and response_format=wav for the existing Model API contract. Reality Quest retains its separate PCM/per-app/session-grant contract.",
+    "Real PostgreSQL API tests verify8 refusal receipts across console/public paths, no held credit and zero charges; success/midstream-failure tests remain.",
+    "Observed Linux TCP reply timeout now returns the existing typed overload refusal before request expiration; underlying cause and cancellation semantics preserved."
+  ],
+  "checks": {
+    "go": {
+      "equivalence": {
+        "counts": {
+          "pass": 459,
+          "skip": 26
+        },
+        "packages": [
+          "github.com/semaphoreinf/platform/pkg/modelapi",
+          "github.com/semaphoreinf/platform/pkg/directory/appdir",
+          "github.com/semaphoreinf/platform/pkg/appapi"
+        ],
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux/equivalence-go.jsonl",
+          "sha256": "c5e7bc1792e63c1cc693a80a48cbdfbe5e093db89c6afd01f12a13c8b3f5a914",
+          "bytes": 709877
+        }
+      },
+      "c2": {
+        "capacity_per_replica": 3,
+        "clients": 800,
+        "final": {
+          "over_capacity": 0,
+          "held_mismatch": 0,
+          "live_sessions": 0,
+          "grants_reused": 0,
+          "grantless_live": 0,
+          "orphaned_grants": 0,
+          "live_waiters": 0,
+          "free_slots": 6
+        },
+        "final_held": 0,
+        "gateways": 4,
+        "phases": [
+          {
+            "name": "org quota binds",
+            "org_quota": 4,
+            "app_quota": 5,
+            "seconds": 20.967362459,
+            "snapshots": 398,
+            "snapshot_errors": 0,
+            "max_live_sessions": 3,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 317,
+              "refused_capacity": 13605,
+              "refused_quota": 2114
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_starting",
+              "refused_quota": "session quota reached"
+            },
+            "admission_latency": {
+              "n": 317,
+              "p50_ms": 949.195,
+              "p95_ms": 1000.668,
+              "p99_ms": 1097.213,
+              "max_ms": 1099.213
+            },
+            "all_setup_attempts": {
+              "n": 16036,
+              "p50_ms": 1002.389,
+              "p95_ms": 1089.079,
+              "p99_ms": 1172.43,
+              "max_ms": 1223.313
+            },
+            "admission_outcomes": {
+              "admitted": 317,
+              "refused_capacity": 13605,
+              "refused_quota": 2114
+            },
+            "admitted_per_s": 15.118735158981876,
+            "waiting_while_free_snapshots": 398,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          },
+          {
+            "name": "app quota binds",
+            "org_quota": 5,
+            "app_quota": 4,
+            "seconds": 20.994655708,
+            "snapshots": 400,
+            "snapshot_errors": 0,
+            "max_live_sessions": 4,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 383,
+              "refused_capacity": 13772,
+              "refused_quota": 1908
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_starting",
+              "refused_quota": "session quota reached"
+            },
+            "admission_latency": {
+              "n": 383,
+              "p50_ms": 940.256,
+              "p95_ms": 1000.551,
+              "p99_ms": 1002.101,
+              "max_ms": 1003.204
+            },
+            "all_setup_attempts": {
+              "n": 16063,
+              "p50_ms": 1001.538,
+              "p95_ms": 1081.245,
+              "p99_ms": 1096.656,
+              "max_ms": 1104.686
+            },
+            "admission_outcomes": {
+              "admitted": 383,
+              "refused_capacity": 13772,
+              "refused_quota": 1908
+            },
+            "admitted_per_s": 18.242737834184062,
+            "waiting_while_free_snapshots": 398,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          },
+          {
+            "name": "capacity binds",
+            "org_quota": 0,
+            "app_quota": 0,
+            "seconds": 21.392158125,
+            "snapshots": 368,
+            "snapshot_errors": 0,
+            "max_live_sessions": 6,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 907,
+              "refused_capacity": 14640,
+              "refused_overloaded": 3
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_busy",
+              "refused_overloaded": "app authority unavailable: gateway overloaded: appdir: admission reached its database time limit: appdir: admission lock wait limit"
+            },
+            "admission_latency": {
+              "n": 907,
+              "p50_ms": 998.488,
+              "p95_ms": 1014.516,
+              "p99_ms": 1030.48,
+              "max_ms": 1074.038
+            },
+            "all_setup_attempts": {
+              "n": 15550,
+              "p50_ms": 1008.31,
+              "p95_ms": 1093.722,
+              "p99_ms": 1104.813,
+              "max_ms": 1381.047
+            },
+            "admission_outcomes": {
+              "admitted": 907,
+              "refused_capacity": 14640,
+              "refused_overloaded": 3
+            },
+            "admitted_per_s": 42.39871427184488,
+            "waiting_while_free_snapshots": 364,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          }
+        ],
+        "replicas": 2
+      },
+      "l1": {
+        "cells": [
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 1,
+            "quota_path": false,
+            "seconds": 10.03124425,
+            "admitted_per_s": 22.82867352173186,
+            "admission_latency": {
+              "n": 229,
+              "p50_ms": 14.463,
+              "p95_ms": 20.051,
+              "p99_ms": 25.477,
+              "max_ms": 33.383
+            },
+            "outcomes": {
+              "admitted": 229
+            },
+            "pool_mean_acquire_wait_ms": 0.009629842180774749,
+            "pool_acquires_that_waited": 1,
+            "db_tx_per_s": 203.46429108233508,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 11,
+              "IO:DataFileExtend": 2,
+              "IO:WalWrite": 8
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 4,
+            "quota_path": false,
+            "seconds": 10.0289735,
+            "admitted_per_s": 117.06083379320926,
+            "admission_latency": {
+              "n": 1174,
+              "p50_ms": 10.812,
+              "p95_ms": 12.162,
+              "p99_ms": 13.48,
+              "max_ms": 35.94
+            },
+            "outcomes": {
+              "admitted": 1174
+            },
+            "pool_mean_acquire_wait_ms": 0.0067408036219581205,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 531.9587293754441,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 23,
+              "IO:DataFileExtend": 5,
+              "IO:WalWrite": 6,
+              "LWLock:WALWrite": 1
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 16,
+            "quota_path": false,
+            "seconds": 10.036624708,
+            "admitted_per_s": 360.1808481608915,
+            "admission_latency": {
+              "n": 3615,
+              "p50_ms": 16.729,
+              "p95_ms": 22.227,
+              "p99_ms": 26.226,
+              "max_ms": 297.8
+            },
+            "outcomes": {
+              "admitted": 3615
+            },
+            "pool_mean_acquire_wait_ms": 2.0077139832458806,
+            "pool_acquires_that_waited": 10695,
+            "db_tx_per_s": 1469.5179334785585,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 55,
+              "IO:DataFileExtend": 7,
+              "IO:SlruWrite": 1,
+              "IO:WalInitWrite": 16,
+              "IO:WalWrite": 11,
+              "LWLock:WALWrite": 16,
+              "Lock:transactionid": 720,
+              "Lock:tuple": 379
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 64,
+            "quota_path": false,
+            "seconds": 10.155172833,
+            "admitted_per_s": 366.02035840506113,
+            "admission_latency": {
+              "n": 3717,
+              "p50_ms": 136.238,
+              "p95_ms": 144.226,
+              "p99_ms": 302.487,
+              "max_ms": 312.244
+            },
+            "outcomes": {
+              "admitted": 3717
+            },
+            "pool_mean_acquire_wait_ms": 10.184730717549046,
+            "pool_acquires_that_waited": 11147,
+            "db_tx_per_s": 1635.324210931625,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 72,
+              "IO:DataFileExtend": 12,
+              "IO:WalInitWrite": 12,
+              "IO:WalWrite": 12,
+              "LWLock:BufferContent": 2,
+              "LWLock:WALWrite": 12,
+              "Lock:transactionid": 707,
+              "Lock:tuple": 327
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 1,
+            "quota_path": true,
+            "seconds": 10.027555208,
+            "admitted_per_s": 23.136247588535838,
+            "admission_latency": {
+              "n": 232,
+              "p50_ms": 14.463,
+              "p95_ms": 17.63,
+              "p99_ms": 28.501,
+              "max_ms": 38.212
+            },
+            "outcomes": {
+              "admitted": 232
+            },
+            "pool_mean_acquire_wait_ms": 0.022439093484419265,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 242.8308744745033,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 26,
+              "IO:DataFileExtend": 3,
+              "IO:WalWrite": 7
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 4,
+            "quota_path": true,
+            "seconds": 10.029576541,
+            "admitted_per_s": 117.65202600291914,
+            "admission_latency": {
+              "n": 1180,
+              "p50_ms": 10.786,
+              "p95_ms": 11.868,
+              "p99_ms": 13.942,
+              "max_ms": 55.509
+            },
+            "outcomes": {
+              "admitted": 1180
+            },
+            "pool_mean_acquire_wait_ms": 0.007242961711711712,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 541.7975502541209,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 45,
+              "IO:DataFileExtend": 8,
+              "IO:DataFileRead": 1,
+              "IO:SlruWrite": 1,
+              "IO:WalWrite": 5,
+              "Lock:transactionid": 7,
+              "Lock:tuple": 2,
+              "Timeout:VacuumDelay": 5
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 16,
+            "quota_path": true,
+            "seconds": 10.077380709,
+            "admitted_per_s": 184.3733062839077,
+            "admission_latency": {
+              "n": 1858,
+              "p50_ms": 60.308,
+              "p95_ms": 66.363,
+              "p99_ms": 86.35,
+              "max_ms": 233.951
+            },
+            "outcomes": {
+              "admitted": 1858
+            },
+            "pool_mean_acquire_wait_ms": 2.3355928775948462,
+            "pool_acquires_that_waited": 5541,
+            "db_tx_per_s": 811.5203976263709,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 58,
+              "IO:DataFileExtend": 2,
+              "IO:WalInitWrite": 9,
+              "IO:WalWrite": 2,
+              "LWLock:WALWrite": 17,
+              "Lock:transactionid": 514,
+              "Lock:tuple": 2494
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 64,
+            "quota_path": true,
+            "seconds": 10.338452958,
+            "admitted_per_s": 187.64896526407352,
+            "admission_latency": {
+              "n": 1940,
+              "p50_ms": 310.066,
+              "p95_ms": 355.456,
+              "p99_ms": 441.859,
+              "max_ms": 444.422
+            },
+            "outcomes": {
+              "admitted": 1940
+            },
+            "pool_mean_acquire_wait_ms": 2.307997599451303,
+            "pool_acquires_that_waited": 5806,
+            "db_tx_per_s": 886.7864502788793,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 53,
+              "IO:DataFileExtend": 5,
+              "IO:WalInitWrite": 7,
+              "IO:WalWrite": 4,
+              "LWLock:WALWrite": 14,
+              "Lock:transactionid": 523,
+              "Lock:tuple": 2534
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 1,
+            "quota_path": false,
+            "seconds": 10.008598125,
+            "admitted_per_s": 24.07929632003283,
+            "admission_latency": {
+              "n": 241,
+              "p50_ms": 13.942,
+              "p95_ms": 17.079,
+              "p99_ms": 27.405,
+              "max_ms": 33.306
+            },
+            "outcomes": {
+              "admitted": 241
+            },
+            "pool_mean_acquire_wait_ms": 0.017573569482288828,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 240.7929632003283,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 20,
+              "IO:DataFileExtend": 1,
+              "IO:WalWrite": 5
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 4,
+            "quota_path": false,
+            "seconds": 10.027798834,
+            "admitted_per_s": 117.27399197645292,
+            "admission_latency": {
+              "n": 1176,
+              "p50_ms": 10.684,
+              "p95_ms": 11.382,
+              "p99_ms": 12.216,
+              "max_ms": 45.589
+            },
+            "outcomes": {
+              "admitted": 1176
+            },
+            "pool_mean_acquire_wait_ms": 0.014905138339920947,
+            "pool_acquires_that_waited": 4,
+            "db_tx_per_s": 546.6802925296895,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 60,
+              "IO:DataFileExtend": 4,
+              "IO:WalInitWrite": 6,
+              "IO:WalWrite": 4,
+              "LWLock:BufferContent": 2,
+              "LWLock:WALWrite": 17
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 16,
+            "quota_path": false,
+            "seconds": 10.030774584,
+            "admitted_per_s": 468.7574185447372,
+            "admission_latency": {
+              "n": 4702,
+              "p50_ms": 10.909,
+              "p95_ms": 13.336,
+              "p99_ms": 16.084,
+              "max_ms": 180.977
+            },
+            "outcomes": {
+              "admitted": 4702
+            },
+            "pool_mean_acquire_wait_ms": 0.8277032500177016,
+            "pool_acquires_that_waited": 9960,
+            "db_tx_per_s": 1855.58950050472,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 174,
+              "IO:DataFileExtend": 17,
+              "IO:WalInitWrite": 15,
+              "IO:WalWrite": 3,
+              "LWLock:BufferContent": 4,
+              "LWLock:LockManager": 1,
+              "LWLock:WALWrite": 149
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 64,
+            "quota_path": false,
+            "seconds": 10.110419083,
+            "admitted_per_s": 477.9228200465684,
+            "admission_latency": {
+              "n": 4832,
+              "p50_ms": 100.548,
+              "p95_ms": 110.174,
+              "p99_ms": 252.942,
+              "max_ms": 263.846
+            },
+            "outcomes": {
+              "admitted": 4832
+            },
+            "pool_mean_acquire_wait_ms": 8.664023504273505,
+            "pool_acquires_that_waited": 14490,
+            "db_tx_per_s": 2063.0203188185687,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 398,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 152,
+              "IO:DataFileExtend": 18,
+              "IO:SlruWrite": 2,
+              "IO:WalInitSync": 1,
+              "IO:WalInitWrite": 11,
+              "IO:WalWrite": 5,
+              "LWLock:BufferContent": 12,
+              "LWLock:MultiXactGen": 1,
+              "LWLock:WALWrite": 127,
+              "Lock:extend": 3,
+              "Timeout:VacuumDelay": 9
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 1,
+            "quota_path": true,
+            "seconds": 10.022741083,
+            "admitted_per_s": 22.049856238913282,
+            "admission_latency": {
+              "n": 221,
+              "p50_ms": 15.231,
+              "p95_ms": 20.174,
+              "p99_ms": 27.502,
+              "max_ms": 43.724
+            },
+            "outcomes": {
+              "admitted": 221
+            },
+            "pool_mean_acquire_wait_ms": 0.02478306092124814,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 307.50071008294447,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 28,
+              "IO:DataFileExtend": 1,
+              "IO:WalInitWrite": 8,
+              "IO:WalWrite": 3
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 4,
+            "quota_path": true,
+            "seconds": 10.029552792,
+            "admitted_per_s": 120.74317022050528,
+            "admission_latency": {
+              "n": 1211,
+              "p50_ms": 10.425,
+              "p95_ms": 11.326,
+              "p99_ms": 12.759,
+              "max_ms": 39.413
+            },
+            "outcomes": {
+              "admitted": 1211
+            },
+            "pool_mean_acquire_wait_ms": 0.004392043895747599,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 543.8926453780812,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 66,
+              "IO:DataFileExtend": 7,
+              "Lock:transactionid": 6
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 16,
+            "quota_path": true,
+            "seconds": 10.076132583,
+            "admitted_per_s": 189.0606325698841,
+            "admission_latency": {
+              "n": 1905,
+              "p50_ms": 58.825,
+              "p95_ms": 64.331,
+              "p99_ms": 92.221,
+              "max_ms": 215.958
+            },
+            "outcomes": {
+              "admitted": 1905
+            },
+            "pool_mean_acquire_wait_ms": 2.2132134753010995,
+            "pool_acquires_that_waited": 5684,
+            "db_tx_per_s": 827.3015396863799,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 63,
+              "IO:DataFileExtend": 5,
+              "IO:WalInitWrite": 7,
+              "IO:WalWrite": 1,
+              "LWLock:WALWrite": 21,
+              "Lock:transactionid": 500,
+              "Lock:tuple": 2476
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 64,
+            "quota_path": true,
+            "seconds": 10.327783833,
+            "admitted_per_s": 190.4571234067579,
+            "admission_latency": {
+              "n": 1967,
+              "p50_ms": 305.306,
+              "p95_ms": 310.976,
+              "p99_ms": 493.995,
+              "max_ms": 499.873
+            },
+            "outcomes": {
+              "admitted": 1967
+            },
+            "pool_mean_acquire_wait_ms": 2.2394775917469985,
+            "pool_acquires_that_waited": 5889,
+            "db_tx_per_s": 894.4803792738329,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 82,
+              "IO:DataFileExtend": 7,
+              "IO:SlruWrite": 1,
+              "IO:WalInitWrite": 10,
+              "IO:WalWrite": 1,
+              "LWLock:WALWrite": 29,
+              "Lock:transactionid": 511,
+              "Lock:tuple": 2539
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          }
+        ],
+        "injected_rtt_ms": 1.3,
+        "measured_select1_rtt": {
+          "n": 50,
+          "p50_ms": 1.683,
+          "p95_ms": 1.795,
+          "p99_ms": 5.022,
+          "max_ms": 5.022
+        },
+        "pool_max_conns": 10
+      },
+      "measurement_log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux/measurement-go.jsonl",
+        "sha256": "d0ee247732883da33928675ddf6e5600990975fe88a92a40ded788f417808be4",
+        "bytes": 165726
+      }
+    },
+    "function": {
+      "equivalence": {
+        "counts": {
+          "pass": 459,
+          "skip": 26
+        },
+        "packages": [
+          "github.com/semaphoreinf/platform/pkg/modelapi",
+          "github.com/semaphoreinf/platform/pkg/directory/appdir",
+          "github.com/semaphoreinf/platform/pkg/appapi"
+        ],
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux/equivalence-function.jsonl",
+          "sha256": "bd53edc25b49a0a076ab43fca30df2bab043486cc8a020c88a8aa9471fc13c54",
+          "bytes": 709525
+        }
+      },
+      "c2": {
+        "capacity_per_replica": 3,
+        "clients": 800,
+        "final": {
+          "over_capacity": 0,
+          "held_mismatch": 0,
+          "live_sessions": 0,
+          "grants_reused": 0,
+          "grantless_live": 0,
+          "orphaned_grants": 0,
+          "live_waiters": 0,
+          "free_slots": 6
+        },
+        "final_held": 0,
+        "gateways": 4,
+        "phases": [
+          {
+            "name": "org quota binds",
+            "org_quota": 4,
+            "app_quota": 5,
+            "seconds": 20.851359791,
+            "snapshots": 398,
+            "snapshot_errors": 0,
+            "max_live_sessions": 4,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 586,
+              "refused_capacity": 13330,
+              "refused_quota": 2134
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_starting",
+              "refused_quota": "session quota reached"
+            },
+            "admission_latency": {
+              "n": 586,
+              "p50_ms": 1001.381,
+              "p95_ms": 1017.452,
+              "p99_ms": 1024.918,
+              "max_ms": 1064.218
+            },
+            "all_setup_attempts": {
+              "n": 16050,
+              "p50_ms": 1000.398,
+              "p95_ms": 1077.989,
+              "p99_ms": 1096.525,
+              "max_ms": 1105.631
+            },
+            "admission_outcomes": {
+              "admitted": 586,
+              "refused_capacity": 13330,
+              "refused_quota": 2134
+            },
+            "admitted_per_s": 28.103682727345827,
+            "waiting_while_free_snapshots": 395,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          },
+          {
+            "name": "app quota binds",
+            "org_quota": 5,
+            "app_quota": 4,
+            "seconds": 21.1069625,
+            "snapshots": 393,
+            "snapshot_errors": 0,
+            "max_live_sessions": 4,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 648,
+              "refused_capacity": 13417,
+              "refused_quota": 1892
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_starting",
+              "refused_quota": "session quota reached"
+            },
+            "admission_latency": {
+              "n": 648,
+              "p50_ms": 989.962,
+              "p95_ms": 1012.986,
+              "p99_ms": 1096.87,
+              "max_ms": 1100.27
+            },
+            "all_setup_attempts": {
+              "n": 15957,
+              "p50_ms": 1001.857,
+              "p95_ms": 1089.659,
+              "p99_ms": 1099.167,
+              "max_ms": 1229.154
+            },
+            "admission_outcomes": {
+              "admitted": 648,
+              "refused_capacity": 13417,
+              "refused_quota": 1892
+            },
+            "admitted_per_s": 30.700769947357415,
+            "waiting_while_free_snapshots": 389,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          },
+          {
+            "name": "capacity binds",
+            "org_quota": 0,
+            "app_quota": 0,
+            "seconds": 21.171069917,
+            "snapshots": 376,
+            "snapshot_errors": 0,
+            "max_live_sessions": 6,
+            "violating_snapshots": 0,
+            "outcomes": {
+              "admitted": 749,
+              "refused_capacity": 14727
+            },
+            "error_examples": {
+              "refused_capacity": "app capacity unavailable: capacity_busy"
+            },
+            "admission_latency": {
+              "n": 749,
+              "p50_ms": 999.868,
+              "p95_ms": 1041.295,
+              "p99_ms": 1093.582,
+              "max_ms": 1100.695
+            },
+            "all_setup_attempts": {
+              "n": 15476,
+              "p50_ms": 1012.185,
+              "p95_ms": 1095.905,
+              "p99_ms": 1105.022,
+              "max_ms": 1140.683
+            },
+            "admission_outcomes": {
+              "admitted": 749,
+              "refused_capacity": 14727
+            },
+            "admitted_per_s": 35.378467074947686,
+            "waiting_while_free_snapshots": 373,
+            "replicas_at_end": [
+              "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+              "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+            ],
+            "live_waiters_at_end": 0
+          }
+        ],
+        "replicas": 2
+      },
+      "l1": {
+        "cells": [
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 1,
+            "quota_path": false,
+            "seconds": 9.999443959,
+            "admitted_per_s": 30.601701580074828,
+            "admission_latency": {
+              "n": 306,
+              "p50_ms": 4.396,
+              "p95_ms": 6.803,
+              "p99_ms": 9.679,
+              "max_ms": 21.316
+            },
+            "outcomes": {
+              "admitted": 306
+            },
+            "pool_mean_acquire_wait_ms": 0.01527331189710611,
+            "pool_acquires_that_waited": 1,
+            "db_tx_per_s": 206.3114717637071,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 11,
+              "IO:DataFileExtend": 3,
+              "IO:WalWrite": 14
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 4,
+            "quota_path": false,
+            "seconds": 10.020255208,
+            "admitted_per_s": 145.904467466334,
+            "admission_latency": {
+              "n": 1462,
+              "p50_ms": 2.794,
+              "p95_ms": 3.426,
+              "p99_ms": 3.997,
+              "max_ms": 24.265
+            },
+            "outcomes": {
+              "admitted": 1462
+            },
+            "pool_mean_acquire_wait_ms": 0.008835942818243703,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 517.2522947182006,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 22,
+              "IO:DataFileExtend": 6,
+              "IO:WalInitWrite": 1,
+              "IO:WalWrite": 15,
+              "LWLock:WALWrite": 5,
+              "Lock:transactionid": 23
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 16,
+            "quota_path": false,
+            "seconds": 10.032765459,
+            "admitted_per_s": 573.7201794981181,
+            "admission_latency": {
+              "n": 5756,
+              "p50_ms": 2.927,
+              "p95_ms": 8.3,
+              "p99_ms": 10.895,
+              "max_ms": 144.097
+            },
+            "outcomes": {
+              "admitted": 5756
+            },
+            "pool_mean_acquire_wait_ms": 1.2730183724759512,
+            "pool_acquires_that_waited": 4758,
+            "db_tx_per_s": 1719.4660904312086,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 63,
+              "IO:DataFileExtend": 17,
+              "IO:WalInitWrite": 8,
+              "IO:WalWrite": 15,
+              "LWLock:BufferContent": 1,
+              "LWLock:WALWrite": 23,
+              "Lock:transactionid": 329,
+              "Lock:tuple": 269
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 64,
+            "quota_path": false,
+            "seconds": 10.088546417,
+            "admitted_per_s": 660.7493016800976,
+            "admission_latency": {
+              "n": 6666,
+              "p50_ms": 62.935,
+              "p95_ms": 69.357,
+              "p99_ms": 109.552,
+              "max_ms": 174.293
+            },
+            "outcomes": {
+              "admitted": 6666
+            },
+            "pool_mean_acquire_wait_ms": 9.452836855515587,
+            "pool_acquires_that_waited": 13304,
+            "db_tx_per_s": 2073.6386725394,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 64,
+              "IO:DataFileExtend": 13,
+              "IO:SlruRead": 8,
+              "IO:SlruWrite": 1,
+              "IO:WalInitWrite": 9,
+              "IO:WalWrite": 23,
+              "LWLock:BufferContent": 1,
+              "LWLock:LockManager": 1,
+              "LWLock:MultiXactMemberBuffer": 1,
+              "LWLock:MultiXactOffsetBuffer": 2,
+              "LWLock:MultiXactOffsetSLRU": 1,
+              "LWLock:WALWrite": 15,
+              "Lock:transactionid": 456,
+              "Lock:tuple": 294
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 1,
+            "quota_path": true,
+            "seconds": 10.014618375,
+            "admitted_per_s": 29.456938742311287,
+            "admission_latency": {
+              "n": 295,
+              "p50_ms": 4.531,
+              "p95_ms": 6.538,
+              "p99_ms": 10.156,
+              "max_ms": 17.627
+            },
+            "outcomes": {
+              "admitted": 295
+            },
+            "pool_mean_acquire_wait_ms": 0.02930564784053156,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 336.6079338994283,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 19,
+              "IO:DataFileExtend": 3,
+              "IO:WalWrite": 10
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 4,
+            "quota_path": true,
+            "seconds": 10.017062833,
+            "admitted_per_s": 140.4603348762882,
+            "admission_latency": {
+              "n": 1407,
+              "p50_ms": 2.841,
+              "p95_ms": 3.856,
+              "p99_ms": 4.57,
+              "max_ms": 24.185
+            },
+            "outcomes": {
+              "admitted": 1407
+            },
+            "pool_mean_acquire_wait_ms": 0.00878076379066478,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 514.1227609188942,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 39,
+              "IO:DataFileExtend": 3,
+              "IO:DataFileRead": 2,
+              "IO:SlruRead": 1,
+              "IO:WalInitWrite": 7,
+              "IO:WalWrite": 10,
+              "LWLock:BufferContent": 1,
+              "LWLock:WALWrite": 10,
+              "Lock:transactionid": 52,
+              "Timeout:VacuumDelay": 9
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 16,
+            "quota_path": true,
+            "seconds": 10.027454084,
+            "admitted_per_s": 530.1445367356318,
+            "admission_latency": {
+              "n": 5316,
+              "p50_ms": 4.485,
+              "p95_ms": 9.588,
+              "p99_ms": 12.204,
+              "max_ms": 168.289
+            },
+            "outcomes": {
+              "admitted": 5316
+            },
+            "pool_mean_acquire_wait_ms": 1.739256761833208,
+            "pool_acquires_that_waited": 5469,
+            "db_tx_per_s": 1557.7234130569168,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 92,
+              "IO:DataFileExtend": 10,
+              "IO:SlruRead": 2,
+              "IO:WalInitSync": 1,
+              "IO:WalInitWrite": 16,
+              "IO:WalWrite": 12,
+              "LWLock:BufferContent": 2,
+              "LWLock:LockManager": 1,
+              "LWLock:WALWrite": 9,
+              "Lock:transactionid": 401,
+              "Lock:tuple": 382
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 2,
+            "capacity_each": 32,
+            "clients": 64,
+            "quota_path": true,
+            "seconds": 10.096062917,
+            "admitted_per_s": 618.7560489030974,
+            "admission_latency": {
+              "n": 6247,
+              "p50_ms": 65.686,
+              "p95_ms": 71.858,
+              "p99_ms": 216.329,
+              "max_ms": 282.118
+            },
+            "outcomes": {
+              "admitted": 6247
+            },
+            "pool_mean_acquire_wait_ms": 10.038254437869822,
+            "pool_acquires_that_waited": 12477,
+            "db_tx_per_s": 1941.5489147748544,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 110,
+              "IO:DataFileExtend": 16,
+              "IO:SlruRead": 10,
+              "IO:SlruWrite": 2,
+              "IO:WalInitWrite": 24,
+              "IO:WalWrite": 20,
+              "LWLock:BufferContent": 8,
+              "LWLock:LockManager": 1,
+              "LWLock:MultiXactMemberBuffer": 4,
+              "LWLock:MultiXactOffsetBuffer": 5,
+              "LWLock:MultiXactOffsetSLRU": 1,
+              "LWLock:WALWrite": 51,
+              "Lock:extend": 1,
+              "Lock:transactionid": 507,
+              "Lock:tuple": 357
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 1,
+            "quota_path": false,
+            "seconds": 10.002245125,
+            "admitted_per_s": 29.793311029257545,
+            "admission_latency": {
+              "n": 298,
+              "p50_ms": 4.551,
+              "p95_ms": 5.844,
+              "p99_ms": 10.878,
+              "max_ms": 18.644
+            },
+            "outcomes": {
+              "admitted": 298
+            },
+            "pool_mean_acquire_wait_ms": 0.03268429752066116,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 368.61724082172003,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 22,
+              "IO:WalWrite": 5
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 4,
+            "quota_path": false,
+            "seconds": 10.0202615,
+            "admitted_per_s": 137.0223721207276,
+            "admission_latency": {
+              "n": 1373,
+              "p50_ms": 2.82,
+              "p95_ms": 3.621,
+              "p99_ms": 4.16,
+              "max_ms": 157.171
+            },
+            "outcomes": {
+              "admitted": 1373
+            },
+            "pool_mean_acquire_wait_ms": 0.011826686004350979,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 489.7077785844212,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 65,
+              "IO:DataFileExtend": 1,
+              "IO:WalInitWrite": 8,
+              "IO:WalWrite": 7,
+              "LWLock:BufferContent": 3,
+              "LWLock:WALWrite": 39
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 16,
+            "quota_path": false,
+            "seconds": 10.024120542,
+            "admitted_per_s": 600.5514373831439,
+            "admission_latency": {
+              "n": 6020,
+              "p50_ms": 2.364,
+              "p95_ms": 5.33,
+              "p99_ms": 6.08,
+              "max_ms": 211.843
+            },
+            "outcomes": {
+              "admitted": 6020
+            },
+            "pool_mean_acquire_wait_ms": 0.9833173339965182,
+            "pool_acquires_that_waited": 4785,
+            "db_tx_per_s": 1796.4668246504411,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 126,
+              "IO:DataFileExtend": 15,
+              "IO:WalInitSync": 1,
+              "IO:WalInitWrite": 19,
+              "IO:WalWrite": 11,
+              "LWLock:BufferContent": 3,
+              "LWLock:MultiXactMemberSLRU": 1,
+              "LWLock:WALWrite": 204,
+              "Lock:transactionid": 11
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 64,
+            "quota_path": false,
+            "seconds": 10.084058417,
+            "admitted_per_s": 757.6314697979402,
+            "admission_latency": {
+              "n": 7640,
+              "p50_ms": 55.723,
+              "p95_ms": 63.496,
+              "p99_ms": 66.034,
+              "max_ms": 70.329
+            },
+            "outcomes": {
+              "admitted": 7640
+            },
+            "pool_mean_acquire_wait_ms": 7.51460979597175,
+            "pool_acquires_that_waited": 15243,
+            "db_tx_per_s": 2322.775120036277,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 360,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 199,
+              "IO:DataFileExtend": 15,
+              "IO:DataFileWrite": 1,
+              "IO:SlruRead": 2,
+              "IO:WalWrite": 40,
+              "LWLock:BufferContent": 8,
+              "LWLock:LockManager": 1,
+              "LWLock:MultiXactMemberSLRU": 2,
+              "LWLock:MultiXactOffsetSLRU": 1,
+              "LWLock:WALWrite": 22,
+              "LWLock:XactSLRU": 1,
+              "Lock:transactionid": 9,
+              "Timeout:VacuumDelay": 49
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 1,
+            "quota_path": true,
+            "seconds": 10.037899792,
+            "admitted_per_s": 29.488240183061595,
+            "admission_latency": {
+              "n": 296,
+              "p50_ms": 4.629,
+              "p95_ms": 6.217,
+              "p99_ms": 7.114,
+              "max_ms": 21.79
+            },
+            "outcomes": {
+              "admitted": 296
+            },
+            "pool_mean_acquire_wait_ms": 0.020666666666666667,
+            "pool_acquires_that_waited": 2,
+            "db_tx_per_s": 399.28671166794214,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 400,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 29,
+              "IO:DataFileExtend": 2,
+              "IO:WalWrite": 2,
+              "LWLock:BufferContent": 1
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 4,
+            "quota_path": true,
+            "seconds": 10.027249334,
+            "admitted_per_s": 148.99400126954097,
+            "admission_latency": {
+              "n": 1494,
+              "p50_ms": 2.725,
+              "p95_ms": 4.134,
+              "p99_ms": 4.978,
+              "max_ms": 12.699
+            },
+            "outcomes": {
+              "admitted": 1494
+            },
+            "pool_mean_acquire_wait_ms": 0.008751666666666666,
+            "pool_acquires_that_waited": 3,
+            "db_tx_per_s": 513.0021034340822,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 58,
+              "IO:DataFileExtend": 5,
+              "IO:WalWrite": 15,
+              "LWLock:BufferContent": 2,
+              "LWLock:WALWrite": 11,
+              "Lock:transactionid": 22,
+              "Lock:tuple": 7
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 16,
+            "quota_path": true,
+            "seconds": 10.024421833,
+            "admitted_per_s": 609.1124357815121,
+            "admission_latency": {
+              "n": 6106,
+              "p50_ms": 3.952,
+              "p95_ms": 5.616,
+              "p99_ms": 7.086,
+              "max_ms": 21.258
+            },
+            "outcomes": {
+              "admitted": 6106
+            },
+            "pool_mean_acquire_wait_ms": 1.1962701863354037,
+            "pool_acquires_that_waited": 6140,
+            "db_tx_per_s": 1785.5393855311636,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 399,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 153,
+              "IO:DataFileExtend": 10,
+              "IO:WalWrite": 31,
+              "LWLock:BufferContent": 3,
+              "LWLock:LockManager": 1,
+              "LWLock:WALWrite": 3,
+              "Lock:transactionid": 36,
+              "Lock:tuple": 8
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          },
+          {
+            "replicas": 32,
+            "capacity_each": 2,
+            "clients": 64,
+            "quota_path": true,
+            "seconds": 10.079874791,
+            "admitted_per_s": 752.8863361255218,
+            "admission_latency": {
+              "n": 7589,
+              "p50_ms": 56.556,
+              "p95_ms": 62.43,
+              "p99_ms": 66.272,
+              "max_ms": 74.88
+            },
+            "outcomes": {
+              "admitted": 7589
+            },
+            "pool_mean_acquire_wait_ms": 7.291154443712969,
+            "pool_acquires_that_waited": 15163,
+            "db_tx_per_s": 2395.16864054269,
+            "waiting_while_free_snapshots": 0,
+            "snapshots": 280,
+            "max_live_waiters": 0,
+            "wait_event_samples": {
+              "Client:ClientRead": 193,
+              "IO:DataFileExtend": 7,
+              "IO:SlruRead": 5,
+              "IO:SlruWrite": 1,
+              "IO:WalWrite": 35,
+              "LWLock:MultiXactOffsetBuffer": 1,
+              "LWLock:WALWrite": 7,
+              "Lock:transactionid": 63,
+              "Lock:tuple": 24
+            },
+            "gateway_epoch_start": 1,
+            "gateway_epoch_end": 1,
+            "gateway_fenced_samples": 0
+          }
+        ],
+        "injected_rtt_ms": 1.3,
+        "measured_select1_rtt": {
+          "n": 50,
+          "p50_ms": 1.667,
+          "p95_ms": 1.802,
+          "p99_ms": 5.155,
+          "max_ms": 5.155
+        },
+        "pool_max_conns": 10
+      },
+      "measurement_log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux/measurement-function.jsonl",
+        "sha256": "352889249be5978a5540c17144b29c884637938cea6920a34d6aa6dfe273910c",
+        "bytes": 171688
+      }
+    }
+  },
+  "vet": {
+    "result": "pass",
+    "log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux/vet.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    }
+  },
+  "paired_measurement_limits": "Sequential local race-instrumented profiles with1.3ms injected RTT; all16 cells keep gateway epochs unchanged/fenced0. Neither tail comparison nor max supported production load is qualified by this. Function64-client p99 still reaches216.329ms.",
+  "reality_quest": {
+    "date": "2026-12-15 ET",
+    "repo": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest",
+    "commit": "149a5c43a6cc09c85918d7c2faadb8256ef238cd",
+    "clean": true,
+    "packages": {
+      "vision": {
+        "model": "Qwen/Qwen3-VL-8B-Instruct",
+        "revision": "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
+        "artifact_bytes": 17545914364,
+        "files": 15,
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        },
+        "slots": 1,
+        "scaling": {
+          "min_warm": 1,
+          "max_replicas": 1
+        },
+        "recycle": "reuse",
+        "engine_commit": null,
+        "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+        "inputs_sha256": {
+          "deploy/vision/app.json": "3fb75b037be77d7160752d1e29b6dc1c2eddc49dd3bdf10980f30883acce2f6f",
+          "deploy/vision/source.lock.json": "87bd11d0fb370cbbc908a5a1773fe96156ed00477e7ac4afa34227d9ccc8b3f4",
+          "deploy/vision/source-files.json": "3a368f96f2004cd49462f1577aff6452e6a1ffbf7076aaf18bc49f0d07849bed",
+          "deploy/vision/README.md": "a578afaff6a6e19acac78fa100daa97b2895bff835defa380b93b8134e41624a"
+        }
+      },
+      "asr": {
+        "model": "dropbox-dash/faster-whisper-large-v3-turbo",
+        "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "artifact_bytes": 1621667428,
+        "files": 6,
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        },
+        "slots": 1,
+        "scaling": {
+          "min_warm": 0,
+          "max_replicas": 1
+        },
+        "recycle": "reuse",
+        "engine_commit": null,
+        "image": "not_frozen",
+        "inputs_sha256": {
+          "deploy/asr/app.input.json": "981b12d1d6904e68e32036a7175f239c89dc654c0264ad0ddcea93d90b2f0b21",
+          "deploy/asr/source.lock.json": "b8ac9484d5af22f89648b253e81c9c88681c9b719e4e5616eb6b27b1d056d893",
+          "deploy/asr/source-files.json": "04f1be9708e138905eff46c5d6705a24830c5a145bc9c036a33fae72cccebc7e",
+          "deploy/asr/README.md": "329ce1e251a72e19459f9dbc9c59e44001baabc86de575557a0e716b22c0ccf8"
+        }
+      },
+      "tts": {
+        "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe",
+        "artifact_bytes": 4520217432,
+        "files": 12,
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        },
+        "slots": 1,
+        "scaling": {
+          "min_warm": 0,
+          "max_replicas": 1
+        },
+        "recycle": "reuse",
+        "engine_commit": "f0a83799d022c220ff048ae17e498067721d38e3",
+        "image": "not_frozen",
+        "inputs_sha256": {
+          "deploy/tts/app.input.json": "ee42eb369f7ae7bfdbf51bedd441c2831673db11fa45ca4b3404c2fbe8b319ec",
+          "deploy/tts/source.lock.json": "06b0c89d9b000d896969bc8c8956609f98ff13a44e5deb358ad6229bdc0d13b9",
+          "deploy/tts/source-files.json": "c7123c8e454f7f351a0be630d8abd92823a8624ff54525131790c5a9160d3d4f",
+          "deploy/tts/README.md": "6a7145da05693698ddda2ffd322b293983ac63dbef7d7d9cb48b910f279f5219"
+        }
+      }
+    },
+    "scope": "Metadata/source review plus hashes of existing small prepared contexts (including public CPU VAD); no large GPU model weights read/downloaded, GPU image build or model inference.",
+    "game": {
+      "name": "reality-quest-game",
+      "command": [
+        "python",
+        "-m",
+        "quest.session_agent"
+      ],
+      "port": 8000,
+      "path": "/agent",
+      "protocol": "websocket",
+      "health": {
+        "path": "/health",
+        "startup_timeout_s": 120
+      },
+      "gpu": {
+        "type": "",
+        "count": 0
+      },
+      "sessions_per_replica": 1,
+      "session": {
+        "idle_timeout_s": 20,
+        "max_duration_s": 150
+      },
+      "recycle": "restart_after_session",
+      "scaling": {
+        "min_warm": 0,
+        "max_replicas": 1
+      },
+      "env": [
+        "SEMAFORE_HOST=0.0.0.0",
+        "PORT=8000",
+        "RQ_SILERO_PATH=/app/assets/silero_vad_16k_op15.onnx"
+      ]
+    },
+    "total_model_artifact_bytes": 23687799224,
+    "vision_cli_validation": {
+      "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+      "spec_sha256": "18d5341f219399a19dd0fbb888f46f8a86154e83156de2efb38662a7ac7ac02e",
+      "valid": true
+    },
+    "cli_sha256": "6bf690fb5cb48a0c28b20ceadcc50cea5cf64acade5fb8574ff505936de7af89",
+    "key_contracts": {
+      "game_session_seconds": 150,
+      "gameplay_seconds": 60,
+      "tts_grant_seconds": 30,
+      "tts_total_timeout_seconds": 20,
+      "asr_total_timeout_seconds": 12,
+      "model_grant_timeout_seconds": 5,
+      "tts_format": "24000Hz mono s16le PCM, stream=true, non_streaming_mode=false",
+      "model_route": "ordinary per-app HTTP stream with one-use session grants; distinct from Model API credit/WAV endpoint",
+      "warm_readiness": "All three selected model apps must be warm/verified before minting the bounded CPU game session; min_warm0 speech profiles require explicit reviewed trial warm policy. No profile changed."
+    }
+  },
+  "reality_quest_native_build": {
+    "binary": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-rq-package-review-s_th8cp7/sema-app",
+      "sha256": "6bf690fb5cb48a0c28b20ceadcc50cea5cf64acade5fb8574ff505936de7af89",
+      "bytes": 43961266
+    },
+    "build_log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-rq-package-review-s_th8cp7/build.log",
+      "sha256": "f0eed264bc86cea7e28d9891816f3c59be48743167ff875e3f0dacace5b5230e",
+      "bytes": 191
+    },
+    "validation": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-rq-package-review-s_th8cp7/vision-validation.json",
+      "sha256": "5fe0cb6c536ce01c4c6f2528b5a0740707fdf56d0388a51719b186e813e7fc05",
+      "bytes": 205
+    },
+    "review": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-rq-package-review-s_th8cp7/review.json",
+      "sha256": "ba7d56f9e29da8cbaabc4ecef8f036d87cbb363471dc3e733e36f6c17e723237",
+      "bytes": 4874
+    }
+  },
+  "linux_f4": {
+    "result": "pass after observed TCP timeout classification correction",
+    "mode": "function",
+    "platform": "local Linux arm64, PostgreSQL17.12, CGO0 test binary; not race-instrumented or hosted/GPU proof",
+    "isolation": "network none, NET_ADMIN only within disposable container; curated test fixtures/read-only binary, no host socket/firewall/source credentials",
+    "fault": "25s dropped database replies during four-gateway/800-client C2",
+    "report": {
+      "breaker_openings": 4,
+      "final": {
+        "over_capacity": 0,
+        "held_mismatch": 0,
+        "live_sessions": 0,
+        "grants_reused": 0,
+        "grantless_live": 0,
+        "orphaned_grants": 0,
+        "live_waiters": 0,
+        "free_slots": 6
+      },
+      "phase": {
+        "name": "C2 with 25s reply blackhole",
+        "org_quota": 4,
+        "app_quota": 0,
+        "seconds": 61.02444657,
+        "snapshots": 1190,
+        "snapshot_errors": 0,
+        "max_live_sessions": 4,
+        "violating_snapshots": 0,
+        "outcomes": {
+          "admitted": 751,
+          "refused_capacity": 25961,
+          "refused_overloaded": 8533,
+          "refused_quota": 2322
+        },
+        "error_examples": {
+          "refused_capacity": "app capacity unavailable: capacity_starting",
+          "refused_overloaded": "gateway overloaded",
+          "refused_quota": "session quota reached"
+        },
+        "admission_latency": {
+          "n": 751,
+          "p50_ms": 1001.141,
+          "p95_ms": 1033.151,
+          "p99_ms": 14481.879,
+          "max_ms": 14531.813
+        },
+        "all_setup_attempts": {
+          "n": 37567,
+          "p50_ms": 1001.003,
+          "p95_ms": 6001.244,
+          "p99_ms": 8411.782,
+          "max_ms": 23246.151
+        },
+        "admission_outcomes": {
+          "admitted": 751,
+          "refused_capacity": 25961,
+          "refused_overloaded": 8533,
+          "refused_quota": 2322
+        },
+        "admitted_per_s": 12.306543397137439,
+        "waiting_while_free_snapshots": 683,
+        "replicas_at_end": [
+          "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+          "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+        ],
+        "live_waiters_at_end": 0
+      },
+      "recovery": [
+        {
+          "name": "recovered",
+          "org_quota": 4,
+          "app_quota": 0,
+          "seconds": 2.482401001,
+          "snapshots": 39,
+          "snapshot_errors": 0,
+          "max_live_sessions": 3,
+          "violating_snapshots": 0,
+          "outcomes": {
+            "admitted": 78,
+            "refused_capacity": 943,
+            "refused_quota": 603
+          },
+          "error_examples": {
+            "refused_capacity": "app capacity unavailable: capacity_starting",
+            "refused_quota": "session quota reached"
+          },
+          "admission_latency": {
+            "n": 78,
+            "p50_ms": 766.85,
+            "p95_ms": 1012.549,
+            "p99_ms": 1014.006,
+            "max_ms": 1014.006
+          },
+          "all_setup_attempts": {
+            "n": 1624,
+            "p50_ms": 1003.745,
+            "p95_ms": 1095.06,
+            "p99_ms": 1105.114,
+            "max_ms": 1158.571
+          },
+          "admission_outcomes": {
+            "admitted": 78,
+            "refused_capacity": 943,
+            "refused_quota": 603
+          },
+          "admitted_per_s": 31.42119261496382,
+          "waiting_while_free_snapshots": 39,
+          "replicas_at_end": [
+            "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+            "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+          ],
+          "live_waiters_at_end": 0
+        },
+        {
+          "name": "recovered",
+          "org_quota": 4,
+          "app_quota": 0,
+          "seconds": 2.574063793,
+          "snapshots": 39,
+          "snapshot_errors": 0,
+          "max_live_sessions": 1,
+          "violating_snapshots": 0,
+          "outcomes": {
+            "admitted": 67,
+            "refused_capacity": 1302,
+            "refused_quota": 259
+          },
+          "error_examples": {
+            "refused_capacity": "app capacity unavailable: capacity_starting",
+            "refused_quota": "session quota reached"
+          },
+          "admission_latency": {
+            "n": 67,
+            "p50_ms": 855.58,
+            "p95_ms": 1016.959,
+            "p99_ms": 1017.576,
+            "max_ms": 1017.576
+          },
+          "all_setup_attempts": {
+            "n": 1628,
+            "p50_ms": 1001.414,
+            "p95_ms": 1065.734,
+            "p99_ms": 1107.232,
+            "max_ms": 1109.849
+          },
+          "admission_outcomes": {
+            "admitted": 67,
+            "refused_capacity": 1302,
+            "refused_quota": 259
+          },
+          "admitted_per_s": 26.028880940014837,
+          "waiting_while_free_snapshots": 39,
+          "replicas_at_end": [
+            "harness-replica-0 state=ready held=0 capacity=3 gen=1 suspect=false",
+            "harness-replica-1 state=ready held=0 capacity=3 gen=1 suspect=false"
+          ],
+          "live_waiters_at_end": 0
+        }
+      ],
+      "transaction_samples": [
+        {
+          "second": 1.001724334,
+          "transactions": 204
+        },
+        {
+          "second": 2.001438459,
+          "transactions": 4054
+        },
+        {
+          "second": 3.001277585,
+          "transactions": 8194
+        },
+        {
+          "second": 4.001656252,
+          "transactions": 12174
+        },
+        {
+          "second": 5.000806294,
+          "transactions": 15908
+        },
+        {
+          "second": 6.012740003,
+          "transactions": 16539
+        },
+        {
+          "second": 7.002596045,
+          "transactions": 16559
+        },
+        {
+          "second": 8.014340921,
+          "transactions": 16584
+        },
+        {
+          "second": 9.002704879,
+          "transactions": 16609
+        },
+        {
+          "second": 10.001687713,
+          "transactions": 16632
+        },
+        {
+          "second": 11.004824797,
+          "transactions": 17385
+        },
+        {
+          "second": 12.003514838,
+          "transactions": 17466
+        },
+        {
+          "second": 13.002749422,
+          "transactions": 17578
+        },
+        {
+          "second": 14.002416798,
+          "transactions": 17596
+        },
+        {
+          "second": 15.008006965,
+          "transactions": 19750
+        },
+        {
+          "second": 16.003890673,
+          "transactions": 19770
+        },
+        {
+          "second": 17.006332841,
+          "transactions": 20297
+        },
+        {
+          "second": 18.009923508,
+          "transactions": 20459
+        },
+        {
+          "second": 19.001116675,
+          "transactions": 20459
+        },
+        {
+          "second": 20.001983259,
+          "transactions": 20478
+        },
+        {
+          "second": 21.002049801,
+          "transactions": 20500
+        },
+        {
+          "second": 22.006950468,
+          "transactions": 20543
+        },
+        {
+          "second": 23.006149469,
+          "transactions": 21200
+        },
+        {
+          "second": 24.011619677,
+          "transactions": 21316
+        },
+        {
+          "second": 25.010555761,
+          "transactions": 21337
+        },
+        {
+          "second": 26.005399053,
+          "transactions": 21357
+        },
+        {
+          "second": 27.005852887,
+          "transactions": 21483
+        },
+        {
+          "second": 28.002402263,
+          "transactions": 21894
+        },
+        {
+          "second": 29.003694846,
+          "transactions": 21961
+        },
+        {
+          "second": 30.001736555,
+          "transactions": 22004
+        },
+        {
+          "second": 31.035413139,
+          "transactions": 22413
+        },
+        {
+          "second": 32.026665598,
+          "transactions": 33434
+        },
+        {
+          "second": 33.001156932,
+          "transactions": 44162
+        },
+        {
+          "second": 34.000930265,
+          "transactions": 48181
+        },
+        {
+          "second": 35.207841849,
+          "transactions": 51086
+        },
+        {
+          "second": 36.001157391,
+          "transactions": 53406
+        },
+        {
+          "second": 37.001090975,
+          "transactions": 55797
+        },
+        {
+          "second": 38.000846976,
+          "transactions": 58877
+        },
+        {
+          "second": 39.000765351,
+          "transactions": 61699
+        },
+        {
+          "second": 40.000874685,
+          "transactions": 64529
+        },
+        {
+          "second": 41.001185102,
+          "transactions": 67104
+        },
+        {
+          "second": 42.001453352,
+          "transactions": 69722
+        },
+        {
+          "second": 43.001372394,
+          "transactions": 72280
+        },
+        {
+          "second": 44.001462812,
+          "transactions": 74866
+        },
+        {
+          "second": 45.001168437,
+          "transactions": 77370
+        },
+        {
+          "second": 46.001348646,
+          "transactions": 80108
+        },
+        {
+          "second": 47.001269646,
+          "transactions": 82580
+        },
+        {
+          "second": 48.000844188,
+          "transactions": 85214
+        },
+        {
+          "second": 49.000778981,
+          "transactions": 87728
+        },
+        {
+          "second": 50.000795023,
+          "transactions": 90324
+        },
+        {
+          "second": 51.001217148,
+          "transactions": 92723
+        },
+        {
+          "second": 52.00143644,
+          "transactions": 95228
+        },
+        {
+          "second": 53.001676441,
+          "transactions": 97681
+        },
+        {
+          "second": 54.001471358,
+          "transactions": 100140
+        },
+        {
+          "second": 55.000859608,
+          "transactions": 102710
+        },
+        {
+          "second": 56.000922442,
+          "transactions": 105112
+        },
+        {
+          "second": 57.001455693,
+          "transactions": 107672
+        },
+        {
+          "second": 58.001065902,
+          "transactions": 110080
+        },
+        {
+          "second": 59.001835069,
+          "transactions": 112443
+        },
+        {
+          "second": 60.000778486,
+          "transactions": 114819
+        },
+        {
+          "second": 61.000855653,
+          "transactions": 117251
+        }
+      ]
+    },
+    "transaction_rate_per_s": {
+      "baseline_1_5": 3990.0905511149667,
+      "recovered_32_35": 7469.616534448165
+    },
+    "log": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-nu9f_1t8/runner.log",
+      "sha256": "39ea95ebc6794e4d2909569c103bfdce12c65902695e942404894c1c32db5018",
+      "bytes": 17216
+    },
+    "binary": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-nu9f_1t8/proof/appdir.test",
+      "sha256": "9ca11bb54795389b157d0b763b1ea3e6411f378547cbb5ad952430a39622bf88",
+      "bytes": 34442846
+    },
+    "raw_report": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-nu9f_1t8/evidence/f4-blackhole-c2.json",
+      "sha256": "44bee5a25a54d1aa02fd12615131c4f771fe9062d8b011bc4cd930c74fb4c907",
+      "bytes": 8492
+    },
+    "cleanup": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-nu9f_1t8/cleanup-readback.json",
+      "sha256": "97fe591da7127f858b1e75f89431efb87578c1a910f2cd5e5ef75db03e34314a",
+      "bytes": 478
+    },
+    "retained_attempts": [
+      {
+        "result": "blocked before compile/build/create",
+        "evidence": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-c6aryg61/blocked.json",
+          "sha256": "e286386c3b2e867c3e5e2895e2806e43b02eb0be7bf764970439be362dc3b0ca",
+          "bytes": 255
+        },
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-c6aryg61/runner.log",
+          "sha256": "ce67a4d8eb9f16e612a029fd0b2bac29d9b70c64be260385f720941f2bbcafa6",
+          "bytes": 60
+        },
+        "exit_code": 91,
+        "gate": "unrun, not qualified",
+        "cleanup": "Only owned Python wrapper and stalled read-only Docker child terminated; no proof/build directories or Docker create command occurred. Job settled; daemon/global containers left untouched."
+      },
+      {
+        "result": "failed:33 untyped TCP timeout results; zero invariant/snapshot errors and final live sessions/holds0",
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-9ajr4h52/runner.log",
+          "sha256": "d84e71d22853b9346817ddf32963914fc80e68c83505825e24d6424fa5ada364",
+          "bytes": 33795
+        },
+        "raw_report": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-9ajr4h52/evidence/f4-blackhole-c2.json",
+          "sha256": "a3c631b7086c9596f9d1074c39e47a8791ad353f76be7b2340326dfefe852097",
+          "bytes": 9127
+        },
+        "binary": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-9ajr4h52/proof/appdir.test",
+          "sha256": "d8f99158f34ddcb063fa6813c34475e9d1afa3fdca01125a960125015802a58f",
+          "bytes": 34439041
+        },
+        "correction": "Network timeout before request context expiration is now typed overload/slow database, preserving underlying cause. Existing cancellation and non-timeout behavior remain."
+      }
+    ]
+  },
+  "retained_environment_failures": [
+    {
+      "job": "sema-qualified-path-iipre7h3",
+      "failure": "PostgreSQL initdb sandbox shmget Operation not permitted before test start; settled; authorized local rerun passes",
+      "log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-iipre7h3/equivalence-go-init.log",
+        "sha256": "cb0724f05281e1b5557ce4e265838eff77a0327f2b598ae9a2392d133b79b7c1",
+        "bytes": 1081
+      }
+    },
+    {
+      "job": "sema-rq-package-review-i71xi3fq",
+      "failure": "Review script assumed uniform repository key; vision inventory has revision/files and model in its lock. Script corrected to verify all source descriptors against each format; no app source changed."
+    }
+  ],
+  "source_sha256": {
+    "pkg/modelapi/speech.go": "d30c3089007dc311a1273d974d48c2a2537905940e6e44a25f2535f522fb0029",
+    "pkg/modelapi/modelapi_test.go": "5368a1f995e3db01ca82d8905e0d741b15fc02fe5dfb0b170e38e7a136516c5a",
+    "pkg/appapi/model_apis.go": "2b708d2972e99f35dab3cf169e114afafd9b1a7b91ab1b077d8a47b6fe219319",
+    "pkg/appapi/model_apis_test.go": "447d26cda31b8cf9a0a8b40635dc1a18007c54d4d1e6f07f66d5837bd12397fe",
+    "pkg/appapi/pilot_test.go": "b3fe4bdbfc243c1fb946b86067af850f4caffe7974752190fe854e26228d03aa",
+    "pkg/directory/appdir/store.go": "8581451d0019d61ce011dcbd5f85257e032e5e14158ed35d6b5e7a7fc4722056",
+    "pkg/directory/appdir/store_test.go": "2331232b84be6f8c9a4c4b300315e6a92fd6d1fbec53b093e9942ffcee37217d",
+    "pkg/directory/appdir/org_app_delete.go": "7236e49c8ab3433ad5127c31a258185a49be5dcf2ab57385aed1c5a7a3cdd486",
+    "pkg/directory/appdir/admission_function.go": "6ba72481945ed0750dd8d977d75cd2d6850cd5119110d2f7e6697ecb3e463789",
+    "pkg/directory/appdir/admission_function_test.go": "aa9b31c280b2a72486cc713bace5c5e4b1e02be643cf72fc12f2e07c779ad513",
+    "pkg/directory/appdir/admission_function_fault_test.go": "2fad63a0f47ece04cd1a96cda129291e541e1ab2bb98528711e8a46b7c30f895",
+    "pkg/directory/appdir/admission_process_fault_test.go": "5abc0589a5ace0298c5a8cc82b6262f3daacd67e5854a344d0fa1516617bc034",
+    "pkg/directory/appdir/admission_writers_test.go": "28807a51aa7c35d8517e94c2ad20953b7b2bd1330cd61bd6d2398395174dd3bb",
+    "pkg/directory/appdir/admission_harness_test.go": "53de26eb5b846fe6cab668ccae2f18ee55f361712bfbfc45811c3591b26ce91c",
+    "pkg/directory/appdir/admission_stress_test.go": "f8da40d42ace01b447761e97af663060076de4c052f254dbc5dcc9b05eb63fa7",
+    "pkg/directory/appdir/admission_load_test.go": "756e9c647ec64535f2c129b32e9417eb09f142eeac2b50214e82d29c0c6bbf22",
+    "pkg/directory/appdir/admission_blackhole_linux_test.go": "1dc1c6733ecb2b2042effe7de787b197e4f4cf8182124929bddd6752171aa14d",
+    "infra/migrations/0097_function_admission.sql": "b1fd49631e7546222a1c3293f0802a47393f1329109156dacfe132698d75df53",
+    "infra/localstack/qualification/admission.sh": "c571724477e24542046323f81ac141805cc1392b74caec6c82979c9495aa8e5f",
+    "infra/localstack/qualification/admission.Dockerfile": "4f5f2240c2b6c74604aef031b5d78dffdb198a8d1c7d71f9fbd196d7099ce35d",
+    "pkg/directory/appdir/admission_timeouts.go": "0da57cabc98a8e018b2a6bc52c968fb081c762c5286bce525c2a4c90d5901141",
+    "pkg/directory/appdir/admission_timeouts_test.go": "126927df378389d0e9ef9aa0e211dbb2f1f679ae71552034baf1b6597525ec46"
+  },
+  "external_engine_evidence": {
+    "docs/results/2026-12-13-r2-h100.md": {
+      "path": "/Users/rakshitdwivedi/semafore-engines/docs/results/2026-12-13-r2-h100.md",
+      "sha256": "493a87166ac81fffdd23cc007b5c985ab9ca7b24ba0b2d7292ac1fb20780bfee",
+      "bytes": 3003
+    },
+    "docs/results/2026-12-15-o4-s6-h200.md": {
+      "path": "/Users/rakshitdwivedi/semafore-engines/docs/results/2026-12-15-o4-s6-h200.md",
+      "sha256": "01c9790434880db53b03b8f88b0eba9fb3edab656cff284a40587b21fc87ce83",
+      "bytes": 5497
+    }
+  },
+  "cleanup": "All local jobs settled. Six private PostgreSQL clusters stopped and disposable data removed after verification. Both F4 owned containers/anonymous volumes and exact image tags removed; independent absence readback retained. Approved Docker restart recovered daemon. No app/engine repository edits, cloud work or paid launch.",
+  "reality_quest_prepared_contexts": {
+    "game": {
+      "path": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest/.runtime/customer-game-20261212",
+      "files": 42,
+      "bytes": 1591265,
+      "hash_mismatches": [],
+      "game_source_drift": [],
+      "engine_commit": null,
+      "status": "buildable_not_deployed",
+      "image": "not_built_or_published",
+      "weights_downloaded": false
+    },
+    "asr": {
+      "path": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest/.runtime/customer-asr-20261212",
+      "files": 5,
+      "bytes": 34714,
+      "hash_mismatches": [],
+      "game_source_drift": [],
+      "engine_commit": null,
+      "status": "buildable_not_deployed",
+      "image": "not_built_or_published",
+      "weights_downloaded": false
+    },
+    "tts": {
+      "path": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest/.runtime/customer-tts-20261212",
+      "files": 180,
+      "bytes": 1692898,
+      "hash_mismatches": [],
+      "game_source_drift": [],
+      "engine_commit": "f0a83799d022c220ff048ae17e498067721d38e3",
+      "status": "buildable_not_deployed",
+      "image": "not_built_or_published",
+      "weights_downloaded": false
+    }
+  },
+  "docker_restart": {
+    "approval": "Explicit user approval in this chat on2026-12-15 to restart Docker Desktop, including possible interruption of local containers.",
+    "normal": {
+      "result": "timed out stopping Docker processes",
+      "log": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-docker-restart-piaj8xdi/restart.log",
+        "sha256": "fb6f857cc9db31425b096f6a2333aaab82f8c8e5c00809a8c4862b8f40b3d5b3"
+      }
+    },
+    "supported_force_restart": {
+      "result": "pass",
+      "stop": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-docker-force-restart-m0d8j6l4/force-stop.log",
+        "sha256": "908bbeedd4c4f67f1a70a423aa0e6ba48115305118e3f22bd3b79638dfd51aac"
+      },
+      "start": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-docker-force-restart-m0d8j6l4/start.log",
+        "sha256": "5f83026ffb6adcef95ed27e8e68d43a0183d524611d0644977de86d6352ad3eb"
+      },
+      "daemon_readback": {
+        "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-docker-force-restart-m0d8j6l4/readback.log",
+        "sha256": "4e46f09780ed0e15fbdeb9d9413a899d9867052b829dcbb310917c938d9f413a"
+      }
+    },
+    "scope": "Supported Docker Desktop CLI only; no deleting user containers/images/volumes, no daemon setting change or cloud action."
+  },
+  "timeout_fix_checks": {
+    "scope": "After full profiles/C2/L1: only the observed timeout-classification branch changed; focused race checks in both modes and unchanged Linux F4 assertion rerun. Full profiles/L1 were not repeated after this narrow correction.",
+    "modes": {
+      "go": {
+        "passed": [
+          "TestAdmissionBreakerOpensHalfOpensAndCloses",
+          "TestAdmissionNetworkTimeoutIsRetryable",
+          "TestPgAdmissionLockStallIsAFastTypedRefusal",
+          "TestPgCancelledAdmissionStaysACancellation"
+        ],
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-timeout-refusal-llcqaoqh/targeted-go.jsonl",
+          "sha256": "e08a6fcc8a1b4f8bae8724684492db7fe4c0fe806a6803168f23dfc7bcdc0f0d",
+          "bytes": 4269
+        }
+      },
+      "function": {
+        "passed": [
+          "TestAdmissionBreakerOpensHalfOpensAndCloses",
+          "TestAdmissionNetworkTimeoutIsRetryable",
+          "TestPgAdmissionLockStallIsAFastTypedRefusal",
+          "TestPgCancelledAdmissionStaysACancellation"
+        ],
+        "log": {
+          "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-timeout-refusal-llcqaoqh/targeted-function.jsonl",
+          "sha256": "5469d4250a394668405770e9739e18ba2b7d07fe788e456777442bfab28b457a",
+          "bytes": 4274
+        }
+      }
+    },
+    "vet": {
+      "path": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-timeout-refusal-llcqaoqh/vet.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    }
+  }
+}

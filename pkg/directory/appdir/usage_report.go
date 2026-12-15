@@ -2,6 +2,8 @@ package appdir
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -23,6 +25,7 @@ type OrgUsageReport struct {
 	From           time.Time         `json:"from"`
 	To             time.Time         `json:"to"`
 	App            string            `json:"app,omitempty"`
+	NextCursor     string            `json:"next_cursor,omitempty"`
 	SessionCount   int               `json:"session_count"`
 	SessionMinutes float64           `json:"session_minutes"`
 	Sessions       []OrgUsageSession `json:"sessions"`
@@ -65,6 +68,41 @@ type OrgUsageUnconnected struct {
 // OrgUsageWindow reports settled sessions by their end time in [from, to).
 // One ordered read supplies both the detail and its totals, including for CSV export.
 func (s *Store) OrgUsageWindow(ctx context.Context, token, org, app string, from, to time.Time) (OrgUsageReport, error) {
+	return s.orgUsageWindow(ctx, token, org, app, from, to, nil)
+}
+
+// OrgUsageWindowPage returns bounded keyset pages. Totals describe this page; consumers
+// sum them only after reaching an empty NextCursor. Equal end timestamps are ordered by ID.
+func (s *Store) OrgUsageWindowPage(ctx context.Context, token, org, app string, from, to time.Time, cursor string) (OrgUsageReport, error) {
+	page := usageCursor{Org: org, App: app, From: from, To: to}
+	if cursor != "" {
+		if len(cursor) > 4096 {
+			return OrgUsageReport{}, ErrUsageWindowInvalid
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || json.Unmarshal(raw, &page) != nil || page.Org != org || page.App != app || !page.From.Equal(from) || !page.To.Equal(to) || !page.Sessions.valid(from, to) || !page.Unconnected.valid(from, to) {
+			return OrgUsageReport{}, ErrUsageWindowInvalid
+		}
+	}
+	return s.orgUsageWindow(ctx, token, org, app, from, to, &page)
+}
+
+type usagePosition struct {
+	End time.Time
+	ID  string
+}
+
+func (p usagePosition) valid(from, to time.Time) bool {
+	return (p.End.IsZero() && p.ID == "") || (!p.End.Before(from) && p.End.Before(to) && p.End.Nanosecond()%1000 == 0 && len(p.ID) > 0 && len(p.ID) <= 256)
+}
+
+type usageCursor struct {
+	Org, App              string
+	From, To              time.Time
+	Sessions, Unconnected usagePosition
+}
+
+func (s *Store) orgUsageWindow(ctx context.Context, token, org, app string, from, to time.Time, page *usageCursor) (OrgUsageReport, error) {
 	if from.IsZero() || to.IsZero() || !from.Before(to) || to.Sub(from) > maxOrgUsageWindow ||
 		from.Nanosecond()%1000 != 0 || to.Nanosecond()%1000 != 0 {
 		return OrgUsageReport{}, ErrUsageWindowInvalid
@@ -72,6 +110,19 @@ func (s *Store) OrgUsageWindow(ctx context.Context, token, org, app string, from
 	ctx, cancel := context.WithTimeout(ctx, orgUsageTimeout)
 	defer cancel()
 	report := OrgUsageReport{From: from.UTC(), To: to.UTC(), App: app}
+	var sessionAfter, diagnosticAfter *time.Time
+	var sessionID, diagnosticID string
+	if page != nil {
+		if !page.Sessions.End.IsZero() {
+			sessionAfter = &page.Sessions.End
+			sessionID = page.Sessions.ID
+		}
+		if !page.Unconnected.End.IsZero() {
+			diagnosticAfter = &page.Unconnected.End
+			diagnosticID = page.Unconnected.ID
+		}
+	}
+	more := false
 	err := s.orgTx(ctx, token, org, OrgReadUsage, false, func(tx pgx.Tx, actor orgActor) error {
 		app, err := actor.scopedApp(app)
 		if err != nil {
@@ -89,7 +140,8 @@ SELECT u.session_id,u.tenant_id,u.app,COALESCE(r.org_revision_id,''),u.replica_i
 FROM app_usage u JOIN app_org_revision_state a ON a.org_id=u.tenant_id AND a.app=u.app
 LEFT JOIN app_replicas r ON r.replica_id=u.replica_id
 WHERE u.tenant_id=$1 AND u.ended_at>=$2 AND u.ended_at<$3 AND ($4='' OR (u.app=$4 AND u.started_at>=`+incarnationStart("$1", "$4")+`))
-ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
+AND ($6::timestamptz IS NULL OR (u.ended_at,u.session_id)>($6,$7))
+ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1, sessionAfter, sessionID)
 		if err != nil {
 			return err
 		}
@@ -98,7 +150,15 @@ ORDER BY u.ended_at,u.session_id LIMIT $5`, org, report.From, report.To, app, ma
 			return err
 		}
 		if len(sessions) > maxOrgUsageRows {
-			return ErrUsageReportTooLarge
+			if page == nil {
+				return ErrUsageReportTooLarge
+			}
+			more = true
+			sessions = sessions[:maxOrgUsageRows]
+		}
+		if page != nil && len(sessions) > 0 {
+			last := sessions[len(sessions)-1]
+			page.Sessions = usagePosition{last.EndedAt, last.SessionID}
 		}
 		for i := range sessions {
 			sessions[i].StartedAt = sessions[i].StartedAt.UTC()
@@ -112,7 +172,8 @@ SELECT s.session_id,s.tenant_id,s.app,COALESCE(r.org_revision_id,''),s.replica_i
 FROM app_sessions s JOIN app_org_revision_state a ON a.org_id=s.tenant_id AND a.app=s.app
 LEFT JOIN app_replicas r ON r.replica_id=s.replica_id
 WHERE s.tenant_id=$1 AND s.state='ended' AND s.started_at IS NULL AND s.ended_at>=$2 AND s.ended_at<$3 AND ($4='' OR (s.app=$4 AND s.admitted_at>=`+incarnationStart("$1", "$4")+`))
-ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1)
+AND ($6::timestamptz IS NULL OR (s.ended_at,s.session_id)>($6,$7))
+ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, maxOrgUsageRows+1, diagnosticAfter, diagnosticID)
 		if err != nil {
 			return err
 		}
@@ -121,7 +182,15 @@ ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, ma
 			return err
 		}
 		if len(unconnected) > maxOrgUsageRows {
-			return ErrUsageReportTooLarge
+			if page == nil {
+				return ErrUsageReportTooLarge
+			}
+			more = true
+			unconnected = unconnected[:maxOrgUsageRows]
+		}
+		if page != nil && len(unconnected) > 0 {
+			last := unconnected[len(unconnected)-1]
+			page.Unconnected = usagePosition{last.EndedAt, last.SessionID}
 		}
 		for i := range unconnected {
 			unconnected[i].AdmittedAt = unconnected[i].AdmittedAt.UTC()
@@ -135,6 +204,10 @@ ORDER BY s.ended_at,s.session_id LIMIT $5`, org, report.From, report.To, app, ma
 	})
 	if err != nil {
 		return OrgUsageReport{}, err
+	}
+	if more {
+		raw, _ := json.Marshal(page)
+		report.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	return report, nil
 }

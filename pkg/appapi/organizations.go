@@ -62,6 +62,7 @@ type organizationStore interface {
 	OrgAppDiagnostics(context.Context, string, string, string) (appdir.AppDiagnostics, error)
 	OrgUsage(context.Context, string, string, string, string) (appdir.OrgUsagePage, error)
 	OrgUsageWindow(context.Context, string, string, string, time.Time, time.Time) (appdir.OrgUsageReport, error)
+	OrgUsageWindowPage(context.Context, string, string, string, time.Time, time.Time, string) (appdir.OrgUsageReport, error)
 	SetOrgAppTraffic(context.Context, string, string, string, string) (appdir.OrgApp, error)
 	StageOrgDeploymentWithImageProof(context.Context, string, string, string, string, json.RawMessage, string, []string, *appspec.ImageProof) (appdir.OrgDeployment, error)
 	StageOrgRollback(context.Context, string, string, string, string, string) (appdir.OrgDeployment, error)

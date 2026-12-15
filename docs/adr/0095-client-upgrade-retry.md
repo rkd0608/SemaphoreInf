@@ -39,3 +39,21 @@ retried failed connections itself, which hid the gap. A balancer cannot replay a
   like a network error and is not retried by the load page. Browser apps should treat it the
   same way only if their grant source can issue another grant.
 - The schedule is a constant of the client libraries, not a server setting.
+
+## December 14 M0 recovery update
+
+The final M0 kill held a gateway down eight seconds. Its failed no-session-ID request recorded
+`edge_retries=2` and stopped after about1.17s: the next jittered exponential delay could exceed
+the old five-second schedule, and the schedule itself was shorter than the outage.
+
+The post-M0 implementation keeps the exact refusal/grant safety rules and changes the shared
+reference/load-client schedule to at most10 retries within15s, starting at300ms with3x backoff
+and a2s cap **after jitter**. `Retry-After` remains a lower bound and must fit both the schedule
+and the caller deadline. The cap does not shorten a server's longer `Retry-After`. Individual
+requests retain their caller's deadline; this is a bound on retry scheduling, not a universal
+15-second network-operation timeout. Capacity waits, named sessions and resident/WebRTC
+attachments retain their existing behavior.
+
+A real local WebSocket server refused for eight seconds, then accepted with fresh grants and
+useful session identity. This does not prove hosted edge health or graceful drain. The hosted
+failure remains recorded until rerun. [Evidence](../verification/post-m0-admission-20261214.md).

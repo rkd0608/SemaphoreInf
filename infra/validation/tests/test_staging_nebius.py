@@ -7,6 +7,7 @@ service account's own IAM tokens; no long-lived Nebius secret is stored anywhere
 """
 
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,22 @@ sys.path.insert(0, str(HERE))
 import staging_nebius as sn  # noqa: E402
 
 FIXTURE = HERE / "testdata" / "staging-fleet-catalog.json"
+
+
+@pytest.mark.parametrize(
+    "stdout,stderr",
+    [(b"partial", b" failed"), ("partial", " failed"), (None, b"failed"), (b"\xff", "failed")],
+)
+def test_cli_timeout_accepts_bytes_and_text(monkeypatch, stdout, stderr):
+    def expired(*args, **kwargs):
+        raise subprocess.TimeoutExpired("nebius", 1, output=stdout, stderr=stderr)
+
+    monkeypatch.setattr(sn.subprocess, "run", expired)
+    with pytest.raises(RuntimeError, match="timed out after 1s; partial output"):
+        sn.nebius_cli("compute", "instance", "delete", timeout=1)
+    with pytest.raises(RuntimeError, match="^Nebius serial log query timed out$"):
+        sn.nebius_cli("compute", "instance", "logs", timeout=1)
+
 
 AWS = {
     "region": "us-east-1",

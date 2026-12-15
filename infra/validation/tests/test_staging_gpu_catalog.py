@@ -32,6 +32,7 @@ def gpu_catalog():
         # created during boot and only substitutes here.
         "security_group": "vpcsecuritygroup-e00runworkerplaceholder00",
         "store": {},
+        "tenant": "tenant-e00m5gz4brmqv4maec",
     }
     aws = {
         "region": "us-east-1", "zone": "us-east-1a", "account": "014498623375",
@@ -61,3 +62,42 @@ def test_the_gpu_catalog_carries_one_real_l40s_placement():
     assert profile["config"]["platform"] == "gpu-l40s-a"
     assert profile["artifacts"]["credentials_env"] == sn.NEBIUS_STORE_ENV
     assert profile["artifacts"]["registry"]["auth"] == "nebius-service-account"
+
+
+def test_the_gpu_profile_carries_its_supply_check():
+    """Without it the controller never starts a GPU worker (M0 run s5-20261214-0317-8d36)."""
+    config = gpu_catalog()["profiles"][0]["config"]
+    assert config["supply"] == {
+        "tenant": "tenant-e00m5gz4brmqv4maec",
+        "quotas": [{"name": "compute.instance.gpu.l40s", "units": 1}],
+    }
+
+
+def test_a_gpu_placement_without_its_tenant_is_refused():
+    template = json.loads(TEMPLATE.read_text())
+    import pytest
+
+    with pytest.raises(ValueError, match="tenant"):
+        sn.gpu_supply({**template, "image_id": RETAINED_IMAGE})
+    with pytest.raises(ValueError, match="tenant"):
+        sn.gpu_supply({**template, "tenant": "project-e00grpdppr00rfn67esey8"})
+
+
+def test_a_cpu_placement_has_no_supply_block():
+    assert sn.gpu_supply({"gpu": {"type": "", "count": 0}}) == {}
+    assert sn.gpu_supply({}) == {}
+
+
+def test_a_mixed_gpu_fleet_counts_its_cpu_placement(monkeypatch):
+    """CM-07 on M0: the live aws-cpu placement must count, or apps are clamped to the GPU cap."""
+    from staging_nebius import AWS_PROFILE, MIXED_FLEET_ENV, placement_table
+
+    template = json.loads(TEMPLATE.read_text())
+    inputs = {"nebius": {**template, "tenant": "tenant-e00m5gz4brmqv4maec"},
+              "worker_hourly_cost_micros": 42000}
+    monkeypatch.delenv(MIXED_FLEET_ENV, raising=False)
+    assert AWS_PROFILE not in placement_table(inputs)
+    monkeypatch.setenv(MIXED_FLEET_ENV, "1")
+    table = placement_table(inputs)
+    assert table[AWS_PROFILE]["provider"] == "aws"
+    assert sum(p["cap"] for p in table.values()) == 1 + table[AWS_PROFILE]["cap"]

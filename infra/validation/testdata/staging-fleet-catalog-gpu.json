@@ -41,7 +41,16 @@
         "agent_path": "/opt/semaphore/sema-app",
         "agent_sha256": "a10210a324cc070252bcf220d1a454665dd6a65279a10ab84f10f9cf1b7948ae",
         "app_port": 18080,
-        "ingress_port": 18443
+        "ingress_port": 18443,
+        "supply": {
+          "tenant": "tenant-e00m5gz4brmqv4maec",
+          "quotas": [
+            {
+              "name": "compute.instance.gpu.l40s",
+              "units": 1
+            }
+          ]
+        }
       }
     }
   ]

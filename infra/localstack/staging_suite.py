@@ -242,6 +242,12 @@ def main():
         help="record a scoped retained CPU attempt in the original result.json",
     )
     parser.add_argument(
+        "--haru-supplement",
+        type=Path,
+        metavar="DIR",
+        help="Plan 31 M0 voice: a pinned Haru fixture for a plan frozen without one",
+    )
+    parser.add_argument(
         "--pilot-full",
         action="store_true",
         help="rerun the original pilot matrix and its live faults in a fresh 150-minute window",
@@ -567,6 +573,15 @@ def main():
             staging.pilot_organization_name = f"{runner.run_id}-{pilot_dir.name}"
         staging.metrics.container += f"-{pilot_dir.name}"
         pilot_pins = pin_pilot_inputs(staging, names)
+    supplement_pins = None
+    if "m0-curve-haru" in names and "haru" not in plan["fixtures"]:
+        if not args.haru_supplement:
+            parser.error("m0-curve-haru on a plan frozen without Haru needs --haru-supplement")
+        import haru_supplement
+
+        fixture, supplement_pins = haru_supplement.load(args.haru_supplement)
+        staging.supplemental_fixtures["haru"] = fixture
+        staging.fixture_specs["haru"] = Path(fixture["spec"])
     if args.keep:
         runner.kept_key_lifetime_s = KEPT_KEY_LIFETIME_S
     if args.resume_observers:
@@ -712,6 +727,8 @@ def main():
     }
     if args.attach:
         result["attached"] = attached
+    if supplement_pins:
+        result["supplemental_fixture"] = supplement_pins
     if plan["inputs"].get("database") and not args.teardown_only:
         result["database_readback"] = {
             name: {"observed": json.loads(path.read_bytes()), "receipt_sha256": digest(path)}
@@ -764,7 +781,7 @@ def main():
         (work / name).write_text(json.dumps(result, indent=2, default=str))
     # A --keep stack is kept by request, like a retained one: not a failed teardown.
     kept = teardown.get("retained") or (args.keep and teardown.get("kept"))
-    if teardown["verified_empty"]:
+    if teardown.get("verified_cleanup", teardown["verified_empty"]):
         register(registry, plan, args.owner, resolved=True)
     elif kept:
         print("staging retained by request; use the packet's teardown command when ready")
@@ -775,10 +792,14 @@ def main():
             f" --run --owner {args.owner} --attach --teardown-only",
             file=sys.stderr,
         )
-    ending = "staging retained" if kept else f"teardown verified {teardown['verified_empty']}"
+    ending = (
+        "staging retained"
+        if kept
+        else f"teardown verified {teardown.get('verified_cleanup', teardown['verified_empty'])}"
+    )
     print(f"staging suite {outcome.get('status')}, {ending}")
     print(f"result: {work / name}")
-    settled = teardown["verified_empty"] or (
+    settled = teardown.get("verified_cleanup", teardown["verified_empty"]) or (
         kept
         and not teardown.get("observer_error")
         and not any(teardown.get("local_left", {}).values())
@@ -1246,8 +1267,14 @@ def teardown_until_verified(staging, *, pause=None, log=None, prompt=None):
                 prompt()
         result = staging.down()
         errors = result.get("errors") or []
-        attempts.append({"verified_empty": result["verified_empty"], "errors": errors[:5]})
-        if result["verified_empty"]:
+        attempts.append(
+            {
+                "verified_empty": result["verified_empty"],
+                "verified_cleanup": result.get("verified_cleanup", result["verified_empty"]),
+                "errors": errors[:5],
+            }
+        )
+        if result.get("verified_cleanup", result["verified_empty"]):
             return {**result, "attempts": attempts}
         cause = staging.aws_problem() or any(
             connectivity_error(e) or credentials_expired(e) for e in errors

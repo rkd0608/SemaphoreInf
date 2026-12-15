@@ -1,0 +1,401 @@
+{
+  "date": "2026-12-14",
+  "description": "Historical granular source evidence entries moved out of curated continuation state to preserve the 64000-byte handover limit. Claims retain their original scope; this index is not fresh runtime qualification. Primary dated verification reports remain in the active state.",
+  "evidence": [
+    {
+      "path": "apps/appointment-voice/README.md",
+      "claim": "PersonaPlex customer workload package and booking desk deployment and competitor test procedure; live GPU qualification remains open.",
+      "sha256": "b02c4d6d3c8307a09f2e13769f0ffceaaf326f84c4efbcd3a17b23becab854dc"
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/result.json",
+      "sha256": "35d49feaff555ced9080c9b8386b2b79e574533d8078ba456c9b6cf0285b262e",
+      "claim": "Original retained CPU pilot and appended attempt index. The specific H100 comparison receipts are recorded separately."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-prep-20261203/preparation.json",
+      "claim": "Pilot Dispatch source and pack identities, compiled client and Linux image context, and 29 offered sessions. No runtime evidence.",
+      "sha256": "03ceed9e826b78c01e289225fd458adafa3ae6d70bbfd74f04bd7b3335ddc800"
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/evaluation.json",
+      "sha256": "1d93716edde38805f8f8d4bced43a49f80eefedb29832632020249286d15c638",
+      "claim": "Pinned local OCI and Linux candidates, 29-offer Docker arms, matched CPU loopback concurrency, worker logs, and read-only paid-run status."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/two-l40s-run-inputs.json",
+      "sha256": "9bd4d7e3c7b38fbc14af32928d9a2e0200b8589a71bc61984a8fd1a0dbec3fe5",
+      "claim": "Two-L40S same-region launch inputs; AWS authentication blocks native freeze."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-comparison-run-inputs.json",
+      "sha256": "33f79186d15d90f055faff61f1ef90d6ecf8f3c8e3a68d80bccef235ec948db5",
+      "claim": "Full comparison topology and refreshed two-slot L40S advisory; local AWS identity verified, MCP login still unresolved."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-h100-comparison-proposal.json",
+      "sha256": "74cfd21cda0d3e6be84c73217e3087aa78759a78b38b934267c4862cc6f38673",
+      "claim": "Full H100 scope, advisory capacity, and concrete launch blockers."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-proposal.json",
+      "sha256": "98e60f6d63d05c1b03665a4187116a84c444ed137b34539dcd05fd257b41ec51",
+      "claim": "Offline validated exact H100 bake proposal with current runtime pins; no launch."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-fixture-inputs/inputs.json",
+      "sha256": "aa3557efad5d93c84d1a373dbbc6e4cdf3198a8dd45564ad350feb16ff309d58",
+      "claim": "Locally validated H100 Echo, Speaches, and vLLM specs with pinned existing model source and H100 runtime profile."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-retry.json",
+      "sha256": "0052d35ce241dcf7d9e7ea7adf6c73dacfa09d94d2406c465d977bd0f0129e68",
+      "claim": "Exact validated single-use Stockholm H100 input for the Codex-terminal worker-image bake."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-retry-work/result.json",
+      "sha256": "77c5be25da97e8c7555298f51a941b79a7edf1b8b341dcb02cf13c3f5fbe7bd7",
+      "claim": "Failed Stockholm H100 provision and verified cleanup."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix.json",
+      "sha256": "21636df393dbd6045142343cca29b3c1a4c355906a5f4a1da4f094d36069ef6d",
+      "claim": "Valid single-use corrected H100 plan approved and launched in visible macOS Terminal."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix-work/result.json",
+      "sha256": "54e6b6328c95f408e2198815b0847354c810805a721d41b8f098f2e15c4d509e",
+      "claim": "Successful Stockholm H100 bake, verified independent cleanup and retained image."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-pilot-bake-profile-fix-work/preflight.json",
+      "sha256": "10187584f831018e5fb21450e7a1fc401345254bac2950cd1ef18bff644eba76",
+      "claim": "Real H100 host/container device match and frozen agent and runtime profile hashes."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/release-source-readback.json",
+      "sha256": "98ebfb0cc3f1d06358adfafbf69620432556b55f920ffb3046f4c6a5ae3c9ebd",
+      "claim": "Verified baked commit and source snapshot path mapping, independent of local logging changes."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/staging-base.json",
+      "sha256": "22ab1d022bbbd441d951c61a69ee6c21274ae2171fb2e3fc00798bc448b34fad",
+      "claim": "Stockholm exact base with qualified H100 agent and two managed workers; direct endpoints bind afterward."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/comparison-plan.json",
+      "sha256": "87bccda094fe23b5c8594c7cc9c19a2df3aa9a7a52ad5c36ae94ef0b6424a269",
+      "claim": "Final validated Stockholm comparison freeze, with two healthy direct controls, the baked release, managed capacity up to two H100 workers and the AWS load client."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/voice-world-prep-20261204/inputs.json",
+      "sha256": "4329963b8e8d375da454920b3ec4f78229685c84bed7395466d2b4f07fb4ad9d",
+      "claim": "PersonaPlex and Matrix-Game pinned metadata, synthetic voice stimuli, original world seed and action trace, local proof boundary and remaining live gates."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work/result-resumed-181133.json",
+      "sha256": "92bf36d036337de6a075e3fe03fdd7f242257e984a4263ce6f408b96500bfb81",
+      "claim": "Retained comparison interrupted before workload startup after obsolete-domain polling."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/config-semafore-app.json",
+      "sha256": "0f3e6630eb3e422a0a4f9d51508a0a1d6b79fa056a8397b66a2a330e9052ea14",
+      "claim": "Corrected same-region configuration uses canonical semafore.app hosts."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-review-actions.json",
+      "sha256": "4319e6915a756da6157ef80aff260d61a436b5aa2c302e112658964f95d043fa",
+      "claim": "Plan-only Terraform resource actions for changing endpoints on the retained stack."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-preserve-relay-review.json",
+      "sha256": "04c3b6af2f3d9f6dd090e59c8f30a906fe671778f36fbd7f837eb56ff3efbe67",
+      "claim": "Fresh accepted plan only, 14 canonical endpoint changes and all three retained TURN resources no-op."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-infrastructure-receipt.json",
+      "sha256": "19d89994882d94c846e93f235ada9b7a2be0135370e1bfab7c93eb44bac618ae",
+      "claim": "Canonical endpoint Terraform apply and same TURN identity."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work/domain-rebind.json",
+      "sha256": "b7a2b3e59e0e2bd3fd27223afbc9bc11d1d066362e663754768e99ccc9a71d27",
+      "claim": "Canonical endpoints, TURN DNS/certificate, and re-bound AWS roles verified."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work/metrics-preflight.json",
+      "sha256": "5c0a317a232fa9187670faf6c7b226fe110394016707b5ec09a85625f9981db4",
+      "claim": "All four platform roles scraped before in-region benchmark setup."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/managed-work/result-resumed-183413.json",
+      "sha256": "fe6d51f2b48fef39a7aca2429e6c4b8275dfd0e47f96b8f0109f2946f76f7156",
+      "claim": "Benchmark stopped before measured load on Nebius VPC PermissionDenied after AWS client setup."
+    },
+    {
+      "path": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/aws-teardown-verification.json",
+      "sha256": "8589f722ea702cd2c5b624b1a679318a75d527f75a8620b8154fd06dfd2c13c5",
+      "claim": "AWS-only verified Stockholm teardown. Disabled KMS key scheduled for deletion and RDS snapshots absent."
+    },
+    {
+      "path": "sdk/python/tests/test_agent.py",
+      "sha256": "7dbc36e4c25826e46cd72bfd888327b2922496c432dbdb099f5fb8aba9e86b68",
+      "claim": "Python binding tests: conformance through the binding, tool round trip, fenced perception task, negotiation refusal, interrupt under a 2 s GIL-holding handler. S2 adds: playback.ack heard prefix over WebSocket, spoken turn through @agent.transcriber, transcriber registration rules."
+    },
+    {
+      "path": "sdk/crates/semafore-server/tests/server.rs",
+      "sha256": "8ba73e61623cf8bda4fdf8a8e104bb3239b4fb93422d9977d528d6db112681a7",
+      "claim": "Session driver and WebSocket tests: streaming, interrupt fence, tools, fenced tasks, model failure, control_overflow, gateway headers, frame refusals. S2 adds: heard-prefix history after interrupt while playing, superseded with nothing played, superseded mid-stream ordering (fails on the S1 order), no-feature refusal."
+    },
+    {
+      "path": "sdk/crates/semafore-core/tests/loom_edge.rs",
+      "sha256": "9c7a39098f580199dd66e2d59ee14ff3c3c8e1e0ab7e199e5734fe039c502686",
+      "claim": "Loom model checks of the edge protocol (5 models, strict block_on, mutation-checked)."
+    },
+    {
+      "path": "sdk/deny.toml",
+      "sha256": "59f1256cc415d25ac5998e62e8cffbc95dd28d31233e8f62ee89069c19a209eb",
+      "claim": "cargo-deny policy for the SDK; cargo deny check passes advisories, bans, licenses and sources."
+    },
+    {
+      "path": "sdk/crates/semafore-py/src/sim.rs",
+      "claim": "Virtual-clock simulation bridge: paused tokio runtime, Python busy/idle protocol with work_seq, bounded shutdown.",
+      "sha256": "785629048f2723a23617f7f8eed75ddb572082ab9fff9a11ff2f6e74584c1c8d"
+    },
+    {
+      "path": "sdk/python/tests/test_simulate.py",
+      "claim": "Six simulation tests: exact virtual timing and repeatability, Python sleep on the kernel clock, fencing, real CPU time not advancing virtual time, interrupt, shutdown cleanup.",
+      "sha256": "c9f1e5c47d8f7aa8dd58427aab4a74cdbc159587426bc060b9ad37f8c072801a"
+    },
+    {
+      "path": "sdk/crates/semafore-py/Cargo.toml",
+      "claim": "semafore-py enables tokio-tungstenite rustls-tls-native-roots so the Python client can open wss://.",
+      "sha256": "240334f56492efd651ddca5fdcb0da9f5fa3198654f24eee16f6e0e4fe8f1fb8"
+    },
+    {
+      "path": "sdk/crates/semafore-server/tests/audio.rs",
+      "claim": "S2 audio input end to end: 48 kHz stereo over WebSocket with reorder and loss (gap 45..45, speech times, utterance length with pre-roll, transcribed reply); barge-in over a streaming reply.",
+      "sha256": "e1fe46b6ea0816b7c85a2e0b9de0f2d00a117ff74ff5c1b05971cb68529e1c74"
+    },
+    {
+      "path": "sdk/crates/semafore-actions/src/postgres.rs",
+      "claim": "PostgreSQL StoreBackend (feature postgres) under DocStore: CAS saves, CTE name reservation, owned connection thread with reconnect, verified rustls TLS",
+      "sha256": "0e69a62402cc07517c25670e2ceeb98765deb728eb0ba19fc317542a6226bdc8"
+    },
+    {
+      "path": "sdk/crates/semafore-actions/tests/postgres.rs",
+      "claim": "PostgreSQL-only tests: four-runtime claim race, session end vs claims, killed connection, unreachable server, verified TLS (pg_stat_ssl), untrusted server refused, missing CA file.",
+      "sha256": "a966d798f2aaae8bf54d00996b0ef7a3f9f563a1d8ebf3259a605a3e68bbd965"
+    },
+    {
+      "path": "sdk/scripts/pg_test.sh",
+      "claim": "Throwaway PostgreSQL 17.6 container with a one-day CA; runs the D4 matrix, property test and PostgreSQL tests; used by make sdk-pg-test and CI.",
+      "sha256": "8997c138154a1828778bb46d14d27d02dcf55a49515d4c86058866b96d378e08"
+    },
+    {
+      "path": "sdk/crates/semafore-actions/src/docstore.rs",
+      "claim": "DocStore: D4 ActionStore over any StoreBackend with optimistic compare-and-set and name reservations",
+      "sha256": "805e04ceabbc9b38467d1e82729a93a18201a73f58ec00936479c23fae6f85e0"
+    },
+    {
+      "path": "sdk/crates/semafore-actions/src/conformance.rs",
+      "claim": "Backend test kit: 14 storage and D4 checks any StoreBackend must pass",
+      "sha256": "fd5eacc2e9f6dd223e287005b31ae169bcf77868337c35c3e7d253d281589686"
+    },
+    {
+      "path": "sdk/python/semafore/stores.py",
+      "claim": "Python StoreBackend protocol and SqlAlchemyBackend",
+      "sha256": "0962704d04ffae5a4fd9fcdbf3b93aa97bae9ba949dbbe9f0fc3243f1e4e0c41"
+    },
+    {
+      "path": "infra/localstack/staging_suite.py",
+      "claim": "M0 timing/keep guardrails and refreshed D6 readback on attach; receipts in per-invocation results",
+      "sha256": "664a8c8a2b9281e1877ec96d00e56db46686ea0d881778117aea0af6575133c0"
+    },
+    {
+      "path": "apps/fixtures/haru-voice/README.md",
+      "claim": "Haru-4B voice fixture and its unverified steps",
+      "sha256": "b5d293027f4c5a84b4e484b84d35e572c2afa37d097b6b1add06c5bb32859e84"
+    },
+    {
+      "path": "sdk/crates/semafore-protocol/src/world.rs",
+      "claim": "world.stream wire types: format, action, control, status",
+      "sha256": "4f611e697aaff79218667cbb891d30c2f17b442cf57af92f69cdac8d419c8b3c"
+    },
+    {
+      "path": "sdk/crates/semafore-protocol/src/binary.rs",
+      "claim": "binary kind 4 world frames with a 36-byte header",
+      "sha256": "960909f8b1e56cfafa20fd84d28315640b7fec18eaccb16c2053cd86c0e2b9d9"
+    },
+    {
+      "path": "sdk/crates/semafore-core/src/reducer/world.rs",
+      "claim": "reducer owns world episodes, state and action ordering",
+      "sha256": "c870e4c5c9739bf65a6cffb84e42f152c9d11ccc60a60f5e5839ceaad90fe701"
+    },
+    {
+      "path": "sdk/crates/semafore-server/src/world.rs",
+      "claim": "world task: forwards actions and control, fences old-episode and paused frames, drop queue",
+      "sha256": "be9c478e5ff2b00540274f0b97be9bcde9f6a7c0c7fed124174f801bec5a5acf"
+    },
+    {
+      "path": "sdk/crates/semafore-server/tests/world.rs",
+      "claim": "end-to-end world stream tests including late-reset fencing",
+      "sha256": "24b336658a07d071ada75c491b332e043bc6732874f2f44308d35a7f66eed7d1"
+    },
+    {
+      "path": "sdk/crates/semafore-py/src/world.rs",
+      "claim": "Python world models behind WorldModel",
+      "sha256": "1e93deb524ef543b9064df36c20eb6aff8d7e23fcd6e2c3a2114bf988e7fca65"
+    },
+    {
+      "path": "sdk/python/semafore/worlds.py",
+      "claim": "Python WorldProvider API",
+      "sha256": "1ebcf0d731cd4679cbaf08451a31827388588418f0dc9d979ea2d68190090684"
+    },
+    {
+      "path": "sdk/python/tests/test_worlds.py",
+      "claim": "Python world stream tests",
+      "sha256": "11d986d27a7701523e40b3adf9a9130f44e6c5f40844b62650cf66934c493b41"
+    },
+    {
+      "path": "sdk/protocol/conformance/world-stream.json",
+      "claim": "world.stream conformance transcript",
+      "sha256": "712d90b58eb0d6740f38ee323dd3c7f707779c7d4336c297f22c26ebc5f357a1"
+    },
+    {
+      "path": "sdk/protocol/conformance/world-not-negotiated.json",
+      "claim": "world commands refused without the feature",
+      "sha256": "f46812250f15ee634941a6e811367f1551a581d7e7dbf52d0b6d157860a9550a"
+    },
+    {
+      "path": "infra/localstack/report.py",
+      "claim": "Standard report hop distributions and measured/served timing coverage",
+      "sha256": "1b46f71556dc71e738e62f3291e5e44ea4f5da5ae5c3df12de5aa96f876e2a93"
+    },
+    {
+      "path": "infra/localstack/concurrency.py",
+      "claim": "L2 refuses incomplete admission timing for successful sessions",
+      "sha256": "d2f1c554f5aec0b732d6625517aba57332143e1d8d856e3e53b7be283e89cc05"
+    },
+    {
+      "path": "infra/validation/staging_freeze.py",
+      "claim": "M0 flag, explicit D6 budget and diagnostic Terraform inputs pinned before cloud reads",
+      "sha256": "4d39234769e5de219cdca653a44604a1e82d7af94761455cbdb11248a5d62a45"
+    },
+    {
+      "path": "infra/validation/staging_boot.py",
+      "claim": "Automatic M0 timing and all-service D6 pool configuration/readback before load",
+      "sha256": "b848b818237857d6f79e0da6d11f389eab76376025c3d86b2c046eb90c9d971a"
+    },
+    {
+      "path": "infra/validation/staging_database.py",
+      "claim": "Frozen main/renewal/LISTEN connection budget and live provider/per-service readback, archival refusal of stale receipts",
+      "sha256": "5991934ce2ed6d3800228ce627bf13cfeab4f049833452ca224107b3e4fb3c6b"
+    },
+    {
+      "path": "cmd/sema-app/db_settings.go",
+      "claim": "Compiled environment-only database limits and diagnostic readback with safe output",
+      "sha256": "e43ee43a2f2dc024ffcf98f4b45878a9a9a0b22c6485165a60d364a95247649b"
+    },
+    {
+      "path": "cmd/sema-app/db_idle_default.go",
+      "claim": "Direct role-default readback strips pool parameters without injecting idle default",
+      "sha256": "6553943a6909beb9316d89af049440884c08c64e144d2860a7883e5b82a44ecf"
+    },
+    {
+      "path": "infra/terraform/staging/data.tf",
+      "claim": "D6 optional parameter group, explicit connection limit and Standard Database Insights/Performance Insights",
+      "sha256": "777fc6daf0070c737dfd0a7c6ae2849420fb08abcd5bf873df115ec352789713"
+    },
+    {
+      "path": "infra/terraform/staging/variables.tf",
+      "claim": "D6 diagnostics and connection-limit inputs",
+      "sha256": "24d8a91a517cd95d50165dd880899e6649e770534b07792d3d2b0668cdbe413c"
+    },
+    {
+      "path": "infra/validation/staging_w0.py",
+      "claim": "M0 requires D6 contract; validation recomputes caps and checks required runner pins",
+      "sha256": "ffeef430da01b2e6b053dbcb82ab83078cf77f8337e6f619c2313342b2bbc7eb"
+    },
+    {
+      "path": "infra/staging/service-bootstrap.sh",
+      "claim": "Explicit pool caps in runtime DSN and compiled database settings command before service start",
+      "sha256": "703ae3ae878369ae293d4fa1f821b3ec757e7b45415bd0b09d62083358b29281"
+    },
+    {
+      "path": "pkg/directory/appdir/store.go",
+      "claim": "Renewal pool limit exported as the same runtime constant used by D6 readback",
+      "sha256": "f590f96c17d5aaf034d23d740b7ac8e1114779e776a5ceff2125ceefe37499d8"
+    },
+    {
+      "path": "cmd/sema-app/artifact_upload_report.go",
+      "claim": "Atomic opt-in upload receipt: attempted/acknowledged/unconfirmed PUT payloads, starting offsets, identity and outcome; no grants or credentials",
+      "sha256": "c3fcd7d8b0d2a5f9153947e38b768748dc58a683c018ace658790f89fb73ba74"
+    },
+    {
+      "path": "cmd/sema-app/artifacts.go",
+      "claim": "Existing uploader plus optional report instrumentation; stdout upload status contract retained",
+      "sha256": "4ffc9786a3f2b2a841e56640aa6abfa86feabae8807f198c0451f071592c20b6"
+    },
+    {
+      "path": "infra/localstack/workloads.py",
+      "claim": "Native workloads plus five-invocation private delivery byte evidence joined to existing revision/useful-output/usage checks",
+      "sha256": "9b645114ec0bce1a4f5433ee49b69f0be70f36f14e6dd45e3a7e0ca2d1eea9a1"
+    },
+    {
+      "path": "infra/localstack/plan28_delivery.py",
+      "claim": "Existing delivery checks plus hashed private upload-cohort receipt validation",
+      "sha256": "e8103a2d698b4273c65dfc1ed8d0c24c887c8595b7573959720f95a810046211"
+    },
+    {
+      "path": "infra/localstack/plan28_closeout.py",
+      "claim": "Native accounting closeout plus raw private-delivery receipt rehash/semantic verification",
+      "sha256": "1973087d41ab0ba3e6981827812742a1319e3f85527c8cc7f1a0602ea96ff086"
+    },
+    {
+      "path": "infra/localstack/delivery_copy.py",
+      "claim": "Bounded opt-in native CPU copy-reuse companion with distinct allocations, exact copy/image, positive release and metered replies",
+      "sha256": "3922618e5017dbac627dc4d993e57dd6292ba1333482d48af2fe3122dd9fc1e6"
+    },
+    {
+      "path": "infra/localstack/paid_validation.py",
+      "claim": "Offline index over existing paid validation runners with explicit prerequisites and non-qualifying receipt status",
+      "sha256": "68a911b5d0b7f211c61e9fd84997d2ad25569fe416f80a6eaad962b448530315"
+    },
+    {
+      "path": "cmd/sema-app/remote_deploy.go",
+      "claim": "Docker-free source/weight deploy, durable receipt/key recovery, status/log/cancel flow and capability preflight",
+      "sha256": "848cf9afd15bbbe78faeea1f305a3d257662bec86b80dd8a2575dc98add8f7b4"
+    },
+    {
+      "path": "pkg/appapi/build_supervisor.go",
+      "claim": "Configuration-bound automatic leased execution and trusted publication with conservative cleanup",
+      "sha256": "ef0f2d27077c2c50d69052e38b53e9dde2b4be715a8941299dc20c94c3156244"
+    },
+    {
+      "path": "pkg/appapi/managed_build_preparation.go",
+      "claim": "Server-owned byte-verified weight preparation, explicit byte bounds and scoped scratch cleanup",
+      "sha256": "bec3be70cb18a2f5d3c7a6bca1f69bdda89b9815f219209496a0b4670d6ab5fa"
+    },
+    {
+      "path": "infra/localstack/remote_build.py",
+      "claim": "Opt-in frozen hosted weighted/fault/recovery/useful-output row with actual RUN and cleanup guards",
+      "sha256": "1732ec3fc19c23e46f38b9cb4e8ce55539a2073ef85ebde1d7db71cda999fa7f"
+    },
+    {
+      "path": "infra/terraform/modules/remote-build-network/main.tf",
+      "claim": "Independent bounded private build-network recipe; mock tested only, never applied",
+      "sha256": "d8e9337ae8705aae87c8f1d85b260892332012fb2954dbd9045aa6b7e0d10b39"
+    },
+    {
+      "path": "infra/validation/remote_build_prepare.py",
+      "claim": "Deterministic allowlisted offline immutable bake packs, kernel/package pins, held Packer template and drift verification",
+      "sha256": "494397d7071c0d02a0c8ee7a628d5f6e5ba7e109277cba6d41b176e61800ef28"
+    },
+    {
+      "path": "infra/localstack/staging_target.py",
+      "claim": "Hosted target with explicit private image/root-snapshot ingredient readback; real provider evidence remains unrun",
+      "sha256": "730320b41c24749ceed7e4ce7ef58d82423bf3770a685770ce7851b072c489c0"
+    }
+  ]
+}

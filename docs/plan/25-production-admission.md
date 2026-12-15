@@ -5,10 +5,17 @@
 - [ ] Implementation Done
 - [ ] Environment Testing Done
 
-Implementation still needs the D1 admission function and remaining database
-maintenance work. D6 freeze/runtime/readback is built locally (2026-12-08), with hosted proof
+Implementation has an opt-in ordinary-grant D1 candidate; full D1 equivalence/qualification
+and remaining database maintenance work are open. D6 freeze/runtime/readback is built locally (2026-12-08), with hosted proof
 open. Environment testing remains pending for the full local gates and
 hosted L2. The bounded local admission proof is recorded in [Plan 28 verification](../verification/plan28-admission-rollout-20261130.md).
+
+**December 14 post-M0 update.** A versioned SQL candidate now implements ordinary organization
+grant admission behind explicit `--admission function` / frozen `admission_mode`. Warm local
+calls fell from6 directory round trips to1. The Go default and WebRTC/resident fallback remain.
+[ADR-139](../adr/0139-versioned-grant-admission-function.md) is the proposed contract;
+[local results and open promotion gates](../verification/post-m0-admission-20261214.md) retain
+M0's hosted failures. D1 is not fully qualified; no default flip or hosted pass is implied.
 
 Status: **accepted order** (user, 2026-11-27). Item 1 (the harness) is built and has measured
 today's admission ([baseline](../verification/plan25-harness-baseline-20261127.md)). It found a

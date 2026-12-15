@@ -285,6 +285,7 @@ def bootstrap_staging(
                         else {}
                     ),
                     **({"capacity_wakeups": True} if inputs.get("capacity_wakeups") else {}),
+                    "admission_mode": inputs.get("admission_mode", "go"),
                     **({"worker_links": True} if private_workers else {}),
                 }
             ),
