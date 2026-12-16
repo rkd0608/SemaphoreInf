@@ -419,8 +419,9 @@ fi
 systemctl daemon-reload
 systemctl restart sema-stage.service
 if [ "$role" = api ]; then
-  # On a rerun the proxy service still holds the socket, and systemd refuses to restart a
-  # socket whose service is active; stop the service first (the socket restarts it on demand).
-  systemctl stop sema-stage-api-proxy.service
-  systemctl restart sema-stage-api-proxy.socket
+  # systemd refuses to start a socket whose service is still active. Stopping the service alone
+  # races with load balancer health checks, which reactivate it through the socket, so stop
+  # both in one job and then start the socket (it starts the service on demand).
+  systemctl stop sema-stage-api-proxy.socket sema-stage-api-proxy.service
+  systemctl start sema-stage-api-proxy.socket
 fi
