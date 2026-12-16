@@ -249,3 +249,90 @@ func TestStreamDropsAReaderThatStopsReading(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamRechecksBeforeSendingAReadThatOutlivedAuthorization(t *testing.T) {
+	server, err := New(&fakeStore{}, admin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.streamTiming = fastTiming
+	var revoked atomic.Bool
+	reading, ready := make(chan struct{}), make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.serveStream(w, r, func(context.Context) error {
+			if revoked.Load() {
+				return appdir.ErrUnauthorized
+			}
+			return nil
+		}, func(ctx context.Context, c appdir.StreamCursor, _ time.Duration) ([]streamFrame, appdir.StreamCursor, bool, error) {
+			close(reading)
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return nil, c, false, ctx.Err()
+			}
+			return []streamFrame{{event: "private", data: "must not leave the server"}}, c, false, nil
+		}, nil)
+	}))
+	defer ts.Close()
+	response := get(t, ts.URL, nil)
+	<-reading
+	revoked.Store(true)
+	time.Sleep(2 * fastTiming.recheck)
+	close(ready)
+	messages := readSSE(t, response, func(m []sseMessage) bool { return m[len(m)-1].event == "end" })
+	for _, m := range messages {
+		if m.event == "private" {
+			t.Fatal("data emitted after overdue authorization check")
+		}
+	}
+	if last := messages[len(messages)-1]; last.data != `"unauthorized"` {
+		t.Fatalf("ending %+v", last)
+	}
+}
+
+func TestStreamSinceRejectsOverflow(t *testing.T) {
+	_, _, err := streamStart(httptest.NewRequest(http.MethodGet, "/?since=18446744073710", nil))
+	if err == nil {
+		t.Fatal("overflowed replay duration accepted")
+	}
+}
+
+type pacedAuthorizationWriter struct {
+	*httptest.ResponseRecorder
+	revoked *atomic.Bool
+	frames  int
+}
+
+func (w *pacedAuthorizationWriter) SetWriteDeadline(time.Time) error { return nil }
+func (w *pacedAuthorizationWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(data)
+	if strings.Contains(string(data), "event: private\n") {
+		w.frames++
+		if w.frames == 1 {
+			w.revoked.Store(true)
+			time.Sleep(2 * fastTiming.recheck)
+		}
+	}
+	return n, err
+}
+func TestStreamRechecksBetweenFramesOfASlowPage(t *testing.T) {
+	server, err := New(&fakeStore{}, admin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.streamTiming = fastTiming
+	var revoked atomic.Bool
+	w := &pacedAuthorizationWriter{ResponseRecorder: httptest.NewRecorder(), revoked: &revoked}
+	server.serveStream(w, httptest.NewRequest(http.MethodGet, "/", nil), func(context.Context) error {
+		if revoked.Load() {
+			return appdir.ErrUnauthorized
+		}
+		return nil
+	}, func(_ context.Context, c appdir.StreamCursor, _ time.Duration) ([]streamFrame, appdir.StreamCursor, bool, error) {
+		return []streamFrame{{event: "private", data: "first"}, {event: "private", data: "second"}, {event: "private", data: "third"}}, c, false, nil
+	}, nil)
+	if w.frames != 1 || !strings.Contains(w.Body.String(), `data: "unauthorized"`) {
+		t.Fatalf("page continued after overdue recheck: frames=%d body=%s", w.frames, w.Body.String())
+	}
+}

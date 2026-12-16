@@ -29,6 +29,9 @@ func TestClientMaxWaitFromHeaderOrQuery(t *testing.T) {
 		"negative":  {"-5", "", 0, true},
 		"not a num": {"soon", "", 0, true},
 		"too long":  {"86400001", "", 0, true},
+		"maximum":   {"86400000", "", 24 * time.Hour, false},
+		"overflow":  {"18446744073710", "", 0, true},
+		"max int":   {"9223372036854775807", "", 0, true},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/v1/apps/echo/sessions?"+tc.query, nil)
 		if tc.header != "" {

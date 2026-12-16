@@ -3,6 +3,7 @@ package appapi
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,7 +69,23 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 	var data any
 	switch path {
 	case "renew":
+		if len(req.IngressCSR) != 0 {
+			if s.workerIngress == nil {
+				reply(w, http.StatusServiceUnavailable, nil, "worker ingress authority is not configured")
+				return
+			}
+			csr, parseErr := x509.ParseCertificateRequest(req.IngressCSR)
+			if parseErr != nil || csr.CheckSignature() != nil {
+				reply(w, http.StatusBadRequest, nil, "valid worker ingress key request required")
+				return
+			}
+		}
 		err = d.Renew(ctx, m)
+		if err == nil && len(req.IngressCSR) != 0 {
+			var cert []byte
+			cert, err = d.RenewIngress(ctx, m, s.workerIngress, req.IngressCSR, workerIngressLifetime)
+			data = workerIngressRenewal{Certificate: cert, CA: s.workerIngress.CA()}
+		}
 	case "leave":
 		err = d.Leave(ctx, m)
 	case "replicas":
@@ -140,9 +157,16 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 	s.agentReply(w, data, err)
 }
 
+type workerIngressRenewal struct {
+	Certificate []byte `json:"ingress_certificate"`
+	CA          []byte `json:"ingress_ca"`
+}
+
 // PreparedWorkerClient is a prepared allocation's directory over the control-plane API. Join
 // redeems the enrollment credential for an epoch credential, which every later call uses.
 type PreparedWorkerClient struct {
+	lifecycle                sync.Mutex // serialize Join/renewal CSR generation and certificate installation
+	renewAt                  time.Time
 	base, allocation, worker string
 	http                     *http.Client
 	afterJoin                func(context.Context, appdir.Member) error
@@ -198,6 +222,8 @@ func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts Prep
 }
 
 func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address string, ttl time.Duration) (appdir.Member, error) {
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
 	if kind != appdir.KindAgent || id != c.allocation {
 		return appdir.Member{}, errors.New("prepared worker client: joins only as its allocation's agent")
 	}
@@ -252,6 +278,7 @@ func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address strin
 	}
 	c.mu.Lock()
 	c.agent, c.member = agent, member
+	c.renewAt = ingressRenewAt(env.Data.IngressCertificate, time.Now())
 	c.mu.Unlock()
 	if c.afterJoin != nil {
 		if err := c.afterJoin(ctx, env.Data.Member); err != nil {
@@ -361,12 +388,42 @@ func (c *PreparedWorkerClient) current() (*AgentClient, error) {
 	return c.agent, nil
 }
 
+// ingressRenewAt leaves an hour (or a third of a short CA-clipped lifetime) for retries.
+func ingressRenewAt(der []byte, now time.Time) time.Time {
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return now
+	}
+	return leaf.NotAfter.Add(-min(time.Hour, leaf.NotAfter.Sub(now)/3))
+}
+
 func (c *PreparedWorkerClient) Renew(ctx context.Context, m appdir.Member) error {
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
 	a, err := c.current()
 	if err != nil {
 		return err
 	}
-	return a.Renew(ctx, m)
+	if m.ID != c.member.ID || m.Kind != c.member.Kind || m.Epoch != c.member.Epoch {
+		return appdir.ErrFenced
+	}
+	if time.Now().Before(c.renewAt) {
+		return a.Renew(ctx, m)
+	}
+	csr, err := c.ingress.NewCSR()
+	if err != nil {
+		return err
+	}
+	var renewed workerIngressRenewal
+	if err := a.do(ctx, "renew", agentRequest{Member: m, IngressCSR: csr}, &renewed); err != nil {
+		return err
+	}
+	identity := ingress.WorkerIdentity(c.allocation, m.Epoch)
+	if err := c.ingress.Install(identity, renewed.Certificate, renewed.CA); err != nil {
+		return fmt.Errorf("worker ingress renewal: %w", err)
+	}
+	c.renewAt = ingressRenewAt(renewed.Certificate, time.Now())
+	return nil
 }
 
 func (c *PreparedWorkerClient) Leave(ctx context.Context, m appdir.Member) error {

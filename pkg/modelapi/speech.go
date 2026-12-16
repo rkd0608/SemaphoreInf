@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -171,16 +172,41 @@ func (p Proxy) Speech(ctx context.Context, w http.ResponseWriter, model Model, r
 	if contentType == "" {
 		contentType = "audio/wav"
 	}
+	media, _, typeErr := mime.ParseMediaType(contentType)
+	if typeErr != nil || (media != "audio/wav" && media != "audio/x-wav") {
+		return Result{}, ErrUpstream
+	}
+	wav, err := readSpeechWAV(resp.Body, model.SampleRateHz)
+	if err != nil {
+		return Result{}, ErrUpstream
+	}
+	// A header-only success is not useful audio and must not become a charge.
+	var first [2]byte
+	if _, err := io.ReadFull(resp.Body, first[:]); err != nil {
+		return Result{}, ErrUpstream
+	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	written, copyErr := copyFlushing(w, resp.Body)
-	samples := written
-	if strings.HasPrefix(contentType, "audio/wav") || strings.HasPrefix(contentType, "audio/x-wav") {
-		samples = max(0, written-wavHeaderBytes)
+	output := http.NewResponseController(w)
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(stopped); _ = output.SetWriteDeadline(time.Now()) })
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+		_ = output.SetWriteDeadline(time.Time{})
+	}()
+	written, copyErr := copyFlushing(ctx, w, io.MultiReader(bytes.NewReader(wav.prefix), bytes.NewReader(first[:]), resp.Body))
+	if copyErr == nil {
+		copyErr = ctx.Err()
 	}
+	samples := max(int64(0), written-int64(len(wav.prefix)))
 	result := Result{Bytes: written, Audio: time.Duration(samples / 2 * int64(time.Second) / int64(model.SampleRateHz))}
+	if samples%2 != 0 || (wav.sized && samples != wav.dataBytes) {
+		copyErr = errSpeechWAVPayload
+	}
 	if copyErr != nil {
 		return result, copyErr
 	}
@@ -189,13 +215,23 @@ func (p Proxy) Speech(ctx context.Context, w http.ResponseWriter, model Model, r
 }
 
 // copyFlushing copies src to w, flushing after every read so audio reaches the client at once.
-func copyFlushing(w http.ResponseWriter, src io.Reader) (int64, error) {
+func copyFlushing(ctx context.Context, w http.ResponseWriter, src io.Reader) (int64, error) {
 	flush := http.NewResponseController(w)
 	buf := make([]byte, 16<<10)
 	var total int64
 	for {
 		n, readErr := src.Read(buf)
 		if n > 0 {
+			deadline := time.Now().Add(10 * time.Second)
+			if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+				deadline = end
+			}
+			if err := flush.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return total, err
+			}
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
 			if _, err := w.Write(buf[:n]); err != nil {
 				return total, err
 			}

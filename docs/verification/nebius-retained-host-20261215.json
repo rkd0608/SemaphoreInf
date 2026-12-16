@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-15",
+  "scope": "Local offline bootstrap, independent observer with simulated provider records, focused regression only. No provider/GPU or paid execution.",
+  "owner": "01a2787d-f1c1-7730-b8ae-94d869a9ac1b",
+  "source_base": "d832bf16489f2f083ff7d3b8908884b8ef4241fc",
+  "sources": {
+    "pkg/provider/nebiusprov/host_identity.go": "f3e5282e2e3b6d5dcb79d061d8e7e27076e598c78fab4af63c187daa5b7bcc00",
+    "pkg/provider/nebiusprov/host_identity_test.go": "60fdcd89ab0c07cb09c085748f3d89f36bde8f875fdce150af831798e673ad93",
+    "cmd/sema-app/nebius_host.go": "32657999d4f185f4e254ba4cfdf6bbde6fc6781f14437c50c3da71bae159386c",
+    "cmd/sema-app/nebius_host_test.go": "d87f7dc9f86b1344f35d850b73f628967d2804cbe312b1d25e0b37957192c469",
+    "cmd/sema-app/main.go": "26bb54cf500a529f5a0056d7574743fc83012994d292ae0a4ae783fce2b199c3",
+    "cmd/sema-app/durable.go": "0d343cc45f76d0a1ce842c7fdf289fe7e9c424b4a01b43be0c0a24303c5137ec",
+    "cmd/sema-app/shared_worker.go": "01ad912df3b9b34bf70eb8f059d4071cffe195fef26e62cb2d53bb11e37c06bb"
+  },
+  "logs": {
+    "/tmp/sema-nebius-host-check.log": "da094a66cddcdc0584cc4e888202ec5c767d377c8eda4d0f383ea52912b79ad6",
+    "/tmp/sema-nebius-host-new.log": "c76e4e38b0746e26789b24a8b7e43a4cc8b44748558ab0015a7cc1fb684d6977",
+    "/tmp/sema-nebius-host-race-final.log": "0ee7d25c5b59342b09f4dd5b7298e5ace7cb4abb8531c9c04eec7708cb235583",
+    "/tmp/sema-nebius-host-vet-final.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/tmp/sema-nebius-host-final.log": "ca54f9d29361d4fcb14118d808a9b62e12c31c54d5d256b5971eb5c77c31a6d3"
+  },
+  "results": {
+    "focused_race": "pass: nebiusprov, appapi, sema-app",
+    "last_observer_race": "pass after final rule bound",
+    "vet": "pass",
+    "diff_check": "pass"
+  },
+  "report_sha256": "4986c45a0a9bb64604e6478fdaa11dff50893454b22097005841cedfcc788e67",
+  "resources": "All local command sessions exited; no containers started by these checks; local registration settled."
+}

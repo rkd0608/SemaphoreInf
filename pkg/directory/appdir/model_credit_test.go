@@ -105,7 +105,7 @@ func TestPgCreditHoldsChargeOnlyDeliveredRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivered.Org != f.org || delivered.ActorLabel != "production" {
+	if delivered.Org != f.org || delivered.ActorLabel != "production" || !delivered.ExpiresAt.After(time.Now()) {
 		t.Fatalf("hold %+v", delivered)
 	}
 	if a := f.account(t); a.HeldMicros != 600 || a.BalanceMicros != 1_000 {

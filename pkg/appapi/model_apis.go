@@ -171,7 +171,11 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request, org, pathModel s
 		s.orgReply(w, 0, nil, err)
 		return
 	}
-	result, err := m.Proxy.Speech(r.Context(), w, model, req)
+	// Stop delivery before its reservation can be reclaimed by another request.
+	// The remaining minute is reserved for bounded settlement, even on disconnect.
+	ctx, cancel := context.WithDeadline(r.Context(), hold.ExpiresAt.Add(-time.Minute))
+	defer cancel()
+	result, err := m.Proxy.Speech(ctx, w, model, req)
 	settle, outcome := m.credit.ReleaseCreditHold, "not_charged"
 	if result.Delivered {
 		settle, outcome = m.credit.CommitCreditHold, "charged"

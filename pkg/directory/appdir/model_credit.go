@@ -61,10 +61,11 @@ type CreditEntry struct {
 // CreditHold reserves the cost of one request. Settle it with CommitCreditHold or
 // ReleaseCreditHold; an unsettled hold expires and is released.
 type CreditHold struct {
-	ID           string `json:"id"`
-	Org          string `json:"org"`
-	AmountMicros int64  `json:"amount_micros"`
-	ActorLabel   string `json:"actor_label"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	ID           string    `json:"id"`
+	Org          string    `json:"org"`
+	AmountMicros int64     `json:"amount_micros"`
+	ActorLabel   string    `json:"actor_label"`
 }
 
 // CreditRequest describes a request about to run.
@@ -239,10 +240,10 @@ func (s *Store) ReserveCredit(ctx context.Context, token, org string, req Credit
 			return err
 		}
 		hold = CreditHold{ID: newHoldID(), Org: org, AmountMicros: req.AmountMicros, ActorLabel: label}
-		if _, err := tx.Exec(ctx, `
+		if err := tx.QueryRow(ctx, `
 INSERT INTO app_org_credit_holds (hold_id, org_id, model, actor_kind, actor_id, actor_label, characters, amount_micros, expires_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+$9::interval)`,
-			hold.ID, org, req.Model, actor.kind, actor.id, label, req.Characters, req.AmountMicros, pgInterval(creditHoldLife)); err != nil {
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+$9::interval) RETURNING expires_at`,
+			hold.ID, org, req.Model, actor.kind, actor.id, label, req.Characters, req.AmountMicros, pgInterval(creditHoldLife)).Scan(&hold.ExpiresAt); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE app_org_credit_accounts SET held_micros=held_micros+$2, updated_at=clock_timestamp() WHERE org_id=$1`, org, req.AmountMicros)

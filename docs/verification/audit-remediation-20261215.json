@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-15 ET",
+  "base_head": "d832bf16489f2f083ff7d3b8908884b8ef4241fc",
+  "scope": "local worker ingress renewal and audit remediation; not a hosted freeze or hardware/payment/customer acceptance",
+  "sources": {
+    "pkg/appapi/agent.go": "295009394d44987b8e0c7c7d5c4ba46b505180acb622b6b0053c20080f8eeea7",
+    "pkg/appapi/worker_enrollment.go": "bb8ae4c227ce3e789ee812da5b6a2367717451594f08fa5ccdda707cd925d7fa",
+    "pkg/appapi/worker_readiness.go": "61e1956d57e472dd8304a66de06599c68ed4f7f634b56d5741598f43265acd08",
+    "pkg/appapi/worker_ingress_renewal_test.go": "e5241278b3126d878b3a1dd954256694e8a94f612956aaaf91376825f3e95d4d",
+    "pkg/appapi/stream.go": "2ef1f0d76a4c45540360dcc8982655f6726e2dac1e39651f4e66a473459d7c13",
+    "pkg/appapi/stream_test.go": "e756c98c8d9c5bb5d771ccad7b82a41e18fffeed106e256eff9296004a74f5e5",
+    "pkg/appapi/model_apis.go": "11e12a4ed9fce6800ddc416be1602be5bad76fec312ebc03772d7e74983ef3e8",
+    "pkg/appapi/model_apis_test.go": "6d3768aa8a6c78997f8da5e1cedefa20ec9dc81e7fd0b841ac22b9cc86290518",
+    "pkg/directory/appdir/worker_readiness.go": "be915e62cde0cc1bb7f9b930216ab06454c268b984c409db0f2e675fe5ed33e9",
+    "pkg/directory/appdir/worker_ingress_renewal_test.go": "4cffbbf6e7c6d5dba2b0163efd70318c9e8836be33e8db4bbb07f7fc53ba48ff",
+    "pkg/directory/appdir/audit_authority_regression_test.go": "db52c69365b8a99e2c71e9e1c51716be87d4941702c64eaea33a68be3814c3fd",
+    "pkg/directory/appdir/model_credit.go": "02225ca9e0b54b36137ccc1901a5ed027847bbc5ac09d0eb4c1f218d3fe19896",
+    "pkg/directory/appdir/model_credit_test.go": "6772107097ee3bfa6e6c4814d7fc3a3f612dcf3bcc204d40301279ca160cd904",
+    "pkg/ingress/worker.go": "0dcd3e5d7fa39a00b00c5fb6264d3cfeeef37ab88586510ec647c0d4ffa5930c",
+    "pkg/workerlink/worker.go": "b04258094831fbfdb603523aaf74f8bfe98fb95e6e35638c2325d769bb6ade4b",
+    "pkg/workerlink/renewal_test.go": "b3ba0d2ac3b52fb3376e692ac0ee91bea3cf627b40d6d23ec2fdbbfb0bf5404f",
+    "pkg/modelapi/speech.go": "3f85a65027d04af90b40e1091bd3bfb1ef40c4d7fbb30a3903ee5bcfa6597e02",
+    "pkg/modelapi/speech_deadline_test.go": "ea30b99e01a6d8976ab56adc905c39aea605c2ac6081704aca4c1f1411729307"
+  },
+  "logs": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/targeted.jsonl": "f32f4b2a6ab8f534ddfba9efff4f7271d026a74cf7a823e74342451af884c0a6",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/affected.jsonl": "22b065f0e1fe13026e1750fd1b97bab819c7af3ea2d7d74dfe63391aa57e667a",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/command.jsonl": "7c00ae4b305e1d4f7fa7c41d97feab9e1d77e47a0f9000ed7dab46f018f9afee",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/version.log": "e7bf0723629c23d9498b1e2fd2976533a992cb6590b600ca12425e5e0a575a4d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/stop.log": "e7b24f63c690806243625ca8cb53f81f1a71a030c6c34a3820e76021c6810564",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/final.jsonl": "0b070c661c2086605850d040ddffea9622bb2a1791e7efedf7f2bdf9e1438fbf",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/linux-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "results": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/targeted.jsonl": {
+      "per_package": {
+        "github.com/semaphoreinf/platform/pkg/appapi": {
+          "pass": 9,
+          "skip": 1
+        },
+        "github.com/semaphoreinf/platform/pkg/directory/appdir": {
+          "pass": 27
+        }
+      },
+      "skips": [
+        "TestPgHostedArtifactUploadOnMinIO"
+      ]
+    },
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/affected.jsonl": {
+      "per_package": {
+        "github.com/semaphoreinf/platform/pkg/workerlink": {
+          "pass": 14
+        },
+        "github.com/semaphoreinf/platform/pkg/appapi": {
+          "pass": 105,
+          "skip": 14
+        },
+        "github.com/semaphoreinf/platform/pkg/modelapi": {
+          "pass": 18
+        },
+        "github.com/semaphoreinf/platform/pkg/ingress": {
+          "pass": 11
+        }
+      },
+      "skips": [
+        "TestBuildExecutionChild",
+        "TestWorkerFaultControllerProcess",
+        "TestPgDockerDatabaseFailover",
+        "TestPgDockerPreparedDeployToFirstUseful",
+        "TestWorkerFaultGatewayProcess",
+        "TestLocalRolloutEchoFixture",
+        "TestPgDockerExactImageRolloutAndTrafficControls",
+        "TestPgManagedBuildWeightsOnMinIO",
+        "TestPgHostedArtifactUploadOnMinIO",
+        "TestPgDockerPreparedFleetRealWorkers",
+        "TestPgDockerSessionPathComparison",
+        "TestSessionGrantGatewayFixture",
+        "TestPgDockerWorkerKillLoad",
+        "TestPgDockerWorkerPathFaults"
+      ]
+    },
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/command.jsonl": {
+      "per_package": {
+        "github.com/semaphoreinf/platform/cmd/sema-app": {
+          "pass": 10
+        }
+      },
+      "skips": []
+    },
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/final.jsonl": {
+      "per_package": {
+        "github.com/semaphoreinf/platform/pkg/workerlink": {
+          "pass": 1
+        },
+        "github.com/semaphoreinf/platform/pkg/appapi": {
+          "pass": 1
+        }
+      },
+      "skips": []
+    }
+  },
+  "binaries": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-0sf2f4kn/sema-app": "bf29351f6f74b02b057fcbdf9933143317859dd752f79c6de1c449f0371ded95",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-ingress-renewal-d7eqzbkk/sema-app-linux-amd64": "3bbaa3692a70df98d38d7649004c1ba7aa0064f9d7a415cfcdbf85d2e3651ccb"
+  },
+  "cleanup": {
+    "jobs": [
+      "sema-ingress-renewal-0sf2f4kn",
+      "sema-ingress-renewal-d7eqzbkk"
+    ],
+    "status": "settled-local after private PostgreSQL shutdown and database-data removal"
+  },
+  "limits": [
+    "No provider/cloud/GPU/payment operation or publication",
+    "No twelve-hour renewal soak",
+    "Optional MinIO/Docker workload/helper-process rows explicitly skipped",
+    "Retained-repository removal receipt simulated; no live registry deletion",
+    "Revoked retained issuer refused at server issuance boundary; no change to independent service-key policy"
+  ]
+}

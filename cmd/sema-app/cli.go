@@ -54,6 +54,8 @@ var cliCommands = []cliCommand{
 	{name: "api", summary: "Run the deployment API"},
 	{name: "agent", summary: "Run a replica agent"},
 	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
+	{name: "nebius-host-bootstrap", summary: "Prepare private bootstrap for a reviewed retained Nebius host"},
+	{name: "retained-host-qualification", summary: "Prepare an offline retained-host qualification packet"},
 	{name: "shared-worker", summary: "Supervise fenced allocations on an enrolled private host"},
 	{name: "build-worker", summary: "Run the fixed BuildKit build in a provisioned build worker"},
 	{name: "worker-preflight", summary: "Verify the dedicated worker container runtime"},

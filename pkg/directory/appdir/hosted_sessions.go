@@ -160,6 +160,15 @@ func (s *Store) RevokeSubjectHostedSessions(ctx context.Context, subject, email 
 	if len(result.Subjects) == 0 {
 		return RevokedHostedSessions{}, ErrNotFound
 	}
+	// Pending subject-bound approvals are cached authority too. Issuance holds
+	// these same identity locks before touching code/device rows, so a redemption
+	// either precedes cutoff (and its session is removed) or sees no usable approval.
+	if _, err := tx.Exec(ctx, `DELETE FROM app_cli_login_codes WHERE subject=ANY($1)`, result.Subjects); err != nil {
+		return RevokedHostedSessions{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM app_cli_device_logins WHERE subject=ANY($1) AND consumed_at IS NULL`, result.Subjects); err != nil {
+		return RevokedHostedSessions{}, err
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM app_hosted_human_sessions WHERE subject=ANY($1)`, result.Subjects)
 	if err != nil {
 		return RevokedHostedSessions{}, err

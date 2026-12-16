@@ -2,10 +2,13 @@ package appapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,13 +25,17 @@ import (
 const testWebhookSecret = "whsec_model_api_test"
 
 type modelAPIFixture struct {
-	handler   http.Handler
-	org       string
-	owner     string
-	developer string
-	viewer    string
-	failing   atomic.Bool
-	refused   atomic.Int32
+	api          *Server
+	dsn          string
+	stall        atomic.Bool
+	invalidAudio atomic.Int32
+	handler      http.Handler
+	org          string
+	owner        string
+	developer    string
+	viewer       string
+	failing      atomic.Bool
+	refused      atomic.Int32
 }
 
 func newModelAPIFixture(t *testing.T) *modelAPIFixture {
@@ -40,7 +47,7 @@ func newModelAPIFixture(t *testing.T) *modelAPIFixture {
 		migrations+"0075_service_key_creator.sql", migrations+"0096_model_api_credit.sql"); err != nil {
 		t.Fatal(err)
 	}
-	f := &modelAPIFixture{}
+	f := &modelAPIFixture{dsn: dsn}
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.failing.Load() {
 			http.Error(w, "engine down", http.StatusServiceUnavailable)
@@ -51,8 +58,30 @@ func newModelAPIFixture(t *testing.T) *modelAPIFixture {
 			http.Error(w, "private engine detail", int(status))
 			return
 		}
+		if invalid := f.invalidAudio.Load(); invalid != 0 {
+			w.Header().Set("Content-Type", "audio/wav")
+			switch invalid {
+			case 1:
+				w.WriteHeader(200)
+			case 2:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"error":"engine failure"}`))
+			case 3:
+				_, _ = w.Write(make([]byte, 48))
+			case 4:
+				_, _ = w.Write(append(testAPISpeechWAVHeader(1000), 0, 0))
+			}
+			return
+		}
+		if f.stall.Load() {
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(append(testAPISpeechWAVHeader(48000), make([]byte, 56)...))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
 		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(make([]byte, 44+48_000)) // one second at 24 kHz
+		_, _ = w.Write(append(testAPISpeechWAVHeader(48000), make([]byte, 48_000)...)) // one second at 24 kHz
 	}))
 	t.Cleanup(engine.Close)
 	catalog, err := modelapi.ParseCatalog(strings.NewReader(fmt.Sprintf(`{"models":[
@@ -82,6 +111,7 @@ func newModelAPIFixture(t *testing.T) *modelAPIFixture {
 	if err := api.EnableModelAPIs(ModelAPIs{Catalog: catalog, Stripe: stripe}); err != nil {
 		t.Fatal(err)
 	}
+	f.api = api
 	f.handler = api.Handler()
 	identity := func(subject string) string {
 		credential, _, err := store.IssueLocalIdentity(t.Context(), subject, subject+"@example.test")
@@ -306,5 +336,107 @@ func TestPgModelAPIsRefusalsReleaseCredit(t *testing.T) {
 	}
 	if refusals != 8 {
 		t.Fatalf("refusal receipts: %d", refusals)
+	}
+}
+
+// Shorten the actual test database hold while leaving the production settlement margin.
+type shortSpeechHold struct {
+	creditStore
+	db *pgx.Conn
+}
+
+func (s shortSpeechHold) ReserveCredit(ctx context.Context, token, org string, req appdir.CreditRequest) (appdir.CreditHold, error) {
+	hold, err := s.creditStore.ReserveCredit(ctx, token, org, req)
+	if err != nil {
+		return hold, err
+	}
+	err = s.db.QueryRow(ctx, `UPDATE app_org_credit_holds SET expires_at=clock_timestamp()+interval '1 minute 100 milliseconds' WHERE hold_id=$1 RETURNING expires_at`, hold.ID).Scan(&hold.ExpiresAt)
+	return hold, err
+}
+func TestPgModelSpeechStopsBeforeHoldExpiresAndReleasesCredit(t *testing.T) {
+	f := newModelAPIFixture(t)
+	db, err := pgx.Connect(t.Context(), f.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	if _, err := f.api.models.credit.GrantCredit(t.Context(), f.org, 1000, "test:deadline"); err != nil {
+		t.Fatal(err)
+	}
+	f.api.models.credit = shortSpeechHold{f.api.models.credit, db}
+	f.stall.Store(true)
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/v1/orgs/"+f.org+"/models/qwen3-tts/speech", strings.NewReader(`{"input":"hello"}`)).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+f.owner)
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, req)
+	if response.Code != 200 || response.Body.Len() == 0 {
+		t.Fatalf("no partial stream: %d", response.Code)
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatal("delivery outlived shortened credit deadline")
+	}
+	account, err := f.api.models.credit.CreditAccount(t.Context(), f.owner, f.org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account.HeldMicros != 0 || account.BalanceMicros != 1000 || account.MonthSpentMicros != 0 {
+		t.Fatalf("canceled stream accounting: %+v", account)
+	}
+	entries, err := f.api.models.credit.CreditEntries(t.Context(), f.owner, f.org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Status != "not_charged" {
+		t.Fatalf("settlement: %+v", entries)
+	}
+}
+
+func testAPISpeechWAVHeader(bytes uint32) []byte {
+	h := make([]byte, 44)
+	copy(h, "RIFF")
+	binary.LittleEndian.PutUint32(h[4:8], bytes+36)
+	copy(h[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(h[16:20], 16)
+	binary.LittleEndian.PutUint16(h[20:22], 1)
+	binary.LittleEndian.PutUint16(h[22:24], 1)
+	binary.LittleEndian.PutUint32(h[24:28], 24000)
+	binary.LittleEndian.PutUint32(h[28:32], 48000)
+	binary.LittleEndian.PutUint16(h[32:34], 2)
+	binary.LittleEndian.PutUint16(h[34:36], 16)
+	copy(h[36:], "data")
+	binary.LittleEndian.PutUint32(h[40:], bytes)
+	return h
+}
+
+func TestPgModelAPIsDoNotChargeInvalid200Audio(t *testing.T) {
+	f := newModelAPIFixture(t)
+	if _, err := f.api.models.credit.GrantCredit(t.Context(), f.org, 1000, "test:invalid-audio"); err != nil {
+		t.Fatal(err)
+	}
+	for invalid := 1; invalid <= 4; invalid++ {
+		f.invalidAudio.Store(int32(invalid))
+		f.speak(t, "/v1/orgs/"+f.org+"/models/qwen3-tts/speech", f.owner, `{"input":"hello"}`)
+		account, err := f.api.models.credit.CreditAccount(t.Context(), f.owner, f.org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if account.BalanceMicros != 1000 || account.HeldMicros != 0 || account.MonthSpentMicros != 0 {
+			t.Fatalf("invalid audio %d was charged: %+v", invalid, account)
+		}
+	}
+	entries, err := f.api.models.credit.CreditEntries(t.Context(), f.owner, f.org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 5 {
+		t.Fatalf("settlement entries %d", len(entries))
+	}
+	for _, entry := range entries {
+		if entry.Kind == "charge" && entry.Status != "not_charged" {
+			t.Fatalf("invalid audio charge: %+v", entry)
+		}
 	}
 }

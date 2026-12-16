@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-15 ET",
+  "scope": "local HTTP stream lifecycle remediation; no hosted/GPU/payment qualification",
+  "sources": {
+    "pkg/gateway/app_stream.go": "bb0b7fb36a36068db8401a3e3b40a571ef7ff57d51d645c58c83b38f100f2a97",
+    "pkg/gateway/app_handshake.go": "1e9c8b1e7d1e9d46bb51ba59e23b8963052c6b038940152510206b505ec87310",
+    "pkg/gateway/app_stream_regression_test.go": "5c9123e17b7babb49a2aeb12d9095c06e625f8e068b705e905bdf15eb61f8077",
+    "pkg/gateway/admission_wait_test.go": "f7da938bed9e39227750c86b63db96bb576f183757c295c08e53e99386f7d8a2"
+  },
+  "logs": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-stream-regressions-3oxc0hk7/targeted.jsonl": "66a86a77629c1b971715de44a021969a3195648f0b5ffc4cae53e25d78b70899",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-stream-regressions-3oxc0hk7/gateway.jsonl": "6299d1f395a26d5525c66dbe8efdb0e2394ea02f8d05e146fd2f735c9aa6b4cf",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-stream-regressions-3oxc0hk7/vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-stream-regressions-3oxc0hk7/exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "results": {
+    "targeted_pass": 20,
+    "gateway_pass": 144,
+    "gateway_skip": [
+      "TestSDKRuntimeBehindGatewayWebRTC",
+      "TestPythonRunnerIntegration"
+    ],
+    "vet_exit": 0
+  },
+  "job": "sema-stream-regressions-3oxc0hk7",
+  "cleanup": "settled-local after child exit; no services/containers launched"
+}

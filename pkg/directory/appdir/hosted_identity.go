@@ -88,10 +88,19 @@ func (s *Store) ExchangeCLILoginCode(ctx context.Context, scope, code, redirect,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	err = tx.QueryRow(ctx, `
-DELETE FROM app_cli_login_codes WHERE code_hash=$1 AND client_scope=$2 AND redirect_uri=$3
-AND challenge=$4 AND expires_at>clock_timestamp() RETURNING subject`,
-		hashKey(code), scope, redirect, challenge).Scan(&id)
+	// Match without locking the code first: operator cutoff takes identity then code.
+	err = tx.QueryRow(ctx, `SELECT subject FROM app_cli_login_codes WHERE code_hash=$1 AND client_scope=$2 AND redirect_uri=$3 AND challenge=$4 AND expires_at>clock_timestamp()`, hashKey(code), scope, redirect, challenge).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return expires, ErrUnauthorized
+	}
+	if err != nil {
+		return expires, err
+	}
+	if err := lockHostedIssuance(ctx, tx, id); err != nil {
+		return expires, err
+	}
+	var consumed string
+	err = tx.QueryRow(ctx, `DELETE FROM app_cli_login_codes WHERE code_hash=$1 AND client_scope=$2 AND redirect_uri=$3 AND challenge=$4 AND subject=$5 AND expires_at>clock_timestamp() RETURNING subject`, hashKey(code), scope, redirect, challenge, id).Scan(&consumed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return expires, ErrUnauthorized
 	}
@@ -186,5 +195,16 @@ func (s *Store) HostedSession(ctx context.Context, credential string) (HostedIde
 
 func (s *Store) RevokeHostedSession(ctx context.Context, credential string) error {
 	_, err := s.pool.Exec(ctx, "DELETE FROM app_hosted_human_sessions WHERE token_hash=$1", hashKey(credential))
+	return err
+}
+
+// lockHostedIssuance serializes cached approval redemption with operator cutoff.
+// Always take this lock before a device/code row, matching fresh provider issuance.
+func lockHostedIssuance(ctx context.Context, tx pgx.Tx, id string) error {
+	var found string
+	err := tx.QueryRow(ctx, `SELECT subject FROM app_local_identities WHERE subject=$1 FOR UPDATE`, id).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthorized
+	}
 	return err
 }

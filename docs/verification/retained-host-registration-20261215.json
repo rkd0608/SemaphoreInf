@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-15",
+  "scope": "Local reviewed-host registration and offline GPU/isolation/restart qualification preparation; no live provider, GPU or paid execution.",
+  "sources": {
+    "cmd/sema-app/cli.go": "c98c51f061db708c3b52e8582c6daeab8d9e91c2d7b6af3e6f3e6d4e65ac88c9",
+    "cmd/sema-app/main.go": "70a36c0543216bd2b2733727fb147c4efff4e1e257d2401b680f2d57e079f7a3",
+    "cmd/sema-app/host_pool_provider.go": "a65abe7526c97ca1df9e763289239197cc8dba5f3813597c973e4bea22f068f3",
+    "cmd/sema-app/host_registration.go": "95c5f3a7b8fe6c01fbaa36358fc85078cdd761bf3b4e10763ed4818792b73670",
+    "cmd/sema-app/host_registration_test.go": "63e92c70df0b2dc20fb929845ca665b03f53c20e06bc4d751f85f8deb24b97b7",
+    "cmd/sema-app/host_qualification.go": "bf3f1a72c6ee538f04f15112e93a94f64e1c96890ec55c77a66543fa967df565",
+    "cmd/sema-app/host_qualification_test.go": "facf69cc3f526787a4c11fc982b154714c6ca499639cafee7935e58e662c3575",
+    "cmd/sema-app/nebius_host.go": "d5cf58690ef0d0da5b0a1a6893aff06de57b814967ab58632ea50fe2d71cd0d0",
+    "pkg/directory/appdir/host_registration.go": "45ffb667a829560fa4d6b0c0584ccf38963e26f0f023344338f1bb184191aaa1",
+    "pkg/directory/appdir/host_registration_test.go": "fc693ac9de624107e4d109f4924acc75df1995944336a9488c06505abc3ad01b",
+    "pkg/provider/nebiusprov/host_identity.go": "b1ca840278a0311374b9e6dafd4eb0c4c2f0e8800e1bd1ceaa0bdd37b4b86f97"
+  },
+  "logs": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-host-registration-pg-m1f0li9y/tests.jsonl": "4b142a620dd798e7eca4e0caa4db1bddda8405b8e1e9911f2a8735bbc5a65d9f",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-host-registration-pg-m1f0li9y/stop.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-host-registration-pg-m1f0li9y/exit-code": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-host-registration-pg-m1f0li9y/vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/tmp/sema-host-registration-race.log": "ffbe39f4d6c16a54d74254514794e09e333912f930804f26a6fdacbb0902610c",
+    "/tmp/sema-host-registration-final-unit.log": "7402082e7a4f5f9f25665ec1929581f020622fcd781a2f94eb4f71e0d19244af",
+    "/tmp/sema-host-registration-final-vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/tmp/sema-host-registration-cli-final-tests.log": "ec112fc25e8c98788706280a0bf0ffd2bbf544fe736f54cf7d4ec2f5d4b5d998",
+    "/tmp/sema-host-registration-cli-help.log": "cd2458bbda58719250b86f5ab5224b5c8b4c59258af4eb627f7aafd20c108ead",
+    "/tmp/sema-host-registration-linux-build.log": "d7514828cf8ee82cb8232af927e813ea8dae395db9d3007f29b2e91e50c7e948"
+  },
+  "builds": {
+    "/tmp/sema-app-reviewed-hosts-20261215": "677c598fc1f18728cdf4880b17eab1318e71032f8cce2265562026d3cccd6da5",
+    "/tmp/sema-host-agent-linux-amd64-20261215": "16cf6daff15afe40bc4e426cf05121c40a26fae1ec8211c1c1a4adb5f37a776d"
+  },
+  "pg_race": {
+    "pass": 15,
+    "fail": 0,
+    "skip": 0
+  },
+  "focused_race": "pass: nebiusprov, appapi, sharedhost, sema-app; final public CLI/packet tests pass",
+  "vet": "pass",
+  "cli_help": {
+    "retained-host-qualification": 0,
+    "nebius-host-bootstrap": 0
+  },
+  "cleanup": {
+    "pg_postmaster_pid_absent": true,
+    "local_jobs_settled": [
+      "sema-host-registration-pg-m1f0li9y",
+      "host-registration-prep-20261215",
+      "host-registration-cli-final-20261215"
+    ]
+  },
+  "open": "Exact live VM/image/network facts and reviewed probe image not supplied; no enabled profile or fully frozen hardware packet. Seven hardware cases pending; fresh paid approval and exact-source review required.",
+  "report_sha256": "32cab7340850c9327d8676171956cdd644d50765bde72a6d68539837ea3b58a7"
+}

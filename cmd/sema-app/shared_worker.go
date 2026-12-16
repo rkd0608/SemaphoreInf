@@ -296,7 +296,9 @@ func readHostLaunchCredential(path string) ([]byte, error) {
 		clear(raw)
 		return nil, errors.New("invalid host launch credential")
 	}
-	return raw, nil
+	key, err := hex.DecodeString(string(raw))
+	clear(raw)
+	return key, err
 }
 func writeHostState(path string, state sharedWorkerState) error {
 	parent := filepath.Dir(path)

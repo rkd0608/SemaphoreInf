@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -115,7 +116,7 @@ func TestProxyStreamsAndMeasuresAudio(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(make([]byte, 44))
+		_, _ = w.Write(testSpeechWAVHeader(48000))
 		for range 3 {
 			_, _ = w.Write(make([]byte, 16_000)) // 8000 samples
 			w.(http.Flusher).Flush()
@@ -191,7 +192,7 @@ func TestProxyCutStreamIsNotDelivered(t *testing.T) {
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "100000")
 		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(make([]byte, 1000))
+		_, _ = w.Write(append(testSpeechWAVHeader(99956), make([]byte, 956)...))
 		w.(http.Flusher).Flush()
 		panic(http.ErrAbortHandler) // the engine dies mid-stream
 	}))
@@ -293,4 +294,21 @@ func TestStripeWebhook(t *testing.T) {
 			t.Errorf("event %d granted: ok=%v err=%v", i, ok, err)
 		}
 	}
+}
+
+func testSpeechWAVHeader(bytes uint32) []byte {
+	h := make([]byte, 44)
+	copy(h, "RIFF")
+	binary.LittleEndian.PutUint32(h[4:8], bytes+36)
+	copy(h[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(h[16:20], 16)
+	binary.LittleEndian.PutUint16(h[20:22], 1)
+	binary.LittleEndian.PutUint16(h[22:24], 1)
+	binary.LittleEndian.PutUint32(h[24:28], 24000)
+	binary.LittleEndian.PutUint32(h[28:32], 48000)
+	binary.LittleEndian.PutUint16(h[32:34], 2)
+	binary.LittleEndian.PutUint16(h[34:36], 16)
+	copy(h[36:], "data")
+	binary.LittleEndian.PutUint32(h[40:], bytes)
+	return h
 }

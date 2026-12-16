@@ -56,7 +56,7 @@ func streamStart(r *http.Request) (appdir.StreamCursor, time.Duration, error) {
 	}
 	if v := q.Get("since"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 || time.Duration(n)*time.Second > maxStreamReplay {
+		if err != nil || n < 0 || n > int(maxStreamReplay/time.Second) {
 			return appdir.StreamCursor{}, 0, fmt.Errorf("%w: since must be 0 to 3600 seconds", appdir.ErrInvalid)
 		}
 		return appdir.StreamCursor{}, time.Duration(n) * time.Second, nil
@@ -120,18 +120,48 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize f
 	if out.send("retry: "+strconv.Itoa(streamRetryMillis)+"\nevent: ready\ndata: {}\n\n") != nil {
 		return
 	}
+	started := time.Now()
+	lastBeat, lastCheck := started, started
+	// A database read or slow write can outlive the authorization window. Check
+	// again before emitting its results, and between frames in a large page.
+	checkAccess := func() bool {
+		now := time.Now()
+		if ctx.Err() != nil {
+			return false
+		}
+		if now.Sub(started) >= t.lifetime {
+			out.end("reconnect")
+			return false
+		}
+		if now.Sub(lastCheck) >= t.recheck {
+			if err := authorize(ctx); err != nil {
+				reason := streamEndUnavailable
+				if errors.Is(err, appdir.ErrUnauthorized) || errors.Is(err, appdir.ErrForbidden) || errors.Is(err, appdir.ErrNotFound) {
+					reason = "unauthorized"
+				}
+				out.end(reason)
+				return false
+			}
+			lastCheck = time.Now()
+		}
+		return true
+	}
 	if opening != nil {
 		for _, f := range opening() {
-			if out.frame(f) != nil {
+			if !checkAccess() || out.frame(f) != nil {
 				return
 			}
 		}
 	}
-	started := time.Now()
-	lastBeat, lastCheck := started, started
 	failures := 0
 	for {
+		if !checkAccess() {
+			return
+		}
 		frames, next, gap, err := read(ctx, cursor, since)
+		if !checkAccess() {
+			return
+		}
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -148,28 +178,13 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, authorize f
 				return
 			}
 			for _, f := range frames {
-				if out.frame(f) != nil {
+				if !checkAccess() || out.frame(f) != nil {
 					return
 				}
 			}
 			cursor = next
 		}
 		now := time.Now()
-		if now.Sub(started) >= t.lifetime {
-			out.end("reconnect")
-			return
-		}
-		if now.Sub(lastCheck) >= t.recheck {
-			if err := authorize(ctx); err != nil {
-				reason := streamEndUnavailable
-				if errors.Is(err, appdir.ErrUnauthorized) || errors.Is(err, appdir.ErrForbidden) || errors.Is(err, appdir.ErrNotFound) {
-					reason = "unauthorized"
-				}
-				out.end(reason)
-				return
-			}
-			lastCheck = now
-		}
 		if now.Sub(lastBeat) >= t.heartbeat && !cursor.IsZero() {
 			if out.send(": heartbeat\nid: "+cursor.String()+"\n\n") != nil {
 				return

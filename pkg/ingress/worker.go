@@ -79,7 +79,7 @@ func NewWorker(appPort int, serving ServingCheck) (*Worker, error) {
 	return w, nil
 }
 
-// NewCSR creates the key for the next epoch and returns a request proving its possession.
+// NewCSR creates the key for the next join or in-epoch certificate renewal and proves possession.
 func (w *Worker) NewCSR() ([]byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

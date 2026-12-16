@@ -63,11 +63,20 @@ func (l *admissionLimiter) acquire(ctx context.Context, first bool, until time.T
 		return l.release, nil
 	default:
 	}
-	if first && l.queued.Load() >= l.maxQueue {
-		l.shed.Add(1)
-		return nil, appcontrol.ErrOverloaded
+	if first {
+		for {
+			queued := l.queued.Load()
+			if queued >= l.maxQueue {
+				l.shed.Add(1)
+				return nil, appcontrol.ErrOverloaded
+			}
+			if l.queued.CompareAndSwap(queued, queued+1) {
+				break
+			}
+		}
+	} else {
+		l.queued.Add(1) // already-waiting sessions keep their existing retry policy
 	}
-	l.queued.Add(1)
 	defer l.queued.Add(-1)
 	var timeout <-chan time.Time
 	if !until.IsZero() {

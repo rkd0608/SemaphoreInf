@@ -760,6 +760,22 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 			}
 		}
 	}
+	hostVerifier, err := nebiusHostVerifier(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if hostVerifier != nil {
+		authority, err := workerIngressAuthority()
+		if err != nil {
+			return err
+		}
+		if err := server.EnableWorkerIngress(authority); err != nil {
+			return err
+		}
+		if err := server.EnableHostEnrollment(hostVerifier); err != nil {
+			return err
+		}
+	}
 	if err := enableModelAPIs(server, os.Getenv); err != nil {
 		return err
 	}

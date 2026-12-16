@@ -167,9 +167,23 @@ WHERE user_code=$1 AND client_scope=$2 AND decision IS NULL AND expires_at > clo
 // the CLI session it will issue to that person. An unknown, expired or decided code is
 // ErrNotFound.
 func (s *Store) DecideDeviceLogin(ctx context.Context, scope, credential, userCode string, approve bool) error {
-	subject, err := sessionSubject(ctx, s.pool, credential)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	subject, err := sessionSubject(ctx, tx, credential)
+	if err != nil {
+		return err
+	}
+	if err := lockHostedIssuance(ctx, tx, subject); err != nil {
+		return err
+	}
+	// Cutoff may have removed the browser credential while the identity lock waited.
+	if current, err := sessionSubject(ctx, tx, credential); err != nil {
+		return err
+	} else if current != subject {
+		return ErrUnauthorized
 	}
 	code, ok := NormalizeUserCode(userCode)
 	if !ok {
@@ -179,7 +193,7 @@ func (s *Store) DecideDeviceLogin(ctx context.Context, scope, credential, userCo
 	if approve {
 		decision, bound = DeviceApproved, subject
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 UPDATE app_cli_device_logins SET decision=$3, decided_at=clock_timestamp(), subject=$4
 WHERE user_code=$1 AND client_scope=$2 AND decision IS NULL AND expires_at > clock_timestamp()`,
 		code, scope, decision, bound)
@@ -189,7 +203,7 @@ WHERE user_code=$1 AND client_scope=$2 AND decision IS NULL AND expires_at > clo
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // PollDeviceLogin answers one CLI poll. An approved request issues the CLI session for
@@ -201,6 +215,20 @@ func (s *Store) PollDeviceLogin(ctx context.Context, scope, deviceCode, credenti
 		return DevicePoll{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Read the subject without a device-row lock so lock order stays identity -> device.
+	var lockedSubject string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(subject,'') FROM app_cli_device_logins WHERE device_hash=$1 AND client_scope=$2`, hashKey(deviceCode), scope).Scan(&lockedSubject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DevicePoll{Status: DeviceExpired}, nil
+	}
+	if err != nil {
+		return DevicePoll{}, err
+	}
+	if lockedSubject != "" {
+		if err := lockHostedIssuance(ctx, tx, lockedSubject); err != nil {
+			return DevicePoll{}, err
+		}
+	}
 	var decision, subject, label string
 	var expired, stale, consumed, tooSoon bool
 	err = tx.QueryRow(ctx, `
@@ -221,6 +249,11 @@ FROM app_cli_device_logins WHERE device_hash=$1 AND client_scope=$2 FOR UPDATE`,
 		return DevicePoll{Status: DeviceExpired}, nil
 	case tooSoon:
 		return DevicePoll{Status: DeviceSlowDown}, nil
+	}
+	// Approval can race the initial unlocked read. Let the next poll take its
+	// identity lock; never issue from a row observed under the opposite lock order.
+	if decision == DeviceApproved && (lockedSubject == "" || subject != lockedSubject) {
+		return DevicePoll{Status: DevicePending}, nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE app_cli_device_logins SET last_poll_at=clock_timestamp() WHERE device_hash=$1`, hashKey(deviceCode)); err != nil {
 		return DevicePoll{}, err

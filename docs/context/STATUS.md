@@ -1,3 +1,13 @@
+**Ingress renewal and audit remediation, December15:** [in-epoch certificate refresh, SSE reauthorization and credit-bound delivery](../verification/audit-remediation-20261215.md) pass local PostgreSQL, real TLS/link/socket, race, vet and build checks. Revoked retained issuers are refused immediately; retained repositories continue counting until removal. [Release/customer gates](../verification/audit-release-gates-20261215.md) retain optional-environment skips and hosted/hardware/application/payment/independent-user acceptance.
+
+**HTTP stream remediation, December15:** [local lifecycle, cleanup, CORS/path and timeout fixes](../verification/http-stream-lifecycle-20261215.md) pass focused and full gateway race checks and vet. Real socket regressions cover streams beyond setup, stalled uploads and slow consumers. Optional Python/native integration, hosted/GPU/customer/payment acceptance and the remaining audit items stay open.
+
+**Customer-owned GPU/on-premises plan, 2026-12-15 ET.** User-approved planning scope is hosted management first with both per-customer inference routes, then full on-premises installation. [Plan36](../plan/36-customer-gpu-and-onprem-deployment.md) records M0-M6 deliverables, dependencies and observable gates; the [audit](../verification/onprem-deployment-readiness-20261215.md) includes the newer local retained-host registration preparation and the missing scoped customer-gateway authority. No customer environment is selected, offline operation remains open, and no new implementation or live/GPU proof is claimed.
+
+**Reviewed retained-host registration, December15:** [controller-owned registration and offline GPU/isolation/restart qualification preparation](../verification/retained-host-registration-20261215.md) are locally implemented; real PostgreSQL/race, compiled public CLI and builds pass. Exact live host/probe inputs and all hardware rows remain pending; no enabled profile or paid execution. This supersedes the earlier registration gap.
+
+**Retained-host preparation, December15:** [Nebius bootstrap and independent enrollment observer](../verification/nebius-retained-host-20261215.md) are locally implemented and disabled by default. Focused race/vet pass on simulated provider records; reviewed registration, actual GPU/isolation/restart and startup/cache performance proof remain open. No live or paid execution.
+
 # Implementation and evidence snapshot
 
 **Cold-start product target, 2026-12-15 ET.** The user explicitly requested building toward

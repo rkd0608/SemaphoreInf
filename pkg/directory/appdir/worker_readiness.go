@@ -315,3 +315,21 @@ WHERE r.agent_id=$1 AND r.agent_epoch=$2 ORDER BY r.replica_id`, m.ID, m.Epoch)
 
 // PreparedWorkers returns the directory the control plane's agent API uses for epoch credentials.
 func (s *Store) PreparedWorkers() PreparedWorkerDirectory { return PreparedWorkerDirectory{Store: s} }
+
+// RenewIngress issues a certificate only while the allocation and member are locked
+// current. It never rejoins, extends the lease or modifies replica/artifact authority.
+func (d PreparedWorkerDirectory) RenewIngress(ctx context.Context, m Member, authority *ingress.Authority, csr []byte, lifetime time.Duration) ([]byte, error) {
+	if m.Kind != KindAgent || authority == nil {
+		return nil, ErrUnauthorized
+	}
+	var certificate []byte
+	err := d.allocationTx(ctx, m, func(tx pgx.Tx, _ workerAllocation) error {
+		var err error
+		certificate, err = authority.IssueWorker(csr, ingress.WorkerIdentity(m.ID, m.Epoch), lifetime)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return certificate, nil
+}

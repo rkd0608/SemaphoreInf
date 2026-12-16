@@ -113,3 +113,68 @@ func TestAdmissionLimitsDefaults(t *testing.T) {
 		t.Fatalf("configured: %d, %d", c, q)
 	}
 }
+
+func TestAdmissionLimiterBurstReservesQueueAtomicallyAndCleansCancellation(t *testing.T) {
+	for range 10 {
+		l := newAdmissionLimiter(1, 4)
+		hold, err := l.acquire(t.Context(), true, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		start := make(chan struct{})
+		done := make(chan error, 64)
+		var peak atomic.Int64
+		var callers sync.WaitGroup
+		for range 64 {
+			callers.Add(1)
+			go func() {
+				defer callers.Done()
+				<-start
+				release, err := l.acquire(ctx, true, time.Time{})
+				if err == nil {
+					release()
+				}
+				done <- err
+			}()
+		}
+		close(start)
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			now := l.queued.Load()
+			if now > peak.Load() {
+				peak.Store(now)
+			}
+			if len(done) >= 60 && now == 4 {
+				break
+			}
+			time.Sleep(time.Microsecond)
+		}
+		cancel()
+		callers.Wait()
+		close(done)
+		hold()
+		if peak.Load() > 4 {
+			t.Fatalf("burst exceeded queue cap: %d", peak.Load())
+		}
+		canceled, shed := 0, 0
+		for err := range done {
+			switch {
+			case errors.Is(err, context.Canceled):
+				canceled++
+			case errors.Is(err, appcontrol.ErrOverloaded):
+				shed++
+			default:
+				t.Fatalf("unexpected burst outcome: %v", err)
+			}
+		}
+		if canceled != 4 || shed != 60 || l.queued.Load() != 0 {
+			t.Fatalf("queue reservation/cleanup: canceled=%d shed=%d queued=%d", canceled, shed, l.queued.Load())
+		}
+		release, err := l.acquire(t.Context(), true, time.Time{})
+		if err != nil {
+			t.Fatal("slot leaked", err)
+		}
+		release()
+	}
+}

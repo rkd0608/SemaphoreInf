@@ -29,15 +29,16 @@ const (
 )
 
 type agentRequest struct {
-	Member    appdir.Member    `json:"member"`
-	ID        string           `json:"id"`
-	Address   string           `json:"address"`
-	TTLMillis int64            `json:"ttl_ms"`
-	Claim     appdir.SlotClaim `json:"claim"`
-	ReplicaID string           `json:"replica_id"`
-	From      string           `json:"from"`
-	To        string           `json:"to"`
-	Tail      string           `json:"tail"`
+	IngressCSR []byte           `json:"ingress_csr,omitempty"`
+	Member     appdir.Member    `json:"member"`
+	ID         string           `json:"id"`
+	Address    string           `json:"address"`
+	TTLMillis  int64            `json:"ttl_ms"`
+	Claim      appdir.SlotClaim `json:"claim"`
+	ReplicaID  string           `json:"replica_id"`
+	From       string           `json:"from"`
+	To         string           `json:"to"`
+	Tail       string           `json:"tail"`
 	// Prepared-worker startup reports and stop confirmation.
 	Phase  appcontrol.StartupPhase     `json:"phase,omitempty"`
 	Report *appdir.StartupFailureWrite `json:"report,omitempty"`

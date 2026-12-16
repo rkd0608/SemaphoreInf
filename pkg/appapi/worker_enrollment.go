@@ -102,7 +102,7 @@ const (
 	workerClaimBurst      = 40
 )
 
-// workerIngressLifetime bounds one epoch certificate; renewal within an epoch is not built yet.
+// workerIngressLifetime bounds each certificate, including refreshes within the same epoch.
 const workerIngressLifetime = 12 * time.Hour
 
 // PreparedWorkerJoin is the join response: the epoch credential and its ingress certificate.

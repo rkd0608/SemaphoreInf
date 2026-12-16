@@ -64,7 +64,7 @@ func clientMaxWait(r *http.Request) (time.Duration, *handshakeError) {
 		return 0, refuse(http.StatusBadRequest, "one admission wait allowed")
 	}
 	ms, err := strconv.ParseInt(strings.TrimSpace(values[0]), 10, 64)
-	if err != nil || ms < 1 || time.Duration(ms)*time.Millisecond > appcontrol.MaxClientWait {
+	if err != nil || ms < 1 || ms > int64(appcontrol.MaxClientWait/time.Millisecond) {
 		return 0, refuse(http.StatusBadRequest, "admission wait must be 1 ms to 24 h")
 	}
 	return time.Duration(ms) * time.Millisecond, nil

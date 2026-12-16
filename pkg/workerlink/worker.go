@@ -152,11 +152,11 @@ func (w *Worker) Run(ctx context.Context) {
 
 func (w *Worker) runEpochs(ctx context.Context, start func(context.Context, []string, string)) {
 	stop := func() {}
-	defer func() { stop() }()
 	var previous string
 	for {
 		select {
 		case <-ctx.Done():
+			stop()
 			return
 		case <-w.update:
 			w.mu.Lock()

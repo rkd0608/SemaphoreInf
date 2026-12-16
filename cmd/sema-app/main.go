@@ -59,6 +59,12 @@ func runCommand(args []string) error {
 	if args[0] == "prepared-worker" {
 		return runPreparedWorker(args[1:])
 	}
+	if args[0] == "retained-host-qualification" {
+		return runRetainedHostQualification(args[1:])
+	}
+	if args[0] == "nebius-host-bootstrap" {
+		return runNebiusHostBootstrap(args[1:])
+	}
 	if args[0] == "shared-worker" {
 		return runSharedWorker(args[1:])
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -110,6 +111,9 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 		p.streamPreflight(w, r)
 		return
 	}
+	if validateOrigin(r, p.allowed, false) == nil {
+		p.streamCORS(w, r)
+	}
 	if !slices.Contains(streamMethods, r.Method) {
 		w.Header().Set("Allow", strings.Join(append([]string{http.MethodOptions}, streamMethods...), ", "))
 		p.cfg.Metrics.refusedRequest(transport, http.StatusMethodNotAllowed)
@@ -126,6 +130,10 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	if refused != nil {
 		p.cfg.Metrics.refusedRequest(transport, refused.status)
 		http.Error(w, refused.reason, refused.status)
+		return
+	}
+	if !strings.HasPrefix(r.URL.EscapedPath(), streamPrefix(route.app)) {
+		http.Error(w, "invalid app path", http.StatusBadRequest)
 		return
 	}
 	// Admission waits only while capacity is coming, up to the client's own deadline and any
@@ -146,10 +154,6 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	setup.record(setupAdmission, time.Since(requested))
 	setup.recordAdmissionTrace(admissionTrace)
 	p.cfg.Metrics.admitted(transport, err, requested)
-	// One deadline covers the upstream request (upload included) and the response headers,
-	// as the WebSocket handshake deadline covers its dial and connected receipt.
-	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
-	defer admitDone()
 	if errors.Is(err, errUnauthorized) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -163,9 +167,15 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 		var stopWatch context.CancelFunc
 		ctx, stopWatch = watcher.Watch(ctx, lease)
 		defer stopWatch()
-		stopAdmitWatch := context.AfterFunc(ctx, admitDone)
-		defer stopAdmitWatch()
 	}
+	// Setup bounds upload/dial/headers, while the request context must remain live
+	// for the response body. Stop the cancellation bridge before ending setup.
+	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
+	defer admitDone()
+	upstream, upstreamDone := context.WithCancel(ctx)
+	defer upstreamDone()
+	stopSetup := context.AfterFunc(admit, upstreamDone)
+	defer stopSetup()
 	touched := false
 	reason := "handshake_failed"
 	var timeline *relayTimeline
@@ -184,7 +194,38 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
 		}
 	}()
-	response, elapsed, failure := p.sendUpstream(admit, w, r, route, lease, &touched, setup)
+	// Transport cancellation alone cannot interrupt a Read of the incoming request
+	// body. Bound that socket too, including an upload still in flight when the app
+	// answers early. Join the cancellation callback before clearing its deadline.
+	if r.Body != nil && r.Body != http.NoBody {
+		input := http.NewResponseController(w)
+		deadline, _ := admit.Deadline()
+		if err := input.SetReadDeadline(deadline); err != nil {
+			http.Error(w, "app connection unavailable", http.StatusBadGateway)
+			return
+		}
+		readStopped := make(chan struct{})
+		stopRead := context.AfterFunc(upstream, func() {
+			defer close(readStopped)
+			_ = input.SetReadDeadline(time.Now())
+		})
+		defer func() {
+			upstreamDone()
+			if !stopRead() {
+				<-readStopped
+			}
+			_ = input.SetReadDeadline(time.Time{})
+		}()
+	}
+	response, elapsed, failure := p.sendUpstream(admit, upstream, w, r, route, lease, &touched, setup)
+	if !stopSetup() {
+		upstreamDone()
+		if failure == nil {
+			_ = response.Body.Close()
+			failure = &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
+		}
+	}
+	admitDone()
 	if failure != nil {
 		if failure.suspect != "" && ctx.Err() == nil {
 			p.markSuspect(admit, lease, failure.suspect)
@@ -217,9 +258,10 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	header.Set("X-Semaphore-Session-ID", lease.SessionID)
 	header.Set("Cache-Control", "no-store")
+	p.streamCORS(w, r)
 	p.addServerTiming(header, setup)
 	w.WriteHeader(response.StatusCode)
-	reason = p.streamBody(ctx, w, response.Body, lease, timeline)
+	reason = p.streamBody(ctx, w, response.Body, lease, timeline, upstreamDone)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
 }
 
@@ -245,7 +287,7 @@ func (p *AppProxy) admitStream(ctx context.Context, route appRoute, h streamHand
 // sendUpstream sends the client's request to the pinned replica: same method, path and query,
 // the customer's headers minus the stripped set, and a request body bounded by the proxy's
 // message bound.
-func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r *http.Request, route appRoute, lease appcontrol.Lease, touched *bool, setup *sessionSetup) (*http.Response, time.Duration, *upstreamFailure) {
+func (p *AppProxy) sendUpstream(admit, upstream context.Context, w http.ResponseWriter, r *http.Request, route appRoute, lease appcontrol.Lease, touched *bool, setup *sessionSetup) (*http.Response, time.Duration, *upstreamFailure) {
 	unavailable := func(stage, message string) *upstreamFailure {
 		return &upstreamFailure{status: http.StatusServiceUnavailable, message: message, stage: stage}
 	}
@@ -254,14 +296,15 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 		return nil, 0, &upstreamFailure{status: http.StatusBadGateway, message: "invalid app endpoint", stage: setupStageEndpoint}
 	}
 	// The route prefix is the platform's own; everything after /stream is the app's path.
-	suffix, _ := strings.CutPrefix(r.URL.EscapedPath(), streamPrefix(route.app))
+	suffix, _ := strings.CutPrefix(r.URL.Path, streamPrefix(route.app))
+	escaped, _ := strings.CutPrefix(r.URL.EscapedPath(), streamPrefix(route.app))
 	if suffix == "" {
-		suffix = "/"
+		suffix, escaped = "/", "/"
 	}
-	upstreamURL.Path, upstreamURL.RawPath, upstreamURL.RawQuery = suffix, "", withoutPlatformQuery(r.URL.RawQuery)
-	requestCtx := admit
+	upstreamURL.Path, upstreamURL.RawPath, upstreamURL.RawQuery = suffix, escaped, withoutPlatformQuery(r.URL.RawQuery)
+	requestCtx := upstream
 	if trace := setup.trace(); trace != nil {
-		requestCtx = httptrace.WithClientTrace(admit, trace)
+		requestCtx = httptrace.WithClientTrace(upstream, trace)
 	}
 	request, err := http.NewRequestWithContext(requestCtx, r.Method, upstreamURL.String(), nil)
 	if err != nil {
@@ -314,7 +357,6 @@ func (p *AppProxy) sendUpstream(admit context.Context, w http.ResponseWriter, r 
 		return nil, elapsed, failure
 	}
 	if response.Body == nil {
-		_ = response.Body.Close()
 		return nil, elapsed, &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
 	}
 	p.warmIngress(lease, false) // the stream holds its connection until it ends
@@ -346,9 +388,11 @@ func (p *AppProxy) connectedAtFirstByte(lease appcontrol.Lease, timeline *relayT
 // response after the handler returns; the reader goroutine only reads the upstream body,
 // which closing aborts. Memory is bounded by one read buffer and one chunk copy; a slow
 // reader applies backpressure through the channel instead of growing a queue.
-func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body io.ReadCloser, lease appcontrol.Lease, timeline *relayTimeline) string {
+func readAppStream(ctx context.Context, body io.Reader) (<-chan streamRead, <-chan struct{}) {
 	reads := make(chan streamRead, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		buffer := make([]byte, 32*1024)
 		for {
 			n, err := body.Read(buffer)
@@ -357,13 +401,42 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 				data = make([]byte, n)
 				copy(data, buffer[:n])
 			}
-			reads <- streamRead{data: data, err: err}
+			select {
+			case reads <- streamRead{data: data, err: err}:
+			case <-ctx.Done():
+				return
+			}
 			if err != nil {
 				return
 			}
 		}
 	}()
-	flusher, _ := w.(http.Flusher)
+	return reads, finished
+}
+
+func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body io.ReadCloser, lease appcontrol.Lease, timeline *relayTimeline, cancelUpstream context.CancelFunc) string {
+	reading, stopReads := context.WithCancel(ctx)
+	reads, finished := readAppStream(reading, body)
+	defer func() {
+		stopReads()
+		cancelUpstream()
+		_ = body.Close()
+		<-finished
+	}()
+	output := http.NewResponseController(w)
+	writeStopped := make(chan struct{})
+	stopWrite := context.AfterFunc(ctx, func() {
+		defer close(writeStopped)
+		_ = output.SetWriteDeadline(time.Now())
+	})
+	defer func() {
+		if !stopWrite() {
+			<-writeStopped
+		}
+		_ = output.SetWriteDeadline(time.Time{})
+	}()
+	maximumAt := time.Now().Add(lease.MaxDuration)
+	idleAt := time.Now().Add(lease.IdleTimeout)
 	idle := time.NewTimer(lease.IdleTimeout)
 	defer idle.Stop()
 	maximum := time.NewTimer(lease.MaxDuration)
@@ -380,16 +453,51 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 		}
 		return "client_disconnected"
 	}
+	writeEnd := func(err error, deadline time.Time) string {
+		var timedOut net.Error
+		if errors.As(err, &timedOut) && timedOut.Timeout() {
+			// Socket deadlines may fire just before the matching Go timer.
+			if deadline.Equal(maximumAt) {
+				return "max_duration"
+			}
+			if deadline.Equal(idleAt) {
+				return "idle_timeout"
+			}
+		}
+		switch {
+		case ctx.Err() != nil:
+			return parentEnd()
+		case !time.Now().Before(maximumAt):
+			return "max_duration"
+		case !time.Now().Before(idleAt):
+			return "idle_timeout"
+		default:
+			return "client_disconnected"
+		}
+	}
 	firstByte := true
 	// deliver writes one read's bytes to the client and reports the ending it implies; ""
 	// means the stream continues.
 	deliver := func(r streamRead) string {
 		if len(r.data) > 0 {
-			if _, werr := w.Write(r.data); werr != nil {
-				return "client_disconnected"
+			deadline := time.Now().Add(10 * time.Second)
+			if maximumAt.Before(deadline) {
+				deadline = maximumAt
 			}
-			if flusher != nil {
-				flusher.Flush()
+			if idleAt.Before(deadline) {
+				deadline = idleAt
+			}
+			if err := output.SetWriteDeadline(deadline); err != nil {
+				return writeEnd(err, deadline)
+			}
+			if ctx.Err() != nil {
+				return parentEnd()
+			}
+			if _, werr := w.Write(r.data); werr != nil {
+				return writeEnd(werr, deadline)
+			}
+			if err := output.Flush(); err != nil {
+				return writeEnd(err, deadline)
 			}
 			if firstByte {
 				if !p.connectedAtFirstByte(lease, timeline) {
@@ -404,6 +512,7 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 				}
 			}
 			idle.Reset(lease.IdleTimeout)
+			idleAt = time.Now().Add(lease.IdleTimeout)
 		}
 		switch {
 		case r.err == nil:
@@ -440,17 +549,18 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 			_ = body.Close()
 			return "max_duration"
 		case <-ctx.Done():
-			// The connection's own ending wins the label when it is already known.
-			select {
-			case r := <-reads:
-				if reason := deliver(r); reason != "" {
-					return reason
-				}
-			case <-time.After(p.cfg.CloseHandshakeTimeout):
-			}
-			_ = body.Close()
 			return parentEnd()
 		}
+	}
+}
+
+func (p *AppProxy) streamCORS(w http.ResponseWriter, r *http.Request) {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		if !headerHasToken(w.Header().Values("Vary"), "Origin") {
+			w.Header().Add("Vary", "Origin")
+		}
+		w.Header().Set("Access-Control-Expose-Headers", "X-Semaphore-Session-ID, Server-Timing, Retry-After")
 	}
 }
 
