@@ -13,7 +13,7 @@ provider "aws" {
   allowed_account_ids = [var.account_id]
   default_tags {
     tags = {
-      "semaphore:environment" = "staging"
+      "semaphore:environment" = var.environment
       "semaphore:run"         = var.run_id
     }
   }
@@ -21,7 +21,7 @@ provider "aws" {
 
 resource "aws_s3_bucket" "artifacts" {
   bucket_prefix = "${var.run_id}-artifacts-"
-  force_destroy = true
+  force_destroy = !var.persistent
 }
 
 resource "aws_s3_bucket_public_access_block" "artifacts" {

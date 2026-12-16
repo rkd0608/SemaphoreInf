@@ -234,6 +234,8 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "control_url": control_url,
         "agent_path": "/opt/semaphore/sema-app",
         "agent_sha256": agent_sha256,
+        # Permanent environments download the release agent at boot instead of baking it.
+        **({"agent_url": nebius["agent_url"]} if nebius.get("agent_url") else {}),
         "app_port": app_port,
         "ingress_port": ingress_port,
         # ADR-117 rollout: only an explicit input sets it, so existing plans render unchanged.

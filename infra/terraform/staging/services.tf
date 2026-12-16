@@ -91,7 +91,7 @@ resource "aws_instance" "service" {
   }
   tags = { "semaphore:role" = each.key }
   volume_tags = {
-    "semaphore:environment" = "staging"
+    "semaphore:environment" = var.environment
     "semaphore:run"         = var.run_id
   }
 }

@@ -256,3 +256,44 @@ func TestPreparedArtifactPresenceMatchesSpec(t *testing.T) {
 		t.Fatalf("artifact-backed revision refused: %v", err)
 	}
 }
+
+// TestUserDataDownloadsPinnedAgent: a profile with agent_url fetches the release at boot and
+// verifies it against agent_sha256 before running it; without one the baked binary runs.
+func TestUserDataDownloadsPinnedAgent(t *testing.T) {
+	f := newNebiusFake(t)
+	baked, err := f.launcher.UserData("cluster-a-0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(baked, "curl") || !strings.Contains(baked, "agent='"+fakeProfile().AgentPath+"'") {
+		t.Fatal("a profile without agent_url must run the baked agent")
+	}
+	p := fakeProfile()
+	p.AgentURL = "https://get.example.test/agent/sema-linux-amd64"
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	f.launcher.profile = p
+	script, err := f.launcher.UserData("cluster-a-0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := strings.Index(script, "curl -fsS")
+	verify := strings.Index(script, "'"+p.AgentSHA256+"  '\"$agent.download\" | sha256sum -c -")
+	run := strings.Index(script, `exec "$agent" prepared-worker`)
+	if download < 0 || verify < download || run < verify {
+		t.Fatalf("agent must be downloaded, then verified, then run:\n%s", script)
+	}
+	for name, raw := range map[string]string{
+		"http":     "http://get.example.test/agent",
+		"quoted":   "https://get.example.test/a'gent",
+		"query":    "https://get.example.test/agent?x=1",
+		"userinfo": "https://u:p@get.example.test/agent",
+	} {
+		bad := fakeProfile()
+		bad.AgentURL = raw
+		if bad.Validate() == nil {
+			t.Errorf("%s agent_url accepted", name)
+		}
+	}
+}

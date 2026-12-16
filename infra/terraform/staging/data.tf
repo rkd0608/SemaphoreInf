@@ -80,11 +80,13 @@ resource "aws_db_instance" "staging" {
   db_subnet_group_name                  = aws_db_subnet_group.staging.name
   vpc_security_group_ids                = [aws_security_group.database.id]
   publicly_accessible                   = false
-  multi_az                              = true
-  backup_retention_period               = 1
+  multi_az                              = var.database_multi_az
+  backup_retention_period               = var.database_backup_days
   auto_minor_version_upgrade            = false
   copy_tags_to_snapshot                 = true
-  skip_final_snapshot                   = true
+  deletion_protection                   = var.persistent
+  skip_final_snapshot                   = !var.persistent
+  final_snapshot_identifier             = var.persistent ? "${var.run_id}-db-final" : null
 
   lifecycle {
     precondition {

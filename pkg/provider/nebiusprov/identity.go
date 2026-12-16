@@ -86,7 +86,7 @@ umask 077
 echo 'semaphore worker bootstrap: started'
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "semaphore worker bootstrap: failed ($rc)" >&2; fi' 0
 rm -f -- "$0"
-agent='%s'
+%s
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
 %sinstall -d -m 0700 /var/lib/semaphore/artifacts /run/semaphore
 printf '%%s' '%s' > /run/semaphore/launch-credential
@@ -95,13 +95,28 @@ SEMA_API_URL='%s' SEMA_NEBIUS_LAUNCH_CREDENTIAL_FILE=/run/semaphore/launch-crede
   --enroll-timeout 6m \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host verified --listen-host 0.0.0.0 --base-port %d --ingress-port %d%s%s%s
-`, p.AgentPath, p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs, serving)
+`, agentFetch(p), p.AgentSHA256, gpuCheck, LaunchCredential(l.launchKey, allocation), control, allocation, p.AppPort, p.IngressPort, ice, gpuArgs, serving)
 	// Pass the private runtime file to the shell. The VM can mount /run noexec.
 	const path = "/run/semaphore/worker-bootstrap"
 	return "#cloud-config\nwrite_files:\n  - path: " + path + "\n" +
 		"    owner: root:root\n    permissions: '0600'\n    content: |\n      " +
 		strings.ReplaceAll(strings.TrimSuffix(script, "\n"), "\n", "\n      ") +
 		"\nruncmd:\n  - [/bin/sh, " + path + "]\n", nil
+}
+
+// agentFetch selects the agent: the image's baked binary, or a release downloaded at boot and
+// verified against the profile's SHA-256 before it runs.
+func agentFetch(p Profile) string {
+	if p.AgentURL == "" {
+		return fmt.Sprintf("agent='%s'", p.AgentPath)
+	}
+	return fmt.Sprintf(`agent=/var/lib/semaphore/sema-agent
+install -d -m 0700 /var/lib/semaphore
+curl -fsS --retry 8 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$agent.download" '%s'
+echo '%s  '"$agent.download" | sha256sum -c - >/dev/null
+chmod 0755 "$agent.download"
+mv -f "$agent.download" "$agent"
+echo 'semaphore worker bootstrap: agent downloaded'`, p.AgentURL, p.AgentSHA256)
 }
 
 // IdentityVerifier checks a worker's proof and inspects its VM independently.

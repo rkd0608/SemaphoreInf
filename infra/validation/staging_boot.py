@@ -44,6 +44,52 @@ CLICKHOUSE_DATABASE = "sema"
 CLICKHOUSE_PORT = 8123
 
 
+BOOT_ENV = "/etc/semaphore/bootstrap.env"
+BOOT_SCRIPT = "/opt/semaphore-boot/bootstrap.sh"
+BOOT_UNIT = "sema-bootstrap.service"
+
+
+def persistent_boot(env: dict, script: str) -> str:
+    """Install a host's bootstrap so it reruns at every boot and on each release, then run it.
+
+    A permanent environment's host keeps its non-secret bootstrap inputs in a root-only file and
+    a oneshot unit that reruns the role script, which reads its secrets from SSM and Secrets
+    Manager again. A release rewrites AGENT_SHA256 in that file and starts the unit. One-time
+    verification flags are passed to this first run only.
+    """
+    delimiter = "SEMAFORE_BOOT_SCRIPT_END"
+    if delimiter in script:
+        raise ValueError("bootstrap script contains the persistence delimiter")
+    kept = {k: v for k, v in env.items() if not k.startswith("VERIFY_")}
+    once = {k: v for k, v in env.items() if k.startswith("VERIFY_")}
+    exports = "".join(f"export {k}={shlex.quote(str(v))}\n" for k, v in kept.items())
+    unit = (
+        "[Unit]\nDescription=Semafore host bootstrap\n"
+        "After=network-online.target\nWants=network-online.target\n"
+        "[Service]\nType=oneshot\n"
+        f"ExecStart=/bin/sh -c '. {BOOT_ENV} && exec /bin/sh {BOOT_SCRIPT}'\n"
+        "TimeoutStartSec=900\n[Install]\nWantedBy=multi-user.target\n"
+    )
+    return "\n".join(
+        [
+            "set -eu",
+            "umask 077",
+            f"install -d -m 0700 /etc/semaphore {Path(BOOT_SCRIPT).parent}",
+            f"printf '%s' {shlex.quote(exports)} >{BOOT_ENV}",
+            f"cat >{BOOT_SCRIPT} <<'{delimiter}'",
+            script.rstrip("\n"),
+            delimiter,
+            f"printf '%s' {shlex.quote(unit)} >/etc/systemd/system/{BOOT_UNIT}",
+            "chmod 0644 /etc/systemd/system/" + BOOT_UNIT,
+            "systemctl daemon-reload",
+            f"systemctl enable {BOOT_UNIT} >/dev/null 2>&1",
+            f". {BOOT_ENV}",
+            *(f"export {k}={shlex.quote(str(v))}" for k, v in once.items()),
+            f"/bin/sh {BOOT_SCRIPT}",
+        ]
+    )
+
+
 def worker_link_addresses(outputs):
     """Validate the applied stack's deterministic gateway listeners before boot."""
     block = outputs.get("worker_link_settings") or {}
@@ -232,8 +278,16 @@ def bootstrap_staging(
     with tempfile.TemporaryDirectory(prefix="sema-w0-ingress-") as directory:
         ca, gateway = Path(directory) / "ca", Path(directory) / "gateway"
         for cmd in (
-            ["init", "--dir", str(ca), "--days", "1"],
-            ["gateway-cert", "--ca-dir", str(ca), "--out-dir", str(gateway), "--days", "1"],
+            ["init", "--dir", str(ca), "--days", str(getattr(run, "ca_days", 1))],
+            [
+                "gateway-cert",
+                "--ca-dir",
+                str(ca),
+                "--out-dir",
+                str(gateway),
+                "--days",
+                str(getattr(run, "gateway_cert_days", 1)),
+            ],
         ):
             subprocess.run(
                 [str(cli.resolve()), "ingress-ca", *cmd],
@@ -340,7 +394,11 @@ def bootstrap_staging(
 
     def start(role: str, instance: str, script: str, env: dict) -> None:
         assignments = [f"export {key}={shlex.quote(str(value))}" for key, value in env.items()]
-        command = "\n".join([*assignments, (ROOT / "infra/staging" / script).read_text()])
+        body = (ROOT / "infra/staging" / script).read_text()
+        if getattr(run, "persistent", False):
+            command = persistent_boot(env, body)
+        else:
+            command = "\n".join([*assignments, body])
         started = time.monotonic()
         print(f"staging: booting {role}", file=sys.stderr, flush=True)
         output = run.ssm(instance, command)

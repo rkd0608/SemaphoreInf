@@ -126,3 +126,33 @@ variable "worker_ice_port" {
 variable "worker_ingress_port" {
   type = number
 }
+
+variable "environment" {
+  type        = string
+  default     = "staging"
+  description = "Environment tag value: staging for throwaway runs, stage or prod for the permanent environments."
+  validation {
+    condition     = contains(["staging", "stage", "prod"], var.environment)
+    error_message = "environment must be staging, stage or prod."
+  }
+}
+
+variable "persistent" {
+  type        = bool
+  default     = false
+  description = "A permanent environment: RDS deletion protection and a final snapshot, and no forced bucket deletion."
+}
+
+variable "database_multi_az" {
+  type    = bool
+  default = true
+}
+
+variable "database_backup_days" {
+  type    = number
+  default = 1
+  validation {
+    condition     = var.database_backup_days >= 1 && var.database_backup_days <= 35
+    error_message = "RDS keeps automated backups for 1 to 35 days."
+  }
+}

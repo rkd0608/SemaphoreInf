@@ -43,6 +43,9 @@ type Profile struct {
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the image.
 	AgentPath   string `json:"agent_path"`
 	AgentSHA256 string `json:"agent_sha256"`
+	// AgentURL, when set, is a plain https URL the worker downloads the agent from at boot.
+	// AgentSHA256 then pins the downloaded release, so a new release needs no new image.
+	AgentURL    string `json:"agent_url,omitempty"`
 	AppPort     int    `json:"app_port"`
 	IngressPort int    `json:"ingress_port"`
 	ICEUDPPort  int    `json:"ice_udp_port,omitempty"`
@@ -103,13 +106,14 @@ func (p Profile) Validate() error {
 			return err
 		}
 	}
-	u, err := url.Parse(p.ControlURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		strings.ContainsAny(p.ControlURL, "'\"\\ \n") {
+	if !plainHTTPS(p.ControlURL) {
 		return errors.New("nebius profile: control_url must be a plain https URL")
 	}
 	if !agentPath.MatchString(p.AgentPath) || !digestHex.MatchString(p.AgentSHA256) {
 		return errors.New("nebius profile: agent_path and a lowercase agent_sha256 are required")
+	}
+	if p.AgentURL != "" && !plainHTTPS(p.AgentURL) {
+		return errors.New("nebius profile: agent_url must be a plain https URL")
 	}
 	switch p.ServingCheck {
 	case "", appdir.ServingCheckDirectory, appdir.ServingCheckLocal:
@@ -131,6 +135,14 @@ func (p Profile) Validate() error {
 		}
 	}
 	return nil
+}
+
+// plainHTTPS reports whether raw is an https URL without credentials, query, fragment or
+// characters that could break out of the single-quoted boot script.
+func plainHTTPS(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" &&
+		u.Fragment == "" && !strings.ContainsAny(raw, "'\"\\ \n")
 }
 
 // profileID identifies the observable launch shape; the allocation ledger records it with the

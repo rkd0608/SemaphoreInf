@@ -1,0 +1,590 @@
+"""Deploy Semafore to its permanent stage and prod environments.
+
+    python3 infra/deploy/semafore_deploy.py state                  # once: the Terraform state bucket
+    python3 infra/deploy/semafore_deploy.py infra   --env stage    # create or update the environment
+    python3 infra/deploy/semafore_deploy.py build                  # build a release from this checkout
+    python3 infra/deploy/semafore_deploy.py boot    --env stage    # once per environment: first boot
+    python3 infra/deploy/semafore_deploy.py release --env stage    # roll a release out, host by host
+    python3 infra/deploy/semafore_deploy.py status  --env stage
+
+A release is one Linux binary (API, console, gateway, controller and worker agent) plus the
+database migrations. `release` uploads it, publishes the worker agent so GPU workers download it
+at boot, renews the gateway certificate, and restarts the hosts one at a time, waiting for each
+to be healthy again. It never regenerates an environment's secrets. AWS credentials come from
+AWS_PROFILE (or the CI role); boot also needs SEMA_AUTH0_CLIENT_SECRET and Nebius sign-in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infra/validation"))
+
+ACCOUNT = "014498623375"
+REGION = "eu-north-1"
+TERRAFORM = ROOT / "infra/terraform"
+RELEASES = ROOT / "dist/releases"
+# Pinned infrastructure inputs that do not change per release: the RDS trust bundle and the
+# console's ClickHouse image (from the last qualified hosted release).
+INFRA_ASSETS = ROOT / "dist/m0-h100-assets-20261213"
+GPU_PROFILE = ROOT / "infra/worker-ami/gpu/h100.json"
+# The public download host (CloudFront over the site bucket's get/ prefix).
+SITE_BUCKET = "semafore-site-014498623375"
+DOWNLOAD_ORIGIN = "https://get.semafore.app"
+# Workers boot from this image only for its NVIDIA driver, Docker and container toolkit; the
+# agent itself is downloaded at boot from DOWNLOAD_ORIGIN and checked against the release hash.
+NEBIUS_GPU_IMAGE = "computeimage-e00q00k3ynmtj8rs8k"
+NEBIUS_SERVICE_ACCOUNT = Path.home() / ".config/semaphore/nebius/controller-sa.json"
+CA_DAYS = 3650
+GATEWAY_CERT_DAYS = 30
+ROLL_ORDER = ("relay", "analytics", "api", "controller", "gateway-a", "gateway-b")
+HEALTH_TIMEOUT_S = 600
+
+NEBIUS = {
+    "controller_service_account": "serviceaccount-e00txs1ygf4hhjpqxr",
+    "bucket": "nebius-controller-artifacts",
+    "project": "project-e00grpdppr00rfn67esey8",
+    "tenant": "tenant-e00m5gz4brmqv4maec",
+    "region": "eu-north1",
+    "subnet": "vpcsubnet-e00brjgpz749kg4r52",
+    "network": "vpcnetwork-e00kskh1g1q5y9qfpq",
+    "worker_service_account": "serviceaccount-e00cr8zx214mm31x8b",
+    "platform": "gpu-h100-sxm",
+    "preset": "1gpu-16vcpu-200gb",
+    "disk_gib": 120,
+    "registry": "registry-e00pte19fe1b9448k3",
+    "price_micros": 4500000,
+    "cap": 1,
+    "gpu": {"type": "H100", "count": 1},
+    "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
+    "gpu_profile_sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+    "serving_check": "local",
+    "image_id": NEBIUS_GPU_IMAGE,
+}
+
+AUTH0 = {
+    "oidc_issuer": "https://dev-18svoczficsp84yk.us.auth0.com/",
+    "oidc_client_id": "BIpbeeiRSU8pUndmTBbR3MmmULFw51YO",
+    "oidc_connections": {"email": "email"},
+    "oidc_open_signup": True,
+}
+
+
+@dataclass(frozen=True)
+class EnvConfig:
+    name: str
+    gateway_count: int
+    nebius_cap: int
+    pilot_subjects: tuple[str, ...]
+
+    @property
+    def terraform(self) -> Path:
+        return TERRAFORM / "envs" / self.name
+
+
+ENVS = {
+    "stage": EnvConfig("stage", gateway_count=1, nebius_cap=1, pilot_subjects=()),
+    "prod": EnvConfig("prod", gateway_count=2, nebius_cap=2, pilot_subjects=()),
+}
+
+
+def log(message: str) -> None:
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {message}", file=sys.stderr, flush=True)
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def run(command: list[str], *, cwd: Path = ROOT, env: dict | None = None, stdin: bytes | None = None,
+        timeout: int = 3600, capture: bool = True) -> str:
+    """Run one command; fail with its stderr, never its stdin."""
+    result = subprocess.run(
+        command, cwd=cwd, env=env, input=stdin, timeout=timeout,
+        stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or b"").decode(errors="replace")[-2000:] if capture else ""
+        raise RuntimeError(f"{command[0]} {command[1] if len(command) > 1 else ''} failed: {detail}")
+    return (result.stdout or b"").decode() if capture else ""
+
+
+def aws(*args: str, stdin: bytes | None = None, timeout: int = 600) -> str:
+    return run(["aws", "--region", REGION, "--output", "json", *args], stdin=stdin, timeout=timeout)
+
+
+# -- release ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Release:
+    directory: Path
+    version: str
+    agent_sha256: str
+    cli_sha256: str
+
+    @property
+    def agent(self) -> Path:
+        return self.directory / "sema-linux"
+
+    @property
+    def cli(self) -> Path:
+        return self.directory / "sema-cli"
+
+    @property
+    def agent_url(self) -> str:
+        return f"{DOWNLOAD_ORIGIN}/agent/{self.agent_sha256}/sema-linux-amd64"
+
+    @staticmethod
+    def load(directory: Path) -> "Release":
+        manifest = json.loads((directory / "release.json").read_text())
+        release = Release(directory, manifest["version"], manifest["agent_sha256"], manifest["cli_sha256"])
+        if sha256(release.agent) != release.agent_sha256 or sha256(release.cli) != release.cli_sha256:
+            raise ValueError(f"release {directory} does not match its manifest")
+        return release
+
+
+def git_version() -> str:
+    commit = run(["git", "rev-parse", "--short=12", "HEAD"]).strip()
+    dirty = run(["git", "status", "--porcelain", "--untracked-files=no"]).strip()
+    return f"{commit}-dirty" if dirty else commit
+
+
+def build(output: Path | None = None) -> Release:
+    """Build the console, the Linux server/agent binary and a host CLI for certificate tools."""
+    version = git_version()
+    output = output or RELEASES / version
+    if output.exists():
+        shutil.rmtree(output)
+    output.mkdir(parents=True)
+    log(f"building release {version}")
+    console = ROOT / "console"
+    if not (console / "node_modules").is_dir():
+        run(["npm", "ci", "--prefix", str(console)], capture=False)
+    run(["npm", "run", "build", "--prefix", str(console)], capture=False)
+    linux = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
+    base = ["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", f"-X main.cliVersion={version}"]
+    run([*base, "-tags", "console", "-o", str(output / "sema-linux"), "./cmd/sema-app"], env=linux)
+    run([*base, "-o", str(output / "sema-cli"), "./cmd/sema-app"])
+    manifest = {
+        "version": version,
+        "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "agent_sha256": sha256(output / "sema-linux"),
+        "cli_sha256": sha256(output / "sema-cli"),
+    }
+    (output / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    log(f"release {version} in {output.relative_to(ROOT)} (agent {manifest['agent_sha256'][:12]})")
+    return Release.load(output)
+
+
+def latest_release() -> Release:
+    candidates = sorted(RELEASES.glob("*/release.json"), key=lambda p: p.stat().st_mtime)
+    if not candidates:
+        raise SystemExit("no release built yet: run `semafore_deploy.py build` first")
+    return Release.load(candidates[-1].parent)
+
+
+def publish_agent(release: Release) -> None:
+    """Publish the worker agent at a content-addressed public URL GPU workers download at boot."""
+    key = f"get/agent/{release.agent_sha256}/sema-linux-amd64"
+    aws("s3", "cp", "--only-show-errors", "--content-type", "application/octet-stream",
+        "--cache-control", "public, max-age=31536000, immutable",
+        str(release.agent), f"s3://{SITE_BUCKET}/{key}")
+    with urllib.request.urlopen(urllib.request.Request(release.agent_url, method="HEAD"), timeout=30) as r:
+        if r.status != 200:
+            raise RuntimeError(f"published agent not reachable at {release.agent_url}")
+    log(f"worker agent published at {release.agent_url}")
+
+
+# -- environment -----------------------------------------------------------------------------
+
+
+@dataclass
+class Environment:
+    """A permanent environment: its Terraform outputs and the AWS calls the bootstrap needs."""
+
+    config: EnvConfig
+    outputs: dict = field(default_factory=dict)
+    # Read by infra/validation/staging_boot.bootstrap_staging.
+    persistent: bool = True
+    ca_days: int = CA_DAYS
+    gateway_cert_days: int = GATEWAY_CERT_DAYS
+
+    @property
+    def run_id(self) -> str:
+        return self.config.name
+
+    @property
+    def work(self) -> Path:
+        path = ROOT / "dist/envs" / self.config.name
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return path
+
+    def aws(self, *args: str, stdin: bytes | None = None, timeout: int = 600) -> str:
+        return aws(*args, stdin=stdin, timeout=timeout)
+
+    def tf(self, *args: str, capture: bool = True) -> str:
+        return run(["terraform", f"-chdir={self.config.terraform}", *args], timeout=7200, capture=capture)
+
+    def load_outputs(self) -> dict:
+        self.tf("init", "-input=false")
+        self.outputs = json.loads(self.tf("output", "-json", "platform"))
+        return self.outputs
+
+    def ssm(self, instance: str, command: str, timeout: int = 900) -> str:
+        sent = json.loads(self.aws(
+            "ssm", "send-command", "--document-name", "AWS-RunShellScript",
+            "--instance-ids", instance,
+            "--parameters", json.dumps({"commands": [command], "executionTimeout": [str(timeout)]}),
+            "--timeout-seconds", "600",
+        ))["Command"]["CommandId"]
+        deadline = time.monotonic() + timeout + 60
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            try:
+                result = json.loads(self.aws(
+                    "ssm", "get-command-invocation", "--command-id", sent, "--instance-id", instance))
+            except RuntimeError:
+                continue
+            if result["Status"] in ("Pending", "InProgress", "Delayed"):
+                continue
+            if result["Status"] != "Success":
+                raise RuntimeError(f"{instance}: {result['Status']}: "
+                                   f"{result.get('StandardErrorContent', '')[-1500:]}")
+            return result.get("StandardOutputContent", "")
+        raise TimeoutError(f"{instance}: SSM command {sent} did not finish")
+
+    def parameter(self, name: str) -> str | None:
+        try:
+            return json.loads(self.aws(
+                "ssm", "get-parameter", "--name", f"/semaphore/{self.run_id}/{name}",
+                "--with-decryption"))["Parameter"]["Value"]
+        except RuntimeError as error:
+            if "ParameterNotFound" in str(error):
+                return None
+            raise
+
+    def put_parameter(self, name: str, value: str) -> None:
+        self.aws("ssm", "put-parameter", "--name", f"/semaphore/{self.run_id}/{name}",
+                 "--type", "SecureString", "--overwrite", "--value", "file:///dev/stdin",
+                 stdin=value.encode())
+
+    def nodes(self) -> dict[str, str]:
+        """Role host name -> instance ID, in rollout order."""
+        found = {"relay": self.outputs["turn_instance_id"]}
+        found.update({name: host["instance_id"] for name, host in self.outputs["services"].items()})
+        return {name: found[name] for name in ROLL_ORDER if name in found}
+
+    @property
+    def api_origin(self) -> str:
+        return self.outputs["control_settings"]["api_origin"]
+
+
+def inputs_for(env: Environment, release: Release) -> dict:
+    """The bootstrap inputs bootstrap_staging reads, for a permanent environment."""
+    return {
+        **AUTH0,
+        "oidc_pilot_subjects": list(env.config.pilot_subjects),
+        "run_id": env.run_id,
+        "region": REGION,
+        "account_id": ACCOUNT,
+        "agent_sha256": release.agent_sha256,
+        "cli_sha256": release.cli_sha256,
+        "rds_ca_sha256": sha256(INFRA_ASSETS / "rds-ca.pem"),
+        "clickhouse_sha256": sha256(INFRA_ASSETS / "clickhouse.tar"),
+        "worker_app_port": 18080,
+        "worker_instance_type": "t3.small",
+        "worker_hourly_cost_micros": NEBIUS["price_micros"],
+        "capacity": {"gateway_count": env.config.gateway_count},
+        "terraform": {"central_service_logs": True},
+        "admission_mode": "go",
+        "nebius": {**NEBIUS, "cap": env.config.nebius_cap, "agent_url": release.agent_url},
+    }
+
+
+class BootRun:
+    """The `run` object staging_boot.bootstrap_staging expects."""
+
+    def __init__(self, env: Environment, release: Release):
+        self.env, self.inputs, self.outputs = env, inputs_for(env, release), env.outputs
+        self.binary, self.work, self.plan = release.agent, env.work, {}
+        self.persistent, self.ca_days = True, CA_DAYS
+        self.gateway_cert_days = GATEWAY_CERT_DAYS
+
+    def aws(self, *args, stdin=None, timeout=600):
+        return self.env.aws(*args, stdin=stdin, timeout=timeout)
+
+    def ssm(self, instance, command, timeout=900):
+        return self.env.ssm(instance, command, timeout=timeout)
+
+
+# -- commands --------------------------------------------------------------------------------
+
+
+def cmd_state(_args) -> None:
+    state = TERRAFORM / "state"
+    run(["terraform", f"-chdir={state}", "init", "-input=false"], capture=False)
+    run(["terraform", f"-chdir={state}", "apply"], capture=False, timeout=1800)
+
+
+def relay_ami() -> str:
+    return json.loads(aws(
+        "ssm", "get-parameter", "--name",
+        "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+    ))["Parameter"]["Value"]
+
+
+def cmd_infra(args) -> None:
+    env = Environment(ENVS[args.env])
+    env.tf("init", "-input=false", capture=False)
+    ami = args.relay_ami or current_relay_ami(env) or relay_ami()
+    env.tf("apply", f"-var=relay_ami={ami}", *(["-auto-approve"] if args.yes else []), capture=False)
+
+
+def current_relay_ami(env: Environment) -> str | None:
+    """Keep the AMI the hosts already run, so a later apply never replaces live hosts."""
+    try:
+        state = json.loads(env.tf("show", "-json"))
+    except RuntimeError:
+        return None
+    for module in state.get("values", {}).get("root_module", {}).get("child_modules", []):
+        for resource in module.get("resources", []):
+            if resource["type"] == "aws_instance" and resource["name"] == "service":
+                return resource["values"]["ami"]
+    return None
+
+
+def cmd_build(args) -> None:
+    build(Path(args.out) if args.out else None)
+
+
+def cmd_boot(args) -> None:
+    import staging_boot
+    import staging_nebius
+
+    env = Environment(ENVS[args.env])
+    env.load_outputs()
+    if env.parameter("api-runtime") is not None:
+        raise SystemExit(f"{args.env} is already booted; use `release` to update it")
+    secret = os.environ.pop("SEMA_AUTH0_CLIENT_SECRET", "")
+    if not secret:
+        raise SystemExit("set SEMA_AUTH0_CLIENT_SECRET (the Auth0 application secret) for first boot")
+    release = Release.load(Path(args.release)) if args.release else latest_release()
+    publish_agent(release)
+    boot = BootRun(env, release)
+    for name in ROLL_ORDER:
+        if name in env.nodes():
+            wait_online(env, env.nodes()[name])
+    state_path = env.work / "nebius-state.json"
+
+    def save(state: dict) -> None:
+        state_path.write_text(json.dumps(state, indent=2))
+
+    log("creating the Nebius worker group and controller access key")
+    fleet = staging_nebius.boot_fleet(
+        staging_nebius.nebius_cli,
+        inputs=boot.inputs,
+        outputs=env.outputs,
+        expires_at=datetime.now(UTC) + timedelta(days=365),
+        service_account=NEBIUS_SERVICE_ACCOUNT.read_text(),
+        save_state=save,
+    )
+    env.aws("s3", "cp", "--only-show-errors", str(state_path),
+            f"s3://{env.outputs['artifact_bucket']}/state/nebius-state.json")
+    staging_boot.bootstrap_staging(
+        boot,
+        cli=release.cli,
+        rds_ca=INFRA_ASSETS / "rds-ca.pem",
+        clickhouse=INFRA_ASSETS / "clickhouse.tar",
+        worker_ami=None,
+        oidc_secret=secret,
+        fleet=fleet,
+    )
+    secret = ""
+    wait_targets(env)
+    record(env, release)
+    log(f"{args.env} is up at {env.api_origin}")
+
+
+def wait_online(env: Environment, instance: str) -> None:
+    deadline = time.monotonic() + HEALTH_TIMEOUT_S
+    while time.monotonic() < deadline:
+        nodes = json.loads(env.aws(
+            "ssm", "describe-instance-information", "--filters",
+            f"Key=InstanceIds,Values={instance}"))["InstanceInformationList"]
+        if any(node["PingStatus"] == "Online" for node in nodes):
+            return
+        time.sleep(5)
+    raise TimeoutError(f"{instance} never registered with SSM")
+
+
+def wait_targets(env: Environment) -> None:
+    """Wait until every load balancer target is healthy."""
+    deadline = time.monotonic() + HEALTH_TIMEOUT_S
+    pending = dict(env.outputs["target_groups"])
+    while pending and time.monotonic() < deadline:
+        for name, arn in list(pending.items()):
+            health = json.loads(env.aws("elbv2", "describe-target-health", "--target-group-arn", arn))
+            states = [t["TargetHealth"]["State"] for t in health["TargetHealthDescriptions"]]
+            if states and all(state == "healthy" for state in states):
+                del pending[name]
+        if pending:
+            time.sleep(5)
+    if pending:
+        raise TimeoutError(f"targets not healthy: {sorted(pending)}")
+
+
+def record(env: Environment, release: Release) -> None:
+    """Remember which release the environment runs, beside its bootstrap files."""
+    body = json.dumps({"version": release.version, "agent_sha256": release.agent_sha256,
+                       "deployed_at": datetime.now(UTC).isoformat(timespec="seconds")})
+    env.aws("s3", "cp", "--only-show-errors", "-", f"s3://{env.outputs['artifact_bucket']}/state/release.json",
+            stdin=body.encode())
+
+
+def update_fleet_catalog(env: Environment, release: Release) -> None:
+    """Point the GPU fleet at the new agent and re-pin the catalog digests the roles verify."""
+    bucket = env.outputs["artifact_bucket"]
+    with tempfile.TemporaryDirectory(prefix="sema-fleet-") as directory:
+        local = Path(directory)
+        for name in ("providers.json", "nebius-profile.json"):
+            env.aws("s3", "cp", "--only-show-errors", f"s3://{bucket}/bootstrap/{name}", str(local / name))
+        catalog = json.loads((local / "providers.json").read_text())
+        for profile in catalog["profiles"]:
+            if profile.get("provider") == "nebius":
+                profile["config"].update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
+        nebius = json.loads((local / "nebius-profile.json").read_text())
+        nebius.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
+        files = {
+            "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
+            "nebius-profile.json": (json.dumps(nebius, indent=2) + "\n").encode(),
+        }
+        for name, data in files.items():
+            (local / name).write_bytes(data)
+            env.aws("s3", "cp", "--only-show-errors", str(local / name), f"s3://{bucket}/bootstrap/{name}")
+    catalog_sha = hashlib.sha256(files["providers.json"]).hexdigest()
+    profile_sha = hashlib.sha256(files["nebius-profile.json"]).hexdigest()
+    for role in ("api", "controller"):
+        settings = json.loads(env.parameter(f"{role}-runtime") or "{}")
+        if "fleet" not in settings:
+            continue
+        settings["fleet"]["catalog_sha256"] = catalog_sha
+        if role == "api":
+            settings["fleet"]["nebius_profile_sha256"] = profile_sha
+        env.put_parameter(f"{role}-runtime", json.dumps(settings))
+
+
+def renew_gateway_certificate(env: Environment, release: Release) -> None:
+    """Issue a fresh 30-day gateway certificate from the environment's ingress CA."""
+    api = json.loads(env.parameter("api-runtime"))
+    gateway = json.loads(env.parameter("gateway-runtime"))
+    with tempfile.TemporaryDirectory(prefix="sema-ca-") as directory:
+        ca, out = Path(directory) / "ca", Path(directory) / "gateway"
+        ca.mkdir(mode=0o700)
+        for name in ("ca.pem", "ca-key.pem"):
+            (ca / name).write_text(api["files"][name])
+            os.chmod(ca / name, 0o600)
+        run([str(release.cli), "ingress-ca", "gateway-cert", "--ca-dir", str(ca), "--out-dir", str(out),
+             "--days", str(GATEWAY_CERT_DAYS)])
+        gateway["files"] = {name: (out / name).read_text() for name in ("ca.pem", "gateway.pem", "gateway-key.pem")}
+    env.put_parameter("gateway-runtime", json.dumps(gateway))
+
+
+def roll(env: Environment, release: Release) -> None:
+    """Rerun each host's bootstrap with the new release, one host at a time."""
+    for name, instance in env.nodes().items():
+        log(f"updating {name}")
+        env.ssm(instance, "\n".join([
+            "set -eu",
+            "test -f /etc/semaphore/bootstrap.env",
+            f"sed -i 's/^export AGENT_SHA256=.*/export AGENT_SHA256={release.agent_sha256}/' "
+            "/etc/semaphore/bootstrap.env",
+            "systemctl start sema-bootstrap.service",
+        ]))
+        wait_targets(env)
+        wait_healthy(env)
+
+
+def wait_healthy(env: Environment) -> None:
+    deadline = time.monotonic() + HEALTH_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{env.api_origin}/v1/auth/providers", timeout=10) as response:
+                if response.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(5)
+    raise TimeoutError(f"{env.api_origin}/v1/auth/providers did not recover")
+
+
+def cmd_release(args) -> None:
+    env = Environment(ENVS[args.env])
+    env.load_outputs()
+    if env.parameter("api-runtime") is None:
+        raise SystemExit(f"{args.env} has not been booted yet; run `boot` first")
+    release = Release.load(Path(args.release)) if args.release else latest_release()
+    log(f"releasing {release.version} to {args.env}")
+    publish_agent(release)
+    bucket = env.outputs["artifact_bucket"]
+    env.aws("s3", "cp", "--only-show-errors", str(release.agent), f"s3://{bucket}/bootstrap/sema-app")
+    env.aws("s3", "sync", "--only-show-errors", "--delete", str(ROOT / "infra/migrations"),
+            f"s3://{bucket}/bootstrap/migrations/", "--exclude", "wip/*")
+    update_fleet_catalog(env, release)
+    renew_gateway_certificate(env, release)
+    roll(env, release)
+    record(env, release)
+    log(f"{args.env} runs {release.version}")
+
+
+def cmd_status(args) -> None:
+    env = Environment(ENVS[args.env])
+    env.load_outputs()
+    current = json.loads(env.aws("s3", "cp", f"s3://{env.outputs['artifact_bucket']}/state/release.json", "-")
+                         or "{}") if env.parameter("api-runtime") else {}
+    print(json.dumps({"environment": args.env, "api": env.api_origin, "release": current}, indent=2))
+    for name, arn in env.outputs["target_groups"].items():
+        health = json.loads(env.aws("elbv2", "describe-target-health", "--target-group-arn", arn))
+        print(name, [t["TargetHealth"]["State"] for t in health["TargetHealthDescriptions"]])
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("state").set_defaults(func=cmd_state)
+    p = sub.add_parser("infra")
+    p.add_argument("--env", choices=ENVS, required=True)
+    p.add_argument("--relay-ami")
+    p.add_argument("--yes", action="store_true", help="apply without the interactive plan approval")
+    p.set_defaults(func=cmd_infra)
+    p = sub.add_parser("build")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_build)
+    for name, func in (("boot", cmd_boot), ("release", cmd_release)):
+        p = sub.add_parser(name)
+        p.add_argument("--env", choices=ENVS, required=True)
+        p.add_argument("--release", help="release directory (default: the latest build)")
+        p.set_defaults(func=func)
+    p = sub.add_parser("status")
+    p.add_argument("--env", choices=ENVS, required=True)
+    p.set_defaults(func=cmd_status)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
