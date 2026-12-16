@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -62,23 +63,27 @@ func (s *ObjectStore) CopyBundle(ctx context.Context, target *ObjectStore, org, 
 	return prefix, nil
 }
 
-// copyBlob streams one file part by part into the organization's blob for its SHA-256, publishes
-// the blob receipt after the whole file verified, and returns the part versions.
+// copyBlob copies one file into the organization's blob for its SHA-256, publishes the blob
+// receipt after the whole file verified, and returns the part versions. Up to copyParallelism
+// parts are read and uploaded at once (each upload is a cross-cloud round trip); the file hash is
+// still computed over the parts in order.
 func (s *ObjectStore) copyBlob(ctx context.Context, target *ObjectStore, org, prefix string, source objectReceipt, index int, file appspec.ArtifactFile) ([]string, error) {
-	sum := sha256.New()
-	versions := make([]string, 0, objectPartCount(file.Size))
-	emit := func(part int, data []byte) error {
-		version, err := target.putPart(ctx, blobPartKey(org, file.SHA256, part), data, sum)
-		if err == nil {
-			versions = append(versions, version)
-		}
-		return err
+	upload := func(ctx context.Context, part int, data []byte) (string, error) {
+		return target.uploadPart(ctx, blobPartKey(org, file.SHA256, part), data)
 	}
+	sum := sha256.New()
+	var versions []string
 	var err error
 	if len(source.Parts) == 0 {
-		err = s.readWholeObject(ctx, prefix+"files/"+file.Path, source.Versions[index], file.Size, emit)
+		versions, err = s.copyWholeObject(ctx, prefix+"files/"+file.Path, source.Versions[index], file.Size, upload, sum)
 	} else {
-		err = s.readChunks(ctx, source, index, file, emit)
+		if len(source.Parts[index]) != objectPartCount(file.Size) {
+			return nil, errArtifactMismatch
+		}
+		fetch := func(ctx context.Context, part int) ([]byte, error) {
+			return s.readChunk(ctx, source, index, file, part)
+		}
+		versions, err = copyParts(ctx, objectPartCount(file.Size), copyParallelism, false, fetch, upload, sum)
 	}
 	if err != nil {
 		return nil, err
@@ -87,6 +92,139 @@ func (s *ObjectStore) copyBlob(ctx context.Context, target *ObjectStore, org, pr
 		return nil, errArtifactMismatch
 	}
 	return target.publishBlob(ctx, org, file, versions)
+}
+
+// copyParallelism is how many 16 MiB parts of one file are in flight to a placement at once,
+// bounding the copy's memory to about copyParallelism parts.
+const copyParallelism = 8
+
+// copyParts fetches and uploads parts 0..n-1 with up to width in flight and adds each part to sum
+// in order. With sequential set, fetch is called in part order from one goroutine (a single
+// stream); otherwise parts are fetched concurrently. It returns the uploaded versions in order.
+func copyParts(ctx context.Context, n, width int, sequential bool,
+	fetch func(context.Context, int) ([]byte, error),
+	upload func(context.Context, int, []byte) (string, error), sum hash.Hash,
+) ([]string, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	versions := make([]string, n)
+	slots := make(chan struct{}, width)
+	var (
+		mu       sync.Mutex
+		ready    = make(map[int][]byte, width)
+		hashed   int
+		wg       sync.WaitGroup
+		failOnce sync.Once
+		failure  error
+	)
+	fail := func(err error) {
+		failOnce.Do(func() { failure = err; cancel(err) })
+	}
+	// Hash parts in order; a part's slot is freed once it is hashed, so at most width parts
+	// are held in memory. The next part to hash always holds a slot, so this cannot stall.
+	hashInOrder := func(part int, data []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		ready[part] = data
+		for next, ok := ready[hashed]; ok; next, ok = ready[hashed] {
+			_, _ = sum.Write(next)
+			delete(ready, hashed)
+			hashed++
+			<-slots
+		}
+	}
+dispatch:
+	for part := range n {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			break dispatch
+		}
+		var data []byte
+		if sequential {
+			fetched, err := fetch(ctx, part)
+			if err != nil {
+				fail(err)
+				break
+			}
+			data = fetched
+		}
+		wg.Add(1)
+		go func(part int, data []byte) {
+			defer wg.Done()
+			if !sequential {
+				fetched, err := fetch(ctx, part)
+				if err != nil {
+					fail(err)
+					return
+				}
+				data = fetched
+			}
+			version, err := upload(ctx, part, data)
+			if err != nil {
+				fail(err)
+				return
+			}
+			versions[part] = version
+			hashInOrder(part, data)
+		}(part, data)
+	}
+	wg.Wait()
+	if failure != nil {
+		return nil, failure
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if hashed != n {
+		return nil, errArtifactMismatch
+	}
+	return versions, nil
+}
+
+// copyWholeObject copies a single-object file: it is read as one stream, split into parts in
+// order, and the parts are uploaded concurrently.
+func (s *ObjectStore) copyWholeObject(ctx context.Context, key, version string, size int64,
+	upload func(context.Context, int, []byte) (string, error), sum hash.Hash,
+) ([]string, error) {
+	readCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	parts := make(chan []byte)
+	readErr := make(chan error, 1)
+	go func() {
+		readErr <- s.readWholeObject(readCtx, key, version, size, func(_ int, data []byte) error {
+			select {
+			case parts <- data:
+				return nil
+			case <-readCtx.Done():
+				return readCtx.Err()
+			}
+		})
+		close(parts)
+	}()
+	fetch := func(ctx context.Context, _ int) ([]byte, error) {
+		select {
+		case data, ok := <-parts:
+			if !ok {
+				if err := <-readErr; err != nil {
+					return nil, err
+				}
+				return nil, errArtifactMismatch
+			}
+			return data, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	versions, err := copyParts(ctx, objectPartCount(size), copyParallelism, true, fetch, upload, sum)
+	if err != nil {
+		return nil, err
+	}
+	// The reader still checks that the object ends exactly after the last part.
+	if err := <-readErr; err != nil {
+		return nil, errArtifactMismatch
+	}
+	return versions, nil
 }
 
 func (s *ObjectStore) openVersion(ctx context.Context, key, version string, size int64) (io.ReadCloser, error) {
@@ -121,35 +259,23 @@ func (s *ObjectStore) readWholeObject(ctx context.Context, key, version string, 
 	return expectEOF(reader)
 }
 
-// readChunks reads a chunked file's exact part versions in order, from the receipt's layout.
-func (s *ObjectStore) readChunks(ctx context.Context, source objectReceipt, index int, file appspec.ArtifactFile, emit func(int, []byte) error) error {
-	versions, size := source.Parts[index], file.Size
-	if len(versions) != objectPartCount(size) {
-		return errArtifactMismatch
+// readChunk reads one part of a chunked file from the exact version the receipt names.
+func (s *ObjectStore) readChunk(ctx context.Context, source objectReceipt, index int, file appspec.ArtifactFile, part int) ([]byte, error) {
+	partSize := objectPartSize(file.Size, part)
+	body, err := s.openVersion(ctx, source.partKey(index, file, part), source.Parts[index][part], partSize)
+	if err != nil {
+		return nil, err
 	}
-	for part, version := range versions {
-		partSize := objectPartSize(size, part)
-		body, err := s.openVersion(ctx, source.partKey(index, file, part), version, partSize)
-		if err != nil {
-			return err
-		}
-		data := make([]byte, partSize)
-		reader := contextReader{ctx, body}
-		_, err = io.ReadFull(reader, data)
-		if err == nil {
-			err = expectEOF(reader)
-		} else {
-			err = errArtifactMismatch
-		}
-		_ = body.Close()
-		if err != nil {
-			return err
-		}
-		if err := emit(part, data); err != nil {
-			return err
-		}
+	defer func() { _ = body.Close() }()
+	data := make([]byte, partSize)
+	reader := contextReader{ctx, body}
+	if _, err := io.ReadFull(reader, data); err != nil {
+		return nil, errArtifactMismatch
 	}
-	return nil
+	if err := expectEOF(reader); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func expectEOF(r io.Reader) error {
@@ -163,6 +289,16 @@ func expectEOF(r io.Reader) error {
 // putPart writes one part with its SHA-256 checksum, so the store refuses altered bytes, and
 // adds the bytes to the running file hash.
 func (s *ObjectStore) putPart(ctx context.Context, key string, data []byte, sum hash.Hash) (string, error) {
+	version, err := s.uploadPart(ctx, key, data)
+	if err != nil {
+		return "", err
+	}
+	_, _ = sum.Write(data)
+	return version, nil
+}
+
+// uploadPart writes one part with its SHA-256 checksum, so the store refuses altered bytes.
+func (s *ObjectStore) uploadPart(ctx context.Context, key string, data []byte) (string, error) {
 	digest := sha256.Sum256(data)
 	checksum := base64.StdEncoding.EncodeToString(digest[:])
 	out, err := s.client.PutObject(ctx, &s3.PutObjectInput{
@@ -176,7 +312,6 @@ func (s *ObjectStore) putPart(ctx context.Context, key string, data []byte, sum 
 	if !immutableVersion(version) {
 		return "", errors.New("placement store has no immutable object version")
 	}
-	_, _ = sum.Write(data)
 	return version, nil
 }
 

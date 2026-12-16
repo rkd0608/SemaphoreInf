@@ -69,7 +69,8 @@ func (m *Mirror) Mirror(ctx context.Context, source string) (string, error) {
 		return "", fmt.Errorf("imagemirror: source must be pinned by digest: %w", err)
 	}
 	dst := m.target.Digest(src.DigestStr())
-	write := []remote.Option{remote.WithContext(ctx), remote.WithAuth(m.cfg.TargetAuth), remote.WithTransport(m.cfg.Transport)}
+	// Upload layers 8 at a time: each is a cross-cloud transfer, and large images have many.
+	write := []remote.Option{remote.WithContext(ctx), remote.WithAuth(m.cfg.TargetAuth), remote.WithTransport(m.cfg.Transport), remote.WithJobs(8)}
 	if head, err := remote.Head(dst, write...); err == nil && head.Digest.String() == src.DigestStr() {
 		return dst.String(), nil
 	}

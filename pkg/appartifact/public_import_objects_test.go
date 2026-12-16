@@ -12,6 +12,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 // Run the real SDK through the existing versioned-store fixture without sockets.
@@ -101,8 +103,12 @@ func TestPublicImportObjectStoreRetryReuseAndPlacement(t *testing.T) {
 	}
 	for i, file := range spec.Artifacts.Canonical().Files {
 		var body strings.Builder
-		if err := target.readChunks(t.Context(), receipt, i, file, func(_ int, b []byte) error { _, err := body.Write(b); return err }); err != nil {
-			t.Fatal(err)
+		for part := range receipt.Parts[i] {
+			b, err := target.readChunk(t.Context(), receipt, i, file, part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body.Write(b)
 		}
 		if body.String() != contents[file.Path] {
 			t.Fatal("placement bytes differ")
@@ -172,9 +178,7 @@ func TestPublicImportObjectStoreMultipartAndCancellation(t *testing.T) {
 		t.Fatalf("parts %+v %v", receipt, err)
 	}
 	var got strings.Builder
-	if err := store.readChunks(t.Context(), receipt, 0, spec.Artifacts.Files[0], func(_ int, b []byte) error { _, err := got.Write(b); return err }); err != nil {
-		t.Fatal(err)
-	}
+	got.Write(readAllChunks(t, store, receipt, 0, spec.Artifacts.Files[0]))
 	if got.String() != body {
 		t.Fatal("multipart bytes changed")
 	}
@@ -188,4 +192,18 @@ func TestPublicImportObjectStoreMultipartAndCancellation(t *testing.T) {
 	if after != puts {
 		t.Fatal("cancelled import wrote objects")
 	}
+}
+
+// readAllChunks reads every part of one chunked file in order.
+func readAllChunks(t *testing.T, store *ObjectStore, receipt objectReceipt, index int, file appspec.ArtifactFile) []byte {
+	t.Helper()
+	var out []byte
+	for part := range receipt.Parts[index] {
+		b, err := store.readChunk(t.Context(), receipt, index, file, part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, b...)
+	}
+	return out
 }
