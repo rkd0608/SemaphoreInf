@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-16 ET: Remaining audit source implementation (except separate R06 identity migration) is locally verified. Six affected Go packages pass; final focused API/PG, vet and Linux CLI build pass; SDK39 and console173 pass with both typechecks/build. Exact skips and source stability are recorded in audit-implementation-20261216.md/json. Quota integration remains locally verified. No deployment/publication/paid or live control-plane operation.",
-  "blocker": "Local implementation slice complete. R06 remains separate; Q01-Q08, reviewed real-engine/catalog/payment activation, independent-user, hosted/GPU/isolation/restart and exact live rollout approval remain open. One unchanged local process-rediscovery fixture failed in the cached mixed-architecture sandbox and is explicitly unqualified; exact cause unverified.",
+  "status": "2026-12-16 ET: Verified quota/audit implementation commit396d3fe8f654bda0206a8347551e5482f4c02f41 atomically published to origin/main and the checkpoint branch; refs read back matching, local main fast-forwarded. User requested ownership release; documentation checkpoint follows the implementation. No deployment retry or qualification bypass.",
+  "blocker": "Source publication complete; user requested checkout writer release. R06 and Q01-Q08 remain separate/open; native process-rediscovery limitation and optional fixture skips remain documented. Remote GitHub CI is asynchronous and was in progress; no remote green claim. AWS release connection observed PENDING, latest source failed; user accepts deployment failure and no retry was attempted.",
   "next_steps": [
+    "User requested ownership release after source publication. Stop engineering after release. A later writer must claim the newest immutable handover packet in this existing checkout before edits; no successor is automatically launched. Preserve the generated root binary/hook backup and all paid/live gates.",
     "Review docs/verification/audit-implementation-20261216.md/json and the exact source, migrations0098/0099/0100 and previously validated scoped IAM delta before any rollout. R06 must remain a separate stable-identity/routing migration; preserve current global reservation.",
     "Use a native local fixture to resolve TestLocalWorkerProviderRediscoversWorkersAfterRestart and run applicable optional Docker/MinIO/native-worker checks; no skip counts as qualification. The broad six-package pass excludes only that named fixture, and final transient-input classification has focused final-source proof.",
     "Review docs/verification/artifact-quota-enforcement-20261216.md and exact source/migration/scoped IAM delta before any hosted rollout. Quota upload/copy/import/retention/deletion and inventory integration is locally complete; legacy reconciliation requires explicit operator writer/drain and complete-store confirmation. No live migration, IAM attachment, paid launch or teardown was performed.",
@@ -385,6 +386,20 @@
         "docs/verification/audit-implementation-20261216.md",
         "docs/verification/audit-implementation-20261216.json"
       ]
+    },
+    "audit_publication_20261216": {
+      "implementation_commit": "396d3fe8f654bda0206a8347551e5482f4c02f41",
+      "published_branches": [
+        "main",
+        "checkpoint/2026-11-08-black-box-platform"
+      ],
+      "remote_refs_verified": true,
+      "release_connection_status": "PENDING",
+      "source_execution_status": "Failed: Connection semafore-github is not available",
+      "live_mutations": false,
+      "github_ci_at_inspection": "in_progress",
+      "github_ci_url": "https://github.com/rkd0608/SemaphoreInf/actions/runs/49860435000",
+      "ownership": "User requested release; final immutable packet captures exact checkout HEAD."
     }
   },
   "active_resources": [],
@@ -826,6 +841,11 @@
       "path": "docs/verification/audit-implementation-20261216.json",
       "claim": "Remaining audit local implementation, exact offline proof/source identities and explicit R06/live/native-fixture limits; no deployment or paid proof.",
       "sha256": "cf5da9e1cbd69f7e2a479acc643c1542c19a77a1cd19b207aed66007a4ba2093"
+    },
+    {
+      "path": "docs/verification/audit-publication-20261216.md",
+      "claim": "User-authorized source publication and selected read-only release-trigger observation; no deployment retry, live mutations or remote green CI claim.",
+      "sha256": "7cdba167ec5682af81b470188d37a3ba323d4d8cab16ca8ea68f3f966d41acf5"
     }
   ]
 }
