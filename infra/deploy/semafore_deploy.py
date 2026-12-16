@@ -493,6 +493,19 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
         env.put_parameter(f"{role}-runtime", json.dumps(settings))
 
 
+def sync_api_settings(env: Environment) -> None:
+    """Keep API settings that changed after an environment's first boot in step with this code."""
+    import staging_boot
+
+    api = json.loads(env.parameter("api-runtime"))
+    wanted = {"SEMA_PUBLIC_ARTIFACT_HOSTS": staging_boot.PUBLIC_ARTIFACT_HOSTS}
+    if all(api["environment"].get(k) == v for k, v in wanted.items()):
+        return
+    api["environment"] = {**api["environment"], **wanted}
+    env.put_parameter("api-runtime", json.dumps(api))
+    log("updated API settings: " + ", ".join(sorted(wanted)))
+
+
 def renew_gateway_certificate(env: Environment, release: Release) -> None:
     """Issue a fresh 30-day gateway certificate from the environment's ingress CA."""
     api = json.loads(env.parameter("api-runtime"))
@@ -566,6 +579,7 @@ def cmd_release(args) -> None:
     env.aws("s3", "sync", "--only-show-errors", "--delete", str(ROOT / "infra/migrations"),
             f"s3://{bucket}/bootstrap/migrations/", "--exclude", "wip/*")
     update_fleet_catalog(env, release)
+    sync_api_settings(env)
     renew_gateway_certificate(env, release)
     roll(env, release)
     record(env, release)

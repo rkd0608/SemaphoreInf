@@ -47,6 +47,17 @@ CLICKHOUSE_PORT = 8123
 BOOT_ENV = "/etc/semaphore/bootstrap.env"
 BOOT_SCRIPT = "/opt/semaphore-boot/bootstrap.sh"
 BOOT_UNIT = "sema-bootstrap.service"
+# Public model sources customers may import from by URL. Hugging Face serves large files from
+# CDN hosts it redirects to; every file is still checked against its pinned SHA-256.
+PUBLIC_ARTIFACT_HOSTS = ",".join((
+    "huggingface.co",
+    "us.aws.cdn.hf.co",
+    "eu.aws.cdn.hf.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "cas-bridge.xethub.hf.co",
+))
 
 
 def persistent_boot(env: dict, script: str) -> str:
@@ -215,7 +226,7 @@ def bootstrap_staging(
         api["SEMA_OIDC_OPEN_SIGNUP"] = "true"
     # Permanent environments let customers import public models (e.g. Hugging Face) by URL.
     if getattr(run, "persistent", False) or getattr(run, "plan", {}).get("plan28_dispatch", {}).get("window") == "cpu-product-load":
-        api["SEMA_PUBLIC_ARTIFACT_HOSTS"] = "huggingface.co"
+        api["SEMA_PUBLIC_ARTIFACT_HOSTS"] = PUBLIC_ARTIFACT_HOSTS
 
     fleet_files, fleet_settings = {}, {}
     if fleet is not None:

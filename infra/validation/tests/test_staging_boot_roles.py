@@ -166,8 +166,9 @@ def test_every_role_payload_matches_the_bootstrap_allowlist(tmp_path, monkeypatc
             run, cli=cli, rds_ca=rds, clickhouse=clickhouse, worker_ami="ami-1", oidc_secret="s"
         )
     assert json.loads(run.stored["api-runtime"])["environment"]["SEMA_PUBLIC_ARTIFACT_HOSTS"] == (
-        "huggingface.co"
+        staging_boot.PUBLIC_ARTIFACT_HOSTS
     )
+    assert "us.aws.cdn.hf.co" in staging_boot.PUBLIC_ARTIFACT_HOSTS.split(",")
     for role in ("gateway", "controller"):
         assert (
             "SEMA_PUBLIC_ARTIFACT_HOSTS"
