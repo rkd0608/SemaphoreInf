@@ -15,9 +15,15 @@ Both environments have deletion protection on the database and keep a final snap
 
 ## Day to day: releasing
 
-Merge to `main`. When CI passes, the `deploy` workflow builds the release and rolls it out to
-stage. To promote the same commit to prod, run the `deploy` workflow with `environment: prod`;
-the GitHub `prod` environment's reviewers approve it.
+Releases run in AWS CodePipeline `semafore-release` (eu-north-1, `infra/terraform/pipeline`):
+
+    GitHub main  ->  Stage (CodeBuild: build + release to stage)  ->  Approve  ->  Prod (same commit)
+
+Every push to `main` starts the pipeline. After stage is updated it waits on a manual approval
+in the CodePipeline console; approving it releases the same commit to prod. Each release step
+is a CodeBuild project (`semafore-release-stage`, `semafore-release-prod`) running
+`infra/pipeline/buildspec.yml`, with logs in CloudWatch `/semafore/release/<env>`. Each
+environment's build role can reach only that environment's bucket, parameters and hosts.
 
 A release is one Linux binary (API, console, gateway, controller and worker agent) plus the
 database migrations. The rollout:
@@ -51,8 +57,11 @@ SHA-256 before running it. Rebuild the image only to change the driver stack.
 
 ```bash
 export AWS_PROFILE=w0-run
-# Terraform state bucket and the GitHub deploy role.
+# Terraform state bucket.
 terraform -chdir=infra/terraform/state init && terraform -chdir=infra/terraform/state apply
+# The release pipeline; then authorize the "semafore-github" connection once in the AWS console
+# (Developer Tools > Settings > Connections).
+terraform -chdir=infra/terraform/pipeline init && terraform -chdir=infra/terraform/pipeline apply
 # Each environment's infrastructure (rerun after changing infra/terraform).
 python3 infra/deploy/semafore_deploy.py infra --env stage
 # First boot: creates the environment's secrets, ingress CA, Nebius worker group and access key.
@@ -60,13 +69,11 @@ python3 infra/deploy/semafore_deploy.py build
 SEMA_AUTH0_CLIENT_SECRET=... python3 infra/deploy/semafore_deploy.py boot --env stage
 ```
 
-`boot` refuses to run twice. In GitHub, set the repository variable `AWS_DEPLOY_ROLE_ARN` to the
-state root's `deploy_role_arn` output, and create `stage` and `prod` environments (add required
-reviewers to `prod`). In Auth0, allow the stage console's callback and logout URLs.
+`boot` refuses to run twice. In Auth0, allow the stage console's callback and logout URLs.
 
 ## Limits to know
 
 - The Nebius controller access key created at boot expires after 365 days.
-- Infrastructure changes are applied by an operator (`infra`), not by CI.
+- Infrastructure changes are applied by an operator (`infra`), not by the pipeline.
 - Hosts rerun their bootstrap at every reboot (`sema-bootstrap.service`), reading their secrets
   from SSM and Secrets Manager again.

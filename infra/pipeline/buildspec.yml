@@ -1,0 +1,25 @@
+# One release action of the Semafore pipeline (infra/terraform/pipeline): build the release
+# from the source commit and roll it out to $SEMAFORE_ENV with infra/deploy/semafore_deploy.py.
+version: 0.2
+
+env:
+  variables:
+    TERRAFORM_VERSION: "1.15.8"
+    GOTOOLCHAIN: auto
+
+phases:
+  install:
+    runtime-versions:
+      golang: latest
+      nodejs: 22
+      python: 3.12
+    commands:
+      - curl -fsSLo /tmp/terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+      - unzip -q -o /tmp/terraform.zip -d /usr/local/bin && terraform version
+  build:
+    commands:
+      - go version
+      - go build ./cmd/... ./pkg/...
+      - python3 infra/deploy/semafore_deploy.py build
+      - python3 infra/deploy/semafore_deploy.py release --env "$SEMAFORE_ENV"
+      - python3 infra/deploy/semafore_deploy.py status --env "$SEMAFORE_ENV"
