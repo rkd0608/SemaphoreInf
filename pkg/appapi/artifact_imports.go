@@ -116,6 +116,7 @@ func (s *Server) runArtifactImport(ctx context.Context) (bool, error) {
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(os.TempDir(), &fs); err != nil || uint64(fs.Bavail)*uint64(fs.Bsize) < uint64(needed)+(256<<20) {
+		s.log.Warn("public artifact import refused: not enough scratch space", "job", job.ID, "needed_bytes", needed)
 		return true, store.FinishArtifactImport(ctx, job.ID, job.Lease, appartifact.PrepareReport{}, false)
 	}
 	work, cancel := context.WithCancel(ctx)
@@ -143,6 +144,11 @@ func (s *Server) runArtifactImport(ctx context.Context) (bool, error) {
 	artifactID, report, importErr := s.importPublisher.ImportPublic(work, job.Organization, job.App, job.Request.Manifest, job.Request.Sources, s.artifactImporter)
 	expectedID, digestErr := job.Request.Manifest.Digest()
 	success := importErr == nil && digestErr == nil && artifactID == expectedID && work.Err() == nil
+	if !success {
+		s.log.Warn("public artifact import failed", "job", job.ID, "app", job.App,
+			"error", errors.Join(importErr, digestErr, work.Err()), "id_matches", artifactID == expectedID,
+			"downloaded_bytes", report.DownloadedBytes)
+	}
 	cancel()
 	<-done
 	if ctx.Err() != nil {
