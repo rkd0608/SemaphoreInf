@@ -57,8 +57,9 @@ func prepareRetainedHostQualification(c reviewedHostPoolConfig, probe appspec.Sp
 	}
 	r := c.RetainedHosts[0]
 	m := r.Profile.Machine
-	if m.GPU.Count < 1 || probe.GPU.Count != 1 || probe.GPU.Type != m.GPU.Type || !regexp.MustCompile(`^[^\s@]+@sha256:[a-f0-9]{64}$`).MatchString(probe.Image) {
-		return packet, errors.New("qualification requires a pinned one-GPU probe matching the selected host")
+	// A probe uses one GPU set (Plan 38): 1 GPU up to the host's GPUs and one replica's maximum.
+	if m.GPU.Count < 1 || probe.GPU.Count < 1 || probe.GPU.Count > min(m.GPU.Count, appspec.MaxGPUsPerReplica) || probe.GPU.Type != m.GPU.Type || !regexp.MustCompile(`^[^\s@]+@sha256:[a-f0-9]{64}$`).MatchString(probe.Image) {
+		return packet, errors.New("qualification requires a pinned probe whose GPU set fits the selected host")
 	}
 	if pins["agent_binary"] != m.AgentSHA256 || pins["gpu_runtime_profile"] != m.GPUProfileSHA256 {
 		return packet, errors.New("local binary/runtime content differs from reviewed host profile")
@@ -77,7 +78,7 @@ func runRetainedHostQualification(args []string) error {
 	pool := f.String("pool-config", "", "reviewed hostpool configuration JSON")
 	binary := f.String("binary", "", "exact baked agent binary")
 	runtime := f.String("gpu-profile", "", "exact baked GPU runtime profile JSON")
-	probe := f.String("probe-spec", "", "digest-pinned one-GPU test app spec")
+	probe := f.String("probe-spec", "", "digest-pinned test app spec using 1 to 8 of the host's GPUs")
 	output := f.String("output", "", "new qualification preparation JSON")
 	if err := f.Parse(args); err != nil {
 		return err

@@ -19,6 +19,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
 const workerRuntimeProbe = `test "$$" -ne 1
@@ -41,6 +42,13 @@ type workerGPUProfile struct {
 	// GPUCount is the machine's exact GPU count. Omitted (0) means one GPU, the original
 	// contract; a dedicated worker serves all of them as one replica's set (Plan 38).
 	GPUCount int `json:"gpu_count,omitempty"`
+	// The set fields are required when GPUCount > 1 (Plan 38 M2). Interconnect is "nvswitch"
+	// (fabric manager registration, NVLink on every pair and peer access required) or "pcie".
+	// CollectiveProbeImage is a digest-pinned, pre-pulled image with nccl-tests' all_reduce_perf
+	// on its PATH; the whole set's all-reduce bus bandwidth must reach MinAllReduceBusGBps.
+	Interconnect         string  `json:"interconnect,omitempty"`
+	CollectiveProbeImage string  `json:"collective_probe_image,omitempty"`
+	MinAllReduceBusGBps  float64 `json:"min_all_reduce_bus_gbps,omitempty"`
 }
 
 type workerGPU struct {
@@ -70,7 +78,7 @@ func runWorkerPreflight(args []string) error {
 		if gpu == nil || gpu.GPUCount < 1 {
 			return errors.New("shared-host preflight requires an explicit GPU count")
 		}
-		_, err = verifyWorkerHostRuntime(context.Background(), gpu)
+		_, _, err = verifyWorkerHostRuntime(context.Background(), gpu)
 	} else {
 		_, err = verifyWorkerRuntime(context.Background(), gpu)
 	}
@@ -105,6 +113,9 @@ func readWorkerGPUProfile(path string) (*workerGPUProfile, error) {
 	if p.GPUName == "" || len(p.GPUName) > 120 || strings.ContainsAny(p.GPUName, "\r\n,") || p.MinimumMemoryMiB <= 0 || p.GPUCount < 0 || p.GPUCount > agent.MaxGPUs {
 		return nil, errors.New("worker preflight: pin the GPU model and minimum memory")
 	}
+	if err := p.validateSet(); err != nil {
+		return nil, err
+	}
 	return &p, nil
 }
 
@@ -129,9 +140,13 @@ func verifyWorkerRuntimeWithRetry(ctx context.Context, profile *workerGPUProfile
 }
 
 // workerPreflightBudget bounds one preflight attempt. One GPU keeps the qualified 45 seconds;
-// each further GPU adds a container run (its single-device probe) and 10 seconds.
+// each further GPU adds a container run (its single-device probe) and 10 seconds, and a set
+// adds 30 seconds for its readiness checks and collective probe.
 func workerPreflightBudget(gpus int) time.Duration {
-	return 45*time.Second + time.Duration(max(0, gpus-1))*10*time.Second
+	if gpus <= 1 {
+		return 45 * time.Second
+	}
+	return 45*time.Second + time.Duration(gpus-1)*10*time.Second + setReadinessBudget
 }
 
 // workerRetryWindow is the boot window for the runtime preflight: the qualified 2 minutes, or
@@ -171,9 +186,15 @@ func retryBootStage[T any](ctx context.Context, budget time.Duration, stage stri
 // (--gpus "device=<uuids>", the injection app replicas request). It returns the attested
 // devices the worker's slot is built from.
 func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) ([]workerGPU, error) {
+	devices, _, err := verifyWorkerRuntimeSet(ctx, profile)
+	return devices, err
+}
+
+// verifyWorkerRuntimeSet is verifyWorkerRuntime that also returns a set's measured topology.
+func verifyWorkerRuntimeSet(ctx context.Context, profile *workerGPUProfile) ([]workerGPU, *appdir.HostGPUTopology, error) {
 	// A dedicated worker is one slot; a larger set than any spec may ask for could never be used.
 	if profile != nil && profile.GPUCount > appspec.MaxGPUsPerReplica {
-		return nil, fmt.Errorf("worker preflight: a dedicated worker serves at most %d GPUs", appspec.MaxGPUsPerReplica)
+		return nil, nil, fmt.Errorf("worker preflight: a dedicated worker serves at most %d GPUs", appspec.MaxGPUsPerReplica)
 	}
 	gpus := 0
 	if profile != nil {
@@ -183,10 +204,10 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) ([]work
 	defer cancel()
 	remapped, err := dockerUsernsRemap(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("worker preflight: user namespace check: %w", err)
+		return nil, nil, fmt.Errorf("worker preflight: user namespace check: %w", err)
 	}
 	if !remapped {
-		return nil, errors.New("worker preflight: Docker user-namespace remapping is required")
+		return nil, nil, errors.New("worker preflight: Docker user-namespace remapping is required")
 	}
 	// Use the same pre-pulled trusted helper as the app worker. The probe uses a local
 	// image, no network, no mount or credential, and leaves no running container.
@@ -196,10 +217,10 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) ([]work
 	}
 	if _, err := workerPreflightCommand(ctx, "docker", append(probe, "--entrypoint", "/bin/sh",
 		agent.WorkerHelperImage, "-ec", workerRuntimeProbe)...); err != nil {
-		return nil, errors.New("worker preflight: container init or effective UID mapping failed")
+		return nil, nil, errors.New("worker preflight: container init or effective UID mapping failed")
 	}
 	if profile == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	return verifyWorkerGPUInventory(ctx, profile, max(1, profile.GPUCount), probe)
 }
@@ -207,42 +228,42 @@ func verifyWorkerRuntime(ctx context.Context, profile *workerGPUProfile) ([]work
 // Shared-host preflight attests every host GPU for later per-allocation sets.
 // Success attests local device/runtime exposure; it does not enroll a host, prove
 // provider boot-image identity, or authorize shared application execution.
-func verifyWorkerHostRuntime(ctx context.Context, p *workerGPUProfile) ([]workerGPU, error) {
+func verifyWorkerHostRuntime(ctx context.Context, p *workerGPUProfile) ([]workerGPU, *appdir.HostGPUTopology, error) {
 	if p == nil || p.GPUCount < 1 || p.GPUCount > agent.MaxGPUs {
-		return nil, errors.New("host GPU count is missing or unsupported")
+		return nil, nil, errors.New("host GPU count is missing or unsupported")
 	}
 	ctx, cancel := context.WithTimeout(ctx, workerPreflightBudget(p.GPUCount))
 	defer cancel()
 	// Reuse the CPU runtime/userns/init checks before any accelerator probe.
 	if _, err := verifyWorkerRuntime(ctx, nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	probe := []string{"run", "--rm", "--pull=never", "--network=none", "--init", "--platform", appspec.ExactImagePlatform, "--security-opt=no-new-privileges"}
 	return verifyWorkerGPUInventory(ctx, p, p.GPUCount, probe)
 }
 
-func verifyWorkerGPUInventory(ctx context.Context, p *workerGPUProfile, count int, probe []string) ([]workerGPU, error) {
+func verifyWorkerGPUInventory(ctx context.Context, p *workerGPUProfile, count int, probe []string) ([]workerGPU, *appdir.HostGPUTopology, error) {
 	docker, err := workerPreflightCommand(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 	if err != nil || strings.TrimSpace(docker) != p.DockerVersion {
-		return nil, errors.New("worker preflight: Docker version differs from the GPU profile")
+		return nil, nil, errors.New("worker preflight: Docker version differs from the GPU profile")
 	}
 	ctk, err := workerPreflightCommand(ctx, "nvidia-ctk", "--version")
 	first, _, _ := strings.Cut(ctk, "\n")
 	if err != nil || strings.TrimSpace(first) != "NVIDIA Container Toolkit CLI version "+p.ToolkitVersion {
-		return nil, errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
+		return nil, nil, errors.New("worker preflight: NVIDIA toolkit version differs from the GPU profile")
 	}
 	query := []string{"--query-gpu=uuid,name,memory.total,driver_version", "--format=csv,noheader,nounits"}
 	raw, err := workerPreflightCommand(ctx, "nvidia-smi", query...)
 	if err != nil {
-		return nil, errors.New("worker preflight: host GPU inventory unavailable")
+		return nil, nil, errors.New("worker preflight: host GPU inventory unavailable")
 	}
 	hosts, err := readWorkerGPUs(raw, count)
 	if err != nil {
-		return nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
+		return nil, nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
 	}
 	for _, host := range hosts {
 		if host.Name != p.GPUName || host.MemoryMiB < p.MinimumMemoryMiB || host.Driver != p.DriverVersion {
-			return nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
+			return nil, nil, errors.New("worker preflight: host GPU inventory differs from the pinned profile")
 		}
 		// The platform's GPU injection contract is --gpus device=<uuid> (app_replica.go): the legacy
 		// NVIDIA runtime hook runs as host root and is compatible with userns-remapped containers.
@@ -251,19 +272,24 @@ func verifyWorkerGPUInventory(ctx context.Context, p *workerGPUProfile, count in
 		args := append(append([]string(nil), probe...), "--gpus", "device="+host.UUID, "--entrypoint", "nvidia-smi", agent.WorkerHelperImage)
 		raw, err = workerPreflightCommand(ctx, "docker", append(args, query...)...)
 		if err != nil {
-			return nil, errors.New("worker preflight: Docker could not start the exact GPU device probe")
+			return nil, nil, errors.New("worker preflight: Docker could not start the exact GPU device probe")
 		}
 		inside, err := readWorkerGPU(raw)
 		if err != nil || inside != host {
-			return nil, errors.New("worker preflight: container did not expose the exact host GPU")
+			return nil, nil, errors.New("worker preflight: container did not expose the exact host GPU")
 		}
 	}
 	if count > 1 {
 		if err := verifyWorkerGPUSet(ctx, hosts, probe, query); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		topology, err := verifyWorkerSetReadiness(ctx, p, hosts, probe)
+		if err != nil {
+			return nil, nil, fmt.Errorf("worker preflight: GPU set is not ready: %w", err)
+		}
+		return hosts, topology, nil
 	}
-	return hosts, nil
+	return hosts, nil, nil
 }
 
 // verifyWorkerGPUSet injects the whole set into one container, exactly as a multi-GPU replica

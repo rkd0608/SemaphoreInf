@@ -171,6 +171,7 @@ func runSharedWorker(args []string) error {
 	// Repeat runtime/UUID checks on restart, but never replace an attested idle
 	// baseline with memory observed while existing allocations may still run.
 	var devices []workerGPU
+	var topology *appdir.HostGPUTopology
 	var gpuType string
 	if cfg.GPUProfilePath != "" {
 		sha, err := fileSHA256(cfg.GPUProfilePath)
@@ -182,7 +183,7 @@ func runSharedWorker(args []string) error {
 			return err
 		}
 		gpuType = profile.GPUType
-		devices, err = verifyWorkerHostRuntime(ctx, profile)
+		devices, topology, err = verifyWorkerHostRuntime(ctx, profile)
 		if err != nil {
 			return err
 		}
@@ -239,7 +240,7 @@ func runSharedWorker(args []string) error {
 				}
 			}
 		}
-		report := appdir.HostInventory{LaunchConfigSHA256: digest, GPUType: gpuType, AgentSHA256: cfg.AgentSHA256, RuntimeProfileSHA256: cfg.RuntimeProfileSHA256, Resources: cfg.Resources, Devices: ids, IdleMemoryMiB: idle}
+		report := appdir.HostInventory{LaunchConfigSHA256: digest, GPUType: gpuType, AgentSHA256: cfg.AgentSHA256, RuntimeProfileSHA256: cfg.RuntimeProfileSHA256, Resources: cfg.Resources, Devices: ids, IdleMemoryMiB: idle, Topology: topology}
 		key, err := readHostLaunchCredential(cfg.LaunchCredentialFile)
 		if err != nil {
 			return err

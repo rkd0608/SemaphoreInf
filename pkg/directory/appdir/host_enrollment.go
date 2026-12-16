@@ -30,6 +30,58 @@ type HostInventory struct {
 	Resources            HostResources  `json:"resources"`
 	Devices              []string       `json:"devices"`
 	IdleMemoryMiB        map[string]int `json:"idle_memory_mib"`
+	// Topology is the set readiness a multi-GPU host's preflight measured (Plan 38 M2). It is
+	// required when the host has more than one GPU and absent otherwise, so one-GPU inventory
+	// digests are unchanged.
+	Topology *HostGPUTopology `json:"gpu_topology,omitempty"`
+}
+
+// HostGPUTopology records how a host's GPU set is connected, from its preflight: the
+// interconnect the runtime profile pinned, the GPU UUIDs in nvidia-smi index order (the order
+// of the link matrix's rows and columns), the GPU-by-GPU link matrix (nvidia-smi topo -m) and
+// the measured all-reduce bus bandwidth in GB/s.
+type HostGPUTopology struct {
+	Interconnect     string     `json:"interconnect"`
+	Order            []string   `json:"order"`
+	Links            [][]string `json:"links"`
+	AllReduceBusGBps float64    `json:"all_reduce_bus_gbps"`
+}
+
+var (
+	topologyCell = regexp.MustCompile(`^[A-Za-z0-9#]{1,8}$`)
+	nvlinkLink   = regexp.MustCompile(`^NV[0-9]{1,2}$`)
+)
+
+func (t *HostGPUTopology) validate(devices []string) error {
+	gpus := len(devices)
+	if gpus <= 1 {
+		if t != nil {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if t == nil || (t.Interconnect != "nvswitch" && t.Interconnect != "pcie") || !(t.AllReduceBusGBps > 0 && t.AllReduceBusGBps < 10000) || len(t.Links) != gpus {
+		return ErrInvalid
+	}
+	order := slices.Clone(t.Order)
+	slices.Sort(order)
+	if !slices.Equal(order, devices) {
+		return ErrInvalid
+	}
+	for i, row := range t.Links {
+		if len(row) != gpus || row[i] != "X" {
+			return ErrInvalid
+		}
+		for j, cell := range row {
+			if i == j {
+				continue
+			}
+			if !topologyCell.MatchString(cell) || (t.Interconnect == "nvswitch" && !nvlinkLink.MatchString(cell)) {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
 }
 
 func (i HostInventory) Digest() string { return hostDigest(i) }
@@ -63,7 +115,7 @@ func (i HostInventory) validate(spec HostSpec) error {
 	if !slices.IsSorted(i.Devices) {
 		return ErrInvalid
 	}
-	return nil
+	return i.Topology.validate(i.Devices)
 }
 
 type HostChallenge struct {

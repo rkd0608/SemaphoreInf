@@ -1,6 +1,6 @@
 # Plan 38 — Multi-GPU replicas as a first-class, qualified shape
 
-Status — **adopted by the user 2026-12-16 ET** (design in §1; M1 done locally the same day, see §3). User direction, 2026-12-16: Semafore will run real
+Status — **adopted by the user 2026-12-16 ET** (design in §1; M1 done and M2 preflight done locally the same day, see §3). User direction, 2026-12-16: Semafore will run real
 customer workloads, so multi-GPU replicas are expected most of the time and the whole platform must
 be tight and solid for them, not only cold start ([Plan 37](37-instant-start.md)). This plan is
 platform-wide. It builds on [ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md)
@@ -91,6 +91,58 @@ cost approval.
 
 Not in M1: the host qualification probe still uses one GPU, and placement is still in UUID
 order. These belong to M2 and M3.
+
+**M2 status, 2026-12-16 ET (preflight and enrollment done locally; host image pins open):**
+- A multi-GPU GPU profile must now pin three fields:
+  - `interconnect`: `nvswitch` or `pcie`.
+  - `collective_probe_image`: a digest-pinned image, pre-pulled, with nccl-tests'
+    `all_reduce_perf` on its PATH.
+  - `min_all_reduce_bus_gbps`.
+- A one-GPU profile must leave these fields out, so its contract is unchanged.
+- After the whole-set container check, the preflight
+  (`cmd/sema-app/worker_set_readiness.go`) refuses the host unless:
+  - on `nvswitch`, every GPU's fabric registration is `Completed`/`Success` in
+    `nvidia-smi -q`. A fabric manager that is down or at a different version from the driver
+    fails here.
+  - on `nvswitch`, every pair is NV# in `nvidia-smi topo -m` and OK in `topo -p2p r`.
+  - on every multi-GPU host, a 1 GiB `all_reduce_perf` across the whole set, in one container
+    injected as a replica is, verifies its results and reaches the floor.
+- The preflight budget adds 30 s for these checks.
+- The measured topology is enrolled with the host as `gpu_topology` in `HostInventory`. It
+  records:
+  - the interconnect;
+  - the UUIDs in nvidia-smi index order;
+  - the link matrix;
+  - the all-reduce bus bandwidth.
+- Enrollment requires `gpu_topology` for a multi-GPU host and refuses it for a one-GPU host.
+  Because the field is omitted when empty, one-GPU inventory digests are unchanged.
+- The topology is stored with the enrollment inventory (jsonb), so no migration was needed.
+- Retained-host qualification accepts a probe of 1 to min(host GPUs, 8) GPUs.
+- Fixture tests inject each fault:
+  - one GPU's fabric not registered;
+  - one PCIe pair;
+  - one pair without peer access;
+  - low bandwidth;
+  - wrong all-reduce results.
+- The parser fixtures follow nvidia-smi and nccl-tests output shapes. They have not been
+  captured from a real 8-GPU host; M6 captures that output and corrects the fixtures if they
+  differ.
+
+Review notes:
+- A multi-GPU host enrolled before M2 has no `gpu_topology` and must re-enroll. None exist,
+  because no multi-GPU profile was ever baked.
+- On restart the host reuses its enrolled inventory, so the stored topology is from first
+  enrollment. The preflight floor still gates every boot.
+- NCCL log lines on stdout are ignored. A NaN or infinite bandwidth is refused.
+
+Still open in M2:
+- **Host image.** The image needs `nvidia-fabricmanager` at exactly the driver version
+  (575.57.08). It also needs the nccl-tests probe image, built from a digest-pinned CUDA base
+  and pre-pulled. Both must be pinned by URL and SHA-256 like the driver in
+  `infra/worker-ami/gpu/artifacts.json`. That needs the artifacts downloaded and hashed, with
+  approval.
+- **An 8-GPU profile for an NVSwitch host.** It needs a measured bandwidth floor, which M6
+  sets from the first real run.
 
 Multi-node (gang replicas, IB/EFA, memlock and `/dev/infiniband` allowlist, group recycle) stays in
 Plan 31 M8 with its own ADR.

@@ -61,3 +61,33 @@ func TestRetainedHostCommandsReachPublicEntry(t *testing.T) {
 		}
 	}
 }
+
+// Plan 38 M2: a multi-GPU host is qualified with a probe that uses a GPU set, up to the host's
+// GPUs and the per-replica maximum.
+func TestRetainedHostQualificationTakesASetSizedProbe(t *testing.T) {
+	c := reviewedPoolFixture()
+	r := &c.RetainedHosts[0]
+	r.Profile.Machine.GPU = appspec.GPU{Type: "H100", Count: 8}
+	r.Profile.Machine.GPUProfilePath = "/opt/semaphore/gpu.json"
+	r.Profile.Machine.GPUProfileSHA256 = strings.Repeat("d", 64)
+	r.Worker.GPUProfilePath = r.Profile.Machine.GPUProfilePath
+	r.Worker.RuntimeProfileSHA256 = r.Profile.Machine.GPUProfileSHA256
+	id, place := r.Profile.Identity()
+	r.Worker.Profile, r.Worker.Placement = id, place
+	c.PhysicalProfile, c.GPUType = id, "H100"
+	r.Limits.GPUs = 8
+	pins := map[string]string{"pool_config": strings.Repeat("a", 64), "probe_spec": strings.Repeat("b", 64), "agent_binary": r.Profile.Machine.AgentSHA256, "gpu_runtime_profile": r.Profile.Machine.GPUProfileSHA256}
+	probe := appspec.Spec{GPU: appspec.GPU{Type: "H100", Count: 8}, Image: "probe@sha256:" + strings.Repeat("a", 64)}
+	for _, n := range []int{1, 2, 4, 8} {
+		probe.GPU.Count = n
+		if _, err := prepareRetainedHostQualification(c, probe, pins); err != nil {
+			t.Fatalf("%d-GPU probe on an 8-GPU host: %v", n, err)
+		}
+	}
+	for _, n := range []int{0, 9} {
+		probe.GPU.Count = n
+		if _, err := prepareRetainedHostQualification(c, probe, pins); err == nil {
+			t.Fatalf("%d-GPU probe accepted", n)
+		}
+	}
+}
