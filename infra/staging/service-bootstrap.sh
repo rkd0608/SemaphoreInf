@@ -359,7 +359,16 @@ Path(sys.argv[1]).write_text(json.dumps(config))
 PY
   /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
     -a fetch-config -m ec2 -s -c "file:$scratch/cloudwatch.json"
-  systemctl is-active --quiet amazon-cloudwatch-agent
+  # fetch-config restarts the agent; wait for it rather than racing its "activating" state.
+  i=0
+  until systemctl is-active --quiet amazon-cloudwatch-agent; do
+    i=$((i + 1))
+    if [ "$i" -ge 60 ]; then
+      echo "amazon-cloudwatch-agent did not become active" >&2
+      exit 1
+    fi
+    sleep 1
+  done
 fi
 
 if [ "$role" = api ]; then

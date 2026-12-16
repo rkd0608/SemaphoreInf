@@ -509,17 +509,33 @@ def renew_gateway_certificate(env: Environment, release: Release) -> None:
     env.put_parameter("gateway-runtime", json.dumps(gateway))
 
 
+ROLE_SCRIPTS = {"relay": "turn-bootstrap.sh", "analytics": "analytics-bootstrap.sh"}
+SCRIPT_DELIMITER = "SEMAFORE_BOOT_SCRIPT_END"
+
+
+def roll_command(name: str, agent_sha256: str) -> str:
+    """Install the release's role script on a host, point it at the new binary and rerun it."""
+    script = (ROOT / "infra/staging" / ROLE_SCRIPTS.get(name, "service-bootstrap.sh")).read_text()
+    if SCRIPT_DELIMITER in script:
+        raise ValueError("bootstrap script contains the delimiter")
+    return "\n".join([
+        "set -eu",
+        "umask 077",
+        "test -f /etc/semaphore/bootstrap.env",
+        f"cat >/opt/semaphore-boot/bootstrap.sh <<'{SCRIPT_DELIMITER}'",
+        script.rstrip("\n"),
+        SCRIPT_DELIMITER,
+        f"sed -i 's/^export AGENT_SHA256=.*/export AGENT_SHA256={agent_sha256}/' "
+        "/etc/semaphore/bootstrap.env",
+        "systemctl start sema-bootstrap.service",
+    ])
+
+
 def roll(env: Environment, release: Release) -> None:
     """Rerun each host's bootstrap with the new release, one host at a time."""
     for name, instance in env.nodes().items():
         log(f"updating {name}")
-        env.ssm(instance, "\n".join([
-            "set -eu",
-            "test -f /etc/semaphore/bootstrap.env",
-            f"sed -i 's/^export AGENT_SHA256=.*/export AGENT_SHA256={release.agent_sha256}/' "
-            "/etc/semaphore/bootstrap.env",
-            "systemctl start sema-bootstrap.service",
-        ]))
+        env.ssm(instance, roll_command(name, release.agent_sha256))
         wait_targets(env)
         wait_healthy(env)
 
