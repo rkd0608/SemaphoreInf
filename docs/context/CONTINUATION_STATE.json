@@ -71,55 +71,7 @@
       "path": "docs/context/HANDOVER_DETAIL_20261203_CLI.json",
       "note": "Complete credential-free curated state before CLI planning handover. Read only when historical context is needed; not a transcript."
     },
-    "gpu_pilot_followup": {
-      "pilot_record": "dist/semafore-pilot-20261202/work-2/result.json",
-      "evidence_entry": "consolidated-pilot-preparation-20261203",
-      "report": "docs/verification/semafore-pilot-20261202.md#gpu-pilot-follow-up-requested-december-3",
-      "customer_tests": "docs/verification/semafore-pilot-20261202.md#customer-signals-and-the-next-pilot-tests",
-      "pending": "Explicit execution hold. Voice package and reply-aware client, Matrix-Game package and action-aware client, and direct GPU smoke remain open. Exact hosted freezes require restored AWS read access and refreshed GPU capacity, followed by fresh exact authorization.",
-      "archived_h100_bake_plans": {
-        "phase2b": "e9a66f2e217442485e07c7c6d2cdfb59c304c95626ba42bf83505a9231881bb9",
-        "current": "c33fc219dac754489bf01af6f6c5458ea8714aa0cfc93b916c2682371faf144d"
-      },
-      "current_l40s_bake": "a031712834a4f0946b84327891bbeb8aa2b25cec742b5c3e03c5860fb7be55d2",
-      "previous_l40s_bake": "606cd2676e614c1cbc74c0253d944ae64471bff55fae407bad13d0c377f5a992",
-      "release_source": "3990be9caeee3c1455c6e5529217f750cb02498b",
-      "two_l40s_launch_draft": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/two-l40s-run-inputs.json",
-      "full_comparison_draft": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-comparison-run-inputs.json",
-      "full_h100_proposal": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/full-h100-comparison-proposal.json",
-      "h100_fixture_inputs": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-fixture-inputs/inputs.json",
-      "aws_preflight": {
-        "profile": "w0-console",
-        "default_sts": "InvalidClientTokenId",
-        "fresh_proxy_rds": "eu-north-1 db.m6i.large PostgreSQL 17 Multi-AZ orderability verified",
-        "current_chat_connector": "retains the failed old session; reconnect needed",
-        "operator_ssh_cidr": "confirmed matches bake proposal"
-      }
-    },
     "pilot_execution_hold": "Local validation is authorized and completed for Pilot Dispatch. Fresh exact authorization is required for paid/hosted workload execution.",
-    "pilot_dispatch": {
-      "fixture": "apps/fixtures/pilot-dispatch",
-      "report": "docs/verification/semafore-pilot-20261202.md#pilot-dispatch-fixture",
-      "preparation": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-prep-20261203/preparation.json",
-      "boundary": "Docker/PG local overflow, paired loopback concurrency and Linux artifacts passed. No hosted deployment, real-model or GPU qualification.",
-      "local_evaluation": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/evaluation.json",
-      "paid_workload_inputs": "dist/semafore-pilot-20261202/work-2/pilot-attempts/pilot-dispatch-e2e-20261203/paid-workload-inputs.json"
-    },
-    "stockholm_h100_handoff": {
-      "retained_dir": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison",
-      "fresh_apply_blocker_log": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/terminal-domain-apply.log",
-      "latest_terraform_plan": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-live.tfplan",
-      "terminal_apply_helper": "/private/tmp/sema-dispatch-e2e.AwpCzj/launch-stockholm-domain.sh",
-      "terminal_apply_runner": "/private/tmp/sema-dispatch-e2e.AwpCzj/apply-stockholm-domain.py",
-      "native_prometheus_binary": "/private/tmp/sema-dispatch-e2e.AwpCzj/prometheus-macos-3.5.0/prometheus",
-      "native_prometheus_sha256": "98c310ed859c9137c1fea3d9d341c4154e51561e2c86f72b50bb963a616c48e5",
-      "metrics": "Bounded Docker commands, native Prometheus 3.5.0 verified on four targets, mandatory role scrape and per-workload source coverage. 93 tests passed. Media preparations remain separate and no paid media run started.",
-      "reviewed_saved_plan": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-preserve-relay.tfplan",
-      "reviewed_plan_receipt": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/retained-domain-preserve-relay-review.json",
-      "terminal_continuation": "/private/tmp/sema-dispatch-e2e.AwpCzj/continue-stockholm-h100.command",
-      "terminal_continuation_log": "dist/semafore-pilot-20261202/work-2/pilot-attempts/gpu-followup-20261203/h100-stockholm-comparison/terminal-domain-continuation.log",
-      "retained_runtime_scope": "The launch preserves the original input packet, keeps all cloud registrations, rebinds only the live API/controller catalog and API origins, and reissues the TURN certificate. Runtime role changes need replay if the retained hosts are rebooted or reprovisioned."
-    },
     "aws_h100_quota_request": {
       "region": "eu-north-1",
       "quota_code": "L-417A185B",
@@ -132,58 +84,6 @@
       "last_read_at": "2026-12-12T04:19:58.075733+00:00",
       "applied_vcpus": 0
     },
-    "provider_engineering_local": {
-      "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
-      "status": "Bounded cleanup-lock fix plus Plan34 controller-selection test correction pass affected real PG/race617 results/28 skips and vet; no qualification claim for all adapters. All local jobs settled. Root binary and hook backup preserved.",
-      "preserve": [
-        "/tmp/sema-artifact32-go-cache",
-        "/tmp/sema-app-artifacts32-20261210",
-        "/tmp/sema-app-artifacts32-reviewed-20261210",
-        "/tmp/sema-app-providers-20261211"
-      ],
-      "disk": "No weights or GPU installer downloaded. Private API schemas only; no imminent large local assets.",
-      "latest_settled_logs": [
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-providers-fy75m4jh",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-supply-pg-r7u8drqw"
-      ],
-      "cleanup_receipt": "dist/provider-local-cleanup-20261211.json",
-      "cleanup": "Removed only inactive untracked sdk/target/debug/incremental (2.3G); no host cargo/rustc running. Models, venvs, source, extension and current Go cache preserved.",
-      "latest_reality_quest_logs": [
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/rq-platform-recheck-hl8rkq_j",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/rq-cli-release-8foe4740"
-      ]
-    },
-    "sdk_release": {
-      "platform_source": "76f63957af7e002b6a06b59c0dddbfdf1eb333aa",
-      "split_source": "a12c1189a4e70beb4b0ff3a73acf51cef2294bc5",
-      "sdk_tree": "b37f83e9474a063c4afcd7befda42132fe0137fa",
-      "version": "0.1.1",
-      "registry": "pypi",
-      "trigger_owner": "01a26260-0a57-7482-86df-b4ea3509f36a",
-      "state": "Completed success: PyPI semafore0.1.1 and matching GitHub release public; npm/crates skipped. All checks passed. Same-source macOS runner-capacity retry succeeded. Recorded user approval applied through reviewer gates. Fresh public pip install verified20 conformance transcripts and2 native synthetic sessions, matching chat/speech identity and app.events.",
-      "approval": "User directly approved public SDK/reviewer setup and again explicitly gave release approval after first CI blockers were reported. Apply publication approval only after exact-source gates succeed.",
-      "run_id": 48870914671,
-      "run_url": "https://github.com/semafore-inc/semafore-sdk/actions/runs/48870914671",
-      "runner_capacity_retry_job": 150286913361,
-      "pypi_url": "https://pypi.org/project/semafore/0.1.1/",
-      "github_release_url": "https://github.com/semafore-inc/semafore-sdk/releases/tag/v0.1.1",
-      "installed_python": "/private/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-sdk-pypi-rs02tfzc/venv/bin/python",
-      "verified_macos_arm64_wheel_sha256": "df359608a141abcca8776356ec580ba4f6209a102aa4389d0432917c3bceaf64",
-      "evidence": "docs/verification/sdk-session-primitives-20261211.md"
-    },
-    "sdk_release_history": [
-      {
-        "platform_source": "6da6b850a5781701e7469a835c8a5dc1614e7435",
-        "split_source": "c75f245717a805230de3900f6d00917e16c4b2f1",
-        "sdk_tree": "da0b53194174afd06490e784a39c08bb0e0d8072",
-        "version": "0.1.0",
-        "registry": "pypi",
-        "trigger_owner": "01a26260-0a57-7482-86df-b4ea3509f36a",
-        "state": "Completed failure; publish-pypi/npm/crates and GitHub release skipped. Retained immutable tag/source. Readback v0.1.0-final-run.json.",
-        "run_id": 48869311526,
-        "run_url": "https://github.com/semafore-inc/semafore-sdk/actions/runs/48869311526"
-      }
-    ],
     "public_cli_release": {
       "version": "v0.1.1",
       "source_commit": "7b01ce5e9c44a85784a7ad1da43e8225330030a4",
@@ -193,124 +93,6 @@
       "vision_manifest_validation_verified": true,
       "installed_sha256": "6e397554018070bb1fb582f975524f889e6adcd4e38e3cdc99ae879015b6675e",
       "release_changes": "Existing site bucket CLI assets and installer/latest only; no runtime/DNS/IAM changes"
-    },
-    "reality_quest_coordinator": {
-      "writer": "01a26213-a050-72e1-b6f0-2c76dd0e658a",
-      "app_repo": "semafore-inc/reality-quest",
-      "app_branch": "codex/deployment-packages",
-      "app_pr": "https://github.com/semafore-inc/reality-quest/pull/2",
-      "frontend_preview": "https://reality-quest-o6ovdcqjy-rkd0608s-projects.vercel.app",
-      "cli_observed": "v0.1.1 public latest; normal upgrade installed/checksum matched and full17.5GB vision manifest validates",
-      "api_observed": "Normal installed CLI auth login still cannot reach undeployed api.semafore.app",
-      "authorization": "User asks finish packages/get game running through installed Semafore CLI using existing email account; platform ownership released and claimed."
-    },
-    "crusoe": {
-      "organization_id": "ebd79c37-e598-4b32-b6d0-5d57176afd0f",
-      "project_id": "a5e9b16c-20c0-47ee-b0c6-83a71477af82",
-      "credential_source": "~/.crusoe/config, default profile, process memory only; never copy values into files/context",
-      "requested_gpus": 8,
-      "quota_state": "User reports requested; live project H100 max/used/available0",
-      "returned_h100_type": "h100-80gb-sxm-ib.8x",
-      "gpu_count": 8,
-      "report": "docs/verification/crusoe-integration-20261212.md",
-      "organization": "ebd79c37-e598-4b32-b6d0-5d57176afd0f",
-      "project": "a5e9b16c-20c0-47ee-b0c6-83a71477af82",
-      "gpus_per_vm": 8,
-      "quota_slices_per_vm": 2,
-      "observed_at": "2026-12-12T05:26:18Z",
-      "quota_headroom_slices": 0,
-      "quantity_by_returned_location": {
-        "us-east1-a": 0,
-        "us-southcentral1-a": 0,
-        "eu-iceland1-a": 0
-      },
-      "selected_project_vm_count": 0,
-      "selected_project_custom_image_count": 0,
-      "selected_project_template_count": 0,
-      "setup_request": "docs/verification/crusoe-setup-request-20261212.md",
-      "runtime_implementation": "Durable host/assignment authority, multi-device preflight and VM/template/operation readback local; enrollment/manager/scheduler/actual isolation/accounting and complete lifecycle/children still open"
-    },
-    "shared_host_continuation": {
-      "report": "docs/verification/shared-host-authority-20261212.md",
-      "implementation": "authority/preflight/device inspection/Crusoe readback local; operational shared execution still disabled",
-      "source_base": "8097f74",
-      "cli": "/tmp/sema-app-shared-hosts-20261212",
-      "cli_sha256": "0c2505b2945f21a06a8a268d6e20d77cae38e56261e291b451c2456a90a490b5",
-      "broad_race_results": {
-        "pass": 914,
-        "optional_skips": 47
-      },
-      "final_focused_results": {
-        "pass": 155,
-        "optional_skips": 14
-      },
-      "last_settled_verification": "sema-hosts-pg-ilxb12n5",
-      "cleanup_receipt": "/tmp/sema-sdk-stale-test-cleanup.json",
-      "free_disk_after_cleanup_gib": 9.4
-    },
-    "warm_host_rehearsal": {
-      "writer": "01a2773e-0bac-7262-aa17-fedf51bdfa32",
-      "handover": "98677ebd742374c4b75a0621",
-      "ownership": "Manual CLI recovery after native predecessor idle/completed and empty resource registry; launch hook absent, no trust change. Packet abandoned by coordinator.",
-      "runner": "infra/localstack/qualification/shared_host.py",
-      "test": "cmd/sema-app/shared_worker_linux_test.go",
-      "scope": "Local Linux CPU with isolated remapped nested Docker; fixture host identity; no provider or GPU proof.",
-      "probe": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-probe-__lubkx6",
-      "retained_attempts": [
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-j7yu5bre",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-5_ngehxm",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-_h8p3xns",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-93t1zgti",
-        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-6x78v8_h"
-      ],
-      "current": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-dqoyndwa",
-      "status": "PASS for local Linux CPU only; actual cgroup/read-only/tmpfs/UID-map/route/cleanup observations. No provider/GPU/payload/sibling/restart or A/B timing/cost qualification.",
-      "receipt": "docs/verification/warm-host-linux-20261214.json",
-      "report": "docs/verification/warm-host-linux-20261214.md",
-      "local_checks": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-warm-host-unit-pnqq_bqu",
-      "resources": "All rehearsal and focused-check registrations settled; isolated daemons/private data volumes absent."
-    },
-    "customer_win_focus": {
-      "date": "2026-12-14 ET",
-      "plan": "docs/plan/customer-win-20261214.md",
-      "reality_quest": "Current clean149a5c43 packages and three separate H100 model-service footprint verified. Actual final images/hosted readiness/application acceptance and full lifecycle economics remain open.",
-      "engine_repo_read_head": "f84af261db6e5a68ac86556f63cdfaa1b78b719d",
-      "qualification_log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-qualified-path-8pzdj3ux",
-      "paid_authorization": false,
-      "reality_quest_source": "User supplied exact local checkout; clean149a5c43a6cc09c85918d7c2faadb8256ef238cd reviewed. Model descriptors/locks/manifests and prepared contexts agree; native vision candidate CLI validation passes.",
-      "local_progress": "Both Go/function profiles459pass/26skip and paired C2/L1 pass. Approved Docker recovery complete. F4 first executable run found33 untyped TCP timeouts; narrow classifier correction, focused race4each plus vet and unchanged LinuxF4 now pass. No invariant/snapshot errors or leaked holds. All owned resources settled; no successor dispatched.",
-      "reality_quest_checkout": "/Users/rakshitdwivedi/.codex/visualizations/2026/12/10/01a26213-a050-72e1-b6f0-2c76dd0e658a/reality-quest",
-      "reality_quest_review": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-rq-package-review-s_th8cp7",
-      "report": "docs/verification/customer-win-preparation-20261215.md",
-      "receipt": "docs/verification/customer-win-preparation-20261215.json",
-      "docker_restart_authorized": true,
-      "linux_f4": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-admission-f4-nu9f_1t8",
-      "timeout_checks": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-timeout-refusal-llcqaoqh"
-    },
-    "git_publication_20261215": {
-      "request": "Commit/push latest changes and synchronize main in platform, engines and Reality Quest.",
-      "engines_main": "6fe48824cc46b35de80317995beba7874741af11",
-      "reality_quest_main": "149a5c43a6cc09c85918d7c2faadb8256ef238cd",
-      "platform_branch": "checkpoint/2026-11-08-black-box-platform",
-      "platform_checkpoint": "This source/doc checkpoint contains the accumulated post-M0 fixes and final local qualification. Exact revision is its Git commit; ordinary fast-forward publication only.",
-      "report": "docs/verification/source-publication-20261215.md",
-      "preserved_local_exclusions": [
-        "sema-app",
-        ".codex/hooks.json.backup-1795377239688920000"
-      ],
-      "limits": [
-        "Unfiltered engine collection needs Triton on this Mac. Both CPU runs exclude tests/model_optimization/test_cuda_graph_sampling.py.",
-        "TTS CPU1076passed/17CUDA skips; Omni CPU1075passed/17CUDA skips and1 documented preexisting TTS codec-loader test fails because qwen_tts is excluded from that dependency profile."
-      ]
-    },
-    "coldstart_target_20261215": {
-      "request": "User wants to build toward Modal/Reactor cold-start metrics and eventually promise qualified startup latency.",
-      "plan": "docs/plan/31-scale-and-robustness.md#m3--cold-start",
-      "report": "docs/verification/coldstart-readiness-20261215.md",
-      "receipt": "docs/verification/coldstart-readiness-20261215.json",
-      "stage": "Generic warm-up readiness locally implemented; actual retained-host GPU/bootstrap/cache/snapshot path next.",
-      "engineering_targets": "Proposed only: p95<=1s container boot and p95<=5s first useful output for selected speech on compatible retained GPU with verified assets; hot service and snapshot cohorts measured separately.",
-      "paid_authorization": false
     },
     "retained_host_continuation": {
       "writer": "01a2787d-f1c1-7730-b8ae-94d869a9ac1b",
@@ -323,22 +105,6 @@
       "qualification": "Seven pending hardware cases; no execution mode.",
       "pg_checks": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-host-registration-pg-m1f0li9y",
       "jobs": "All local registrations settled; private PostgreSQL stopped."
-    },
-    "onprem_planning_20261215": {
-      "request": "Full readiness audit and staged plan; user explicitly requested repository documentation.",
-      "plan": "docs/plan/36-customer-gpu-and-onprem-deployment.md",
-      "audit": "docs/verification/onprem-deployment-readiness-20261215.md",
-      "accepted": [
-        "Hosted management of customer-owned GPUs first, complete on-premises installation second.",
-        "Hosted and customer-local inference routes configurable per customer."
-      ],
-      "open": "No customer environment identified; connectivity/air gap, hardware/workload, ownership, data policy and SLO/recovery requirements remain decision gates.",
-      "proof": "Planning only. Reuses local retained-host registration/qualification preparation; no new source/runtime, install, hardware or paid proof.",
-      "authorization": "Documentation only; implementation and live/customer/paid actions require their own explicit authorization.",
-      "writer": "01a27a7e-6291-76d3-a54a-fa563ed3481d",
-      "claimed_handover": "04d8a7cf4a2f5acfd8e06d68",
-      "documentation_status": "Full plan and source/evidence audit saved; indexes/context updated. Diff whitespace, relative links, JSON and changed evidence hashes verified; preexisting implementation preserved.",
-      "next_step": "Review M0 host trust, resource ownership, routing and outage contracts before requesting implementation. Customer hardware/connectivity/SLO decisions remain open; no new runtime or paid work authorized."
     },
     "audit_remediation": {
       "report": "docs/verification/audit-remediation-20261215.md",
@@ -400,6 +166,10 @@
       "github_ci_at_inspection": "in_progress",
       "github_ci_url": "https://github.com/rkd0608/SemaphoreInf/actions/runs/49860435000",
       "ownership": "User requested release; final immutable packet captures exact checkout HEAD."
+    },
+    "historical_detail_20261216": {
+      "path": "docs/context/HANDOVER_DETAIL_20261216_AUDIT.json",
+      "summary": "Preserved complete credential-free curated state before publication/release size compaction, including historical pilot/provider/SDK context. Current resource registry is empty; live constraints, audit/quota evidence and paid/live gates remain in this index."
     }
   },
   "active_resources": [],
@@ -846,6 +616,11 @@
       "path": "docs/verification/audit-publication-20261216.md",
       "claim": "User-authorized source publication and selected read-only release-trigger observation; no deployment retry, live mutations or remote green CI claim.",
       "sha256": "7cdba167ec5682af81b470188d37a3ba323d4d8cab16ca8ea68f3f966d41acf5"
+    },
+    {
+      "path": "docs/context/HANDOVER_DETAIL_20261216_AUDIT.json",
+      "claim": "Complete credential-free curated state before release size compaction; historical reference, not new authorization or runtime evidence.",
+      "sha256": "53a40957c699c7591ef18078d3f01e0c93b0b5c344baba01069069487f35e90e"
     }
   ]
 }
