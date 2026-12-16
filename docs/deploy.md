@@ -71,6 +71,21 @@ SEMA_AUTH0_CLIENT_SECRET=... python3 infra/deploy/semafore_deploy.py boot --env 
 
 `boot` refuses to run twice. In Auth0, allow the stage console's callback and logout URLs.
 
+## Shutting an environment down
+
+Delete the environment's apps first (`sema-app app delete`), so no GPU workers remain. Then:
+
+```bash
+infra/validation/.venv/bin/python infra/deploy/semafore_deploy.py down --env stage
+```
+
+`down` turns off database deletion protection, destroys the Terraform root (the database leaves a
+`<env>-db-final` snapshot), deletes the Nebius worker group and access key that `boot` created and
+the `/semaphore/<env>/` SSM parameters. It keeps the artifact bucket and the organization-secrets
+KMS key. Rebuild with `infra --env <env>` and `boot --env <env>`; the new database starts empty
+unless you restore the final snapshot first. Running `down` again on a destroyed environment only
+finishes the Nebius and SSM cleanup.
+
 ## Limits to know
 
 - The Nebius controller access key created at boot expires after 365 days.

@@ -597,6 +597,72 @@ def cmd_status(args) -> None:
         print(name, [t["TargetHealth"]["State"] for t in health["TargetHealthDescriptions"]])
 
 
+# Kept by `down` so an environment can be rebuilt: the artifact bucket (bootstrap files, release
+# record, model bundles) and the KMS key that encrypts organization secrets in database snapshots.
+KEEP_ON_DOWN = (
+    "module.platform.aws_s3_bucket.artifacts",
+    "module.platform.aws_s3_bucket_public_access_block.artifacts",
+    "module.platform.aws_s3_bucket_versioning.artifacts",
+    "module.platform.aws_kms_key.org_secrets",
+)
+
+
+def environment_workers(env: Environment) -> list[str]:
+    """Nebius GPU instances this environment's controller launched (its apps must be deleted first)."""
+    import staging_nebius
+
+    listed = staging_nebius.nebius_cli("compute", "instance", "list", "--parent-id", NEBIUS["project"])
+    prefix = f"{env.run_id}-"
+    return [item["metadata"]["name"] for item in listed.get("items", [])
+            if item["metadata"].get("labels", {}).get("semaphore-cluster", "").startswith(prefix)]
+
+
+def cmd_down(args) -> None:
+    """Destroy an environment. Keeps a final database snapshot plus KEEP_ON_DOWN, removes the
+    Nebius worker group and access key it booted and its SSM runtime parameters, so `infra` and
+    `boot` can rebuild it later."""
+    import staging_nebius
+
+    env = Environment(ENVS[args.env])
+    workers = environment_workers(env)
+    if workers:
+        raise SystemExit(f"{args.env} still runs GPU workers {workers}; delete its apps first")
+    if not args.yes:
+        answer = input(f"Destroy {args.env} (final database snapshot is kept)? Type the environment name: ")
+        if answer.strip() != args.env:
+            raise SystemExit("not confirmed")
+    env.tf("init", "-input=false")
+    ami = current_relay_ami(env)
+    database = f"{env.run_id}-db"
+    if database in env.aws("rds", "describe-db-instances", "--query", "DBInstances[].DBInstanceIdentifier"):
+        log(f"turning off deletion protection on {database}")
+        env.aws("rds", "modify-db-instance", "--db-instance-identifier", database,
+                "--no-deletion-protection", "--apply-immediately")
+    managed = set(env.tf("state", "list").split())
+    for address in KEEP_ON_DOWN:
+        if address in managed:
+            env.tf("state", "rm", address)
+    if managed - set(KEEP_ON_DOWN):
+        log(f"destroying {args.env}; {database} leaves a final snapshot")
+        env.tf("destroy", "-input=false", "-auto-approve", f"-var=relay_ami={ami or relay_ami()}", capture=False)
+    else:
+        log(f"{args.env} has no AWS resources left in its Terraform state")
+    state_path = env.work / "nebius-state.json"
+    if state_path.exists():
+        state = json.loads(state_path.read_text())
+        log("deleting the Nebius worker group and controller access key")
+        if state.get("group"):
+            staging_nebius.delete_run_worker_group(staging_nebius.nebius_cli, state["group"])
+        if state.get("access_key"):
+            staging_nebius.delete_run_access_key(staging_nebius.nebius_cli, state["access_key"])
+        state_path.rename(state_path.with_suffix(".deleted.json"))
+    names = json.loads(env.aws("ssm", "get-parameters-by-path", "--path", f"/semaphore/{env.run_id}",
+                               "--recursive", "--query", "Parameters[].Name"))
+    for start in range(0, len(names), 10):
+        env.aws("ssm", "delete-parameters", "--names", *names[start:start + 10])
+    log(f"{args.env} is down; rebuild with `infra --env {args.env}` then `boot --env {args.env}`")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -614,6 +680,10 @@ def main() -> None:
         p.add_argument("--env", choices=ENVS, required=True)
         p.add_argument("--release", help="release directory (default: the latest build)")
         p.set_defaults(func=func)
+    p = sub.add_parser("down")
+    p.add_argument("--env", choices=ENVS, required=True)
+    p.add_argument("--yes", action="store_true", help="destroy without typing the environment name")
+    p.set_defaults(func=cmd_down)
     p = sub.add_parser("status")
     p.add_argument("--env", choices=ENVS, required=True)
     p.set_defaults(func=cmd_status)
