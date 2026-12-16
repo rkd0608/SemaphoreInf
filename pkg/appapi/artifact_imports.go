@@ -164,18 +164,20 @@ func (s *Server) maintainArtifactImports(ctx context.Context, cursor string) (st
 	store, ok := s.store.(interface {
 		PruneArtifactImportHistory(context.Context, time.Duration, int) (int, error)
 	})
-	if !ok || s.objects == nil {
+	if s.objects == nil {
 		return cursor, nil
 	}
-	pruned, err := store.PruneArtifactImportHistory(ctx, appdir.ArtifactImportHistoryRetention, 100)
-	if err != nil {
-		return cursor, err
-	}
-	if pruned > 0 {
-		s.log.Info("artifact import metadata pruned", "jobs", pruned)
-	}
-	if pruned == 100 {
-		s.log.Warn("artifact import retention batch limit reached")
+	if ok && s.artifactImporter != nil {
+		pruned, err := store.PruneArtifactImportHistory(ctx, appdir.ArtifactImportHistoryRetention, 100)
+		if err != nil {
+			return cursor, err
+		}
+		if pruned > 0 {
+			s.log.Info("artifact import metadata pruned", "jobs", pruned)
+		}
+		if pruned == 100 {
+			s.log.Warn("artifact import retention batch limit reached")
+		}
 	}
 	report, err := s.objects.CleanRedundantUploadChunks(ctx, 24*time.Hour, cursor, 64)
 	if err != nil {
@@ -184,13 +186,23 @@ func (s *Server) maintainArtifactImports(ctx context.Context, cursor string) (st
 	if report.DeletedChunkVersions > 0 {
 		s.log.Info("redundant artifact chunks removed", "bundles", report.CleanedBundles, "versions", report.DeletedChunkVersions)
 	}
+	s.log.Info("artifact retention page", "scanned_keys", report.ScannedKeys, "cleaned_bundles", report.CleanedBundles, "deleted_versions", report.DeletedChunkVersions, "backlog_pending", report.NextCursor != "")
+	if metrics, ok := s.store.(interface {
+		ArtifactStorageRetainedBytes(context.Context) (string, error)
+	}); ok {
+		bytes, err := metrics.ArtifactStorageRetainedBytes(ctx)
+		if err != nil {
+			return cursor, err
+		}
+		s.log.Info("artifact storage retained accounting", "retained_accounted_bytes", bytes)
+	}
 	return report.NextCursor, nil
 }
 
 // RunArtifactRetention is separate from preparation so storage checks cannot occupy
 // the import slot. It processes one bounded page per hour, not a full-store sweep.
 func (s *Server) RunArtifactRetention(ctx context.Context) {
-	if s.artifactImporter == nil {
+	if s.objects == nil {
 		return
 	}
 	cursor := ""

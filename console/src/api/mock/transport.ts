@@ -258,7 +258,8 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       return { return: b?.return ?? "/" };
     }],
     ["POST", /^\/v1\/auth\/logout$/, () => null],
-    ["GET", /^\/v1\/orgs$/, () => state.orgs],
+    ["GET", new RegExp(`^${O}/capabilities$`), () => ({model_apis:true})],
+    ["GET", /^\/v1\/orgs$/, (_m,_body,url) => url.searchParams.get("page")==="1"?{organizations:state.orgs}:state.orgs],
     ["POST", /^\/v1\/orgs$/, (_m, body) => {
       const name = String((body as { name?: string } | undefined)?.name ?? "").trim();
       if (!name) throw new HttpError(400, "name is required");
@@ -363,7 +364,7 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
         unconnected,
       };
     }],
-    ["GET", new RegExp(`^${O}/members$`), (m) => state.members[org(m[1]).id] ?? []],
+    ["GET", new RegExp(`^${O}/members$`), (m,_body,url) => {const members=state.members[org(m[1]).id]??[];return url.searchParams.get("page")==="1"?{members}:members;}],
     ["PUT", new RegExp(`^${O}/members/([^/]+)/role$`), (m, body) => {
       const orgId = org(m[1]).id;
       const subject = decodeURIComponent(m[2]!);

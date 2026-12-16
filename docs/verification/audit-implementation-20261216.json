@@ -1,0 +1,235 @@
+{
+  "date": "2026-12-16T17:28:43.006735+00:00",
+  "writer": "01a27e1d-7838-7362-8f8d-29316075069f",
+  "git_head": "e4ae6c41db05b44224f7c1fbaf57baa7c9a232b1",
+  "scope": "Remaining R04/R05/R07-R10/R12-R16/R20-R21 audit implementation; existing quota and prior remediation preserved.",
+  "checks": {
+    "broad_go_packages": [
+      "pkg/appartifact",
+      "pkg/appapi",
+      "pkg/directory/appdir",
+      "cmd/sema-app",
+      "pkg/gateway",
+      "pkg/modelapi"
+    ],
+    "broad_go_exit": 0,
+    "final_focused_go_exit": 0,
+    "vet_exit": 0,
+    "cli_build_exit": 0,
+    "cli_version": "sema-app dev linux/arm64",
+    "sdk_typecheck_exit": 0,
+    "sdk_tests_passed": 39,
+    "console_typecheck_exit": 0,
+    "console_tests_passed": 173,
+    "console_live_contract_skips": 25,
+    "console_build_exit": 0,
+    "diff_check_exit": 0
+  },
+  "cli_sha256": "5df2cb4fadd4bac621211899ea31072d3ddd12dcd30988a63e4c3467b7b064e1",
+  "go_toolchain": "go1.27.4",
+  "sources": {
+    "cmd/sema-app/artifact_storage.go": "32403c96fe3fb276b1a10f75d806f62cd0482bab1324e0791580a1e2dc6d2b52",
+    "cmd/sema-app/artifact_storage_test.go": "cf10395b0b332df3e5bbe1b17cadbe43752dc2e80ffdd353ffc185fc44e6ab71",
+    "cmd/sema-app/artifacts.go": "1c2ca79719bb5d2584c6ad646af6a9c75b246dde98dc811e5681ea03c9019df9",
+    "cmd/sema-app/cli.go": "267217f39666daeef1c972975cd7d70dd5a3e80013b12537f7015073c432c5fc",
+    "cmd/sema-app/cli_context.go": "645d99e01a4882497ca6006dce042c4a8da54a9bc6aad355bbf5a48057ff4420",
+    "cmd/sema-app/durable.go": "d190e3a74cf58511fe93d8b47145e9238c5f1a8e9c2fea07dd11a241242d05ed",
+    "cmd/sema-app/main.go": "06ba9f69bb3392d5bd9eee4c84e548744da6d72cbea9da6fd5815b4e38a5a9ec",
+    "cmd/sema-app/organizations.go": "98ecd82afaed71a6d3735162a58187ca1cff8081c28274941176ab30deb40c29",
+    "cmd/sema-app/organizations_test.go": "439a70133f5b7a932ac48cf0c47404a8bb97e98c7670b25e22d8d5ea6dcc380f",
+    "cmd/sema-app/paged_reports.go": "bc905721620a9d19e268e5dcbff447e2766c3ad2a47a014698e20d9a8853b8c9",
+    "cmd/sema-app/paged_reports_test.go": "8df15cae4bb22ae40680bfd87a7f1d6de230d6b36c6ecd7011ca18c421a300a2",
+    "cmd/sema-app/quickstart_test.go": "bfd571cdc792c292cb5532ff6ff156f2a66a77c051cb405c89a5319301ec2a26",
+    "cmd/sema-app/remote_deploy.go": "ed8e961ff1faeaf4b1094ee59cc30cf7a2fd3879fa6114844325252701f1f69b",
+    "console/src/App.tsx": "b9da9198e07ed458d8730a8ced4642210947c3666a4fa08a6f4c8a9c041f90bf",
+    "console/src/api/hooks.ts": "aa158114ba9a2a535463b884597d26cee22b0508007e0c0194212c2c340fd0e2",
+    "console/src/api/mock/transport.ts": "5083a31cf1175102c0839ce9249f716b5dae1886f4fd73d2e4d5a7ba0f1f84b7",
+    "console/src/api/modelHooks.ts": "09f3462f20bd8af19da2e520ebaa8c3697280e97760e1350258173cf5a5b6f20",
+    "console/src/api/pages.test.ts": "23db91109db737ceb7fb6108e1bb3ebedbbeab805acbae40c5e718bce6a4f0fd",
+    "console/src/api/pages.ts": "00da585fd1417f0f9f27075abe1b73dfb379eaf78159bbc84b3b31d5b7fde30d",
+    "console/src/api/schemas.ts": "ca84b0d2d1f34aa5b80a70d1620ccce9b92ce2ffea829b32fbf5e8bc81711a13",
+    "console/src/components/ModelFeatureGate.test.ts": "8745093b38f14475de34c1c4dd9d9003afaec19523578059136ce978e957e63f",
+    "console/src/components/ModelFeatureGate.tsx": "b33476602d49c09f1588054c06a710dd147e802144e54745a86127f5d045551d",
+    "console/src/components/Shell.tsx": "335fb895c85e1985371fc910746f19164ac5fc29dea0ac70a146076fda324b28",
+    "console/src/pages/marketing/Landing.tsx": "0369a9f0431970e1b8a9bce563d593ef209ad1c099520b7382bbb890720a47b4",
+    "docs/context/README.md": "28792177e0fd28404fa4b4f7676623aff7c0c721d1ffee7095b020b94c2a8519",
+    "docs/context/STATUS.md": "743b8fcdda10602f324d4b176d74f5d62e76dddfdd6ff25d9f6c67a51a0b04aa",
+    "docs/deploy.md": "0503fedc63927f50ea4e7bd41d88bfad2ce525774d336add7c0801b77fbdc182",
+    "docs/model-apis.md": "fb676747f4b43edc58a98cdff50aed91033edb31f9afe4e85681d751504f0ae7",
+    "docs/quickstart.md": "a0531347c239206ef65aa65bf7789555e2018fa5cbd8c3296567a7f4eeb307e7",
+    "docs/verification/artifact-quota-enforcement-20261216.json": "6a3c3a10b7cfad8ec1fcdd2c7d253a57df56b73cb9fdd05b8cc0f491e8fc30b7",
+    "docs/verification/artifact-quota-enforcement-20261216.md": "3d9a19b5cfba088f15c28c3f069ee7eafa4c0dd04aac06e945fee6c23e334fe3",
+    "docs/verification/artifact-quota-ledger-20261216.json": "e5f566591a2e2052dacc4605aa637bab738ab7b3a87df29040baa0314cf399ce",
+    "docs/verification/artifact-quota-ledger-20261216.md": "62ebd4d6f4187d6158ceca7a04073c8dafb8fb828e8653b58c383b0f850c3b30",
+    "docs/verification/audit-implementation-20261216.md": "ae0bf6745b833fecb33b269ed22b0f875becb3783a775c41e6d75fc95c6c95f0",
+    "infra/migrations/0098_artifact_storage_quota.sql": "2a1db50e22fa60a7f3884616c43c98fa68b71116c96311dc61750400b0f6abeb",
+    "infra/migrations/0099_managed_preparation_outcomes.sql": "dfc14b36ac55f0e593be6a34c36b6b81791de9b34a01c01ef38bbd06e75351b8",
+    "infra/migrations/0100_replacement_allocation.sql": "58a543b48765d89aa163ed31b147242565211b04e05f08ffff83679c522e8a52",
+    "infra/terraform/hosted-cpu-run/iam.tf": "594216b5a3e9db429ee8a3479ac95741d8a7721699f8224fa34769f95b3301b1",
+    "infra/terraform/hosted-cpu-run/tests/offline.tftest.hcl": "f53c984e9069fc85ebdf4741e271b3cf17089d8c8974a8d26ebee28f084a00a4",
+    "infra/terraform/staging/iam.tf": "e76bb0a560cd401d5774ba82b3d66451c4b17bc989883882bf1de02ad5a062e5",
+    "infra/terraform/staging/tests/offline.tftest.hcl": "60d1bb6eee8c1ffaed98b9df80b8e79e8b0d8de21f0d11eac80e7d913333a327",
+    "pkg/appapi/artifact_imports.go": "8474236b56720cb12365acebb2539b2800ab1cf5ef7d7a6452faa278b297acfb",
+    "pkg/appapi/artifact_quota_test.go": "1bad6f77496e2426881fdd30712e93ade27a44d93947dce0412dc9f158402a6f",
+    "pkg/appapi/artifacts.go": "4e09df0b3f50b0adb905127215683439a459f086b792e48368c87b827a9ee342",
+    "pkg/appapi/capabilities_test.go": "db3268efe234b9354c44a9e4dfc240c67cc5d273ec6610f37d7d9e53bc704e2f",
+    "pkg/appapi/hosted_artifact_fixture_test.go": "4a6146118077fb2ddfab46aafcf44ba8ff38a676b61291b8bc738897d455b208",
+    "pkg/appapi/managed_build_preparation.go": "8e242bc1c74c057b4e6e120922226dacf56d33a5a14a36982f410be375c79267",
+    "pkg/appapi/managed_deployments_test.go": "7c07c5a78a2133c7d2d7f815561bab3271c6cfd58c2ae87d1ab4375e10b2ee44",
+    "pkg/appapi/managed_preparation_outcomes_test.go": "4be903dc44c151a01046f005cace94a68fdaf382356e892587faf592f5f5ad99",
+    "pkg/appapi/model_apis.go": "4f6da8106281ab28b855eccba970b25b10f014beb208c61c3c6e463b8370ecc6",
+    "pkg/appapi/object_artifacts_test.go": "fa93d2304b8c7be6b91c13a3bdd6fd63db115cfe66ca5e010241019436c3425c",
+    "pkg/appapi/organizations.go": "a525cff4f8f99626b43ae60d5188eedc7e507b0203c49d3a51e0c8e95faf2493",
+    "pkg/appapi/placement_grants.go": "137ccde1dc33eabcbaae98e10fb1cbd07ae561359aa583afedeab388e02ef469",
+    "pkg/appapi/registry_push_test.go": "c2487663383742e341038415a8f868671083c48b5dbecdbb9e9189451d92fafd",
+    "pkg/appapi/upload_retention_test.go": "65c173b116a0f5647c2f453a9bf5322731d0cb39bf522290e0df2e4915729bab",
+    "pkg/appartifact/local.go": "fb8740ea1af7c079da40039863d44b83df2092e00f120fb6c8b5975e520cb348",
+    "pkg/appartifact/object_upload.go": "4af50f12fd88c15cfae574d055b88bb409bc5b2cb8852b5be6e7574a7d180564",
+    "pkg/appartifact/objects.go": "aa52bc4500278fd7fc500cdc1e4fa5d7be5e0f76c422de70dd7971851377c55d",
+    "pkg/appartifact/placement_blobs.go": "fb135251ce58a0982868a53c97986f871c65eddeea71462376ad32e383a580b0",
+    "pkg/appartifact/placement_copy.go": "d033cc3e4929d3724a62abd1604d2f7125c5e9cf46d3ac22aac9ecfd40b703c0",
+    "pkg/appartifact/placement_copy_test.go": "503fe10150ff3859412a5bba7bebe8971cec69d8c2e8b2b99ea4ab8e96900ca2",
+    "pkg/appartifact/quota.go": "00e710730f955759d3341c5fe5629235940a1e70ef0a658f46192b3bf9dc3b7e",
+    "pkg/appartifact/quota_contract.go": "351f8006f06b427620caa00560415c1af358fe0aa39155d978e81b2e465e4dc8",
+    "pkg/appartifact/quota_delete.go": "a1114292690ec7497843029f48565611df706732e2ba2332645beff860633624",
+    "pkg/appartifact/quota_pg_test.go": "d2e9a65390efec909a7d2d6132cc7288848bc0edccc3542d89cd103dd488be64",
+    "pkg/appartifact/quota_probe.go": "1f0e69133af27c6646340b28fde9346d42eca7920091fae1e923aad889d83691",
+    "pkg/appartifact/quota_test.go": "c781e87a88f6a3c2a3dc4436771909a45b0e5312e2655a6d36d42d9168b5068c",
+    "pkg/appartifact/retention.go": "ab100507a24dc4352b17f5de2a57159e74f3ccc4ee7e421491d3f7e5562dd856",
+    "pkg/directory/appdir/artifact_preparation.go": "8073001647fd9a0f998b29db3e97762fab42fd9aa36bed6bb2d6e2527e6a2a28",
+    "pkg/directory/appdir/artifact_storage.go": "e233a30afcea3b87a2fc30bc41d8c43061bab103eb8b0ea01cbd2eb79653f9f4",
+    "pkg/directory/appdir/artifact_storage_inventory.go": "e8dc90401b5f7beb4c237d4bc6b357f0c84cae40d20a00597d6641d084f4abe5",
+    "pkg/directory/appdir/artifact_storage_test.go": "d87c8dd038e42db2e3f37406628afe65d7f19a8403060cab572f7b986b10bb7c",
+    "pkg/directory/appdir/build_jobs_test.go": "11f9cbd17a9d47029f22809f1228fc84742db7188883621b3adbb0653c46bd3e",
+    "pkg/directory/appdir/build_supervisor.go": "c04472d20d3cdb52011f5af088a161a84a279d7caecfb301edf49a99aa033b06",
+    "pkg/directory/appdir/list_pages.go": "918be6a80dac7b744be29516fac735fd7484cb85f948972059a138bbeb1480eb",
+    "pkg/directory/appdir/list_pages_test.go": "477525f105e92a2c4fb984f60068050512bfffb6542e316c1fc663fa37552fee",
+    "pkg/directory/appdir/managed_deployments.go": "75691a39e5a07459240809b1c335df46b56d0f535e736f4406062e9b6e465dd5",
+    "pkg/directory/appdir/model_credit.go": "cd2e5bd1f467fe9bf0107ba2958144fd267c58824d85e84b5ad7b7e9252880c5",
+    "pkg/directory/appdir/organizations.go": "e986212d68dc4c79992e494b389dd04f095f8432c6ae09c96ab7054ff68855ad",
+    "pkg/directory/appdir/preparation_outcomes_test.go": "6206621468b5833f367ceac6b0651ac12a50cdb02108129148ea20b1877a15c4",
+    "pkg/directory/appdir/scaler_prepared_test.go": "a09671b4dcae450e6e67d2a5f55a644ba36f72f2fc1b615afc6448ddf6a7df14",
+    "pkg/directory/appdir/worker_replace.go": "fdce93661f7d5098b7aa68beeb8db1e0b7867a4b7ed7fcdbb028edaa90eb8341",
+    "pkg/directory/appdir/worker_replace_test.go": "4e90e1dc898e2db9e279b2fb4b3424075d7c2a2b121b56068fa3451e7015d583",
+    "sdk/typescript/client/README.md": "fb4e5a48cc553f1255c27c5d16c514198176ad415e26d9aba8dda581cd020b45",
+    "sdk/typescript/client/src/connection.ts": "2277ebd2f74c811fdd2849797b397ab9637883b9737764f71091ec5c3d7fa3a5",
+    "sdk/typescript/client/src/index.ts": "096dafab96da735ce4ee98c31b931106c1e7d3d8c5b9791709d1f9f8115171b1",
+    "sdk/typescript/client/src/webrtc.ts": "683ac6ac78ea0b14c36082e4908e02749b8784d3722511215acb34c9faf40399",
+    "sdk/typescript/client/test/receive_limits.test.ts": "9cc4b5fb10af865f42a650dd8156fe01e3015d1483bddec949e2f72b0599e29e"
+  },
+  "logs": {
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-fifth.log": "32b8996fa093fb42d7ff8db00007e2ec0c91a2bed68c827c247a6a768e1c686b",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-final-focused.log": "c302b9ccfa75786634a0eff16dd4066a38fffa13721b1af2476ec87985abe646",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-fourth.log": "1ef9dc23df9d1029deac6895113737a6c94ece22a27db125e063760f053e63e9",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-initial.log": "5de5120b12c034ae34660322d915d61f166edf0a8dcdc9f150e849dd997cd947",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-second.log": "f8f41064e5f0c0a4469de38841af879535da51f51656a4bc7d33f12e5cdfcf7b",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go-third.log": "2da89182f95ec9c30ea7158b5149b5483c55341275471be2d25f71fa49a607df",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/go.log": "6759a10dec1c89d403d9c2fff33b33278fe60cea4dcf72333f9bc1cb9e93231b",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/node-initial.log": "ce955deb6d6e228cc175ccd9393659d8f4321e40facf13b217179026dfdfcb68",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/node.log": "ab385a28beb35977cff4ec0571bc06d917de8da6ea71b8acb6ac548904986922",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/pg.log": "1574b236f06ae64c34de22d5bde31be9d9b4cf54b90c782e2ef907e16f4b58f1",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/sdk-types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/Users/rakshitdwivedi/.codex/visualizations/2026/12/16/01a27e1d-7838-7362-8f8d-29316075069f/audit-local/toolchain.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "source_changes_after_broad_api": [
+    "pkg/appapi/managed_build_preparation.go",
+    "pkg/appapi/managed_preparation_outcomes_test.go"
+  ],
+  "subsequent_validation": "Focused final-source preparation input/integrity/space/completion/cleanup, durable leases/backoff/stale fencing, parent operation rollback and replacement tests passed; all six-package vet and final CLI build passed.",
+  "sandbox": {
+    "external_network": false,
+    "environment": "empty explicit allowlist, dummy fixtures only",
+    "source_and_toolchain": "read-only",
+    "go_test_container": {
+      "cpus": 2,
+      "memory_gib": 6,
+      "scratch_gib": 4,
+      "pids": 256,
+      "nofile": 512,
+      "file_mib": 512,
+      "wall_seconds": 1200
+    },
+    "private_pg": {
+      "cpus": 1,
+      "memory_gib": 2,
+      "scratch_gib": 2,
+      "pids": 64,
+      "network": "shared isolated loopback namespace only"
+    },
+    "node": {
+      "cpus": 2,
+      "memory_gib": 2,
+      "scratch_gib": 1,
+      "pids": 128,
+      "nofile": 512,
+      "file_mib": 256,
+      "wall_seconds": 600
+    },
+    "macos_setup": "RLIMIT_AS/RSS rejected; no target execution under incomplete macOS sandbox"
+  },
+  "runtime_images": {
+    "node": "sha256:f9e63fcfea470fdfd6ffeb0d6a4307ecf99f7b3292707897f82ba9088aa181e5",
+    "cached_python": "sha256:ea620d40c4a281c8229ed08d787a4144629e45312a6b67ff531fbbfee86bbf8f",
+    "postgres": "sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7"
+  },
+  "approved_setup_exceptions": "User explicitly approved fetching Node25.4.0 and pinned Linux console adapters. Both adapters verified by exact lockfile SHA-512. No test dependency fetching.",
+  "adapters": [
+    {
+      "version": "1.2.19",
+      "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.2.19.tgz",
+      "integrity": "sha512-pm/apFMBnSbFb3O6nG5pHO1iqHhZrjGDFEjSm+ot9J17XXPvH9L90y5h+jgfHCE+Qdlsvy8qKEcU4VKxgjD+vA==",
+      "cpu": [
+        "arm64"
+      ],
+      "dev": true,
+      "license": "MIT",
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "engines": {
+        "node": "^20.19.0 || >=22.12.0"
+      }
+    },
+    {
+      "version": "1.33.0",
+      "resolved": "https://registry.npmjs.org/lightningcss-linux-arm64-gnu/-/lightningcss-linux-arm64-gnu-1.33.0.tgz",
+      "integrity": "sha512-j2v/itmy4HlNxlc6voKXYgBqNi0Ng2LShg4z7GufpEgs05P+2suBVyi9I6YHq5uoVFx9ETin3eCEhLVyXGQnKg==",
+      "cpu": [
+        "arm64"
+      ],
+      "dev": true,
+      "license": "MPL-2.0",
+      "optional": true,
+      "os": [
+        "linux"
+      ],
+      "engines": {
+        "node": ">= 12.0.0"
+      },
+      "funding": {
+        "type": "opencollective",
+        "url": "https://opencollective.com/parcel"
+      }
+    }
+  ],
+  "limits": [
+    "R06 remains a separate identity/routing migration",
+    "Q01-Q08 remain open, including actual engine/catalog/payment activation",
+    "CGO/race detector not run in this offline Linux fixture",
+    "TestLocalWorkerProviderRediscoversWorkersAfterRestart explicitly excluded after failure in cached mixed-architecture fixture; exact cause unverified",
+    "25 console live-contract rows skipped; optional Docker/MinIO/native-worker tests retain environmental skips",
+    "Earlier bounded PostgreSQL fixture restarted; exact cause not retained/confirmed; final bounded 2GiB fixture and logged rerun pass"
+  ],
+  "preserved_exclusions": {
+    "sema-app": "05db6823f8e666322689d82fcd3b76399dd99bd8aba573c51f18cab4cf1aa574",
+    ".codex/hooks.json.backup-1795377239688920000": "4101ed6501468ff5d7245e4d6754d25e293c30111a131b81e4865340103ca5ac"
+  },
+  "cleanup": {
+    "owned_containers_absent": true,
+    "macos_scratch_mount_absent": true,
+    "assigned_temporary_files_removed": true,
+    "no_live_or_paid_action": true,
+    "no_git_publication": true
+  }
+}

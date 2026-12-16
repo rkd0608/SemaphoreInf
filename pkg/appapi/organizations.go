@@ -106,9 +106,21 @@ func (s *Server) UseOrgSecretSealer(sealer appsecret.VersionSealer) error {
 }
 
 func (s *Server) organizationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/orgs/{org}/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, err := s.orgs.OrgApps(r.Context(), bearer(r), r.PathValue("org"), "")
+		s.orgReply(w, http.StatusOK, map[string]bool{"model_apis": s.models != nil}, err)
+	})
 	mux.HandleFunc("POST /v1/orgs", s.createOrganization)
 	mux.HandleFunc("PATCH /v1/orgs/{org}", s.renameOrganization)
 	mux.HandleFunc("GET /v1/orgs", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := s.orgs.(interface {
+			OrganizationsPage(context.Context, string, string) (appdir.OrganizationsPage, error)
+		}); ok && r.URL.Query().Get("page") == "1" {
+			data, err := p.OrganizationsPage(r.Context(), bearer(r), r.URL.Query().Get("cursor"))
+			s.orgReply(w, http.StatusOK, data, err)
+			return
+		}
 		data, err := s.orgs.Organizations(r.Context(), bearer(r))
 		s.orgReply(w, http.StatusOK, data, err)
 	})
@@ -133,6 +145,13 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 		s.orgReply(w, http.StatusOK, status, err)
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/members", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := s.orgs.(interface {
+			OrgMembersPage(context.Context, string, string, string) (appdir.MembersPage, error)
+		}); ok && r.URL.Query().Get("page") == "1" {
+			data, err := p.OrgMembersPage(r.Context(), bearer(r), r.PathValue("org"), r.URL.Query().Get("cursor"))
+			s.orgReply(w, http.StatusOK, data, err)
+			return
+		}
 		data, err := s.orgs.OrgMembers(r.Context(), bearer(r), r.PathValue("org"))
 		s.orgReply(w, http.StatusOK, data, err)
 	})
@@ -213,6 +232,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
 	case errors.Is(err, appdir.ErrRegistryPushRateLimited):
 		reply(w, http.StatusTooManyRequests, nil, err.Error())
+	case errors.Is(err, appdir.ErrListRequiresPaging):
+		reply(w, http.StatusUnprocessableEntity, nil, "list requires page=1 and cursor pagination")
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid), errors.Is(err, appdir.ErrWindowInvalid):

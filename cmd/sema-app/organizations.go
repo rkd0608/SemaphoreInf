@@ -283,7 +283,12 @@ func callOrganizationAPI(method, base, path, token string, body any, opts orgAPI
 	}
 	defer client.CloseIdleConnections()
 	for {
-		data, err := requestCLIAPI(ctx, client, method, base+path, token, body, opts.idempotencyKey, true)
+		var data []byte
+		if kind := completeCLIReportKind(method, path); kind != "" {
+			data, err = requestCompleteCLIReport(ctx, client, base+path, token, kind)
+		} else {
+			data, err = requestCLIAPI(ctx, client, method, base+path, token, body, opts.idempotencyKey, true)
+		}
 		if err != nil {
 			return err
 		}

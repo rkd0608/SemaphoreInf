@@ -277,44 +277,20 @@ func (s *Store) createOrganization(ctx context.Context, token, name, issuer stri
 	return org, tx.Commit(ctx)
 }
 
+// Legacy array calls refuse incomplete results. Updated clients use cursor pages.
 func (s *Store) Organizations(ctx context.Context, token string) ([]Organization, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
+	p, err := s.OrganizationsPage(ctx, token, "")
+	if err == nil && p.NextCursor != "" {
+		err = ErrListRequiresPaging
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	actor, err := lookupOrgActor(ctx, tx, token)
-	if err != nil {
-		return nil, err
-	}
-	if actor.kind != "human" {
-		return nil, ErrForbidden
-	}
-	rows, err := tx.Query(ctx, `
-SELECT o.org_id,o.name,m.role,
-       CASE WHEN o.archived_at IS NOT NULL THEN 'archived'
-            WHEN o.archive_requested_at IS NOT NULL THEN 'archiving' ELSE 'active' END
-FROM app_org_members m JOIN app_organizations o USING (org_id)
-WHERE m.subject=$1 ORDER BY o.created_at,o.org_id LIMIT 100`, actor.id)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Organization])
+	return p.Organizations, err
 }
-
 func (s *Store) OrgMembers(ctx context.Context, token, org string) ([]OrgMember, error) {
-	var members []OrgMember
-	err := s.orgTx(ctx, token, org, orgManage, false, func(tx pgx.Tx, _ orgActor) error {
-		rows, err := tx.Query(ctx, `
-SELECT m.subject,i.email,m.role FROM app_org_members m JOIN app_local_identities i USING (subject)
-WHERE m.org_id=$1 ORDER BY m.subject LIMIT 100`, org)
-		if err != nil {
-			return err
-		}
-		members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[OrgMember])
-		return err
-	})
-	return members, err
+	p, err := s.OrgMembersPage(ctx, token, org, "")
+	if err == nil && p.NextCursor != "" {
+		err = ErrListRequiresPaging
+	}
+	return p.Members, err
 }
 
 func (s *Store) RenameOrganization(ctx context.Context, token, org, name string) (Organization, error) {

@@ -213,3 +213,11 @@ FROM app_org_artifact_preparation WHERE job_id=$1 AND token_hash=$2 AND expires_
 	}
 	return job, v.Spec, tx.Commit(ctx)
 }
+
+// ReleaseArtifactPreparation revokes only the caller's unfinished preparation token.
+// No version is deleted and no other preparation's authority can be changed.
+func (s *Store) ReleaseArtifactPreparation(ctx context.Context, id, token string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE app_org_artifact_preparation SET expires_at=clock_timestamp()
+ WHERE job_id=$1 AND token_hash=$2 AND prepared_at IS NULL`, id, hashKey(token))
+	return err
+}

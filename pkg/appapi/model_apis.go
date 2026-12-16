@@ -86,6 +86,13 @@ func (s *Server) modelOrgRoutes(mux *http.ServeMux) {
 		s.orgReply(w, http.StatusOK, m.billing(a), err)
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/billing/charges", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := m.credit.(interface {
+			CreditEntriesPage(context.Context, string, string, string) (appdir.CreditEntriesPage, error)
+		}); ok {
+			page, err := p.CreditEntriesPage(r.Context(), bearer(r), r.PathValue("org"), r.URL.Query().Get("cursor"))
+			s.orgReply(w, http.StatusOK, page, err)
+			return
+		}
 		entries, err := m.credit.CreditEntries(r.Context(), bearer(r), r.PathValue("org"))
 		s.orgReply(w, http.StatusOK, map[string]any{"charges": entries}, err)
 	})

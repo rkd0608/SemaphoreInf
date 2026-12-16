@@ -92,3 +92,59 @@ finishes the Nebius and SSM cleanup.
 - Infrastructure changes are applied by an operator (`infra`), not by the pipeline.
 - Hosts rerun their bootstrap at every reboot (`sema-bootstrap.service`), reading their secrets
   from SSM and Secrets Manager again.
+
+## Artifact quota activation (migration 0098)
+
+The [quota enforcement contract and local evidence](verification/artifact-quota-enforcement-20261216.md)
+adds a mandatory durable allowance to hosted uploads, imports and placement copies.
+Existing organizations remain write-fenced until an operator reconciles all retained
+versions in every historical store. Stop/revoke and drain pre-quota writers/grants
+before activation; preserve zero-byte retired-key tombstones and review the scoped
+version-deletion IAM delta. Do not infer readiness from a limit change or URL expiry.
+
+Use `sema-app artifact-storage status|limit|reconcile --org ID` with the normal
+process-only database/store configuration. Reconciliation requires the complete
+placement catalog and `--confirm-writers-fenced`; this flag records the operator's
+reviewed prerequisites, not automatic proof of writer drain. See the contract for
+exact commands, limits, safe retry behavior and pending live acceptance.
+
+### Audit maintenance and list contracts (December16)
+
+Migration0099 adds durable managed-weight preparation outcomes;0100 binds each
+worker replacement to one newly admitted allocation. R06 organization-qualified
+app identity remains a separate migration. Apply the ordered migrations before
+running the corresponding API/controller release; do not run mixed writers across
+this transition without reviewed rollout coordination.
+
+Managed weights use at most three attempts, a twenty-minute attempt lease (the existing preparation credential lifetime), and
+30/60-second retry delays. `preparation_reason`, `preparation_attempts` and
+`preparation_retry_at` expose safe categories in operation status; the CLI prints
+failure progress and terminal reasons. Corrupt manifests/bytes and insufficient
+space stop immediately; transient grants/download/completion failures retry within
+the bound. An interrupted attempt retains its credential's expiry fence; repeated
+interruption ends visibly. Each attempt owns separate scratch and removes it on
+exit; hourly bounded cleanup handles expired abandoned scratch after two hours.
+No raw object URL, path, token or upstream error is persisted in these fields.
+
+Object retention runs whenever the artifact bucket is configured, including when
+public imports are disabled. Import-history pruning is conditional on that feature.
+Each hourly storage pass scans at most64 keys and resumes its cursor; an empty
+cursor completes that inventory traversal. Structured `artifact retention page`
+logs report scanned keys, cleaned bundles, deleted versions and `backlog_pending`.
+`artifact storage retained accounting` logs `retained_accounted_bytes` across the
+durable quota accounts, including reserved/uncertain writes. These are page and
+ledger metrics, not a claim of complete bucket inventory or a total backlog count.
+
+Retention only removes redundant chunks/attempt versions for completed, verified
+blob-layout bundles older than24 hours. Shared blobs, unfinished uploads, unknown
+ages and legacy layouts remain retained and quota charged. Reclamation of those
+classes needs a separately reviewed reference/expiry policy; never refund unknown
+physical versions or weaken the inventory/deletion fences to reclaim space.
+
+Organizations and members support `?page=1&cursor=OPAQUE`; responses contain
+`organizations` or `members` and optional `next_cursor`. Continuations reauthorize.
+Legacy array requests fail explicitly if the first100 rows would truncate the
+list. CLI and console collect complete bounded results and fail the whole read on
+later errors. CLI JSON usage follows the existing usage cursor, aggregating totals
+after full iteration; CSV keeps its existing export contract. CLI bounds are
+64MiB/10,000 pages, with no partial stdout on failure.

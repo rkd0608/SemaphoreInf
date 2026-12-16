@@ -183,6 +183,10 @@ export class CameraTrack {
   }
 }
 
+/** Limits cover queued wire bytes/frames, not a JavaScript heap-size promise. */
+export const RECEIVE_LIMITS = Object.freeze({ frameBytes: 1 << 20, queueBytes: 4 << 20, frames: 128, readers: 128 });
+export class ReceiveOverflowError extends Error { override name = "ReceiveOverflowError"; }
+
 /** One attached session. Open it with {@link connectAgent}. */
 export class AgentConnection implements AsyncIterable<Frame> {
   readonly welcome: Welcome;
@@ -217,8 +221,10 @@ export class AgentConnection implements AsyncIterable<Frame> {
   #tracks = 0;
   #trackSeq = new Map<string, number>();
   #started = Date.now();
-  #queue: Frame[] = [];
-  #waiters: Array<(frame: Frame | null) => void> = [];
+  #queue: Array<{ frame: Frame; bytes: number }> = [];
+  #queueBytes = 0;
+  #receiveError: ReceiveOverflowError | undefined;
+  #waiters: Array<{ resolve: (frame: Frame | null) => void; reject: (error: Error) => void }> = [];
   #closed = false;
   #closeReason: string | undefined;
   #worldActions = 0;
@@ -394,14 +400,20 @@ export class AgentConnection implements AsyncIterable<Frame> {
 
   /** The next frame, or `null` once the connection has closed. */
   recv(): Promise<Frame | null> {
+    if (this.#receiveError) return Promise.reject(this.#receiveError);
     const next = this.#queue.shift();
     if (next !== undefined) {
-      return Promise.resolve(next);
+      this.#queueBytes -= next.bytes;
+      return Promise.resolve(next.frame);
     }
     if (this.#closed) {
       return Promise.resolve(null);
     }
-    return new Promise((resolve) => this.#waiters.push(resolve));
+    if (this.#waiters.length >= RECEIVE_LIMITS.readers) {
+      this.#overflow("too many pending receive calls");
+      return Promise.reject(this.#receiveError);
+    }
+    return new Promise((resolve, reject) => this.#waiters.push({ resolve, reject }));
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Frame> {
@@ -474,12 +486,24 @@ export class AgentConnection implements AsyncIterable<Frame> {
   }
 
   #onMessage(data: unknown): void {
+    if (this.#closed) return;
     if (this.world !== undefined && typeof data !== "string") {
       const bytes = asBytes(data);
       if (bytes !== undefined && binaryKind(bytes) === 4) {
         this.#onWorldFrame(bytes);
         return;
       }
+    }
+    // World frames retain their independent latest-only policy. Bound ordinary
+    // frames before JSON parsing. Bound string length before UTF-8 encoding as well.
+    if (typeof data === "string" && data.length > RECEIVE_LIMITS.frameBytes) {
+      this.#overflow("receive frame exceeds byte limit");
+      return;
+    }
+    const size = typeof data === "string" ? new TextEncoder().encode(data).byteLength : (asBytes(data)?.byteLength ?? 0);
+    if (size > RECEIVE_LIMITS.frameBytes) {
+      this.#overflow("receive frame exceeds byte limit");
+      return;
     }
     let frame: Frame;
     try {
@@ -502,9 +526,14 @@ export class AgentConnection implements AsyncIterable<Frame> {
     }
     const waiter = this.#waiters.shift();
     if (waiter) {
-      waiter(frame);
+      waiter.resolve(frame);
     } else {
-      this.#queue.push(frame);
+      if (this.#queue.length >= RECEIVE_LIMITS.frames || size > RECEIVE_LIMITS.queueBytes - this.#queueBytes) {
+        this.#overflow("receive queue exhausted; reconnect and recover explicitly");
+        return;
+      }
+      this.#queue.push({ frame, bytes: size });
+      this.#queueBytes += size;
     }
   }
 
@@ -526,6 +555,14 @@ export class AgentConnection implements AsyncIterable<Frame> {
     this.onWorldFrame?.(frame);
   }
 
+  #overflow(reason: string): void {
+    this.#receiveError = new ReceiveOverflowError(reason);
+    this.#queue = [];
+    this.#queueBytes = 0;
+    this.#onClose(reason);
+    this.#transport.close(1009);
+  }
+
   #onClose(reason: string): void {
     if (this.#closed) {
       return;
@@ -533,7 +570,8 @@ export class AgentConnection implements AsyncIterable<Frame> {
     this.#closed = true;
     this.#closeReason = reason;
     for (const w of this.#waiters.splice(0)) {
-      w(null);
+      if (this.#receiveError) w.reject(this.#receiveError);
+      else w.resolve(null);
     }
   }
 }
@@ -564,6 +602,18 @@ function asBytes(data: unknown): Uint8Array | undefined {
   return ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : undefined;
 }
 
+/** @internal Credentials are never attached to remote plaintext transports. */
+export function validateGrantTransport(url: string, grant: string | undefined): void {
+  if (!grant) return;
+  let endpoint: URL;
+  try { endpoint = new URL(url); }
+  catch { throw new ProtocolError("invalid session URL"); }
+  const loopback = ["localhost", "[::1]"].includes(endpoint.hostname) || /^127\.\d+\.\d+\.\d+$/.test(endpoint.hostname);
+  if (endpoint.username !== "" || endpoint.password !== "" || !(endpoint.protocol === "wss:" || (endpoint.protocol === "ws:" && loopback))) {
+    throw new ProtocolError("a session grant requires wss:// or a loopback destination");
+  }
+}
+
 /**
  * Connects, negotiates with `runtime.hello` and returns the attached session.
  *
@@ -579,6 +629,7 @@ export async function connectAgent(url: string, opts: ConnectOptions = {}): Prom
   if (!/^wss?:\/\//.test(url)) {
     throw new ProtocolError("url must start with ws:// or wss://");
   }
+  validateGrantTransport(url,opts.grant);
   const Ctor = opts.WebSocket ?? (globalThis as { WebSocket?: WebSocketLike }).WebSocket;
   if (Ctor === undefined) {
     throw new ProtocolError("no WebSocket implementation is available");

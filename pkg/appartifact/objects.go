@@ -1,7 +1,6 @@
 package appartifact
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -35,6 +35,11 @@ const (
 type ObjectStore struct {
 	client *s3.Client
 	bucket string
+	// Hosted APIs and placement controllers attach the shared durable quota ledger.
+	quota          ObjectQuota
+	quotaScope     string
+	quotaProbeOnce sync.Once
+	quotaProbeErr  error
 }
 
 func NewObjectStore(client *s3.Client, bucket string) (*ObjectStore, error) {
@@ -69,6 +74,8 @@ type objectReceipt struct {
 	// Layout "blobs" means each file's parts live in the organization's content-addressed blobs
 	// (placement copies, ADR-112); the keys derive from the file's SHA-256, never from the receipt.
 	Layout string `json:"layout,omitempty"`
+	// Keys is an internal snapshot for in-progress upload promotion, never trusted from a receipt.
+	Keys map[string]string `json:"-"`
 }
 
 // partKey is the object key of one part of the i-th canonical file.
@@ -77,7 +84,11 @@ func (r objectReceipt) partKey(i int, file appspec.ArtifactFile, part int) strin
 		org := strings.Split(r.Prefix, "/")[1]
 		return blobPartKey(org, file.SHA256, part)
 	}
-	return objectChunkKey(r.Prefix, i, part)
+	canonical := objectChunkKey(r.Prefix, i, part)
+	if key := r.Keys[canonical]; key != "" {
+		return key
+	}
+	return canonical
 }
 
 // Complete verifies a stable version of every file, then conditionally publishes their receipt.
@@ -105,7 +116,7 @@ func (s *ObjectStore) Complete(ctx context.Context, org, app string, manifest ap
 
 func (s *ObjectStore) publishReceipt(ctx context.Context, receipt objectReceipt, manifest appspec.ArtifactManifest) error {
 	if receipt.PublishedAt.IsZero() {
-		receipt.PublishedAt = time.Now().UTC()
+		receipt.PublishedAt = time.Now().UTC().Truncate(time.Second)
 	}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
@@ -114,16 +125,9 @@ func (s *ObjectStore) publishReceipt(ctx context.Context, receipt objectReceipt,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	obj, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket), Key: aws.String(receipt.Prefix + "complete.json"), Body: bytes.NewReader(raw),
-		ContentLength: aws.Int64(int64(len(raw))), ContentType: aws.String("application/json"),
-		IfNoneMatch: aws.String("*"),
-	})
+	_, err = s.putOnce(ctx, receipt.Prefix+"complete.json", raw, maxObjectReceipt)
 	if err == nil {
-		if immutableVersion(aws.ToString(obj.VersionId)) {
-			return nil
-		}
-		return errors.New("artifact receipt has no immutable version")
+		return nil
 	}
 	if _, readErr := s.readReceipt(ctx, receipt.Prefix, manifest); readErr == nil {
 		return nil
@@ -132,7 +136,7 @@ func (s *ObjectStore) publishReceipt(ctx context.Context, receipt objectReceipt,
 }
 
 func (s *ObjectStore) verifyObject(ctx context.Context, key string, file appspec.ArtifactFile) (string, error) {
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
 	if err != nil {
 		return "", objectError(err)
 	}
@@ -156,7 +160,7 @@ func immutableVersion(version string) bool {
 
 func (s *ObjectStore) readReceipt(ctx context.Context, prefix string, manifest appspec.ArtifactManifest) (objectReceipt, error) {
 	var receipt objectReceipt
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(prefix + "complete.json")})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(prefix + "complete.json")})
 	if err != nil {
 		return receipt, objectError(err)
 	}
@@ -256,6 +260,11 @@ func (s *ObjectStore) signDownload(ctx context.Context, signer *s3.PresignClient
 	if ttl < time.Second {
 		return ObjectGrant{}, errors.New("artifact preparation grant deadline expired")
 	}
+	physical, err := s.physicalKey(ctx, key)
+	if err != nil {
+		return ObjectGrant{}, err
+	}
+	key = physical
 	req, err := signer.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: &s.bucket, Key: &key, VersionId: &version,
 	}, func(o *s3.PresignOptions) { o.Expires = ttl })

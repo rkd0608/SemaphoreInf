@@ -30,6 +30,13 @@ func (s *Server) EnablePlacementArtifactStores(stores map[string]*appartifact.Ob
 		if name == "" || store == nil || store == s.objects {
 			return errors.New("appapi: invalid placement artifact store")
 		}
+		q, ok := s.store.(appartifact.ObjectQuota)
+		if !ok {
+			return errors.New("appapi: placement artifacts require durable storage quotas")
+		}
+		if err := store.UseQuota(q); err != nil {
+			return err
+		}
 		copied[name] = store
 	}
 	s.placementObjects = copied

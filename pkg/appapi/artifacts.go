@@ -28,6 +28,13 @@ func (s *Server) EnableHostedArtifactUploads(store *appartifact.ObjectStore) err
 	if _, ok := s.store.(artifactPreparationStore); !ok {
 		return errors.New("appapi: object artifact uploads require a preparation job store")
 	}
+	q, ok := s.store.(appartifact.ObjectQuota)
+	if !ok {
+		return errors.New("appapi: hosted artifacts require durable physical storage quotas")
+	}
+	if err := store.UseQuota(q); err != nil {
+		return err
+	}
 	s.objects = store
 	return nil
 }
@@ -172,6 +179,10 @@ func (s *Server) artifactReply(w http.ResponseWriter, status appartifact.UploadS
 		reply(w, http.StatusOK, status, "")
 	case errors.Is(err, appartifact.ErrUploadNotFound):
 		reply(w, http.StatusNotFound, nil, err.Error())
+	case errors.Is(err, appartifact.ErrStorageQuota):
+		reply(w, http.StatusTooManyRequests, nil, appartifact.ErrStorageQuota.Error())
+	case errors.Is(err, appartifact.ErrStorageInventory):
+		reply(w, http.StatusServiceUnavailable, nil, appartifact.ErrStorageInventory.Error())
 	case errors.Is(err, appartifact.ErrUploadConflict):
 		reply(w, http.StatusConflict, nil, appartifact.ErrUploadConflict.Error())
 	case errors.Is(err, appartifact.ErrUploadBusy):

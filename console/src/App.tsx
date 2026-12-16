@@ -4,6 +4,7 @@ import { ApiError } from "./api/client";
 import { useIdentity, useOrgs } from "./api/hooks";
 import { Shell } from "./components/Shell";
 import { Skeleton } from "./components/ui";
+import { ModelFeatureGate } from "./components/ModelFeatureGate";
 import { AppDeployments } from "./pages/app/AppDeployments";
 import { AppSessions } from "./pages/app/AppSessions";
 import { AppWorkers } from "./pages/app/AppWorkers";
@@ -108,10 +109,12 @@ export function App() {
           <Route path="test" element={<AppTest />} />
           <Route path="settings" element={<Navigate to="../logs" replace />} />
         </Route>
-        <Route path="models" element={<Models />} />
-        <Route path="models/:model" element={<ModelDetail />} />
+        <Route element={<ModelFeatureGate />}>
+          <Route path="models" element={<Models />} />
+          <Route path="models/:model" element={<ModelDetail />} />
+          <Route path="billing" element={<Billing />} />
+        </Route>
         <Route path="usage" element={<Usage />} />
-        <Route path="billing" element={<Billing />} />
         <Route path="team" element={<Team />} />
         <Route path="keys" element={<Keys />} />
         <Route path="audit" element={<Audit />} />

@@ -343,6 +343,11 @@ func (api artifactClient) putChunk(ctx context.Context, path string, chunk []byt
 			return errors.New("object upload failed; rerun upload to resume")
 		}
 		defer func() { _ = resp.Body.Close() }()
+		// A conditional replay may already exist; completion independently verifies
+		// its exact bytes before publishing anything.
+		if resp.StatusCode == http.StatusPreconditionFailed && grant.Headers.Get("If-None-Match") == "*" {
+			return nil
+		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("object upload returned HTTP %d", resp.StatusCode)
 		}

@@ -21,7 +21,7 @@ import (
 
 func allAppMigrations(t *testing.T) []string {
 	t.Helper()
-	paths, err := filepath.Glob("../../infra/migrations/00*.sql")
+	paths, err := filepath.Glob("../../infra/migrations/[0-9][0-9][0-9][0-9]_*.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

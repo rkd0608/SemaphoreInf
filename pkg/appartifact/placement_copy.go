@@ -1,10 +1,8 @@
 package appartifact
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"hash"
@@ -228,7 +226,7 @@ func (s *ObjectStore) copyWholeObject(ctx context.Context, key, version string, 
 }
 
 func (s *ObjectStore) openVersion(ctx context.Context, key, version string, size int64) (io.ReadCloser, error) {
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key), VersionId: aws.String(version)})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key), VersionId: aws.String(version)})
 	if err != nil {
 		return nil, objectError(err)
 	}
@@ -299,25 +297,12 @@ func (s *ObjectStore) putPart(ctx context.Context, key string, data []byte, sum 
 
 // uploadPart writes one part with its SHA-256 checksum, so the store refuses altered bytes.
 func (s *ObjectStore) uploadPart(ctx context.Context, key string, data []byte) (string, error) {
-	digest := sha256.Sum256(data)
-	checksum := base64.StdEncoding.EncodeToString(digest[:])
-	out, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket), Key: aws.String(key), Body: bytes.NewReader(data),
-		ContentLength: aws.Int64(int64(len(data))), ChecksumSHA256: aws.String(checksum),
-	})
-	if err != nil {
-		return "", err
-	}
-	version := aws.ToString(out.VersionId)
-	if !immutableVersion(version) {
-		return "", errors.New("placement store has no immutable object version")
-	}
-	return version, nil
+	return s.putOnce(ctx, key, data, int64(len(data)))
 }
 
 // DeleteBundle removes every object version of one copied bundle (a placement copy being cleaned
 // up). The completion receipt goes first, so an interrupted delete never leaves a bundle that
-// still looks complete. Deleting a missing bundle is a no-op.
+// still looks complete. Quota-enabled stores retain zero-byte fences at retired physical keys.
 func (s *ObjectStore) DeleteBundle(ctx context.Context, prefix string) error {
 	// Only an exact release bundle prefix, rebuilt from its validated parts, can be deleted.
 	parts := strings.Split(strings.TrimSuffix(prefix, "/"), "/")
@@ -326,6 +311,10 @@ func (s *ObjectStore) DeleteBundle(ctx context.Context, prefix string) error {
 	}
 	if want, err := objectPrefix(parts[1], parts[2], parts[3]); err != nil || want != prefix {
 		return errors.New("artifacts: not a release bundle prefix")
+	}
+	if s.quota != nil {
+		_, err := s.deleteWithQuota(ctx, prefix)
+		return err
 	}
 	receipt := prefix + "complete.json"
 	if err := s.deleteVersions(ctx, receipt); err != nil {

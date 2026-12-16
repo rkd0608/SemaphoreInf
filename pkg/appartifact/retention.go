@@ -40,6 +40,11 @@ func (s *ObjectStore) CleanRedundantUploadChunks(ctx context.Context, retention 
 	for _, object := range page.Contents {
 		report.ScannedKeys++
 		key := aws.ToString(object.Key)
+		if s.quota != nil {
+			if i := strings.Index(key, "/_writes/"); i >= 0 {
+				key = key[:i]
+			}
+		}
 		parts := strings.Split(key, "/")
 		if len(parts) != 5 || parts[0] != "release-artifacts" || parts[4] != "complete.json" {
 			continue
@@ -56,6 +61,9 @@ func (s *ObjectStore) CleanRedundantUploadChunks(ctx context.Context, retention 
 			return report, err
 		}
 		receipt, err := s.readReceipt(ctx, prefix, manifest)
+		if errors.Is(err, ErrUploadNotFound) {
+			continue
+		}
 		if err != nil {
 			return report, err
 		}
@@ -73,8 +81,14 @@ func (s *ObjectStore) CleanRedundantUploadChunks(ctx context.Context, retention 
 				return report, errors.New("artifacts: completion receipt differs from canonical blob versions")
 			}
 		}
-		removed, err := s.deleteVersionsCount(ctx, prefix+"chunks/")
+		removed, err := s.deleteWithQuota(ctx, prefix+"chunks/")
 		report.DeletedChunkVersions += removed
+		if err == nil {
+			attempts, attemptErr := s.deleteWithQuota(ctx, prefix+"upload-attempts/")
+			report.DeletedChunkVersions += attempts
+			removed += attempts
+			err = attemptErr
+		}
 		if err != nil {
 			return report, err
 		}

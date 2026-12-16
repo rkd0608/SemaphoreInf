@@ -2,6 +2,7 @@
 // card top-ups and the monthly limit, and the playground's streamed speech request.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { collectPages } from "./pages";
 import { seg } from "./client";
 import { client } from "./runtime";
 import * as s from "./schemas";
@@ -22,7 +23,7 @@ export const useCharges = (org: string) =>
   useQuery({
     queryKey: ["charges", org],
     refetchInterval: BILLING_MS,
-    queryFn: ({ signal }) => client.get(`${base(org)}/billing/charges`, s.billingCharges, signal),
+    queryFn: async ({ signal }) => ({charges:await collectPages(client,`${base(org)}/billing/charges`,s.billingCharges,p=>p.charges,p=>p.next_cursor,signal)}),
   });
 
 /** Starts a card top-up. The caller sends the browser to the returned Stripe Checkout page. */

@@ -464,6 +464,11 @@ export const billingCharge = z.object({
   status: z.string(),
 });
 export type BillingCharge = z.infer<typeof billingCharge>;
-export const billingCharges = z.object({ charges: list(billingCharge) });
+export const billingCharges = z.object({ charges: list(billingCharge), next_cursor: z.string().optional() });
 
 export const checkoutSession = z.object({ url: z.string().min(1) });
+
+export const capabilities = z.object({ model_apis: z.boolean() });
+
+export const organizationsPage = z.object({ organizations, next_cursor: z.string().optional() });
+export const membersPage = z.object({ members, next_cursor: z.string().optional() });

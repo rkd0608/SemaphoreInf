@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5" //nolint:depguard // integration tests inspect durable directory rows directly
 
@@ -92,7 +91,11 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 	put(grant(0, int64(len(first)), tail, writer.Token, 200), wrong, 400)
 	put(grant(0, int64(len(first)), tail, writer.Token, 200), tail[:len(tail)-1], 403)
 	stale := grant(0, int64(len(first)), wrong, writer.Token, 200)
-	put(stale, wrong, 200)
+	staleReply := http.StatusPreconditionFailed
+	if os.Getenv("SEMA_TEST_APP_BINARY") != "" {
+		staleReply = http.StatusOK
+	} // exact fixture version above was removed, but stays reserved
+	put(stale, wrong, staleReply)
 	put(grant(1, 0, nil, writer.Token, 200), nil, 200)
 	request(http.MethodPost, artifact+"/complete", writer.Token, nil, nil, 409)
 	if binary := os.Getenv("SEMA_TEST_APP_BINARY"); binary != "" {
@@ -115,7 +118,19 @@ func TestPgHostedArtifactUploadOnMinIO(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: bucket, Key: aws.String(prefix + "chunks/0/1")}); err != nil {
+		// Resolve the selected physical attempt. Delete its exact fixture version
+		// (not a delete marker), leaving the durable reservation charged so the
+		// old grant can still safely deliver that one payload later.
+		keys, err := store.ArtifactUploadKeys(ctx, s.objects.StorageScope(), org.ID, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := keys[prefix+"chunks/0/1"]
+		head, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: bucket, Key: &key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: bucket, Key: &key, VersionId: head.VersionId}); err != nil {
 			t.Fatal(err)
 		}
 		weights := write("weights", payload)

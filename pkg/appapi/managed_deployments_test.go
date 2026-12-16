@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -28,7 +29,7 @@ func TestPgManagedDeploymentLifecycle(t *testing.T) {
 		db+"0017_app_session_grants.sql", db+"0023_app_session_duration_policy.sql", db+"0024_app_revision_image_identity.sql",
 		db+"0025_local_startup_reports.sql", db+"0042_org_queue_limits.sql", db+"0074_org_app_delete.sql",
 		db+"0075_service_key_creator.sql", db+"0076_org_registry_limit.sql", db+"0077_app_incarnations.sql",
-		db+"0082_managed_deployments.sql"); err != nil {
+		db+"0082_managed_deployments.sql", db+"0099_managed_preparation_outcomes.sql"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
@@ -320,6 +321,24 @@ func TestPgManagedDeploymentLifecycle(t *testing.T) {
 	}
 	reconcile()
 	get(revoked, "failed", "actor_scope_changed")
+	failedPreparation, _, _ := submit(operations, "failed-preparation", 3, http.StatusAccepted)
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, "UPDATE app_managed_deployments SET preparation_attempts=3,preparation_reason='preparation_digest' WHERE operation_id=$1", failedPreparation.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close(ctx)
+	reconcile()
+	failure := get(failedPreparation, "failed", "preparation_digest")
+	if failure.PreparationAttempts != 3 || failure.PreparationReason != "preparation_digest" {
+		t.Fatal("preparation failure lost", failure)
+	}
+	current, err = store.OrgApp(ctx, owner, org.ID, spec.Name)
+	if err != nil || current.ActiveRevision != initial.RevisionID || current.DesiredRevision != initial.RevisionID {
+		t.Fatal("preparation failure did not preserve serving revision", current, err)
+	}
 	updated, _, _ := submit(operations, "updated", 4, http.StatusAccepted)
 	ready("updated")
 	reconcile()

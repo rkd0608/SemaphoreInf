@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-16 ET",
+  "scope": "Local tagged quota ledger prerequisite only; no active object quota, cloud or deployment proof",
+  "writer": "01a27e1d-7838-7362-8f8d-29316075069f",
+  "checks": [
+    {
+      "args": [
+        "/opt/homebrew/opt/postgresql@17/bin/initdb",
+        "-D",
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/pg",
+        "-A",
+        "trust",
+        "--no-locale"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/0.log"
+    },
+    {
+      "args": [
+        "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+        "-D",
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/pg",
+        "-l",
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/postgres.log",
+        "-o",
+        "-h '' -k /var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd -p 55449",
+        "-w",
+        "start"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/1.log"
+    },
+    {
+      "args": [
+        "go",
+        "test",
+        "-race",
+        "-tags=wip_storage_quota",
+        "./pkg/appartifact",
+        "./pkg/directory/appdir",
+        "-run",
+        "TestQuota|TestPgArtifactStorage",
+        "-count=1",
+        "-v"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/2.log"
+    },
+    {
+      "args": [
+        "go",
+        "vet",
+        "-tags=wip_storage_quota",
+        "./pkg/appartifact",
+        "./pkg/directory/appdir"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/3.log"
+    },
+    {
+      "args": [
+        "go",
+        "test",
+        "./pkg/appartifact",
+        "./pkg/directory/appdir",
+        "-run",
+        "^$"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/4.log"
+    },
+    {
+      "args": [
+        "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+        "-D",
+        "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/pg",
+        "-m",
+        "immediate",
+        "-w",
+        "stop"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/5.log"
+    },
+    {
+      "args": [
+        "python3",
+        "tools/agent_harness.py",
+        "settle-local",
+        "--job",
+        "sema-quota-otzlayqd",
+        "--session",
+        "01a27e1d-7838-7362-8f8d-29316075069f"
+      ],
+      "code": 0,
+      "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/6.log"
+    }
+  ],
+  "boundary_check": {
+    "command": "go test -race -tags=wip_storage_quota ./pkg/directory/appdir -run ^TestArtifactStorageReservationValidation$ -count=1 -v",
+    "exit_code": 0,
+    "log": "/tmp/sema-quota-boundaries-20261216.log"
+  },
+  "sources": {
+    "pkg/appartifact/objects.go": "eb4936ba8ef0eda788bece7896883424b5f7f096b5ee2727cbbf53903b50f6c1",
+    "pkg/appartifact/quota.go": "77382a964a820c11214ca9c7e97896fe4b9d4829c7fb247b18443979563df473",
+    "pkg/appartifact/quota_contract.go": "c633e6d04c491a72809bdb34ef3c5749941410f944ed5af59c8ee917385e4349",
+    "pkg/appartifact/quota_test.go": "4bd189bc26e22077ccdf7d10b83af4d230691f6a70831c64ebc2048db704ee2b",
+    "pkg/directory/appdir/artifact_storage.go": "ed61a5d98b4f851121548b58b481037962a7cfc9f0e2bbc9282820a753575fb5",
+    "pkg/directory/appdir/artifact_storage_test.go": "6341c2fc602297abd141a56d987f00e3cd7cd8d16e7c8a349cdd842dcbf1bdd8",
+    "infra/migrations/wip/0098_artifact_storage_quota.sql": "df5e03527a0adc63e089197ec4beff6f88d4e06af5b4bfcd81adec05f1cafe7d",
+    "docs/verification/artifact-quota-ledger-20261216.md": "62ebd4d6f4187d6158ceca7a04073c8dafb8fb828e8653b58c383b0f850c3b30"
+  },
+  "logs": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/0.log": "22b3b0dabfce02bb505fcff47f5820b2c0dc1403fcc04569eb8b91f4c1ed064a",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/1.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/2.log": "b10bfc1b4d48fe6f51426e51c40457e932539c8373c6c6de1dc1d07ca086310c",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/3.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/4.log": "6799453c777c6f2334291c5f7fdbc27927316eb1c6bf95264a4b2e83aabe48d9",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/5.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-otzlayqd/6.log": "17780f9a23d75977981069a7dddeba5b05f2995094b9f3ec0512136e7fff849a",
+    "/tmp/sema-quota-boundaries-20261216.log": "a487bd2aec95d4cd839e7e90834da88ac54cfb85d5cba163e3f8c39703918256"
+  },
+  "cleanup": "PostgreSQL stopped (pg_ctl status exit 3); test children exited; all local harness jobs settled",
+  "activation": "Build tags and WIP migration remain; write-once object integration, inventory reconciliation and in-flight upload/deletion fencing pending"
+}

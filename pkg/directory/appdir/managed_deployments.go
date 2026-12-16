@@ -23,27 +23,30 @@ var (
 const managedDeployDeadline = 2 * time.Minute
 
 type OrgManagedDeployment struct {
-	ID                    string    `json:"id"`
-	App                   string    `json:"app"`
-	AppID                 string    `json:"app_id"`
-	RevisionID            string    `json:"revision_id"`
-	RolloutID             string    `json:"rollout_id,omitempty"`
-	State                 string    `json:"state"`
-	Reason                string    `json:"reason,omitempty"`
-	Committed             bool      `json:"committed"`
-	SessionPath           string    `json:"session_path,omitempty"`
-	SourceSHA256          string    `json:"source_sha256,omitempty"`
-	BuildJobID            string    `json:"build_job_id,omitempty"`
-	BuildConfigSHA256     string    `json:"build_config_sha256,omitempty"`
-	BuildState            string    `json:"build_state,omitempty"`
-	BuildAttemptID        string    `json:"build_attempt_id,omitempty"`
-	BuildCleanupConfirmed bool      `json:"build_cleanup_confirmed"`
-	Image                 string    `json:"published_image,omitempty"`
-	ArtifactID            string    `json:"artifact_id,omitempty"`
-	ArtifactsPrepared     bool      `json:"artifacts_prepared"`
-	CreatedAt             time.Time `json:"created_at"`
-	UpdatedAt             time.Time `json:"updated_at"`
-	Deadline              time.Time `json:"deadline"`
+	ID                    string     `json:"id"`
+	App                   string     `json:"app"`
+	AppID                 string     `json:"app_id"`
+	RevisionID            string     `json:"revision_id"`
+	RolloutID             string     `json:"rollout_id,omitempty"`
+	State                 string     `json:"state"`
+	Reason                string     `json:"reason,omitempty"`
+	Committed             bool       `json:"committed"`
+	SessionPath           string     `json:"session_path,omitempty"`
+	SourceSHA256          string     `json:"source_sha256,omitempty"`
+	BuildJobID            string     `json:"build_job_id,omitempty"`
+	BuildConfigSHA256     string     `json:"build_config_sha256,omitempty"`
+	BuildState            string     `json:"build_state,omitempty"`
+	BuildAttemptID        string     `json:"build_attempt_id,omitempty"`
+	BuildCleanupConfirmed bool       `json:"build_cleanup_confirmed"`
+	Image                 string     `json:"published_image,omitempty"`
+	ArtifactID            string     `json:"artifact_id,omitempty"`
+	PreparationAttempts   int        `json:"preparation_attempts"`
+	PreparationReason     string     `json:"preparation_reason,omitempty"`
+	PreparationRetryAt    *time.Time `json:"preparation_retry_at,omitempty"`
+	ArtifactsPrepared     bool       `json:"artifacts_prepared"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+	Deadline              time.Time  `json:"deadline"`
 }
 
 type managedDeployment struct {
@@ -192,6 +195,9 @@ func (s *Store) ManagedDeployment(ctx context.Context, token, org, app, id strin
 			return err
 		}
 		if err := scopeManagedDeployment(ctx, tx, org, actor, op); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT preparation_attempts,preparation_reason,preparation_retry_at FROM app_managed_deployments WHERE operation_id=$1`, op.ID).Scan(&op.PreparationAttempts, &op.PreparationReason, &op.PreparationRetryAt); err != nil {
 			return err
 		}
 		var sourceInstalled bool
@@ -458,6 +464,11 @@ func reconcileManagedRelease(ctx context.Context, tx pgx.Tx, org, app string, ar
 	if op.RolloutID != "" {
 		expectedActive = op.baseline
 	}
+	var preparationFailure string
+	if err := tx.QueryRow(ctx, `SELECT CASE WHEN (preparation_attempts>=3 OR deadline<=clock_timestamp()) AND COALESCE(preparation_lease_until,'-infinity')<=clock_timestamp()
+ THEN COALESCE(NULLIF(preparation_reason,''),'preparation_interrupted') ELSE '' END FROM app_managed_deployments WHERE operation_id=$1`, op.ID).Scan(&preparationFailure); err != nil {
+		return err
+	}
 	reason := ""
 	switch {
 	case archived || deleting || current.AppID != op.AppID || current.State != "active":
@@ -468,6 +479,8 @@ func reconcileManagedRelease(ctx context.Context, tx pgx.Tx, org, app string, ar
 		reason = "startup_failed"
 	case child.State == "superseded" || current.DesiredRevision != op.RevisionID || current.ActiveRevision != expectedActive:
 		reason = "rollout_superseded"
+	case preparationFailure != "":
+		reason = preparationFailure
 	case op.expired:
 		reason = "readiness_deadline"
 	}

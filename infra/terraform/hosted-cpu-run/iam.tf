@@ -145,6 +145,11 @@ data "aws_iam_policy_document" "control" {
     actions   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:ListBucket", "s3:ListBucketVersions", "s3:GetBucketVersioning"]
     resources = [aws_s3_bucket.artifacts.arn, "${aws_s3_bucket.artifacts.arn}/*"]
   }
+  statement {
+    sid       = "ArtifactQuotaVersionCleanup"
+    actions   = ["s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.artifacts.arn}/release-artifacts/*", "${aws_s3_bucket.artifacts.arn}/quota-probes/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "control" {

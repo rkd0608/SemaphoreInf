@@ -22,12 +22,14 @@ type BuildWork struct {
 type ManagedBuildPreparation struct {
 	OperationID, Organization, App, Revision string
 	Deadline                                 time.Time
+	Attempt                                  int
 }
 
 func (s *Store) PendingManagedBuildPreparations(ctx context.Context) ([]ManagedBuildPreparation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT o.operation_id,o.org_id,o.app,o.revision_id,o.deadline
 FROM app_managed_deployments o JOIN app_build_sources s USING(operation_id)
 WHERE o.state='running' AND o.revision_id<>'' AND o.deadline>clock_timestamp()
+AND o.preparation_attempts<3 AND COALESCE(o.preparation_retry_at,'-infinity')<=clock_timestamp() AND COALESCE(o.preparation_lease_until,'-infinity')<=clock_timestamp()
 AND s.hosted AND s.spec->'artifacts' IS NOT NULL AND s.spec->'artifacts'<>'null'::jsonb
 AND NOT EXISTS(SELECT 1 FROM app_org_artifact_preparation p WHERE p.org_id=o.org_id AND p.app=o.app AND p.revision_id=o.revision_id AND p.prepared_at IS NOT NULL)
 ORDER BY o.created_at LIMIT 32`)
@@ -172,4 +174,34 @@ func (s *Store) FailBuildJob(ctx context.Context, id string, fence int64, lease 
 		}
 		return nil
 	})
+}
+
+// ClaimManagedBuildPreparation fences concurrent API instances and interrupted attempts.
+// A lease is bounded to twenty minutes; a restarted process cannot adopt its scratch or token.
+func (s *Store) ClaimManagedBuildPreparation(ctx context.Context, w ManagedBuildPreparation) (ManagedBuildPreparation, error) {
+	err := s.pool.QueryRow(ctx, `UPDATE app_managed_deployments SET preparation_attempts=preparation_attempts+1,
+ preparation_reason='',preparation_retry_at=NULL,preparation_lease_until=LEAST(deadline,clock_timestamp()+interval '20 minutes')
+ WHERE operation_id=$1 AND state='running' AND deadline>clock_timestamp() AND preparation_attempts<3
+ AND COALESCE(preparation_retry_at,'-infinity')<=clock_timestamp() AND COALESCE(preparation_lease_until,'-infinity')<=clock_timestamp()
+ RETURNING preparation_attempts,preparation_lease_until`, w.OperationID).Scan(&w.Attempt, &w.Deadline)
+	return w, err
+}
+func (s *Store) FinishManagedBuildPreparation(ctx context.Context, w ManagedBuildPreparation, reason string, retry bool) error {
+	switch reason {
+	case "", "preparation_authority", "preparation_input", "preparation_grants", "preparation_scratch", "preparation_space", "preparation_download", "preparation_digest", "preparation_completion", "preparation_interrupted":
+	default:
+		return ErrInvalid
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE app_managed_deployments SET preparation_reason=$3,
+ preparation_attempts=CASE WHEN $3<>'' AND NOT $4 THEN 3 ELSE preparation_attempts END,
+ preparation_retry_at=CASE WHEN $3<>'' AND $4 THEN clock_timestamp()+make_interval(secs=>preparation_attempts*30) ELSE NULL END,
+ preparation_lease_until=NULL,updated_at=clock_timestamp()
+ WHERE operation_id=$1 AND state='running' AND preparation_attempts=$2 AND preparation_lease_until IS NOT NULL`, w.OperationID, w.Attempt, reason, retry)
+	return err
+}
+
+func (s *Store) ManagedBuildPreparationActive(ctx context.Context, id string) (bool, error) {
+	var active bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_managed_deployments WHERE operation_id=$1 AND state='running' AND deadline>clock_timestamp() AND preparation_lease_until>clock_timestamp())`, id).Scan(&active)
+	return active, err
 }

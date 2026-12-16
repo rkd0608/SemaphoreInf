@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS app_artifact_storage_accounts (
  org_id TEXT PRIMARY KEY REFERENCES app_organizations(org_id),
  max_bytes BIGINT NOT NULL DEFAULT 107374182400 CHECK(max_bytes>0 AND max_bytes<=1125899906842624),
  used_bytes BIGINT NOT NULL DEFAULT 0 CHECK(used_bytes>=0),
+ inventory_epoch BIGINT NOT NULL DEFAULT 0,
  inventory_ready BOOLEAN NOT NULL DEFAULT true
 );
 CREATE TABLE IF NOT EXISTS app_artifact_storage_objects (
@@ -12,7 +13,17 @@ CREATE TABLE IF NOT EXISTS app_artifact_storage_objects (
  object_key TEXT NOT NULL,
  bytes BIGINT NOT NULL CHECK(bytes>=0),
  write_until TIMESTAMPTZ NOT NULL,
+ external_write BOOLEAN NOT NULL DEFAULT false,
+ retired BOOLEAN NOT NULL DEFAULT false,
  PRIMARY KEY(org_id,store_scope,object_key)
+);
+CREATE TABLE IF NOT EXISTS app_artifact_storage_keys (
+ org_id TEXT NOT NULL,
+ store_scope TEXT NOT NULL,
+ canonical_key TEXT NOT NULL,
+ object_key TEXT NOT NULL,
+ PRIMARY KEY(org_id,store_scope,canonical_key),
+ FOREIGN KEY(org_id,store_scope,object_key) REFERENCES app_artifact_storage_objects(org_id,store_scope,object_key)
 );
 CREATE TABLE IF NOT EXISTS app_artifact_storage_uploads (
  org_id TEXT NOT NULL,
@@ -21,6 +32,13 @@ CREATE TABLE IF NOT EXISTS app_artifact_storage_uploads (
  object_key TEXT NOT NULL,
  PRIMARY KEY(org_id,store_scope,canonical_key),
  FOREIGN KEY(org_id,store_scope,object_key) REFERENCES app_artifact_storage_objects(org_id,store_scope,object_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS app_artifact_storage_deletions (
+ org_id TEXT NOT NULL REFERENCES app_artifact_storage_accounts(org_id),
+ store_scope TEXT NOT NULL,
+ prefix TEXT NOT NULL,
+ operation_id TEXT NOT NULL,
+ PRIMARY KEY(org_id,store_scope,prefix)
 );
 CREATE TABLE IF NOT EXISTS app_artifact_storage_initializations (
  name TEXT PRIMARY KEY

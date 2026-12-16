@@ -16,6 +16,7 @@
 
 import {
   AgentConnection,
+  validateGrantTransport,
   type AudioTrack,
   type ConnectOptions,
   negotiate,
@@ -135,6 +136,7 @@ export function signalUrl(agentUrl: string): string {
  * ```
  */
 export async function connectAgentWebRtc(url: string, opts: WebRtcConnectOptions = {}): Promise<WebRtcConnection> {
+ validateGrantTransport(url,opts.grant);
   return await attachWebRtc(
     {
       url: signalUrl(url),

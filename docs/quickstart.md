@@ -1,18 +1,18 @@
 # Quickstart: from nothing to a live realtime app
 
-Semaphore runs your realtime model — voice, video, a world model, anything that serves sessions —
+Semafore runs your realtime model — voice, video, a world model, anything that serves sessions —
 from a container and one JSON file. Each client session gets its own slot on a worker, your
 server can be restarted cleanly between sessions, and you are metered in session-minutes.
 
 You never tell us what engine or architecture is inside. If your container serves WebSocket
 sessions, WebRTC, or streaming HTTP on a port, it can run here.
 
-This guide takes about ten minutes for the CPU echo app.
+This guide uses the CPU echo app. Hosted access and capacity must be arranged for your pilot.
 
 ## 1. Install
 
 ```bash
-curl -fsSL https://<download-origin>/install | bash
+curl -fsSL https://get.semafore.app/install | bash
 ```
 
 The script downloads the `sema-app` build for your Mac or Linux machine, checks it against the
@@ -25,13 +25,28 @@ Check your setup at any time:
 sema-app doctor
 ```
 
+This is an assisted pilot. Obtain pilot access for your sign-in identity before
+continuing; successful installation alone does not grant hosted access. App names
+are currently globally reserved (ADR-121); choose a unique name. Organization-qualified
+name migration remains separate.
+
+### Pilot behavior and limits
+
+| Operation | Supported behavior |
+|---|---|
+| Graceful worker retirement | Stops new admission and waits for existing sessions to end. |
+| Worker crash or network loss | Can interrupt sessions. Clients must handle disconnects and reconnect; transparent recovery is not promised. |
+| Startup from zero | Depends on the image, weights and available capacity. Arrange warm capacity when your timeout requires it. |
+| Availability and pricing | No contractual pilot availability or startup SLO is offered here. Confirm the capacity policy and pricing with the pilot operator; marketing rates are examples. |
+| Models and prepaid billing | Available only when enabled by the deployment operator. Real engine and payment qualification is separate from ordinary app deployment. |
+
 ## 2. Sign in
 
 ```bash
 sema-app auth login
 ```
 
-Your browser opens Semaphore's console. Confirm the code shown in your terminal. The CLI
+Your browser opens Semafore's console. Confirm the code shown in your terminal. The CLI
 remembers your organization, so later commands need no `--org`.
 
 If this is your first sign-in, you have no organization yet. Create one; the CLI remembers it:
@@ -58,7 +73,7 @@ sema-app init my-app
 cd my-app
 ```
 
-This writes a small WebSocket echo app: `server.py`, a `Dockerfile`, `app.json` (what Semaphore
+This writes a small WebSocket echo app: `server.py`, a `Dockerfile`, `app.json` (what Semafore
 needs to know about it), and a test client. `app.json` is your project file: inside this
 directory, commands know which app you mean.
 
@@ -90,7 +105,7 @@ sema-app deploy
 
 `deploy` does four things:
 
-1. It builds your image and pushes it to Semaphore. You don't need your own registry.
+1. It builds your image and pushes it to Semafore. You don't need your own registry.
 2. It pins the exact image digest (and, for apps with weights, every weight file's checksum)
    in `app.json`.
 3. It uploads weights from `./weights`, if your app has any. Files already uploaded are not sent
@@ -117,7 +132,7 @@ and path with your real pinned release and manifest path):
 
 Then run `sema-app deploy` again from the project directory.
 
-Semaphore imports and verifies the files near storage instead of uploading them from your
+Semafore imports and verifies the files near storage instead of uploading them from your
 computer. It waits for the import to succeed before deploying. No local `weights` directory
 is needed for this path. Remove the source file to return to local/private uploads; an
 explicit `--weights` argument cannot be combined with it.
@@ -229,7 +244,7 @@ sema-app session grant --output json
 - **HTTP streaming:** send your request to `https://<gateway>/v1/apps/<app>/stream/<your path>`
   with the same header. Your server receives the request on its own path. We never parse the
   body or the response.
-- The response header `X-Semaphore-Session-ID` names the session. Bytes flow both ways
+- The response header `X-Semafore-Session-ID` names the session. Bytes flow both ways
   untouched: we never read or change your protocol.
 
 The [reference clients](../apps/clients/README.md) show a WebSocket exchange and how to admit a

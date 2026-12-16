@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from "react-router";
-import { signOut, useApps, useIdentity } from "../api/hooks";
+import { signOut, useApps, useIdentity, useCapabilities } from "../api/hooks";
 import { isDemo } from "../api/runtime";
 import type { Organization } from "../api/schemas";
 import { can } from "../lib/permissions";
 import { useTheme } from "../lib/theme";
+import { errorText } from "./ui";
 import { BrandMark, Icon, type IconName } from "./Icon";
 
 export interface OrgContext {
@@ -103,6 +104,21 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
       {item.tag !== undefined && <span className="nav-tag">{item.tag}</span>}
     </NavLink>
   );
+  const capabilities = useCapabilities(org.id);
+  const [logoutError, setLogoutError] = useState<string>();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const logout = async () => {
+    setLogoutError(undefined);
+    setLoggingOut(true);
+    try {
+      await signOut();
+      window.location.assign("/");
+    } catch (error) {
+      setLogoutError(errorText(error));
+    } finally {
+      setLoggingOut(false);
+    }
+  };
   const who = identity.data?.email ?? (isDemo ? "Demo user" : "Local credential");
 
   return (
@@ -116,11 +132,12 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
         <OrgSwitcher org={org} orgs={orgs} />
         <nav className="nav">
           <div className="nav-label">Run</div>
-          {WORK.map((item) => link(item, item.to === "apps" ? apps.data?.length : undefined))}
+          {WORK.filter((item)=>item.to!=="models"||capabilities.data?.model_apis===true).map((item) => link(item, item.to === "apps" ? apps.data?.length : undefined))}
           <div className="nav-label">Manage</div>
-          {MANAGE.filter((item) => item.to === "settings" || item.to === "billing" || can(org.role, "manage")).map((item) => link(item))}
+          {MANAGE.filter((item) => (item.to!=="billing"||capabilities.data?.model_apis===true) && (item.to === "settings" || item.to === "billing" || can(org.role, "manage"))).map((item) => link(item))}
         </nav>
         <div className="sidebar-foot">
+ {logoutError && <p role="alert">Sign out failed. You are still signed in. {logoutError} Retry sign out.</p>}
           {isDemo && (
             <div className="demo-note">
               <strong>Demo data.</strong> Nothing here is real, and changes reset on reload.
@@ -137,7 +154,7 @@ export function Shell({ org, orgs }: { org: Organization; orgs: readonly Organiz
               <Icon name={theme === "dark" ? "sun" : "moon"} />
             </button>
             {identity.data && !isDemo && (
-              <button className="btn btn-ghost btn-icon" type="button" aria-label="Sign out" onClick={() => void signOut().finally(() => window.location.assign("/"))}>
+              <button className="btn btn-ghost btn-icon" type="button" aria-label="Sign out" disabled={loggingOut} onClick={() => void logout()}>
                 <Icon name="out" />
               </button>
             )}

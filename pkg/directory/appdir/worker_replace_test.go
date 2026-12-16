@@ -141,3 +141,78 @@ func TestPgReplaceStartsTheNewWorkerBeforeDrainingTheOld(t *testing.T) {
 		t.Fatalf("repeat reconcile: %d %v", replaced, err)
 	}
 }
+
+func TestPgReplaceRequiresNewUniqueCapacityAndScopedApp(t *testing.T) {
+	f := newPreparedFleet(t, 3)
+	f.cfg.MaxAllocations = 2
+	// Fixture specification is immutable; request two workers through a pending replace
+	// then turn that existing spare into the second target before either can finish.
+	f.scale(ScaleReport{Allocated: 1})
+	old := f.open()[f.active()][0]
+	f.ready(old, "existing-one")
+	f.exec("UPDATE app_replicas SET gateway_path_generation=generation")
+	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, "", old)
+	if err != nil || first.App != fleetApp {
+		t.Fatalf("omitted selector %+v %v", first, err)
+	}
+	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	if err != nil || again.ID != first.ID {
+		t.Fatal("explicit selector differs", again, err)
+	}
+	// Current app-scoped keys are read/session scoped. Preserve their deploy refusal.
+	scoped, err := f.s.IssueOrgAppReadKey(f.ctx, f.key, f.org, fleetApp, "replace forbidden", []string{OrgReadLogs}, 3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "", old); !errors.Is(err, ErrForbidden) {
+		t.Fatal("read key gained deploy authority", err)
+	}
+	f.scale(ScaleReport{Allocated: 1})
+	ids := f.open()[f.active()]
+	second := ids[0]
+	if second == old {
+		second = ids[1]
+	}
+	f.ready(second, "existing-two")
+	f.exec("UPDATE app_replicas SET gateway_path_generation=generation")
+	// Move the request timestamp to after both existing workers, then replace the second too.
+	f.exec("UPDATE app_worker_replacements SET requested_at=clock_timestamp() WHERE replacement_id=$1", first.ID)
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, second); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.s.ReconcileReplacements(f.ctx); err != nil || n != 0 {
+		t.Fatalf("existing capacity spent %d %v", n, err)
+	}
+	var releases int
+	f.s.pool.QueryRow(f.ctx, "SELECT count(*) FROM app_allocations WHERE release_requested_at IS NOT NULL").Scan(&releases)
+	if releases != 0 {
+		t.Fatal("premature drain")
+	}
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "foreign", old); err == nil {
+		t.Fatal("foreign app accepted")
+	}
+	f.cfg.MaxAllocations = 3
+	f.scale(ScaleReport{Allocated: 1})
+	var fresh string
+	for _, id := range f.open()[f.active()] {
+		if id != old && id != second {
+			fresh = id
+		}
+	}
+	f.ready(fresh, "fresh-replacement")
+	f.exec("UPDATE app_replicas SET gateway_path_generation=generation")
+	results := make(chan int, 2)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { n, err := f.s.ReconcileReplacements(f.ctx); results <- n; errs <- err }()
+	}
+	total := <-results + <-results
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if total != 1 {
+		t.Fatalf("one new allocation satisfied %d replacements", total)
+	}
+}

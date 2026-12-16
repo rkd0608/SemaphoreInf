@@ -53,6 +53,9 @@ func runCommand(args []string) error {
 	if args[0] == "console" {
 		return runConsole(args[1:], os.Stdout, openConsole)
 	}
+	if args[0] == "artifact-storage" {
+		return runArtifactStorage(args[1:])
+	}
 	if args[0] == "prepare-artifacts" {
 		return prepareArtifacts(args[1:])
 	}

@@ -17,6 +17,8 @@
 
 export {
   AgentConnection,
+  RECEIVE_LIMITS,
+  ReceiveOverflowError,
   AudioTrack,
   type AudioTrackOptions,
   CameraTrack,

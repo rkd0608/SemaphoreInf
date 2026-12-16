@@ -47,7 +47,7 @@ func (f *versionedS3) listVersions(w http.ResponseWriter, bucket, prefix string)
 			continue
 		}
 		for _, v := range versions {
-			b.WriteString(`<Version><Key>` + key + `</Key><VersionId>` + v.id + `</VersionId></Version>`)
+			b.WriteString(`<Version><Key>` + key + `</Key><VersionId>` + v.id + `</VersionId><Size>` + strconv.Itoa(len(v.data)) + `</Size></Version>`)
 		}
 	}
 	b.WriteString(`</ListVersionsResult>`)
@@ -68,8 +68,9 @@ func (f *versionedS3) count(prefix string) int {
 }
 
 type objectVersion struct {
-	id   string
-	data []byte
+	id       string
+	data     []byte
+	metadata map[string]string
 }
 
 var accessKeyPattern = regexp.MustCompile(`Credential=([^/]+)/`)
@@ -91,6 +92,11 @@ func (f *versionedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.keys[m[1]] = true
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
+	if r.Method == http.MethodGet && r.URL.Query().Has("versioning") {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Query().Has("versions") {
 		f.listVersions(w, name, r.URL.Query().Get("prefix"))
 		return
@@ -144,6 +150,10 @@ func (f *versionedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		want := r.URL.Query().Get("versionId")
 		for i := len(versions) - 1; i >= 0; i-- {
 			if want == "" || versions[i].id == want {
+				w.Header().Set("ETag", `"`+versions[i].id+`"`)
+				for key, value := range versions[i].metadata {
+					w.Header().Set("X-Amz-Meta-"+key, value)
+				}
 				w.Header().Set("X-Amz-Version-Id", versions[i].id)
 				w.Header().Set("Content-Length", strconv.Itoa(len(versions[i].data)))
 				if r.Method == http.MethodGet {
@@ -158,6 +168,11 @@ func (f *versionedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, err := readS3Body(r)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if match := r.Header.Get("If-Match"); match != "" && (len(f.objects[name]) == 0 || match != `"`+f.objects[name][len(f.objects[name])-1].id+`"`) {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = io.WriteString(w, `<Error><Code>PreconditionFailed</Code></Error>`)
 			return
 		}
 		if r.Header.Get("If-None-Match") == "*" && len(f.objects[name]) > 0 {
@@ -176,7 +191,13 @@ func (f *versionedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.sequence++
 		f.puts++
 		id := fmt.Sprintf("v%06d", f.sequence)
-		f.objects[name] = append(f.objects[name], objectVersion{id: id, data: body})
+		metadata := map[string]string{}
+		for key, values := range r.Header {
+			if strings.HasPrefix(strings.ToLower(key), "x-amz-meta-") {
+				metadata[strings.TrimPrefix(strings.ToLower(key), "x-amz-meta-")] = values[0]
+			}
+		}
+		f.objects[name] = append(f.objects[name], objectVersion{id: id, data: body, metadata: metadata})
 		w.Header().Set("X-Amz-Version-Id", id)
 		w.Header().Set("ETag", `"`+id+`"`)
 	default:

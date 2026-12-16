@@ -15,7 +15,7 @@ func newBuildJobFixture(t *testing.T) (*Store, []string) {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
-	for _, file := range []string{"0082_managed_deployments.sql", "0083_build_source_intents.sql", "0084_build_source_uploads.sql", "0085_build_executor_leases.sql", "0086_build_launch_intents.sql", "0088_build_vm_dispatch.sql"} {
+	for _, file := range []string{"0082_managed_deployments.sql", "0099_managed_preparation_outcomes.sql", "0083_build_source_intents.sql", "0084_build_source_uploads.sql", "0085_build_executor_leases.sql", "0086_build_launch_intents.sql", "0088_build_vm_dispatch.sql"} {
 		if err := s.Migrate(ctx, "../../../infra/migrations/"+file); err != nil {
 			t.Fatal(err)
 		}

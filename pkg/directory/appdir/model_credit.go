@@ -88,15 +88,34 @@ func (s *Store) CreditAccount(ctx context.Context, token, org string) (CreditAcc
 	return out, err
 }
 
-// CreditEntries returns the most recent credit grants and charges, newest first.
+// CreditEntries is the legacy array contract; incomplete histories require paging.
 func (s *Store) CreditEntries(ctx context.Context, token, org string) ([]CreditEntry, error) {
+	p, err := s.CreditEntriesPage(ctx, token, org, "")
+	if err == nil && p.NextCursor != "" {
+		err = ErrListRequiresPaging
+	}
+	return p.Charges, err
+}
+
+// CreditEntriesPage reauthorizes each page and orders ties by immutable entry ID.
+func (s *Store) CreditEntriesPage(ctx context.Context, token, org, cursor string) (CreditEntriesPage, error) {
 	ctx, cancel := context.WithTimeout(ctx, creditTimeout)
 	defer cancel()
-	out := []CreditEntry{}
+	out := CreditEntriesPage{Charges: []CreditEntry{}}
 	err := s.orgTx(ctx, token, org, OrgReadUsage, false, func(tx pgx.Tx, _ orgActor) error {
+		c, err := decodeListCursor(cursor, "charges", org)
+		if err != nil {
+			return err
+		}
+		var afterID int64
+		if c.After != "" {
+			if _, err := fmt.Sscanf(c.After, "cre_%d", &afterID); err != nil || afterID <= 0 || fmt.Sprintf("cre_%d", afterID) != c.After || c.At.IsZero() {
+				return ErrInvalid
+			}
+		}
 		rows, err := tx.Query(ctx, `
 SELECT entry_id, created_at, kind, status, model, actor_label, characters, audio_ms, amount_micros
-FROM app_org_credit_entries WHERE org_id=$1 ORDER BY created_at DESC, entry_id DESC LIMIT $2`, org, creditEntriesPage)
+FROM app_org_credit_entries WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,entry_id)<($3,$2)) ORDER BY created_at DESC, entry_id DESC LIMIT $4`, org, afterID, c.At, creditEntriesPage+1)
 		if err != nil {
 			return err
 		}
@@ -116,7 +135,14 @@ FROM app_org_credit_entries WHERE org_id=$1 ORDER BY created_at DESC, entry_id D
 				seconds := float64(audioMS) / 1000
 				e.Characters, e.AudioSeconds = &characters, &seconds
 			}
-			out = append(out, e)
+			out.Charges = append(out.Charges, e)
+		}
+		if len(out.Charges) > creditEntriesPage {
+			out.Charges = out.Charges[:creditEntriesPage]
+			last := out.Charges[creditEntriesPage-1]
+			c.After = last.ID
+			c.At = last.At
+			out.NextCursor = encodeListCursor(c)
 		}
 		return rows.Err()
 	})

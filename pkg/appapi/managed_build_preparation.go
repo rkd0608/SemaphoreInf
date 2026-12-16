@@ -3,6 +3,7 @@ package appapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,9 @@ func (s *Server) RunManagedBuildPreparations(ctx context.Context) {
 	store, ok := s.store.(interface {
 		artifactPreparationStore
 		PendingManagedBuildPreparations(context.Context) ([]appdir.ManagedBuildPreparation, error)
+		ManagedBuildPreparationActive(context.Context, string) (bool, error)
+		ClaimManagedBuildPreparation(context.Context, appdir.ManagedBuildPreparation) (appdir.ManagedBuildPreparation, error)
+		FinishManagedBuildPreparation(context.Context, appdir.ManagedBuildPreparation, string, bool) error
 	})
 	if !ok || s.managedPreparationRoot == "" {
 		return
@@ -67,57 +71,92 @@ func (s *Server) RunManagedBuildPreparations(ctx context.Context) {
 				s.cleanupManagedBuildPreparations(ctx)
 				lastCleanup = time.Now()
 			}
+			// The pending query excludes leased work. Check active ownership separately so
+			// cancelling an operation still interrupts its in-flight download promptly.
+			for id, cancel := range active {
+				live, err := store.ManagedBuildPreparationActive(ctx, id)
+				if err == nil && !live {
+					cancel()
+				}
+			}
 			pending, err := store.PendingManagedBuildPreparations(ctx)
 			if err != nil {
 				continue
-			}
-			eligible := map[string]bool{}
-			for _, w := range pending {
-				eligible[w.OperationID] = true
-			}
-			for id, cancel := range active {
-				if !eligible[id] {
-					cancel()
-				}
 			}
 			for _, w := range pending {
 				if _, ok := active[w.OperationID]; ok || len(active) >= 2 {
 					continue
 				}
+				w, err = store.ClaimManagedBuildPreparation(ctx, w)
+				if err != nil {
+					continue
+				}
 				work, cancel := context.WithDeadline(ctx, w.Deadline)
 				active[w.OperationID] = cancel
 				workers.Add(1)
-				go func() { defer workers.Done(); s.prepareManagedBuild(work, store, w); done <- w.OperationID }()
+				go func() {
+					defer workers.Done()
+					reason, retry := s.prepareManagedBuild(work, store, w)
+					// Report even when the download context expired. Durable fencing rejects late owners.
+					report, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					defer stop()
+					if err := store.FinishManagedBuildPreparation(report, w, reason, retry); err != nil {
+						s.log.Warn("managed weight outcome persistence failed", "operation", w.OperationID)
+					}
+					done <- w.OperationID
+				}()
 			}
 		}
 	}
 }
 
-func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparationStore, w appdir.ManagedBuildPreparation) {
+func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparationStore, w appdir.ManagedBuildPreparation) (reason string, retry bool) {
 	job, err := store.EnsureArtifactPreparation(ctx, w.Organization, w.App, w.Revision)
-	if err != nil || job.PreparedAt != nil || job.Token == "" {
-		return
+	if err != nil {
+		return "preparation_authority", true
 	}
+	if job.PreparedAt != nil {
+		return "", false
+	}
+	if job.Token == "" {
+		return "preparation_authority", true
+	}
+	// On a normal failed attempt release only our own credential, so a retry can
+	// enroll immediately. Interrupted owners retain the existing expiry fence.
+	defer func() {
+		if reason != "" {
+			if releaser, ok := store.(interface {
+				ReleaseArtifactPreparation(context.Context, string, string) error
+			}); ok {
+				report, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer stop()
+				if err := releaser.ReleaseArtifactPreparation(report, job.ID, job.Token); err != nil {
+					s.log.Warn("managed weight grant release pending", "operation", w.OperationID)
+				}
+			}
+		}
+	}()
 	ctx, cancel := context.WithDeadline(ctx, job.ExpiresAt)
 	defer cancel()
 	input, raw, err := store.ArtifactPreparationInput(ctx, job.ID, job.Token)
 	if err != nil {
-		return
+		permanent := errors.Is(err, appdir.ErrArtifactUnprepared) || errors.Is(err, appdir.ErrUnauthorized) || errors.Is(err, appdir.ErrForbidden) || errors.Is(err, appdir.ErrNotFound) || errors.Is(err, appdir.ErrStateConflict) || errors.Is(err, appdir.ErrInvalid)
+		return "preparation_input", !permanent
 	}
 	spec, err := appspec.Parse(raw)
 	if err != nil || spec.Artifacts == nil || !s.managedWeightsFit(spec) {
-		return
+		return "preparation_input", false
 	}
 	grants, err := s.objects.DownloadGrantsUntil(ctx, w.Organization, w.App, *spec.Artifacts, job.ExpiresAt)
 	if err != nil {
-		return
+		return "preparation_grants", true
 	}
 	if err := store.MarkArtifactPreparationGrantsIssued(ctx, job.ID, job.Token); err != nil {
-		return
+		return "preparation_grants", true
 	}
-	scratch := filepath.Join(s.managedPreparationRoot, "managed-weight-"+job.ID)
+	scratch := filepath.Join(s.managedPreparationRoot, fmt.Sprintf("managed-weight-%s-%d", job.ID, w.Attempt))
 	if err := os.Mkdir(scratch, 0o700); err != nil {
-		return
+		return "preparation_scratch", false
 	}
 	defer func() {
 		if err := os.RemoveAll(scratch); err != nil {
@@ -126,17 +165,26 @@ func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparat
 	}()
 	local, err := appartifact.OpenLocal(scratch)
 	if err != nil {
-		return
+		return "preparation_scratch", false
 	}
 	if err := local.CheckPreparationSpace(*spec.Artifacts); err != nil {
-		s.log.Warn("managed weight preparation has insufficient scratch capacity", "operation", w.OperationID, "error", err)
-		return
+		s.log.Warn("managed weight preparation has insufficient scratch capacity", "operation", w.OperationID)
+		return "preparation_space", false
 	}
 	digest, err := local.PrepareFromObjects(ctx, w.Organization, spec, grants)
-	if err != nil || digest != input.ArtifactSHA256 {
-		return
+	if errors.Is(err, appartifact.ErrArtifactIntegrity) {
+		return "preparation_digest", false
 	}
-	_ = store.CompleteArtifactPreparation(ctx, job.ID, job.Token, appdir.ArtifactPreparationResult{SpecSHA256: input.SpecSHA256, ArtifactSHA256: digest})
+	if err != nil {
+		return "preparation_download", true
+	}
+	if digest != input.ArtifactSHA256 {
+		return "preparation_digest", false
+	}
+	if err := store.CompleteArtifactPreparation(ctx, job.ID, job.Token, appdir.ArtifactPreparationResult{SpecSHA256: input.SpecSHA256, ArtifactSHA256: digest}); err != nil {
+		return "preparation_completion", true
+	}
+	return "", false
 }
 
 func (s *Server) cleanupManagedBuildPreparations(ctx context.Context) {
@@ -155,7 +203,11 @@ func (s *Server) cleanupManagedBuildPreparations(ctx context.Context) {
 		if ctx.Err() != nil || removed >= 32 {
 			return
 		}
-		id := strings.TrimPrefix(entry.Name(), "managed-weight-")
+		name := strings.TrimPrefix(entry.Name(), "managed-weight-")
+		id := name
+		if split := strings.LastIndex(name, "-"); split > 0 {
+			id = name[:split]
+		}
 		if !opaqueOrgID(id, "prep_") || !entry.IsDir() {
 			continue
 		}

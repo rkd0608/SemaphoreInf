@@ -283,6 +283,7 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 	}()
 	after := int64(-1)
 	previous := ""
+	preparationPrevious := ""
 	canReadLogs := true
 	for {
 		var op appdir.OrgManagedDeployment
@@ -298,6 +299,13 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 				api.trace.ReadySeconds = &elapsed
 			}
 			api.trace.checkpoint()
+		}
+		if op.PreparationReason != "" {
+			state := fmt.Sprintf("Weight preparation: %s (attempt %d of 3)", op.PreparationReason, op.PreparationAttempts)
+			if state != preparationPrevious {
+				say(out, "  %s", state)
+				preparationPrevious = state
+			}
 		}
 		// Drain every bounded page before observing terminal completion.
 		for canReadLogs {

@@ -88,13 +88,13 @@ func (s *Store) ReplaceOrgWorker(ctx context.Context, token, org, app, worker st
 		if err != nil {
 			return err
 		}
-		var state, revision string
+		var state, revision, resolvedApp string
 		var requestedAt *time.Time
 		err = tx.QueryRow(ctx, `
-SELECT a.state, COALESCE(a.org_revision_id,''), a.release_requested_at
+SELECT a.state, COALESCE(a.org_revision_id,''), a.release_requested_at, a.app
 FROM app_allocations a
 WHERE a.allocation_id=$1 AND a.org_id=$2 AND ($3='' OR a.app=$3) FOR UPDATE`, worker, org, scoped).
-			Scan(&state, &revision, &requestedAt)
+			Scan(&state, &revision, &requestedAt, &resolvedApp)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -106,7 +106,7 @@ WHERE a.allocation_id=$1 AND a.org_id=$2 AND ($3='' OR a.app=$3) FOR UPDATE`, wo
 		}
 		var active string
 		if err := tx.QueryRow(ctx, `SELECT active_revision_id FROM app_org_revision_state WHERE org_id=$1 AND app=$2`,
-			org, app).Scan(&active); err != nil {
+			org, resolvedApp).Scan(&active); err != nil {
 			return err
 		}
 		if revision == "" || revision != active {
@@ -125,11 +125,11 @@ FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: app, Revision: revision, State: replacementPending, RequestedBy: actor.id}
+		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: resolvedApp, Revision: revision, State: replacementPending, RequestedBy: actor.id}
 		if err := tx.QueryRow(ctx, `
 INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_by)
 VALUES ($1,$2,$3,$4,$5,$6) RETURNING requested_at`,
-			out.ID, org, app, revision, worker, actor.id).Scan(&out.RequestedAt); err != nil {
+			out.ID, org, resolvedApp, revision, worker, actor.id).Scan(&out.RequestedAt); err != nil {
 			return err
 		}
 		return auditOrg(ctx, tx, org, actor, "worker.replace_requested", worker)
@@ -221,19 +221,6 @@ WHERE state='pending' ORDER BY requested_at LIMIT $1`, maxReplacementPass)
 	}
 	replaced := 0
 	for _, p := range items {
-		var ready bool
-		if err := s.pool.QueryRow(ctx, `
-SELECT EXISTS (
-  SELECT 1 FROM app_replicas r JOIN app_allocations a ON a.allocation_id=r.agent_id
-  WHERE r.app=$1 AND r.org_revision_id=$2 AND r.agent_id<>$3 AND r.state='ready'
-    AND r.gateway_path_generation=r.generation
-    AND a.org_id=$4 AND a.state='running' AND a.release_requested_at IS NULL)`,
-			p.app, p.revision, p.worker, p.org).Scan(&ready); err != nil {
-			return replaced, err
-		}
-		if !ready {
-			continue
-		}
 		done, err := s.finishReplacement(ctx, p.id, p.org, p.app, p.worker)
 		if err != nil {
 			return replaced, err
@@ -251,14 +238,38 @@ func (s *Store) finishReplacement(ctx context.Context, id, org, app, worker stri
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `
-UPDATE app_worker_replacements SET state='done', done_at=clock_timestamp()
-WHERE replacement_id=$1 AND state='pending'`, id)
+	// Serialize with organization deployment/capacity writers and other reconcilers.
+	var exists string
+	if err := tx.QueryRow(ctx, "SELECT org_id FROM app_organizations WHERE org_id=$1 FOR UPDATE", org).Scan(&exists); err != nil {
+		return false, err
+	}
+	var revision string
+	var requested time.Time
+	err = tx.QueryRow(ctx, `SELECT revision_id,requested_at FROM app_worker_replacements WHERE replacement_id=$1 AND org_id=$2 AND app=$3 AND worker_id=$4 AND state='pending' FOR UPDATE`, id, org, app, worker).Scan(&revision, &requested)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if tag.RowsAffected() != 1 {
+	var replacement string
+	// Existing workers and allocations admitted before this request cannot satisfy it.
+	// Never spend a worker that is itself awaiting replacement, or reuse a completed binding.
+	err = tx.QueryRow(ctx, `SELECT a.allocation_id FROM app_allocations a
+ WHERE a.org_id=$1 AND a.app=$2 AND a.org_revision_id=$3 AND a.allocation_id<>$4
+ AND a.created_at>=$5 AND a.state='running' AND a.release_requested_at IS NULL
+ AND EXISTS(SELECT 1 FROM app_replicas r WHERE r.agent_id=a.allocation_id AND r.app=a.app AND r.org_revision_id=a.org_revision_id
+ AND r.state='ready' AND r.gateway_path_generation=r.generation)
+ AND NOT EXISTS(SELECT 1 FROM app_worker_replacements p WHERE p.replacement_allocation_id=a.allocation_id OR (p.worker_id=a.allocation_id AND p.state='pending'))
+ ORDER BY a.created_at,a.allocation_id LIMIT 1 FOR UPDATE OF a SKIP LOCKED`, org, app, revision, worker, requested).Scan(&replacement)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp(),replacement_allocation_id=$2 WHERE replacement_id=$1`, id, replacement); err != nil {
+		return false, err
 	}
 	var receipt WorkerRelease
 	if err := drainWorker(ctx, tx, org, app, worker, ReleaseReplace,

@@ -206,16 +206,16 @@ type preparedFleet struct {
 
 const fleetApp = "echo"
 
-func newPreparedFleet(t *testing.T) *preparedFleet {
+func newPreparedFleet(t *testing.T, maxReplicas ...int) *preparedFleet {
 	t.Helper()
 	provider := &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}
-	f := newPreparedFleetWith(t, provider)
+	f := newPreparedFleetWith(t, provider, maxReplicas...)
 	f.provider = provider
 	return f
 }
 
 // newPreparedFleetWith deploys and prepares the fleet app with the given provider.
-func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *preparedFleet {
+func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider, maxReplicas ...int) *preparedFleet {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
@@ -223,7 +223,7 @@ func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *prep
 	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
 		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql", migrations+"0045_prepared_fleet_order.sql",
 		migrations+"0051_worker_private_route.sql", migrations+"0063_worker_route_reach.sql", migrations+"0053_placement_blocks.sql",
-		migrations+"0066_worker_replacements.sql"); err != nil {
+		migrations+"0066_worker_replacements.sql", migrations+"0100_replacement_allocation.sql"); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := s.IssueLocalIdentity(ctx, "fleet-owner", "fleet-owner@example.test")
@@ -254,6 +254,9 @@ func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider) *prep
 	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
 		{Path: "weights", Size: 1, SHA256: "sha256:" + strings.Repeat("cd", 32)},
 	}}
+	if len(maxReplicas) > 0 {
+		spec.Scaling.MaxReplicas = maxReplicas[0]
+	}
 	f := &preparedFleet{t: t, ctx: ctx, s: s, alloc: newAllocator(t, s, provider), key: key, org: org.ID, spec: spec, proof: &proof}
 	f.cfg = ScalerConfig{Allocator: f.alloc, MaxAllocations: 8, IdleAfter: time.Hour}
 	deployed, err := s.DeployOrgAppWithImageProof(ctx, key, org.ID, fleetApp, f.specJSON(spec), f.digest(spec), nil, f.proof)

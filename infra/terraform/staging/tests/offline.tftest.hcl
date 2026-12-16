@@ -161,6 +161,16 @@ run "public_edge_private_control_and_database" {
   }
 }
 
+run "artifact_quota_cleanup_is_prefix_scoped" {
+  command = apply
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.api.policy).Statement : try(
+      contains(statement.Action, "s3:DeleteObjectVersion") &&
+    toset(statement.Resource) == toset(["${aws_s3_bucket.artifacts.arn}/release-artifacts/*", "${aws_s3_bucket.artifacts.arn}/quota-probes/*"]), false)])
+    error_message = "Artifact quota cleanup deletes exact versions only under artifact and quota-probe prefixes."
+  }
+}
+
 run "compact_uses_same_roles_and_keeps_builder_size" {
   command = apply
 

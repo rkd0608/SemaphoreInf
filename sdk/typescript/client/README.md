@@ -30,3 +30,19 @@ Only explicitly published public data is sent; private context is not automatica
 `Microphone.open(connection, { onEnded, signal })` can report unexpected audio-device loss once.
 Explicit `close()` and abort release capture without invoking `onEnded`. Abort during permission
 or worklet initialization still stops tracks arriving afterward. Handle opening rejection too.
+
+### Receive bounds and transport
+
+Ordinary event/audio receives are bounded to 128 queued frames and 4 MiB of
+UTF-8/binary wire bytes, with a 1 MiB per-frame bound and at most 128
+pending `recv()` calls. Overflow closes the connection with code 1009, clears the
+queue and rejects reads with `ReceiveOverflowError`; it never silently drops a
+reliable event and continues the session. Recover or reattach explicitly according
+to your application's replay contract. These bounds describe client buffering,
+not exact JavaScript heap consumption. World frames keep their latest-only policy.
+A supplied session grant requires `wss://` except for explicit loopback targets;
+no-grant development connections remain supported.
+
+On receive overflow, discard this connection's replay cursor. Recover from the last
+application-processed sequence or request a runtime snapshot; queued frames may not
+have reached the application. The same secure-grant rule applies to WebRTC signaling.

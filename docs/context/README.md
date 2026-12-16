@@ -1,3 +1,14 @@
+**Artifact quota enforcement, December16:** [uploads, imports, placement copies, inventory and fenced deletion](../verification/artifact-quota-enforcement-20261216.md) are integrated locally with migration0098 and no WIP tag. Real PostgreSQL/MinIO race checks, compiled CLI/CPU preparation, vet/build, mocked Terraform and IAM statement validation pass. Existing organizations require reviewed writer drain and complete inventory before rollout; live/GPU qualification remains open. All local jobs are settled.
+
+**Audit implementation, December16:** the [remaining local remediation](../verification/audit-implementation-20261216.md)
+covers preparation failures/retries, complete org/member/usage/billing pagination,
+upload-only retention and metrics, capability/logout/claim feedback, bounded secure
+SDK receives and fresh uniquely bound worker replacement. Migrations0099/0100 are
+separate from R06's deferred identity/routing migration. The receipt states exact
+local checks and exclusions. Q01–Q08, the real engine/catalog/payment lifecycle,
+independent user and paid/live qualification remain gated; no release is deployed.
+
+
 **Ingress renewal and audit remediation, December15:** [in-epoch certificate refresh, SSE reauthorization and credit-bound delivery](../verification/audit-remediation-20261215.md) pass local PostgreSQL, real TLS/link/socket, race, vet and build checks. Revoked retained issuers are refused immediately; retained repositories continue counting until removal. [Release/customer gates](../verification/audit-release-gates-20261215.md) retain optional-environment skips and hosted/hardware/application/payment/independent-user acceptance.
 
 **HTTP stream remediation, December15:** [local lifecycle, cleanup, CORS/path and timeout fixes](../verification/http-stream-lifecycle-20261215.md) pass focused and full gateway race checks and vet. Real socket regressions cover streams beyond setup, stalled uploads and slow consumers. Optional Python/native integration, hosted/GPU/customer/payment acceptance and the remaining audit items stay open.

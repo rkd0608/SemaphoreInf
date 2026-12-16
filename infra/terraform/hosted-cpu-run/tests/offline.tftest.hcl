@@ -197,3 +197,15 @@ run "run_id_is_validated" {
   }
   expect_failures = [var.run_id]
 }
+
+run "artifact_quota_cleanup_is_prefix_scoped" {
+  command = apply
+  assert {
+    condition = anytrue([for statement in data.aws_iam_policy_document.control.statement :
+      statement.sid == "ArtifactQuotaVersionCleanup" &&
+      toset(statement.actions) == toset(["s3:DeleteObjectVersion"]) &&
+      toset(statement.resources) == toset(["${aws_s3_bucket.artifacts.arn}/release-artifacts/*", "${aws_s3_bucket.artifacts.arn}/quota-probes/*"])
+    ])
+    error_message = "Quota cleanup must be limited to exact object versions in artifact/probe prefixes."
+  }
+}

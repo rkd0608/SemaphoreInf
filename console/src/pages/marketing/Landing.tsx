@@ -27,7 +27,7 @@ const HERO_WORDS = ["The", "Session", "Layer", "Behind", "Realtime", "AI"];
 const FAQ = [
   ["What is Semafore?", "A session cloud for stateful realtime AI. You bring a container that serves WebSocket, WebRTC or streaming HTTP sessions, and Semafore runs it as a production endpoint with admission, recycling and per-minute metering."],
   ["Do I need to change my model or engine?", "No. Semafore never asks what engine or architecture is inside. If your server accepts sessions on a port, it can run here. An app.json file says which port, which GPU and how many sessions a worker can hold."],
-  ["How is this different from serverless GPU inference?", "Serverless platforms scale per request. Semafore scales per session: a connection holds a slot until it ends, and workers restart only between sessions, so live users are never cut off."],
+  ["How is this different from serverless GPU inference?", "Serverless platforms scale per request. Semafore scales per session: a connection holds a slot until it ends, and graceful worker replacement waits for sessions to end. Crashes and network failures can interrupt a session; clients must handle disconnects."],
   ["Which GPUs can I use?", "CPU for testing, and GPU types such as L4, L40S and H100 for production. You choose per app with one flag."],
   ["How am I billed?", "Per session-minute on the hardware your app runs on. The console shows usage and spend by app and by day."],
   ["Can I deploy from CI?", "Yes. Create a scoped service key in the console and set SEMA_API_KEY in your pipeline instead of signing in."],
@@ -144,10 +144,10 @@ function Metrics() {
       <div className="mk-metrics">
         <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
           <h2 className="mk-h2 mk-reveal">
-            Scale without dropping <em>a session</em>
+            Scale with <em>session-aware draining</em>
           </h2>
           <p className="mk-lede mk-reveal mk-d1">
-            Each client gets its own slot on a worker. Workers restart cleanly between sessions, never in the middle of one, and you pay for the minutes people
+            Each client gets its own slot on a worker. Graceful worker retirement waits for sessions to finish; faults can still interrupt them, and you pay for the minutes people
             spend talking to your model.
           </p>
         </div>
@@ -232,7 +232,7 @@ function Security() {
       <SectionHead num="09" label="Security" />
       <div className="mk-pad mk-center">
         <h2 className="mk-h2 mk-reveal" style={{ maxWidth: "18ch" }}>
-          Built for teams that can't drop a call
+          Built for longer realtime sessions
         </h2>
         <p className="mk-lede mk-reveal mk-d1">Access control and traceability are part of the platform, not an add-on tier.</p>
         <div className="mk-badges mk-reveal mk-d2">
@@ -294,7 +294,7 @@ function Footer() {
           <div className="mk-cta-copy">
             <BrandMark />
             <h2 className="mk-h2 mk-scan mk-reveal">Give your model a session layer</h2>
-            <p className="mk-lede mk-reveal mk-d1">Stop restarting GPUs under live users. Serve sessions that last as long as the conversation.</p>
+            <p className="mk-lede mk-reveal mk-d1">Bring a container and serve long realtime sessions with explicit capacity and recovery behavior.</p>
             <ConsoleLink className="btn btn-primary mk-reveal mk-d2" to="/signup">
               Start building <span className="mk-arrow">→</span>
             </ConsoleLink>

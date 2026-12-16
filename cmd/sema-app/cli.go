@@ -46,6 +46,7 @@ var cliCommands = []cliCommand{
 	{name: "help", summary: "Show command or action help"},
 	{name: "serve", summary: "Run a local app replica"},
 	{name: "gateway", summary: "Run a local WebSocket gateway"},
+	{name: "artifact-storage", summary: "Operator maintenance for durable artifact storage quotas", actions: "status limit reconcile"},
 	{name: "prepare-artifacts", summary: "Prepare a local app artifact bundle"},
 	{name: "load", summary: "Run a workload and reconcile usage"},
 	{name: "migrate", summary: "Apply directory schema migrations"},

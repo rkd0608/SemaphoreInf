@@ -61,7 +61,7 @@ func quickstartCommands(t *testing.T) []string {
 // quickstartSteps says how the end-to-end test runs each documented command. Every command in
 // the doc must appear here, so a changed doc needs a changed test.
 var quickstartSteps = map[string]string{
-	"curl -fsSL https://<download-origin>/install | bash": "install",
+	"curl -fsSL https://get.semafore.app/install | bash": "install",
 	"sema-app doctor":                 "literal",
 	"sema-app auth login":             "ci-key", // browser sign-in; the doc's CI path (SEMA_API_KEY) stands in
 	"sema-app org create --name NAME": "ci-key", // first sign-in; the CI organization (SEMA_ORG) stands in
@@ -173,7 +173,7 @@ func TestPgDockerQuickstartEndToEnd(t *testing.T) {
 		switch step {
 		case "install":
 			origin := env.releaseOrigin(t)
-			out := sh(command, strings.ReplaceAll(command, "https://<download-origin>", origin), "SEMA_DOWNLOAD_URL="+origin)
+			out := sh(command, strings.ReplaceAll(command, "https://get.semafore.app", origin), "SEMA_DOWNLOAD_URL="+origin)
 			if !strings.Contains(out, "sema-app auth login") {
 				t.Fatalf("install did not say what to do next:\n%s", out)
 			}

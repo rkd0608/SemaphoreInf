@@ -199,7 +199,7 @@ func applyAppDefaults(verb string, spec, name *string, project projectSpec, foun
 // only active one, else the previous choice if it is still active. Otherwise it explains how to
 // choose or create one and remembers none.
 func chooseLoginOrg(ctx context.Context, client *http.Client, origin, token, requested, previous string, out io.Writer) (string, error) {
-	data, err := requestCLIAPI(ctx, client, http.MethodGet, origin+"/v1/orgs", token, nil, "", true)
+	data, err := requestCompleteCLIReport(ctx, client, origin+"/v1/orgs", token, "organizations")
 	if err != nil {
 		return "", fmt.Errorf("list your organizations: %w", err)
 	}

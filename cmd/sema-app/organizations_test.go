@@ -327,9 +327,9 @@ func TestOrganizationUsageExportClient(t *testing.T) {
 		args []string
 		uri  string
 	}{
-		{[]string{"usage", "--from", from, "--to", to}, "/v1/orgs/org_fixture/usage/report?" + window},
+		{[]string{"usage", "--from", from, "--to", to}, "/v1/orgs/org_fixture/usage/report?from=" + url.QueryEscape(from) + "&page=1&to=" + url.QueryEscape(to)},
 		{[]string{"usage", "--from", from, "--to", to, "--csv"}, "/v1/orgs/org_fixture/usage/report.csv?" + window},
-		{[]string{"usage", "--from", from, "--to", to, "--name", "echo"}, "/v1/orgs/org_fixture/usage/report?app=echo&" + window},
+		{[]string{"usage", "--from", from, "--to", to, "--name", "echo"}, "/v1/orgs/org_fixture/usage/report?app=echo&from=" + url.QueryEscape(from) + "&page=1&to=" + url.QueryEscape(to)},
 		{[]string{"usage"}, "/v1/orgs/org_fixture/usage"},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +338,7 @@ func TestOrganizationUsageExportClient(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			_, _ = w.Write([]byte(`{"ok":true}`))
+			_, _ = w.Write([]byte(`{"data":{"sessions":[],"unconnected":[]}}`))
 		}))
 		t.Setenv("SEMA_API_URL", server.URL)
 		t.Setenv("SEMA_API_KEY", "fixture-key")

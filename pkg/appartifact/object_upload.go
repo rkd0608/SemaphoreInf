@@ -3,8 +3,10 @@ package appartifact
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/smithy-go"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
@@ -52,22 +53,16 @@ func (s *ObjectStore) writeUploadManifest(ctx context.Context, org, app string, 
 	if err != nil {
 		return "", err
 	}
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &s.bucket, Key: aws.String(prefix + "manifest.json"), Body: bytes.NewReader(raw),
-		IfNoneMatch: aws.String("*"),
-	})
+	_, err = s.putOnce(ctx, prefix+"manifest.json", raw, 256<<10)
 	if err != nil {
-		var api smithy.APIError
-		if !errors.As(err, &api) || (api.ErrorCode() != "PreconditionFailed" && api.ErrorCode() != "ConditionalRequestConflict") {
-			return "", err
-		}
+		return "", err
 	}
 	return id, nil
 }
 
 func (s *ObjectStore) uploadManifest(ctx context.Context, prefix, id string) (appspec.ArtifactManifest, error) {
 	var manifest appspec.ArtifactManifest
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: aws.String(prefix + "manifest.json")})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: aws.String(prefix + "manifest.json")})
 	if err != nil {
 		return manifest, objectError(err)
 	}
@@ -107,33 +102,52 @@ func (s *ObjectStore) UploadStatus(ctx context.Context, org, app, id string) (Up
 	for _, file := range manifest.Files {
 		maxChunks += objectPartCount(file.Size)
 	}
-	input := &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: aws.String(prefix + "chunks/"), MaxKeys: aws.Int32(1000)}
 	sizes := make(map[string]int64)
-	tokens := make(map[string]bool)
-	listed := 0
-	for page := 0; ; page++ {
-		list, err := s.client.ListObjectsV2(ctx, input)
-		if err != nil {
-			return UploadStatus{}, err
-		}
-		listed += len(list.Contents)
-		if listed > maxChunks || page > maxChunks {
-			return UploadStatus{}, errors.New("artifact chunk listing exceeded its bound")
-		}
-		for _, obj := range list.Contents {
-			if obj.Size != nil {
-				sizes[aws.ToString(obj.Key)] = *obj.Size
+	keys, err := s.uploadKeys(ctx, org, prefix)
+	if err != nil {
+		return UploadStatus{}, err
+	}
+	if s.quota != nil {
+		for canonical, key := range keys {
+			head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+			if errors.Is(objectError(err), ErrUploadNotFound) {
+				continue
+			}
+			if err != nil {
+				return UploadStatus{}, err
+			}
+			if head.Metadata["sema-retired"] != "true" && head.ContentLength != nil {
+				sizes[canonical] = *head.ContentLength
 			}
 		}
-		if !aws.ToBool(list.IsTruncated) {
-			break
+	} else {
+		input := &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: aws.String(prefix + "chunks/"), MaxKeys: aws.Int32(1000)}
+		tokens := make(map[string]bool)
+		listed := 0
+		for page := 0; ; page++ {
+			list, err := s.client.ListObjectsV2(ctx, input)
+			if err != nil {
+				return UploadStatus{}, err
+			}
+			listed += len(list.Contents)
+			if listed > maxChunks || page > maxChunks {
+				return UploadStatus{}, errors.New("artifact chunk listing exceeded its bound")
+			}
+			for _, obj := range list.Contents {
+				if obj.Size != nil {
+					sizes[aws.ToString(obj.Key)] = *obj.Size
+				}
+			}
+			if !aws.ToBool(list.IsTruncated) {
+				break
+			}
+			token := aws.ToString(list.NextContinuationToken)
+			if token == "" || tokens[token] {
+				return UploadStatus{}, errors.New("invalid artifact chunk listing cursor")
+			}
+			tokens[token] = true
+			input.ContinuationToken = &token
 		}
-		token := aws.ToString(list.NextContinuationToken)
-		if token == "" || tokens[token] {
-			return UploadStatus{}, errors.New("invalid artifact chunk listing cursor")
-		}
-		tokens[token] = true
-		input.ContinuationToken = &token
 	}
 	for i, file := range manifest.Files {
 		if _, err := s.reuseBlob(ctx, org, file); err == nil {
@@ -184,7 +198,7 @@ func (s *ObjectStore) SignUploadChunk(ctx context.Context, org, app, id string, 
 	if err != nil {
 		return UploadGrant{}, err
 	}
-	raw, err := base64.StdEncoding.DecodeString(checksum)
+	raw, err := decodeUploadChecksum(checksum)
 	if err != nil || len(raw) != sha256.Size || base64.StdEncoding.EncodeToString(raw) != checksum ||
 		index < 0 || index >= len(manifest.Files) || offset < 0 || offset%ObjectChunkBytes != 0 ||
 		offset/ObjectChunkBytes >= int64(objectPartCount(manifest.Files[index].Size)) {
@@ -201,9 +215,27 @@ func (s *ObjectStore) SignUploadChunk(ctx context.Context, org, app, id string, 
 	if size == 0 && !bytes.Equal(raw, empty[:]) {
 		return UploadGrant{}, ErrUploadConflict
 	}
+	key := objectChunkKey(prefix, index, part)
+	if s.quota != nil {
+		if err := s.VerifyQuotaStorage(ctx); err != nil {
+			return UploadGrant{}, err
+		}
+		attempt, err := uploadContentKey(key, checksum)
+		if err != nil {
+			return UploadGrant{}, err
+		}
+		nonce := make([]byte, 16)
+		if _, err = rand.Read(nonce); err != nil {
+			return UploadGrant{}, err
+		}
+		key, err = s.quota.SelectArtifactUpload(ctx, s.quotaScope, org, key, attempt+"/"+hex.EncodeToString(nonce), size, time.Now().Add(objectUploadTTL))
+		if err != nil {
+			return UploadGrant{}, err
+		}
+	}
 	signer := s3.NewPresignClient(s.client, func(o *s3.PresignOptions) { o.Expires = objectUploadTTL })
 	req, err := signer.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket: &s.bucket, Key: aws.String(objectChunkKey(prefix, index, part)),
+		Bucket: &s.bucket, Key: &key, IfNoneMatch: aws.String("*"),
 		ContentLength: aws.Int64(size), ChecksumSHA256: &checksum,
 	})
 	if err != nil {
@@ -216,7 +248,7 @@ func (s *ObjectStore) SignUploadChunk(ctx context.Context, org, app, id string, 
 	signed := signedHeaderNames(u)
 	signedChecksum := u.Query().Get("X-Amz-Checksum-Sha256") == checksum ||
 		(req.SignedHeader.Get("X-Amz-Checksum-Sha256") == checksum && slices.Contains(signed, "x-amz-checksum-sha256"))
-	if !signedChecksum || (size > 0 && !slices.Contains(signed, "content-length")) {
+	if req.SignedHeader.Get("If-None-Match") != "*" || !slices.Contains(signed, "if-none-match") || !signedChecksum || (size > 0 && !slices.Contains(signed, "content-length")) {
 		return UploadGrant{}, errors.New("object store returned an invalid upload grant")
 	}
 	return UploadGrant{URL: req.URL, Headers: req.SignedHeader}, nil
@@ -241,7 +273,11 @@ func (s *ObjectStore) CompleteUpload(ctx context.Context, org, app, id string) (
 	// exact upload versions; publish only blob-layout receipts so placement/grants
 	// and cache reuse have one representation. Promotion currently reads/writes an
 	// extra storage copy; quantify this preparation overhead in Plan 28 timings.
-	uploaded := objectReceipt{Prefix: prefix, Parts: make([][]string, len(manifest.Files))}
+	keys, err := s.uploadKeys(ctx, org, prefix)
+	if err != nil {
+		return UploadStatus{}, err
+	}
+	uploaded := objectReceipt{Prefix: prefix, Keys: keys, Parts: make([][]string, len(manifest.Files))}
 	published := objectReceipt{Prefix: prefix, Parts: make([][]string, len(manifest.Files)), Layout: blobLayout}
 	for i, file := range manifest.Files {
 		versions, err := s.reuseBlob(ctx, org, file)
@@ -254,7 +290,7 @@ func (s *ObjectStore) CompleteUpload(ctx context.Context, org, app, id string) (
 		}
 		hash := sha256.New()
 		for part := range objectPartCount(file.Size) {
-			version, err := s.hashUploadChunk(ctx, objectChunkKey(prefix, i, part), objectPartSize(file.Size, part), hash)
+			version, err := s.hashUploadChunk(ctx, uploaded.partKey(i, file, part), objectPartSize(file.Size, part), hash)
 			if err != nil {
 				return UploadStatus{}, fmt.Errorf("verify artifact %s: %w", file.Path, err)
 			}
@@ -280,7 +316,7 @@ func (s *ObjectStore) CompleteUpload(ctx context.Context, org, app, id string) (
 var ErrObjectUploadIntegrity = errors.New("artifact SHA-256 differs from the manifest; correct the source and rerun with --restart")
 
 func (s *ObjectStore) hashUploadChunk(ctx context.Context, key string, size int64, hash io.Writer) (string, error) {
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
 	if err != nil {
 		if errors.Is(objectError(err), ErrUploadNotFound) {
 			return "", ErrUploadConflict

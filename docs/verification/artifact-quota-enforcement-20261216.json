@@ -1,0 +1,651 @@
+{
+  "date": "2026-12-16 ET",
+  "writer": "01a27e1d-7838-7362-8f8d-29316075069f",
+  "git_head": "e4ae6c41db05b44224f7c1fbaf57baa7c9a232b1",
+  "scope": "Integrated local physical artifact quota enforcement; no runtime deployment or paid resource launch",
+  "runs": {
+    "main": {
+      "directory": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh",
+      "commands": [
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/initdb",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/pg",
+            "-A",
+            "trust",
+            "--no-locale"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/0.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/pg",
+            "-l",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/postgres.log",
+            "-o",
+            "-h '' -k /var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh -p 55449",
+            "-w",
+            "start"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/1.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-create",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/2.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "-race",
+            "./pkg/appartifact",
+            "-count=1",
+            "-json"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/3.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "-race",
+            "./pkg/directory/appdir",
+            "./pkg/appapi",
+            "./cmd/sema-app",
+            "-run",
+            "TestQuota|TestPgArtifactStorage|TestArtifactStorage|TestDefaultAppMigrations|TestWorkerArtifactStore|TestEnablePlacement|TestHosted.*Artifact|TestArtifact|TestPlacementArtifactStores|TestAPIPlacementArtifactStores",
+            "-count=1",
+            "-json"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/4.log"
+        },
+        {
+          "args": [
+            "go",
+            "vet",
+            "./pkg/appartifact",
+            "./pkg/directory/appdir",
+            "./pkg/appapi",
+            "./cmd/sema-app"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/5.log"
+        },
+        {
+          "args": [
+            "go",
+            "build",
+            "-o",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/sema-app",
+            "./cmd/sema-app"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/6.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-close",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/7.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/pg",
+            "-m",
+            "immediate",
+            "-w",
+            "stop"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/8.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/agent_harness.py",
+            "settle-local",
+            "--job",
+            "sema-quota-integrated-4sqtqpsh",
+            "--session",
+            "01a27e1d-7838-7362-8f8d-29316075069f"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/9.log"
+        }
+      ]
+    },
+    "retention": {
+      "directory": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w",
+      "commands": [
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/initdb",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/pg",
+            "-A",
+            "trust",
+            "--no-locale"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/0.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/pg",
+            "-l",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/postgres.log",
+            "-o",
+            "-h '' -k /var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w -p 55449",
+            "-w",
+            "start"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/1.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "-race",
+            "./pkg/appartifact",
+            "-run",
+            "^TestQuotaPGRetentionAndBlobDeletionKeepAccounting$",
+            "-count=1",
+            "-v"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/2.log"
+        },
+        {
+          "args": [
+            "go",
+            "vet",
+            "./pkg/appartifact",
+            "./pkg/directory/appdir"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/3.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "./pkg/appartifact",
+            "./pkg/directory/appdir",
+            "./pkg/appapi",
+            "./cmd/sema-app",
+            "-run",
+            "^$"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/4.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/pg",
+            "-m",
+            "immediate",
+            "-w",
+            "stop"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/5.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/agent_harness.py",
+            "settle-local",
+            "--job",
+            "sema-quota-gmv7ly3w",
+            "--session",
+            "01a27e1d-7838-7362-8f8d-29316075069f"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/6.log"
+        }
+      ]
+    },
+    "hosted_compiled_cli_cpu": {
+      "directory": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0",
+      "commands": [
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/initdb",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/pg",
+            "-A",
+            "trust",
+            "--no-locale"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/0.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/pg",
+            "-l",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/postgres.log",
+            "-o",
+            "-h '' -k /var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0 -p 55449",
+            "-w",
+            "start"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/1.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-create",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/2.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "-race",
+            "./pkg/appapi",
+            "-run",
+            "^TestPgHostedArtifactUploadOnMinIO$",
+            "-count=1",
+            "-json"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/3.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-close",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/4.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/pg",
+            "-m",
+            "immediate",
+            "-w",
+            "stop"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/5.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/agent_harness.py",
+            "settle-local",
+            "--job",
+            "sema-quota-integrated-l6iu74a0",
+            "--session",
+            "01a27e1d-7838-7362-8f8d-29316075069f"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/6.log"
+        }
+      ]
+    },
+    "final_checksum_capability": {
+      "directory": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14",
+      "commands": [
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/initdb",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/pg",
+            "-A",
+            "trust",
+            "--no-locale"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/0.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/pg",
+            "-l",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/postgres.log",
+            "-o",
+            "-h '' -k /var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14 -p 55449",
+            "-w",
+            "start"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/1.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-create",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/2.log"
+        },
+        {
+          "args": [
+            "go",
+            "test",
+            "-race",
+            "./pkg/appartifact",
+            "-run",
+            "^TestQuotaPGUploadsCopiesAndPublicImports$|^TestQuotaPGRefusesUnsupportedConditionalStores$|^TestQuotaPGMinIOInFlightBodyIsFenced$",
+            "-count=1",
+            "-json"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/3.log"
+        },
+        {
+          "args": [
+            "go",
+            "vet",
+            "./pkg/appartifact"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/4.log"
+        },
+        {
+          "args": [
+            "go",
+            "build",
+            "-o",
+            "/tmp/sema-quota-iam/sema-app",
+            "./cmd/sema-app"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/5.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/plan28_prepared_cleanup.py",
+            "storage-close",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/6.log"
+        },
+        {
+          "args": [
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "-D",
+            "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/pg",
+            "-m",
+            "immediate",
+            "-w",
+            "stop"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/7.log"
+        },
+        {
+          "args": [
+            "python3",
+            "tools/agent_harness.py",
+            "settle-local",
+            "--job",
+            "sema-quota-integrated-w_3f5p14",
+            "--session",
+            "01a27e1d-7838-7362-8f8d-29316075069f"
+          ],
+          "code": 0,
+          "log": "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/8.log"
+        }
+      ]
+    }
+  },
+  "checks": {
+    "passing_quota_tests": [
+      "TestQuotaInventoryVisitsEveryVersionPage",
+      "TestQuotaPGUploadsCopiesAndPublicImports/fixture",
+      "TestQuotaPGUploadsCopiesAndPublicImports/minio",
+      "TestQuotaPGUploadsCopiesAndPublicImports",
+      "TestQuotaPGLateUploadCannotResurrectDeletedPayload",
+      "TestQuotaPGInventoryCountsAllVersionsAndKeepsReservations",
+      "TestQuotaPGMinIOInFlightBodyIsFenced",
+      "TestQuotaPGRefusesUnsupportedConditionalStores/If-None-Match",
+      "TestQuotaPGRefusesUnsupportedConditionalStores/If-Match",
+      "TestQuotaPGRefusesUnsupportedConditionalStores",
+      "TestPgArtifactStorageConcurrentCapacityAndRetry",
+      "TestPgArtifactStorageSelectedAttemptsAndDeletion",
+      "TestPgArtifactStorageDeleteSerializesNewGrant",
+      "TestPgArtifactStorageLegacyFenceSurvivesMigrationAndLimit",
+      "TestPgArtifactStorageRefusesCrossTenantAndBroadPrefixes",
+      "TestPgArtifactStorageStaleDeletionCannotRefundNewGeneration",
+      "TestPgArtifactStorageInventoryFailureAndEpochFence",
+      "TestPgArtifactStorageRemoteMaintenancePreservesIdleGuard"
+    ],
+    "optional_skips": [
+      {
+        "package": "github.com/semaphoreinf/platform/pkg/appartifact",
+        "test": "TestNebiusPlacementCopyProbe",
+        "reason": "nebius_probe_test.go:80: operator probe: run infra/validation/nebius_copy_probe.py"
+      }
+    ]
+  },
+  "main_suite_source_stability": {
+    "changed": [],
+    "source_count": 961
+  },
+  "sources": {
+    "cmd/sema-app/artifact_storage.go": "32403c96fe3fb276b1a10f75d806f62cd0482bab1324e0791580a1e2dc6d2b52",
+    "cmd/sema-app/artifact_storage_test.go": "cf10395b0b332df3e5bbe1b17cadbe43752dc2e80ffdd353ffc185fc44e6ab71",
+    "cmd/sema-app/artifacts.go": "1c2ca79719bb5d2584c6ad646af6a9c75b246dde98dc811e5681ea03c9019df9",
+    "cmd/sema-app/cli.go": "267217f39666daeef1c972975cd7d70dd5a3e80013b12537f7015073c432c5fc",
+    "cmd/sema-app/durable.go": "0b1cfcc0e640f19c3121e4047c5bd9117c547f33d2407d5fa33e9750d4db55ed",
+    "cmd/sema-app/main.go": "06ba9f69bb3392d5bd9eee4c84e548744da6d72cbea9da6fd5815b4e38a5a9ec",
+    "infra/migrations/0098_artifact_storage_quota.sql": "2a1db50e22fa60a7f3884616c43c98fa68b71116c96311dc61750400b0f6abeb",
+    "infra/terraform/hosted-cpu-run/iam.tf": "594216b5a3e9db429ee8a3479ac95741d8a7721699f8224fa34769f95b3301b1",
+    "infra/terraform/hosted-cpu-run/tests/offline.tftest.hcl": "f53c984e9069fc85ebdf4741e271b3cf17089d8c8974a8d26ebee28f084a00a4",
+    "infra/terraform/staging/iam.tf": "e76bb0a560cd401d5774ba82b3d66451c4b17bc989883882bf1de02ad5a062e5",
+    "infra/terraform/staging/tests/offline.tftest.hcl": "60d1bb6eee8c1ffaed98b9df80b8e79e8b0d8de21f0d11eac80e7d913333a327",
+    "pkg/appapi/artifact_quota_test.go": "1bad6f77496e2426881fdd30712e93ade27a44d93947dce0412dc9f158402a6f",
+    "pkg/appapi/artifacts.go": "4e09df0b3f50b0adb905127215683439a459f086b792e48368c87b827a9ee342",
+    "pkg/appapi/hosted_artifact_fixture_test.go": "4a6146118077fb2ddfab46aafcf44ba8ff38a676b61291b8bc738897d455b208",
+    "pkg/appapi/object_artifacts_test.go": "fa93d2304b8c7be6b91c13a3bdd6fd63db115cfe66ca5e010241019436c3425c",
+    "pkg/appapi/placement_grants.go": "137ccde1dc33eabcbaae98e10fb1cbd07ae561359aa583afedeab388e02ef469",
+    "pkg/appartifact/object_upload.go": "4af50f12fd88c15cfae574d055b88bb409bc5b2cb8852b5be6e7574a7d180564",
+    "pkg/appartifact/objects.go": "aa52bc4500278fd7fc500cdc1e4fa5d7be5e0f76c422de70dd7971851377c55d",
+    "pkg/appartifact/placement_blobs.go": "fb135251ce58a0982868a53c97986f871c65eddeea71462376ad32e383a580b0",
+    "pkg/appartifact/placement_copy.go": "d033cc3e4929d3724a62abd1604d2f7125c5e9cf46d3ac22aac9ecfd40b703c0",
+    "pkg/appartifact/placement_copy_test.go": "503fe10150ff3859412a5bba7bebe8971cec69d8c2e8b2b99ea4ab8e96900ca2",
+    "pkg/appartifact/quota.go": "00e710730f955759d3341c5fe5629235940a1e70ef0a658f46192b3bf9dc3b7e",
+    "pkg/appartifact/quota_contract.go": "351f8006f06b427620caa00560415c1af358fe0aa39155d978e81b2e465e4dc8",
+    "pkg/appartifact/quota_delete.go": "a1114292690ec7497843029f48565611df706732e2ba2332645beff860633624",
+    "pkg/appartifact/quota_pg_test.go": "9e895a5ed572c1e92d5167779f28f47b283821ac58a943f8eac054bf55e50944",
+    "pkg/appartifact/quota_probe.go": "1f0e69133af27c6646340b28fde9346d42eca7920091fae1e923aad889d83691",
+    "pkg/appartifact/quota_test.go": "c781e87a88f6a3c2a3dc4436771909a45b0e5312e2655a6d36d42d9168b5068c",
+    "pkg/appartifact/retention.go": "ab100507a24dc4352b17f5de2a57159e74f3ccc4ee7e421491d3f7e5562dd856",
+    "pkg/directory/appdir/artifact_storage.go": "f55bc3bc48d71736eeabae3bb03757bdb106e00e58b2c0084375633b89935b1a",
+    "pkg/directory/appdir/artifact_storage_inventory.go": "e8dc90401b5f7beb4c237d4bc6b357f0c84cae40d20a00597d6641d084f4abe5",
+    "pkg/directory/appdir/artifact_storage_test.go": "d87c8dd038e42db2e3f37406628afe65d7f19a8403060cab572f7b986b10bb7c"
+  },
+  "source_changes_after_main_suite": {
+    "cmd/sema-app/artifact_storage_test.go": {
+      "main_suite_sha256": "a098caec1329a55b24162f135fc10c9ae62fa9cdaf034a70fd304c4beaa73d23",
+      "final_sha256": "cf10395b0b332df3e5bbe1b17cadbe43752dc2e80ffdd353ffc185fc44e6ab71"
+    },
+    "cmd/sema-app/artifacts.go": {
+      "main_suite_sha256": "54b6ae10ff879fac8b96a8e0855f9d16dc840adb2cf08b9435b3a36dc56e7013",
+      "final_sha256": "1c2ca79719bb5d2584c6ad646af6a9c75b246dde98dc811e5681ea03c9019df9"
+    },
+    "cmd/sema-app/cli.go": {
+      "main_suite_sha256": "c98c51f061db708c3b52e8582c6daeab8d9e91c2d7b6af3e6f3e6d4e65ac88c9",
+      "final_sha256": "267217f39666daeef1c972975cd7d70dd5a3e80013b12537f7015073c432c5fc"
+    },
+    "pkg/appapi/artifact_quota_test.go": {
+      "main_suite_sha256": null,
+      "final_sha256": "1bad6f77496e2426881fdd30712e93ade27a44d93947dce0412dc9f158402a6f"
+    },
+    "pkg/appapi/object_artifacts_test.go": {
+      "main_suite_sha256": "4800c7e71b0f11cfe0ab22963037d555690fa451c492428b68b3672b1e6096c3",
+      "final_sha256": "fa93d2304b8c7be6b91c13a3bdd6fd63db115cfe66ca5e010241019436c3425c"
+    },
+    "pkg/appartifact/objects.go": {
+      "main_suite_sha256": "241d6cc48affe9fc73e646e44373953c862510ddb42ead63cc35f53135a22cb2",
+      "final_sha256": "aa52bc4500278fd7fc500cdc1e4fa5d7be5e0f76c422de70dd7971851377c55d"
+    },
+    "pkg/appartifact/placement_copy.go": {
+      "main_suite_sha256": "bc40c17b3b06c33b028d5a0ec66c6a58e86a5ee4f9af0d9aca1ba7ed40ae6864",
+      "final_sha256": "d033cc3e4929d3724a62abd1604d2f7125c5e9cf46d3ac22aac9ecfd40b703c0"
+    },
+    "pkg/appartifact/quota_contract.go": {
+      "main_suite_sha256": "9e4a1419df5787308e40b948f856dd668c1f6857c3aaf93d3479690bf34d83d7",
+      "final_sha256": "351f8006f06b427620caa00560415c1af358fe0aa39155d978e81b2e465e4dc8"
+    },
+    "pkg/appartifact/quota_pg_test.go": {
+      "main_suite_sha256": "2afeb93916b9a056306244f2ef49d46c8855755c0629a3152eef0a0350da6c8f",
+      "final_sha256": "9e895a5ed572c1e92d5167779f28f47b283821ac58a943f8eac054bf55e50944"
+    },
+    "pkg/appartifact/quota_probe.go": {
+      "main_suite_sha256": "de80cffc3688dfaf54f480c2e131e404e14842b977172d06cf1915b188a60bb7",
+      "final_sha256": "1f0e69133af27c6646340b28fde9346d42eca7920091fae1e923aad889d83691"
+    }
+  },
+  "subsequent_validation": "Final checksum preflight (including the observed MinIO XAmzContentChecksumMismatch code and absent-payload verification) passed targeted PostgreSQL/MinIO upload/copy/import, in-flight cleanup and unsupported-checksum/header tests, vet and final CLI build. CLI catalog/replay/API errors passed targeted race checks. Retention/blob cleanup and hosted API/compiled CLI/CPU preparation passed their separate final race runs. Remaining runtime deltas after the main suite were comments only.",
+  "logs": {
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/0.log": "e4f6582280bcb6bad615480f09ea99d09b993ab8c43a8df8af64e4b2c41b7d3c",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/1.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/2.log": "8eb1e36b6e150e4aa192da0e58a15bea199c1a919f80bda154ab4fa71f70e97f",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/3.log": "21ddba7ae41f23e8bd68b0cd78c26267474a758232cce90423ba1795a2e3b8f8",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/4.log": "d976734f9cbf53c5e72f61bf6443f64504ca85363d1b19617c651c48135ce617",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/5.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/6.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/7.log": "1106da3204f62daf42a019fab0b696ce7d92059fe81140c15289b27bfab7f21e",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/8.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-4sqtqpsh/9.log": "cb57c719bf0dd74f51ecbf4f7030dd951b0e799684366e70583c59948dee2112",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/0.log": "b5a340a8f924edaf32f48fb9b9e1b694a4d0486cb5bd3492001e0a1b4eac839c",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/1.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/2.log": "3f01e0b9d408b9907d1f2f44993b0a5730de712247e8683001bea13ab0294d52",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/3.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/4.log": "805a8c901f380dc71dbfeb7940e79d1b252b25d0ddf6e9c303bdaa6372b52543",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/5.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-gmv7ly3w/6.log": "9cd236c7166e007bb414663ee0cb92f5b60c4383cc29d12ca19ef99ca80f268a",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/0.log": "33d6bd07182dcd63941aa7a69c3a0552f17165f471b5319643e154ecbfa6d54c",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/1.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/2.log": "f0ced4cd651a32b895921ecf6822f4efc45f49e2f23c1b181c031404b37fddf1",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/3.log": "f47b95a14188de807a74895933079821c2003c693153e5e2a42d386a9923b680",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/4.log": "174204a98b15af0599d5e06b5ac10828f10092e3552c96ae21069ed467222d71",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/5.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-l6iu74a0/6.log": "a56289f594212da0ccbc2bc9e9d2072812d677b5dfc6f9cdad8b6cf811abbd30",
+    "/tmp/sema-quota-iam/version.log": "b90102f3a1c9c110d3a4510f0a81de57eafec6b61efa5023a731592400c80480",
+    "/tmp/sema-quota-iam/help.log": "46c7fd17d08bffe4cbc2ed2aa37ddcb197939d19ce18698e2f26cd4432cca094",
+    "/tmp/sema-quota-iam/generated.json": "bf348732e028adba009b0932c778633aa2cb354fd979c19c7e4ffa119455ec11",
+    "/tmp/sema-quota-iam/generate.log": "a9b2b09ed791787f3bca20e2f3b6544291a5aa079549ad5970b9c25837da3553",
+    "/tmp/sema-quota-iam/cleanup-delta.json": "28f103925a0be37556e9309188f899553e8b6518a5729af8dd12c93561f9ed5a",
+    "/tmp/sema-quota-iam/validation.json": "4a8f8502c0209304a57d06e16f7b99537034d20da95461598cb3aacbecc0062a",
+    "/tmp/sema-quota-iam/http-tests.log": "aa12190e0bf7cc8898e484e2a0e94d415b32c069cb82f733776dfd6839ae9762",
+    "/tmp/sema-quota-iam/final-vet.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/tmp/sema-quota-iam/staging-test.log": "d17f1e6f37f614bf7fc4b79012076b6d8999266d31b6ccfe90e223c9c107a63e",
+    "/tmp/sema-quota-iam/hosted-test.log": "dfee9c9d9df850120771ff07315f658f059b5aa7066ce8f586cfda6f138885c8",
+    "/tmp/sema-quota-iam/hosted-init.log": "fc22d7f2823c1b2ac8d3c1dc470bc9a6e6a08bf222755c295cd463fb96114b8c",
+    "/tmp/sema-quota-iam/cli-help.log": "8cb1450a9f8386ed3cd90c7d51cbf604f0f5f9b0298286efde15fd1521969b8d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/0.log": "46559f2424bc7398e8973b3e117d8d81e05e42028fac7c3aa83d81f548b91de9",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/1.log": "66afd0411ccc09366e99fdd99b85f21899c8d2d064f5835126859618802153ad",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/2.log": "03d574c4889eeba366ddf3445232706b684bfa93f49733814b909ab0ab29791c",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/3.log": "7e3d2399bb74236dc4edc9087ff33f65aa0db7fe85ca12c5ec2d197e89d123a2",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/4.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/5.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/6.log": "9c9aac7ee5b2c545f3a4e7ba2b45ec2113b288d9ea8ebebda8b91132117d85e6",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/7.log": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "/var/folders/v_/sxq9zc4d1xl7p3zgmd5prw480000gn/T/sema-quota-integrated-w_3f5p14/8.log": "42c726bd762cc93be7f432c21eb69a115b8013c2f6cbdf1f4e761d26603964fe"
+  },
+  "binaries": {
+    "/tmp/sema-quota-iam/sema-app": "6401b31dbe0f4007853f5d00fa6b60f0165e867b646d0bc84c13eae8709c0ca9"
+  },
+  "terraform": {
+    "staging": "11 mocked-provider runs passed",
+    "hosted_cpu": "6 mocked-provider runs passed",
+    "applied_live": false
+  },
+  "iam_validation": {
+    "service": "accessanalyzer",
+    "operation": "ValidatePolicy",
+    "region": "eu-north-1",
+    "observed_api_calls": [
+      {
+        "name": "autopilot",
+        "status": "success",
+        "findings": []
+      },
+      {
+        "name": "cleanup_delta",
+        "status": "success",
+        "findings": []
+      }
+    ],
+    "policy_input_sha256": {
+      "generated.json": "bf348732e028adba009b0932c778633aa2cb354fd979c19c7e4ffa119455ec11",
+      "cleanup-delta.json": "28f103925a0be37556e9309188f899553e8b6518a5729af8dd12c93561f9ed5a"
+    },
+    "limits": "Identity policy validation only. Cleanup delta uses a representative bucket ARN; actual bucket is interpolated by Terraform. No IAM attachment or access simulation."
+  },
+  "cleanup": {
+    "registered_jobs": "All settled; active_resources empty",
+    "database": "Each private PostgreSQL stopped and pg_ctl status returned 3",
+    "minio": "Private MinIO processes reaped; filesystems detached; owned disk images removed after recording hashes",
+    "historical_failures": "The in-flight MinIO test initially timed out waiting for the open body; final test verifies retained charges/fence then safe retry. A fixture-only unused import and a Terraform assertion sensitive to statement position were corrected. Logs remain in their stopped job directories. The checksum preflight initially allowed only BadDigest; diagnostics observed MinIO XAmzContentChecksumMismatch, confirmed against its upstream error table, and the strict code mapping was corrected. Final real-store and negative capability tests pass."
+  },
+  "limits": [
+    "Legacy writers/grants must be revoked and drained before activation and reconciliation. The CLI confirmation is an operator assertion, not automatic proof.",
+    "Retired-key tombstones must remain protected; no untracked unconditional writers or lifecycle removal of fences.",
+    "Metadata reserves maximum bounds, so reserved bytes can exceed actual bytes. Request charges, database rows and zero-byte fence metadata are not the payload allowance.",
+    "Inventory scans refuse beyond 100000 returned versions per store or accumulated keys; partial scans never clear the fence.",
+    "Hosted AWS/Nebius adapter acceptance, live IAM access, production inventory, GPU/application/payment and other release gates are not proved by these local checks. Optional Docker bootstrap was not enabled."
+  ],
+  "preserved_exclusions": [
+    "sema-app",
+    ".codex/hooks.json.backup-1795377239688920000"
+  ],
+  "final_probe_source_stability": {
+    "changed": [],
+    "source_count": 962
+  },
+  "hosted_compiled_cli_binary_sha256": "b7cbc141131b6c43d1de0d411b05ccd08af043a86a5530889c9cf719632f6c22",
+  "documents": {
+    "docs/verification/artifact-quota-enforcement-20261216.md": "3d9a19b5cfba088f15c28c3f069ee7eafa4c0dd04aac06e945fee6c23e334fe3",
+    "docs/deploy.md": "9a4055157079d2c33c772da4fec211a427557f8a72748d9f1f7140e422628233",
+    "docs/context/README.md": "eb84342701fa12592e8419eeeae9d1cdbb299b8190ef8335be2239e629a53d7e",
+    "docs/context/STATUS.md": "10ad6c3822c82437b03edd7b3fd2fc193cb483cbb6e4ac37ddd99974f3ba1770"
+  }
+}

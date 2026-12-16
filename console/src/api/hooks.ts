@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryR
 import { ApiError, seg } from "./client";
 import { client } from "./runtime";
 import * as s from "./schemas";
+import { collectPages } from "./pages";
 import { fetchUsageReport, type UsageQuery } from "./usage";
 
 const LIVE_MS = 5_000;
@@ -15,7 +16,7 @@ const live = { refetchInterval: LIVE_MS } as const;
 const base = (org: string): string => `/v1/orgs/${seg(org)}`;
 const appBase = (org: string, app: string): string => `${base(org)}/apps/${seg(app)}`;
 
-export const useOrgs = () => useQuery({ queryKey: ["orgs"], queryFn: ({ signal }) => client.get("/v1/orgs", s.organizations, signal) });
+export const useOrgs = () => useQuery({ queryKey: ["orgs"], queryFn: ({ signal }) => collectPages(client,"/v1/orgs",s.organizationsPage,p=>p.organizations,p=>p.next_cursor,signal) });
 
 /** The signed-in identity. The local API has no session route, so "not found" means a local credential. */
 export const useIdentity = () =>
@@ -104,7 +105,7 @@ export const useUsage = (org: string, query: UsageQuery): UseQueryResult<s.Usage
 // Members, invitations, keys and the audit log are readable by admins and owners only, so callers
 // pass `enabled` from the role and the console does not send requests the API will refuse.
 export const useMembers = (org: string, enabled: boolean) =>
-  useQuery({ queryKey: ["members", org], enabled, queryFn: ({ signal }) => client.get(`${base(org)}/members`, s.members, signal) });
+  useQuery({ queryKey: ["members", org], enabled, queryFn: ({ signal }) => collectPages(client,`${base(org)}/members`,s.membersPage,p=>p.members,p=>p.next_cursor,signal) });
 export const useInvitations = (org: string, enabled: boolean) =>
   useQuery({
     queryKey: ["invitations", org],
@@ -299,3 +300,5 @@ export const useWorker = (org: string, app: string, id: string) =>
 
 export const eventStreamPath = (org: string, app?: string): string => withApp(`${base(org)}/events/stream`, app);
 export const logStreamPath = (org: string, app: string): string => `${appBase(org, app)}/logs/stream`;
+
+export const useCapabilities = (org: string) => useQuery({ queryKey: ["capabilities", org], staleTime: 30_000, queryFn: ({ signal }) => client.get(`${base(org)}/capabilities`, s.capabilities, signal) });

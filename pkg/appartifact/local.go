@@ -18,9 +18,11 @@ import (
 )
 
 var (
-	organizationID      = regexp.MustCompile(`^org_[a-f0-9]{64}$`)
-	bundleID            = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	errArtifactMismatch = errors.New("artifact size or SHA-256 differs from the manifest")
+	organizationID = regexp.MustCompile(`^org_[a-f0-9]{64}$`)
+	bundleID       = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	// ErrArtifactIntegrity identifies verified corrupt input without exposing a path or URL.
+	ErrArtifactIntegrity = errors.New("artifact size or SHA-256 differs from the manifest")
+	errArtifactMismatch  = ErrArtifactIntegrity
 )
 
 // LocalStore is an operator-owned directory shared with the local Docker daemon.

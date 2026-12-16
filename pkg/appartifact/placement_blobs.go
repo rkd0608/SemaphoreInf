@@ -1,7 +1,6 @@
 package appartifact
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,7 +51,7 @@ func (s *ObjectStore) reuseBlob(ctx context.Context, org string, file appspec.Ar
 	if err != nil {
 		return nil, err
 	}
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(prefix + "complete.json")})
+	obj, err := s.getObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(prefix + "complete.json")})
 	if err != nil {
 		return nil, objectError(err)
 	}
@@ -64,7 +63,7 @@ func (s *ObjectStore) reuseBlob(ctx context.Context, org string, file appspec.Ar
 		return nil, errors.New("artifacts: invalid blob receipt")
 	}
 	for part, version := range receipt.Versions {
-		head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		head, err := s.headObject(ctx, &s3.HeadObjectInput{
 			Bucket: aws.String(s.bucket), Key: aws.String(blobPartKey(org, file.SHA256, part)), VersionId: aws.String(version),
 		})
 		if err != nil || !immutableVersion(version) || head.ContentLength == nil || *head.ContentLength != objectPartSize(file.Size, part) {
@@ -85,10 +84,7 @@ func (s *ObjectStore) publishBlob(ctx context.Context, org string, file appspec.
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket), Key: aws.String(prefix + "complete.json"), Body: bytes.NewReader(raw),
-		ContentLength: aws.Int64(int64(len(raw))), ContentType: aws.String("application/json"), IfNoneMatch: aws.String("*"),
-	})
+	_, err = s.putOnce(ctx, prefix+"complete.json", raw, maxObjectReceipt)
 	if err == nil {
 		return versions, nil
 	}
@@ -103,6 +99,10 @@ func (s *ObjectStore) publishBlob(ctx context.Context, org string, file appspec.
 func (s *ObjectStore) DeleteBlob(ctx context.Context, org, digest string) error {
 	prefix, err := blobPrefix(org, digest)
 	if err != nil {
+		return err
+	}
+	if s.quota != nil {
+		_, err := s.deleteWithQuota(ctx, prefix)
 		return err
 	}
 	if err := s.deleteVersions(ctx, prefix+"complete.json"); err != nil {

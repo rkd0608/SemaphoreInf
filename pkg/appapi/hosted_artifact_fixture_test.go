@@ -82,7 +82,7 @@ func newHostedArtifactFixture(t *testing.T, ctx context.Context, linkGateways ..
 	}
 	f.store, f.dsn = pilotTestStoreWithDSN(t)
 	const migrations = "../../infra/migrations/"
-	if err := f.store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0018_app_hosted_identity.sql",
+	if err := f.store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0098_artifact_storage_quota.sql", migrations+"0018_app_hosted_identity.sql",
 		migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
 		migrations+"0022_app_service_key_permissions.sql", migrations+"0026_app_cli_auth.sql", migrations+"0058_cli_device_sign_in.sql",
 		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql",

@@ -123,6 +123,11 @@ resource "aws_iam_role_policy" "api" {
       Effect   = "Allow"
       Action   = "ssm:SendCommand"
       Resource = "arn:aws:ssm:${var.region}::document/AWS-RunShellScript"
+      }, {
+      # Fenced payload cleanup and quota capability probes delete exact versions.
+      Effect   = "Allow"
+      Action   = ["s3:DeleteObjectVersion"]
+      Resource = ["${aws_s3_bucket.artifacts.arn}/release-artifacts/*", "${aws_s3_bucket.artifacts.arn}/quota-probes/*"]
     }]
   })
 }
