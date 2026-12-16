@@ -160,7 +160,7 @@ class Release:
 
 def git_version() -> str:
     commit = run(["git", "rev-parse", "--short=12", "HEAD"]).strip()
-    dirty = run(["git", "status", "--porcelain", "--untracked-files=no"]).strip()
+    dirty = run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":!sema-app"]).strip()
     return f"{commit}-dirty" if dirty else commit
 
 
