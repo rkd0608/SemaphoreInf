@@ -132,8 +132,12 @@ if ec2_workers and role in ("api", "controller"):
     if role == "controller":
         required[role].update(worker_launcher)
 if "SEMA_PUBLIC_ARTIFACT_HOSTS" in values:
-    require(role == "api" and values["SEMA_PUBLIC_ARTIFACT_HOSTS"] == "huggingface.co",
-            "campaign public artifact source")
+    # Hugging Face and the CDN hosts it redirects large files to; files are hash-pinned.
+    public_hosts = values["SEMA_PUBLIC_ARTIFACT_HOSTS"].split(",")
+    require(role == "api" and "huggingface.co" in public_hosts and all(
+        host == "huggingface.co"
+        or re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.hf\.co", host)
+        for host in public_hosts), "public artifact source")
     required["api"].add("SEMA_PUBLIC_ARTIFACT_HOSTS")
 if "SEMA_API_ORIGIN" in values:
     # A separate public API host beside the console (api.semafore.app, console.semafore.app).
