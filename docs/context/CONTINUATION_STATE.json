@@ -1,9 +1,17 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-15 ET: Writer01a27ccc completed the selected audit remediation locally: in-epoch worker ingress certificate refresh, HTTP lifecycle, overdue SSE reauthorization and credit-expiry-bounded speech delivery. Production HTTP/real PG renewal works after bootstrap credential expiry; same-epoch TLS/link reconnect, cancellation/partial-credit, revoked retained issuer and retained registry-accounting regressions pass. Affected race suites, selected CLI/connect checks, vet, macOS smoke and static Linux build pass with explicit optional skips. No cloud/GPU/payment operation or publication; prior dirty host/on-prem work preserved.",
-  "blocker": "Selected local remediation is verified. Remaining release/customer gates require exact complete-source/configuration freeze and the applicable optional-environment, hosted M0, hardware, application, payment and independent-user proofs; fresh concrete paid approval still applies.",
+  "status": "2026-12-16 ET: Claude session 75652340 took over the checkout at the user's request and committed all of Codex's 2026-12-15 work (b880829). It then built permanent stage and prod environments (infra/terraform/envs/{stage,prod}, infra/deploy/semafore_deploy.py, docs/deploy.md), an AWS CodePipeline release path (infra/terraform/pipeline, infra/pipeline/buildspec.yml), Tier 1 infra cleanup (0c1fc5a), and the fixes found deploying Reality Quest's vision app end to end on prod: Hugging Face CDN import hosts, import failure logging, ECR-only source credentials for image mirroring (11e35e5), parallel placement copy (e414705), API proxy rerun race (dadafdf), relay certificate reuse (c250b07). The vision app reached a running H100 after a manual operator preparation job. At the user's request the app was deleted and BOTH stage and prod were then destroyed with the new `down` command (0330ca1): final DB snapshots stage-db-final/prod-db-final, artifact buckets and org-secret KMS keys kept; Nebius groups/access keys and /semaphore/<env> SSM parameters deleted. Stage is fully down (verified). Prod's destroy was still deleting its Multi-AZ database when ownership was released at the user's request; it runs on in the user's terminal and then removes prod's Nebius group/access key and SSM parameters.",
+  "blocker": "No platform environment is running. Codex's artifact storage quota work is unfinished and does not compile with its build tag (see next_steps). Self-serve artifact preparation is missing: a `deploy --no-build` app with weights waits at preparation: pending forever unless an operator runs a preparation job.",
   "next_steps": [
+    "Verify prod teardown finished: `AWS_PROFILE=w0-run infra/validation/.venv/bin/python infra/deploy/semafore_deploy.py down --env prod --yes` is safe to rerun; it reports no AWS resources left and completes the Nebius and SSM cleanup if anything remains. Then confirm `aws rds describe-db-snapshots --db-snapshot-identifier prod-db-final` exists.",
+    "Codex: resume the artifact storage quota work. Its Go files are pkg/appartifact/quota.go and pkg/directory/appdir/artifact_storage.go, both behind `//go:build wip_storage_quota`; its migration is infra/migrations/wip/0098_artifact_storage_quota.sql (wip/ is excluded from releases). `go vet -tags wip_storage_quota ./pkg/appartifact ./pkg/directory/appdir` fails on ObjectStore.quota, ObjectStore.quotaScope and decodeUploadChecksum, which were never written; these errors are identical at b880829 and now, so later commits added no new breakage. To finish: add those pieces, remove the build tags, move the migration to infra/migrations/ with the next free number, run the race tests.",
+    "Codex, note for the quota work: since b880829 pkg/appartifact/placement_copy.go changed. putPart is now uploadPart (write and checksum one part) plus putPart (uploadPart then hash); readChunks(emit) became readChunk(part) returning bytes; copyBlob copies up to 8 parts concurrently through copyParts and hashes them in order. Hook any per-part quota accounting into uploadPart or copyParts, not the old sequential loop.",
+    "Product gap found on prod: make artifact preparation automatic for every revision with artifacts, not only hosted managed builds (RunManagedBuildPreparations runs only inside the build service). Needs the user's go-ahead because it changes a verification gate.",
+    "Product gaps: `deploy --no-build` should create the image proof itself; a CLI command for app-scoped sessions keys (today only the console creates them); backoff on placement copy retries.",
+    "Prepared, not deployed: hosted Reality Quest camera game under dist/reality-quest-hosted/ (App Runner in eu-west-1, invite gate, CloudFormation, build and secret scripts, README runbook). It needs prod rebuilt first: semafore_deploy.py infra/build/boot --env prod.",
+    "User-only setup: authorize CodeStar connection semafore-github in the AWS console so pushes to main trigger the semafore-release pipeline; allow stage console callbacks in Auth0.",
+    "Tier 2 infra cleanup (51 files, Plan 28 / R7-R8 / suite campaign cluster) awaits the user's OK; report at dist/infra-audit-20261216.md.",
     "Use docs/verification/audit-release-gates-20261215.md to review the complete supported release/source/configuration delta and prepare the next prerequisite-ready qualification packet.",
     "Run applicable optional MinIO/Docker/compiled-worker checks on a suitable isolated environment; do not equate their skips with the passing local PG/TLS checks.",
     "Retain M0 admission/failover/gateway failures, real GPU/isolation/restart, Reality Quest/voice application, real-payment and independent-user gates until their exact acceptance executes with the required authorization."
@@ -345,7 +353,13 @@
       "scope": "local preparation/verification only; no new paid authorization"
     }
   },
-  "active_resources": [],
+  "active_resources": [
+    {
+      "resource": "prod environment teardown (terraform destroy, eu-north-1)",
+      "state": "in progress at release",
+      "verify": "rerun `semafore_deploy.py down --env prod --yes`"
+    }
+  ],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
