@@ -57,9 +57,23 @@ printf '%s  %s\n' "$AGENT_SHA256" "$scratch/sema-app" | sha256sum -c - >/dev/nul
 # write this hostname's challenge record. Verify the chain against the system roots, the name,
 # and that the key matches before the relay uses them.
 chmod +x "$scratch/sema-app"
-# ACME finalize can transiently 404 on the fresh certificate resource; retry with new orders.
+# Reuse the relay's certificate while it has more than 30 days left, so reruns (every release
+# and reboot) do not hit Let's Encrypt's duplicate-certificate limit of 5 per hostname per week.
+turn_cache=/var/lib/semaphore/turn-cert
+install -d -m 0700 "$turn_cache"
 turn_cert_ok=false
+if [ -s "$turn_cache/cert.pem" ] && [ -s "$turn_cache/key.pem" ] &&
+  openssl x509 -in "$turn_cache/cert.pem" -noout -checkend 2592000 >/dev/null 2>&1 &&
+  openssl x509 -in "$turn_cache/cert.pem" -noout -checkhost "$TURN_HOSTNAME" 2>/dev/null |
+  grep -q 'does match'; then
+  install -m 0600 "$turn_cache/cert.pem" "$scratch/cert.pem"
+  install -m 0600 "$turn_cache/key.pem" "$scratch/key.pem"
+  turn_cert_ok=true
+  echo "reusing the relay certificate (valid for more than 30 days)"
+fi
+# ACME finalize can transiently 404 on the fresh certificate resource; retry with new orders.
 for turn_attempt in 1 2 3; do
+  $turn_cert_ok && break
   if "$scratch/sema-app" acme-certificate --hostname "$TURN_HOSTNAME" --route53-zone-id "$TURN_ZONE_ID" \
     --cert-out "$scratch/cert.pem" --key-out "$scratch/key.pem"; then
     turn_cert_ok=true
@@ -73,6 +87,8 @@ openssl verify -verify_hostname "$TURN_HOSTNAME" -untrusted "$scratch/cert.pem" 
 openssl x509 -in "$scratch/cert.pem" -pubkey -noout >"$scratch/cert-public.pem"
 openssl pkey -in "$scratch/key.pem" -pubout >"$scratch/key-public.pem"
 cmp -s "$scratch/cert-public.pem" "$scratch/key-public.pem"
+install -m 0600 "$scratch/cert.pem" "$turn_cache/cert.pem"
+install -m 0600 "$scratch/key.pem" "$turn_cache/key.pem"
 
 aws ssm get-parameter --region "$REGION" --with-decryption \
   --name "/semaphore/$RUN_ID/turn-control-token" --query Parameter.Value --output text >"$scratch/token"
