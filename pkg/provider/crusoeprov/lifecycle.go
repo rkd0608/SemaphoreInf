@@ -173,21 +173,30 @@ func (c *Client) VMOperation(ctx context.Context, project, id string) (VMOperati
 	if err := c.Call(ctx, "GET", "/v1/projects/"+project+"/compute/vms/instances/operations/"+id, nil, nil, &r); err != nil {
 		return VMOperation{}, err
 	}
+	if err := checkOperation(r, id); err != nil {
+		return VMOperation{}, err
+	}
+	return r, nil
+}
+
+// checkOperation validates an operation's identity, state and timing, whether read back or
+// returned by a create or delete.
+func checkOperation(r VMOperation, id string) error {
 	if !strings.EqualFold(r.ID, id) || r.StartedAt.IsZero() {
-		return VMOperation{}, errors.New("Crusoe operation identity incomplete or mismatched")
+		return errors.New("Crusoe operation identity incomplete or mismatched")
 	}
 	switch r.State {
 	case "IN_PROGRESS":
 		if r.CompletedAt != "" {
-			return VMOperation{}, errors.New("Crusoe pending operation has inconsistent completion")
+			return errors.New("Crusoe pending operation has inconsistent completion")
 		}
 	case "SUCCEEDED", "FAILED":
 		completed, err := time.Parse(time.RFC3339, r.CompletedAt)
 		if err != nil || completed.Before(r.StartedAt) {
-			return VMOperation{}, errors.New("Crusoe terminal operation has invalid completion")
+			return errors.New("Crusoe terminal operation has invalid completion")
 		}
 	default:
-		return VMOperation{}, errors.New("Crusoe operation state is unknown")
+		return errors.New("Crusoe operation state is unknown")
 	}
-	return r, nil
+	return nil
 }

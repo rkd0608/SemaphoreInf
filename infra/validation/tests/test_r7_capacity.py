@@ -143,3 +143,28 @@ def test_malformed_gpu_input_is_never_silently_made_cpu(change):
             {**l40s(), **change},
             **{k: v for k, v in WORKER.items() if k != "ice_udp_port"},
         )
+
+
+def h100_set():
+    return {**l40s(), "platform": "gpu-h100-sxm", "preset": "8gpu-128vcpu-1600gb", "gpu": {"type": "H100", "count": 8}}
+
+
+def test_an_8_gpu_h100_placement_spends_eight_gpu_quota_units():
+    """Plan 38 M5: the whole 8-GPU machine is one worker; its quota is counted in GPUs."""
+    profile = sn.nebius_worker_profile(h100_set(), **{k: v for k, v in WORKER.items() if k != "ice_udp_port"})
+    assert profile["preset"] == "8gpu-128vcpu-1600gb"
+    assert profile["gpu"] == {"type": "H100", "count": 8}
+    assert profile["supply"]["quotas"] == [{"name": "compute.instance.gpu.h100", "units": 8}]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"preset": "1gpu-16vcpu-200gb"},
+        {"gpu": {"type": "H100", "count": 4}},
+        {"cap": 2},
+    ],
+)
+def test_an_8_gpu_placement_must_match_its_preset_and_run_alone(change):
+    with pytest.raises(ValueError):
+        sn.nebius_worker_profile({**h100_set(), **change}, **{k: v for k, v in WORKER.items() if k != "ice_udp_port"})

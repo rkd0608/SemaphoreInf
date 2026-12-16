@@ -87,3 +87,59 @@ func TestSupplyReadsRegionalQuotaUsageImageAndZonalOffering(t *testing.T) {
 		})
 	}
 }
+
+// Plan 38 M5: a whole p5.48xlarge is one 8-GPU worker. Quota is spent in its 192 vCPUs, so a
+// 384-vCPU P quota with one machine running leaves exactly one more; a profile that declares
+// a different set than the type's 8 GPUs is refused rather than half-used.
+func TestSupplyCountsAWholeEightGPUMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared int
+		machines int64
+		ok       bool
+	}{{"eight of eight", 8, 1, true}, {"declares four of eight", 4, 0, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := launchProfile()
+			p.InstanceType = "p5.48xlarge"
+			p.GPU = appspec.GPU{Type: "H100", Count: tc.declared}
+			p.GPUProfilePath = "/etc/semaphore/gpu-profile.json"
+			p.GPUProfileSHA256 = strings.Repeat("b", 64)
+			p.AvailabilityZone = "us-east-1a"
+			tr := supplyTransport(func(r *http.Request) (*http.Response, error) {
+				raw, _ := io.ReadAll(r.Body)
+				form, _ := url.ParseQuery(string(raw))
+				body := ""
+				switch {
+				case strings.HasPrefix(r.URL.Host, "sts."):
+					body = "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>012345678901</Account></GetCallerIdentityResult></GetCallerIdentityResponse>"
+				case strings.HasPrefix(r.URL.Host, "servicequotas."):
+					body = `{"Quota":{"Value":384,"QuotaCode":"L-417A185B","ServiceCode":"ec2"}}`
+				case form.Get("Action") == "DescribeImages":
+					body = "<Response><imagesSet><item><imageId>ami-0abc</imageId><imageOwnerId>012345678901</imageOwnerId><imageState>available</imageState><isPublic>false</isPublic><architecture>x86_64</architecture></item></imagesSet></Response>"
+				case form.Get("Action") == "DescribeInstanceTypeOfferings":
+					body = "<Response><instanceTypeOfferingSet><item><instanceType>p5.48xlarge</instanceType><location>us-east-1a</location></item></instanceTypeOfferingSet></Response>"
+				case form.Get("Action") == "DescribeInstances":
+					body = "<Response><reservationSet><item><instancesSet><item><instanceId>i-other</instanceId><instanceType>p5.48xlarge</instanceType></item></instancesSet></item></reservationSet></Response>"
+				case form.Get("Action") == "DescribeInstanceTypes":
+					body = "<Response><instanceTypeSet><item><instanceType>p5.48xlarge</instanceType><vCpuInfo><defaultVCpus>192</defaultVCpus></vCpuInfo><gpuInfo><gpus><item><name>H100</name><count>8</count></item></gpus></gpuInfo></item></instanceTypeSet></Response>"
+				default:
+					t.Fatalf("unexpected read %s %v", r.URL, form)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			l, err := NewLauncherWithTransport(p, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				return aws.Credentials{AccessKeyID: "fixture", SecretAccessKey: "fixture"}, nil
+			}), tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts, err := l.ObserveSupply(t.Context())
+			if (err == nil) != tc.ok || facts.AvailableMachines != tc.machines {
+				t.Fatalf("facts=%+v err=%v", facts, err)
+			}
+			if tc.ok && facts.Quota != provisioning.Ready {
+				t.Fatalf("quota %v", facts.Quota)
+			}
+		})
+	}
+}

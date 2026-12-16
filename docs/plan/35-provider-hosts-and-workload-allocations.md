@@ -110,4 +110,4 @@ acceptance, not permission to weaken gates. Read-only API/catalog/quota/stock in
 implemented; local H1 authority and H2 preflight/device-inspection components are implemented.
 Warm-host allocation integration, declared physical exposure/idle attribution, authenticated
 per-allocation execution and host-loss fencing are implemented locally. Generic cold acquisition/coalescing is implemented against the qualified-adapter contract.
-Crusoe create/observer/child/factory wiring and real H2-H4 acceptance remain open.
+Crusoe host create, operation observation, adoption by name and ownership-safe termination are implemented locally (`crusoeprov.HostAdapter`, Plan 38 M5) and stay disabled: no image proof, no registration. Host bootstrap, factory/registry wiring, the enrollment observer and real H2-H4 acceptance remain open.

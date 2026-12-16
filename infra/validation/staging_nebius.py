@@ -35,6 +35,10 @@ R7_GPU_PRESETS = {
     "L40S": ("gpu-l40s-a", "1gpu-8vcpu-32gb"),
     "H100": ("gpu-h100-sxm", "1gpu-16vcpu-200gb"),
 }
+# Whole-machine GPU sets (Plan 38 M5): one worker is the whole 8-GPU machine, so it runs alone.
+SET_GPU_PRESETS = {
+    ("H100", 8): ("gpu-h100-sxm", "8gpu-128vcpu-1600gb"),
+}
 # A Nebius region with no CPU quota: every create is refused at once (R6 MC-02/MC-04).
 REFUSING_PROFILE = "nebius-refusing"
 # The Nebius placement's object-store credential prefix (<prefix>_ACCESS_KEY / _SECRET_KEY).
@@ -270,20 +274,26 @@ def gpu_runtime(nebius):
         return {}
     gpu = nebius.get("gpu") or {}
     gpu_type = gpu.get("type") if isinstance(gpu, dict) else None
+    count = gpu.get("count") if isinstance(gpu, dict) else None
+    if count == 1:
+        preset, caps = R7_GPU_PRESETS.get(gpu_type), (1, 2)
+    else:
+        preset, caps = SET_GPU_PRESETS.get((gpu_type, count)), (1,)
     if (
-        gpu != {"type": gpu_type, "count": 1}
+        gpu != {"type": gpu_type, "count": count}
         or not isinstance(gpu_type, str)
-        or R7_GPU_PRESETS.get(gpu_type) != (nebius["platform"], nebius["preset"])
+        or type(count) is not int
+        or preset != (nebius["platform"], nebius["preset"])
         or nebius["region"] != "eu-north1"
         or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", nebius.get("gpu_profile_path", ""))
         or not re.fullmatch(r"[0-9a-f]{64}", nebius.get("gpu_profile_sha256", ""))
         or type(nebius.get("cap")) is not int
-        or nebius["cap"] not in (1, 2)
+        or nebius["cap"] not in caps
         or nebius.get("refusing") is not None
     ):
         raise ValueError(
-            "Nebius requires a supported eu-north1 single-GPU shape, cap one or two, "
-            "and its pinned runtime profile"
+            "Nebius requires a supported eu-north1 GPU shape (one GPU with cap one or two, "
+            "or a whole 8-GPU machine with cap one) and its pinned runtime profile"
         )
     return {key: nebius[key] for key in keys - {"gpu"}}
 

@@ -65,6 +65,43 @@ cost approval.
 | M6 | **Qualification** (paid) | One 8-GPU H100/H200 host: GPU echo at 1/2/4/8; vLLM TP=2/4/8; Qwen3-Omni O2 on 2 GPUs through the platform (first real multi-GPU engine run); mixed-size packing; fault injection (kill a rank, fail a device); metering and release checked; 30 starts per size | per-size pass/fail with receipts; a size is "qualified" only after it passes |
 | M7 | **Product** | Console shows the app's GPU count and per-device health; harness fixtures and campaign rows with TP > 1; Plan 37 cold-start gates run per size | docs list exactly the qualified sizes and providers |
 
+**M5 status, 2026-12-16 ET (done locally; Crusoe stays disabled):**
+- Nebius: a profile's preset must name the GPU count it declares (`8gpu-128vcpu-1600gb` is 8; a
+  CPU preset is 0), and a reviewed `compute.instance.gpu.*` quota must spend exactly that many
+  units per worker. The staging catalog generator accepts the whole-machine H100 preset
+  (`gpu-h100-sxm`, `8gpu-128vcpu-1600gb`) with cap 1 only; single-GPU shapes are unchanged.
+- EC2: supply already reads the type's GPU count against the profile; a new test proves a
+  whole `p5.48xlarge` (8 H100, 192 vCPU) counts its P quota in vCPUs and refuses a profile
+  declaring 4 of its 8 GPUs.
+- Crusoe: `crusoeprov.HostAdapter` is the first `appdir.HostMachineAdapter`. It creates one
+  whole VM per host against the documented v1 API (docs.crusoe.ai/api, createInstance and
+  deleteInstance, read 2026-12-16), named `sema-<host ID>` because the create takes no
+  labels. A create first reads the complete VM inventory, so a retry or a lost reply never makes
+  a second VM. Observation adopts exactly one VM with the host's name, product, location and
+  one private-only NIC; an in-progress create with no VM is unknown, a failed one an error.
+  Termination deletes only that VM and refuses one carrying any disk beyond its boot disk.
+  `ValidateLaunch` refuses without an injected boot-image proof, and nothing registers the
+  adapter, so Crusoe stays disabled under ADR-138 (GPU quota zero, provenance unresolved).
+  Tested against a stateful fake of the documented endpoints only; unverified live: whether
+  names are unique per project, and whether a create that names no public address yields a
+  private-only NIC (a public VM is refused, not adopted). Not built: the host bootstrap
+  (startup script), factory and registry wiring, and enrollment observer.
+- **Crusoe review fixes (go-reviewer, 2026-12-16):** create also refuses without an image
+  proof; only a `STATE_RUNNING` VM is adopted; a VM refused for a public address is found and
+  deleted by name, since it was never bound; a VM gone from the complete inventory is
+  `ErrHostGone`, so a lost delete reply is retried safely; a startup-builder error is not
+  passed through. Still open, each to check live before enabling:
+  - name uniqueness is not guaranteed by the API; the acquirer calls create once per host
+    (the durable issued marker), and two VMs under one name stop adoption and deletion;
+  - whether omitting the address list yields a private-only NIC;
+  - delete is read-then-act, so a disk attached between the check and the delete goes with it;
+  - adoption checks name, product, location, state and NIC, not image, key or IB partition;
+  - an inventory reply that omits `items` for an empty project is refused, which would block
+    the first create;
+  - whether the 8-GPU product lists local NVMe as extra disks, which would make termination
+    refuse every VM.
+- No capacity read was taken (no paid or provider call in M5).
+
 **M1 status, 2026-12-16 ET (done locally; race suites pass except two known failures unrelated to GPUs):**
 - The prepared worker attests each device of an N-GPU profile, then starts one container
   with the whole set and requires it to see exactly those GPUs. It then serves one slot with

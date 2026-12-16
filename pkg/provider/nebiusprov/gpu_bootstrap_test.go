@@ -59,6 +59,7 @@ func TestCloudConfigRunsThePinnedAgent(t *testing.T) {
 func TestGPUUserDataPinsRuntimeProfileBeforeEnrollment(t *testing.T) {
 	p := fakeProfile()
 	p.GPU = appspec.GPU{Type: "L40S", Count: 1}
+	p.Platform, p.Preset = "gpu-l40s-a", "1gpu-8vcpu-32gb"
 	p.GPUProfilePath = "/opt/semaphore/gpu-profile.json"
 	p.GPUProfileSHA256 = strings.Repeat("b", 64)
 	l := &Launcher{profile: p, launchKey: fakeLaunchKey}

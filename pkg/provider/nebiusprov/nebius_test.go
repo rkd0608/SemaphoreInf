@@ -297,3 +297,35 @@ func TestUserDataDownloadsPinnedAgent(t *testing.T) {
 		}
 	}
 }
+
+// Plan 38 M5: a Nebius preset names its GPU count (8gpu-128vcpu-1600gb). The profile must
+// declare the same count, a CPU profile cannot take a GPU preset, and a reviewed GPU quota
+// is spent in GPUs, so one worker uses exactly gpu.count units.
+func TestProfilePresetMatchesItsGPUCount(t *testing.T) {
+	gpu := func(count int, preset string, units uint64) Profile {
+		p := fakeProfile()
+		p.Platform, p.Preset = "gpu-h100-sxm", preset
+		p.GPU = appspec.GPU{Type: "H100", Count: count}
+		p.GPUProfilePath, p.GPUProfileSHA256 = "/opt/semaphore/gpu-profile.json", strings.Repeat("c", 64)
+		p.Supply = SupplyConfig{Tenant: "tenant-e00fixture", Quotas: []QuotaRequirement{{Name: "compute.instance.gpu.h100", Units: units}}}
+		return p
+	}
+	for _, ok := range []Profile{gpu(8, "8gpu-128vcpu-1600gb", 8), gpu(1, "1gpu-16vcpu-200gb", 1)} {
+		if err := ok.Validate(); err != nil {
+			t.Fatal(ok.Preset, err)
+		}
+	}
+	cpuOnGPU := fakeProfile()
+	cpuOnGPU.Preset = "8gpu-128vcpu-1600gb"
+	for name, bad := range map[string]Profile{
+		"preset larger than the declared set":  gpu(1, "8gpu-128vcpu-1600gb", 1),
+		"preset smaller than the declared set": gpu(8, "1gpu-16vcpu-200gb", 8),
+		"GPU profile on a CPU preset":          gpu(8, "128vcpu-1600gb", 8),
+		"CPU profile on a GPU preset":          cpuOnGPU,
+		"GPU quota counts machines not GPUs":   gpu(8, "8gpu-128vcpu-1600gb", 1),
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

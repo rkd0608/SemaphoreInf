@@ -10,6 +10,7 @@ func TestRetainedHostQualificationStaysPendingAndPinsInputs(t *testing.T) {
 	c := reviewedPoolFixture()
 	r := &c.RetainedHosts[0]
 	r.Profile.Machine.GPU = appspec.GPU{Type: "H100", Count: 1}
+	r.Profile.Machine.Platform, r.Profile.Machine.Preset = "gpu-h100-sxm", "1gpu-16vcpu-200gb"
 	r.Profile.Machine.GPUProfilePath = "/opt/semaphore/gpu.json"
 	r.Profile.Machine.GPUProfileSHA256 = strings.Repeat("d", 64)
 	r.Worker.GPUProfilePath = r.Profile.Machine.GPUProfilePath
@@ -68,6 +69,7 @@ func TestRetainedHostQualificationTakesASetSizedProbe(t *testing.T) {
 	c := reviewedPoolFixture()
 	r := &c.RetainedHosts[0]
 	r.Profile.Machine.GPU = appspec.GPU{Type: "H100", Count: 8}
+	r.Profile.Machine.Platform, r.Profile.Machine.Preset = "gpu-h100-sxm", "8gpu-128vcpu-1600gb"
 	r.Profile.Machine.GPUProfilePath = "/opt/semaphore/gpu.json"
 	r.Profile.Machine.GPUProfileSHA256 = strings.Repeat("d", 64)
 	r.Worker.GPUProfilePath = r.Profile.Machine.GPUProfilePath

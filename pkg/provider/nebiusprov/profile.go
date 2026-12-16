@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -94,6 +96,9 @@ func (p Profile) Validate() error {
 	if err := p.GPU.Validate(); err != nil {
 		return err
 	}
+	if err := p.presetMatchesGPU(); err != nil {
+		return err
+	}
 	if p.GPU.Count > 0 {
 		if !agentPath.MatchString(p.GPUProfilePath) || !digestHex.MatchString(p.GPUProfileSHA256) {
 			return errors.New("nebius GPU profile requires a pinned runtime profile path and SHA-256")
@@ -132,6 +137,29 @@ func (p Profile) Validate() error {
 			if other == port {
 				return errors.New("nebius profile: app, ingress and ICE ports must differ")
 			}
+		}
+	}
+	return nil
+}
+
+// presetGPUs reads the GPU count a Nebius preset names: 8gpu-128vcpu-1600gb has 8, a CPU preset
+// such as 2vcpu-8gb has none.
+var presetGPUs = regexp.MustCompile(`^([1-9][0-9]?)gpu-`)
+
+// presetMatchesGPU keeps a profile's declared GPU set equal to its machine (Plan 38 M5): a
+// preset with more GPUs than declared would leave GPUs unused and unbilled to any replica, and
+// one with fewer could never serve the set. A reviewed GPU quota is spent in GPUs.
+func (p Profile) presetMatchesGPU() error {
+	named := 0
+	if m := presetGPUs.FindStringSubmatch(p.Preset); m != nil {
+		named, _ = strconv.Atoi(m[1])
+	}
+	if named != p.GPU.Count {
+		return fmt.Errorf("nebius profile: preset %s has %d GPUs, the profile declares %d", p.Preset, named, p.GPU.Count)
+	}
+	for _, q := range p.Supply.Quotas {
+		if strings.HasPrefix(q.Name, "compute.instance.gpu.") && q.Units != uint64(p.GPU.Count) {
+			return fmt.Errorf("nebius profile: GPU quota %s must spend %d units per worker", q.Name, p.GPU.Count)
 		}
 	}
 	return nil
