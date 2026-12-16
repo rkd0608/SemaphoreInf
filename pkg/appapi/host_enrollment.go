@@ -79,6 +79,7 @@ type hostManagementStore interface {
 	DelegateHostAssignment(context.Context, string, string, int64, string) (appdir.WorkerCredential, error)
 	RecordHostAssignmentStarted(context.Context, appdir.Member, appdir.HostAssignment) error
 	ConfirmHostAssignmentReleased(context.Context, appdir.Member, appdir.HostAssignment, appdir.HostCleanupResult) error
+	ReportHostDeviceFaults(context.Context, appdir.Member, string, int64, []appdir.HostDeviceFault) error
 }
 
 // Host endpoints are absent until explicitly configured with exact-profile
@@ -261,6 +262,18 @@ func (s *Server) hostEnrollmentRoutes(mux *http.ServeMux, store hostManagementSt
 			return
 		}
 		err := store.ConfirmHostAssignmentReleased(r.Context(), m, b.Assignment, b.Cleanup)
+		s.hostReply(w, 200, nil, err)
+	}))
+	// Plan 38 M4: the host reports GPUs that faulted; each is quarantined and fails its replica.
+	mux.HandleFunc("POST "+root+"/device-faults", withHost(func(w http.ResponseWriter, r *http.Request, m appdir.Member, epoch int64) {
+		var b struct {
+			Faults []appdir.HostDeviceFault `json:"faults"`
+		}
+		if !decodeOrgBody(r, &b) || len(b.Faults) == 0 || len(b.Faults) > 16 {
+			reply(w, 400, nil, "device faults required")
+			return
+		}
+		err := store.ReportHostDeviceFaults(r.Context(), m, m.ID, epoch, b.Faults)
 		s.hostReply(w, 200, nil, err)
 	}))
 }

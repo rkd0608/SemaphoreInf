@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,15 +33,34 @@ type GPUReading struct {
 	MemTotalMiB int64    `json:"mem_total_mib"`
 	TempC       *float64 `json:"temp_c,omitempty"`
 	PowerW      *float64 `json:"power_w,omitempty"`
+	UUID        string   `json:"uuid,omitempty"` // the device's stable identity; indexes can change
 }
 
-const gpuQuery = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw"
+const gpuQuery = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,uuid"
 
-// SampleGPUs reads every device once.
-func SampleGPUs(ctx context.Context, nvidiaSMI string) ([]GPUReading, error) {
+var gpuUUID = regexp.MustCompile(`^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$`)
+
+// SetReadings keeps the readings of one replica's GPU set, in device order (Plan 38 M4). A GPU
+// of the set that is missing is left out: health reporting, not sampling, handles a lost GPU.
+func SetReadings(all []GPUReading, set []string) ([]GPUReading, error) {
+	var out []GPUReading
+	for _, r := range all {
+		if slices.Contains(set, r.UUID) {
+			out = append(out, r)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("gpu: no reading for the replica's GPUs")
+	}
+	return out, nil
+}
+
+// SampleGPUs reads every device once, or only the given GPUs (index or UUID), so a faulted GPU
+// outside the set cannot fail the reading (Plan 38 M4).
+func SampleGPUs(ctx context.Context, nvidiaSMI string, only ...string) ([]GPUReading, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, nvidiaSMI, "--query-gpu="+gpuQuery, "--format=csv,noheader,nounits").Output()
+	out, err := exec.CommandContext(ctx, nvidiaSMI, nvidiaSMITarget(only, "--query-gpu="+gpuQuery, "--format=csv,noheader,nounits")...).Output()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %v", ErrNoGPUTool, err)
@@ -73,8 +94,8 @@ func ParseGPUQuery(out []byte) ([]GPUReading, error) {
 
 func parseGPULine(line string) (GPUReading, error) {
 	f := strings.Split(line, ",")
-	if len(f) != 7 {
-		return GPUReading{}, fmt.Errorf("gpu: %d fields, want 7", len(f))
+	if len(f) != 8 {
+		return GPUReading{}, fmt.Errorf("gpu: %d fields, want 8", len(f))
 	}
 	for i := range f {
 		f[i] = strings.TrimSpace(f[i])
@@ -95,6 +116,9 @@ func parseGPULine(line string) (GPUReading, error) {
 		return r, fmt.Errorf("gpu: memory total %q", f[4])
 	}
 	r.TempC, r.PowerW = optionalReading(f[5]), optionalReading(f[6])
+	if r.UUID = f[7]; !gpuUUID.MatchString(r.UUID) {
+		return r, fmt.Errorf("gpu: uuid %q", f[7])
+	}
 	return r, nil
 }
 

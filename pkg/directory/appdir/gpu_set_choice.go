@@ -201,7 +201,7 @@ func chooseHostGPUs(ctx context.Context, tx pgx.Tx, host string, epoch int64, n 
 	if n == 0 {
 		return []string{}, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT gpu_uuid FROM app_host_devices WHERE host_id=$1 AND allocation_id IS NULL ORDER BY gpu_uuid`, host)
+	rows, err := tx.Query(ctx, `SELECT gpu_uuid FROM app_host_devices WHERE host_id=$1 AND allocation_id IS NULL AND health='healthy' ORDER BY gpu_uuid`, host)
 	if err != nil {
 		return nil, err
 	}

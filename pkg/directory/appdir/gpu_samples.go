@@ -30,6 +30,7 @@ type GPUReading struct {
 	MemTotalMiB int64    `json:"mem_total_mib"`
 	TempC       *float64 `json:"temp_c,omitempty"`
 	PowerW      *float64 `json:"power_w,omitempty"`
+	UUID        string   `json:"uuid,omitempty"` // optional for older agents
 }
 
 // GPUPoint is one point of a worker's trend: mean use and memory across its devices.
@@ -62,10 +63,13 @@ func validGPUSample(gpus []GPUReading) error {
 		return fmt.Errorf("%w: between 1 and %d devices", ErrInvalid, maxWorkerGPUs)
 	}
 	seen := map[int]bool{}
+	seenUUID := map[string]bool{}
 	for _, g := range gpus {
 		switch {
 		case g.Index < 0 || g.Index >= 64 || seen[g.Index]:
 			return fmt.Errorf("%w: device index", ErrInvalid)
+		case g.UUID != "" && (!hostGPUUUID.MatchString(g.UUID) || seenUUID[g.UUID]):
+			return fmt.Errorf("%w: device uuid", ErrInvalid)
 		case len(g.Name) > maxGPUNameBytes || !printable(g.Name):
 			return fmt.Errorf("%w: device name", ErrInvalid)
 		case g.UtilPct < 0 || g.UtilPct > 100:
@@ -78,6 +82,9 @@ func validGPUSample(gpus []GPUReading) error {
 			return fmt.Errorf("%w: power", ErrInvalid)
 		}
 		seen[g.Index] = true
+		if g.UUID != "" {
+			seenUUID[g.UUID] = true
+		}
 	}
 	return nil
 }

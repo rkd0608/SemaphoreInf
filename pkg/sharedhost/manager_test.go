@@ -26,6 +26,26 @@ type fakeControl struct {
 	released              chan string
 	delegated             map[string]int
 	plans                 map[string]appapi.HostDelegation
+	faultErr              error
+	faultCalls            int
+	faults                []appdir.HostDeviceFault
+	faultsBeforeDelegate  bool
+}
+
+func (c *fakeControl) ReportDeviceFaults(_ context.Context, faults []appdir.HostDeviceFault) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.faultCalls++
+	if c.faultErr != nil {
+		return c.faultErr
+	}
+	for _, f := range faults {
+		if f.Reason == "unknown_to_server" {
+			return &appapi.HostAPIError{Status: 400}
+		}
+	}
+	c.faults = append(c.faults, faults...)
+	return nil
 }
 
 func (c *fakeControl) Credential() appdir.HostCredential { return c.host }
@@ -44,6 +64,9 @@ func (c *fakeControl) Delegate(_ context.Context, a appdir.HostAssignment) (appa
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.delegated[a.Allocation]++
+	if len(c.delegated) == 1 && c.delegated[a.Allocation] == 1 {
+		c.faultsBeforeDelegate = len(c.faults) > 0
+	}
 	return c.plans[a.Allocation], nil
 }
 func (c *fakeControl) Released(_ context.Context, a appdir.HostAssignment, _ appdir.HostCleanupResult) error {
@@ -251,5 +274,104 @@ func TestDelegationSupportsCPUOnGPUHostAndRefusesRevisionOrRouteSubstitution(t *
 				t.Fatal("substituted delegation accepted")
 			}
 		})
+	}
+}
+
+// Plan 38 M4: a GPU fault read before the first dispatch is reported before any work starts;
+// a refused report is retried; an accepted fault is not reported again.
+func TestManagerReportsGPUFaultsBeforeDispatchAndUntilAccepted(t *testing.T) {
+	c, r, cfg := managerFixture(t, 1)
+	lost := appdir.HostDeviceFault{UUID: "GPU-00000001-1234-1234-1234-123456789abc", Reason: "lost"}
+	var mu sync.Mutex
+	reads := 0
+	cfg.HealthEvery = cfg.Poll
+	cfg.Health = func(context.Context) ([]appdir.HostDeviceFault, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if reads == 3 {
+			return nil, errors.New("collector outage")
+		}
+		return []appdir.HostDeviceFault{lost}, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	receive(t, r.started)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := reads
+		mu.Unlock()
+		if n >= 5 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.faultsBeforeDelegate || len(c.faults) != 1 || c.faults[0] != lost || c.faultCalls != 1 {
+		t.Fatal("fault reporting", c.faultsBeforeDelegate, c.faults, c.faultCalls)
+	}
+
+	c2, r2, cfg2 := managerFixture(t, 0)
+	_ = r2
+	c2.faultErr = errors.New("unavailable")
+	cfg2.HealthEvery = cfg2.Poll
+	cfg2.Health = func(context.Context) ([]appdir.HostDeviceFault, error) { return []appdir.HostDeviceFault{lost}, nil }
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	done2 := make(chan error, 1)
+	go func() { done2 <- Run(ctx2, cfg2) }()
+	for {
+		c2.mu.Lock()
+		calls := c2.faultCalls
+		if calls == 3 {
+			c2.faultErr = nil
+		}
+		accepted := len(c2.faults)
+		c2.mu.Unlock()
+		if accepted == 1 || time.Now().After(deadline.Add(3*time.Second)) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(5 * cfg2.Poll)
+	cancel2()
+	<-done2
+	c2.mu.Lock()
+	defer c2.mu.Unlock()
+	if len(c2.faults) != 1 || c2.faultCalls < 4 || c2.faultCalls > 4 {
+		t.Fatal("a refused report was not retried, or an accepted one was sent again", c2.faults, c2.faultCalls)
+	}
+}
+
+func TestManagerRefusesAHealthIntervalShorterThanPoll(t *testing.T) {
+	_, _, cfg := managerFixture(t, 0)
+	cfg.Health = func(context.Context) ([]appdir.HostDeviceFault, error) { return nil, nil }
+	cfg.HealthEvery = cfg.Poll / 2
+	if err := Run(t.Context(), cfg); err == nil {
+		t.Fatal("accepted")
+	}
+}
+
+// Review fix: one fault the control plane refuses does not block the others.
+func TestManagerReportsTheRestWhenOneFaultIsRefused(t *testing.T) {
+	c, _, cfg := managerFixture(t, 0)
+	good := appdir.HostDeviceFault{UUID: "GPU-00000001-1234-1234-1234-123456789abc", Reason: "lost"}
+	bad := appdir.HostDeviceFault{UUID: "GPU-00000002-1234-1234-1234-123456789abc", Reason: "unknown_to_server"}
+	cfg.HealthEvery = cfg.Poll
+	cfg.Health = func(context.Context) ([]appdir.HostDeviceFault, error) {
+		return []appdir.HostDeviceFault{good, bad}, nil
+	}
+	h := newHealthReporter(cfg, func(string, string, error) {})
+	h.pass(t.Context())
+	h.pass(t.Context())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.faults) != 1 || c.faults[0] != good || c.faultCalls != 3 {
+		t.Fatal("refused fault blocked the batch or was retried", c.faults, c.faultCalls)
 	}
 }

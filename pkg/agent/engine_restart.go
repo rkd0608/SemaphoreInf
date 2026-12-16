@@ -459,13 +459,22 @@ func httpHealthy(ctx context.Context, target string) error {
 	return nil
 }
 
+// nvidiaSMITarget limits a query to the owned GPUs, so a faulted GPU elsewhere on the host (a
+// lost GPU makes an unscoped query exit non-zero) cannot block reading the rest (Plan 38 M4).
+func nvidiaSMITarget(gpus []string, args ...string) []string {
+	if len(gpus) == 0 {
+		return args
+	}
+	return append(args, "--id="+strings.Join(gpus, ","))
+}
+
 // NvidiaSMIComputeProcesses counts compute processes per owned GPU index or UUID.
 func NvidiaSMIComputeProcesses(ctx context.Context, gpus []string) (map[string]int, error) {
-	ids, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader").Output()
+	ids, err := exec.CommandContext(ctx, "nvidia-smi", nvidiaSMITarget(gpus, "--query-gpu=index,uuid", "--format=csv,noheader")...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}
-	apps, err := exec.CommandContext(ctx, "nvidia-smi", "--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader").Output()
+	apps, err := exec.CommandContext(ctx, "nvidia-smi", nvidiaSMITarget(gpus, "--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader")...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}
@@ -503,7 +512,7 @@ func countComputeProcesses(idsCSV, appsCSV string, gpus []string) (map[string]in
 
 // NvidiaSMISampler reads used memory per GPU index or UUID from nvidia-smi.
 func NvidiaSMISampler(ctx context.Context, gpus []string) (map[string]int, error) {
-	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=index,uuid,memory.used", "--format=csv,noheader,nounits").Output()
+	out, err := exec.CommandContext(ctx, "nvidia-smi", nvidiaSMITarget(gpus, "--query-gpu=index,uuid,memory.used", "--format=csv,noheader,nounits")...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}

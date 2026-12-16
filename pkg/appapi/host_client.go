@@ -236,3 +236,8 @@ func (c *HostClient) Started(ctx context.Context, a appdir.HostAssignment) error
 func (c *HostClient) Released(ctx context.Context, a appdir.HostAssignment, result appdir.HostCleanupResult) error {
 	return c.call(ctx, "POST", "/released", c.Credential().Token, map[string]any{"assignment": a, "cleanup": result}, nil)
 }
+
+// ReportDeviceFaults tells the control plane which GPUs of this host faulted (Plan 38 M4).
+func (c *HostClient) ReportDeviceFaults(ctx context.Context, faults []appdir.HostDeviceFault) error {
+	return c.call(ctx, "POST", "/device-faults", c.Credential().Token, map[string]any{"faults": faults}, nil)
+}

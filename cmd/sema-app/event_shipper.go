@@ -82,6 +82,32 @@ func sampleHostGPUs(ctx context.Context) ([]appdir.GPUReading, error) {
 	return out, nil
 }
 
+// sampleSetGPUs reports only one replica's GPU set on a shared host, so a replica never sees
+// or is charged for a sibling's devices (Plan 38 M4). A CPU replica samples nothing.
+func sampleSetGPUs(set []string) appdir.SampleGPUFunc {
+	return func(ctx context.Context) ([]appdir.GPUReading, error) {
+		if len(set) == 0 {
+			return nil, appdir.ErrNoGPUs
+		}
+		all, err := agent.SampleGPUs(ctx, "nvidia-smi", set...)
+		if errors.Is(err, agent.ErrNoGPUTool) {
+			return nil, fmt.Errorf("%w: %v", appdir.ErrNoGPUs, err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		readings, err := agent.SetReadings(all, set)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]appdir.GPUReading, len(readings))
+		for i, r := range readings {
+			out[i] = appdir.GPUReading(r)
+		}
+		return out, nil
+	}
+}
+
 // The prepared worker's API client carries GPU samples (ADR-107).
 var (
 	_ appdir.GPUSampleDirectory = (*appapi.AgentClient)(nil)

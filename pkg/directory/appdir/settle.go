@@ -2,6 +2,8 @@ package appdir
 
 import (
 	"context"
+	"slices"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -55,10 +57,17 @@ SELECT (SELECT count(*)::int FROM ended) + 0 * (SELECT count(*) FROM replicas) +
 // member): their open sessions end as replica_lost, billed to the agent's last renewal, and the
 // replicas become lost with nothing held. A lost replica is never admitted to again.
 func settleAgentReplicas(ctx context.Context, tx pgx.Tx, where string, args ...any) (sessions, replicas int, err error) {
+	return settleAgentReplicasAs(ctx, tx, "replica_lost", where, args...)
+}
+
+// settleAgentReplicasAs is settleAgentReplicas with the sessions' end reason given; the reason is
+// bound after where's own arguments.
+func settleAgentReplicasAs(ctx context.Context, tx pgx.Tx, reason, where string, args ...any) (sessions, replicas int, err error) {
+	ended := append(slices.Clone(args), reason)
 	err = tx.QueryRow(ctx, `
 WITH ended AS (
   UPDATE app_sessions s
-  SET state='ended', end_reason='replica_lost',
+  SET state='ended', end_reason=$`+strconv.Itoa(len(ended))+`::text,
       ended_at = GREATEST(COALESCE(s.started_at, s.admitted_at),
         LEAST(now(), a.renewed_at, s.detached_until, s.reattach_until, CASE WHEN s.detached_until IS NOT NULL THEN s.end_requested_at END)),
       detached_until=NULL,reattach_until=NULL
@@ -73,7 +82,7 @@ WITH ended AS (
   ON CONFLICT (session_id) DO NOTHING
   RETURNING 1
 )
-SELECT (SELECT count(*)::int FROM ended) + 0 * (SELECT count(*) FROM usage)`, args...).Scan(&sessions)
+SELECT (SELECT count(*)::int FROM ended) + 0 * (SELECT count(*) FROM usage)`, ended...).Scan(&sessions)
 	if err != nil {
 		return 0, 0, err
 	}

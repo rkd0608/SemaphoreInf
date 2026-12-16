@@ -19,6 +19,7 @@ type Control interface {
 	Commands(context.Context) ([]appdir.HostAssignment, error)
 	Delegate(context.Context, appdir.HostAssignment) (appapi.HostDelegation, error)
 	Released(context.Context, appdir.HostAssignment, appdir.HostCleanupResult) error
+	ReportDeviceFaults(context.Context, []appdir.HostDeviceFault) error
 }
 
 // Runtime must stop its own allocation on cancellation. Cleanup observes actual
@@ -35,6 +36,11 @@ type Config struct {
 	MaxAssignments, ParallelStarts         int
 	// Observe receives sanitized operation outcomes, never credentials or raw API bodies.
 	Observe func(allocation, operation string, err error)
+	// Health, when set, reads the host's faulted GPUs (Plan 38 M4). It runs once before the
+	// first dispatch and then every HealthEvery, off the lease-owning loop. Each fault is
+	// reported until the control plane accepts it, then never again.
+	Health      func(context.Context) ([]appdir.HostDeviceFault, error)
+	HealthEvery time.Duration
 }
 
 type execution struct {
@@ -53,6 +59,9 @@ type result struct {
 // command never implies a stop or free capacity. Expired/uncertain host authority
 // cancels all local agents; only an explicit fenced release can return resources.
 func Run(ctx context.Context, c Config) error {
+	if c.Health != nil && (c.HealthEvery < c.Poll || c.HealthEvery > 10*time.Minute) {
+		return errors.New("invalid shared host health interval")
+	}
 	if c.Control == nil || c.Runtime == nil || c.TTL < time.Second || c.TTL > 5*time.Minute || c.Poll <= 0 || c.Poll > c.TTL/4 || c.CleanupTimeout <= 0 || c.CleanupTimeout > 10*time.Minute || c.StopTimeout <= 0 || c.StopTimeout > 5*time.Minute || c.MaxAssignments < 1 || c.MaxAssignments > 1024 || c.ParallelStarts < 1 || c.ParallelStarts > 16 {
 		return errors.New("invalid shared host supervisor configuration")
 	}
@@ -97,6 +106,17 @@ func Run(ctx context.Context, c Config) error {
 	}
 	if err := renew(); err != nil {
 		return err
+	}
+	if c.Health != nil {
+		health := newHealthReporter(c, observe)
+		first, stop := context.WithTimeout(work, c.Poll)
+		health.pass(first) // before the first dispatch, bounded so the lease is renewed in time
+		stop()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			health.run(work)
+		}()
 	}
 	wg.Add(1)
 	go func() {

@@ -47,7 +47,7 @@ func newHostFixtureGPUs(t *testing.T, ready bool, gpusPerReplica int) *hostFixtu
 	t.Helper()
 	p := &hostAssignProvider{preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}}
 	f := &hostFixture{preparedFleet: newPreparedFleetWith(t, p)}
-	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0093_worker_hosts.sql", "../../../infra/migrations/0094_host_enrollment.sql", "../../../infra/migrations/0095_host_runtime_ports.sql"); err != nil {
+	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0093_worker_hosts.sql", "../../../infra/migrations/0094_host_enrollment.sql", "../../../infra/migrations/0095_host_runtime_ports.sql", "../../../infra/migrations/0101_host_device_health.sql"); err != nil {
 		t.Fatal(err)
 	}
 	spec := f.spec

@@ -185,7 +185,7 @@ func (p *HostPoolProvider) CreatePreparedRevision(ctx context.Context, req Creat
 	if spec.Resources != nil {
 		budget = HostResources{spec.Resources.CPUMilli, spec.Resources.MemoryBytes, spec.Resources.DiskBytes}
 	}
-	rows, err := p.store.pool.Query(ctx, `SELECT h.host_id,h.host_epoch,(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.allocation_id IS NULL) FROM app_worker_hosts h JOIN app_host_enrollment e ON e.host_id=h.host_id AND e.host_epoch=h.host_epoch JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch WHERE h.pool=$1 AND h.org_id=$2 AND h.profile=$3 AND h.placement=$4 AND h.state='ready' AND e.redeemed_at IS NOT NULL AND m.kind='host' AND m.expires_at>clock_timestamp() ORDER BY h.created_at,h.host_id LIMIT 257`, p.cfg.Pool, req.Organization, p.cfg.PhysicalProfile, p.cfg.Placement)
+	rows, err := p.store.pool.Query(ctx, `SELECT h.host_id,h.host_epoch,(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.allocation_id IS NULL AND d.health='healthy') FROM app_worker_hosts h JOIN app_host_enrollment e ON e.host_id=h.host_id AND e.host_epoch=h.host_epoch JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch WHERE h.pool=$1 AND h.org_id=$2 AND h.profile=$3 AND h.placement=$4 AND h.state='ready' AND e.redeemed_at IS NOT NULL AND m.kind='host' AND m.expires_at>clock_timestamp() ORDER BY h.created_at,h.host_id LIMIT 257`, p.cfg.Pool, req.Organization, p.cfg.PhysicalProfile, p.cfg.Placement)
 	if err != nil {
 		return CreateResult{}, err
 	}

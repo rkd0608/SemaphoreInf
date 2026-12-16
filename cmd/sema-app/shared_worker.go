@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -259,7 +261,10 @@ func runSharedWorker(args []string) error {
 			return err
 		}
 	}
-	runtime := &sharedAllocationRuntime{control: client, base: cfg.ControlURL, root: cfg.ArtifactRoot, ttl: *ttl, inventory: state.Inventory, tolerance: cfg.BaselineToleranceMiB}
+	runtime := &sharedAllocationRuntime{control: client, base: cfg.ControlURL, root: cfg.ArtifactRoot, ttl: *ttl, inventory: state.Inventory, tolerance: cfg.BaselineToleranceMiB, faultsFile: cfg.StateFile + ".gpu-faults"}
+	if err := runtime.loadFaults(); err != nil {
+		return err
+	}
 	// This removes only local owned runtime objects after authority is lost. It
 	// cannot release database reservations or destroy a provider VM/disk.
 	defer func() {
@@ -275,11 +280,17 @@ func runSharedWorker(args []string) error {
 			}
 		}
 	}()
-	return sharedhost.Run(ctx, sharedhost.Config{Control: client, Runtime: runtime, TTL: *ttl, Poll: *ttl / 8, CleanupTimeout: 2 * time.Minute, StopTimeout: 2 * time.Minute, MaxAssignments: 256, ParallelStarts: 2, Observe: func(id, op string, err error) {
+	supervisor := sharedhost.Config{Control: client, Runtime: runtime, TTL: *ttl, Poll: *ttl / 8, CleanupTimeout: 2 * time.Minute, StopTimeout: 2 * time.Minute, MaxAssignments: 256, ParallelStarts: 2, Observe: func(id, op string, err error) {
 		if err != nil {
 			slog.Warn("shared host operation unconfirmed", "allocation", id, "operation", op)
 		}
-	}})
+	}}
+	if len(state.Inventory.Devices) > 0 {
+		topology := state.Inventory.Topology
+		probe := &agent.DeviceHealthProbe{NvidiaSMI: "nvidia-smi", Dmesg: "dmesg", Devices: slices.Clone(state.Inventory.Devices), NVLink: topology != nil && topology.Interconnect == "nvswitch"}
+		supervisor.Health, supervisor.HealthEvery = runtime.checkHealth(probe), max(hostHealthEvery, supervisor.Poll)
+	}
+	return sharedhost.Run(ctx, supervisor)
 }
 
 func readHostLaunchCredential(path string) ([]byte, error) {
@@ -302,12 +313,17 @@ func readHostLaunchCredential(path string) ([]byte, error) {
 	return key, err
 }
 func writeHostState(path string, state sharedWorkerState) error {
+	return writePrivateJSON(path, state)
+}
+
+// writePrivateJSON replaces a private file atomically in a private directory.
+func writePrivateJSON(path string, value any) error {
 	parent := filepath.Dir(path)
 	info, err := os.Lstat(parent)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return errors.New("host state directory must be private")
 	}
-	raw, err := json.Marshal(state)
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
@@ -347,6 +363,75 @@ type sharedAllocationRuntime struct {
 	ttl        time.Duration
 	inventory  appdir.HostInventory
 	tolerance  int
+	faulted    sync.Map // GPU UUID → reason, read by the health probe (Plan 38 M4)
+	faultsFile string   // where faulted is kept across agent restarts
+	faultsMu   sync.Mutex
+}
+
+// hostFaults is the faulted-GPU file. A restarted agent must still excuse those GPUs from the
+// cleanup baseline: a fault seen only as an Xid is not read again after a restart.
+type hostFaults struct {
+	Faults map[string]string `json:"faults"`
+}
+
+var hostFaultReason = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+// loadFaults restores faults kept by an earlier run of this agent. A missing file is none; an
+// entry for a GPU outside the attested inventory is refused.
+func (r *sharedAllocationRuntime) loadFaults() error {
+	var kept hostFaults
+	if err := privateJSON(r.faultsFile, &kept); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for uuid, reason := range kept.Faults {
+		if !slices.Contains(r.inventory.Devices, uuid) || !hostFaultReason.MatchString(reason) {
+			return errors.New("kept GPU faults differ from the attested inventory")
+		}
+		r.faulted.Store(uuid, reason)
+	}
+	return nil
+}
+
+// recordFaults remembers new faults and keeps the whole set on disk.
+func (r *sharedAllocationRuntime) recordFaults(faults []agent.DeviceFault) error {
+	r.faultsMu.Lock()
+	defer r.faultsMu.Unlock()
+	changed := false
+	for _, f := range faults {
+		if _, loaded := r.faulted.LoadOrStore(f.UUID, f.Reason); !loaded {
+			changed = true
+		}
+	}
+	if !changed || r.faultsFile == "" {
+		return nil
+	}
+	kept := hostFaults{Faults: map[string]string{}}
+	r.faulted.Range(func(k, v any) bool {
+		kept.Faults[k.(string)] = v.(string)
+		return true
+	})
+	return writePrivateJSON(r.faultsFile, kept)
+}
+
+// hostHealthEvery is how often the host reads GPU health; never shorter than the command poll.
+const hostHealthEvery = 15 * time.Second
+
+// checkHealth reads GPU faults and remembers them, so cleanup can excuse exactly those GPUs
+// from the idle baseline. Faults are kept for the life of the process.
+func (r *sharedAllocationRuntime) checkHealth(probe *agent.DeviceHealthProbe) func(context.Context) ([]appdir.HostDeviceFault, error) {
+	return func(ctx context.Context) ([]appdir.HostDeviceFault, error) {
+		faults, err := probe.Check(ctx)
+		if keep := r.recordFaults(faults); keep != nil {
+			err = errors.Join(err, keep)
+		}
+		out := make([]appdir.HostDeviceFault, 0, len(faults))
+		for _, f := range faults {
+			out = append(out, appdir.HostDeviceFault{UUID: f.UUID, Reason: f.Reason})
+		}
+		return out, err
+	}
 }
 
 // sharedContainerLimits splits a total allocation budget into bounded workload,
@@ -453,7 +538,7 @@ func (r *sharedAllocationRuntime) Run(ctx context.Context, d appapi.HostDelegati
 				return logs.Logs(call)
 			}
 			return "", nil
-		}, Follow: followReplicaOutput, SampleGPUs: sampleHostGPUs}
+		}, Follow: followReplicaOutput, SampleGPUs: sampleSetGPUs(slices.Clone(a.Devices))}
 	return appdir.RunAgent(ctx, cfg)
 }
 func reapSharedAllocation(ctx context.Context, a appdir.HostAssignment) (int, error) {
@@ -497,10 +582,26 @@ func (r *sharedAllocationRuntime) Cleanup(ctx context.Context, a appdir.HostAssi
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		procs, e1 := agent.NvidiaSMIComputeProcesses(ctx, a.Devices)
-		memory, e2 := agent.NvidiaSMISampler(ctx, a.Devices)
-		ok := e1 == nil && e2 == nil
+		// A GPU that faulted cannot report an idle baseline; the control plane accepts the
+		// excuse only for a GPU it has quarantined. The rest of the set must meet it.
+		healthy := []string{}
+		proof.FaultedDevices = nil
 		for _, id := range a.Devices {
+			if _, bad := r.faulted.Load(id); bad {
+				proof.FaultedDevices = append(proof.FaultedDevices, id)
+			} else {
+				healthy = append(healthy, id)
+			}
+		}
+		if len(healthy) == 0 {
+			proof.NoGPUProcesses = true
+			proof.GPUBaseline = true
+			return proof, nil
+		}
+		procs, e1 := agent.NvidiaSMIComputeProcesses(ctx, healthy)
+		memory, e2 := agent.NvidiaSMISampler(ctx, healthy)
+		ok := e1 == nil && e2 == nil
+		for _, id := range healthy {
 			n, p := procs[id]
 			used, m := memory[id]
 			base, b := r.inventory.IdleMemoryMiB[id]

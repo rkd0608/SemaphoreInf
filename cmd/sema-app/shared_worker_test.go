@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"os"
@@ -90,5 +92,41 @@ func TestHostLaunchPolicyPinPrecedesProviderAssignedReference(t *testing.T) {
 	cfg.HostEpoch++
 	if cfg.digest() == before {
 		t.Fatal("host incarnation not pinned")
+	}
+}
+
+// Plan 38 M4: a CPU replica on a GPU host samples no device.
+func TestSharedCPUReplicaSamplesNoGPU(t *testing.T) {
+	if _, err := sampleSetGPUs(nil)(t.Context()); !errors.Is(err, appdir.ErrNoGPUs) {
+		t.Fatal(err)
+	}
+}
+
+// Review fix (Plan 38 M4): faults survive an agent restart, so cleanup still excuses a GPU seen
+// faulting only as an Xid; a kept fault for a GPU outside the inventory is refused.
+func TestSharedHostKeepsGPUFaultsAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gpu := "GPU-00000001-1234-1234-1234-123456789abc"
+	inventory := appdir.HostInventory{Devices: []string{"GPU-00000000-1234-1234-1234-123456789abc", gpu}}
+	first := &sharedAllocationRuntime{inventory: inventory, faultsFile: filepath.Join(dir, "state.gpu-faults")}
+	if err := first.loadFaults(); err != nil {
+		t.Fatal("a missing faults file is no faults", err)
+	}
+	if err := first.recordFaults([]agent.DeviceFault{{UUID: gpu, Reason: "xid_79"}}); err != nil {
+		t.Fatal(err)
+	}
+	again := &sharedAllocationRuntime{inventory: inventory, faultsFile: first.faultsFile}
+	if err := again.loadFaults(); err != nil {
+		t.Fatal(err)
+	}
+	if reason, ok := again.faulted.Load(gpu); !ok || reason != "xid_79" {
+		t.Fatal("fault lost across restart", reason, ok)
+	}
+	other := &sharedAllocationRuntime{inventory: appdir.HostInventory{Devices: []string{"GPU-00000000-1234-1234-1234-123456789abc"}}, faultsFile: first.faultsFile}
+	if err := other.loadFaults(); err == nil {
+		t.Fatal("a fault for a GPU outside the inventory was kept")
 	}
 }

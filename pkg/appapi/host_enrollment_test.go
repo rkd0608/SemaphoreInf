@@ -23,6 +23,17 @@ type hostStoreFake struct {
 	report   appdir.HostInventory
 	token    string
 	renewals int
+	faults   []appdir.HostDeviceFault
+	faultBy  string
+	faultAt  int64
+}
+
+func (f *hostStoreFake) ReportHostDeviceFaults(_ context.Context, m appdir.Member, host string, epoch int64, faults []appdir.HostDeviceFault) error {
+	if m.ID != host {
+		return appdir.ErrFenced
+	}
+	f.faults, f.faultBy, f.faultAt = faults, host, epoch
+	return nil
 }
 
 func (f *hostStoreFake) HostClaimTarget(_ context.Context, id, key string, i appdir.HostInventory) (appdir.HostChallenge, error) {
@@ -107,6 +118,13 @@ func TestHostEnrollmentSignedInventoryAndSeparateManagementAuthority(t *testing.
 	}
 	if err := client.Renew(t.Context(), time.Minute); err != nil || store.renewals != 1 {
 		t.Fatal(err)
+	}
+	fault := appdir.HostDeviceFault{UUID: "GPU-00000001-1234-1234-1234-123456789abc", Reason: "xid_79"}
+	if err := client.ReportDeviceFaults(t.Context(), []appdir.HostDeviceFault{fault}); err != nil || store.faultBy != "host-one" || store.faultAt != 1 || len(store.faults) != 1 || store.faults[0] != fault {
+		t.Fatal("device fault not reported for the host's own identity", store.faults, store.faultBy, store.faultAt, err)
+	}
+	if err := client.ReportDeviceFaults(t.Context(), nil); err == nil {
+		t.Fatal("an empty fault report was accepted")
 	}
 	for _, token := range []string{"aw_" + strings.Repeat("a", 64), "ae_" + strings.Repeat("a", 64), "org_" + strings.Repeat("a", 64)} {
 		req, _ := http.NewRequest("POST", server.URL+"/v1/host-enrollment/host-one/renew", strings.NewReader(`{"ttl_ms":60000}`))

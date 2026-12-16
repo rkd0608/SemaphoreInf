@@ -185,6 +185,67 @@ Still open in M2:
   query did before. A multi-GPU host whose enrollment row is not readable (re-enrolling, or the
   trusted-inventory path, which carries no topology) falls back to UUID order, not a refusal.
 
+**M4 status, 2026-12-16 ET (done locally; real nvidia-smi and kernel formats verified only in M6):**
+- **Probe** (`pkg/agent/gpu_health.go`). Each hard fault is read per GPU UUID, and one reading is
+  enough, with no hysteresis:
+  - `lost`: an enrolled GPU is missing from nvidia-smi;
+  - `ecc_uncorrected`: volatile uncorrectable ECC errors;
+  - `row_remap_failure`, `row_remap_pending`, `retired_pages_pending`;
+  - `xid_<n>`: fatal Xids (48, 64, 74, 79, 95, 119, 120) from the kernel log, mapped by PCI
+    bus to the UUID;
+  - `nvlink_down`: on NVSwitch hosts, an inactive or missing NVLink.
+
+  Application Xids (13, 31, 43) are not device faults, and neither is 94 (contained ECC; a
+  pending row remap is read separately). A reading the probe cannot parse is an
+  error, never "healthy". An unreadable tool is a collector outage, not evidence. The kernel
+  log is primed on the first check, so an Xid logged before the agent started is not reported.
+  Persistent faults are read again on every check.
+- **Reporting** (`pkg/sharedhost/health.go`). The host supervisor checks once before its first
+  dispatch, then every 15 s off the lease-owning loop. It reports each fault through
+  `POST /v1/host-enrollment/{host}/device-faults` until accepted, then never again.
+- **Failure** (`pkg/directory/appdir/host_device_health.go`, migration 0101):
+  - the GPU is quarantined in `app_host_devices.health` and keeps its first reason, across host
+    epochs;
+  - every replica holding it is lost, its sessions end as `gpu_fault`, and its worker is marked
+    for release (`release_reason=gpu_fault`);
+  - the scaler's operator-release path retires the worker and starts a replacement;
+  - the rest of the set returns only through the host's verified cleanup, which may excuse a
+    quarantined GPU from the idle baseline and no other;
+  - quarantined GPUs are excluded from set choice, best-fit counts and `ready_free_gpus`
+    (reported as `quarantined_gpus`).
+- **Cleanup readers** pass `--id=<owned GPUs>`, so a lost sibling GPU cannot fail the rest of
+  the set's check.
+- **Samples** carry the UUID. A shared-host replica samples only its own set, where before it
+  reported every GPU on the host.
+- **Tests**:
+  - the fault-injection Postgres test: one GPU of a 2-GPU set faults, then the session ends as
+    `gpu_fault`, the replica is lost, the worker is picked up for release, the set is held until
+    cleanup, a healthy GPU cannot be excused, and 7 healthy GPUs hold 3 sets without the bad
+    one;
+  - probe fixture tests for each signal, including partial output when a GPU is lost;
+  - supervisor tests: reports go out before dispatch, refusals are retried, and an accepted
+    fault is sent once.
+- **Deferred**:
+  - clearing a quarantined GPU (operator action, M7 console);
+  - gray signals (correctable ECC bursts, wedged utilization) stay with the unwired watchdog;
+  - a hung NCCL rank with no device fault is caught only by readiness;
+  - dedicated (prepared) workers do not run the probe yet.
+- **Review fixes (go-reviewer, 2026-12-16):**
+  - a failed or empty `nvidia-smi nvlink --status` is an outage, not `nvlink_down` on every GPU;
+  - when a lost GPU blanks the bulk query, each enrolled GPU is queried on its own (`--id`), and
+    one that still cannot be read while another can is `lost`;
+  - the kernel log is read even when the query fails;
+  - the set sampler is scoped with `--id`;
+  - faults are kept in `<state>.gpu-faults`, so a restarted agent still excuses a GPU seen
+    faulting only as an Xid;
+  - a refused fault batch falls back to one GPU per report, so one refusal cannot block the
+    rest.
+  - Still open:
+    - the local fault set and the reporter's sent set are never cleared, which must change when
+      operator clearing is added;
+    - real nvidia-smi formats for lost GPUs, remapped rows and NVLink status are checked only in
+      M6.
+
 Multi-node (gang replicas, IB/EFA, memlock and `/dev/infiniband` allowlist, group recycle) stays in
 Plan 31 M8 with its own ADR.
 

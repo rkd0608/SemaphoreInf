@@ -132,6 +132,9 @@ type HostCleanupResult struct {
 	ContainerGone, AncillaryGone, NoGPUProcesses, GPUBaseline bool
 	ContainerName                                             string
 	Devices                                                   []string
+	// FaultedDevices were excused from the idle baseline because they faulted (Plan 38 M4).
+	// Each must be one of Devices and quarantined; the rest of the set met the baseline.
+	FaultedDevices []string `json:"faulted_devices,omitempty"`
 }
 
 func (s *Store) ConfirmHostAssignmentReleased(ctx context.Context, agent Member, a HostAssignment, clean HostCleanupResult) error {
@@ -167,6 +170,9 @@ func (s *Store) ConfirmHostAssignmentReleased(ctx context.Context, agent Member,
 		slices.Sort(expected)
 		if clean.ContainerName != name || !slices.Equal(observed, expected) {
 			return ErrStateConflict
+		}
+		if err := excusedFaultedDevices(ctx, tx, a.Host, devices, clean.FaultedDevices); err != nil {
+			return err
 		}
 		var terminating bool
 		if err := tx.QueryRow(ctx, `SELECT state='terminating' FROM app_allocations WHERE allocation_id=$1 FOR UPDATE`, a.Allocation).Scan(&terminating); err != nil {
