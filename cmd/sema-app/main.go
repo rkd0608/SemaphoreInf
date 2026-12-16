@@ -63,6 +63,9 @@ func runCommand(args []string) error {
 	if args[0] == "artifact-storage" {
 		return runArtifactStorage(args[1:])
 	}
+	if args[0] == "gpu-device" {
+		return runGPUDevice(args[1:], os.Stdout)
+	}
 	if args[0] == "prepare-artifacts" {
 		return prepareArtifacts(args[1:])
 	}

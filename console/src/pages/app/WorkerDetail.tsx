@@ -8,7 +8,7 @@ import { useToast } from "../../components/toast";
 import { Badge, Card, Confirm, Copy, Empty, Kpi, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, sessionState, workerId, workerRegion } from "../../lib/events";
 import { formatLatency, formatMinutes, formatPercent, formatUtc, relativeTime, shortId } from "../../lib/format";
-import { formatMiB, gpuSummary } from "../../lib/gpu";
+import { faultedGPUs, formatMiB, gpuSetRows, gpuSummary } from "../../lib/gpu";
 import { startStepLabel } from "../../components/start-panels";
 import { can } from "../../lib/permissions";
 import { useNow } from "../../lib/useNow";
@@ -51,6 +51,8 @@ export function WorkerDetail() {
   const ratio = w.slots === 0 ? null : w.busy / w.slots;
   const sessions = (live.data?.pages ?? []).flatMap((p) => p.sessions).filter((s) => s.worker === w.id);
   const gpu = gpuSummary(w.gpu, now);
+  const set = gpuSetRows(w.gpu, w.devices);
+  const faulted = faultedGPUs(w.devices);
   const single = w.gpu?.gpus.length === 1 ? w.gpu.gpus[0] : undefined;
   const heat = single && [single.temp_c === undefined ? null : `${Math.round(single.temp_c)} °C`, single.power_w === undefined ? null : `${Math.round(single.power_w)} W`].filter(Boolean).join(" · ");
   const mayDeploy = can(org.role, "deploy");
@@ -80,6 +82,11 @@ export function WorkerDetail() {
           </div>
         )}
       </div>
+      {faulted > 0 && (
+        <Notice tone="warn">
+          <strong>{faulted === 1 ? "A GPU in this worker's set failed." : `${faulted} GPUs in this worker's set failed.`}</strong> A failed GPU stays out of service.
+        </Notice>
+      )}
       {replacing && (
         <Notice tone="info">
           <strong>A replacement is starting.</strong> This worker drains only after a new worker of the revision is admittable.
@@ -116,13 +123,14 @@ export function WorkerDetail() {
           </>
         )}
       </div>
-      {w.gpu && w.gpu.gpus.length > 1 && (
-        <Card title="GPUs" note={gpu?.stale ? `last reading ${relativeTime(w.gpu.sampled_at, now)}` : "every 10 seconds"} flush>
+      {(set.length > 1 || faulted > 0) && (
+        <Card title="GPUs" note={w.gpu && gpu?.stale ? `last reading ${relativeTime(w.gpu.sampled_at, now)}` : "every 10 seconds"} flush>
           <div className="table-wrap">
             <table className="data">
               <thead>
                 <tr>
                   <th>Device</th>
+                  <th>Health</th>
                   <th className="right">Use</th>
                   <th className="right">Memory</th>
                   <th className="right">Temperature</th>
@@ -130,17 +138,40 @@ export function WorkerDetail() {
                 </tr>
               </thead>
               <tbody>
-                {w.gpu.gpus.map((g) => (
-                  <tr key={g.index}>
+                {set.map(({ uuid, health, fault, changedAt, reading: g }) => (
+                  <tr key={uuid}>
                     <td>
-                      <span className="num">{g.index}</span> <span className="muted">{g.name}</span>
+                      {g ? (
+                        <>
+                          <span className="num">{g.index}</span> <span className="muted">{g.name}</span>
+                        </>
+                      ) : (
+                        <span className="mono faint" title={uuid}>{uuid.slice(0, 12)}</span>
+                      )}
                     </td>
-                    <td className="right num">{formatPercent(g.util_pct / 100)}</td>
+                    <td>
+                      {health === "healthy" ? (
+                        <Badge state="healthy" tone="good" label="Healthy" />
+                      ) : health === "unknown" ? (
+                        <span className="faint" title="This worker does not report GPU health">—</span>
+                      ) : (
+                        <span title={changedAt ? `Since ${formatUtc(changedAt)}` : undefined}>
+                          <Badge state="quarantined" tone="bad" label="Out of service" /> <span className="cell-sub">{fault}</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="right num">{g ? formatPercent(g.util_pct / 100) : "—"}</td>
                     <td className="right num">
-                      {formatMiB(g.mem_used_mib)} <span className="faint">of {formatMiB(g.mem_total_mib)}</span>
+                      {g ? (
+                        <>
+                          {formatMiB(g.mem_used_mib)} <span className="faint">of {formatMiB(g.mem_total_mib)}</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
                     </td>
-                    <td className="right num">{g.temp_c === undefined ? "—" : `${Math.round(g.temp_c)} °C`}</td>
-                    <td className="right num">{g.power_w === undefined ? "—" : `${Math.round(g.power_w)} W`}</td>
+                    <td className="right num">{g?.temp_c === undefined ? "—" : `${Math.round(g.temp_c)} °C`}</td>
+                    <td className="right num">{g?.power_w === undefined ? "—" : `${Math.round(g.power_w)} W`}</td>
                   </tr>
                 ))}
               </tbody>

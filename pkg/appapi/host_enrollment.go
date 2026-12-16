@@ -276,4 +276,25 @@ func (s *Server) hostEnrollmentRoutes(mux *http.ServeMux, store hostManagementSt
 		err := store.ReportHostDeviceFaults(r.Context(), m, m.ID, epoch, b.Faults)
 		s.hostReply(w, 200, nil, err)
 	}))
+	// Plan 38 M7: the host reads which of its GPUs an operator is returning to service, and
+	// confirms each once it no longer excuses that GPU from cleanup.
+	clears, ok := store.(deviceClearHostStore)
+	if !ok {
+		return
+	}
+	mux.HandleFunc("GET "+root+"/device-clears", withHost(func(w http.ResponseWriter, r *http.Request, m appdir.Member, epoch int64) {
+		devices, err := clears.HostDeviceClears(r.Context(), m, m.ID, epoch)
+		s.hostReply(w, 200, map[string][]string{"devices": devices}, err)
+	}))
+	mux.HandleFunc("POST "+root+"/device-clears", withHost(func(w http.ResponseWriter, r *http.Request, m appdir.Member, epoch int64) {
+		var b struct {
+			Devices []string `json:"devices"`
+		}
+		if !decodeOrgBody(r, &b) || len(b.Devices) == 0 || len(b.Devices) > 16 {
+			reply(w, 400, nil, "devices required")
+			return
+		}
+		cleared, err := clears.ConfirmHostDeviceClears(r.Context(), m, m.ID, epoch, b.Devices)
+		s.hostReply(w, 200, map[string][]string{"cleared": cleared}, err)
+	}))
 }

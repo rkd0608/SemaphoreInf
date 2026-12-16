@@ -185,6 +185,9 @@ func (s *Server) Handler() http.Handler {
 	if releases, ok := s.store.(workerReleaseStore); ok {
 		s.workerReleaseRoutes(mux, releases)
 	}
+	if devices, ok := s.store.(deviceHealthOperatorStore); ok {
+		s.deviceHealthOperatorRoutes(mux, devices)
+	}
 	timing, timingEnabled := s.store.(sessionTimingStore)
 	if timingEnabled {
 		s.sessionTimingOperatorRoute(mux, timing)

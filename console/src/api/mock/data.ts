@@ -112,6 +112,7 @@ function buildOrg(state: DemoState, org: Organization, seeds: readonly AppSeed[]
       starting_replicas: s.starting ?? 0,
       available_slots: Math.max(s.replicas * s.slots - open, 0),
       session_path: `/v1/apps/${s.name}/sessions`,
+      spec_summary: { gpu: { type: "H100", count: apps.length % 2 === 0 ? 2 : 1 } },
     });
     state.images[`${org.id}/${s.name}`] = `${s.image}@sha256:${hex(rand, 64)}`;
 

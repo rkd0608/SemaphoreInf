@@ -104,8 +104,8 @@ A replica's GPUs are always on one machine and are reserved together: a replica 
 starts only when four GPUs of that type are free on the same machine. Inside the container they are
 numbered `0` to `count - 1` in PCI bus order (`CUDA_DEVICE_ORDER=PCI_BUS_ID`, unless you set it).
 
-So far only one-GPU replicas have been qualified on our hardware. Counts of 2 to 8 are accepted
-and reserved as one set, but they are not yet qualified; talk to us before you rely on one.
+Qualified so far: 1 GPU per replica (H100 on Nebius). Counts of 2 to 8 are accepted and reserved
+as one set, but they are not yet qualified; talk to us before you rely on one.
 
 ### resources (optional)
 

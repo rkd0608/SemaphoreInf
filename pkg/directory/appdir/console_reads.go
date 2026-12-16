@@ -364,6 +364,17 @@ type ConsoleWorker struct {
 	Events []ConsoleEvent `json:"events,omitempty"`
 	// Launch is the worker's first launch, milestone by milestone, on detail reads only.
 	Launch *AllocationLaunch `json:"launch,omitempty"`
+	// Devices is the GPU set a shared-host worker holds, with each GPU's health (Plan 38 M7).
+	// A quarantined GPU stays listed until the host's cleanup releases the set.
+	Devices []WorkerDevice `json:"devices,omitempty"`
+}
+
+// WorkerDevice is one GPU of a worker's set.
+type WorkerDevice struct {
+	UUID      string     `json:"uuid"`
+	Health    string     `json:"health"`
+	Reason    string     `json:"reason,omitempty"`
+	ChangedAt *time.Time `json:"changed_at,omitempty"`
 }
 
 // workerPhase reduces the ledger state and the replica state to one word for the console.
@@ -436,7 +447,46 @@ ORDER BY a.created_at DESC LIMIT 500`, org, app, worker, consoleStoppedWindow.Se
 		w.Phase = workerPhase(ledger, replica, w.Busy, suspect)
 		out = append(out, w)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, workerDevices(ctx, tx, out)
+}
+
+// workerDevices attaches each listed worker's GPU set. Only the workers already read for this
+// org are looked up. A database without host tables (dedicated workers only) has none.
+func workerDevices(ctx context.Context, tx pgx.Tx, workers []ConsoleWorker) error {
+	if len(workers) == 0 {
+		return nil
+	}
+	var present bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+WHERE table_schema=current_schema() AND table_name='app_host_devices' AND column_name='health')`).Scan(&present); err != nil || !present {
+		return err
+	}
+	ids := make([]string, len(workers))
+	at := make(map[string]int, len(workers))
+	for i, w := range workers {
+		ids[i] = w.ID
+		at[w.ID] = i
+	}
+	rows, err := tx.Query(ctx, `SELECT allocation_id, gpu_uuid, health, health_reason, health_changed_at
+FROM app_host_devices WHERE allocation_id = ANY($1) ORDER BY allocation_id, gpu_uuid`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var d WorkerDevice
+		if err := rows.Scan(&id, &d.UUID, &d.Health, &d.Reason, &d.ChangedAt); err != nil {
+			return err
+		}
+		w := &workers[at[id]]
+		w.Devices = append(w.Devices, d)
+	}
+	return rows.Err()
 }
 
 // ConsoleWorkers lists workers that are up, and those that stopped within the last hour.

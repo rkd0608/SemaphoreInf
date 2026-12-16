@@ -241,3 +241,95 @@ def test_raw_limits_match_the_platform_slot_defaults(ncpu, mem_gib, expected):
         check=True,
     ).stdout.strip()
     assert out == expected
+
+
+def test_raw_container_runs_vllm_on_the_whole_eight_gpu_machine():
+    """Plan 38 M6: the raw TP=8 arm is the whole H100 machine, pins the set command source and
+    needs a bake proven on an 8-GPU machine; echo stays one GPU."""
+    import json
+
+    import multi_gpu_campaign as mg
+    import raw_container as rc
+    from ec2_run import plan_digest
+
+    llm = json.loads(rc.MODELS_PATH.read_text())["http_llm"]
+    bake = rc.REPO_ROOT / "dist" / "test-raw-vllm-set-bake"
+    bake.mkdir(exist_ok=True)
+    receipt = bake / "result.json"
+    runner = Path(rc.__file__).resolve()
+
+    def write_receipt(gpu_count):
+        preflight = {"image_id": "computeimage-baked", "gpu_type": "H100", "gpu_count": gpu_count}
+        receipt.write_text(
+            json.dumps({"status": "pass", "preflight": preflight, "prepulled_images": {llm["image"]: {"id": "sha256:" + "e" * 64}}})
+        )
+
+    def plan_for(**over):
+        sources = (*rc.VLLM_SOURCES, *rc.SET_SOURCES, receipt, runner)
+        platform, preset = rc.RAW_SET_PRESETS[("H100", 8)]
+        plan = {
+            "kind": "bench-raw-container",
+            "run_id": "benchraw-20261216-tp8",
+            "project": rc.GPU_PROJECT,
+            "region": "eu-north1",
+            "network": rc.GPU_NETWORK,
+            "subnet": rc.GPU_SUBNET,
+            "platform": platform,
+            "preset": preset,
+            "gpu_count": 8,
+            "tensor_parallel": 8,
+            "echo_port": rc.ECHO_PORT,
+            "max_instances": 1,
+            "max_wall_clock_s": 3600,
+            "maximum_attempts": 1,
+            "no_retries": True,
+            "runner": str(runner.relative_to(rc.REPO_ROOT)),
+            "operator_cidr": "203.0.113.7/32",
+            "files": {str(src.relative_to(rc.REPO_ROOT)): rc.digest(src) for src in sources},
+            "mode": "vllm",
+            "source_image": "computeimage-baked",
+            "disk_gib": raw_vllm.DISK_GIB,
+            "vllm_image": llm["image"],
+            "model": llm["model"],
+            "revision": llm["revision"],
+            "bake_result": str(receipt.relative_to(rc.REPO_ROOT)),
+        }
+        plan.update(over)
+        plan = {k: v for k, v in plan.items() if v is not None}
+        plan["plan_sha256"] = plan_digest(plan)
+        return plan
+
+    try:
+        write_receipt(8)
+        plan = plan_for()
+        rc.validate(plan)
+        assert rc.raw_label(plan) == "8x H100" and rc.raw_shape(plan) == ("H100", 8)
+        for over in (
+            {"gpu_count": 1},  # the preset is the whole machine
+            {"gpu_count": 4},
+            {"tensor_parallel": 16},
+            {"tensor_parallel": 3},
+            {"tensor_parallel": 1},  # 1 is written by leaving the field out
+            {"tensor_parallel": "8"},
+            {"tensor_parallel": None},  # the set's sharding must be named
+            {"mode": "echo", "echo_sha256": "x"},  # echo is one GPU
+        ):
+            with pytest.raises(ValueError):
+                rc.validate(plan_for(**over))
+        rc.validate(plan_for(tensor_parallel=4))  # a smaller TP on the whole machine is allowed
+        unpinned = plan_for()
+        unpinned["files"] = {k: v for k, v in unpinned["files"].items() if "multi_gpu_campaign" not in k}
+        unpinned["plan_sha256"] = plan_digest(unpinned)
+        with pytest.raises(ValueError, match="not pinned"):
+            rc.validate(unpinned)
+        write_receipt(1)
+        with pytest.raises(ValueError, match="GPU count"):
+            rc.validate(plan_for())
+        # The run starts the set command: devices 0-7, shared memory per GPU, TP=8.
+        image = "registry/vllm@sha256:" + "a" * 64
+        command = mg.raw_set_start_command("10.0.0.5", image, rc.tensor_parallel(plan))
+        assert "device=0,1,2,3,4,5,6,7" in command and "--tensor-parallel-size 8" in command
+        assert mg.raw_set_start_command("10.0.0.5", image, rc.tensor_parallel({})) == raw_vllm.start_command("10.0.0.5", image)
+    finally:
+        receipt.unlink(missing_ok=True)
+        bake.rmdir()

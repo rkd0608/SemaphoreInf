@@ -41,6 +41,16 @@ type Config struct {
 	// reported until the control plane accepts it, then never again.
 	Health      func(context.Context) ([]appdir.HostDeviceFault, error)
 	HealthEvery time.Duration
+	// ForgetFaults, when set with a Control that offers DeviceClearControl, drops the host's own
+	// record of GPUs an operator returned to service (Plan 38 M7), so cleanup stops excusing
+	// them. It must be durable before it returns.
+	ForgetFaults func([]string) error
+}
+
+// DeviceClearControl is the control plane's side of returning a GPU to service (Plan 38 M7).
+type DeviceClearControl interface {
+	DeviceClears(context.Context) ([]string, error)
+	ConfirmDeviceClears(context.Context, []string) ([]string, error)
 }
 
 type execution struct {

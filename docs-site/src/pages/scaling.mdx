@@ -19,7 +19,7 @@ import CodeFile from "../components/CodeFile.astro";
 | `scaling.min_warm` | 0 up to `max_replicas` | 0 | Replicas kept loaded and ready even when no session is waiting. |
 | `scaling.max_replicas` | 1 to 64 | none: required | The most replicas Semafore starts for this app. |
 
-A **replica** is one running copy of your container. Each replica gets the GPUs declared in `gpu` (`gpu.count`, 0 to 8, of `gpu.type`), all on one machine. Only one-GPU replicas are qualified so far (see [gpu](/app-json#gpu)). With `sessions_per_replica: 1`, the default, a replica serves one session at a time.
+A **replica** is one running copy of your container. Each replica gets the GPUs declared in `gpu` (`gpu.count`, 0 to 8, of `gpu.type`), all on one machine. Qualified so far: 1 GPU per replica (H100 on Nebius). Larger sets are accepted but not yet qualified (see [gpu](/app-json#gpu)). With `sessions_per_replica: 1`, the default, a replica serves one session at a time.
 
 So the app's slots are:
 

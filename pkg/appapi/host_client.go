@@ -237,6 +237,24 @@ func (c *HostClient) Released(ctx context.Context, a appdir.HostAssignment, resu
 	return c.call(ctx, "POST", "/released", c.Credential().Token, map[string]any{"assignment": a, "cleanup": result}, nil)
 }
 
+// DeviceClears lists this host's GPUs an operator is returning to service (Plan 38 M7).
+func (c *HostClient) DeviceClears(ctx context.Context) ([]string, error) {
+	var out struct {
+		Devices []string `json:"devices"`
+	}
+	err := c.call(ctx, "GET", "/device-clears", c.Credential().Token, nil, &out)
+	return out.Devices, err
+}
+
+// ConfirmDeviceClears returns those GPUs to service once this host no longer excuses them.
+func (c *HostClient) ConfirmDeviceClears(ctx context.Context, devices []string) ([]string, error) {
+	var out struct {
+		Cleared []string `json:"cleared"`
+	}
+	err := c.call(ctx, "POST", "/device-clears", c.Credential().Token, map[string]any{"devices": devices}, &out)
+	return out.Cleared, err
+}
+
 // ReportDeviceFaults tells the control plane which GPUs of this host faulted (Plan 38 M4).
 func (c *HostClient) ReportDeviceFaults(ctx context.Context, faults []appdir.HostDeviceFault) error {
 	return c.call(ctx, "POST", "/device-faults", c.Credential().Token, map[string]any{"faults": faults}, nil)

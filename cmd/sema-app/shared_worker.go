@@ -289,6 +289,7 @@ func runSharedWorker(args []string) error {
 		topology := state.Inventory.Topology
 		probe := &agent.DeviceHealthProbe{NvidiaSMI: "nvidia-smi", Dmesg: "dmesg", Devices: slices.Clone(state.Inventory.Devices), NVLink: topology != nil && topology.Interconnect == "nvswitch"}
 		supervisor.Health, supervisor.HealthEvery = runtime.checkHealth(probe), max(hostHealthEvery, supervisor.Poll)
+		supervisor.ForgetFaults = runtime.forgetFaults
 	}
 	return sharedhost.Run(ctx, supervisor)
 }
@@ -413,6 +414,30 @@ func (r *sharedAllocationRuntime) recordFaults(faults []agent.DeviceFault) error
 		return true
 	})
 	return writePrivateJSON(r.faultsFile, kept)
+}
+
+// forgetFaults drops GPUs an operator returned to service (Plan 38 M7). The file is rewritten
+// first, so a restart never brings back a fault the control plane was told is gone; cleanup then
+// stops excusing those GPUs.
+func (r *sharedAllocationRuntime) forgetFaults(uuids []string) error {
+	r.faultsMu.Lock()
+	defer r.faultsMu.Unlock()
+	kept := hostFaults{Faults: map[string]string{}}
+	r.faulted.Range(func(k, v any) bool {
+		if !slices.Contains(uuids, k.(string)) {
+			kept.Faults[k.(string)] = v.(string)
+		}
+		return true
+	})
+	if r.faultsFile != "" {
+		if err := writePrivateJSON(r.faultsFile, kept); err != nil {
+			return err
+		}
+	}
+	for _, uuid := range uuids {
+		r.faulted.Delete(uuid)
+	}
+	return nil
 }
 
 // hostHealthEvery is how often the host reads GPU health; never shorter than the command poll.

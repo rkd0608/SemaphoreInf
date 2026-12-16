@@ -130,3 +130,42 @@ func TestSharedHostKeepsGPUFaultsAcrossRestarts(t *testing.T) {
 		t.Fatal("a fault for a GPU outside the inventory was kept")
 	}
 }
+
+// Plan 38 M7: a GPU an operator returned to service is forgotten on disk before in memory, so a
+// restart never brings the fault back; a failed write forgets nothing.
+func TestSharedHostForgetsAClearedGPUDurably(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, b := "GPU-00000000-1234-1234-1234-123456789abc", "GPU-00000001-1234-1234-1234-123456789abc"
+	inventory := appdir.HostInventory{Devices: []string{a, b}}
+	r := &sharedAllocationRuntime{inventory: inventory, faultsFile: filepath.Join(dir, "state.gpu-faults")}
+	if err := r.recordFaults([]agent.DeviceFault{{UUID: a, Reason: "lost"}, {UUID: b, Reason: "xid_79"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.forgetFaults([]string{b}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.faulted.Load(b); ok {
+		t.Fatal("cleared GPU still excused")
+	}
+	restarted := &sharedAllocationRuntime{inventory: inventory, faultsFile: r.faultsFile}
+	if err := restarted.loadFaults(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := restarted.faulted.Load(b); ok {
+		t.Fatal("cleared GPU came back after a restart")
+	}
+	if reason, ok := restarted.faulted.Load(a); !ok || reason != "lost" {
+		t.Fatal("the other fault was dropped", reason, ok)
+	}
+	broken := &sharedAllocationRuntime{inventory: inventory, faultsFile: filepath.Join(dir, "missing", "state.gpu-faults")}
+	broken.faulted.Store(a, "lost")
+	if err := broken.forgetFaults([]string{a}); err == nil {
+		t.Fatal("forgot a fault it could not write")
+	}
+	if _, ok := broken.faulted.Load(a); !ok {
+		t.Fatal("a failed write still forgot the fault")
+	}
+}

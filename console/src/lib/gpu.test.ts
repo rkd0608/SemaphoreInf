@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMiB, gpuSummary } from "./gpu";
+import { faultedGPUs, faultLabel, formatMiB, gpuSetLabel, gpuSetRows, gpuSummary } from "./gpu";
 
 const reading = (util: number, used: number, extra: Record<string, number> = {}) => ({ index: 0, name: "NVIDIA H100 80GB HBM3", util_pct: util, mem_used_mib: used, mem_total_mib: 81_920, ...extra });
 const now = Date.parse("2026-11-20T12:00:00Z");
@@ -27,5 +27,68 @@ describe("memory", () => {
     expect(formatMiB(61_234)).toBe("59.8 GiB");
     expect(formatMiB(81_920)).toBe("80 GiB");
     expect(formatMiB(163_118)).toBe("159 GiB");
+  });
+});
+
+// Plan 38 M7: a worker's GPU set with each device's health, joined to its reading by UUID.
+describe("gpu set", () => {
+  const a = "GPU-00000000-1234-1234-1234-123456789abc";
+  const b = "GPU-00000001-1234-1234-1234-123456789abc";
+  const sample = { sampled_at: "2026-11-20T12:00:00Z", gpus: [{ ...reading(70, 10), uuid: b, index: 1 }, { ...reading(30, 5), uuid: a }], history: [] };
+  it("lists each held GPU with its health and its reading", () => {
+    const rows = gpuSetRows(sample, [
+      { uuid: a, health: "healthy" },
+      { uuid: b, health: "quarantined", reason: "xid_79", changed_at: "2026-11-20T11:59:00Z" },
+    ]);
+    expect(rows.map((r) => [r.uuid, r.health, r.reading?.util_pct])).toEqual([
+      [a, "healthy", 30],
+      [b, "out_of_service", 70],
+    ]);
+    expect(rows[1]?.fault).toBe("Fatal GPU error (Xid 79)");
+  });
+  it("falls back to readings, in device order, with health unknown rather than healthy", () => {
+    const rows = gpuSetRows(sample, undefined);
+    expect(rows.map((r) => [r.uuid, r.health])).toEqual([
+      [a, "unknown"],
+      [b, "unknown"],
+    ]);
+    expect(gpuSetRows(sample, []).every((r) => r.health === "unknown")).toBe(true);
+    expect(gpuSetRows(undefined, undefined)).toEqual([]);
+  });
+  it("keeps a held GPU with no reading, as a lost GPU has none", () => {
+    const rows = gpuSetRows({ ...sample, gpus: [] }, [{ uuid: a, health: "quarantined", reason: "lost" }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.reading).toBeUndefined();
+    expect(rows[0]?.fault).toBe("GPU lost from the host");
+  });
+  it("says when an operator is returning a GPU to service; it is still out of service", () => {
+    const rows = gpuSetRows({ ...sample, gpus: [] }, [{ uuid: a, health: "clearing", reason: "xid_79" }]);
+    expect(rows[0]?.health).toBe("out_of_service");
+    expect(rows[0]?.fault).toBe("Fatal GPU error (Xid 79) · being returned to service");
+  });
+  it("orders held GPUs by device index, a GPU with no reading last", () => {
+    const c = "GPU-00000002-1234-1234-1234-123456789abc";
+    const rows = gpuSetRows(sample, [
+      { uuid: c, health: "quarantined", reason: "lost" },
+      { uuid: b, health: "healthy" },
+      { uuid: a, health: "healthy" },
+    ]);
+    expect(rows.map((r) => r.uuid)).toEqual([a, b, c]);
+  });
+  it("names every fault reason the host reports", () => {
+    expect(faultLabel("ecc_uncorrected")).toBe("Uncorrected memory error");
+    expect(faultLabel("row_remap_failure")).toBe("Memory row remap failed");
+    expect(faultLabel("row_remap_pending")).toBe("Memory row remap pending");
+    expect(faultLabel("retired_pages_pending")).toBe("Retired memory pages pending");
+    expect(faultLabel("nvlink_down")).toBe("NVLink down");
+    expect(faultLabel("something_new")).toBe("something new");
+  });
+  it("counts faulted GPUs and names the per-replica set", () => {
+    expect(faultedGPUs([{ uuid: a, health: "healthy" }, { uuid: b, health: "quarantined" }])).toBe(1);
+    expect(faultedGPUs(undefined)).toBe(0);
+    expect(gpuSetLabel({ type: "H100", count: 4 })).toBe("4 × H100");
+    expect(gpuSetLabel({ type: "L40S", count: 1 })).toBe("1 × L40S");
+    expect(gpuSetLabel({ type: "", count: 0 })).toBe("CPU only");
+    expect(gpuSetLabel(undefined)).toBeNull();
   });
 });

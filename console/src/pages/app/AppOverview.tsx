@@ -13,6 +13,7 @@ import { can } from "../../lib/permissions";
 import { HOUR, hourOf, usageWindow } from "../../lib/time";
 import { useNow } from "../../lib/useNow";
 import { useAppContext } from "./AppLayout";
+import { gpuSetLabel } from "../../lib/gpu";
 
 type TrafficAction = "pause" | "resume" | "suspend";
 const COPY: Readonly<Record<TrafficAction, { title: string; body: string; confirm: string; done: string }>> = {
@@ -70,7 +71,11 @@ export function AppOverview() {
       )}
       <div className="grid kpis">
         <Kpi live label="Live sessions" value={formatCount(app.open_sessions)} foot={`Admission ${app.admission_mode}`} />
-        <Kpi label="Ready replicas" value={formatCount(app.ready_replicas)} foot={app.starting_replicas > 0 ? `${app.starting_replicas} more starting` : "None starting"} />
+        <Kpi
+          label="Ready replicas"
+          value={formatCount(app.ready_replicas)}
+          foot={[(app.spec_summary?.gpu?.count ?? 0) > 0 && `${gpuSetLabel(app.spec_summary?.gpu)} each`, app.starting_replicas > 0 ? `${app.starting_replicas} more starting` : "None starting"].filter(Boolean).join(" · ")}
+        />
         <Kpi
           label="Slot use"
           value={formatPercent(slotUse)}

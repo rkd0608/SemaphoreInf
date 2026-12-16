@@ -4,7 +4,7 @@ import type { ConsoleWorker } from "../../api/schemas";
 import { Badge, Card, Empty, Freshness, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, workerId, workerRegion } from "../../lib/events";
 import { formatMinutes, formatPercent, shortId } from "../../lib/format";
-import { gpuSummary } from "../../lib/gpu";
+import { faultedGPUs, gpuSummary } from "../../lib/gpu";
 import { useNow } from "../../lib/useNow";
 import { useAppContext } from "./AppLayout";
 
@@ -59,6 +59,7 @@ export function AppWorkers() {
                 {list.map((w) => {
                   const ratio = w.slots === 0 ? null : w.busy / w.slots;
                   const gpu = gpuSummary(w.gpu, now);
+                  const faulted = faultedGPUs(w.devices);
                   return (
                     <tr key={w.id}>
                       <td>
@@ -69,6 +70,7 @@ export function AppWorkers() {
                       </td>
                       <td>
                         <Badge state={w.phase} tone={phaseTone(w.phase)} label={phaseLabel(w.phase)} />
+                        {faulted > 0 && <span className="cell-sub">{faulted === 1 ? "GPU failed" : `${faulted} GPUs failed`}</span>}
                       </td>
                       <td>{workerRegion(w.placement)}</td>
                       <td>

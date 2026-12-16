@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,24 @@ type fakeControl struct {
 	faultCalls            int
 	faults                []appdir.HostDeviceFault
 	faultsBeforeDelegate  bool
+	clearing              []string
+	clearsErr             error
+	clearReads            int
+	confirmed             []string
+}
+
+func (c *fakeControl) DeviceClears(context.Context) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearReads++
+	return append([]string(nil), c.clearing...), c.clearsErr
+}
+
+func (c *fakeControl) ConfirmDeviceClears(_ context.Context, devices []string) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.confirmed = append(c.confirmed, devices...)
+	return devices, nil
 }
 
 func (c *fakeControl) ReportDeviceFaults(_ context.Context, faults []appdir.HostDeviceFault) error {
@@ -45,6 +64,9 @@ func (c *fakeControl) ReportDeviceFaults(_ context.Context, faults []appdir.Host
 		}
 	}
 	c.faults = append(c.faults, faults...)
+	for _, f := range faults { // the server quarantines a reported GPU again
+		c.clearing = slices.DeleteFunc(c.clearing, func(u string) bool { return u == f.UUID })
+	}
 	return nil
 }
 
@@ -373,5 +395,87 @@ func TestManagerReportsTheRestWhenOneFaultIsRefused(t *testing.T) {
 	defer c.mu.Unlock()
 	if len(c.faults) != 1 || c.faults[0] != good || c.faultCalls != 3 {
 		t.Fatal("refused fault blocked the batch or was retried", c.faults, c.faultCalls)
+	}
+}
+
+// Plan 38 M7: the host returns a cleared GPU to service only after reporting, only when it is not
+// faulting now, and only after forgetting its own record; a fault later is reported again.
+func TestManagerReturnsAClearedGPUOnlyAfterForgettingIt(t *testing.T) {
+	cleared := "GPU-00000001-1234-1234-1234-123456789abc"
+	faulting := "GPU-00000002-1234-1234-1234-123456789abc"
+	c, _, cfg := managerFixture(t, 0)
+	cfg.HealthEvery = cfg.Poll
+	var now []appdir.HostDeviceFault
+	var readErr error
+	cfg.Health = func(context.Context) ([]appdir.HostDeviceFault, error) { return now, readErr }
+	var forgot []string
+	var forgetErr error
+	cfg.ForgetFaults = func(uuids []string) error {
+		if forgetErr != nil {
+			return forgetErr
+		}
+		forgot = append(forgot, uuids...)
+		return nil
+	}
+	h := newHealthReporter(cfg, func(string, string, error) {})
+
+	now = []appdir.HostDeviceFault{{UUID: cleared, Reason: "xid_79"}}
+	h.pass(t.Context()) // reported once
+	now = nil
+	c.clearing = []string{cleared}
+	forgetErr = errors.New("disk full")
+	h.pass(t.Context())
+	if len(c.confirmed) != 0 {
+		t.Fatal("confirmed a clear it could not record", c.confirmed)
+	}
+	forgetErr = nil
+	readErr = errors.New("nvidia-smi timed out")
+	h.pass(t.Context())
+	if len(forgot) != 0 || len(c.confirmed) != 0 {
+		t.Fatal("cleared a GPU without a complete health reading", forgot, c.confirmed)
+	}
+	readErr = nil
+	h.pass(t.Context())
+	if len(forgot) != 1 || forgot[0] != cleared || len(c.confirmed) != 1 || c.confirmed[0] != cleared {
+		t.Fatal("cleared GPU not returned", forgot, c.confirmed)
+	}
+
+	// The same GPU faults again: it is reported again, not ignored as already reported.
+	c.clearing = nil
+	calls := c.faultCalls
+	now = []appdir.HostDeviceFault{{UUID: cleared, Reason: "lost"}}
+	h.pass(t.Context())
+	if c.faultCalls != calls+1 || c.faults[len(c.faults)-1].UUID != cleared {
+		t.Fatal("a GPU that faulted after its clear was not reported", c.faults)
+	}
+
+	// A clearing GPU that faults now is reported again and never confirmed.
+	c.faults, c.confirmed, forgot = nil, nil, nil
+	now = []appdir.HostDeviceFault{{UUID: cleared, Reason: "lost"}, {UUID: faulting, Reason: "ecc_uncorrected"}}
+	h.pass(t.Context()) // faulting: first report
+	c.clearing = []string{faulting}
+	h.pass(t.Context()) // listed as clearing while faulting: queued again
+	h.pass(t.Context()) // reported again, which quarantines it again
+	h.pass(t.Context())
+	if len(forgot) != 0 || len(c.confirmed) != 0 {
+		t.Fatal("a faulting GPU was returned to service", forgot, c.confirmed)
+	}
+	n := 0
+	for _, f := range c.faults {
+		if f.UUID == faulting {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatal("a faulting clearing GPU was not reported again", c.faults)
+	}
+
+	// While a report is unconfirmed, clears are not even read.
+	c.faultErr = errors.New("control plane unreachable")
+	reads := c.clearReads
+	now = []appdir.HostDeviceFault{{UUID: "GPU-00000003-1234-1234-1234-123456789abc", Reason: "lost"}}
+	h.pass(t.Context())
+	if c.clearReads != reads {
+		t.Fatal("read clears with a fault report unconfirmed")
 	}
 }

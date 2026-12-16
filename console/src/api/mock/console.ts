@@ -52,7 +52,7 @@ function demoGpu(rand: () => number, load: number, devices: number, launched: nu
   const util = (): number => Math.min(100, Math.max(0, Math.round(8 + load * 78 + (rand() - 0.5) * 14)));
   const total = 81_559;
   const gpus = Array.from({ length: devices }, (_, index) => ({
-    index, name: "NVIDIA H100 80GB HBM3", util_pct: util(), mem_used_mib: Math.round(total * (0.52 + load * 0.3)), mem_total_mib: total,
+    index, uuid: demoUUID(launched, index), name: "NVIDIA H100 80GB HBM3", util_pct: util(), mem_used_mib: Math.round(total * (0.52 + load * 0.3)), mem_total_mib: total,
     temp_c: Math.round(38 + load * 30), power_w: Math.round(90 + load * 520),
   }));
   const at = Math.max(launched + 80_000, Date.now() - 4_000);
@@ -60,6 +60,11 @@ function demoGpu(rand: () => number, load: number, devices: number, launched: nu
     t: iso(at - (89 - k) * 10_000), util_pct: util(), mem_used_mib: gpus.reduce((s, g) => s + g.mem_used_mib, 0), mem_total_mib: total * devices,
   }));
   return { sampled_at: iso(at), gpus, history };
+}
+
+function demoUUID(launched: number, index: number): string {
+  const tail = (launched % 0xffffffffffff).toString(16).padStart(12, "0");
+  return `GPU-${index.toString(16).padStart(8, "0")}-5e3a-4c1d-9b7e-${tail}`;
 }
 
 /** A plausible launch: provider start, enrollment, artifact verification, then the gateway path. */
@@ -108,9 +113,15 @@ export function createConsoleFixtures(now: number = Date.now()): ConsoleFixtures
       const launched = now - (starting ? 40_000 : Math.floor(20 + rand() * 300) * MIN);
       const phase = starting ? "starting" : busy === 0 ? "idle" : "ready";
       const gpu = starting ? undefined : demoGpu(rand, busy / Math.max(slots, 1), i % 3 === 0 ? 2 : 1, launched);
+      // A 2-GPU worker holds its set; the first worker shows a GPU taken out of service (Plan 38 M7).
+      const devices = gpu && gpu.gpus.length > 1
+        ? gpu.gpus.map((g) => (i === 0 && g.index === 1
+          ? { uuid: g.uuid ?? "", health: "quarantined", reason: "xid_79", changed_at: iso(now - 4 * MIN) }
+          : { uuid: g.uuid ?? "", health: "healthy" }))
+        : undefined;
       out.push({
         id, app: app.app, revision: app.active_revision_id, phase, placement: PLACEMENTS[i % PLACEMENTS.length], slots, busy,
-        launched_at: iso(launched), gpu,
+        launched_at: iso(launched), gpu, devices,
         launch: starting ? undefined : demoLaunch(launched, rand),
         events: [
           event("worker.intent", app.app, id, launched),

@@ -64,8 +64,15 @@ func (s *Store) ReportHostDeviceFaults(ctx context.Context, agent Member, host s
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE app_host_devices SET health='quarantined',health_reason=$3,health_changed_at=now() WHERE host_id=$1 AND gpu_uuid=$2 AND health='healthy'`, host, f.UUID, f.Reason); err != nil {
+			// A GPU an operator is returning to service is quarantined again by a new fault.
+			tag, err := tx.Exec(ctx, `UPDATE app_host_devices SET health='quarantined',health_reason=$3,health_changed_at=now() WHERE host_id=$1 AND gpu_uuid=$2 AND health IN ('healthy','clearing')`, host, f.UUID, f.Reason)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() == 1 {
+				if err := deviceEvent(ctx, tx, host, f.UUID, deviceEventQuarantined, f.Reason, "host:"+agent.ID); err != nil {
+					return err
+				}
 			}
 			if allocation != nil && !affected[*allocation] {
 				affected[*allocation] = true

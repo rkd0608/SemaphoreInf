@@ -65,6 +65,51 @@ cost approval.
 | M6 | **Qualification** (paid) | One 8-GPU H100/H200 host: GPU echo at 1/2/4/8; vLLM TP=2/4/8; Qwen3-Omni O2 on 2 GPUs through the platform (first real multi-GPU engine run); mixed-size packing; fault injection (kill a rank, fail a device); metering and release checked; 30 starts per size | per-size pass/fail with receipts; a size is "qualified" only after it passes |
 | M7 | **Product** | Console shows the app's GPU count and per-device health; harness fixtures and campaign rows with TP > 1; Plan 37 cold-start gates run per size | docs list exactly the qualified sizes and providers |
 
+**M7 status, 2026-12-16 ET (done locally; only 1 GPU is qualified until M6 runs):**
+- Console: the worker API (`ConsoleWorker.devices`, from `app_host_devices`, scoped to the org's
+  listed workers) returns each held GPU's health, reason and change time. The worker page lists
+  the set by device index, marks a quarantined GPU "Out of service" with its fault in words
+  (Xid, ECC, row remap, NVLink, lost) and shows a notice. The worker list flags failed GPUs. The
+  app overview shows the per-replica set ("2 × H100 each"). A worker with no device list
+  shows health "—", never "Healthy". Old responses without devices, uuid or spec_summary parse.
+- Harness: `infra/validation/multi_gpu_campaign.py` holds the per-size fixtures (GPU echo and the
+  vLLM fixture at TP = set size), the raw baseline for a set (named devices, shared memory
+  16 GiB per GPU as `gpuSetShmMB`, TP flag) and the M6 matrix. Each size gets echo, release, T1
+  and T0 cold-start rows. vLLM TP=2/4/8 each run both arms. The matrix also has Qwen3-Omni O2 on
+  2 GPUs, 4+2+1+1 packing and two fault rows. `llm_fixture.py` and `raw_vllm.py` are pinned by
+  frozen plans and are unchanged. The set commands are derived from them with checked edits
+  that refuse if the pinned shape moves, and the 1-GPU commands are the pinned ones exactly.
+- Plan 37 cold-start gates run per size: T1 needs 30 starts per size; T0 is reported, never
+  gated. `qualified_sizes` qualifies a size only when every gated row passed with its full
+  start count, and fails closed on missing, failed or malformed results.
+- Docs: app-json and scaling state "Qualified so far: 1 GPU per replica (H100 on Nebius)." A test
+  holds them to `QUALIFIED`, which cites the M0 GPU rows. M0's open platform failures (P5, P7,
+  P8, gateway kill) are tracked in that campaign file and do not limit the 1-GPU shape.
+- Returning a GPU to service (migration 0102, `host_device_clear.go`): an operator runs
+  `sema-app gpu-device list` and `sema-app gpu-device clear --host --gpu --operator --reason`
+  (API `GET /v1/operator/gpu-devices`, `POST /v1/operator/hosts/{host}/gpus/{uuid}/clear`, admin
+  credential). Only a quarantined GPU that no allocation or open assignment holds may be
+  cleared. It moves to `clearing`, still never reserved and still counted out of service. The
+  host agent confirms in its health loop, after its fault reports are accepted: a clearing GPU
+  that faults now is reported again (which quarantines it again); the others are forgotten on
+  disk, then in memory, then confirmed `healthy`. So the record never says healthy while the
+  agent would still excuse the GPU from cleanup. Every step (quarantined, clear_requested,
+  cleared) is in `app_host_device_events`, which a trigger keeps append-only, with the actor and
+  the API request ID; asking again while clearing is recorded too. The operator name is
+  self-declared under the shared operator credential. The agent cannot prove the GPU is sound (a
+  past Xid is invisible to its probe), so the operator's reason is the evidence. The console
+  labels a clearing GPU "being returned to service". An agent older than this change never
+  confirms, so its GPUs stay `clearing` (out of service) until it is updated; there is no revert
+  to quarantined yet.
+- Raw baseline on the whole machine: `raw_container.py --mode vllm --gpu-count 8` freezes the
+  8-GPU H100 preset at TP=8 (a smaller TP is allowed but must be named; echo stays one GPU;
+  a 1-GPU plan runs the pinned `raw_vllm` command without the new module). The plan pins
+  `multi_gpu_campaign.py` and runs its set command. It requires a bake whose receipt records
+  `gpu_count: 8`. 1-GPU plans validate as before. Open: `nebius_gpu_bake.py` bakes and checks
+  one GPU only; an 8-GPU bake needs the M2 host-image pins (fabric manager, nccl-tests), which
+  need approved downloads. Any raw plan frozen before this change must be frozen again
+  (teardown-only still works).
+
 **M5 status, 2026-12-16 ET (done locally; Crusoe stays disabled):**
 - Nebius: a profile's preset must name the GPU count it declares (`8gpu-128vcpu-1600gb` is 8; a
   CPU preset is 0), and a reviewed `compute.instance.gpu.*` quota must spend exactly that many

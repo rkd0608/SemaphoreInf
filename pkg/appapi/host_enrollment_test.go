@@ -26,6 +26,22 @@ type hostStoreFake struct {
 	faults   []appdir.HostDeviceFault
 	faultBy  string
 	faultAt  int64
+	confirm  []string
+}
+
+func (f *hostStoreFake) HostDeviceClears(_ context.Context, m appdir.Member, host string, epoch int64) ([]string, error) {
+	if m.ID != host || epoch != 1 {
+		return nil, appdir.ErrFenced
+	}
+	return []string{"GPU-00000001-1234-1234-1234-123456789abc"}, nil
+}
+
+func (f *hostStoreFake) ConfirmHostDeviceClears(_ context.Context, m appdir.Member, host string, epoch int64, uuids []string) ([]string, error) {
+	if m.ID != host || epoch != 1 {
+		return nil, appdir.ErrFenced
+	}
+	f.confirm = uuids
+	return uuids, nil
 }
 
 func (f *hostStoreFake) ReportHostDeviceFaults(_ context.Context, m appdir.Member, host string, epoch int64, faults []appdir.HostDeviceFault) error {
@@ -125,6 +141,16 @@ func TestHostEnrollmentSignedInventoryAndSeparateManagementAuthority(t *testing.
 	}
 	if err := client.ReportDeviceFaults(t.Context(), nil); err == nil {
 		t.Fatal("an empty fault report was accepted")
+	}
+	// Plan 38 M7: the host reads and confirms its own GPU clears.
+	if asked, err := client.DeviceClears(t.Context()); err != nil || len(asked) != 1 || asked[0] != fault.UUID {
+		t.Fatal("device clears", asked, err)
+	}
+	if done, err := client.ConfirmDeviceClears(t.Context(), []string{fault.UUID}); err != nil || len(done) != 1 || len(store.confirm) != 1 {
+		t.Fatal("confirm clears", done, store.confirm, err)
+	}
+	if _, err := client.ConfirmDeviceClears(t.Context(), nil); err == nil {
+		t.Fatal("an empty confirm was accepted")
 	}
 	for _, token := range []string{"aw_" + strings.Repeat("a", 64), "ae_" + strings.Repeat("a", 64), "org_" + strings.Repeat("a", 64)} {
 		req, _ := http.NewRequest("POST", server.URL+"/v1/host-enrollment/host-one/renew", strings.NewReader(`{"ttl_ms":60000}`))

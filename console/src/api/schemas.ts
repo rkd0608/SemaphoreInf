@@ -32,6 +32,8 @@ export const appStatus = z.object({
   starting_replicas: z.number(),
   available_slots: z.number(),
   session_path: z.string(),
+  // The serving revision's GPU set per replica (Plan 38): count 0 is CPU only.
+  spec_summary: z.looseObject({ gpu: z.object({ type: z.string().optional().default(""), count: z.number().optional().default(0) }).optional() }).optional(),
 });
 export type AppStatus = z.infer<typeof appStatus>;
 
@@ -302,6 +304,7 @@ export type SessionPage = z.infer<typeof sessionPage>;
 // The latest GPU reading from a worker's agent, with a short trend on the worker read (ADR-107).
 export const gpuReading = z.object({
   index: z.number(),
+  uuid: z.string().optional(),
   name: z.string(),
   util_pct: z.number(),
   mem_used_mib: z.number(),
@@ -315,6 +318,16 @@ export const workerGpu = z.object({
   history: list(z.object({ t: time, util_pct: z.number(), mem_used_mib: z.number(), mem_total_mib: z.number() })),
 });
 export type WorkerGPU = z.infer<typeof workerGpu>;
+
+// One GPU of a shared-host worker's set and its health (Plan 38 M7). A quarantined GPU is
+// listed until the host's cleanup releases the set.
+export const workerDevice = z.object({
+  uuid: z.string(),
+  health: z.string(),
+  reason: z.string().optional(),
+  changed_at: time.optional(),
+});
+export type WorkerDevice = z.infer<typeof workerDevice>;
 
 const launchMilestone = z.object({
   name: z.string(),
@@ -341,6 +354,7 @@ export const consoleWorker = z.object({
   stopped_at: time.optional(),
   release_reason: z.string().optional(),
   gpu: workerGpu.optional(),
+  devices: list(workerDevice).optional(),
   events: list(consoleEvent),
   // The worker's first launch milestones, on detail reads only (ADR-102, P22-A2/A4).
   launch: launch.nullish(),

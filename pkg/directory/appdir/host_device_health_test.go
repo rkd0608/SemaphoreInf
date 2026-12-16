@@ -71,6 +71,20 @@ VALUES ('fault-session','t',$1,'replica-fault',1,$2,$3,'connected',now()-interva
 	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_host_devices WHERE allocation_id=$1`, a.ID).Scan(&reserved); err != nil || reserved != 2 {
 		t.Fatal("the set was freed before verified cleanup", reserved, err)
 	}
+	// Plan 38 M7: the console shows the worker's whole set, the bad GPU quarantined with its
+	// reason and the healthy one still held until cleanup.
+	shown, err := f.s.ConsoleWorker(f.ctx, f.key, f.org, fleetApp, a.ID)
+	if err != nil || len(shown.Devices) != 2 {
+		t.Fatal("console worker devices", shown.Devices, err)
+	}
+	for _, d := range shown.Devices {
+		if d.UUID == bad && (d.Health != "quarantined" || d.Reason != "xid_79" || d.ChangedAt == nil) {
+			t.Fatal("faulted GPU shown as", d)
+		}
+		if d.UUID != bad && (d.Health != "healthy" || d.Reason != "") {
+			t.Fatal("healthy GPU shown as", d)
+		}
+	}
 
 	_, retiring, err := f.alloc.releasable(f.ctx, time.Minute)
 	if err != nil || !slices.Contains(retiring, allocationRetirement{a.ID, ReleaseOperator}) {

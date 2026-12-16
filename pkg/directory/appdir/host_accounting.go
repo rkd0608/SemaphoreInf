@@ -14,7 +14,8 @@ type HostCapacityUsage struct {
 	GPUs          int64 `json:"physical_gpus"`
 	AssignedGPUs  int64 `json:"assigned_gpus"`
 	ReadyFreeGPUs int64 `json:"ready_free_gpus"`
-	// QuarantinedGPUs are faulted devices kept out of placement (Plan 38 M4); never free.
+	// QuarantinedGPUs are faulted devices kept out of placement (Plan 38 M4), including those an
+	// operator is returning to service until the host confirms; never free.
 	QuarantinedGPUs      int64         `json:"quarantined_gpus"`
 	HourlyCostMicros     int64         `json:"declared_hourly_exposure_micros"`
 	IdleHourlyCostMicros int64         `json:"declared_unassigned_hourly_micros"`
@@ -28,7 +29,7 @@ func (s *Store) HostPoolUsage(ctx context.Context, c Member, pool, org string) (
 		if err := hostActor(ctx, tx, c, KindController); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT h.gpu_count,h.cpu_milli,h.memory_bytes,h.disk_bytes,h.hourly_cost_micros,h.state,COALESCE(m.expires_at>clock_timestamp(),false),COALESCE(a.gpus,0),COALESCE(a.cpu,0),COALESCE(a.memory,0),COALESCE(a.disk,0),(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.health='quarantined'),(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.health='quarantined' AND d.allocation_id IS NULL) FROM app_worker_hosts h LEFT JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch AND m.kind='host' LEFT JOIN LATERAL(SELECT sum(cardinality(gpu_uuids)) gpus,sum(cpu_milli) cpu,sum(memory_bytes) memory,sum(disk_bytes) disk FROM app_host_assignments WHERE host_id=h.host_id AND state<>'released') a ON true WHERE h.pool=$1 AND h.org_id=$2 AND h.controller_id=$3 AND h.controller_epoch=$4 AND h.state<>'retired' ORDER BY h.host_id LIMIT 10001`, pool, org, c.ID, c.Epoch)
+		rows, err := tx.Query(ctx, `SELECT h.gpu_count,h.cpu_milli,h.memory_bytes,h.disk_bytes,h.hourly_cost_micros,h.state,COALESCE(m.expires_at>clock_timestamp(),false),COALESCE(a.gpus,0),COALESCE(a.cpu,0),COALESCE(a.memory,0),COALESCE(a.disk,0),(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.health<>'healthy'),(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.health<>'healthy' AND d.allocation_id IS NULL) FROM app_worker_hosts h LEFT JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch AND m.kind='host' LEFT JOIN LATERAL(SELECT sum(cardinality(gpu_uuids)) gpus,sum(cpu_milli) cpu,sum(memory_bytes) memory,sum(disk_bytes) disk FROM app_host_assignments WHERE host_id=h.host_id AND state<>'released') a ON true WHERE h.pool=$1 AND h.org_id=$2 AND h.controller_id=$3 AND h.controller_epoch=$4 AND h.state<>'retired' ORDER BY h.host_id LIMIT 10001`, pool, org, c.ID, c.Epoch)
 		if err != nil {
 			return err
 		}

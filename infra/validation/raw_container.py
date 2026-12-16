@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/validation"))
 sys.path.insert(0, str(ROOT))
 
+import multi_gpu_campaign as mg  # noqa: E402
 import raw_vllm  # noqa: E402
 import staging_nebius as sn  # noqa: E402
 from ec2_run import ROOT as REPO_ROOT  # noqa: E402
@@ -51,14 +52,52 @@ GPU_TYPE = "L40S"
 PRESET = sn.R7_GPU_PRESETS[GPU_TYPE]
 
 RAW_GPU_PRESETS = {kind: sn.R7_GPU_PRESETS[kind] for kind in ("L40S", "H100")}
+# Plan 38 M6: the raw baseline for a GPU set runs on the same whole machine as the platform's set.
+RAW_SET_PRESETS = {("H100", 8): sn.SET_GPU_PRESETS[("H100", 8)]}
+RAW_GPU_COUNTS = (1, 8)
 
 
-def raw_gpu_type(plan):
+def raw_shape(plan):
+    """The (GPU type, GPU count) of the plan's exact Stockholm preset."""
     placement = plan.get("platform"), plan.get("preset")
     for kind, preset in RAW_GPU_PRESETS.items():
         if placement == preset:
-            return kind
+            return kind, 1
+    for (kind, count), preset in RAW_SET_PRESETS.items():
+        if placement == preset:
+            return kind, count
     raise ValueError("raw container requires a supported Stockholm GPU preset")
+
+
+def raw_gpu_type(plan):
+    return raw_shape(plan)[0]
+
+
+def raw_label(plan):
+    kind, count = raw_shape(plan)
+    return kind if count == 1 else f"{count}x {kind}"
+
+
+def tensor_parallel(plan) -> int:
+    """The vLLM tensor-parallel size; a plan without one is the pinned 1-GPU command."""
+    return plan.get("tensor_parallel", 1)
+
+
+def validate_shape(plan: dict) -> None:
+    """The GPU count is the preset's; echo is one GPU; vLLM shards over at most the whole set."""
+    kind, count = raw_shape(plan)
+    tp = tensor_parallel(plan)
+    if (
+        plan.get("gpu_count") != count
+        or type(tp) is not int
+        or tp not in mg.GPU_SET_SIZES
+        or tp > count
+        or ("tensor_parallel" in plan and tp == 1)
+        or (plan.get("mode", MODE_ECHO) == MODE_ECHO and (count != 1 or "tensor_parallel" in plan))
+        # A vLLM run on a whole set names its sharding: no silent 1-GPU run on an 8-GPU bill.
+        or (plan.get("mode", MODE_ECHO) == MODE_VLLM and count > 1 and "tensor_parallel" not in plan)
+    ):
+        raise ValueError(f"the plan's GPU count and tensor parallelism must fit one {kind} preset")
 
 ECHO_SOURCE = ROOT / "apps/echo/server.py"
 ECHO_PORT = 8765
@@ -74,6 +113,8 @@ VLLM_SOURCES = (
     MODELS_PATH,
     MODEL_MANIFEST,
 )
+# A GPU set's raw commands are derived from the pinned 1-GPU ones (Plan 38 M7).
+SET_SOURCES = (ROOT / "infra/validation/multi_gpu_campaign.py",)
 assert raw_vllm.RAW_PORT == ECHO_PORT, "the bench client admits one raw port"
 
 
@@ -115,7 +156,7 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
         or plan.get("region") != "eu-north1"
         or plan.get("network") != GPU_NETWORK
         or plan.get("subnet") != GPU_SUBNET
-        or plan.get("gpu_count") != 1
+        or plan.get("gpu_count") not in RAW_GPU_COUNTS
         or plan.get("echo_port") != ECHO_PORT
         or plan.get("max_instances") != 1
         or plan.get("max_wall_clock_s") != 3600
@@ -124,7 +165,8 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
         or plan.get("runner") != runner
         or plan.get("mode", MODE_ECHO) not in (MODE_ECHO, MODE_VLLM)
     ):
-        raise ValueError("a frozen bounded single-GPU raw container plan is required")
+        raise ValueError("a frozen bounded single-machine raw container plan is required")
+    validate_shape(plan)
     gpu_type = raw_gpu_type(plan)
     if plan.get("mode", MODE_ECHO) == MODE_ECHO:
         if (
@@ -155,7 +197,8 @@ def validate(plan: dict, *, teardown_only: bool = False) -> None:
 def validate_vllm(plan: dict) -> None:
     """Bind the raw vLLM arm to the pre-pull bake and the fixture's exact image and weights."""
     pinned = plan.get("files", {})
-    for source in (*VLLM_SOURCES, REPO_ROOT / plan.get("bake_result", "")):
+    sets = SET_SOURCES if plan.get("gpu_count") != 1 else ()
+    for source in (*VLLM_SOURCES, *sets, REPO_ROOT / plan.get("bake_result", "")):
         if str(source.relative_to(REPO_ROOT)) not in pinned:
             raise ValueError(f"raw vLLM input is not pinned: {source}")
     models = json.loads(MODELS_PATH.read_text())
@@ -167,6 +210,9 @@ def validate_vllm(plan: dict) -> None:
     raw_vllm.validate_plan(plan, models, receipt)
     if receipt["preflight"].get("gpu_type", "L40S") != raw_gpu_type(plan):
         raise ValueError("raw vLLM bake GPU must match the exact raw GPU preset")
+    # A whole-machine set needs a bake proven on that machine (fabric manager, every GPU).
+    if receipt["preflight"].get("gpu_count", 1) != plan["gpu_count"]:
+        raise ValueError("raw vLLM bake must have run on a machine with the plan's GPU count")
 
 
 def authorize(plan: dict) -> None:
@@ -184,7 +230,7 @@ def authorize(plan: dict) -> None:
                 f"--approve-costs on {datetime.now(UTC).isoformat(timespec='seconds')}"
             ),
             "scope": (
-                f"One eu-north1 {raw_gpu_type(plan)} raw {plan.get('mode', MODE_ECHO)} container including verified-empty cleanup."
+                f"One eu-north1 {raw_label(plan)} raw {plan.get('mode', MODE_ECHO)} container including verified-empty cleanup."
             ),
             "maximum_attempts": 1,
             "envelope_usd": 0,
@@ -226,7 +272,7 @@ class RawContainer:
             "status": "running",
             "resources": {},
             "endpoint": None,
-            "environment": f"real cloud GPU (Nebius eu-north1 {raw_gpu_type(plan)}, operator raw container)",
+            "environment": f"real cloud GPU (Nebius eu-north1 {raw_label(plan)}, operator raw container)",
         }
 
     def save(self) -> None:
@@ -591,7 +637,11 @@ class RawContainer:
             "ssh",
             *self.ssh_opts,
             self.target,
-            raw_vllm.start_command(host, p["vllm_image"]),
+            (
+                raw_vllm.start_command(host, p["vllm_image"])
+                if tensor_parallel(p) == 1
+                else mg.raw_set_start_command(host, p["vllm_image"], tensor_parallel(p))
+            ),
             timeout=raw_vllm.HEALTH_ATTEMPTS * 6 + 120,
             log="run-vllm.log",
         )
@@ -624,7 +674,14 @@ class RawContainer:
         self.save()
 
 
-def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None, gpu_type: str = GPU_TYPE) -> dict:
+def freeze(
+    out: Path,
+    *,
+    mode: str = MODE_ECHO,
+    bake: Path | None = None,
+    gpu_type: str = GPU_TYPE,
+    gpu_count: int = 1,
+) -> dict:
     """Build and pin the raw-container plan offline (only the operator /32 is fetched).
 
     Mode vllm boots from the pre-pull bake's retained image (bake is its work directory) and
@@ -633,7 +690,7 @@ def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None, gpu_ty
     with urllib.request.urlopen("https://api.ipify.org", timeout=15) as response:
         cidr = f"{ipaddress.IPv4Address(response.read(64).decode().strip())}/32"
     runner = Path(__file__).resolve()
-    platform, preset = RAW_GPU_PRESETS[gpu_type]
+    platform, preset = RAW_GPU_PRESETS[gpu_type] if gpu_count == 1 else RAW_SET_PRESETS[(gpu_type, gpu_count)]
     plan = {
         "kind": "bench-raw-container",
         "run_id": f"benchraw-{datetime.now(UTC):%Y%m%d-%H%M%S}",
@@ -645,7 +702,7 @@ def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None, gpu_ty
         "source_image_resource_version": "1",
         "platform": platform,
         "preset": preset,
-        "gpu_count": 1,
+        "gpu_count": gpu_count,
         "echo_port": ECHO_PORT,
         "echo_sha256": digest(ECHO_SOURCE),
         "max_instances": 1,
@@ -677,7 +734,9 @@ def freeze(out: Path, *, mode: str = MODE_ECHO, bake: Path | None = None, gpu_ty
             bake_result=str(receipt_path.relative_to(REPO_ROOT)),
         )
         plan.pop("echo_sha256")
-        for source in (*VLLM_SOURCES, receipt_path):
+        if gpu_count > 1:
+            plan["tensor_parallel"] = gpu_count
+        for source in (*VLLM_SOURCES, *(SET_SOURCES if gpu_count > 1 else ()), receipt_path):
             plan["files"][str(source.relative_to(REPO_ROOT))] = digest(source)
     elif mode != MODE_ECHO:
         raise ValueError(f"unknown raw container mode {mode!r}")
@@ -707,6 +766,13 @@ def main() -> None:
     parser.add_argument("--keep-hours", type=int, default=6)
     parser.add_argument("--mode", choices=(MODE_ECHO, MODE_VLLM), default=MODE_ECHO)
     parser.add_argument("--gpu-type", choices=RAW_GPU_PRESETS, default=GPU_TYPE, help="GPU preset for a new freeze")
+    parser.add_argument(
+        "--gpu-count",
+        type=int,
+        choices=RAW_GPU_COUNTS,
+        default=1,
+        help="GPUs on the machine for a new vLLM freeze; 8 is the whole H100 machine at TP=8",
+    )
     parser.add_argument("--bake", type=Path, help="the pre-pull bake work directory (vllm)")
     parser.add_argument(
         "--teardown-only",
@@ -715,7 +781,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.out:
-        plan = freeze(args.out, mode=args.mode, bake=args.bake, gpu_type=args.gpu_type)
+        plan = freeze(args.out, mode=args.mode, bake=args.bake, gpu_type=args.gpu_type, gpu_count=args.gpu_count)
         print(json.dumps({"plan_sha256": plan["plan_sha256"], "out": str(args.out)}))
         return
     if args.plan is None:
