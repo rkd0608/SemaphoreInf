@@ -1,0 +1,72 @@
+# Deploying Semafore: stage and prod
+
+Semafore runs in two permanent AWS environments (eu-north-1) with GPU workers on Nebius.
+
+| | stage | prod |
+|---|---|---|
+| API / CLI | `https://api.stage.semafore.app` | `https://api.semafore.app` |
+| Console | `https://console.stage.semafore.app` | `https://console.semafore.app` |
+| Hosts | API, controller, 1 gateway, ClickHouse, TURN relay (t3.large) | API, controller, 2 gateways, ClickHouse, TURN relay (m5.xlarge) |
+| Database | RDS PostgreSQL 17, single-AZ, 3-day backups | RDS PostgreSQL 17, Multi-AZ, 14-day backups |
+| GPU workers | Nebius H100, at most 1 | Nebius H100, at most 2 |
+| Released | every green build of `main` | manually, with approval |
+
+Both environments have deletion protection on the database and keep a final snapshot.
+
+## Day to day: releasing
+
+Merge to `main`. When CI passes, the `deploy` workflow builds the release and rolls it out to
+stage. To promote the same commit to prod, run the `deploy` workflow with `environment: prod`;
+the GitHub `prod` environment's reviewers approve it.
+
+A release is one Linux binary (API, console, gateway, controller and worker agent) plus the
+database migrations. The rollout:
+
+1. publishes the worker agent at `https://get.semafore.app/agent/<sha256>/sema-linux-amd64`;
+2. uploads the binary and migrations to the environment's bucket;
+3. points the GPU fleet at the new agent (new workers download and verify it at boot);
+4. renews the 30-day gateway certificate from the environment's ingress CA;
+5. restarts the hosts one at a time (relay, analytics, API — which migrates — controller,
+   gateways), waiting for every load balancer target and the API to be healthy before the next.
+
+Secrets are never regenerated. Workers already serving sessions keep their agent until they are
+replaced. Release from a laptop with the same tool:
+
+```bash
+python3 infra/deploy/semafore_deploy.py build
+python3 infra/deploy/semafore_deploy.py release --env stage
+python3 infra/deploy/semafore_deploy.py status --env stage
+```
+
+Releases must go out at least every 30 days so the gateway certificate is renewed.
+
+## GPU worker image
+
+Workers boot from a Nebius image that only provides the NVIDIA driver, Docker and the NVIDIA
+container toolkit (currently `computeimage-e00q00k3ynmtj8rs8k`, driver 575.57.08). The
+Semafore agent is not baked in: each worker downloads the release's agent and checks its
+SHA-256 before running it. Rebuild the image only to change the driver stack.
+
+## One-time setup (already done once per account/environment)
+
+```bash
+export AWS_PROFILE=w0-run
+# Terraform state bucket and the GitHub deploy role.
+terraform -chdir=infra/terraform/state init && terraform -chdir=infra/terraform/state apply
+# Each environment's infrastructure (rerun after changing infra/terraform).
+python3 infra/deploy/semafore_deploy.py infra --env stage
+# First boot: creates the environment's secrets, ingress CA, Nebius worker group and access key.
+python3 infra/deploy/semafore_deploy.py build
+SEMA_AUTH0_CLIENT_SECRET=... python3 infra/deploy/semafore_deploy.py boot --env stage
+```
+
+`boot` refuses to run twice. In GitHub, set the repository variable `AWS_DEPLOY_ROLE_ARN` to the
+state root's `deploy_role_arn` output, and create `stage` and `prod` environments (add required
+reviewers to `prod`). In Auth0, allow the stage console's callback and logout URLs.
+
+## Limits to know
+
+- The Nebius controller access key created at boot expires after 365 days.
+- Infrastructure changes are applied by an operator (`infra`), not by CI.
+- Hosts rerun their bootstrap at every reboot (`sema-bootstrap.service`), reading their secrets
+  from SSM and Secrets Manager again.
