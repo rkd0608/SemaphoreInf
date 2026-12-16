@@ -48,6 +48,9 @@ type connectResult struct {
 	Total       time.Duration `json:"total_ns"`
 	Bytes       int64         `json:"bytes"`
 	Chunks      int           `json:"chunks"`
+	// Attempts counts session grants minted: one per connection attempt, so 2 or more means
+	// the gateway was retried. Kept out of JSON so machine output stays unchanged.
+	Attempts int `json:"-"`
 }
 
 func runConnectFlow(ctx context.Context, opts connectOptions, mint sessionclient.GrantSource, out, diag io.Writer) (connectResult, error) {
@@ -63,6 +66,7 @@ func runConnectFlow(ctx context.Context, opts connectOptions, mint sessionclient
 		started := time.Now()
 		grant, err := mint(ctx)
 		grantTime += time.Since(started)
+		result.Attempts++
 		if err != nil {
 			return "", fmt.Errorf("get a session grant: %w", err)
 		}
@@ -82,8 +86,7 @@ func runConnectFlow(ctx context.Context, opts connectOptions, mint sessionclient
 	if err != nil {
 		return result, err
 	}
-	say(diag, "session %s · grant %s · first output %s · total %s · %d bytes in %d chunks",
-		result.SessionID, ms(result.Grant), ms(result.FirstOutput), ms(result.Total), result.Bytes, result.Chunks)
+	printConnectSummary(diag, result)
 	return result, nil
 }
 

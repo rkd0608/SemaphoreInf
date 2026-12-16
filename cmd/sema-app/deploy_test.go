@@ -37,6 +37,7 @@ type fakeDeploySteps struct {
 	putErr       error
 	statuses     []deployedStatus
 	onStatus     func(n int)
+	onBuild      func()
 	polls        int
 }
 
@@ -52,6 +53,9 @@ func (f *fakeDeploySteps) buildAndPublish(_ context.Context, dir, tag string, cr
 	f.calls = append(f.calls, "build")
 	f.builtTag = tag
 	f.usedCred = credential
+	if f.onBuild != nil {
+		f.onBuild()
+	}
 	return f.builtImage, f.proof, nil
 }
 

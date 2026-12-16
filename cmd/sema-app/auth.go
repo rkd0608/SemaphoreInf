@@ -52,6 +52,7 @@ func runCLIAuth(args []string) error {
 	device := flags.String("device", "", "login: a label for this session in `auth sessions` (default: this CLI's OS/architecture)")
 	others := flags.Bool("others", false, "sessions revoke: end every session except this one")
 	jsonOutput := jsonOutputFlag(flags)
+	scopeFlagHelp(flags, authActionFlags[action])
 	if err := parseAutomationFlags(flags, flagsArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -317,7 +318,7 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode}
+		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode, reason: apiErrorReason(resp.Body)}
 	}
 	if data != nil {
 		envelope := struct {

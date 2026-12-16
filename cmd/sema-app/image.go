@@ -48,6 +48,12 @@ func runImage(action string, args []string, out io.Writer) error {
 }
 
 func runImageBuild(args []string, out io.Writer) error {
+	return runImageBuildLog(args, out, os.Stderr)
+}
+
+// runImageBuildLog is image build with BuildKit's plain log sent to buildLog. A secret-backed
+// build still suppresses the log entirely.
+func runImageBuildLog(args []string, out, buildLog io.Writer) error {
 	flags := flag.NewFlagSet("sema-app image build", flag.ContinueOnError)
 	jsonOutputFlag(flags)
 	tagText := flags.String("tag", "", "local image tag, including a registry host and explicit tag")
@@ -113,7 +119,7 @@ func runImageBuild(args []string, out io.Writer) error {
 	cmd := exec.CommandContext(ctx, "docker", command...)
 	cmd.WaitDelay = time.Second
 	if len(secretArgs) == 0 {
-		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		cmd.Stdout, cmd.Stderr = buildLog, buildLog
 	}
 	if err := cmd.Run(); err != nil {
 		if len(secretArgs) != 0 {

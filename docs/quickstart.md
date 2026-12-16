@@ -244,7 +244,7 @@ sema-app session grant --output json
 - **HTTP streaming:** send your request to `https://<gateway>/v1/apps/<app>/stream/<your path>`
   with the same header. Your server receives the request on its own path. We never parse the
   body or the response.
-- The response header `X-Semafore-Session-ID` names the session. Bytes flow both ways
+- The response header `X-Semaphore-Session-ID` names the session. Bytes flow both ways
   untouched: we never read or change your protocol.
 
 The [reference clients](../apps/clients/README.md) show a WebSocket exchange and how to admit a

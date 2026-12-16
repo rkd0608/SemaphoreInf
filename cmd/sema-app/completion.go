@@ -11,7 +11,9 @@ import (
 func writeCLICompletion(out io.Writer, shell string) error {
 	names := make([]string, 0, len(cliCommands))
 	for _, command := range cliCommands {
-		names = append(names, command.name)
+		if !command.operator {
+			names = append(names, command.name)
+		}
 	}
 	commands := strings.Join(names, " ")
 	var script strings.Builder
@@ -25,7 +27,7 @@ _sema_app() {
         2) case "${COMP_WORDS[1]}" in
 `, commands)
 		for _, command := range cliCommands {
-			if command.actions != "" {
+			if command.actions != "" && !command.operator {
 				fmt.Fprintf(&script, "            %s) choices='%s --help' ;;\n", command.name, command.actions)
 			}
 		}
@@ -51,7 +53,7 @@ _sema_app() {
         3) case $words[2] in
 `, commands)
 		for _, command := range cliCommands {
-			if command.actions != "" {
+			if command.actions != "" && !command.operator {
 				fmt.Fprintf(&script, "            %s) candidates=(%s --help) ;;\n", command.name, command.actions)
 			}
 		}
@@ -72,6 +74,9 @@ compdef _sema_app sema-app
 		fmt.Fprintf(&script, "complete -c sema-app -n '__fish_use_subcommand' -f -a '%s'\n", commands)
 		fmt.Fprintln(&script, "complete -c sema-app -n '__fish_use_subcommand' -l version -l help")
 		for _, command := range cliCommands {
+			if command.operator {
+				continue
+			}
 			choices := command.actions
 			if command.name == "help" {
 				choices = commands

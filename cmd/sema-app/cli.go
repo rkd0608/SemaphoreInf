@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,12 +19,15 @@ type cliCommand struct {
 	name    string
 	summary string
 	actions string
+	// operator commands run platform infrastructure. Help and completion hide them
+	// unless asked with sema-app help --all.
+	operator bool
 }
 
 var cliCommands = []cliCommand{
 	{name: "auth", summary: "Sign in or out of a hosted origin, and manage your sessions", actions: "login logout sessions"},
 	{name: "whoami", summary: "Show the current hosted identity"},
-	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs output diagnostics usage pause resume suspend drain replace delete"},
+	{name: "app", summary: "Run, test, deploy, and operate apps", actions: "run test deploy list status logs diagnostics usage pause resume suspend drain replace delete"},
 	{name: "init", summary: "Scaffold a realtime app project"},
 	{name: "deploy", summary: "Build, upload weights, deploy and wait until the project's app is live"},
 	{name: "run", summary: "Build the project and run it on this machine behind a local gateway"},
@@ -44,32 +48,32 @@ var cliCommands = []cliCommand{
 	{name: "upgrade", summary: "Install the latest verified sema-app release over this binary"},
 	{name: "completion", summary: "Generate shell completions", actions: "bash zsh fish"},
 	{name: "help", summary: "Show command or action help"},
-	{name: "serve", summary: "Run a local app replica"},
-	{name: "gateway", summary: "Run a local WebSocket gateway"},
-	{name: "artifact-storage", summary: "Operator maintenance for durable artifact storage quotas", actions: "status limit reconcile"},
-	{name: "prepare-artifacts", summary: "Prepare a local app artifact bundle"},
-	{name: "load", summary: "Run a workload and reconcile usage"},
-	{name: "migrate", summary: "Apply directory schema migrations"},
-	{name: "db-idle-default", summary: "Read the database role's idle transaction default"},
-	{name: "db-settings", summary: "Read effective database limits and diagnostic readiness"},
-	{name: "api", summary: "Run the deployment API"},
-	{name: "agent", summary: "Run a replica agent"},
-	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation"},
-	{name: "nebius-host-bootstrap", summary: "Prepare private bootstrap for a reviewed retained Nebius host"},
-	{name: "retained-host-qualification", summary: "Prepare an offline retained-host qualification packet"},
-	{name: "shared-worker", summary: "Supervise fenced allocations on an enrolled private host"},
-	{name: "build-worker", summary: "Run the fixed BuildKit build in a provisioned build worker"},
-	{name: "worker-preflight", summary: "Verify the dedicated worker container runtime"},
-	{name: "worker-relay", summary: "Relay one worker enrollment challenge as the operator"},
-	{name: "ingress-ca", summary: "Manage the worker ingress CA and gateway credentials", actions: "init gateway-cert"},
-	{name: "agent-token", summary: "Issue an agent credential", actions: "create"},
-	{name: "controller", summary: "Run the replica allocation controller"},
-	{name: "durable-gateway", summary: "Run the PostgreSQL-backed gateway"},
-	{name: "turn-relay", summary: "Run the scoped WebRTC media relay"},
-	{name: "acme-certificate", summary: "Issue the relay's TLS certificate from Let's Encrypt (DNS-01)"},
-	{name: "contained-gateway", summary: "Run a gateway inside an allocated app container"},
-	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create"},
-	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue"},
+	{name: "serve", summary: "Run a local app replica", operator: true},
+	{name: "gateway", summary: "Run a local WebSocket gateway", operator: true},
+	{name: "artifact-storage", summary: "Operator maintenance for durable artifact storage quotas", actions: "status limit reconcile", operator: true},
+	{name: "prepare-artifacts", summary: "Prepare a local app artifact bundle", operator: true},
+	{name: "load", summary: "Run a workload and reconcile usage", operator: true},
+	{name: "migrate", summary: "Apply directory schema migrations", operator: true},
+	{name: "db-idle-default", summary: "Read the database role's idle transaction default", operator: true},
+	{name: "db-settings", summary: "Read effective database limits and diagnostic readiness", operator: true},
+	{name: "api", summary: "Run the deployment API", operator: true},
+	{name: "agent", summary: "Run a replica agent", operator: true},
+	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation", operator: true},
+	{name: "nebius-host-bootstrap", summary: "Prepare private bootstrap for a reviewed retained Nebius host", operator: true},
+	{name: "retained-host-qualification", summary: "Prepare an offline retained-host qualification packet", operator: true},
+	{name: "shared-worker", summary: "Supervise fenced allocations on an enrolled private host", operator: true},
+	{name: "build-worker", summary: "Run the fixed BuildKit build in a provisioned build worker", operator: true},
+	{name: "worker-preflight", summary: "Verify the dedicated worker container runtime", operator: true},
+	{name: "worker-relay", summary: "Relay one worker enrollment challenge as the operator", operator: true},
+	{name: "ingress-ca", summary: "Manage the worker ingress CA and gateway credentials", actions: "init gateway-cert", operator: true},
+	{name: "agent-token", summary: "Issue an agent credential", actions: "create", operator: true},
+	{name: "controller", summary: "Run the replica allocation controller", operator: true},
+	{name: "durable-gateway", summary: "Run the PostgreSQL-backed gateway", operator: true},
+	{name: "turn-relay", summary: "Run the scoped WebRTC media relay", operator: true},
+	{name: "acme-certificate", summary: "Issue the relay's TLS certificate from Let's Encrypt (DNS-01)", operator: true},
+	{name: "contained-gateway", summary: "Run a gateway inside an allocated app container", operator: true},
+	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create", operator: true},
+	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue", operator: true},
 }
 
 func run(args []string) error {
@@ -93,8 +97,11 @@ func run(args []string) error {
 					return run(append(slices.Clone(options), "--help"))
 				}
 			}
+			if len(options) == 1 && options[0] == "--all" {
+				return printCLIHelpAll(os.Stdout, true)
+			}
 			if len(options) != 1 || (!helpFlag(options[0]) && options[0] != "help") {
-				return errors.New("usage: sema-app help [command [action]]")
+				return errors.New("usage: sema-app help [--all | command [action]]")
 			}
 		}
 		return printCLIHelp(os.Stdout)
@@ -168,13 +175,28 @@ func lookupCLICommand(name string) *cliCommand {
 	return nil
 }
 
-func printCLIHelp(out io.Writer) error {
+func printCLIHelp(out io.Writer) error { return printCLIHelpAll(out, false) }
+
+func printCLIHelpAll(out io.Writer, all bool) error {
 	var help strings.Builder
 	fmt.Fprint(&help, "Usage: sema-app <command> [options]\n\n")
 	for _, command := range cliCommands {
-		fmt.Fprintf(&help, "  %-19s %s\n", command.name, command.summary)
+		if !command.operator {
+			fmt.Fprintf(&help, "  %-19s %s\n", command.name, command.summary)
+		}
+	}
+	if all {
+		fmt.Fprint(&help, "\nOperator commands:\n")
+		for _, command := range cliCommands {
+			if command.operator {
+				fmt.Fprintf(&help, "  %-27s %s\n", command.name, command.summary)
+			}
+		}
 	}
 	fmt.Fprint(&help, "\nRun sema-app help <command> for details.\n")
+	if !all {
+		fmt.Fprint(&help, "Operator commands are hidden: sema-app help --all\n")
+	}
 	_, err := io.WriteString(out, help.String())
 	return err
 }
@@ -186,8 +208,12 @@ func printCLIVersion(args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, "Usage: sema-app version")
 		return err
 	}
-	if len(args) != 0 {
-		return errors.New("usage: sema-app version")
+	jsonOut := len(args) == 2 && args[0] == "--output" && args[1] == "json" || len(args) == 1 && args[0] == "--output=json"
+	if len(args) != 0 && !jsonOut {
+		return usageError("usage: sema-app version [--output json]")
+	}
+	if jsonOut {
+		return json.NewEncoder(out).Encode(map[string]string{"version": cliVersion, "platform": cliPlatform()})
 	}
 	_, err := fmt.Fprintf(out, "sema-app %s %s\n", cliVersion, cliPlatform())
 	return err

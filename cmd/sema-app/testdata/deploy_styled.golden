@@ -1,0 +1,15 @@
+  ● Building image
+  ✓ Built and published   4 steps, 2 cached T
+  ✓ Pinned image          sha256:222222222222 in app.json
+  ● Submitting to org_a
+  ✓ Submitted             revision rev_2 T
+  ● Waiting for a replica
+    Replica starting: image_pull
+  ✓ Live                  revision rev_2 · 1 slot ready T
+
+  Sessions  /v1/apps/my-app/sessions
+  Total T
+
+  › sema-app connect            try it once
+  › sema-app app logs --follow  watch its output
+  › sema-app session grant      a one-use session grant for a client

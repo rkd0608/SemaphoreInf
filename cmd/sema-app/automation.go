@@ -19,6 +19,21 @@ var (
 
 func usageError(message string) error { return fmt.Errorf("%w: %s", errCLIUsage, message) }
 
+// errInterrupted ends a command the person stopped with Ctrl-C after it already said what
+// keeps running. It exits 130 and prints nothing more.
+var errInterrupted error = interruptedError{}
+
+type interruptedError struct{}
+
+func (interruptedError) Error() string        { return "interrupted" }
+func (interruptedError) Is(target error) bool { return target == context.Canceled }
+
+// timeoutError is a wait that ran out; it exits 5 like other timeouts, with its own message.
+type timeoutError struct{ message string }
+
+func (e timeoutError) Error() string      { return e.message }
+func (timeoutError) Is(target error) bool { return target == context.DeadlineExceeded }
+
 func parseAutomationFlags(flags *flag.FlagSet, args []string) error {
 	err := flags.Parse(args)
 	if err == nil || errors.Is(err, flag.ErrHelp) {

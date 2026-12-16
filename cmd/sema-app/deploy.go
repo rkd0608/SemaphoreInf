@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -206,30 +207,35 @@ func weightsManifest(dir string) ([]appspec.ArtifactFile, error) {
 }
 
 func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out io.Writer) (deployedStatus, error) {
+	view := newDeployView(out)
+	measured := measuredBy(steps)
 	if plan.pinnedWeights > 0 {
 		if err := writeFileAtomic(plan.specPath, plan.raw, 0o644); err != nil {
 			return deployedStatus{}, err
 		}
-		say(out, "Pinned %d weight files in app.json", plan.pinnedWeights)
+		view.plain("Pinned %d weight files in app.json", plan.pinnedWeights)
+		view.step(term.GlyphDone, "Pinned weights", fmt.Sprintf("%d files added to app.json", plan.pinnedWeights))
 	}
-	raw, proof, err := prepareDeployImage(ctx, &plan, steps, out)
+	raw, proof, err := prepareDeployImage(ctx, &plan, steps, view)
 	if err != nil {
 		return deployedStatus{}, err
 	}
 	artifactID := ""
 	if plan.publicImport != nil {
-		say(out, "Importing pinned public artifacts")
+		task := view.start("Importing weights", "Importing pinned public artifacts")
 		done := plan.trace.phase("artifact_import")
 		artifactID, err = steps.importArtifacts(ctx, plan.org, plan.name, *plan.publicImport)
 		done(err)
+		task.end(err, "Imported weights", "bundle "+shortDigest(artifactID))
 		if err != nil {
 			return deployedStatus{}, fmt.Errorf("import weights: %w", err)
 		}
 	} else if plan.hasArtifacts {
-		say(out, "Uploading weights from %s (files already uploaded are reused)", plan.weights)
+		task := view.start("Uploading weights", fmt.Sprintf("Uploading weights from %s (files already uploaded are reused)", plan.weights))
 		done := plan.trace.phase("artifact_upload")
 		artifactID, err = steps.uploadArtifacts(ctx, plan.org, plan.specPath, plan.weights)
 		done(err)
+		task.end(err, "Uploaded weights", measured.uploadDetail())
 		if err != nil {
 			return deployedStatus{}, fmt.Errorf("upload weights: %w", err)
 		}
@@ -237,16 +243,17 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 	if plan.trace != nil {
 		plan.trace.Artifact = artifactID
 	}
-	say(out, "Deploying %s to %s", plan.name, plan.org)
+	task := view.start("Submitting to "+plan.org, fmt.Sprintf("Deploying %s to %s", plan.name, plan.org))
 	done := plan.trace.phase("api_deploy")
 	status, err := steps.putApp(ctx, plan.org, plan.name, raw, proof, artifactID)
 	done(err)
 	plan.trace.status(status)
+	task.end(err, "Submitted", revisionDetail(status.DesiredRevision))
 	if err != nil {
 		return deployedStatus{}, fmt.Errorf("deploy %s: %w", plan.name, err)
 	}
 	done = plan.trace.phase("wait_for_ready")
-	status, err = waitForDeploy(ctx, plan, steps, status, out)
+	status, err = waitForDeploy(ctx, plan, steps, status, view)
 	done(err)
 	plan.trace.status(status)
 	if plan.trace != nil && err == nil && deployIsLive(status) {
@@ -258,11 +265,14 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 
 // prepareDeployImage builds and publishes the Dockerfile when a registry is set, pinning the
 // published digest into app.json (like a lockfile). Otherwise it deploys app.json's pinned image.
-func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps, out io.Writer) ([]byte, []byte, error) {
+func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps, view deployView) ([]byte, []byte, error) {
 	proofPath := filepath.Join(plan.dir, imageProofFile)
 	if !plan.build {
 		if plan.dockerfile {
-			say(out, "Using the pinned image in app.json (--no-build).")
+			view.plain("Using the pinned image in app.json (--no-build).")
+		}
+		if spec, err := appspec.Parse(plan.raw); err == nil {
+			view.step(term.GlyphDone, "Using pinned image", shortDigest(spec.Image))
 		}
 		proof, err := readOptionalImageProof(proofPath)
 		return plan.raw, proof, err
@@ -280,11 +290,23 @@ func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps
 		credential = &issued
 		tag = fmt.Sprintf("%s/%s:deploy-%s", issued.Registry, issued.Repository, stamp)
 	}
-	say(out, "Building and publishing %s", tag)
+	task := view.start("Building image", "Building and publishing "+tag)
+	measured := measuredBy(steps)
+	if measured != nil && view.styled() {
+		// The spinner names the running step; the full log is shown only if the build fails.
+		measured.buildLog = io.Discard
+		measured.buildStatus = func(stage string) { task.status("Building · " + stage) }
+	}
 	done := plan.trace.phase("image_prepare")
 	image, proof, err := steps.buildAndPublish(ctx, plan.dir, tag, credential)
 	done(err)
+	task.end(err, "Built and published", measured.buildDetail())
 	if err != nil {
+		if measured != nil && view.styled() {
+			for _, line := range measured.buildTail {
+				view.line("    " + view.mode.Paint(term.ToneDim, line))
+			}
+		}
 		return nil, nil, fmt.Errorf("build and publish the image: %w", err)
 	}
 	var spec appspec.Spec
@@ -306,7 +328,8 @@ func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps
 	if err := writeFileAtomic(proofPath, proof, 0o644); err != nil {
 		return nil, nil, err
 	}
-	say(out, "Pinned %s in app.json", image)
+	view.plain("Pinned %s in app.json", image)
+	view.step(term.GlyphDone, "Pinned image", shortDigest(image)+" in app.json")
 	plan.raw = pinned
 	return pinned, proof, nil
 }
@@ -320,40 +343,55 @@ func readOptionalImageProof(path string) ([]byte, error) {
 
 // waitForDeploy polls until the desired revision is active with a free slot. It prints each new
 // phase and failure once. An interrupt or timeout leaves the deployment running.
-func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, status deployedStatus, out io.Writer) (deployedStatus, error) {
+func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, status deployedStatus, view deployView) (deployedStatus, error) {
 	deadline := time.NewTimer(plan.timeout)
 	defer deadline.Stop()
 	seen := map[string]bool{}
+	task := view.start("Waiting for a replica", "")
+	stopped := func() {
+		view.plain("Stopped waiting. The deployment continues; check it with: sema-app app status")
+		task.stopped("the deployment continues")
+		view.line(view.mode.Next("sema-app app status", "check on it"))
+	}
 	for {
 		next, err := steps.appStatus(ctx, plan.org, plan.name)
 		if ctx.Err() != nil {
-			say(out, "Stopped waiting. The deployment continues; check it with: sema-app app status")
+			stopped()
 			return status, nil
 		}
 		if err != nil {
-			say(out, "  (status read failed, retrying: %v)", err)
+			view.plain("  (status read failed, retrying: %v)", err)
+			task.status("Waiting · status read failed, retrying")
 		} else {
 			status = next
 			if deployIsLive(status) {
-				printDeployLive(out, plan, status)
+				task.end(nil, "Live", liveDetail(status))
+				printDeployLive(view, plan, status)
 				return status, nil
 			}
 			if block := deployBlock(status); block != "" {
+				task.end(errDeployBlocked, "", "")
 				return status, fmt.Errorf("%s cannot start: %s", plan.name, block)
 			}
 			for _, line := range deployProgress(status) {
 				if !seen[line] {
 					seen[line] = true
-					say(out, "  %s", line)
+					view.plain("  %s", line)
+					if strings.HasPrefix(line, "! ") {
+						task.println(view.mode.Render(term.Step{Glyph: term.GlyphWarn, Label: "Replica failed", Detail: strings.TrimPrefix(line, "! ")}))
+					} else {
+						task.status("Replica " + line)
+					}
 				}
 			}
 		}
 		select {
 		case <-ctx.Done():
-			say(out, "Stopped waiting. The deployment continues; check it with: sema-app app status")
+			stopped()
 			return status, nil
 		case <-deadline.C:
-			return status, fmt.Errorf("%s is still running after %s and is not live yet; check it with: sema-app app status (or sema-app app logs --follow)", plan.name, plan.timeout)
+			task.end(errDeployBlocked, "", "")
+			return status, timeoutError{fmt.Sprintf("%s is still running after %s and is not live yet; check it with: sema-app app status (or sema-app app logs --follow)", plan.name, plan.timeout)}
 		case <-time.After(plan.poll):
 		}
 	}
@@ -400,18 +438,44 @@ func deployProgress(status deployedStatus) []string {
 	return lines
 }
 
-func printDeployLive(out io.Writer, plan deployPlan, status deployedStatus) {
-	say(out, "%s is live (revision %s, %d slot(s) ready)", plan.name, status.ActiveRevision, status.AvailableSlots)
+var errDeployBlocked = errors.New("deploy did not go live")
+
+func printDeployLive(view deployView, plan deployPlan, status deployedStatus) {
+	view.plain("%s is live (revision %s, %d slot(s) ready)", plan.name, status.ActiveRevision, status.AvailableSlots)
 	if status.SessionPath != "" {
 		endpoint := status.SessionPath
 		if gateway := strings.TrimRight(plan.gatewayOverride, "/"); gateway != "" {
 			endpoint = gateway + status.SessionPath
 		}
-		say(out, "  Sessions: %s", endpoint)
+		view.plain("  Sessions: %s", endpoint)
+		view.line("")
+		view.line("  " + view.mode.Paint(term.ToneDim, "Sessions") + "  " + view.mode.Paint(term.ToneBlue, endpoint))
 	}
-	say(out, "Next:")
-	say(out, "  sema-app app logs --follow     watch its output")
-	say(out, "  sema-app session grant         get a one-use session grant for a client")
+	if plan.trace != nil {
+		view.line("  " + view.mode.Paint(term.ToneDim, "Total") + "     " + view.mode.Paint(term.ToneText, term.Duration(time.Since(plan.trace.began))))
+	}
+	view.plain("Next:")
+	view.plain("  sema-app app logs --follow     watch its output")
+	view.plain("  sema-app session grant         get a one-use session grant for a client")
+	view.line("")
+	view.line(view.mode.Next(fmt.Sprintf("%-26s", "sema-app connect"), "try it once"))
+	view.line(view.mode.Next(fmt.Sprintf("%-26s", "sema-app app logs --follow"), "watch its output"))
+	view.line(view.mode.Next(fmt.Sprintf("%-26s", "sema-app session grant"), "a one-use session grant for a client"))
+}
+
+func revisionDetail(revision string) string {
+	if revision == "" {
+		return ""
+	}
+	return "revision " + revision
+}
+
+func liveDetail(status deployedStatus) string {
+	slots := "slots"
+	if status.AvailableSlots == 1 {
+		slots = "slot"
+	}
+	return fmt.Sprintf("revision %s · %d %s ready", status.ActiveRevision, status.AvailableSlots, slots)
 }
 
 func say(out io.Writer, format string, args ...any) {
@@ -474,7 +538,12 @@ func runDeploy(args []string, out io.Writer) error {
 		return err
 	}
 	trace := newDeployTrace(dir, *reportPath, out)
-	defer func() { trace.checkpoint(); say(out, "Deployment timing report: %s", trace.path) }()
+	view := newDeployView(out)
+	defer func() {
+		trace.checkpoint()
+		view.plain("Deployment timing report: %s", trace.path)
+		view.line("  " + view.mode.Paint(term.ToneDim, "Timing report "+trace.path))
+	}()
 	done := trace.phase("validation")
 	plan, err := loadDeployPlan(dir, deployOptions{
 		org: orgFor(*org, base), registry: *registry, weights: *weights, noBuild: *noBuild,
@@ -486,6 +555,7 @@ func runDeploy(args []string, out io.Writer) error {
 		return err
 	}
 	trace.Org, trace.App = plan.org, plan.name
+	view.line(view.mode.Header("deploy", plan.name+" → "+plan.org))
 	plan.trace = trace
 	plan.gatewayOverride = os.Getenv("SEMA_GATEWAY_URL")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -502,10 +572,13 @@ func runDeploy(args []string, out io.Writer) error {
 		}
 		return err
 	}
-	status, err := runDeployFlow(ctx, plan, cliDeploySteps{base: base, trace: trace}, out)
+	status, err := runDeployFlow(ctx, plan, cliDeploySteps{base: base, trace: trace, measured: &deployMeasured{}}, out)
 	switch {
 	case ctx.Err() != nil:
 		trace.Outcome = "cancelled"
+		if err == nil {
+			err = errInterrupted
+		}
 	case err != nil:
 		trace.Outcome = "failed"
 	case deployIsLive(status):
@@ -518,9 +591,12 @@ func runDeploy(args []string, out io.Writer) error {
 
 // cliDeploySteps runs the existing image, artifact and organization API commands.
 type cliDeploySteps struct {
-	base  string
-	trace *deployTrace
+	base     string
+	trace    *deployTrace
+	measured *deployMeasured
 }
+
+func (s cliDeploySteps) measures() *deployMeasured { return s.measured }
 
 func (s cliDeploySteps) pushCredential(ctx context.Context, org, app string) (appregistry.Credential, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -549,10 +625,26 @@ func (s cliDeploySteps) pushCredential(ctx context.Context, org, app string) (ap
 
 func (s cliDeploySteps) buildAndPublish(ctx context.Context, dir, tag string, credential *appregistry.Credential) (string, []byte, error) {
 	done := s.trace.phase("image_build")
-	err := runImageBuild([]string{"--tag", tag, "--context", dir}, io.Discard)
+	buildLog := io.Writer(os.Stderr)
+	var status func(string)
+	if s.measured != nil {
+		if s.measured.buildLog != nil {
+			buildLog = s.measured.buildLog
+		}
+		status = s.measured.buildStatus
+	}
+	log := newBuildKitLog(buildLog, status)
+	err := runImageBuildLog([]string{"--tag", tag, "--context", dir}, io.Discard, log)
 	done(err)
+	if s.measured != nil {
+		s.measured.buildSteps, s.measured.buildCached = log.stats()
+		s.measured.buildTail = log.lastLines()
+	}
 	if err != nil {
 		return "", nil, err
+	}
+	if status != nil {
+		status("Publishing " + tag)
 	}
 	done = s.trace.phase("image_publish")
 	var publishErr error
@@ -588,7 +680,19 @@ func (s cliDeploySteps) buildAndPublish(ctx context.Context, dir, tag string, cr
 
 func (s cliDeploySteps) uploadArtifacts(_ context.Context, org, specPath, source string) (string, error) {
 	var uploaded bytes.Buffer
-	if err := runArtifact("upload", []string{"--org", org, "--spec", specPath, "--source", source}, &uploaded); err != nil {
+	args := []string{"--org", org, "--spec", specPath, "--source", source}
+	reportPath := ""
+	if s.trace != nil {
+		// The upload's own report (sizes, starting offsets, accepted bytes) sits beside the
+		// deployment timing report, and its counts are what the screen shows.
+		reportPath = strings.TrimSuffix(s.trace.path, ".json") + "-upload.json"
+		args = append(args, "--report", reportPath)
+	}
+	err := runArtifact("upload", args, &uploaded)
+	if reportPath != "" && s.measured != nil {
+		s.measured.upload = readArtifactUploadReport(reportPath)
+	}
+	if err != nil {
 		return "", err
 	}
 	var status struct {
@@ -630,7 +734,18 @@ func (s cliDeploySteps) putApp(ctx context.Context, org, app string, spec, proof
 	if artifactID != "" {
 		payload["artifact_id"] = artifactID
 	}
-	return s.appRequest(ctx, http.MethodPut, org, app, "", payload)
+	status, err := s.appRequest(ctx, http.MethodPut, org, app, "", payload)
+	var refused cliHTTPError
+	if errors.As(err, &refused) && refused.status == http.StatusConflict {
+		// The API takes a changed release only as a staged deployment; ordinary deploy does not
+		// stage yet (Plan 29 M3), so say what to run instead of a bare 409.
+		return status, usageError(fmt.Sprintf("%s is already deployed with a different app.json, and deploy does not update a running app yet.\n"+
+			"  Stage the change, then promote it once its candidate is ready:\n"+
+			"    sema-app deployment stage --spec app.json --idempotency-key <any-unique-key>\n"+
+			"    sema-app deployment status --operation <id>    (wait for candidate_ready)\n"+
+			"    sema-app deployment promote --operation <id>", app))
+	}
+	return status, err
 }
 
 func (s cliDeploySteps) appStatus(ctx context.Context, org, app string) (deployedStatus, error) {

@@ -198,5 +198,9 @@ func runFollowLogs(base, org, app, token string, o followOptions) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	return followAppLogs(ctx, client, base, org, app, token, o)
+	if err := followAppLogs(ctx, client, base, org, app, token, o); err != nil || ctx.Err() == nil {
+		return err
+	}
+	return errInterrupted
+
 }

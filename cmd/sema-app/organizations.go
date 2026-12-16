@@ -49,6 +49,7 @@ func runOrganizationClient(command string, args []string) error {
 	operation := flags.String("operation", "", "deployment operation ID")
 	revision := flags.String("revision", "", "app revision ID")
 	secretVersion := flags.String("version", "", "secret version ID to disable")
+	scopeFlagHelp(flags, orgActionFlags[command+" "+verb])
 	if err := parseAutomationFlags(flags, args[1:]); err != nil {
 		return err
 	}

@@ -162,6 +162,21 @@ func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
 	if err != nil || again.Version != app.Version {
 		t.Fatalf("redeploying the same project created version %d (was %d): %v", again.Version, app.Version, err)
 	}
+	// Deploy does not update a running app yet (Plan 29 M3): a changed app.json is refused with
+	// the stage and promote commands to run instead.
+	spec.Env = append(spec.Env, "DEPLOY_PROBE=2")
+	changed, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "app.json"), changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err = runDeploy([]string{"--timeout", "1s"}, &out)
+	if cliExitCode(err) != 2 || !strings.Contains(fmt.Sprint(err), "sema-app deployment stage --spec app.json") {
+		t.Fatalf("deploying a changed spec: %v\n%s", err, out.String())
+	}
 	// Plan 26 J3c: `sema-app app delete` with no flags deletes the project's app. No worker ran,
 	// so retirement is confirmed by the request itself.
 	if err := runClient("app", []string{"delete", "--wait", "5s"}); err != nil {

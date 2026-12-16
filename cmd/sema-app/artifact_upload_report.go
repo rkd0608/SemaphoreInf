@@ -93,3 +93,17 @@ func (r *artifactUploadReport) put(size int, send func() error) error {
 	}
 	return errors.Join(err, r.save())
 }
+
+// readArtifactUploadReport reads back a saved upload report; nil when it is missing or
+// unreadable, so callers show no detail rather than a guess.
+func readArtifactUploadReport(path string) *artifactUploadReport {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var report artifactUploadReport
+	if json.Unmarshal(raw, &report) != nil || report.Version == 0 {
+		return nil
+	}
+	return &report
+}

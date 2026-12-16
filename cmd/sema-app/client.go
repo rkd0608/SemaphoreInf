@@ -27,7 +27,7 @@ var clientCommands = map[string]bool{
 
 func runClient(command string, args []string) error {
 	if len(args) == 0 {
-		return usageError("usage: sema-app app|tenant|local-identity|org|invite|org-key|org-secret|deployment|session <action>")
+		return usageError("usage: sema-app app|org|invite|org-key|org-secret|deployment|session <action>")
 	}
 	switch command {
 	case "local-identity", "org", "invite", "org-key", "org-secret", "deployment", "session":
@@ -64,6 +64,9 @@ func runClient(command string, args []string) error {
 	windowTo := flags.String("to", "", "app usage: settled export window end, exclusive, RFC 3339 UTC (with --from)")
 	exportCSV := flags.Bool("csv", false, "app usage: the settled export as CSV (needs --from and --to)")
 	jsonOutput := jsonOutputFlag(flags)
+	if command == "app" {
+		scopeFlagHelp(flags, appActionFlags[verb])
+	}
 	if err := parseAutomationFlags(flags, args[1:]); err != nil {
 		return err
 	}
@@ -79,7 +82,7 @@ func runClient(command string, args []string) error {
 		}
 		applyAppDefaults(verb, spec, name, project, found)
 		switch verb {
-		case "deploy", "list", "status", "logs", "output", "diagnostics", "usage", "pause", "resume", "suspend", "drain", "replace", "delete":
+		case "deploy", "list", "status", "logs", "diagnostics", "usage", "pause", "resume", "suspend", "drain", "replace", "delete":
 			*org = orgFor(*org, base)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,7 +83,7 @@ func TestConnectWebSocketSendsAndPrintsTheReply(t *testing.T) {
 	if out.String() != "echo: hi\n" {
 		t.Fatalf("stdout = %q", out.String())
 	}
-	if result.SessionID != connectSessionID || result.Transport != "websocket" || result.FirstOutput <= 0 || minted.Load() != 1 {
+	if result.SessionID != connectSessionID || result.Transport != "websocket" || result.FirstOutput <= 0 || minted.Load() != 1 || result.Attempts != 1 {
 		t.Fatalf("result = %+v minted %d", result, minted.Load())
 	}
 	for _, want := range []string{"session " + connectSessionID, "first output"} {
@@ -139,5 +140,22 @@ func TestConnectGatewayDefaultsToTheAPIOrigin(t *testing.T) {
 		if got := connectGateway(tc.env, tc.base); got != tc.want {
 			t.Errorf("connectGateway(%q, %q) = %q, want %q", tc.env, tc.base, got, tc.want)
 		}
+	}
+}
+
+func TestConnectSummaryStyled(t *testing.T) {
+	result := connectResult{App: "my-echo", Transport: "websocket", SessionID: "sess_1", Grant: 40 * time.Millisecond,
+		FirstOutput: 85 * time.Millisecond, Total: 210 * time.Millisecond, Bytes: 214, Chunks: 3, Attempts: 2}
+	out := &styledBuffer{mode: term.Mode{Unicode: true}}
+	printConnectSummary(out, result)
+	for _, want := range []string{"✓ Session granted", "session sess_1 · 2 attempts", "40ms", "85ms", "214 B in 3 chunks", "210ms", "› sema-app app logs --follow"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("summary lacks %q:\n%s", want, out.String())
+		}
+	}
+	var plain bytes.Buffer
+	printConnectSummary(&plain, result)
+	if plain.String() != "session sess_1 · grant 40 ms · first output 85 ms · total 210 ms · 214 bytes in 3 chunks\n" {
+		t.Fatalf("plain summary %q", plain.String())
 	}
 }

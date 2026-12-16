@@ -1,0 +1,12 @@
+# deploy echo -> org_7f3a
+  + Validated app.json    port 8080 - websocket                            120ms
+  + Built image           12 layers, 9 cached                              41.3s
+  + Uploaded weights      1.2 GB, 0 B new (reused)                          2.1s
+  * Starting replica      waiting for /healthz
+  ! Slow pull             image pull is taking longer than usual           3m05s
+  > sema-app connect  try it once
+
+x echo did not become ready
+  /healthz returned 503 for 5m00s
+  > sema-app app diagnostics --name echo
+spinner: - | -

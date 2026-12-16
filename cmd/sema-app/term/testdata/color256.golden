@@ -1,0 +1,12 @@
+[38;5;215m■[0m [1mdeploy[0m [38;5;248mecho → org_7f3a[0m
+  [38;5;72m✓[0m [38;5;255mValidated app.json[0m    [38;5;248mport 8080 · websocket[0m                            [38;5;245m120ms[0m
+  [38;5;72m✓[0m [38;5;255mBuilt image[0m           [38;5;248m12 layers, 9 cached[0m                              [38;5;245m41.3s[0m
+  [38;5;72m✓[0m [38;5;255mUploaded weights[0m      [38;5;248m1.2 GB, 0 B new (reused)[0m                          [38;5;245m2.1s[0m
+  [38;5;215m●[0m [38;5;255mStarting replica[0m      [38;5;248mwaiting for /healthz[0m
+  [38;5;215m![0m [38;5;255mSlow pull[0m             [38;5;248mimage pull is taking longer than usual[0m           [38;5;245m3m05s[0m
+  [38;5;245m›[0m [38;5;255msema-app connect[0m  [38;5;245mtry it once[0m
+
+[38;5;167m✗[0m [1m[38;5;210mecho did not become ready[0m[0m
+  [38;5;248m/healthz returned 503 for 5m00s[0m
+  [38;5;245m›[0m [38;5;255msema-app app diagnostics --name echo[0m
+spinner: [38;5;245m▱[0m[38;5;245m▱[0m[38;5;245m▱[0m[38;5;245m▱[0m [38;5;75m▰[0m[38;5;215m▰[0m[38;5;245m▱[0m[38;5;245m▱[0m [38;5;75m▰[0m[38;5;215m▰[0m[38;5;209m▰[0m[38;5;167m▰[0m

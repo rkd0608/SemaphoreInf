@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -41,7 +42,10 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "sema-app:", err)
+		if errors.Is(err, errInterrupted) {
+			os.Exit(cliExitCode(err))
+		}
+		printCLIError(os.Stderr, term.Detect(os.Stderr, os.Getenv), err)
 		os.Exit(cliExitCode(err))
 	}
 }
@@ -106,6 +110,10 @@ func runCommand(args []string) error {
 	gpus := flags.String("gpus", "", "operator-allocated GPU IDs, comma separated")
 	scaleDown := flags.Duration("scale-down-after", time.Minute, "idle time before removing surplus pool replicas")
 	dev := flags.Bool("dev-command", false, "execute a CPU spec command directly for local development")
+	if args[0] == "validate" {
+		_ = jsonOutputFlag(flags) // validate always prints JSON; the flag is accepted for scripts
+		scopeFlagHelp(flags, []string{"spec", "output"})
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
