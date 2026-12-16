@@ -464,9 +464,14 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
         for name in ("providers.json", "nebius-profile.json"):
             env.aws("s3", "cp", "--only-show-errors", f"s3://{bucket}/bootstrap/{name}", str(local / name))
         catalog = json.loads((local / "providers.json").read_text())
+        updated = 0
         for profile in catalog["profiles"]:
-            if profile.get("provider") == "nebius":
-                profile["config"].update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
+            config = profile.get("config", {})
+            if "agent_sha256" in config:
+                config.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
+                updated += 1
+        if not updated:
+            raise RuntimeError("no GPU worker profile with an agent hash in the fleet catalog")
         nebius = json.loads((local / "nebius-profile.json").read_text())
         nebius.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
         files = {
