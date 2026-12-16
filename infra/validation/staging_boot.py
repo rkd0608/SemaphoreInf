@@ -213,7 +213,8 @@ def bootstrap_staging(
         api["SEMA_OIDC_CONNECTIONS"] = json.dumps(inputs["oidc_connections"], sort_keys=True)
     if inputs.get("oidc_open_signup"):
         api["SEMA_OIDC_OPEN_SIGNUP"] = "true"
-    if getattr(run, "plan", {}).get("plan28_dispatch", {}).get("window") == "cpu-product-load":
+    # Permanent environments let customers import public models (e.g. Hugging Face) by URL.
+    if getattr(run, "persistent", False) or getattr(run, "plan", {}).get("plan28_dispatch", {}).get("window") == "cpu-product-load":
         api["SEMA_PUBLIC_ARTIFACT_HOSTS"] = "huggingface.co"
 
     fleet_files, fleet_settings = {}, {}
