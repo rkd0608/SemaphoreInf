@@ -1,10 +1,9 @@
 {
   "schema_version": 1,
   "objective": "Build the black-box realtime app platform (ADR-056, docs/plan/11-black-box-app-platform.md): any customer realtime model (voice, world model, anything) runs from a container + one app spec, with no engine/architecture/protocol requirement and no model-specific platform code. The platform provides session admission and pinning, capacity, warm pools, pass-through proxying, session-end recycle (restart with GPU-baseline check), metering and scaling. Deeper integration (session protocol, playback ledger, pause/resume, checkpoints, MiniCPM-o engine work) is an opt-in tier. MiniCPM-o Gate A is paused by user decision.",
-  "status": "2026-12-16 ET: Claude session 75652340 took over (user request), committed Codex's 12-15 work (b880829), built stage/prod deploy (semafore_deploy.py, docs/deploy.md), CodePipeline, Tier 1 infra cleanup and prod fixes. Per user, stage and prod were destroyed via `down` (DB snapshots kept); prod destroy still running at release.",
+  "status": "2026-12-16 ET: Claude session 75652340 took over (user request), committed Codex's 12-15 work (b880829), built stage/prod deploy (semafore_deploy.py, docs/deploy.md), CodePipeline, Tier 1 infra cleanup and prod fixes. Per user, stage and prod were destroyed via `down` (DB snapshots kept); both verified down 09:06 UTC: no EC2/NAT/ALB/EIP/SSM/Nebius instances; stage-db-final and prod-db-final available.",
   "blocker": "No environment running. Quota WIP incomplete. --no-build artifact preparation is manual.",
   "next_steps": [
-    "Verify prod teardown: rerun `semafore_deploy.py down --env prod --yes` (safe; finishes Nebius/SSM cleanup) and check snapshot prod-db-final exists.",
     "Codex quota WIP: pkg/appartifact/quota.go, pkg/directory/appdir/artifact_storage.go (tag wip_storage_quota), infra/migrations/wip/0098_artifact_storage_quota.sql. Tagged vet fails on unwritten ObjectStore.quota, quotaScope, decodeUploadChecksum (same at b880829). Finish, drop the tag, renumber the migration.",
     "Quota hook: placement_copy.go now has uploadPart (putPart adds hashing), readChunk(part), and copyParts (8 parts concurrently). Account quota in uploadPart/copyParts.",
     "Gaps needing user OK: auto artifact preparation for all revisions; --no-build image proof; CLI sessions-key command; copy retry backoff.",
@@ -351,13 +350,7 @@
       "scope": "local preparation/verification only; no new paid authorization"
     }
   },
-  "active_resources": [
-    {
-      "resource": "prod teardown",
-      "state": "in progress at release",
-      "verify": "down --env prod --yes"
-    }
-  ],
+  "active_resources": [],
   "safe_to_handoff": true,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
