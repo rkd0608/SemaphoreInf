@@ -185,18 +185,14 @@ func (p *HostPoolProvider) CreatePreparedRevision(ctx context.Context, req Creat
 	if spec.Resources != nil {
 		budget = HostResources{spec.Resources.CPUMilli, spec.Resources.MemoryBytes, spec.Resources.DiskBytes}
 	}
-	rows, err := p.store.pool.Query(ctx, `SELECT h.host_id,h.host_epoch FROM app_worker_hosts h JOIN app_host_enrollment e ON e.host_id=h.host_id AND e.host_epoch=h.host_epoch JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch WHERE h.pool=$1 AND h.org_id=$2 AND h.profile=$3 AND h.placement=$4 AND h.state='ready' AND e.redeemed_at IS NOT NULL AND m.kind='host' AND m.expires_at>clock_timestamp() ORDER BY h.created_at,h.host_id LIMIT 257`, p.cfg.Pool, req.Organization, p.cfg.PhysicalProfile, p.cfg.Placement)
+	rows, err := p.store.pool.Query(ctx, `SELECT h.host_id,h.host_epoch,(SELECT count(*) FROM app_host_devices d WHERE d.host_id=h.host_id AND d.allocation_id IS NULL) FROM app_worker_hosts h JOIN app_host_enrollment e ON e.host_id=h.host_id AND e.host_epoch=h.host_epoch JOIN app_members m ON m.member_id=h.host_id AND m.epoch=h.agent_epoch WHERE h.pool=$1 AND h.org_id=$2 AND h.profile=$3 AND h.placement=$4 AND h.state='ready' AND e.redeemed_at IS NOT NULL AND m.kind='host' AND m.expires_at>clock_timestamp() ORDER BY h.created_at,h.host_id LIMIT 257`, p.cfg.Pool, req.Organization, p.cfg.PhysicalProfile, p.cfg.Placement)
 	if err != nil {
 		return CreateResult{}, err
 	}
-	type candidate struct {
-		id    string
-		epoch int64
-	}
-	var hosts []candidate
+	var hosts []hostCandidate
 	for rows.Next() {
-		var h candidate
-		if err := rows.Scan(&h.id, &h.epoch); err != nil {
+		h := hostCandidate{order: len(hosts)}
+		if err := rows.Scan(&h.id, &h.epoch, &h.free); err != nil {
 			rows.Close()
 			return CreateResult{}, err
 		}
@@ -211,7 +207,9 @@ func (p *HostPoolProvider) CreatePreparedRevision(ctx context.Context, req Creat
 	if err != nil {
 		return CreateResult{}, err
 	}
-	for _, h := range hosts {
+	// Best fit across hosts; the free counts are a snapshot, and reservation rechecks them under
+	// the host lock (Plan 38 M3).
+	for _, h := range rankHosts(hosts, spec.GPU.Count) {
 		for attempt := 0; attempt < 8; attempt++ {
 			var used []int
 			ports, err := p.store.pool.Query(ctx, `SELECT port FROM app_host_ports WHERE host_id=$1`, h.id)
@@ -248,11 +246,11 @@ func (p *HostPoolProvider) CreatePreparedRevision(ctx context.Context, req Creat
 			if err == nil {
 				return CreateResult{Ref: hostAssignmentRef(a)}, nil
 			}
-			if errors.Is(err, ErrNoCapacity) {
-				continue
+			if errors.Is(err, errHostPortTaken) {
+				continue // a racing reservation took the port: read the free ports again
 			}
-			if errors.Is(err, ErrPlacementUnavailable) {
-				break
+			if errors.Is(err, ErrNoCapacity) || errors.Is(err, ErrPlacementUnavailable) {
+				break // this host cannot fit the request: try the next one
 			}
 			return CreateResult{}, err
 		}

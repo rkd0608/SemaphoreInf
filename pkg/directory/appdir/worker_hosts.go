@@ -410,35 +410,21 @@ func (s *Store) ReserveHostAssignment(ctx context.Context, c Member, request Hos
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(cpu_milli),0),COALESCE(sum(memory_bytes),0),COALESCE(sum(disk_bytes),0),count(*) FILTER (WHERE port=$2),count(*) FROM app_host_assignments WHERE host_id=$1 AND state<>'released'`, request.Host, request.Port).Scan(&used.CPUMilli, &used.MemoryBytes, &used.DiskBytes, &ports, &assignments); err != nil {
 			return err
 		}
-		if assignments >= 1024 || ports != 0 || request.Resources.CPUMilli > h.Spec.Resources.CPUMilli-used.CPUMilli || request.Resources.MemoryBytes > h.Spec.Resources.MemoryBytes-used.MemoryBytes || request.Resources.DiskBytes > h.Spec.Resources.DiskBytes-used.DiskBytes {
+		if ports != 0 {
+			return errHostPortTaken
+		}
+		if assignments >= 1024 || request.Resources.CPUMilli > h.Spec.Resources.CPUMilli-used.CPUMilli || request.Resources.MemoryBytes > h.Spec.Resources.MemoryBytes-used.MemoryBytes || request.Resources.DiskBytes > h.Spec.Resources.DiskBytes-used.DiskBytes {
 			return ErrNoCapacity
 		}
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM app_host_ports WHERE host_id=$1 AND port=ANY($2)`, request.Host, []int{request.Port, request.AppPort}).Scan(&ports); err != nil {
 			return err
 		}
 		if ports != 0 {
-			return ErrNoCapacity
+			return errHostPortTaken
 		}
-		rows, err := tx.Query(ctx, `SELECT gpu_uuid FROM app_host_devices WHERE host_id=$1 AND allocation_id IS NULL ORDER BY gpu_uuid LIMIT $2`, request.Host, spec.GPU.Count)
+		devices, err := chooseHostGPUs(ctx, tx, request.Host, request.HostEpoch, spec.GPU.Count)
 		if err != nil {
 			return err
-		}
-		devices := []string{}
-		for rows.Next() {
-			var d string
-			if err := rows.Scan(&d); err != nil {
-				rows.Close()
-				return err
-			}
-			devices = append(devices, d)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if len(devices) != spec.GPU.Count {
-			return ErrNoCapacity
 		}
 		var epoch int64
 		if err := tx.QueryRow(ctx, `UPDATE app_worker_hosts SET assignment_sequence=assignment_sequence+1 WHERE host_id=$1 RETURNING assignment_sequence`, request.Host).Scan(&epoch); err != nil {

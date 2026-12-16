@@ -144,6 +144,47 @@ Still open in M2:
 - **An 8-GPU profile for an NVSwitch host.** It needs a measured bandwidth floor, which M6
   sets from the first real run.
 
+**M3 status, 2026-12-16 ET (done locally; held reservations rejected by simulation):**
+- **Set choice on a host** (`pkg/directory/appdir/gpu_set_choice.go`).
+  - Reservation reads the topology the host enrolled with and scores every candidate set by:
+    1. the farthest link inside the set;
+    2. the best set the remaining GPUs could still form at the next power-of-two size;
+    3. how tight the rest stay;
+    4. device order.
+  - On a two-socket PCIe host, 2-GPU replicas fill switch pairs, even when nvidia-smi index
+    order differs from UUID order.
+  - On NVSwitch every pair ties, so it takes the first free GPUs in device order.
+  - A host without a topology (one GPU) keeps UUID order.
+  - Scoring is exact. Only the tightest sets are scored further, and the remaining-set quality
+    uses branch and bound.
+  - Worst case on 16 GPUs is about 1 ms, or 20 ms under `-race`, inside the host-locked
+    transaction.
+- **Host choice** (`gpu_placement.go`).
+  - Best fit: a set goes to the ready host with the fewest free GPUs that still fits it, so
+    whole hosts stay whole for large sets.
+  - A GPU, CPU, memory or disk shortfall moves on to the next host. Only a port race retries
+    the same host, where before every shortfall retried it 8 times.
+  - A Postgres test through the real host pool checks that a 2-GPU set goes to a 2-GPU host,
+    not the first-created 8-GPU host.
+- **Simulation** (`TestMixedDemandSimulationDoesNotStrandLargeSets`).
+  - Setup: six 8-GPU PCIe hosts, mixed 1/2/4/8 demand, 20 seeds of 4000 arrivals and
+    departures.
+  - Every set is as tight as its host allows, and no request is refused while a host fits it.
+  - 8-GPU sets refused while 8 GPUs were free in total: first fit 2161, best fit 1921 (-11%).
+- **Held reservations were not shipped.** Holding the host closest to fitting a waiting large
+  set, so smaller sets skip it, made stranding worse:
+  - all sizes: 1997 stranded, and about 4,300 smaller requests refused while room existed;
+  - 8-GPU holds only: 2184 stranded, and about 3,700 smaller requests refused.
+
+  A hold keeps freed GPUs idle while new large requests land elsewhere. Revisit with real
+  demand traces, or with a queue of waiting requests, before adding them.
+- Fragmentation that best fit cannot avoid is left for capacity: acquisition already adds a
+  host when nothing fits.
+- Review notes (go-reviewer, 2026-12-16): no critical or high findings; two low ones are kept as
+  documented limits. Best fit ranks only the 257 oldest ready hosts per pool, as the candidate
+  query did before. A multi-GPU host whose enrollment row is not readable (re-enrolling, or the
+  trusted-inventory path, which carries no topology) falls back to UUID order, not a refusal.
+
 Multi-node (gang replicas, IB/EFA, memlock and `/dev/infiniband` allowlist, group recycle) stays in
 Plan 31 M8 with its own ADR.
 
