@@ -52,6 +52,10 @@ type Warmup struct {
 	TimeoutS int `json:"timeout_s"`
 }
 
+// MaxGPUsPerReplica is the largest GPU set one replica may ask for: one host's GPUs (Plan 38).
+// A host may report more devices than this (agent.MaxGPUs); a replica never spans hosts.
+const MaxGPUsPerReplica = 8
+
 // GPU is the accelerator each replica needs.
 type GPU struct {
 	// Type is the GPU type, required exactly when count is positive.
@@ -61,7 +65,7 @@ type GPU struct {
 }
 
 func (g GPU) Validate() error {
-	if g.Count < 0 || g.Count > 8 || (g.Count == 0) != (g.Type == "") ||
+	if g.Count < 0 || g.Count > MaxGPUsPerReplica || (g.Count == 0) != (g.Type == "") ||
 		strings.TrimSpace(g.Type) != g.Type || strings.ContainsAny(g.Type, "\x00\r\n") {
 		return errors.New("app spec: gpu count must be 0-8 with type required exactly when count is positive")
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 type hostMachineFake struct {
@@ -194,5 +196,15 @@ func TestPgHostPendingDemandRefusesPoolCapDrift(t *testing.T) {
 	}
 	if machine.creates != 0 {
 		t.Fatal("changed caps dispatched a provider create")
+	}
+}
+
+// Plan 38 M1: one replica's host demand is bounded by the spec's per-replica maximum, not by
+// the larger number of devices a host may report.
+func TestHostCapacityNeedIsBoundedByTheReplicaMaximum(t *testing.T) {
+	a := &HostAcquirer{}
+	need := HostCapacityNeed{Organization: "org-one", GPUs: appspec.MaxGPUsPerReplica + 1, Resources: HostResources{1000, 1 << 30, 10 << 30}}
+	if err := a.EnsureHostCapacity(t.Context(), Member{}, need); !errors.Is(err, ErrInvalid) {
+		t.Fatal("a replica asked one host for more GPUs than a spec allows", err)
 	}
 }

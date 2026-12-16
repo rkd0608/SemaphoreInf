@@ -333,11 +333,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	}
 	// Device visibility belongs to the allocation, including when the base image
 	// declares NVIDIA_VISIBLE_DEVICES=all. Append after customer environment values.
-	visible := "void"
-	if len(r.opts.GPUs) > 0 {
-		visible = strings.Join(r.opts.GPUs, ",")
+	for _, env := range gpuEnvironment(r.spec.Env, r.opts.GPUs) {
+		args = append(args, "--env", env)
 	}
-	args = append(args, "--env", "NVIDIA_VISIBLE_DEVICES="+visible)
 	args = append(args, containerProfileArgs(r.spec, r.opts.Limits)...)
 	args = append(args, "--entrypoint", r.spec.Command[0], image)
 	args = append(args, r.spec.Command[1:]...)
@@ -603,11 +601,38 @@ func (r *AppReplica) Close(ctx context.Context) error {
 // appStopGrace is how long a stopping app has to exit after SIGTERM before it is killed.
 const appStopGrace = 5 * time.Second
 
+// gpuSetStopGrace is the grace for an app holding several GPUs: each rank tears down its own
+// CUDA context and NCCL communicator (Plan 38). It stays inside the recycle's 90s allowance.
+const gpuSetStopGrace = 15 * time.Second
+
+func stopGrace(gpus int) time.Duration {
+	if gpus > 1 {
+		return gpuSetStopGrace
+	}
+	return appStopGrace
+}
+
+// gpuEnvironment is the device environment appended after the app's own: only the
+// allocation's GPUs are visible, and CUDA numbers them in PCI bus order (as nvidia-smi and the
+// platform's samples do) unless the app chose an order itself.
+func gpuEnvironment(appEnv []string, gpus []string) []string {
+	if len(gpus) == 0 {
+		return []string{"NVIDIA_VISIBLE_DEVICES=void"}
+	}
+	env := []string{"NVIDIA_VISIBLE_DEVICES=" + strings.Join(gpus, ",")}
+	for _, kv := range appEnv {
+		if strings.HasPrefix(kv, "CUDA_DEVICE_ORDER=") {
+			return env
+		}
+	}
+	return append(env, "CUDA_DEVICE_ORDER=PCI_BUS_ID")
+}
+
 func (r *AppReplica) stopContainer(ctx context.Context) error {
 	if r.container == "" {
 		return nil
 	}
-	if _, err := r.docker(ctx, "stop", "--time", strconv.Itoa(int(appStopGrace.Seconds())), r.container); err != nil {
+	if _, err := r.docker(ctx, "stop", "--time", strconv.Itoa(int(stopGrace(len(r.opts.GPUs)).Seconds())), r.container); err != nil {
 		return err
 	}
 	out, err := r.docker(ctx, "inspect", "--format", "{{.State.Running}} {{.State.Pid}}", r.container)
@@ -620,14 +645,22 @@ func (r *AppReplica) stopContainer(ctx context.Context) error {
 	return nil
 }
 
+// dockerCallLimit bounds one runtime call: a create may pull for the whole startup budget, a
+// stop waits its SIGTERM grace before the kill and teardown, and every other call gets 30s.
+func (r *AppReplica) dockerCallLimit(args []string) time.Duration {
+	switch {
+	case len(args) > 0 && args[0] == "create":
+		return time.Duration(r.spec.Health.StartupTimeoutS) * time.Second
+	case len(args) > 0 && args[0] == "stop":
+		return stopGrace(len(r.opts.GPUs)) + 30*time.Second
+	}
+	return 30 * time.Second
+}
+
 func (r *AppReplica) docker(ctx context.Context, args ...string) (string, error) {
 	// Bound runtime RPCs even if the caller supplies an unbounded context.
 	create := len(args) > 0 && args[0] == "create"
-	limit := 30 * time.Second
-	if create {
-		limit = time.Duration(r.spec.Health.StartupTimeoutS) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(ctx, r.dockerCallLimit(args))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.opts.Docker, args...)
 	cmd.Env = dockerCommandEnvironment()

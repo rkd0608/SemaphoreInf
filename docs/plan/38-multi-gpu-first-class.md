@@ -1,0 +1,114 @@
+# Plan 38 — Multi-GPU replicas as a first-class, qualified shape
+
+Status — **adopted by the user 2026-12-16 ET** (design in §1; M1 done locally the same day, see §3). User direction, 2026-12-16: Semafore will run real
+customer workloads, so multi-GPU replicas are expected most of the time and the whole platform must
+be tight and solid for them, not only cold start ([Plan 37](37-instant-start.md)). This plan is
+platform-wide. It builds on [ADR-138](../adr/0138-provider-host-capacity-and-workload-placement.md)
+and [Plan 35](35-provider-hosts-and-workload-allocations.md) and pulls the single-host part of
+[Plan 31 M8](31-scale-and-robustness.md#m8--large-models) forward. No paid run is authorized here.
+
+## 1. Design
+
+1. **The machine is an 8-GPU host** (ADR-138, Plan 35). 8-GPU SXM boxes are usually the cheapest
+   per GPU and carry NVLink/NVSwitch. Single-GPU VMs stay supported but are not the design point.
+2. **A replica is one container with a GPU set of 1, 2, 4 or 8 GPUs on one host.** The set is
+   allocated all-or-nothing inside one NVLink/NVSwitch (or PCIe/NUMA) domain. Health, recycle,
+   release, metering, snapshot and cold start treat the set as one unit: any device fault fails the
+   replica.
+3. **Apps declare their count; 1 is the default** when a GPU type is given without a count
+   (current `--gpu TYPE` behavior). Many realtime voice models fit one H100; world and large omni
+   models need 2–8. The platform never adds GPUs a model did not ask for.
+4. **Every size works correctly before any size gets fast paths.** Plan 37 fast paths are
+   qualified per size.
+5. **Multi-node is a separate, later primitive**: a group of replicas started and failed together
+   (gang), with IB/EFA networking. It needs its own ADR and is started when a customer model needs
+   more than 8 GPUs. This mirrors Modal: N GPUs per container first, clustered multi-node years
+   later (from public docs, not re-checked 2026-12-16).
+
+## 2. Where we are (audit, 2026-12-16)
+
+Three read-only audits of SemaphoreInf and semafore-engines; the highest-severity claims were
+re-checked in source. Summary: **the data model, quotas, cost attribution and the low-level replica
+code already handle N GPUs; nothing that runs on a real host does.**
+
+| Area | State | Severity |
+|---|---|---|
+| Spec, quotas, GPU-seconds × count, host cost share | Correct for N (`appspec.go`, `org_fleet_limits.go`, `costs.go`, `host_accounting.go`) | — |
+| Replica launch | Exposes N UUIDs (`--gpus device=…`), checks the set after create; per-GPU idle baseline and release over the whole set (`app_replica.go`, `engine_restart.go`) | — |
+| Dedicated (prepared) worker | Preflight refuses multi-device profiles; slot hard-coded to 1 GPU; an 8-GPU VM fails "extra devices" (`worker_preflight.go:181-191`, `prepared_worker.go:249-254`) | **blocks** |
+| Provider supply | No multi-GPU preset anywhere (all `1gpu-16vcpu-200gb`, `p5.4xlarge`, `g6.xlarge`); Scaleway/DigitalOcean enforce count 1; Crusoe is observation-only; shared host pools are Nebius-only | **blocks** |
+| Host images | No NVIDIA fabric manager, NCCL or IB stack in any image (`infra/worker-ami`, `infra/worker-image-nebius`); GPU profiles describe one device | **blocks** (SXM CUDA init fails without fabric manager) |
+| Preflight and host qualification | Probes each GPU alone; never all N in one container; no CUDA-init, NCCL all-reduce, P2P or topology check; qualification requires a one-GPU probe (`host_qualification.go:60`) | **unsafe** |
+| GPU-set choice on shared hosts | `ORDER BY gpu_uuid LIMIT n`: atomic but topology-blind (`worker_hosts.go:422`) | wrong placement |
+| Host choice and acquisition | First-fit by creation time; retries the same host on GPU shortfall; no reservation for a pending large request, so 1-GPU replicas can strand an 8-GPU request (`host_pool_provider.go:206-263`, `host_acquisition.go`) | blocks at scale |
+| Health while serving | Readiness is one HTTP check; the GPU watchdog exists but is wired nowhere and has no production health source (`pkg/agent/watchdog.go`); no Xid/ECC/NVLink/fallen-off-bus detection; a dead rank can leave the engine hung on NCCL | **unsafe** |
+| Bad-device handling | `app_host_devices` has no health/state column; a failed GPU can be reallocated; quarantine is host-level, only on lease expiry | **unsafe** |
+| GPU metrics | Sampled per nvidia-smi index, not UUID; not attributed to a replica's set; util/mem/temp/power only; a lost GPU silently stops sampling (`gpu.go`, `agent_gpu.go`) | degrades |
+| Container profile | No memlock ulimit, no device allowlist (blocks IB later); PID limit 4096 counts threads (tight for 8 ranks on 100+ core hosts); `CUDA_DEVICE_ORDER` unset; stop grace 5 s and 60 s baseline wait fixed regardless of GPU count | unsafe / degrades |
+| Validation harness | Gates hard-code `count == 1` (`gpu_workers.py:118-123`, `raw_container.py`); fixtures are 0.5B–4B, TP=1 only | blocks qualification |
+| Engines | Every first-party app declares 1×H100; first multi-GPU runner not built; Qwen3-Omni O2 (2×H200, 112.6 GB peak) is built, not run; Matrix-Game 3.0 deferred because it needs 8+1 GPUs | demand exists, not met |
+| Customer docs | Promise `gpu.count` 0–8 with no qualification caveat (`docs-site/src/pages/app-json.mdx`) | **overclaims** |
+| Tests | No test reserves > 1 GPU for one replica on a shared host, packs mixed sizes, or meters N > 1 end to end | gap |
+
+## 3. Work, in order
+
+Local milestones are free and start on adoption. M6 is the only paid step and needs its own exact
+cost approval.
+
+| # | Milestone | Deliverable | Pass |
+|---|---|---|---|
+| M1 | **Correct on paper** (local) | Prepared worker attests and serves an N-device slot; one consistent max (8) across spec, agent and host code; container profile scales PID limit, `/dev/shm`, stop grace and release wait with GPU count and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID`; docs say which sizes are qualified (none yet beyond 1) | unit and integration tests for N-GPU reservation, quota, metering and release; docs no longer overclaim |
+| M2 | **Host readiness** (local, then in M6) | 8-GPU host image with driver-pinned fabric manager and NCCL; GPU profile for N devices; preflight that checks fabric manager, initializes CUDA on all N GPUs in one container, runs an NCCL all-reduce and P2P bandwidth check, and records topology (`nvidia-smi topo -m`) in the inventory; N-GPU qualification probe | refuses a host with fabric manager down, a missing NVLink, or low all-reduce bandwidth; passes a good fixture |
+| M3 | **Placement** (local) | Topology-aware GPU-set choice; best-fit host choice; a held reservation for pending large requests so small replicas cannot strand them; no retry loops on GPU shortfall | simulated 8-GPU hosts with mixed 1/2/4/8 demand: no stranding while capacity exists, sets always inside one domain |
+| M4 | **Health and failure** (local) | Per-UUID health from NVML/DCGM (Xid, ECC, retired pages, NVLink errors, lost device) wired into the watchdog; device state and quarantine in `app_host_devices`; any device fault fails the whole replica, releases the rest of the set after verification, and keeps the bad device out; samples keyed by UUID and attributed to the set | fault-injection tests: one GPU of a set fails → replica replaced elsewhere, device quarantined, session ended with a clear reason |
+| M5 | **Supply** (local) | Nebius 8-GPU preset and shared-host pool; EC2 `p5.48xlarge`; Crusoe create per ADR-138 | catalog and launch tests per provider; capacity reads recorded |
+| M6 | **Qualification** (paid) | One 8-GPU H100/H200 host: GPU echo at 1/2/4/8; vLLM TP=2/4/8; Qwen3-Omni O2 on 2 GPUs through the platform (first real multi-GPU engine run); mixed-size packing; fault injection (kill a rank, fail a device); metering and release checked; 30 starts per size | per-size pass/fail with receipts; a size is "qualified" only after it passes |
+| M7 | **Product** | Console shows the app's GPU count and per-device health; harness fixtures and campaign rows with TP > 1; Plan 37 cold-start gates run per size | docs list exactly the qualified sizes and providers |
+
+**M1 status, 2026-12-16 ET (done locally; race suites pass except two known failures unrelated to GPUs):**
+- The prepared worker attests each device of an N-GPU profile, then starts one container
+  with the whole set and requires it to see exactly those GPUs. It then serves one slot with
+  `GPUCount = N`.
+- `appspec.MaxGPUsPerReplica = 8` now bounds the spec and host demand (`EnsureHostCapacity`
+  had allowed 16). `agent.MaxGPUs = 16` stays as a separate bound on devices per host.
+- Default PIDs are 4096 per GPU. The default `/dev/shm` cap is 16 GiB per GPU, still at most a
+  quarter of memory. Operator-set values are unchanged.
+- A dedicated worker refuses a profile above 8 GPUs, because no spec could ever be placed on
+  it.
+- The preflight budget is 45 s plus 10 s per extra GPU. The boot retry window holds at least
+  two attempts. One GPU keeps the qualified 45 s attempt and 2 minute window.
+- Stop grace is 15 s for a set and 5 s otherwise, inside the 90 s stop and release allowance.
+  The `docker stop` call is bounded at the grace plus 30 s.
+- `CUDA_DEVICE_ORDER=PCI_BUS_ID` is set unless the app sets it.
+- The baseline release wait stays 60 s, because one sample covers every device of the set.
+- Postgres tests cover:
+  - whole-set reservation: racing 4-GPU replicas on an 8-GPU host place exactly two disjoint
+    sets;
+  - whole-set release;
+  - N GPU-seconds per second in metering.
+- Quota and price already multiplied by count.
+- The customer docs now say only one-GPU replicas are qualified.
+
+Not in M1: the host qualification probe still uses one GPU, and placement is still in UUID
+order. These belong to M2 and M3.
+
+Multi-node (gang replicas, IB/EFA, memlock and `/dev/infiniband` allowlist, group recycle) stays in
+Plan 31 M8 with its own ADR.
+
+## 4. Effect on other plans
+
+- **Plan 37 (Instant Start)**: G1 depends on M1–M3; G4 snapshot tests run per size after M6.
+- **Plan 35**: M2–M5 complete its H2 "multi-device worker execution" and same-org packing.
+- **Plan 31 M0/M3 harness**: the `count == 1` gates become per-size rows after M1.
+- **semafore-engines**: first multi-GPU runner (Qwen3-Omni O2, later world models) is the M6 workload.
+- **Cost**: idle and warm numbers scale with GPU count (an idle 8×H100 host ≈ $36/h at $4.50 per
+  GPU-hour); pilot pricing must cover reserved multi-GPU capacity.
+
+## 5. Open decisions for the user
+
+1. Adopt this plan and its design (8-GPU hosts, 1–8 GPU sets per replica, declared count with
+   default 1, multi-node later).
+2. Order against Plan 37: recommended M1–M4 before Plan 37's G2–G5, because fast starts on an
+   unsafe multi-GPU path would not be worth publishing.
+3. Which design-partner models set the first qualified sizes (for example 2×H200 for an omni
+   model, 8×H100 for a world model).

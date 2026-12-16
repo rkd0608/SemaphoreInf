@@ -32,6 +32,16 @@ func TestCostAttributionSplitsMinutesBetweenSessions(t *testing.T) {
 	}
 }
 
+// Plan 38 M1: an N-GPU replica bills its allocation price once and reports N GPU-seconds a second.
+func TestCostAttributionCountsEveryGPUOfTheSet(t *testing.T) {
+	start := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	a := costAllocation{start: start, end: start.Add(time.Hour), priceMicros: 8 * 3_600_000, gpuCount: 8}
+	day := attributeAllocation(a, nil, start, start.Add(time.Hour))
+	if day.BilledMicros != 8*3_600_000 || day.WorkerSeconds != 3600 || day.GPUSeconds != 8*3600 {
+		t.Fatalf("eight-GPU hour %+v", day)
+	}
+}
+
 func TestCostAttributionDividesConcurrentMinutes(t *testing.T) {
 	start := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	a := costAllocation{start: start, end: start.Add(time.Minute), priceMicros: 3_600_000}

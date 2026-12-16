@@ -260,15 +260,20 @@ func TestWorkerSelfEnrollmentClaimsThenRedeemsItsOwnChallenge(t *testing.T) {
 	}
 }
 
-// R7: the single-GPU prepared worker's slot plan comes only from the preflight's attested
-// inventory — the platform type from the pinned profile, the one exact CDI-verified device.
+// R7, Plan 38 M1: the prepared worker's one slot comes only from the preflight's attested
+// inventory — the platform type from the pinned profile and every attested device, in order.
 func TestGPUSlotLayoutComesFromTheAttestedInventory(t *testing.T) {
-	if plan := gpuSlotLayout(nil, workerGPU{}); len(plan) != 1 || plan[0].slot.GPUType != "" || plan[0].slot.GPUCount != 0 || len(plan[0].gpus) != 0 {
+	if plan := gpuSlotLayout(nil, nil); len(plan) != 1 || plan[0].slot.GPUType != "" || plan[0].slot.GPUCount != 0 || len(plan[0].gpus) != 0 {
 		t.Fatalf("CPU worker layout changed: %+v", plan)
 	}
 	const device = "GPU-12345678-1234-1234-1234-123456789abc"
-	plan := gpuSlotLayout(&workerGPUProfile{GPUType: "L40S"}, workerGPU{UUID: device})
+	plan := gpuSlotLayout(&workerGPUProfile{GPUType: "L40S"}, []workerGPU{{UUID: device}})
 	if len(plan) != 1 || plan[0].slot.GPUType != "L40S" || plan[0].slot.GPUCount != 1 || len(plan[0].gpus) != 1 || plan[0].gpus[0] != device {
 		t.Fatalf("GPU worker layout: %+v", plan)
+	}
+	set := []workerGPU{{UUID: "GPU-00000000-1234-1234-1234-123456789abc"}, {UUID: "GPU-00000001-1234-1234-1234-123456789abc"}}
+	plan = gpuSlotLayout(&workerGPUProfile{GPUType: "H100", GPUCount: 2}, set)
+	if len(plan) != 1 || plan[0].slot.GPUCount != 2 || len(plan[0].gpus) != 2 || plan[0].gpus[0] != set[0].UUID || plan[0].gpus[1] != set[1].UUID {
+		t.Fatalf("multi-GPU worker layout: %+v", plan)
 	}
 }

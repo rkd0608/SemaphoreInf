@@ -355,8 +355,8 @@ func sharedContainerLimits(a appdir.HostAssignment, s appspec.Spec) (agent.Conta
 	if err != nil {
 		return agent.ContainerLimits{}, err
 	}
-	limits := agent.ContainerLimits{CPUs: float64(budget.CPUMilli) / 1000, MemoryMB: int(budget.MemoryBytes >> 20), DiskMB: int(budget.DiskBytes >> 20), PIDs: 4096}
-	limits.ShmMB = min(limits.MemoryMB/4, 16384)
+	limits := agent.ContainerLimits{CPUs: float64(budget.CPUMilli) / 1000, MemoryMB: int(budget.MemoryBytes >> 20), DiskMB: int(budget.DiskBytes >> 20), PIDs: gpuSetPIDs(s.GPU.Count)}
+	limits.ShmMB = gpuSetShmMB(limits.MemoryMB, s.GPU.Count)
 	limits.ScratchMB = min(limits.MemoryMB/4, limits.DiskMB)
 	if limits.ScratchMB < 1 || limits.ShmMB < 1 {
 		return limits, errors.New("allocation lacks bounded scratch")

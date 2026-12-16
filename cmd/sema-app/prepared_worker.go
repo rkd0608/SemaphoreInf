@@ -76,7 +76,7 @@ func runPreparedWorker(args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	base := strings.TrimRight(os.Getenv("SEMA_API_URL"), "/")
-	gpuSlot := gpuSlotLayout(nil, workerGPU{})
+	gpuSlot := gpuSlotLayout(nil, nil)
 	if *allocation == "" || base == "" {
 		return errors.New("prepared-worker requires --allocation and SEMA_API_URL")
 	}
@@ -94,19 +94,20 @@ func runPreparedWorker(args []string) error {
 	if *requireRemap || *gpuProfile != "" {
 		// Before enrolling: a worker that cannot isolate container root must never take an
 		// allocation (CORE-02c, ADR-069), and a GPU worker that cannot serve its pinned
-		// profile — exact runtime, one device, CDI exposure — must not either (R7).
+		// profile — exact runtime, its exact device set, container exposure — must not either
+		// (R7, Plan 38).
 		profile, err := readWorkerGPUProfile(*gpuProfile)
 		if err != nil {
 			return err
 		}
 		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "started")
-		device, err := verifyWorkerRuntimeWithRetry(context.Background(), profile)
+		devices, err := verifyWorkerRuntimeWithRetry(context.Background(), profile)
 		if err != nil {
 			slog.Error("worker boot stage", "stage", "runtime-verify", "status", "failed", "error", err)
 			return err
 		}
-		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "ok", "gpu", device.UUID)
-		gpuSlot = gpuSlotLayout(profile, device)
+		slog.Info("worker boot stage", "stage", "runtime-verify", "status", "ok", "gpus", gpuUUIDs(devices))
+		gpuSlot = gpuSlotLayout(profile, devices)
 	}
 	registry := metrics.NewRegistry()
 	var agentMetrics *appdir.AgentMetrics
@@ -217,7 +218,7 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
-	limits, err := agentSlotLimits(ctx, slotLimits, 1)
+	limits, err := agentSlotLimits(ctx, slotLimits, gpuSlot)
 	if err != nil {
 		return fmt.Errorf("prepared-worker container limits: %w", err)
 	}
@@ -243,14 +244,22 @@ func preparedServingSet(check appdir.ServingCheck, ttl time.Duration) (*appdir.S
 	}
 }
 
-// gpuSlotLayout is the single-GPU prepared worker's slot plan, built only from the preflight's
-// attested inventory: the platform type from the pinned profile, the one exact device CDI
-// exposed. A CPU worker keeps one plain slot, as before.
-func gpuSlotLayout(profile *workerGPUProfile, device workerGPU) []slotPlan {
+// gpuSlotLayout is the prepared worker's one slot, built only from the preflight's attested
+// inventory: the platform type from the pinned profile and every attested device, as one
+// replica's GPU set (Plan 38). A CPU worker keeps one plain slot, as before.
+func gpuSlotLayout(profile *workerGPUProfile, devices []workerGPU) []slotPlan {
 	if profile == nil {
 		return []slotPlan{{}}
 	}
-	return []slotPlan{{slot: appdir.Slot{GPUType: profile.GPUType, GPUCount: 1}, gpus: []string{device.UUID}}}
+	return []slotPlan{{slot: appdir.Slot{GPUType: profile.GPUType, GPUCount: len(devices)}, gpus: gpuUUIDs(devices)}}
+}
+
+func gpuUUIDs(devices []workerGPU) []string {
+	uuids := make([]string, len(devices))
+	for i, device := range devices {
+		uuids[i] = device.UUID
+	}
+	return uuids
 }
 
 // serveWorkerIngress accepts only TLS 1.3 gateway clients. Until the first join installs an

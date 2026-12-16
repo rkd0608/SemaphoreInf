@@ -40,7 +40,9 @@ func (f *slotLimitFlags) register(flags *flag.FlagSet) {
 }
 
 // resolveSlotLimits sizes one slot's limits; an operator value may not exceed the host.
-func resolveSlotLimits(f slotLimitFlags, ncpu int, memBytes int64, slots int) (agent.ContainerLimits, error) {
+// gpusPerSlot is the largest GPU set a slot serves (0 for CPU slots): default process and
+// shared-memory limits grow with it, because a tensor-parallel app runs one rank per GPU.
+func resolveSlotLimits(f slotLimitFlags, ncpu int, memBytes int64, slots, gpusPerSlot int) (agent.ContainerLimits, error) {
 	switch {
 	case slots < 1 || ncpu < 1 || memBytes <= 0:
 		return agent.ContainerLimits{}, errors.New("container limits need at least one slot and a known host size")
@@ -66,10 +68,10 @@ func resolveSlotLimits(f slotLimitFlags, ncpu int, memBytes int64, slots int) (a
 		return agent.ContainerLimits{}, fmt.Errorf("--slot-memory-mb %d exceeds the host's %d MiB", limits.MemoryMB, hostMB)
 	}
 	if limits.PIDs == 0 {
-		limits.PIDs = defaultSlotPIDs
+		limits.PIDs = gpuSetPIDs(gpusPerSlot)
 	}
 	if limits.ShmMB == 0 {
-		limits.ShmMB = min(limits.MemoryMB/4, maxDefaultSlotShMB)
+		limits.ShmMB = gpuSetShmMB(limits.MemoryMB, gpusPerSlot)
 	} else if limits.ShmMB > limits.MemoryMB {
 		return agent.ContainerLimits{}, fmt.Errorf("--slot-shm-mb %d exceeds the memory limit %d MiB", limits.ShmMB, limits.MemoryMB)
 	}
@@ -129,10 +131,24 @@ func dockerUsernsRemap(ctx context.Context) (bool, error) {
 }
 
 // agentSlotLimits sizes the limits for an agent's slots from its Docker host.
-func agentSlotLimits(ctx context.Context, f slotLimitFlags, slots int) (agent.ContainerLimits, error) {
+func agentSlotLimits(ctx context.Context, f slotLimitFlags, layout []slotPlan) (agent.ContainerLimits, error) {
 	ncpu, mem, err := dockerHostCapacity(ctx)
 	if err != nil {
 		return agent.ContainerLimits{}, err
 	}
-	return resolveSlotLimits(f, ncpu, mem, slots)
+	gpus := 0
+	for _, slot := range layout {
+		gpus = max(gpus, len(slot.gpus))
+	}
+	return resolveSlotLimits(f, ncpu, mem, len(layout), gpus)
+}
+
+// gpuSetPIDs is the default process/thread limit: 4096 per GPU of the set, at least 4096.
+func gpuSetPIDs(gpus int) int {
+	return defaultSlotPIDs * max(1, gpus)
+}
+
+// gpuSetShmMB is the default /dev/shm: a quarter of memory, capped at 16 GiB per GPU of the set.
+func gpuSetShmMB(memoryMB, gpus int) int {
+	return min(memoryMB/4, maxDefaultSlotShMB*max(1, gpus))
 }

@@ -351,7 +351,7 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if receiptPath != "" {
 		return runContainedAgent(ctx, dir, id, advertise, receiptPath, layout, ttl)
 	}
-	limits, err := agentSlotLimits(ctx, slotLimits, len(layout))
+	limits, err := agentSlotLimits(ctx, slotLimits, layout)
 	if err != nil {
 		return fmt.Errorf("agent container limits: %w", err)
 	}

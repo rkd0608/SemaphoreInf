@@ -39,13 +39,19 @@ func newHostFixture(t *testing.T) *hostFixture {
 }
 func newHostFixtureWith(t *testing.T, ready bool) *hostFixture {
 	t.Helper()
+	return newHostFixtureGPUs(t, ready, 1)
+}
+
+// newHostFixtureGPUs is an 8-GPU host whose app asks for gpusPerReplica GPUs per replica.
+func newHostFixtureGPUs(t *testing.T, ready bool, gpusPerReplica int) *hostFixture {
+	t.Helper()
 	p := &hostAssignProvider{preparedFake: &preparedFake{fakeProvider: newFake(), revisions: map[string]string{}}}
 	f := &hostFixture{preparedFleet: newPreparedFleetWith(t, p)}
 	if err := f.s.Migrate(f.ctx, "../../../infra/migrations/0093_worker_hosts.sql", "../../../infra/migrations/0094_host_enrollment.sql", "../../../infra/migrations/0095_host_runtime_ports.sql"); err != nil {
 		t.Fatal(err)
 	}
 	spec := f.spec
-	spec.GPU = appspec.GPU{Type: "H100", Count: 1}
+	spec.GPU = appspec.GPU{Type: "H100", Count: gpusPerReplica}
 	spec.Scaling.MaxReplicas = 16
 	staged, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp, "host-gpu", f.specJSON(spec), f.digest(spec), nil, f.proof)
 	if err != nil {
@@ -153,6 +159,77 @@ func TestPgSharedHostRacingAllocationsReserveDistinctGPUsAndExactBudgets(t *test
 	}
 	if cpu != 8000 || memory != 8<<30 || disk != 80<<30 {
 		t.Fatal(cpu, memory, disk)
+	}
+}
+
+// Plan 38 M1: a replica's GPU set is reserved whole or not at all. Racing 4-GPU replicas on an
+// 8-GPU host place exactly two disjoint sets; release returns a set whole.
+func TestPgSharedHostReservesWholeGPUSetsAndReleasesThemWhole(t *testing.T) {
+	f := newHostFixtureGPUs(t, true, 4)
+	var wg sync.WaitGroup
+	var good atomic.Int32
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Go(func() {
+			a, err := f.allocate()
+			if err != nil {
+				errs <- err
+				return
+			}
+			if a.State == AllocRunning {
+				good.Add(1)
+			} else if a.State != AllocUnknown {
+				errs <- fmt.Errorf("unexpected allocation state %s", a.State)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if good.Load() != 2 {
+		t.Fatalf("running %d four-GPU replicas on eight GPUs, expected exactly two", good.Load())
+	}
+	_, assignments, err := f.s.ReadHostAssignments(f.ctx, f.alloc.member, f.host.ID)
+	if err != nil || len(assignments) != 2 {
+		t.Fatal(assignments, err)
+	}
+	seen := map[string]bool{}
+	for _, a := range assignments {
+		if len(a.Devices) != 4 {
+			t.Fatal("partial GPU set reserved", a.Devices)
+		}
+		for _, d := range a.Devices {
+			if seen[d] {
+				t.Fatal("GPU in two sets", d)
+			}
+			seen[d] = true
+		}
+	}
+	var partial int
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_host_devices WHERE allocation_id IS NOT NULL GROUP BY allocation_id HAVING count(*)<>4`).Scan(&partial); err == nil {
+		t.Fatal("an allocation holds a partial set", partial)
+	}
+	a := assignments[0]
+	if err := f.s.RecordHostAssignmentStarted(f.ctx, f.agent, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RequestHostAssignmentRelease(f.ctx, f.alloc.member, a); err != nil {
+		t.Fatal(err)
+	}
+	clean := HostCleanupResult{ContainerGone: true, AncillaryGone: true, NoGPUProcesses: true, GPUBaseline: true, ContainerName: a.ContainerName, Devices: a.Devices}
+	short := clean
+	short.Devices = a.Devices[:3]
+	if err := f.s.ConfirmHostAssignmentReleased(f.ctx, f.agent, a, short); err == nil {
+		t.Fatal("release confirmed for part of the GPU set")
+	}
+	if err := f.s.ConfirmHostAssignmentReleased(f.ctx, f.agent, a, clean); err != nil {
+		t.Fatal(err)
+	}
+	var free int
+	if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_host_devices WHERE allocation_id IS NULL`).Scan(&free); err != nil || free != 4 {
+		t.Fatal("released set did not return whole", free, err)
 	}
 }
 

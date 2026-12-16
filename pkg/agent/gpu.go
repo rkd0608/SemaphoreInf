@@ -15,7 +15,8 @@ import (
 // GPU samples on the worker (ADR-107, P22-A4): the agent reads every device through nvidia-smi
 // and reports the reading; nothing here is interpreted beyond parsing.
 
-// MaxGPUs bounds the devices one worker reports.
+// MaxGPUs bounds the devices one worker or host reports. It is larger than the per-replica
+// maximum (appspec.MaxGPUsPerReplica): a host may carry more GPUs than one replica uses.
 const MaxGPUs = 16
 
 // ErrNoGPUTool means the host has no nvidia-smi: a CPU worker, or a driver that is not installed.

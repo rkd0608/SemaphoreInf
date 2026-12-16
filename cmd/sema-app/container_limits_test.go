@@ -11,7 +11,7 @@ import (
 // a reserve for the agent, unless the operator sets them; nothing exceeds the host.
 func TestResolveSlotLimits(t *testing.T) {
 	const gib = int64(1) << 30
-	got, err := resolveSlotLimits(slotLimitFlags{}, 10, 8*gib, 2)
+	got, err := resolveSlotLimits(slotLimitFlags{}, 10, 8*gib, 2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,11 +19,11 @@ func TestResolveSlotLimits(t *testing.T) {
 		t.Fatalf("derived limits %+v, want %+v", got, want)
 	}
 	// A dedicated worker has one slot: nearly the whole host, shared memory capped at 16 GiB.
-	if one, err := resolveSlotLimits(slotLimitFlags{}, 192, 2048*gib, 1); err != nil || one.ShmMB != 16384 || one.CPUs != 191.75 {
+	if one, err := resolveSlotLimits(slotLimitFlags{}, 192, 2048*gib, 1, 1); err != nil || one.ShmMB != 16384 || one.CPUs != 191.75 {
 		t.Fatalf("dedicated worker limits %+v %v", one, err)
 	}
 	set := slotLimitFlags{cpus: 1.5, memoryMB: 2048, pids: 512, shmMB: 256, scratchMB: 128}
-	if got, err := resolveSlotLimits(set, 10, 8*gib, 2); err != nil || got != (agent.ContainerLimits{CPUs: 1.5, MemoryMB: 2048, PIDs: 512, ShmMB: 256, ScratchMB: 128}) {
+	if got, err := resolveSlotLimits(set, 10, 8*gib, 2, 0); err != nil || got != (agent.ContainerLimits{CPUs: 1.5, MemoryMB: 2048, PIDs: 512, ShmMB: 256, ScratchMB: 128}) {
 		t.Fatalf("operator limits %+v %v", got, err)
 	}
 	for name, tc := range map[string]struct {
@@ -42,7 +42,7 @@ func TestResolveSlotLimits(t *testing.T) {
 		"no slots":          {slotLimitFlags{}, 10, 8 * gib, 0},
 		"unknown host size": {slotLimitFlags{}, 0, 0, 1},
 	} {
-		if _, err := resolveSlotLimits(tc.flags, tc.ncpu, tc.mem, tc.slots); err == nil {
+		if _, err := resolveSlotLimits(tc.flags, tc.ncpu, tc.mem, tc.slots, 0); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
@@ -89,5 +89,30 @@ func TestPreparedWorkerRequiresUserNamespaceRemap(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "user-namespace remapping") {
 		t.Fatalf("worker without remapping: %v", err)
+	}
+}
+
+// Plan 38 M1: a GPU set runs one engine rank per GPU, so the default process/thread limit and
+// the shared-memory cap grow with the set; operator values are kept as given.
+func TestSlotLimitsScaleWithTheGPUSet(t *testing.T) {
+	const gib = int64(1) << 30
+	one, err := resolveSlotLimits(slotLimitFlags{}, 192, 2048*gib, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eight, err := resolveSlotLimits(slotLimitFlags{}, 192, 2048*gib, 1, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eight.PIDs != 8*one.PIDs || eight.ShmMB != 8*one.ShmMB || eight.MemoryMB != one.MemoryMB || eight.CPUs != one.CPUs {
+		t.Fatalf("eight-GPU slot %+v, one-GPU slot %+v", eight, one)
+	}
+	small, err := resolveSlotLimits(slotLimitFlags{}, 16, 64*gib, 1, 8)
+	if err != nil || small.ShmMB != small.MemoryMB/4 {
+		t.Fatalf("shared memory must stay within a quarter of memory: %+v %v", small, err)
+	}
+	set := slotLimitFlags{pids: 512, shmMB: 256}
+	if got, err := resolveSlotLimits(set, 10, 8*gib, 1, 8); err != nil || got.PIDs != 512 || got.ShmMB != 256 {
+		t.Fatalf("operator limits changed by GPU count: %+v %v", got, err)
 	}
 }

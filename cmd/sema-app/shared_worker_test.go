@@ -32,6 +32,11 @@ func TestSharedLimitsAccountForArtifactsAndHelpers(t *testing.T) {
 	if l.CPUs != 3.75 || l.MemoryMB != 3840 || l.DiskMB != 7104 || l.PIDs != 4096 {
 		t.Fatal("incorrect per-allocation budget", l)
 	}
+	s.GPU = appspec.GPU{Type: "H100", Count: 4}
+	if l4, err := sharedContainerLimits(a, s); err != nil || l4.PIDs != 4*l.PIDs || l4.ShmMB != l.ShmMB {
+		t.Fatal("a four-GPU allocation needs four ranks' processes within the same memory", l4, err)
+	}
+	s.GPU = appspec.GPU{}
 	a.Resources.DiskBytes = 3 << 30
 	if _, err := sharedContainerLimits(a, s); err == nil {
 		t.Fatal("artifact-filled disk accepted")

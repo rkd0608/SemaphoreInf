@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 // HostMachineAdapter owns provider-specific, independent image/project/network/
@@ -126,7 +128,7 @@ func (a *HostAcquirer) limited(ctx context.Context, fn func(context.Context) err
 	return fn(call)
 }
 func (a *HostAcquirer) EnsureHostCapacity(ctx context.Context, c Member, need HostCapacityNeed) error {
-	if !hostID.MatchString(need.Organization) || need.GPUs < 0 || need.GPUs > 16 || !need.Resources.valid() {
+	if !hostID.MatchString(need.Organization) || need.GPUs < 0 || need.GPUs > appspec.MaxGPUsPerReplica || !need.Resources.valid() {
 		return ErrInvalid
 	}
 	h, err := a.store.ensureHostDemand(ctx, c, a.pool, a.limits, need, a.build)
